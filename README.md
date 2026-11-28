@@ -15,7 +15,7 @@ It reuses ACE's shared libraries for the parts a client and server have in commo
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md) and [references](docs/REFERENCES.md) to other AC clients |
+| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md), [references](docs/REFERENCES.md) to other AC clients |
 
 ## Requirements
 

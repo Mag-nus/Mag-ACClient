@@ -12,7 +12,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Next
 
-1. `ACE.Networking` library, derived from ACE.Server's `Network/` code (`../ACE/Source/ACE.Server/Network`).
+1. `ACE.Networking` library, derived from ACE.Server's `Network/` code. Plan: [ACE.Networking.md](ACE.Networking.md).
 2. Headless client `Mag-ACClient-cli`, taking the same command-line arguments as `acclient.exe`.
 
 ## ACE.Networking: connect and log in
