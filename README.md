@@ -6,6 +6,14 @@ It reuses ACE's shared libraries for the parts a client and server have in commo
 
 > **Status:** early. The solution builds, but the client doesn't do anything yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
 
+## Design principle
+
+The retail client defines what Mag-ACClient does: which messages it sends, in what order, how often, and how they're formatted. The reference is [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE), reverse-engineering notes on the retail `acclient.exe`. ACE's libraries do the work. Where ACE's server code and retail disagree about client behavior, retail wins.
+
+What goes over the wire must match retail. Internal code may differ.
+
+When the work turns up a discrepancy or bug in ACE's code, we fix it in ACE too. See [docs/ACE-ISSUES.md](docs/ACE-ISSUES.md).
+
 ## Repository layout
 
 | Path | Contents |
@@ -15,7 +23,7 @@ It reuses ACE's shared libraries for the parts a client and server have in commo
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md), [references](docs/REFERENCES.md) to other AC clients |
+| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md), [CLI client plan](docs/Mag-ACClient-cli.md), [ACE issues](docs/ACE-ISSUES.md), [references](docs/REFERENCES.md) to other AC clients |
 
 ## Requirements
 

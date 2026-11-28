@@ -1,0 +1,203 @@
+# Mag-ACClient-cli plan
+
+A headless, command-line Asheron's Call client. Built on [ACE.Networking](ACE.Networking.md).
+
+**Status:** planned, not started.
+
+## Use cases
+
+- **Client macros:** scripted characters, such as buff bots, chat relays and trade bots.
+- **Load testing:** many clients in one process against one server.
+- **Server dev tooling:** scripted scenarios that check server behavior, runnable in CI.
+
+## Goals
+
+- Behave like the retail client on the wire: the same messages, order, timing and format. [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE) is the reference, and ACE's libraries do the work. See [Retail behavior](#retail-behavior).
+- Low memory and CPU per session, so one process can run many sessions.
+- Command line only. No graphics, sound, input devices or movement keys.
+- Same arguments and config files as `acclient.exe`. If the config files prove too restrictive, this may change.
+- `acclient.exe`'s chat and slash commands.
+- Server prompts (character select, yes/no) shown as terminal selectors.
+- A scripting engine.
+
+## Retail behavior
+
+Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. Transport-level behavior is in [ACE.Networking](ACE.Networking.md#retail-client-behavior).
+
+- **World entry** in retail order. Retail gives up if the sequence doesn't finish within 110 s (`CPlayerSystem` watchdog).
+  1. Client sends `CharacterEnterWorldRequest` (`0xF7C8`).
+  2. Server sends `CharacterEnterWorldServerReady` (`0xF7DF`).
+  3. Client sends `CharacterEnterWorld` (`0xF657`).
+  4. Server sends `ServerName` (`0xF7E1`), then PlayerDescription (event `0x13`).
+  5. Client sends `LoginComplete` (action `0xA1`).
+- **Game actions** are wrapped as follows and sent on queue 3. The sequence number counts up per action (`Proto_UI::GetNextUICounter`) and restarts on world entry.
+  1. `0xF7B1`
+  2. The sequence number.
+  3. The action type and its arguments.
+- **Messages sent without the wrapper:**
+  - Queue 4: EnterWorldRequest, LogOffCharacter, CharacterCreate, CharacterDelete, EnterWorld.
+  - Queue 2: ForceObjdesc, GetServerVersion, FriendsCommand, RestoreCharacter.
+- **Turbine chat:** `0xF7DE`, then the payload length, then the payload, on queue 4.
+  - Room IDs come from `SetTurbineChatChannels` (event `0x295`).
+  - Tells, fellowship chat and local speech don't use Turbine chat.
+- **Character list:** an allowed-slots value of −1 means 20.
+- **Idle traffic:** the CLI never moves, so it should send exactly what a retail client standing still sends. The cadence isn't documented yet (see the ACE.Networking open item).
+- **Code comments** cite the retail source, e.g. `// retail: CPlayerSystem 110 s login watchdog`.
+
+## Command-line arguments
+
+Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/14-command-line-arguments.md`. Short forms were read from `gmClient::` and `Client::BuildCommandLineArgs` in the 2013 decompilation.
+
+**Syntax:**
+- Prefix `-` or `/`; `--` also works.
+- Long names are case-insensitive. Short forms are a single character.
+- Double quotes allow spaces in values.
+
+| Long | Short | Value | CLI behavior |
+|---|---|---|---|
+| `account` | `a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
+| `vgpassword` | `v` | yes | Password; this is how ACE launchers pass it. |
+| `host` | `h` | yes | Server host or IP. |
+| `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. |
+| `outport` | `q` | yes | Local UDP port. In multi-client mode, the first of a range. |
+| `user` | `u` | yes | Character to play. Skips the character select prompt. |
+| `create` | `r` | yes | Character to create or play. Comes later; needs CharGen data from portal.dat. |
+| `prefs` | | yes | Preferences file path. |
+| `language` | | yes | Selects `client_local_<language>.dat`. |
+| `rodat` | | optional | Accepted. The CLI never writes dats. |
+| `debug` | | yes | Bitfield, mapped to log categories. |
+| `glsticket`, `glsticketdirect`, `zoneticket`, `migrationurl` | | | Accepted and ignored. GLS login is out of scope until a server needs it. |
+| `usemem` | | no | Accepted and ignored; it does nothing in retail either. |
+
+**CLI-only additions** use long names that don't collide with any of the above:
+- `-script <file>`
+- `-clients <n>`, `-accounts <file>`
+- `-noninteractive`
+- `-json`
+
+## Configuration files
+
+- **`UserPreferences.ini`** is read from next to the executable, section `[Default]`; `-prefs` overrides the path.
+  - Only `Net_BindInterface`, `Net_ComputeUniquePort` and `Net_UserSpecifiedPort` apply. The rest are render, sound, input and display settings.
+  - It's parsed by our own INI reader, not the Win32 profile API, so it works cross-platform.
+  - **Never written.** Retail saves it on exit, but many sessions writing one file would conflict.
+- **Not used:** `*.keymap` files (key bindings) and `UI-*.txt` files (window layouts).
+- **Server-side settings:** most per-character settings, such as chat filters and character options, live on the server. They arrive in PlayerDescription, so no file is needed.
+
+## Dat files
+
+- **Iteration numbers:** read from the dat file headers only. The server's DDD check compares them.
+- **Other data:** specific tables, such as spell names and string tables, are loaded lazily when a feature needs them. They're shared by every session in the process.
+- **No graphics:** textures, models and terrain are never loaded.
+- **Without dats:** the client reports configured iteration numbers and shows raw IDs instead of names.
+
+## Chat and slash commands
+
+- **Command parsing matches acclient's `ClientCommunicationSystem`:**
+  - The 116 command tokens and their aliases, listed in `../acclient-AI-RE/2013-09 11.4186/docs/08-client-core.md` §5.
+  - The Turbine chat rooms registered in `StartupTurbineChatSystem`: `general`/`cg`, `trade`/`ct`, `lfg`/`clfg`, `roleplay`/`crp`, `society`/`soc`, `olthoi`/`o`.
+- **Text without a prefix** is sent as `Talk` (say). Text starting with `@` goes to the server as chat, which is how ACE receives its commands.
+- **Sending:**
+
+  | Messages | Commands |
+  |---|---|
+  | `Talk`, `Tell`, `Emote` | say, tells, emotes |
+  | `ChatChannel` | fellowship, allegiance and patron channels |
+  | `TurbineChat` | the chat rooms |
+  | `SetAfkMode`, `AddFriend`, `ModifyCharacterSquelch` | afk, friends, squelch |
+  | `QueryAge`, `QueryBirth` | age, birth |
+
+- **Receiving:** `HearSpeech`, `HearRangedSpeech`, `EmoteText`, `SoulEmote`, the `Tell` and `ChannelBroadcast` events, `TurbineChat`, `ServerMessage` and `CommunicationTransientString`. Each is colored by its chat type.
+- **Implementation order:**
+  1. say, tell, reply and the chat rooms.
+  2. Fellowship and allegiance channels, emote, afk.
+  3. friends, squelch, age, birth, loc.
+  4. Everything else.
+- **CLI-only commands:** `/quit` and `/logout`. Neither name is an acclient command.
+- **Open:** what acclient does with an unknown `/` command. Check in `ClientCommunicationSystem::DoCommand` and match it.
+
+## Prompts
+
+Server prompts become an inline selector: arrow keys or number keys, then Enter.
+
+| Server sends | Prompt | Reply |
+|---|---|---|
+| `CharacterList` | Pick a character, unless `-user` was given | `CharacterEnterWorldRequest` |
+| `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes / No | `ConfirmationResponse` |
+| `CharacterError`, `PopupString` | Message; Enter dismisses | — |
+| Trade, vendor, books | Later | — |
+
+**Non-interactive** (no TTY, `-noninteractive`, or a script is attached):
+- A script handler answers a prompt if it has one.
+- Otherwise the default applies: decline confirmations, and exit with an error if the character list arrives without `-user`.
+
+**Terminal layout:**
+- One component owns the terminal. Output scrolls above a single input line, and incoming text redraws that line so typing isn't garbled.
+- While a selector is open, output is buffered and then flushed.
+- Spectre.Console handles colors and rendering. Its core library is listed as AOT-compatible; avoid `Spectre.Console.Cli`, which isn't.
+- The line editor, with history and tab completion of commands and names, is our own.
+
+## Scripting
+
+**Recommendation: Lua, using [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).**
+
+- Lua is the usual language for game macros.
+- It's pure C# with no IL generation, so it works with Native AOT.
+- It supports async/await, so a script can wait for a server event without holding a thread. That matters with 1,000 sessions in one process.
+- Each session gets its own Lua state.
+
+| Engine | Language | Notes |
+|---|---|---|
+| **Lua-CSharp** | Lua 5.2 | Pure C#, AOT-safe, async. Pre-1.0 (0.5.8); needs .NET Standard 2.1 or later, which is fine for a net10 executable. |
+| [Jint](https://github.com/sebastienros/jint) | JavaScript (ES2025) | Actively maintained (4.17), built-in limits on time, memory and statements. The strongest fallback, and the pick if you'd rather script in JavaScript or TypeScript. |
+| [MoonSharp](https://www.nuget.org/packages/MoonSharp/) | Lua 5.2 | Last release 2.0.0 in 2017; allocates heavily. |
+| [NLua](https://www.nuget.org/packages/NLua) | Lua 5.4 (native) | Native binaries for each platform; calls between Lua and C# are slow. |
+| Roslyn C# scripting | C# | Heavy memory use and not AOT-compatible. |
+
+**Risk:** Lua-CSharp is pre-1.0.
+- The engine sits behind a small interface so Jint can replace it.
+- Before committing, measure the memory of 1,000 Lua states against 1,000 Jint engines.
+
+**API outline:**
+- Events: `on_chat`, `on_tell`, `on_confirmation`, `on_character_list`, `on_login`, `on_disconnect`.
+- Actions: `say`, `tell`, `channel`, `command("/...")`, `wait(ms)`, `wait_for(event)`, `logout`.
+- Only safe standard libraries are opened; no `io` or `os` by default.
+
+## Multi-client and efficiency
+
+- **Many sessions per process:**
+  - `-clients <n>` with one account, or `-accounts <file>` with one account and character per line.
+  - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
+- **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
+- **World state is tracked at a chosen level.** Load tests can track only their own character.
+- **Shared data:** dat tables are loaded once per process and shared.
+- **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
+- **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process.
+
+## Output and exit codes
+
+- Plain text by default. `-json` writes one JSON object per event, for test harnesses and log processing.
+- Exit codes:
+  - 0 for a normal exit.
+  - Non-zero for a login failure, a script error or an unexpected disconnect.
+
+## Projects
+
+- **`Source/Mag-ACClient.Core`:** client logic shared with the future graphical client. It covers the login flow, message handling, world state and slash-command parsing.
+- **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, terminal UI, scripting and multi-client mode.
+
+## Milestones
+
+1. Arguments and config. Log in, show the character select prompt and enter the world.
+2. Chat: send and display say, tells and chat rooms, plus the first group of slash commands.
+3. Confirmations and popups.
+4. Scripting, non-interactive mode, JSON output.
+5. Multi-client mode; measure memory and CPU against a local ACE server.
+6. Remaining slash commands, then trade and vendors.
+
+## Open questions
+
+- Unknown `/` commands (see above).
+- `-create`: which heritage, gender and template to use by default.
+- Scripting engine: final pick after the memory measurement.
+- Whether the acclient config files stay the only config source.

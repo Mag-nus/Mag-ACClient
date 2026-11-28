@@ -2,6 +2,12 @@
 
 Other Asheron's Call clients worth studying. All target AC1 unless noted. This project is AGPL-3.0, so check the license before copying code.
 
+## Retail client
+
+| Project | Language | License | Description |
+|---|---|---|---|
+| [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE) | C (decompiled), Markdown | MIT | Reverse-engineering notes on the 2013 and final 2015 retail `acclient.exe`: networking, messages, login, timeouts, arguments, slash commands. **The reference for client behavior.** Local copy: `../acclient-AI-RE`. |
+
 ## Modern AI clients
 
 | Project | Language | License | Description |

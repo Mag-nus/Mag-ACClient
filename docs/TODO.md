@@ -7,18 +7,20 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Decide the project license: AGPL-3.0, matching the ACE code under `Source/ACE.*`.
 - [ ] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
+- [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
 - [ ] Remove server-only code from `ACE.Common` that the client doesn't need (MySQL and database config, server config).
 - [ ] Load the `.dat` files from `Dats/` (or a configured path) at startup using `DatManager`.
 
 ## Next
 
 1. `ACE.Networking` library, derived from ACE.Server's `Network/` code. Plan: [ACE.Networking.md](ACE.Networking.md).
-2. Headless client `Mag-ACClient-cli`, taking the same command-line arguments as `acclient.exe`.
+2. Headless client `Mag-ACClient-cli`. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
 
 ## ACE.Networking: connect and log in
 
 ACE.Server's network code is written from the server's side: `PacketHeaderOptional` only parses client-sent fields, and `NetworkSession` mixes acks and resends with server session logic.
 
+- [ ] Document how often an idle retail client sends EchoRequest, TimeSync and Flow (`ClientNet::UseTime`, `ClientFlowQueue` in `../acclient-AI-RE`).
 - [ ] Packet and flag definitions: `PacketHeaderFlags`, `GameMessageOpcode`, `GameEventType` and friends. These aren't in `ACE.Entity`.
 - [ ] Packet header read/write and checksum (Hash32, with the ISAAC-encrypted checksum when the flag is set).
 - [ ] Fragment splitting and reassembly for messages larger than one packet.
@@ -29,8 +31,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 
 ## Headless client: Mag-ACClient-cli
 
-- [ ] Document `acclient.exe`'s command-line arguments.
-- [ ] New console project producing `Mag-ACClient-cli`, parsing those arguments.
+- [x] Document `acclient.exe`'s command-line arguments (in the plan).
+- [ ] Milestones 1–6 in the plan.
 
 ## Entering the world
 
