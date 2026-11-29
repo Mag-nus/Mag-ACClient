@@ -2,14 +2,14 @@
 
 A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
 
-**Status:** planned, not started.
+**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo.
 
 ## Decisions
 
 - **Both directions.** Every type can be used by a client or a server. Names that assume the server's side are made neutral (see [Adapt](#adapt)).
 - **Retail defines client behavior.** What the client role sends, when, how often and in what format comes from the retail client ([Retail client behavior](#retail-client-behavior)), not from ACE's server code. ACE's code is the implementation. Code comments cite the retail function a behavior comes from, e.g. `// retail: ClientNet::LogonUseTime`.
 - **First pass is transport only:** packets, fragments, checksums, sequences, the reliable connection, enums and base message types. Individual messages are added as the client needs them, starting with login and the character list.
-- **Project:** `Source/ACE.Networking` in ACE, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Namespace `ACE.Networking` from phase 2 on. This repo copies it in like the other ACE libraries.
+- **Project:** `Source/ACE.Networking` in ACE, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Shared code is in `Common/`, namespace `ACE.Networking.Common`. This repo copies it in like the other ACE libraries.
 - **Fix ACE too.** A discrepancy or bug found in ACE's code is logged in [ACE-ISSUES.md](ACE-ISSUES.md) and fixed here and in ACE. The ACE fix is made from a session in `../ACE`. Most of them are in code this library takes from ACE (`PacketHeaderOptional`, `NetworkSession`).
 - **Stay diffable against ACE:** keep ACE's file and member names unless a rename is listed here.
 

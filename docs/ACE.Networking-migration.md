@@ -11,6 +11,12 @@ For an agent working in `../ACE` (the `Mag-nus/ACE` fork). Three PRs, one per ph
 
 ## Phase 1: create the library and move files
 
+**Done** on ACE branch `ace.networking-phase-1` (`b6cb11bca`), not yet merged into `origin/master`, and copied into this repo. It differs from the plan below:
+
+- The namespaces are already `ACE.Networking.Common.*`.
+- The files are under `ACE.Networking/Common/`, leaving room for `Client/` and `Server/` folders.
+- `MessageBuffer`, `MessageFragment` and `NetworkBundle` are public, and `Packet.Data` has a public setter, instead of using `InternalsVisibleTo`.
+
 A pure move: no bug fixes, renames, namespace changes or behavior changes. A trial of exactly this phase on a scratch copy built the whole solution with the same warnings and the same test results as the baseline.
 
 **Rules**
@@ -72,9 +78,7 @@ ACE.Server's behavior and its bytes on the wire stay the same. Start by adding c
 
 They must pass unchanged at the end.
 
-1. **Namespaces:** `ACE.Server.Network.*` becomes `ACE.Networking.*` for the moved files. Update the `using`s in ACE.Server and the tests.
-   - Logger names change with the namespaces. In the repo only `Log4NetConfigConverterTests` names `ACE.Server.Network`.
-   - Server admins' own log configs may name it too. Say so in the PR.
+1. **Namespaces:** done in phase 1 (`ACE.Networking.Common.*`). Logger names changed with them, so server admins' own log configs that name `ACE.Server.Network` need updating. Say so in the PR.
 2. **Role-neutral names**, from the Adapt table in [ACE.Networking.md](ACE.Networking.md#adapt):
    - `ClientPacket` → `InboundPacket` and `ServerPacket` → `OutboundPacket`, with their fragments; `ClientMessage` → `InboundMessage`.
    - `SessionConnectionData` → `ConnectionData`, with the ciphers named by direction: `CryptoClient` verifies inbound packets and `IssacServer` signs outbound ones.
