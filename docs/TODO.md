@@ -9,11 +9,13 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
 - [ ] Remove server-only code from `ACE.Common` that the client doesn't need (MySQL and database config, server config).
-- [ ] Load the `.dat` files from `Dats/` (or a configured path) at startup using `DatManager`.
+- [ ] Load the `.dat` files from `Dats/` (or a configured path) at startup using `DatManager`. Register `CodePagesEncodingProvider` first; the portal dat needs code page 1252.
+- [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
+- [ ] ACE.DatLoader: replace the three `MethodBase.GetCurrentMethod()` logger lookups with `typeof(...)`. They're its only Native AOT warnings. ACE.Common and ACE.Entity have more; an AOT publish of the CLI will show which ones it reaches.
 
 ## Next
 
-1. `ACE.Networking` library, derived from ACE.Server's `Network/` code. Plan: [ACE.Networking.md](ACE.Networking.md).
+1. `ACE.Networking` library, built in ACE in three PRs. Plan: [ACE.Networking.md](ACE.Networking.md); PR sequence: [ACE.Networking-migration.md](ACE.Networking-migration.md).
 2. Headless client `Mag-ACClient-cli`. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
 
 ## ACE.Networking: connect and log in
@@ -57,7 +59,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Rendering and UI
 
 - [ ] Choose a rendering stack.
-- [ ] Texture decoding that works without `System.Drawing` on Linux and macOS.
+- [ ] Texture decoding to raw pixels, without `System.Drawing`, so the UI client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
 - [ ] Terrain and buildings from `client_cell_1.dat`.
 - [ ] Models and animations from `client_portal.dat`.
 - [ ] UI: chat, character info, inventory.

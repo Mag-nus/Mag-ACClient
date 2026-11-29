@@ -14,6 +14,15 @@ What goes over the wire must match retail. Internal code may differ.
 
 When the work turns up a discrepancy or bug in ACE's code, we fix it in ACE too. See [docs/ACE-ISSUES.md](docs/ACE-ISSUES.md).
 
+## Platforms
+
+Both clients are cross-platform:
+
+- **Mag-ACClient-cli**, built first: Linux and Windows.
+- **The UI client**, later: Linux and Windows, and possibly web and mobile.
+
+So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platform notes](#platform-notes)). Web and mobile also need trim-safe code. Browsers can't send raw UDP, so a web client would need a relay to reach a server.
+
 ## Repository layout
 
 | Path | Contents |
@@ -23,7 +32,7 @@ When the work turns up a discrepancy or bug in ACE's code, we fix it in ACE too.
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md), [CLI client plan](docs/Mag-ACClient-cli.md), [ACE issues](docs/ACE-ISSUES.md), [references](docs/REFERENCES.md) to other AC clients |
+| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [ACE issues](docs/ACE-ISSUES.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
 
 ## Requirements

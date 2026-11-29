@@ -1,6 +1,6 @@
 # ACE.Networking plan
 
-A network protocol library for Asheron's Call, derived from ACE.Server's `Network/` folder (`../ACE/Source/ACE.Server/Network`, ACE commit `b5991b693`). The client is its first user.
+A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
 
 **Status:** planned, not started.
 
@@ -9,41 +9,34 @@ A network protocol library for Asheron's Call, derived from ACE.Server's `Networ
 - **Both directions.** Every type can be used by a client or a server. Names that assume the server's side are made neutral (see [Adapt](#adapt)).
 - **Retail defines client behavior.** What the client role sends, when, how often and in what format comes from the retail client ([Retail client behavior](#retail-client-behavior)), not from ACE's server code. ACE's code is the implementation. Code comments cite the retail function a behavior comes from, e.g. `// retail: ClientNet::LogonUseTime`.
 - **First pass is transport only:** packets, fragments, checksums, sequences, the reliable connection, enums and base message types. Individual messages are added as the client needs them, starting with login and the character list.
-- **Project:** `Source/ACE.Networking`, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Namespace `ACE.Networking`.
+- **Project:** `Source/ACE.Networking` in ACE, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Namespace `ACE.Networking` from phase 2 on. This repo copies it in like the other ACE libraries.
 - **Fix ACE too.** A discrepancy or bug found in ACE's code is logged in [ACE-ISSUES.md](ACE-ISSUES.md) and fixed here and in ACE. The ACE fix is made from a session in `../ACE`. Most of them are in code this library takes from ACE (`PacketHeaderOptional`, `NetworkSession`).
 - **Stay diffable against ACE:** keep ACE's file and member names unless a rename is listed here.
 
 ## From ACE.Server
 
-### Copy
+### Move
 
-Namespace change only.
-
-- `Packet`, `PacketHeader`, `PacketHeaderFlags`, `PacketHeaderFlagsUtil`, `PacketFragment`, `PacketFragmentHeader`
-- `GameMessageGroup`, `GameMessages/GameMessage`, `GameMessages/GameMessageOpcode`
-- `GameAction/GameActionType`, `GameEvent/GameEventType`
-- `Sequence/ISequence`, `Sequence/UIntSequence`
-- `Enum/NetAuthType`
+Phase 1 of the [migration plan](ACE.Networking-migration.md#phase-1-create-the-library-and-move-files) lists the 39 files that move unchanged.
 
 ### Adapt
 
 | ACE | ACE.Networking | Change |
 |---|---|---|
-| `ClientPacket` | `InboundPacket` | Drop `NetworkStatistics`. |
+| `ClientPacket` | `InboundPacket` | None beyond the rename. |
 | `ClientPacketFragment` | `InboundPacketFragment` | None beyond the rename. |
 | `ServerPacket` | `OutboundPacket` | None beyond the rename. |
 | `ServerPacketFragment` | `OutboundPacketFragment` | None beyond the rename. |
 | `ClientMessage` | `InboundMessage` | None beyond the rename. |
 | `PacketHeaderOptional` | same | Read and write every field in the [table below](#optional-header-fields). ACE only reads fields clients send and only writes Ack and Flow. |
 | `MessageBuffer`, `MessageFragment`, `NetworkBundle` | same | Use the renamed fragment types. |
-| `GameEvent/GameEventMessage` | same | Take the player GUID and event sequence as arguments instead of a server `Session`. |
 | `Packets/*` | same, minus `Inbound`/`Outbound` in names | Each handshake packet gets both a reader and a writer. |
 | `SessionConnectionData` | `ConnectionData` | Server role generates the seeds and cookie; client role takes them from ConnectRequest. |
 | `NetworkSession` | `NetworkConnection` | Keep the reliability core: ordering, NAKs, the resend cache, ack and time sync timers, reassembly, bundling. Replace server calls with events (message received, disconnected) and an injected clock in place of `Timers.PortalYearTicks`. The client role uses retail timings, which differ from ACE's server values. |
 
-### Leave out
+### Stays in ACE.Server
 
-Server-only: `Session`, `ConnectionListener`, `SocketManager`, `Managers/*`, `Handlers/*`, `NetworkStatistics`, the speed-hack check in `NetworkSession.VerifyEcho`, `GameMessageAttribute`, `GameActionAttribute`, `ChatPacket`, `Motion/*`, `Structure/*`, and all individual messages, events and actions. A small UDP transport replaces the listeners.
+`Session`, `ConnectionListener`, `SocketManager`, `Managers/*`, `Handlers/*`, `GameMessageAttribute`, `GameActionAttribute`, `GameEventMessage`, `ChatPacket`, `Motion/*`, `Structure/*`, and all individual messages, events and actions. The speed-hack check in `NetworkSession.VerifyEcho` is server-role only. The client role gets its own small UDP transport.
 
 ## Optional header fields
 
@@ -122,10 +115,12 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 
 ## Steps
 
-1. Create the project and add it to `Mag-ACClient.slnx`. Bring over the [Copy](#copy) files and build.
-2. Optional header, inbound and outbound packets. Add unit tests: pack/unpack round trips and checksums.
-3. Handshake packets, both readers and writers.
-4. `NetworkConnection` and the UDP transport.
-5. **Milestone:** log in to a local ACE server and receive the character list as a raw message.
+Three PRs in ACE, in the [migration plan](ACE.Networking-migration.md):
+
+1. Create the library and move the files, unchanged.
+2. Renames, and decouple `NetworkSession` from the server.
+3. Add the client role. **Milestone:** log in to a local ACE server and receive the character list.
+
+Then copy the library into this repo.
 
 Next comes `Mag-ACClient-cli` (see [TODO](TODO.md)).

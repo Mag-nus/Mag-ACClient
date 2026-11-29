@@ -15,6 +15,7 @@ A headless, command-line Asheron's Call client. Built on [ACE.Networking](ACE.Ne
 - Behave like the retail client on the wire: the same messages, order, timing and format. [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE) is the reference, and ACE's libraries do the work. See [Retail behavior](#retail-behavior).
 - Low memory and CPU per session, so one process can run many sessions.
 - Command line only. No graphics, sound, input devices or movement keys.
+- Runs on Linux and Windows.
 - Same arguments and config files as `acclient.exe`. If the config files prove too restrictive, this may change.
 - `acclient.exe`'s chat and slash commands.
 - Server prompts (character select, yes/no) shown as terminal selectors.
@@ -86,8 +87,14 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 
 ## Dat files
 
-- **Iteration numbers:** read from the dat file headers only. The server's DDD check compares them.
-- **Other data:** specific tables, such as spell names and string tables, are loaded lazily when a feature needs them. They're shared by every session in the process.
+- **Iteration numbers:** read from each dat's iteration file (`0xFFFF0001`, not the header). The server's DDD check compares them.
+- **Cost with ACE.DatLoader as it is:**
+  - It finds a file only by loading the dat's whole directory first.
+  - Opening all three dats took 1.75 s and added 100 MB of managed heap. Most of that is the cell dat's 805,348 entries; without the cell dat it was 0.33 s and 15 MB.
+  - Measured once per process, on the VM, dats on the shared folder, warm file cache.
+  - A single-file lookup would avoid this (see the TODO).
+- **Host setup:** register `CodePagesEncodingProvider` before `DatManager.Initialize`, or opening the portal dat throws (it needs code page 1252).
+- **Other data:** ACE.DatLoader loads 14 portal tables (spells, skills, XP and others) when it opens the dat. Anything else, such as string tables, is read when a feature needs it. All of it is cached for the process and shared by every session.
 - **No graphics:** textures, models and terrain are never loaded.
 - **Without dats:** the client reports configured iteration numbers and shows raw IDs instead of names.
 
