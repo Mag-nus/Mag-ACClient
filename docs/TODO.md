@@ -20,7 +20,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ACE.Server's network code is written from the server's side: `PacketHeaderOptional` only parses client-sent fields, and `NetworkSession` mixes acks and resends with server session logic.
 
-- [ ] Document how often an idle retail client sends EchoRequest, TimeSync and Flow (`ClientNet::UseTime`, `ClientFlowQueue` in `../acclient-AI-RE`).
+- [x] Document how often an idle retail client sends EchoRequest, TimeSync and Flow (in the ACE.Networking plan).
 - [ ] Packet and flag definitions: `PacketHeaderFlags`, `GameMessageOpcode`, `GameEventType` and friends. These aren't in `ACE.Entity`.
 - [ ] Packet header read/write and checksum (Hash32, with the ISAAC-encrypted checksum when the flag is set).
 - [ ] Fragment splitting and reassembly for messages larger than one packet.

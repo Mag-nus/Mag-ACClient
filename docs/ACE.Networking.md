@@ -9,8 +9,8 @@ A network protocol library for Asheron's Call, derived from ACE.Server's `Networ
 - **Both directions.** Every type can be used by a client or a server. Names that assume the server's side are made neutral (see [Adapt](#adapt)).
 - **Retail defines client behavior.** What the client role sends, when, how often and in what format comes from the retail client ([Retail client behavior](#retail-client-behavior)), not from ACE's server code. ACE's code is the implementation. Code comments cite the retail function a behavior comes from, e.g. `// retail: ClientNet::LogonUseTime`.
 - **First pass is transport only:** packets, fragments, checksums, sequences, the reliable connection, enums and base message types. Individual messages are added as the client needs them, starting with login and the character list.
-- **Project:** `Source/ACE.Networking`, netstandard2.0, LangVersion 14, references `ACE.Common` and `ACE.Entity`. Namespace `ACE.Networking`.
-- **Fix ACE too.** A discrepancy or bug found in ACE's code is logged in [ACE-ISSUES.md](ACE-ISSUES.md) and fixed both here and in `../ACE`. Issues 1–3 there affect code this library takes from ACE.
+- **Project:** `Source/ACE.Networking`, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Namespace `ACE.Networking`.
+- **Fix ACE too.** A discrepancy or bug found in ACE's code is logged in [ACE-ISSUES.md](ACE-ISSUES.md) and fixed here and in ACE. The ACE fix is made from a session in `../ACE`. Most of them are in code this library takes from ACE (`PacketHeaderOptional`, `NetworkSession`).
 - **Stay diffable against ACE:** keep ACE's file and member names unless a rename is listed here.
 
 ## From ACE.Server
@@ -49,7 +49,7 @@ Server-only: `Session`, `ConnectionListener`, `SocketManager`, `Managers/*`, `Ha
 
 Fields follow the packet header in ascending bit order. **Client** shows what the client must do to talk to ACE: read what ACE sends (R), write what ACE reads (W). Fields marked — are parsed only so the rest of the packet stays aligned. Sizes come from aclogview's `PacketHeaders.cs`. The retail details are in acclient-AI-RE `02-networking.md` §2.
 
-Retail never sends or handles `0x400` or `0x8000`. ACE names `0x8000` "Disconnect", but retail disconnects with NetErrorDisconnect (`0x200000`).
+Retail never sends `0x400`. It sends an empty `0x8000` when logging off (`ClientNet::LogOffServer`), which ACE calls Disconnect. acclient-AI-RE §2 says `0x8000` is never sent; that's wrong.
 
 | Flag | Bit | Bytes | Client |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Retail never sends or handles `0x400` or `0x8000`. ACE names `0x8000` "Disconnec
 | RequestRetransmit (NAK) | 0x1000 | 4 + 4 per sequence | R/W |
 | RejectRetransmit | 0x2000 | 4 + 4 per sequence | R/W |
 | AckSequence | 0x4000 | 4 | R/W |
-| (unnamed; ACE: Disconnect) | 0x8000 | 0 | — |
+| (unnamed; ACE: Disconnect) | 0x8000 | 0 | W |
 | LoginRequest | 0x10000 | rest of packet | W |
 | WorldLoginRequest | 0x20000 | 8 | W |
 | ConnectRequest | 0x40000 | 32 | R |
@@ -109,9 +109,16 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 
 - No data for 140 s means the connection is dead (`ClientNet::ProcessConnection`).
 - A dropped world connection reconnects through the referral path. Referrals retry every 0.333 s, about 840 times.
-- The client disconnects with NetErrorDisconnect (`0x200000`).
+- Logging off sends an empty `0x8000` to every connection: plain checksum, seqID 0 (`ClientNet::LogOffServer`).
+- `0x200000` (an 8-byte NetError) goes out only in reply to the server's own, or after the 140 s timeout (`FlowQueue::Empty`).
 
-**Not yet in acclient-AI-RE:** how often an idle client sends EchoRequest, TimeSync and Flow. Derive these from `ClientNet::UseTime` and `ClientFlowQueue` in the decompilation before implementing them.
+**Idle cadence and checksums** (decompilation, matched against the captures cited in [ACE-ISSUES.md](ACE-ISSUES.md))
+
+- The local interval advances every 0.5 s (`FlowQueue::Empty`), starts at 1, and goes in `interval_`. `iteration_` echoes the server's value from ConnectRequest.
+- Every 6 intervals (3 s), TimeSync (client time) and EchoRequest are queued together (`ClientFlowQueue::IncrementLocalInterval`). They ride the next sequenced packet, so on the wire the gaps are mostly 2 s and 4 s.
+- Every 220 intervals (110 s), CICMDCommand `{1, 0}` goes to port + 1 with a plain checksum and seqID 0.
+- Flow `{bytes received, previous remote interval}` is queued whenever a packet arrives with a newer remote `interval_` (`SharedNet::ProcessNewRemoteInterval`).
+- A packet gets an encrypted checksum and a new seqID if it carries fragments or a non-disposable header: TimeSync, EchoRequest, Flow, NetErrorDisconnect. Otherwise it has a plain checksum and the last seqID sent; a NAK or PAK on its own is plain (`NetPacket::AddOptionalHeader`, `FlowQueue::TransmitNewPackets`).
 
 ## Steps
 

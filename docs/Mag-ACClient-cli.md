@@ -41,7 +41,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
   - Room IDs come from `SetTurbineChatChannels` (event `0x295`).
   - Tells, fellowship chat and local speech don't use Turbine chat.
 - **Character list:** an allowed-slots value of −1 means 20.
-- **Idle traffic:** the CLI never moves, so it should send exactly what a retail client standing still sends. The cadence isn't documented yet (see the ACE.Networking open item).
+- **Idle traffic:** the CLI never moves, so it should send exactly what a retail client standing still sends. The cadence is in the [ACE.Networking plan](ACE.Networking.md#retail-client-behavior).
 - **Code comments** cite the retail source, e.g. `// retail: CPlayerSystem 110 s login watchdog`.
 
 ## Command-line arguments

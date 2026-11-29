@@ -1,42 +1,87 @@
 # ACE issues
 
-Discrepancies from retail and bugs found in ACE's code while building the client. We fix them in ACE too, not just in our copies.
+Open discrepancies from retail and bugs in ACE's networking code, found while building the client. We fix them in ACE too, not just in our copies.
 
 **Process**
 
-1. **Log** the issue here: what ACE does, what retail does (cite acclient-AI-RE), and the impact.
-2. **Confirm** it against the decompilation and, where possible, a packet capture or a test.
-3. **Fix** it in `../ACE` (the `Mag-nus/ACE` fork), one branch per fix so each can become its own PR to `ACEmulator/ACE`. Apply the same fix to this repo's copies (`Source/ACE.*`, ACE.Networking).
-4. **Record** the branch or PR here.
+1. **Log** the issue here: what ACE does, what retail does (cite acclient-AI-RE or a capture), and the impact.
+2. **Confirm** it against the decompilation and, where possible, a retail capture from `../resources/Logs Unpacked/` or a test.
+3. **Fix** it in both places:
+   - this repo's ACE-derived code;
+   - ACE (the `Mag-nus/ACE` fork), from a session working in `../ACE`: one branch per fix, based on `origin/master`. Sessions in this repo treat `../ACE` as read-only.
+4. **Delete** the entry once the fix is merged. Analysis that turned out clean stays under [Checked, no issue](#checked-no-issue).
 
-Status is one of: **Candidate**, **Confirmed**, **Fixed**.
+**Status** is Confirmed (read in both codebases, or seen in a capture), Candidate (needs a capture or a test) or Latent (wrong, but nothing retail does triggers it). **Ease** is a judgment; dependents were checked only where stated.
+
+**Captures** cited below, in `../resources/Logs Unpacked/02-01-2017/`, summarized with `tools/acpcap.py`:
+
+- A: `Asherons-Call-1/pkt_2017-1-29_1485716588_log.pcap`
+- B: `Asherons-Call-5/pkt_2017-1-31_1485861182_log.pcap`
+- C: `baron-of-colier-random-last-day/pkt_2017-1-30_1485816047_log.pcap`
 
 ## 1. EchoResponse holding time is wrong
 
-- **Status:** Confirmed. What reads the round-trip averages isn't traced yet.
+- **Status:** Confirmed, in code and captures. What retail does with its round-trip averages isn't traced.
 - **ACE:** `NetworkSession.WriteOptionalHeaders` writes `(float)Timers.PortalYearTicks - bundle.ClientTime` as the second float.
-- **Retail:** the second float is the holding time: how long the responder held the request before replying (`CEchoResponseHeader::UpdateTimeSensitivePayload`, acclient.c:369838). The client computes round-trip time as `local_time - LocalTime - HoldingTime` and adds it to its link-status averages (`ClientNet::ProcessOptionalHeader`, acclient.c:372736–372743).
+- **Retail:** the second float is the holding time: how long the responder held the request before replying (`CEchoResponseHeader::UpdateTimeSensitivePayload`, acclient.c:369838). Retail servers send 0 to 21 s, median about 1 s (A–C). The client computes round-trip time as `local_time - LocalTime - HoldingTime` and adds it to its link-status averages (`ClientNet::ProcessOptionalHeader`, acclient.c:372736–372743).
 - **Impact:** every round-trip sample a retail client takes against ACE is wrong.
-- **Fix:** record when the EchoRequest arrived, and send the elapsed time.
+- **Fix:** record when the EchoRequest arrived (`FlagEcho`) and send the elapsed seconds.
+- **Ease:** easy, about 10 lines in `NetworkSession` and `NetworkBundle`. The other reader of the echo time, `VerifyEcho`, uses only the client's time and isn't affected.
 
-## 2. NetErrorDisconnect payload isn't parsed
+## 2. NAKs in encrypted-checksum packets are ignored
 
-- **Status:** Candidate. Confirm the payload size with a capture or a retail client against ACE.
-- **ACE:** `PacketHeaderOptional.Unpack` has no case for `0x200000`, so its payload is left out of the optional-header checksum. `NetworkSession.ProcessPacket` checks the flag only after `VerifyCRC`.
-- **Retail:** sends `0x200000` with a packed `NetError` (`ID_NetError_None`) when the connection is closing (acclient.c:376050–376054). aclogview reads 8 bytes.
-- **Expected impact:** the checksum fails and ACE drops the packet, so the session waits for its timeout instead of ending immediately.
-- **Fix:** parse NetError (`0x100000`) and NetErrorDisconnect (`0x200000`), 8 bytes each.
+- **Status:** Confirmed, in code and captures. The delay it causes isn't measured.
+- **ACE:** `NetworkSession.ProcessPacket` reads `RetransmitData` only from plain-checksum packets.
+- **Retail:** a NAK on its own goes out with a plain checksum. But it shares a packet with whatever else is waiting, and TimeSync, EchoRequest, Flow or fragments make that packet encrypted (`NetPacket::AddOptionalHeader`, acclient.c:376819; `FlowQueue::TransmitNewPackets`, 375138). In A–C, 57 of the client's 106 NAKs were in encrypted packets.
+- **Expected impact:** ACE resends nothing for those NAKs. The client repeats the NAK every 0.6 s while the gap remains (`ClientNet::ProcessConnection`), so recovery waits for a NAK that goes out alone.
+- **Fix:** read `RetransmitData` in both checksum modes, before reordering, and keep processing the rest of an encrypted packet.
+- **Ease:** easy, about 10 lines in `ProcessPacket`. A resent copy of an encrypted packet would then trigger the resends again; that looks harmless but isn't checked.
 
-## 3. LoginRequest read uses the wrong offset
+## 3. A resent LoginRequest aborts the handshake
 
-- **Status:** Confirmed by reading the code. Low priority.
+- **Status:** Candidate. Both behaviors are confirmed; the failed login isn't reproduced yet.
+- **Retail:** resends LoginRequest every 2.0 s, up to 20 times, until a ConnectRequest arrives (`ClientNet::LogonUseTime`, acclient.c:372262).
+- **ACE:** a LoginRequest for a session still waiting in `AuthConnectResponse` removes the session, on the assumption that the ConnectRequest was corrupted (`NetworkManager.ProcessPacket`). It then still passes the packet to the removed session.
+- **Expected impact:** if the ConnectRequest is lost or takes more than 2 s, the client's resend kills the session. The client's ConnectResponse then matches no session, and the login fails.
+- **Fix:** resend the existing session's ConnectRequest instead of removing the session.
+- **Ease:** moderate. The change is small, but it's in the handshake, and what the removed session does with the packet isn't traced. Needs a test that drops the first ConnectRequest.
+
+## 4. ACE can't follow a sequence gap over 256
+
+- **Status:** Confirmed by reading both. Low priority.
+- **ACE:** `CryptoSystem.Search` looks at most 256 checksum keys ahead. `NetworkSession.DoRequestForRetransmission` ends the session (`AbnormalSequenceReceived`) when a packet is more than 256 past the next expected one.
+- **Retail:** `SharedNet::SeqIDSanityCheck` (acclient.c:371343) accepts packets up to `0x7FFF` ahead, and drops ones beyond that without ending the connection.
+- **Impact:** a client that loses more than 256 packets in a row is disconnected instead of recovering.
+- **Fix:** track checksum keys by sequence number, as retail does (`m_SeqIDsWeNAKed`), instead of searching a fixed window.
+- **Ease:** hard. It changes how ACE matches checksum keys. The two limits above interact, and that interaction isn't traced.
+
+## 5. NetErrorDisconnect payload isn't parsed
+
+- **Status:** Latent.
+- **ACE:** `PacketHeaderOptional.Unpack` has no case for `0x200000`, so its payload is left out of the checksum and the packet fails `VerifyCRC`.
+- **Retail:** the client sends `0x200000` only in reply to the server's own, or after 140 s with no data (`ClientNet::ProcessConnection` state 6, then `FlowQueue::Empty`, acclient.c:376050). In B the server sends one with a NetError and the client replies with zeros 0.6 s later; both payloads are 8 bytes.
+- **Impact:** none found. ACE never sends `0x200000`, and by 140 s its own 60 s session timeout has ended the session.
+- **Fix and ease:** easy: parse NetError (`0x100000`) and NetErrorDisconnect (`0x200000`), 8 bytes each, between ConnectResponse and CICMDCommand. That turns on `Session.Terminate(ClientSentNetworkErrorDisconnect)`, which has never run; test it.
+
+## 6. LoginRequest read uses the wrong offset
+
+- **Status:** Latent.
 - **ACE:** `PacketHeaderOptional.Unpack` calls `reader.BaseStream.Read(loginBytes, (int)position, (int)length)`. That passes the stream position as the offset into the destination buffer.
 - **Impact:** it only works when LoginRequest is the first optional field. Retail's logon packet carries only `0x10000` (acclient.c:371698–371710), so it never triggers.
-- **Fix:** use offset 0.
+- **Fix and ease:** trivial; pass offset 0.
 
-## 4. `0x8000` is named Disconnect
+## Checked, no issue
 
-- **Status:** Confirmed. Low priority.
-- **ACE:** names `0x8000` `Disconnect` and ends the session when it's set.
-- **Retail:** never sends or handles `0x8000`. It disconnects with `0x200000` (acclient-AI-RE `02-networking.md` §2).
-- **Impact:** none with retail clients, but the name is misleading.
+- **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.
+- **Resent ConnectResponses:** retail resends every 0.333 s. After the first, ACE's session has left `AuthConnectResponse`, so the rest match nothing and are dropped quietly.
+- **Queue 7:** ACE's only message on a queue retail doesn't register, `GameMessageAutonomousPosition`, is never sent (commented out at `Player.cs:686`).
+- **Resend checksums:** retail computes the header checksum at send time over the header as sent, flags included (acclient.c:369247; `FlowQueue::TransmitAcks` keeps only the payload checksum). ACE recomputes it the same way after setting `Retransmission`.
+- **ServerSwitch:** ACE never sends one (`PacketOutboundServerSwitch` is never constructed). The client then takes its current server from the first ConnectRequest (acclient.c:373306–373309), which is right for one server. Retail servers send one after each world connect, with a rising sequence number (A). The dead class's payload `{0x18, 0}` fits retail's `{dwSeqNo, Type}`; its "server ID" comment is wrong.
+- **Fragment blob IDs:** ACE sets `Id = 0x80000000`: ephemeral, ordering type 0, stamp 0. Retail servers mix ephemeral and not, with type 3, their server ID and real stamps (A–C). The client doesn't need them. Every queue 9 blob goes through `HandleOrderingForBlob`, which orders by the `0xF7B0` header in the payload (acclient.c:395454, 395570). Ephemeral dedup (`FragIsObsoleteEmphemeral`) is keyed on the sequence ID, which ACE never reuses, so it drops nothing.
+- **Flow:** the client ignores Flow it receives (`ClientNet::ProcessOptionalHeader` returns at `0x8000000`, and `SharedNet` has no case), so ACE not sending it has no effect. Retail servers do send it (A–C). ACE ignoring the client's Flow affects only ACE's own pacing.
+- **`interval_`:** retail servers advance it every 0.5 s per connection, from 0 (A–C); ACE writes `(ushort)` seconds. The client only checks that it's newer, to decide when to send Flow (acclient.c:372137), and ACE ignores Flow.
+- **CICMDCommand:** the client sends `{1, 0}` to port + 1 every 110 s (A–C). ACE accepts and ignores it (`NetworkManager`). What a retail server did with it is unknown.
+
+## Not yet checked
+
+- **`iteration_` on reconnect:** retail servers vary it between connections (1 to 25 in A–C, not always rising); ACE always writes 1. Within a connection the client only needs it to stay the same. But the client ignores a ConnectRequest whose iteration matches a still-live connection to the same server ID (`ClientNet::HandleConnectionRequest`, acclient.c:373248–373253). Whether a retail client can reconnect to ACE while its old connection is live isn't traced.

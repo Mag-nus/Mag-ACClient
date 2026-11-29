@@ -1,0 +1,31 @@
+# Mag-ACClient
+
+An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.*`). The root `../CLAUDE.md` applies too. This file holds this repo's additions.
+
+## Retail defines the client's behavior
+
+- The retail client decides which messages the client sends, in what order, how often and in what format. ACE's libraries do the work.
+- Reference: `../acclient-AI-RE`. Start at `2013-09 11.4186/docs/02-networking.md`; `acclient.c` is the decompilation.
+- Source of truth for the wire: `../resources/Logs Unpacked/`, thousands of retail client/server captures (`.pcap`, 43 GB). Sample a few files; don't search the whole tree. `tools/acpcap.py` summarizes a capture's transport behavior.
+- Look a behavior up there before implementing any send path, timer or format. If the notes don't cover it, derive it from the decompilation and say so. Don't fill the gap from ACE's server code: its values differ from retail's (ACE throttles NAKs to 1 s, retail to 0.6 s).
+- What goes over the wire must match retail. Internal code may differ.
+- Cite the retail source in a short comment: `// retail: ClientNet::LogonUseTime`.
+
+## ACE discrepancies
+
+- Log each discrepancy from retail, or bug, found in ACE's code in `docs/ACE-ISSUES.md`, following its process. It's a findings doc: open entries only.
+- Fix it in this repo's copy. The ACE fix is made from a session in `../ACE`; sessions here treat `../ACE` as read-only.
+
+## Code from ACE
+
+- Keep it close to ACE, so fixes move easily between the two: ACE's file and member names, four-space indentation. Planned renames are listed in `docs/ACE.Networking.md`.
+
+## Docs
+
+- `docs/TODO.md` tracks pending work. Check items off as they land.
+- Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`. Other AC clients: `docs/REFERENCES.md`.
+- `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
+
+## Build
+
+`dotnet build Source/Mag-ACClient/Mag-ACClient.slnx`. All projects target net10.0.
