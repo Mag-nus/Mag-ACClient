@@ -2,7 +2,7 @@ using System;
 
 using ACE.Networking.Client.Messages;
 
-namespace ACE.Networking.Client
+namespace Mag_ACClient.Core
 {
     /// <summary>
     /// An object the server has told the client about, as it was when it was read from an <see cref="ObjectTable"/>.

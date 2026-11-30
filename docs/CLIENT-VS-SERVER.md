@@ -1,6 +1,6 @@
 # Client and server code: what differs and what could be shared
 
-The client code in `Source/ACE.Networking/Client/` often does the same job as ACE's code with a type of its own. This doc tracks each such pair, so the two can be unified later.
+The client code in `Source/ACE.Networking/Client/` and `Source/Mag-ACClient.Core/` often does the same job as ACE's code with a type of its own. This doc tracks each such pair, so the two can be unified later.
 
 - **Keep it current.** Add a row when a new client type mirrors one of ACE's. Delete a row once the pair is unified.
 - **Where ACE's code is:**
@@ -66,7 +66,7 @@ Client types are in `Client/Messages/`.
 | Weenie description | `WeenieDescription` | None: `WorldObject.SerializeCreateObject` writes from the object | |
 | Sequences | `ObjectSequences` | `Sequence/SequenceType`, `SequenceManager` in `Common/` | The same nine in the same order: named values in the client, enum values 0 to 8 in ACE. |
 | House restrictions | `HouseRestrictions` | `RestrictionDB` in ACE.Server `Network/Structure` | ACE's is built from a `House` and only writes. |
-| The objects a client knows | `ObjectTable`, `KnownObject` | `ObjectMaint` in ACE.Server `Physics/Common`, over `WorldObject` | ACE keeps, for each player, which objects that player's client knows, to decide what to send, and mirrors the client's 25 s rule for forgetting them. The client's table follows what it was sent. |
+| The objects a client knows | `ObjectTable`, `KnownObject`, in `Mag-ACClient.Core` | `ObjectMaint` in ACE.Server `Physics/Common`, over `WorldObject` | ACE keeps, for each player, which objects that player's client knows, to decide what to send, and mirrors the client's 25 s rule for forgetting them. The client's table follows what it was sent. |
 | Sequence numbers | `ObjectSequences.IsNewer` | `SequenceManager` in `Common/Sequence` | ACE issues the numbers; whether it also compares them wasn't read. |
 | Movement data | Kept as bytes | ACE.Server `Network/Motion/` | The client doesn't read it yet. |
 | The client's own movement state | `MovementMessages.WriteStandingStill` | `MoveToState` and `RawMotionState` in ACE.Server `Network/Motion/` | The client writes the one case of standing still. ACE reads every case, into types that hold a `WorldObject`. |

@@ -72,7 +72,6 @@ namespace ACE.Networking.Client
 
             account = options.Connection.Account;
             startTimestamp = this.timeProvider.GetTimestamp();
-            Objects = new ObjectTable(options.ObjectTracking);
             Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
         }
 
@@ -106,12 +105,6 @@ namespace ACE.Networking.Client
         public ChannelReader<InboundMessage> Messages => messages.Reader;
 
         /// <summary>
-        /// The objects the server has told the client about in this world session.
-        /// <see cref="ClientSessionOptions.ObjectTracking"/> sets how many of them are kept.
-        /// </summary>
-        public ObjectTable Objects { get; }
-
-        /// <summary>
         /// Game events held back because an earlier one, or the character's own object, hasn't arrived yet.
         /// </summary>
         public int HeldGameEvents => events.HeldCount;
@@ -138,8 +131,9 @@ namespace ACE.Networking.Client
 
             State = ClientSessionState.LoggingIn;
 
-            await Connection.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            // The pump runs from the start, so that the session's messages end with the connection even if it never connects.
             pump = PumpAsync();
+            await Connection.ConnectAsync(cancellationToken).ConfigureAwait(false);
 
             Characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             State = ClientSessionState.CharacterSelect;
@@ -182,7 +176,6 @@ namespace ACE.Networking.Client
                     physics.Reset();
                     events.Reset(characterId);
                     carried.Start(characterId);
-                    Objects.Reset(characterId);
                     movementStateSent = false;
                     worldQueriesSent = false;
 
@@ -244,6 +237,9 @@ namespace ACE.Networking.Client
         {
             await Connection.DisposeAsync().ConfigureAwait(false);
             await pump.ConfigureAwait(false);
+
+            // A session that was never started has no pump to end its messages.
+            messages.Writer.TryComplete();
         }
 
         /// <summary>
@@ -269,8 +265,6 @@ namespace ACE.Networking.Client
 
                     foreach (var message in ready)
                     {
-                        Objects.Process(message, now);
-
                         if (!carried.Process(message))
                             SessionLog.CarriedListNotRead(logger, account);
 

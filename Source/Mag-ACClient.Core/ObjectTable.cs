@@ -3,10 +3,11 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
+using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Common.GameMessages;
 
-namespace ACE.Networking.Client
+namespace Mag_ACClient.Core
 {
     /// <summary>
     /// The objects the server has told the client about: which exist, what they are and where.
@@ -58,7 +59,7 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
-        /// The session's own character, or 0 before it has entered the world.
+        /// The client's own character, or 0 before it has entered the world.
         /// </summary>
         public uint PlayerId
         {
@@ -72,7 +73,7 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
-        /// The session's own character, or null until its object has arrived.
+        /// The client's own character, or null until its object has arrived.
         /// </summary>
         public KnownObject Player
         {

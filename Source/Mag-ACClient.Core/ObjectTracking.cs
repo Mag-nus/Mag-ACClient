@@ -1,9 +1,9 @@
 using System;
 
-namespace ACE.Networking.Client
+namespace Mag_ACClient.Core
 {
     /// <summary>
-    /// How much of the world a session keeps track of.
+    /// How much of the world a <see cref="GameClient"/> keeps track of.
     /// Tracking everything costs memory for every object near the character.
     /// </summary>
     public enum ObjectTracking
@@ -14,7 +14,7 @@ namespace ACE.Networking.Client
         None,
 
         /// <summary>
-        /// The session's own character.
+        /// The client's own character.
         /// </summary>
         OwnCharacter,
 

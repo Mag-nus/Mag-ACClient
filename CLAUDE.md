@@ -29,6 +29,7 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 - Every file has `using System;`, whether or not it needs it yet.
 - Comments: one sentence per line, wrapped at 150 columns.
 - New client networking code goes in `Source/ACE.Networking/Client/`. Leave `Common/` as ACE has it.
+- Client logic that isn't the protocol, such as the state of the world, goes in `Source/Mag-ACClient.Core/` (namespace `Mag_ACClient.Core`). It must not be needed by anything in `ACE.Networking`, which is to be carried into ACE.
 
 ## Docs
 
@@ -41,6 +42,8 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 
 `dotnet build Source/Mag-ACClient/Mag-ACClient.slnx`. All projects target net10.0.
 
-`dotnet test Source/ACE.Networking.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
+`dotnet test Source/ACE.Networking.Tests` and `dotnet test Source/Mag-ACClient.Core.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
 
-To run the message readers over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader.
+To run the message readers, or the object table, over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader or the table.
+
+`Mag-ACClient.Core.Tests` references the `ACE.Networking.Tests` project for its helpers. Keep a helper that both use in a file of its own there.

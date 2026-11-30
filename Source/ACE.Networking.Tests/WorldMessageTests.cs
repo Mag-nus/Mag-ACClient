@@ -194,6 +194,35 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void Distance_CrossesLandblocks()
+        {
+            var a = new WorldPosition(0xA9B40019, new Vector3(10, 20, 5), Quaternion.Identity);
+            var b = new WorldPosition(0xA9B4001A, new Vector3(13, 24, 5), Quaternion.Identity);
+            Assert.AreEqual(5.0f, a.DistanceTo(b), 0.001f);
+            Assert.IsTrue(a.IsInWorld);
+            Assert.IsFalse(new WorldPosition(0, Vector3.Zero, Quaternion.Identity).IsInWorld);
+
+            // One landblock east and one north: 192 metres each way.
+            var c = new WorldPosition(0xAAB50001, new Vector3(10, 20, 5), Quaternion.Identity);
+            Assert.AreEqual(192.0f * MathF.Sqrt(2), a.DistanceTo(c), 0.01f);
+            Assert.AreEqual(a.DistanceTo(c), c.DistanceTo(a), 0.001f);
+        }
+
+        [TestMethod]
+        public void SequenceNumbers_WrapAround()
+        {
+            Assert.IsTrue(ObjectSequences.IsNewer(7, 8));
+            Assert.IsFalse(ObjectSequences.IsNewer(7, 7));
+            Assert.IsFalse(ObjectSequences.IsNewer(8, 7));
+
+            // The number after 0xFFFF is 0, and half the range back is older, not newer.
+            Assert.IsTrue(ObjectSequences.IsNewer(0xFFFF, 0));
+            Assert.IsFalse(ObjectSequences.IsNewer(0, 0xFFFF));
+            Assert.IsTrue(ObjectSequences.IsNewer(0xFFFE, 2));
+            Assert.IsFalse(ObjectSequences.IsNewer(2, 0x9000));
+        }
+
+        [TestMethod]
         public void ContainerContents_Read()
         {
             var message = TestMessages.Build(GameMessageOpcode.GameEvent, writer =>

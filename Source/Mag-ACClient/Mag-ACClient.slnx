@@ -4,5 +4,7 @@
   <Project Path="../ACE.Entity/ACE.Entity.csproj" />
   <Project Path="../ACE.Networking/ACE.Networking.csproj" />
   <Project Path="../ACE.Networking.Tests/ACE.Networking.Tests.csproj" />
+  <Project Path="../Mag-ACClient.Core/Mag-ACClient.Core.csproj" />
+  <Project Path="../Mag-ACClient.Core.Tests/Mag-ACClient.Core.Tests.csproj" />
   <Project Path="Mag-ACClient.csproj" />
 </Solution>

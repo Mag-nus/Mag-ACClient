@@ -6,8 +6,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
+using ACE.Networking.Tests;
 
-namespace ACE.Networking.Tests
+namespace Mag_ACClient.Core.Tests
 {
     /// <summary>
     /// The retail client's rules for which creates, deletes and position updates to act on.
@@ -185,11 +186,6 @@ namespace ACE.Networking.Tests
             // The creation after 0xFFFF is 0.
             Create(Drudge, instance: 0, position: 1, teleport: 0, Here, "Again");
             Assert.AreEqual("Again", Get(Drudge).Name);
-
-            Assert.IsTrue(ObjectSequences.IsNewer(0xFFFF, 0));
-            Assert.IsFalse(ObjectSequences.IsNewer(0, 0xFFFF));
-            Assert.IsFalse(ObjectSequences.IsNewer(7, 7));
-            Assert.IsTrue(ObjectSequences.IsNewer(7, 8));
         }
 
         [TestMethod]
@@ -266,19 +262,6 @@ namespace ACE.Networking.Tests
 
             Assert.IsTrue(table.Contains(Drudge));
             Assert.IsFalse(Get(Drudge).Position.IsInWorld);
-        }
-
-        [TestMethod]
-        public void Distance_CrossesLandblocks()
-        {
-            var a = new WorldPosition(0xA9B40019, new Vector3(10, 20, 5), Quaternion.Identity);
-            var b = new WorldPosition(0xA9B4001A, new Vector3(13, 24, 5), Quaternion.Identity);
-            Assert.AreEqual(5.0f, a.DistanceTo(b), 0.001f);
-
-            // One landblock east and one north: 192 metres each way.
-            var c = new WorldPosition(0xAAB50001, new Vector3(10, 20, 5), Quaternion.Identity);
-            Assert.AreEqual(192.0f * MathF.Sqrt(2), a.DistanceTo(c), 0.01f);
-            Assert.AreEqual(a.DistanceTo(c), c.DistanceTo(a), 0.001f);
         }
 
         private void Create(uint objectId, ushort instance, ushort position, ushort teleport, uint cell, string name = "Object")
