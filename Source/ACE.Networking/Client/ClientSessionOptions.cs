@@ -1,0 +1,33 @@
+using System;
+
+using ACE.Networking.Client.Messages;
+
+namespace ACE.Networking.Client
+{
+    /// <summary>
+    /// What a <see cref="ClientSession"/> needs.
+    /// </summary>
+    public sealed class ClientSessionOptions
+    {
+        public required ClientConnectionOptions Connection { get; init; }
+
+        /// <summary>
+        /// The dat file iterations to report when the server checks.
+        /// By default, the files as they were at the end of retail.
+        /// </summary>
+        public DatIterations Dats { get; init; } = DatIterations.EndOfRetail;
+
+        /// <summary>
+        /// How long after the character's description arrives the client reports that it has finished entering the world.
+        /// Retail reports it when its portal animation ends, 4 to 7 seconds after the world is ready.
+        /// retail: CPlayerSystem::UseTime, CPlayerSystem::SendLoginCompleteNotification
+        /// </summary>
+        public TimeSpan LoginCompleteDelay { get; init; } = TimeSpan.FromSeconds(4);
+
+        /// <summary>
+        /// How long entering the world may take before the client gives up.
+        /// retail: CPlayerSystem's 110 second watchdog
+        /// </summary>
+        public TimeSpan EnterWorldTimeout { get; init; } = TimeSpan.FromSeconds(110);
+    }
+}

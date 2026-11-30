@@ -5,8 +5,11 @@ using System.IO;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.Networking.Client.Messages;
 using ACE.Networking.Client.Protocol;
 using ACE.Networking.Common;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameMessages;
 
 namespace ACE.Networking.Tests
 {
@@ -35,6 +38,20 @@ namespace ACE.Networking.Tests
             public Stream FromClient = new Stream();
         }
 
+        /// <summary>
+        /// What the login messages in a capture showed.
+        /// </summary>
+        private sealed class LoginCheck
+        {
+            public CharacterList Characters;
+            public bool EnteredWorld;
+            public int CharacterLists;
+            public int ServerNames;
+            public int DatAnswers;
+            public int WorldEntries;
+            public int LoginCompletes;
+        }
+
         [TestMethod]
         [DataRow("02-01-2017/Asherons-Call-1/pkt_2017-1-29_1485716588_log.pcap")]
         [DataRow("02-01-2017/Asherons-Call-5/pkt_2017-1-31_1485861182_log.pcap")]
@@ -48,6 +65,7 @@ namespace ACE.Networking.Tests
             // Keyed by the server's main port.
             // Its second port is the next one up.
             var sessions = new Dictionary<int, Session>();
+            var login = new LoginCheck();
             var packets = 0;
             var resends = 0;
             var messages = 0;
@@ -114,15 +132,101 @@ namespace ACE.Networking.Tests
                     {
                         Assert.IsTrue(message.Length >= 4, where);
                         messages++;
+
+                        if (fromServer)
+                            CheckServerMessage(login, message.Span, where);
+                        else
+                            CheckClientMessage(login, message.Span, where);
                     }
                 }
             }
 
             Console.WriteLine($"{capture}: {packets} packets, {connections} connections, {messages} messages, {resends} second copies");
+            Console.WriteLine($"  login messages: {login.CharacterLists} character lists, {login.ServerNames} server names, {login.DatAnswers} dat check answers, " +
+                $"{login.WorldEntries} world entries, {login.LoginCompletes} login completes");
+
+            Assert.IsTrue(login.CharacterLists > 0 && login.ServerNames > 0 && login.DatAnswers > 0 && login.WorldEntries > 0 && login.LoginCompletes > 0);
 
             Assert.IsTrue(packets > 10000, "The capture is shorter than expected.");
             Assert.IsTrue(connections >= 2);
             Assert.IsTrue(messages > 5000);
+        }
+
+        /// <summary>
+        /// The readers must take every character list and server name a retail server sent.
+        /// </summary>
+        private static void CheckServerMessage(LoginCheck login, ReadOnlySpan<byte> message, string where)
+        {
+            switch ((GameMessageOpcode)BinaryPrimitives.ReadUInt32LittleEndian(message))
+            {
+                case GameMessageOpcode.CharacterList:
+                    Assert.IsTrue(CharacterList.TryParse(message, out login.Characters), $"{where}: the character list doesn't parse.");
+                    login.CharacterLists++;
+                    break;
+
+                case GameMessageOpcode.ServerName:
+                    Assert.IsTrue(ServerInfo.TryParse(message, out _), $"{where}: the server name doesn't parse.");
+                    login.ServerNames++;
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The writers must reproduce, byte for byte, what the retail client sent.
+        /// </summary>
+        private static void CheckClientMessage(LoginCheck login, ReadOnlySpan<byte> message, string where)
+        {
+            var buffer = new byte[Math.Max(LoginMessages.MaxLength, message.Length)];
+            var written = -1;
+
+            switch ((GameMessageOpcode)BinaryPrimitives.ReadUInt32LittleEndian(message))
+            {
+                case GameMessageOpcode.DDD_InterrogationResponse:
+                    written = LoginMessages.WriteInterrogationResponse(buffer, DatIterations.EndOfRetail);
+                    login.DatAnswers++;
+                    break;
+
+                case GameMessageOpcode.DDD_EndDDD:
+                case GameMessageOpcode.CharacterEnterWorldRequest:
+                    written = LoginMessages.WriteOpcode(buffer, (GameMessageOpcode)BinaryPrimitives.ReadUInt32LittleEndian(message));
+                    break;
+
+                case GameMessageOpcode.CharacterEnterWorld:
+                    var reader = new MessageReader(message.Slice(4));
+                    Assert.IsTrue(reader.TryReadUInt32(out var characterId), where);
+                    Assert.IsTrue(reader.TryReadString16(out var account), where);
+
+                    // The account is spelled as the character list spelled it.
+                    Assert.AreEqual(login.Characters.AccountName, account, where);
+
+                    written = LoginMessages.WriteEnterWorld(buffer, characterId, account);
+                    login.EnteredWorld = true;
+                    login.WorldEntries++;
+                    break;
+
+                case GameMessageOpcode.GameAction:
+                    var sequence = BinaryPrimitives.ReadUInt32LittleEndian(message.Slice(4));
+                    var action = (GameActionType)BinaryPrimitives.ReadUInt32LittleEndian(message.Slice(8));
+
+                    // Actions are numbered from 1 again in each world session.
+                    if (login.EnteredWorld)
+                    {
+                        Assert.AreEqual(1u, sequence, $"{where}: the first action after entering the world.");
+                        login.EnteredWorld = false;
+                    }
+
+                    if (action == GameActionType.LoginComplete)
+                    {
+                        Assert.AreEqual(12, message.Length, where);
+                        login.LoginCompletes++;
+                    }
+
+                    written = LoginMessages.WriteGameAction(buffer, sequence, action, message.Slice(12));
+                    break;
+            }
+
+            if (written >= 0)
+                Assert.IsTrue(message.SequenceEqual(buffer.AsSpan(0, written)), $"{where}: the writer's output differs from the retail client's.");
         }
 
         private static bool IsServerPort(ushort port)

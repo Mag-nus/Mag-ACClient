@@ -39,8 +39,10 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 
 ## Entering the world
 
-- [ ] Answer the server's DDD interrogation (dat version check).
-- [ ] Character list, select a character, enter the world.
+- [x] Answer the server's DDD interrogation (dat version check).
+- [x] Character list, select a character, enter the world (`ClientSession`). Tested against a scripted server and the captures, not yet against a live server.
+- [ ] Send what retail sends around world entry: `AllegianceUpdateRequest`, the movement state and action `0x21E` (see the CLI plan).
+- [ ] Hold login complete until every object the character carries has arrived, as retail does.
 - [ ] Parse the messages the server sends right after entering: player create, object create and delete, player description.
 - [ ] Milestone: enter the world and print the objects around the player.
 

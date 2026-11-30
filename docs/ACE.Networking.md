@@ -136,6 +136,8 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Information: state changes and why a connection closed (a warning if it wasn't a logoff).
   - Debug: each dropped datagram with the reason, retransmit requests and resends.
   - Trace: every datagram and message.
+- **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
+- **`Messages/`**: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
 - The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
@@ -146,12 +148,16 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
 - **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
 - **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails.
-- **`ClientConnection`** over loopback sockets.
+- **`ClientConnection`** and **`ClientSession`** over loopback sockets. The session test runs the whole login, from the login request to login complete, against a scripted server.
+- **Login messages against the captures:** the readers take every character list and server name in the three captures (15 of each), and the writers reproduce the retail client's dat check answers, enter-world messages and game action wrappers byte for byte.
 - **Live, once (2026-11-29), from Linux:** it logged in to an ACE server in 0.4 s, received the dat check (`0xF7E5`), the character list (`0xF658`) and the server name (`0xF7E1`), stayed 12 s with no packet dropped, and logged off. This was a throwaway runner, not a test in the project.
 
 **Not done yet**
 
 - More than that one short live run: nothing has yet exercised loss, resends or a long session against a real server.
+- `ClientSession` against a live server. It has only met the scripted one.
+- Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
+- Login complete waits a set time after the character's description, 4 s by default. Retail also waits until every object the character carries has arrived, which needs the description parsed.
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
