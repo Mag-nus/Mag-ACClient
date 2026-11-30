@@ -108,6 +108,15 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
   - Messages are numbered from 1 by one counter and stamped from 1 by another, so the stamp is the low 16 bits of the number (captures).
 - Received fragments on queue 0 or 12 and above are rejected. The client registers queues 2, 4, 5, 9 and 10 (`Client::AddNetQueue`).
 
+**Order of game events** (`UIQueueManager::HandleOrderingForBlob`, `TSRecv::AddEntryBlocking`, `CWeenieObject::process_netblobs`)
+
+- The transport hands a message over as soon as it is whole, so a lost and resent packet puts its messages after later ones. Game events (`0xF7B0` on queue 9) are put back in order above it.
+- An event carries the ID of the object it is for and a stamp. An object's stamps run 1, 2, 3 and so on, and start again at 1 in each world session.
+- A later event is held until the ones before it arrive. An earlier one is dropped.
+- Events for an object that doesn't exist yet are held until its create message (`0xF745`) arrives (`CObjectMaint::QueueBlobForWeenieObject`). In captures the player's description often arrives before the player's object.
+- If 20 events are held and none has been released for 300 s, the next one to arrive gives up on the missing event.
+- Servers address every event to the player's own object: all 4,198 in captures A–C are, and ACE's always are.
+
 **Timeouts and disconnect**
 
 - No data for 140 s means the connection is dead (`ClientNet::ProcessConnection`).
@@ -137,6 +146,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Debug: each dropped datagram with the reason, retransmit requests and resends.
   - Trace: every datagram and message.
 - **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
+- **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
 - **`Messages/`**: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
@@ -147,7 +157,8 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Retail packets as fixed vectors:** the writer reproduces the retail client's packets byte for byte.
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
 - **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
-- **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails.
+- **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails. With game events, the ones that arrive out of order come out in order.
+- **Event order against the captures:** all 4,198 game events in the three captures go through the orderer and come out with consecutive stamps. 280 of them had arrived early and were held; none was dropped or given up on.
 - **`ClientConnection`** and **`ClientSession`** over loopback sockets. The session test runs the whole login, from the login request to login complete, against a scripted server.
 - **Login messages against the captures:** the readers take every character list and server name in the three captures (15 of each), and the writers reproduce the retail client's dat check answers, enter-world messages and game action wrappers byte for byte.
 - **Live, from Linux, with throwaway runners that aren't tests in the project:**
@@ -165,6 +176,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
+- Retail holds the physics queue's messages until the player-create message has set the player's ID (`IsReadyToDispatchEvent` in the RE notes). The client passes them straight through.
 
 **Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
 

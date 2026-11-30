@@ -125,8 +125,16 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual("testaccount", reader.ReadString16L());
                 }
 
-                var described = Stopwatch.StartNew();
+                // The description is the character's first event, and it waits for the character's object, as it does in retail.
                 await server.SendAsync(TestMessages.PlayerDescription(SecondCharacter));
+                for (var i = 0; i < 100 && session.HeldGameEvents == 0; i++)
+                    await Task.Delay(20);
+
+                Assert.AreEqual(1, session.HeldGameEvents);
+                Assert.IsFalse(entering.IsCompleted);
+
+                var described = Stopwatch.StartNew();
+                await server.SendAsync(TestMessages.ObjectCreate(SecondCharacter), GameMessageGroup.SmartboxQueue);
 
                 // Login complete is the first action of the world session, on the action queue, after the set delay.
                 var complete = await server.ReceiveAsync();
@@ -143,11 +151,12 @@ namespace ACE.Networking.Tests
                 Assert.AreEqual("B1F70000020000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
 
                 // The messages the session acted on still reach the reader, in order.
-                var opcodes = new uint[6];
+                var opcodes = new uint[7];
                 for (var i = 0; i < opcodes.Length; i++)
                     opcodes[i] = (await session.Messages.ReadAsync().AsTask().WaitAsync(timeout)).Opcode;
 
-                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF7B0 }, opcodes);
+                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF745, 0xF7B0 }, opcodes);
+                Assert.AreEqual(0, session.HeldGameEvents);
 
                 await session.DisposeAsync();
                 Assert.AreEqual(ClientSessionState.Closed, session.State);

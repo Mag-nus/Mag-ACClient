@@ -94,6 +94,87 @@ namespace ACE.Networking.Tests
                 Assert.IsTrue(harness.Protocol.PacketsResent > 0);
         }
 
+        [TestMethod]
+        [DataRow(0.0)]
+        [DataRow(0.2)]
+        [DataRow(0.4)]
+        public void GameEvents_ComeOutInTheServersOrder(double loss)
+        {
+            const uint Player = 0x50000001;
+
+            var random = new Random(20261130);
+            var harness = new Harness();
+            harness.Connect();
+
+            var server = new ReliableServer(harness.Server, harness.Now);
+            var orderer = new GameEventOrderer();
+            orderer.Reset(Player);
+
+            // The player's object, then its events, numbered from 1.
+            // Every tenth event is long enough to need several fragments.
+            server.SendMessage(TestMessages.ObjectCreate(Player), GameMessageGroup.SmartboxQueue);
+
+            var sent = 0;
+            var arrived = new List<uint>();
+            var delivered = new List<uint>();
+            var ready = new List<InboundMessage>();
+            var time = 0.3;
+
+            for (var tick = 0; time < 600 && delivered.Count < MessageCount; tick++, time += Tick)
+            {
+                harness.AdvanceTo(time);
+
+                if (sent < MessageCount)
+                {
+                    sent++;
+                    server.SendMessage(TestMessages.GameEvent(Player, (uint)sent, padding: sent % 10 == 0 ? random.Next(500, 1500) : random.Next(0, 100)));
+                }
+
+                server.Update(time);
+
+                foreach (var datagram in harness.Host.TakeSent())
+                {
+                    if (random.NextDouble() >= loss)
+                        server.OnDatagram(datagram.Data);
+                }
+
+                var toClient = server.Outbox.ToArray();
+                server.Outbox.Clear();
+
+                foreach (var datagram in toClient)
+                {
+                    if (random.NextDouble() >= loss)
+                        harness.Deliver(datagram);
+                }
+
+                // What the connection hands over goes through the orderer, as a session does it.
+                foreach (var message in harness.Host.Messages)
+                {
+                    if (message.Opcode == 0xF7B0)
+                        arrived.Add(BitConverter.ToUInt32(message.Data.Span.Slice(8, 4)));
+
+                    ready.Clear();
+                    orderer.Process(message, time, ready);
+                    delivered.AddRange(ready.Where(m => m.Opcode == 0xF7B0).Select(m => BitConverter.ToUInt32(m.Data.Span.Slice(8, 4))));
+                }
+
+                harness.Host.Messages.Clear();
+            }
+
+            var expected = Enumerable.Range(1, MessageCount).Select(i => (uint)i).ToArray();
+            var outOfOrder = arrived.Where((stamp, i) => i > 0 && stamp < arrived[i - 1]).Count();
+            Console.WriteLine($"loss {loss:P0}: done at {time:F1} s, {outOfOrder} events arrived after a later one");
+
+            CollectionAssert.AreEqual(expected, delivered);
+            Assert.AreEqual(0, orderer.HeldCount);
+            Assert.AreEqual(0, orderer.DroppedCount);
+            Assert.AreEqual(0, orderer.SkippedCount);
+
+            // With this much loss the connection really did hand events over out of order.
+            if (loss >= 0.2)
+                Assert.IsTrue(outOfOrder > 0);
+        }
+
         /// <summary>
         /// Mostly short messages, and every tenth one long enough to need several fragments.
         /// </summary>

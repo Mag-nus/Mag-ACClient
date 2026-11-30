@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -34,6 +35,9 @@ namespace ACE.Networking.Client
         private readonly TaskCompletionSource<bool> serverReady = new TaskCompletionSource<bool>(Async);
         private readonly TaskCompletionSource<bool> playerDescription = new TaskCompletionSource<bool>(Async);
 
+        private readonly GameEventOrderer events = new GameEventOrderer();
+        private readonly long startTimestamp;
+
         private Task pump = Task.CompletedTask;
         private int started;
         private int enteringWorld;
@@ -53,6 +57,7 @@ namespace ACE.Networking.Client
                 throw new ArgumentException("Connection options are required.", nameof(options));
 
             account = options.Connection.Account;
+            startTimestamp = this.timeProvider.GetTimestamp();
             Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
         }
 
@@ -76,11 +81,24 @@ namespace ACE.Networking.Client
         public uint CharacterId { get; private set; }
 
         /// <summary>
-        /// Every message from the server, in the order it was completed.
+        /// Every message from the server.
+        /// Game events come in the order the server numbered them, as the retail client handles them, even when the network delivered them out of
+        /// order.
+        /// Everything else comes in the order it was completed.
         /// It ends when the connection closes.
         /// Nothing limits how many can wait here, so keep reading.
         /// </summary>
         public ChannelReader<InboundMessage> Messages => messages.Reader;
+
+        /// <summary>
+        /// Game events held back because an earlier one, or the character's own object, hasn't arrived yet.
+        /// </summary>
+        public int HeldGameEvents => events.HeldCount;
+
+        /// <summary>
+        /// Game events dropped because a later one had already been delivered.
+        /// </summary>
+        public long DroppedGameEvents => events.DroppedCount;
 
         /// <summary>
         /// Connects, answers the server's dat check, and returns the account's characters.
@@ -130,6 +148,9 @@ namespace ACE.Networking.Client
                     gameActionSequence = 0;
                     CharacterId = characterId;
 
+                    // The server numbers the character's events from 1 again too, and they wait for the character's object.
+                    events.Reset(characterId);
+
                     Span<byte> message = stackalloc byte[LoginMessages.MaxLength];
                     var length = LoginMessages.WriteEnterWorld(message, characterId, Characters.AccountName);
                     Connection.Send(message.Slice(0, length), GameMessageGroup.LoginQueue);
@@ -175,18 +196,26 @@ namespace ACE.Networking.Client
         /// </summary>
         private async Task PumpAsync()
         {
-            await foreach (var message in Connection.Messages.ReadAllAsync().ConfigureAwait(false))
-            {
-                try
-                {
-                    Handle(message);
-                }
-                catch (InvalidOperationException)
-                {
-                    // The connection closed between this message arriving and the answer to it being sent.
-                }
+            var ready = new List<InboundMessage>();
 
-                messages.Writer.TryWrite(message);
+            await foreach (var arrived in Connection.Messages.ReadAllAsync().ConfigureAwait(false))
+            {
+                ready.Clear();
+                events.Process(arrived, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds, ready);
+
+                foreach (var message in ready)
+                {
+                    try
+                    {
+                        Handle(message);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The connection closed between this message arriving and the answer to it being sent.
+                    }
+
+                    messages.Writer.TryWrite(message);
+                }
             }
 
             var closed = await Connection.Completion.ConfigureAwait(false);

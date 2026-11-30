@@ -5,6 +5,7 @@ using System.IO;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Client.Protocol;
 using ACE.Networking.Common;
@@ -50,6 +51,24 @@ namespace ACE.Networking.Tests
             public int DatAnswers;
             public int WorldEntries;
             public int LoginCompletes;
+
+            /// <summary>
+            /// Set when the client enters the world, for the event orderer to start over.
+            /// </summary>
+            public uint? EnteredAs;
+        }
+
+        /// <summary>
+        /// What happened to the game events of a capture when they went through the orderer.
+        /// </summary>
+        private sealed class EventCheck
+        {
+            public readonly GameEventOrderer Orderer = new GameEventOrderer();
+            public readonly List<InboundMessage> Ready = new List<InboundMessage>();
+            public readonly Dictionary<uint, uint> NextStamp = new Dictionary<uint, uint>();
+            public int Delivered;
+            public int HeldForAWhile;
+            public int MostHeld;
         }
 
         [TestMethod]
@@ -66,6 +85,7 @@ namespace ACE.Networking.Tests
             // Its second port is the next one up.
             var sessions = new Dictionary<int, Session>();
             var login = new LoginCheck();
+            var events = new EventCheck();
             var packets = 0;
             var resends = 0;
             var messages = 0;
@@ -134,9 +154,21 @@ namespace ACE.Networking.Tests
                         messages++;
 
                         if (fromServer)
+                        {
                             CheckServerMessage(login, message.Span, where);
+                            CheckEventOrder(events, new InboundMessage((GameMessageGroup)fragment.Queue, message), datagram.Time, where);
+                        }
                         else
+                        {
                             CheckClientMessage(login, message.Span, where);
+
+                            if (login.EnteredAs.HasValue)
+                            {
+                                events.Orderer.Reset(login.EnteredAs.Value);
+                                events.NextStamp.Clear();
+                                login.EnteredAs = null;
+                            }
+                        }
                     }
                 }
             }
@@ -145,7 +177,15 @@ namespace ACE.Networking.Tests
             Console.WriteLine($"  login messages: {login.CharacterLists} character lists, {login.ServerNames} server names, {login.DatAnswers} dat check answers, " +
                 $"{login.WorldEntries} world entries, {login.LoginCompletes} login completes");
 
+            Console.WriteLine($"  game events: {events.Delivered} delivered in order, {events.HeldForAWhile} of them after being held, at most {events.MostHeld} held at once, " +
+                $"{events.Orderer.HeldCount} still held at the end, {events.Orderer.DroppedCount} dropped, {events.Orderer.SkippedCount} skipped");
+
             Assert.IsTrue(login.CharacterLists > 0 && login.ServerNames > 0 && login.DatAnswers > 0 && login.WorldEntries > 0 && login.LoginCompletes > 0);
+
+            // A retail server's events must all come through: none refused as too old, none given up on.
+            Assert.IsTrue(events.Delivered > 500);
+            Assert.AreEqual(0, events.Orderer.DroppedCount);
+            Assert.AreEqual(0, events.Orderer.SkippedCount);
 
             Assert.IsTrue(packets > 10000, "The capture is shorter than expected.");
             Assert.IsTrue(connections >= 2);
@@ -168,6 +208,40 @@ namespace ACE.Networking.Tests
                     Assert.IsTrue(ServerInfo.TryParse(message, out _), $"{where}: the server name doesn't parse.");
                     login.ServerNames++;
                     break;
+            }
+        }
+
+        /// <summary>
+        /// The orderer must let every event out, with the stamps of each world session running 1, 2, 3 and so on.
+        /// </summary>
+        private static void CheckEventOrder(EventCheck events, InboundMessage message, double time, string where)
+        {
+            var held = events.Orderer.HeldCount;
+
+            events.Ready.Clear();
+            events.Orderer.Process(message, time, events.Ready);
+
+            if (events.Orderer.HeldCount > held)
+                events.HeldForAWhile++;
+
+            events.MostHeld = Math.Max(events.MostHeld, events.Orderer.HeldCount);
+
+            foreach (var ready in events.Ready)
+            {
+                var data = ready.Data.Span;
+                if (ready.Opcode != (uint)GameMessageOpcode.GameEvent || ready.Queue != GameMessageGroup.UIQueue || data.Length < 12)
+                    continue;
+
+                var objectId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                var stamp = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
+
+                if (events.NextStamp.TryGetValue(objectId, out var expected))
+                    Assert.AreEqual(expected, stamp, $"{where}: an event for {objectId:X8} came out of order.");
+                else
+                    Assert.IsTrue(stamp <= 1, $"{where}: the first event for {objectId:X8} has stamp {stamp}.");
+
+                events.NextStamp[objectId] = stamp + 1;
+                events.Delivered++;
             }
         }
 
@@ -200,6 +274,7 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual(login.Characters.AccountName, account, where);
 
                     written = LoginMessages.WriteEnterWorld(buffer, characterId, account);
+                    login.EnteredAs = characterId;
                     login.EnteredWorld = true;
                     login.WorldEntries++;
                     break;

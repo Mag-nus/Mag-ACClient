@@ -84,6 +84,28 @@ namespace ACE.Networking.Tests
             });
         }
 
+        /// <summary>
+        /// The start of an object's creation: enough for a client to see which object it is.
+        /// </summary>
+        public static byte[] ObjectCreate(uint objectId)
+        {
+            return Build(GameMessageOpcode.ObjectCreate, writer => writer.Write(objectId));
+        }
+
+        /// <summary>
+        /// A game event for an object, with the stamp the server numbers it by.
+        /// </summary>
+        public static byte[] GameEvent(uint objectId, uint stamp, uint eventType = 0x20, int padding = 0)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(stamp);
+                writer.Write(eventType);
+                writer.Write(new byte[padding]);
+            });
+        }
+
         private static byte[] Build(GameMessageOpcode opcode, Action<BinaryWriter> write)
         {
             using (var stream = new MemoryStream())

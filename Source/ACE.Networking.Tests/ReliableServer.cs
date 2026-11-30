@@ -43,7 +43,7 @@ namespace ACE.Networking.Tests
         /// </summary>
         public int Rejections { get; private set; }
 
-        public void SendMessage(byte[] message)
+        public void SendMessage(byte[] message, GameMessageGroup queue = GameMessageGroup.UIQueue)
         {
             var count = (message.Length + WireFormat.MaxFragmentDataSize - 1) / WireFormat.MaxFragmentDataSize;
             var sequence = nextMessageSequence++;
@@ -52,7 +52,7 @@ namespace ACE.Networking.Tests
             {
                 var start = i * WireFormat.MaxFragmentDataSize;
                 var data = message.AsSpan(start, Math.Min(WireFormat.MaxFragmentDataSize, message.Length - start)).ToArray();
-                Outbox.Add(packets.Send(new ServerPacketSpec().AddFragment(sequence, (ushort)count, (ushort)i, GameMessageGroup.UIQueue, data)));
+                Outbox.Add(packets.Send(new ServerPacketSpec().AddFragment(sequence, (ushort)count, (ushort)i, queue, data)));
             }
         }
 
