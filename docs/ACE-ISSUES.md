@@ -30,12 +30,13 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 ## 2. NAKs in encrypted-checksum packets are ignored
 
-- **Status:** Confirmed, in code and captures. The delay it causes isn't measured.
-- **ACE:** `NetworkSession.ProcessPacket` reads `RetransmitData` only from plain-checksum packets.
-- **Retail:** a NAK on its own goes out with a plain checksum. But it shares a packet with whatever else is waiting, and TimeSync, EchoRequest, Flow or fragments make that packet encrypted (`NetPacket::AddOptionalHeader`, acclient.c:376819; `FlowQueue::TransmitNewPackets`, 375138). In A–C, 57 of the client's 106 NAKs were in encrypted packets.
-- **Expected impact:** ACE resends nothing for those NAKs. The client repeats the NAK every 0.6 s while the gap remains (`ClientNet::ProcessConnection`), so recovery waits for a NAK that goes out alone.
-- **Fix:** read `RetransmitData` in both checksum modes, before reordering, and keep processing the rest of an encrypted packet.
-- **Ease:** easy, about 10 lines in `ProcessPacket`. A resent copy of an encrypted packet would then trigger the resends again; that looks harmless but isn't checked.
+- **Status:** Confirmed, in code and captures. ACE ignoring one hasn't been observed directly, and the delay it causes isn't measured.
+- **ACE:** `NetworkSession.ProcessPacket` reads `RetransmitData` in one place, a block that runs only when the packet has `RequestRetransmit` and not `EncryptedChecksum` (`origin/master` `055a66c6a`, lines 290–316). `HandleOrderedPacket` never reads it.
+- **Retail client:** a NAK on its own goes out with a plain checksum. But it shares a packet with whatever else is waiting, and TimeSync, EchoRequest, Flow or fragments make that packet encrypted (`NetPacket::AddOptionalHeader`, acclient.c:376819; `FlowQueue::TransmitNewPackets`, 375138). In A–C, 57 of the client's 106 NAKs were in encrypted packets.
+- **Retail servers:** act on both kinds. In A–C they resent all 454 sequences asked for in encrypted NAKs within 1.5 s, half of them within 0.3 s. For plain NAKs it was 1,537 of 1,677; the rest came later or were lost again.
+- **Expected impact:** ACE resends nothing for those NAKs. The client repeats the NAK every 0.6 s while the gap remains (`ClientNet::ProcessConnection`), so recovery waits for a NAK that goes out alone. In a live run with 10% loss, our client asked 143 times for roughly 80 lost packets, which fits but doesn't prove it.
+- **Fix:** run that block for both checksum modes, and return early only for the plain one. An encrypted packet carries other headers or fragments, so it must go on through `ProcessPacket`.
+- **Ease:** easy, a few lines. `PacketHeaderOptional.Unpack` fills `RetransmitData` in both modes. A second copy of an encrypted packet can't trigger the resends twice: `VerifyCRC` consumes the key, so the copy fails before it reaches the block. Untested.
 
 ## 3. A resent LoginRequest aborts the handshake
 

@@ -9,8 +9,8 @@ namespace ACE.Networking.Client
     /// </summary>
     internal static partial class SessionLog
     {
-        [LoggerMessage(EventId = 100, Level = LogLevel.Information, Message = "{Account}: logged in to {Server}, {Count} characters")]
-        public static partial void LoggedIn(ILogger logger, string account, string server, int count);
+        [LoggerMessage(EventId = 100, Level = LogLevel.Information, Message = "{Account}: logged in, {Count} characters")]
+        public static partial void LoggedIn(ILogger logger, string account, int count);
 
         [LoggerMessage(EventId = 101, Level = LogLevel.Information, Message = "{Account}: entering the world as {CharacterId:X8}")]
         public static partial void EnteringWorld(ILogger logger, string account, uint characterId);

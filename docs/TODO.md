@@ -28,7 +28,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Login handshake: LoginRequest → ConnectRequest (server sends cookie and ISAAC seeds) → ConnectResponse.
 - [x] Sequence numbers, acks, resending lost packets, time sync and echo.
 - [x] Clean disconnect and timeout handling.
-- [ ] Milestone: log in to a local ACE server and print the character list. The client code has logged in to a live ACE server and received the character list as a raw message; nothing reads it yet.
+- [x] Milestone: log in to an ACE server and read the character list. A throwaway runner did it; the app itself doesn't yet.
 - [ ] The gaps listed under "Not done yet" in the [ACE.Networking plan](ACE.Networking.md#client-code).
 - [ ] Carry `Source/ACE.Networking/Client/` and `Source/ACE.Networking.Tests/` into ACE as phase 3.
 
@@ -40,7 +40,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Entering the world
 
 - [x] Answer the server's DDD interrogation (dat version check).
-- [x] Character list, select a character, enter the world (`ClientSession`). Tested against a scripted server and the captures, not yet against a live server.
+- [x] Character list, select a character, enter the world (`ClientSession`). Tested against a scripted server, the captures and a live ACE server.
 - [ ] Send what retail sends around world entry: `AllegianceUpdateRequest`, the movement state and action `0x21E` (see the CLI plan).
 - [ ] Hold login complete until every object the character carries has arrived, as retail does.
 - [ ] Parse the messages the server sends right after entering: player create, object create and delete, player description.

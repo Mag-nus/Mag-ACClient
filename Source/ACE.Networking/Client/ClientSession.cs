@@ -100,7 +100,7 @@ namespace ACE.Networking.Client
             Characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             State = ClientSessionState.CharacterSelect;
 
-            SessionLog.LoggedIn(logger, account, Server?.Name, Characters.Characters.Count);
+            SessionLog.LoggedIn(logger, account, Characters.Characters.Count);
             return Characters;
         }
 

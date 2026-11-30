@@ -2,7 +2,7 @@
 
 A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
 
-**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here, and has logged in to a live ACE server once.
+**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here, and has passed a soak test in the world on a live ACE server.
 
 ## Decisions
 
@@ -150,12 +150,15 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails.
 - **`ClientConnection`** and **`ClientSession`** over loopback sockets. The session test runs the whole login, from the login request to login complete, against a scripted server.
 - **Login messages against the captures:** the readers take every character list and server name in the three captures (15 of each), and the writers reproduce the retail client's dat check answers, enter-world messages and game action wrappers byte for byte.
-- **Live, once (2026-11-29), from Linux:** it logged in to an ACE server in 0.4 s, received the dat check (`0xF7E5`), the character list (`0xF658`) and the server name (`0xF7E1`), stayed 12 s with no packet dropped, and logged off. This was a throwaway runner, not a test in the project.
+- **Live, from Linux, with throwaway runners that aren't tests in the project:**
+  - 2026-11-29: `ClientConnection` logged in to an ACE server, stayed 12 s and logged off.
+  - 2026-11-30: `ClientSession` logged in, entered the world and sent an allegiance request twice a second, which ACE answers one for one.
+    - Clean, 25 s: 50 requests and 50 answers, nothing lost or dropped.
+    - With 10% of datagrams dropped each way, 240 s: all 480 requests answered. The switch dropped 153 datagrams. The client resent 54 packets at ACE's request, and asked ACE to resend 143 times. No checksum failed, and the connection stayed up throughout.
 
 **Not done yet**
 
-- More than that one short live run: nothing has yet exercised loss, resends or a long session against a real server.
-- `ClientSession` against a live server. It has only met the scripted one.
+- A long live session, a busy area, or many connections at once. The live runs so far are minutes long, with one idle character.
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete waits a set time after the character's description, 4 s by default. Retail also waits until every object the character carries has arrived, which needs the description parsed.
 - A run on Windows.
