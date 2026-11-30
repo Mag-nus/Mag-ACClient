@@ -1,0 +1,33 @@
+using ACE.Networking.Common;
+
+namespace ACE.Networking.Client.Protocol
+{
+    /// <summary>
+    /// What a sequenced packet carried that a resend must carry again.
+    /// Disposable headers (acks and retransmit requests) are left out.
+    /// retail: SentPacketStore::AddSentPacket
+    /// </summary>
+    internal sealed class SentPacket
+    {
+        public uint Sequence;
+
+        /// <summary>
+        /// The key its checksum was encrypted with.
+        /// A resend uses it again.
+        /// </summary>
+        public uint ChecksumKey;
+
+        /// <summary>
+        /// Which of TimeSync, EchoRequest, Flow and NetErrorDisconnect it carried.
+        /// </summary>
+        public PacketHeaderFlags Headers;
+
+        public uint FlowBytes;
+        public ushort FlowInterval;
+
+        /// <summary>
+        /// Its fragments, headers included, or null if it had none.
+        /// </summary>
+        public byte[] Fragments;
+    }
+}

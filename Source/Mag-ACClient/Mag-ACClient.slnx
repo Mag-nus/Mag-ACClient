@@ -2,5 +2,7 @@
   <Project Path="../ACE.Common/ACE.Common.csproj" />
   <Project Path="../ACE.DatLoader/ACE.DatLoader.csproj" />
   <Project Path="../ACE.Entity/ACE.Entity.csproj" />
+  <Project Path="../ACE.Networking/ACE.Networking.csproj" />
+  <Project Path="../ACE.Networking.Tests/ACE.Networking.Tests.csproj" />
   <Project Path="Mag-ACClient.csproj" />
 </Solution>
