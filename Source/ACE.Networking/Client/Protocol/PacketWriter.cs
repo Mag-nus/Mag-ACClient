@@ -111,6 +111,17 @@ namespace ACE.Networking.Client.Protocol
             End(bytes);
         }
 
+        /// <summary>
+        /// Answers an echo request with the time it carried, and how long the answer waited before it was sent.
+        /// </summary>
+        public void WriteEchoResponse(float requestTime, float holdingTime)
+        {
+            var bytes = Begin(PacketHeaderFlags.EchoResponse, 8);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes, requestTime);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.Slice(4), holdingTime);
+            End(bytes);
+        }
+
         public void WriteFlow(uint bytesReceived, ushort interval)
         {
             var bytes = Begin(PacketHeaderFlags.Flow, 6);

@@ -18,9 +18,19 @@ namespace ACE.Networking.Client.Protocol
         public uint ChecksumKey;
 
         /// <summary>
-        /// Which of TimeSync, EchoRequest, Flow and NetErrorDisconnect it carried.
+        /// Which of TimeSync, EchoRequest, EchoResponse, Flow and NetErrorDisconnect it carried.
         /// </summary>
         public PacketHeaderFlags Headers;
+
+        /// <summary>
+        /// The time in the echo request it answered.
+        /// </summary>
+        public float EchoRequestTime;
+
+        /// <summary>
+        /// When that request arrived, so a resend can say how long the answer has now been held.
+        /// </summary>
+        public double EchoRequestReceivedTime;
 
         public uint FlowBytes;
         public ushort FlowInterval;

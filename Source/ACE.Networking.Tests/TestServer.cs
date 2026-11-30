@@ -129,6 +129,12 @@ namespace ACE.Networking.Tests
                 writer.Write(spec.TimeSync.Value);
             }
 
+            if (spec.EchoRequest.HasValue)
+            {
+                flags |= PacketHeaderFlags.EchoRequest;
+                writer.Write(spec.EchoRequest.Value);
+            }
+
             if (spec.EchoResponse != null)
             {
                 flags |= PacketHeaderFlags.EchoResponse;

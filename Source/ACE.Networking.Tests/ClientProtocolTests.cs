@@ -567,6 +567,43 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void EchoRequest_IsAnsweredOnTheNextPacket_WithHowLongItWaited()
+        {
+            var harness = new Harness();
+            harness.Connect();
+
+            harness.Now = 1.0;
+            harness.Deliver(harness.Server.Send(new ServerPacketSpec { EchoRequest = 123.5f }));
+
+            // The answer doesn't go out on its own.
+            Assert.AreEqual(0, harness.Host.Sent.Count);
+
+            harness.AdvanceTo(2.3);
+            var sent = harness.Host.TakeSent().Single();
+            Assert.AreEqual(PacketHeaderFlags.AckSequence | PacketHeaderFlags.EchoResponse | Encrypted, sent.Flags);
+            Assert.AreEqual(2u, sent.Sequence);
+
+            Assert.IsTrue(InboundPacket.TryParse(sent.Data, out var packet));
+            Assert.AreEqual(123.5f, packet.EchoResponseTime);
+            Assert.AreEqual(sent.Time - 1.0, packet.EchoResponseHoldingTime, 0.001);
+
+            var clientKeys = new ISAAC(new byte[] { 0xAF, 0x5C, 0xA7, 0x34 });
+            var key = clientKeys.Next();
+            Assert.AreEqual(key, packet.ChecksumKey);
+
+            // A resend keeps the key, drops the ack, and says how long the answer has been held by then.
+            harness.Now = 3.0;
+            harness.Deliver(harness.Server.SendPlain(new ServerPacketSpec { RetransmitRequest = new uint[] { 2 } }));
+
+            var resent = harness.Host.TakeSent().Single();
+            Assert.AreEqual(PacketHeaderFlags.Retransmission | PacketHeaderFlags.EchoResponse | Encrypted, resent.Flags);
+            Assert.IsTrue(InboundPacket.TryParse(resent.Data, out var again));
+            Assert.AreEqual(key, again.ChecksumKey);
+            Assert.AreEqual(123.5f, again.EchoResponseTime);
+            Assert.AreEqual(2.0f, again.EchoResponseHoldingTime, 0.001f);
+        }
+
+        [TestMethod]
         public void Credentials_ThatCannotFit_AreRefused()
         {
             var host = new FakeHost();

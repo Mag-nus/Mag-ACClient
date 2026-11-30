@@ -2,7 +2,7 @@
 
 A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
 
-**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here; it hasn't been run against a live server yet.
+**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here, and has logged in to a live ACE server once.
 
 ## Decisions
 
@@ -62,8 +62,8 @@ Retail never sends `0x400`. It sends an empty `0x8000` when logging off (`Client
 | NetErrorDisconnect | 0x200000 | 8 | R/W |
 | CICMDCommand | 0x400000 | 8 | W |
 | TimeSync | 0x1000000 | 8 | R/W |
-| EchoRequest | 0x2000000 | 4 | W |
-| EchoResponse | 0x4000000 | 8 | R |
+| EchoRequest | 0x2000000 | 4 | R/W |
+| EchoResponse | 0x4000000 | 8 | R/W |
 | Flow | 0x8000000 | 6 | W |
 
 ## Retail client behavior
@@ -121,7 +121,8 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
   - It is only brought up to date when the send queue runs: when something is waiting to be sent. So the value in a packet can lag.
   - The first step counts at once, so interval 221 comes 109.5 s after the connect request.
 - Every 6 intervals (3 s), TimeSync (the server's clock, as the client tracks it) and EchoRequest (the client's own clock) are queued together (`ClientFlowQueue::IncrementLocalInterval`).
-- TimeSync, EchoRequest and Flow don't start a packet. They wait for one that is going out anyway, usually the next PAK, so on the wire the TimeSync gaps are mostly 2 s and 4 s (`FlowQueue::TransmitNewPackets`).
+- An EchoRequest from the server is answered with an EchoResponse: the request's time, then how long the answer waited before it went out (`SharedNet::ProcessOptionalHeader`, `CEchoResponseHeader::CreateFromData`). No retail server sends one in the captures, and ACE doesn't either.
+- TimeSync, EchoRequest, EchoResponse and Flow don't start a packet. They wait for one that is going out anyway, usually the next PAK, so on the wire the TimeSync gaps are mostly 2 s and 4 s (`FlowQueue::TransmitNewPackets`).
 - Every 220 intervals (110 s), CICMDCommand `{1, 0}` goes to port + 1 with a plain checksum and every header field zero.
 - Flow `{bytes received, previous remote interval}` is queued whenever a packet arrives with a newer remote `interval_` (`SharedNet::ProcessNewRemoteInterval`).
 - A packet gets an encrypted checksum and a new seqID if it carries fragments or a non-disposable header: TimeSync, EchoRequest, Flow, NetErrorDisconnect. Otherwise it has a plain checksum and the last seqID sent; a NAK or PAK on its own is plain (`NetPacket::AddOptionalHeader`, `FlowQueue::TransmitNewPackets`).
@@ -140,16 +141,18 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
 - **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
 - **`ClientConnection`** over loopback sockets.
+- **Live, once (2026-11-29), from Linux:** it logged in to an ACE server in 0.4 s, received the dat check (`0xF7E5`), the character list (`0xF658`) and the server name (`0xF7E1`), stayed 12 s with no packet dropped, and logged off. This was a throwaway runner, not a test in the project.
 
 **Not done yet**
 
-- A run against a live ACE server.
-- Moving between servers: Referral, ServerSwitch and LogonServerAddr. ACE never sends them.
-- Answering an EchoRequest from the server. ACE never sends one.
+- More than that one short live run: nothing has yet exercised loss, resends or a long session against a real server.
+- A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
 - Logging.
+
+**Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
 
 ## Steps
 

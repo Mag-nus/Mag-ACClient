@@ -47,7 +47,8 @@ namespace ACE.Networking.Client.Protocol
         /// retail: NetPacket::AddOptionalHeader
         /// </summary>
         public const PacketHeaderFlags Sequenced =
-            PacketHeaderFlags.TimeSync | PacketHeaderFlags.EchoRequest | PacketHeaderFlags.Flow | PacketHeaderFlags.NetErrorDisconnect;
+            PacketHeaderFlags.TimeSync | PacketHeaderFlags.EchoRequest | PacketHeaderFlags.EchoResponse | PacketHeaderFlags.Flow |
+            PacketHeaderFlags.NetErrorDisconnect;
 
         public const PacketHeaderFlags Known =
             PacketHeaderFlags.Retransmission | PacketHeaderFlags.EncryptedChecksum | PacketHeaderFlags.BlobFragments |

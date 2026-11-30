@@ -21,7 +21,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 ## 1. EchoResponse holding time is wrong
 
-- **Status:** Confirmed, in code and captures. What retail does with its round-trip averages isn't traced.
+- **Status:** Confirmed, in code, in captures and live: against an ACE server, our client's echo gave a round trip of −310,123,600 s (2026-11-29). What retail does with its round-trip averages isn't traced.
 - **ACE:** `NetworkSession.WriteOptionalHeaders` writes `(float)Timers.PortalYearTicks - bundle.ClientTime` as the second float.
 - **Retail:** the second float is the holding time: how long the responder held the request before replying (`CEchoResponseHeader::UpdateTimeSensitivePayload`, acclient.c:369838). Retail servers send 0 to 21 s, median about 1 s (A–C). The client computes round-trip time as `local_time - LocalTime - HoldingTime` and adds it to its link-status averages (`ClientNet::ProcessOptionalHeader`, acclient.c:372736–372743).
 - **Impact:** every round-trip sample a retail client takes against ACE is wrong.
@@ -97,6 +97,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Fragment blob IDs:** ACE sets `Id = 0x80000000`: ephemeral, ordering type 0, stamp 0. Retail servers mix ephemeral and not, with type 3, their server ID and real stamps (A–C). The client doesn't need them. Every queue 9 blob goes through `HandleOrderingForBlob`, which orders by the `0xF7B0` header in the payload (acclient.c:395454, 395570). Ephemeral dedup (`FragIsObsoleteEmphemeral`) is keyed on the sequence ID, which ACE never reuses, so it drops nothing.
 - **Flow:** the client ignores Flow it receives (`ClientNet::ProcessOptionalHeader` returns at `0x8000000`, and `SharedNet` has no case), so ACE not sending it has no effect. Retail servers do send it (A–C). ACE ignoring the client's Flow affects only ACE's own pacing.
 - **`interval_`:** retail servers advance it every 0.5 s per connection, from 0 (A–C); ACE writes `(ushort)` seconds. The client only checks that it's newer, to decide when to send Flow (acclient.c:372137), and ACE ignores Flow.
+- **EchoResponse from a client isn't parsed:** `PacketHeaderOptional.Unpack` has no case for `0x4000000`. Nothing sends one today, because ACE never sends an EchoRequest. If ACE ever does, it has to parse the answer first: the answer comes in a sequenced packet, and one that fails its checksum would be asked for again and again.
 - **CICMDCommand:** the client sends `{1, 0}` to port + 1 every 110 s (A–C). ACE accepts and ignores it (`NetworkManager`). What a retail server did with it is unknown.
 
 ## Not yet checked

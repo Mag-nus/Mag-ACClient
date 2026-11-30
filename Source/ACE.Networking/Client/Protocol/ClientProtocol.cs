@@ -104,6 +104,7 @@ namespace ACE.Networking.Client.Protocol
         private readonly List<uint> pendingRetransmitRequest = new List<uint>();
         private readonly List<uint> pendingRetransmitReject = new List<uint>();
         private readonly List<uint> pendingResends = new List<uint>();
+        private readonly Queue<EchoReply> pendingEchoResponses = new Queue<EchoReply>();
         private readonly Queue<FlowReport> pendingFlow = new Queue<FlowReport>();
         private readonly List<OutboundMessage> outbound = new List<OutboundMessage>();
 
@@ -122,6 +123,12 @@ namespace ACE.Networking.Client.Protocol
         {
             public uint Bytes;
             public ushort Interval;
+        }
+
+        private struct EchoReply
+        {
+            public float RequestTime;
+            public double ReceivedTime;
         }
 
         /// <exception cref="ArgumentException">The account and password don't fit in a login request.</exception>
@@ -201,7 +208,7 @@ namespace ACE.Networking.Client.Protocol
 
                     // Retail runs its send queue every frame while a header is held back, so its interval counter moves one step at a time.
                     // Counting several steps at once can skip a TimeSync, because of how retail tests for one being due.
-                    if (pendingTimeSync || pendingEchoRequest || pendingFlow.Count > 0)
+                    if (pendingTimeSync || pendingEchoRequest || pendingEchoResponses.Count > 0 || pendingFlow.Count > 0)
                         next = Math.Min(next, nextIntervalTime);
 
                     return next;
@@ -430,6 +437,7 @@ namespace ACE.Networking.Client.Protocol
             pendingRetransmitRequest.Clear();
             pendingRetransmitReject.Clear();
             pendingResends.Clear();
+            pendingEchoResponses.Clear();
             pendingFlow.Clear();
 
             SetState(ClientConnectionState.Connecting);
@@ -486,8 +494,11 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.TimeSync))
                 serverTimeOffset = packet.TimeSync - now;
 
-            // An EchoRequest from the server would be answered here.
-            // ACE never sends one.
+            // The answer waits for a packet to ride on, and says how long it waited.
+            // Retail servers and ACE don't send echo requests, but the retail client answers one.
+            // retail: SharedNet::ProcessOptionalHeader, CEchoResponseHeader::CreateFromData
+            if (packet.Has(PacketHeaderFlags.EchoRequest))
+                pendingEchoResponses.Enqueue(new EchoReply { RequestTime = packet.EchoRequestTime, ReceivedTime = now });
 
             if (packet.Has(PacketHeaderFlags.EchoResponse))
                 RoundTripTime = (float)now - packet.EchoResponseTime - packet.EchoResponseHoldingTime;
@@ -639,6 +650,8 @@ namespace ACE.Networking.Client.Protocol
                     writer.WriteTimeSync(now + serverTimeOffset);
                 if ((packet.Headers & PacketHeaderFlags.EchoRequest) != 0)
                     writer.WriteEchoRequest((float)now);
+                if ((packet.Headers & PacketHeaderFlags.EchoResponse) != 0)
+                    writer.WriteEchoResponse(packet.EchoRequestTime, (float)(now - packet.EchoRequestReceivedTime));
                 if ((packet.Headers & PacketHeaderFlags.Flow) != 0)
                     writer.WriteFlow(packet.FlowBytes, packet.FlowInterval);
                 if (packet.Fragments != null)
@@ -674,6 +687,8 @@ namespace ACE.Networking.Client.Protocol
                 PlanHeader(PacketHeaderFlags.TimeSync, 8);
             if (pendingEchoRequest)
                 PlanHeader(PacketHeaderFlags.EchoRequest, 4);
+            for (var i = 0; i < pendingEchoResponses.Count; i++)
+                PlanHeader(PacketHeaderFlags.EchoResponse, 8);
             for (var i = 0; i < pendingFlow.Count; i++)
                 PlanHeader(PacketHeaderFlags.Flow, 6);
 
@@ -689,7 +704,7 @@ namespace ACE.Networking.Client.Protocol
             {
                 var plan = plans[i];
 
-                // A last packet with nothing but TimeSync, EchoRequest or Flow waits for something to ride with.
+                // A last packet with nothing but TimeSync, EchoRequest, EchoResponse or Flow waits for something to ride with.
                 // retail: FlowQueue::TransmitNewPackets
                 if (i == planCount - 1 && plan.Fragments.Count == 0 && (plan.Headers & ~WireFormat.PiggybackOnly) == 0)
                     break;
@@ -728,6 +743,14 @@ namespace ACE.Networking.Client.Protocol
                 writer.WriteTimeSync(now + serverTimeOffset);
             if ((plan.Headers & PacketHeaderFlags.EchoRequest) != 0)
                 writer.WriteEchoRequest((float)now);
+
+            if ((plan.Headers & PacketHeaderFlags.EchoResponse) != 0)
+            {
+                var reply = pendingEchoResponses.Dequeue();
+                packet.EchoRequestTime = reply.RequestTime;
+                packet.EchoRequestReceivedTime = reply.ReceivedTime;
+                writer.WriteEchoResponse(reply.RequestTime, (float)(now - reply.ReceivedTime));
+            }
 
             if ((plan.Headers & PacketHeaderFlags.Flow) != 0)
             {

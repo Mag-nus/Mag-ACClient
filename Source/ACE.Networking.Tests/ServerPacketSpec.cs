@@ -15,6 +15,7 @@ namespace ACE.Networking.Tests
         public uint[] NetError;
         public uint[] NetErrorDisconnect;
         public double? TimeSync;
+        public float? EchoRequest;
         public float[] EchoResponse;
         public readonly List<ServerPacketFragment> Fragments = new List<ServerPacketFragment>();
 
