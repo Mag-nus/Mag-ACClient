@@ -33,6 +33,7 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 ## Docs
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
+- `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
 - Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`. Other AC clients: `docs/REFERENCES.md`.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 

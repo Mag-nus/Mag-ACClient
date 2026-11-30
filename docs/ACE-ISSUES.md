@@ -96,6 +96,15 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Impact:** none seen. Everything after the tables would be read from the wrong place, and the gameplay options are stored from whatever is left. But retail clients don't send this part: none of 122 option messages in 40 captures has its flag (`0x100`).
 - **Fix and ease:** trivial; swap the two bodies and skip 12 bytes for a float.
 
+## 10. Strings from the client are read as UTF-8
+
+- **Status:** Confirmed for the read, by running ACE's `ReadString16L` on the bytes of `café ok` in code page 1252: the `é` came back as U+FFFD. What players then see isn't traced, and neither is the code page retail uses.
+- **ACE:** `ReadString16L` (ACE.Common `BinaryReaderExtensions`) calls `ReadChars(length)` on a `BinaryReader` that `ClientMessage` makes with the default encoding, UTF-8. It counts characters, where the length on the wire counts bytes. ACE writes the same field in code page 1252 (`WriteString16L`).
+- **Retail:** the field is a byte count and that many bytes, one per character (`AC1Legacy::PStringBase<char>::UnPack`, acclient.c:296509).
+- **Impact:** a character above `0x7F` in a name or in chat arrives damaged. In that probe the read ended in the right place. A byte from `0xC2` to `0xF4` followed by one from `0x80` to `0xBF` would be taken together as one character, so the read would run past the string; that case wasn't run.
+- **Fix:** read `length` bytes and decode them as ACE writes them.
+- **Ease:** easy in the method. ACE.Server calls it in 45 places; none was checked.
+
 ## Checked, no issue
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.

@@ -1,0 +1,115 @@
+# Client and server code: what differs and what could be shared
+
+The client code in `Source/ACE.Networking/Client/` often does the same job as ACE's code with a type of its own. This doc tracks each such pair, so the two can be unified later.
+
+- **Keep it current.** Add a row when a new client type mirrors one of ACE's. Delete a row once the pair is unified.
+- **Where ACE's code is:**
+  - `Source/ACE.Networking/Common/`: the transport, moved out of ACE.Server in phase 1 of the [migration](ACE.Networking-migration.md) and copied here;
+  - the shared libraries `ACE.Common`, `ACE.Entity` and `ACE.DatLoader`;
+  - `../ACE/Source/ACE.Server`, which isn't in this repo. It was read at `origin/master` `055a66c6a`.
+- **Evidence.** Every row was read on both sides. [Candidates for unifying](#candidates-for-unifying) are judgments: nothing in ACE.Server that depends on these types was checked.
+
+Three causes account for most of the rows:
+
+1. The client reads from and writes to spans, and refuses a bad message without throwing. ACE reads and writes through `BinaryReader` and `BinaryWriter` over a `MemoryStream`.
+2. Each side has only its own direction: the client reads what ACE.Server only writes.
+3. ACE.Server's wire types hold server objects (`WorldObject`, `Player`, `Spell`, `House`), so a client can't use them.
+
+## Shared today
+
+- **Enums:** `PacketHeaderFlags`, `GameMessageGroup`, `GameMessageOpcode`, `GameEventType`, `GameActionType` and `NetAuthType` from `Common/`, and the flag and value enums in `ACE.Entity.Enum` (`PhysicsDescriptionFlag`, `WeenieHeaderFlag`, `ItemType`, the property enums and so on).
+- **Checksums and keys:** `Hash32` and `ISAAC` from ACE.Common.
+- **Logging:** `LogManager` from ACE.Common.
+- **`GameMessage`:** `ClientConnection.Send` takes one.
+- **Tests:** the test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`. Test messages use `WriteString16L` and `WritePackedDword`.
+
+## Same job, two implementations
+
+### Transport
+
+Client types are in `Client/Protocol/`. ACE's are in `Common/` unless ACE.Server is named.
+
+| Job | Client | ACE | How they differ |
+|---|---|---|---|
+| Packet header, optional headers, checksums | `InboundPacket`, `PacketWriter` | `PacketHeader`, `PacketHeaderOptional`, `Packet`, `ClientPacket`, `ServerPacket` | The client's are ref structs over the datagram and cover every optional header, both ways. ACE's are classes over a stream, and `PacketHeaderOptional` parses only the headers a client sends. |
+| Fragment header and reassembly | `InboundFragment`, `FragmentEnumerator`, `FragmentAssembler` | `PacketFragmentHeader`, `PacketFragment`, `ClientPacketFragment`, `MessageBuffer`, `ClientMessage` | The client copies fragments into one buffer per message. ACE keeps the fragment objects, then sorts and joins them. |
+| Splitting and bundling what is sent | inside `ClientProtocol` | `MessageFragment`, `NetworkBundle`, `ServerPacketFragment`; `NetworkSession` in ACE.Server | |
+| Size constants | `WireFormat` | `PacketHeader.HeaderSize`, `PacketFragmentHeader.HeaderSize`, `PacketFragment.MaxFragmentDataSize` | The same numbers, declared twice. |
+| Checksum keys | `InboundSequenceTracker` | `SessionConnectionData`, with `CryptoSystem` from ACE.Common | The client ties each key to its sequence number and keeps the key of a missing packet. ACE accepts any of the next 256 keys. |
+| Acks, NAKs, resends, time sync, echo, timeout | `ClientProtocol`, `SentPacketStore`, `RetailTiming` | `NetworkSession` in ACE.Server | See [Different on purpose](#different-on-purpose). |
+| Handshake packets | `LoginRequest` writes; `ClientProtocol` reads the connect request | `Packets/PacketInboundLoginRequest` reads, `PacketOutboundConnectRequest` writes, and the rest of `Packets/` | Each side has one direction of each packet. |
+| Counters | `ClientConnectionStatistics` | `NetworkStatistics` | Per connection, against static and process-wide. |
+| States and close reasons | `ClientConnectionState`, `ClientSessionState`, `DisconnectReason` | `SessionState`, `SessionTerminationReason` in ACE.Server | Different lists; each describes its own role. |
+
+### Reading and writing fields
+
+| Job | Client | ACE | How they differ |
+|---|---|---|---|
+| Strings with a 16-bit length | `MessageReader.ReadString16`, `MessageWriter.WriteString16` | `ReadString16L` in ACE.Common, `WriteString16L` in `Common/Extensions` | Three encodings for one field. The client uses Latin-1 both ways. ACE writes code page 1252 and reads UTF-8 ([ACE-ISSUES](ACE-ISSUES.md) #10). Latin-1 and 1252 differ in bytes `0x80` to `0x9F`. Only the client reads the 32-bit length form, and only the client counts padding from the start of the message. Which code page retail shows the bytes in isn't traced. |
+| Packed IDs and compressed counts | `MessageReader.ReadPackedDataId`, `ReadPackedClassId`, `ReadCompressedUInt32` | Readers in ACE.DatLoader (`ReadAsDataIDOfKnownType`, `ReadCompressedUInt32`); writers in `Common/Extensions` (`WritePackedDword`, `WritePackedDwordOfKnownType`) | The same rules. ACE's readers take a `BinaryReader`, and ACE.Networking doesn't reference ACE.DatLoader. |
+| Hash table and list headers | `MessageReader.ReadTableCount`, `ReadCount` | `PackableHashTable`, `PackableList`, `PHashTable` in ACE.Server `Network/Structure` | ACE's only write. The client's refuse a count the message can't hold. |
+| Building a message | `MessageWriter`, `LoginMessages` | `GameMessage` | The client writes into the caller's buffer. ACE makes a stream and a writer for each message. |
+| Reading a message | `MessageReader` | `ClientMessage.Payload` | The client marks a short message as refused and carries on. ACE's reader throws past the end. |
+| Object IDs | `uint` | `ACE.Entity.ObjectGuid` | |
+
+### World objects
+
+Client types are in `Client/Messages/`.
+
+| Data | Client | ACE | How they differ |
+|---|---|---|---|
+| Position | `WorldPosition` | `Position` and `Frame` in ACE.Entity; `Position` and `Frame` in `ACE.DatLoader.Entity`; `PropertiesPosition` in `ACE.Entity.Models` | ACE already has three. The client's is an immutable struct. `ACE.Entity.Position` is a mutable class that works out the landblock and cell again when it is set, and has its own reader and writer. |
+| Position update | `PositionUpdate` | `PositionPack` in ACE.Server `Network/Structure` | ACE's holds a `WorldObject` and only writes. |
+| Appearance | `ObjectAppearance`, `SubPaletteChange`, `TextureChange`, `AnimPartChange` | `ObjDesc`, `SubPalette`, `TextureMapChange`, `AnimationPartChange` in `ACE.DatLoader.Entity`; `ObjDesc` in ACE.Entity with `PropertiesPalette`, `PropertiesTextureMap`, `PropertiesAnimPart` | DatLoader's reads the same bytes into the same units as the client's, from a `BinaryReader`, and doesn't check the version byte. ACE.Entity's is what `WorldObject.SerializeModelData` writes from; it holds a palette's offset and length in the wire's units of 8 colors, where the other two hold colors. |
+| Physics description | `PhysicsDescription` | None: `WorldObject.SerializePhysicsData` writes from the object | |
+| Weenie description | `WeenieDescription` | None: `WorldObject.SerializeCreateObject` writes from the object | |
+| Sequences | `ObjectSequences` | `Sequence/SequenceType`, `SequenceManager` in `Common/` | The same nine in the same order: named values in the client, enum values 0 to 8 in ACE. |
+| House restrictions | `HouseRestrictions` | `RestrictionDB` in ACE.Server `Network/Structure` | ACE's is built from a `House` and only writes. |
+| Movement data | Kept as bytes | ACE.Server `Network/Motion/` | The client doesn't read it yet. |
+
+### The player's character
+
+| Data | Client | ACE | How they differ |
+|---|---|---|---|
+| Attributes, vitals, skills | `AttributeState`, `VitalState`, `SkillState` | `PropertiesAttribute`, `PropertiesAttribute2nd`, `PropertiesSkill` in `ACE.Entity.Models` | The same fields under other names. ACE's are mutable classes, made for storage. A skill's last use is sent as seconds before the message, which is how the client keeps it. |
+| Enchantments | `Enchantment`, `EnchantmentRegistry` | `PropertiesEnchantmentRegistry` in `ACE.Entity.Models`; `Enchantment` and `EnchantmentRegistry` in ACE.Server `Network/Structure` | The same fields. ACE.Server's hold a `WorldObject` and a `Spell`, are built from a `Player`, and only write. |
+| Player description | `PlayerDescription` | `GameEventPlayerDescription` in ACE.Server | ACE writes from the `Player`. Its flags for the parts are private enums (`DescriptionPropertyFlag`, `DescriptionVectorFlag`). The client has them as private constants. |
+| Options | `PlayerOptions`, `Shortcut`, `GameplayOptionsReader` | `GameActionSetCharacterOptions`, `Structure/Shortcut` and `Enum/GenericQualitiesPackHeader` in ACE.Server | ACE reads the client's copy of the same structure. It stores gameplay options as the bytes left in the message; the client has to find where they end. |
+| Carried and worn lists | `InventoryEntry`, `EquippedEntry` | None: written inline | |
+
+### Login
+
+| Data | Client | ACE.Server | How they differ |
+|---|---|---|---|
+| Character list, server name | `CharacterList`, `CharacterIdentity`, `ServerInfo` | `GameMessageCharacterList`, `GameMessageServerName` | The client reads; ACE writes. |
+| Dat check | `DatIterations`, `LoginMessages.WriteInterrogationResponse` | `GameMessageDDDInterrogation`, `DDDHandler` | The client writes the answer; ACE reads it. |
+| Enter world, game action wrapper | `LoginMessages` | `CharacterHandler`, `GameActionPacket` | The same. |
+| Character errors | A number, in `LoginRejectedException.ErrorCode` | `CharacterError` in `Network/Enum` | The enum isn't in a shared library. |
+
+## Different on purpose
+
+These shouldn't be unified without a reason beyond tidiness.
+
+- **The connection engine.** `ClientProtocol` has no socket and no clock, so tests drive it on a clock they control, and `ClientConnection` is a thin shell around it. `NetworkSession` is tied to `Session`, `WorldManager` and the server's timers. The client was written this way by request, not to match ACE.Server's style.
+- **Timings and limits.** The client's come from the retail client; ACE's are a server's.
+  - Time sync: the client queues one every 3 s, ACE every 20 s.
+  - NAK repeat: 0.6 s against 1 s.
+  - NAK list: 114 sequences against 115.
+  - Receive timeout: 140 s against the server's configured session timeout.
+- **Game event numbers.** The server numbers events (`Session.GameEventSequence`) and the client puts them back in order (`GameEventOrderer`). They are two halves of one mechanism.
+- **Sockets.** The client has one socket for one server. ACE listens on two ports for every client.
+
+## Candidates for unifying
+
+Roughly smallest first. Each says what it would take, as far as it was looked at.
+
+1. **Size constants.** `WireFormat` could take the ones it shares from `Common/`.
+2. **Enums into a shared library:** `CharacterError`, `GenericQualitiesPackHeader`, and the player description's part flags made public. The client then drops its constants and its bare error number.
+3. **Strings: one encoding.** If retail's is 1252, the client's reader and writer should use it, as ACE's writer does, and ACE's reader needs fixing (#10). Hosts then have to register `CodePagesEncodingProvider`, which ACE.DatLoader already needs.
+4. **Packed IDs and compressed counts.** One set of rules, now in ACE.DatLoader (read), `Common/Extensions` (write) and `MessageReader` (read). Sharing the readers needs either a span-based home that ACE.DatLoader can use too, or a reference from ACE.Networking to ACE.DatLoader.
+5. **Appearance.** ACE has two families already, and the client adds a third. DatLoader's is the closest match to the client's.
+6. **Small value types** (attributes, vitals, skills, enchantments): the client could fill ACE.Entity's `Properties*` classes. Against it: they are mutable classes, so one allocation each, and their names are storage names.
+7. **Position.** Converting between `WorldPosition` and `ACE.Entity.Position` is a few lines and may be all that is needed. Replacing one with the other isn't small: `ACE.Entity.Position` changes its own landblock when set.
+8. **One field reader and writer.** `MessageReader` and `MessageWriter` could move to `Common/`, for ACE.Server's handlers to take up over time.
+9. **One type per message, with both a reader and a writer.** ACE.Server would fill, say, an `ObjectCreate` from a `WorldObject` and write it, and the client would parse the same type. This is the only route that removes the world-object and character rows above, since ACE.Server has no types for most of them. It would also let the tests check each reader against ACE's own writer; today `TestMessages` builds the server's messages by hand, because ACE.Server isn't in this repo.
+10. **The transport.** The migration plan's phase 3 expected the client to extend `PacketHeaderOptional` and a role-neutral `NetworkConnection`. The client code took its own route instead, so there are two packet readers and writers and two reliability engines. Unifying them means one side adopting the other's.
