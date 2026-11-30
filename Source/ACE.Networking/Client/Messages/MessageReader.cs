@@ -1,63 +1,243 @@
 using System;
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Text;
 
 namespace ACE.Networking.Client.Messages
 {
     /// <summary>
     /// Reads the fields of a message in order.
-    /// Every read reports whether the bytes were there, so a short message is refused, not misread.
+    /// A read past the end returns zero and sets <see cref="Failed"/>, and so does every read after it.
+    /// So a reader of a long message reads straight through and checks once at the end, and a short message is refused, not misread.<para />
+    /// Padding is counted from the start of the span, so the span must begin at a multiple of 4 bytes into the message.
     /// </summary>
     internal ref struct MessageReader
     {
-        private ReadOnlySpan<byte> remaining;
+        private readonly ReadOnlySpan<byte> message;
+        private int position;
 
         public MessageReader(ReadOnlySpan<byte> message)
         {
-            remaining = message;
+            this.message = message;
+            position = 0;
+            Failed = false;
         }
 
-        public readonly int Remaining => remaining.Length;
+        public readonly int Position => position;
+
+        public readonly int Remaining => message.Length - position;
+
+        public bool Failed { get; private set; }
+
+        /// <summary>
+        /// Refuses the message for a reason other than its length.
+        /// </summary>
+        public void Fail()
+        {
+            Failed = true;
+        }
+
+        public byte ReadByte()
+        {
+            var bytes = Take(1);
+            return bytes.IsEmpty ? (byte)0 : bytes[0];
+        }
+
+        public ushort ReadUInt16()
+        {
+            var bytes = Take(2);
+            return bytes.IsEmpty ? (ushort)0 : BinaryPrimitives.ReadUInt16LittleEndian(bytes);
+        }
+
+        public uint ReadUInt32()
+        {
+            var bytes = Take(4);
+            return bytes.IsEmpty ? 0 : BinaryPrimitives.ReadUInt32LittleEndian(bytes);
+        }
+
+        public int ReadInt32()
+        {
+            return (int)ReadUInt32();
+        }
+
+        public long ReadInt64()
+        {
+            var bytes = Take(8);
+            return bytes.IsEmpty ? 0 : BinaryPrimitives.ReadInt64LittleEndian(bytes);
+        }
+
+        public float ReadSingle()
+        {
+            var bytes = Take(4);
+            return bytes.IsEmpty ? 0 : BinaryPrimitives.ReadSingleLittleEndian(bytes);
+        }
+
+        public double ReadDouble()
+        {
+            var bytes = Take(8);
+            return bytes.IsEmpty ? 0 : BinaryPrimitives.ReadDoubleLittleEndian(bytes);
+        }
+
+        public Vector3 ReadVector3()
+        {
+            var x = ReadSingle();
+            var y = ReadSingle();
+            var z = ReadSingle();
+            return new Vector3(x, y, z);
+        }
+
+        public byte[] ReadBytes(int count)
+        {
+            return Take(count).ToArray();
+        }
+
+        public void Skip(int count)
+        {
+            Take(count);
+        }
+
+        /// <summary>
+        /// Skips the padding that brings the position to a multiple of 4 bytes.
+        /// A message may end without it.
+        /// retail: PackObj::ALIGN_PTR
+        /// </summary>
+        public void Align()
+        {
+            position = Math.Min((position + 3) & ~3, message.Length);
+        }
+
+        /// <summary>
+        /// Reads a 16-bit length, then the characters, then the padding.
+        /// A length of 0xFFFF means the real length follows in 32 bits.
+        /// retail: AC1Legacy::PStringBase::UnPack
+        /// </summary>
+        public string ReadString16()
+        {
+            var length = (int)ReadUInt16();
+            if (length == 0xFFFF)
+                length = ReadInt32();
+
+            var characters = Take(length);
+            Align();
+
+            // retail: one terminator that was packed with the characters isn't part of the string.
+            if (!characters.IsEmpty && characters[characters.Length - 1] == 0)
+                characters = characters.Slice(0, characters.Length - 1);
+
+            return Failed ? null : Encoding.Latin1.GetString(characters);
+        }
+
+        /// <summary>
+        /// Reads the ID of a dat file whose type is known, sent as its offset from the type's first ID in 2 or 4 bytes.
+        /// retail: Unpack_AsDataIDOfKnownType
+        /// </summary>
+        public uint ReadPackedDataId(uint firstId)
+        {
+            var value = (uint)ReadUInt16();
+            if ((value & 0x8000) == 0)
+                return firstId + value;
+
+            return firstId + (((value & 0x3FFF) << 16) | ReadUInt16());
+        }
+
+        /// <summary>
+        /// Reads a weenie class ID sent in 2 or 4 bytes.
+        /// retail: Unpack_AsWClassIDCompressed
+        /// </summary>
+        public uint ReadPackedClassId()
+        {
+            var value = (uint)ReadUInt16();
+            if ((value & 0x8000) == 0)
+                return value;
+
+            return ((value & 0x7FFF) << 16) | ReadUInt16();
+        }
+
+        /// <summary>
+        /// Reads the 32-bit count of a list.
+        /// A count the rest of the message can't hold is refused before anything is allocated for it.
+        /// retail: PackableList::UnPack
+        /// </summary>
+        public int ReadCount(int smallestEntry)
+        {
+            return CheckCount(ReadUInt32(), smallestEntry);
+        }
+
+        /// <summary>
+        /// Reads the header of a hash table: the number of entries in the low 16 bits.
+        /// The high 16 hold the sender's bucket count, which isn't needed.
+        /// retail: PackableHashTable::UnPack
+        /// </summary>
+        public int ReadTableCount(int smallestEntry)
+        {
+            return CheckCount(ReadUInt32() & 0xFFFF, smallestEntry);
+        }
+
+        /// <summary>
+        /// Reads a number sent in 1, 2 or 4 bytes, as the client's own archives store their counts and lengths.
+        /// retail: SB_As32Bit_Compressed::Serialize
+        /// </summary>
+        public uint ReadCompressedUInt32()
+        {
+            var first = (uint)ReadByte();
+            if ((first & 0x80) == 0)
+                return first;
+
+            var second = (uint)ReadByte();
+            if ((first & 0x40) == 0)
+                return ((first & 0x7F) << 8) | second;
+
+            return ((((first & 0x3F) << 8) | second) << 16) | ReadUInt16();
+        }
+
+        /// <summary>
+        /// Reads a count in that form, and refuses one the rest of the message can't hold.
+        /// </summary>
+        public int ReadCompressedCount(int smallestEntry)
+        {
+            return CheckCount(ReadCompressedUInt32(), smallestEntry);
+        }
 
         public bool TryReadUInt32(out uint value)
         {
-            if (remaining.Length < 4)
-            {
-                value = 0;
-                return false;
-            }
-
-            value = BinaryPrimitives.ReadUInt32LittleEndian(remaining);
-            remaining = remaining.Slice(4);
-            return true;
+            value = ReadUInt32();
+            return !Failed;
         }
 
         public bool TryReadInt32(out int value)
         {
-            var read = TryReadUInt32(out var unsigned);
-            value = (int)unsigned;
-            return read;
+            value = ReadInt32();
+            return !Failed;
         }
 
-        /// <summary>
-        /// Reads a 16-bit length, then the characters, then the padding that brings the field to a multiple of 4 bytes.
-        /// retail: AC1Legacy::PStringBase::Pack
-        /// </summary>
         public bool TryReadString16(out string value)
         {
-            value = null;
+            value = ReadString16();
+            return !Failed;
+        }
 
-            if (remaining.Length < 2)
-                return false;
+        private ReadOnlySpan<byte> Take(int count)
+        {
+            if (Failed || count < 0 || count > message.Length - position)
+            {
+                Failed = true;
+                return default;
+            }
 
-            var length = (int)BinaryPrimitives.ReadUInt16LittleEndian(remaining);
-            var size = (2 + length + 3) & ~3;
-            if (size > remaining.Length)
-                return false;
+            var taken = message.Slice(position, count);
+            position += count;
+            return taken;
+        }
 
-            value = Encoding.Latin1.GetString(remaining.Slice(2, length));
-            remaining = remaining.Slice(size);
-            return true;
+        private int CheckCount(uint count, int smallestEntry)
+        {
+            if (Failed || count > (uint)Remaining / (uint)smallestEntry)
+            {
+                Failed = true;
+                return 0;
+            }
+
+            return (int)count;
         }
     }
 }

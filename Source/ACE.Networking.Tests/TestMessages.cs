@@ -106,7 +106,7 @@ namespace ACE.Networking.Tests
             });
         }
 
-        private static byte[] Build(GameMessageOpcode opcode, Action<BinaryWriter> write)
+        public static byte[] Build(GameMessageOpcode opcode, Action<BinaryWriter> write)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))

@@ -117,6 +117,17 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 - If 20 events are held and none has been released for 300 s, the next one to arrive gives up on the missing event.
 - Servers address every event to the player's own object: all 4,198 in captures A–C are, and ACE's always are.
 
+**World-entry messages** (`ObjDesc::UnPack`, `PhysicsDesc::UnPack`, `PublicWeenieDesc::UnPack`, `PositionPack::UnPack`, `CPlayerSystem::Handle_PlayerDescription`)
+
+The layouts are in the readers under `Client/Messages/`. What the retail client does that other parsers get wrong or leave out:
+
+- Padding to 4 bytes is counted from the start of the message.
+- In an object's physics, the autonomous flag follows the movement data only when that data isn't empty.
+- The values in a weenie description, an enchantment list and a character's options come in the unpacker's order, not the order of their flag bits.
+- In a position update the client skips the velocity without reading it.
+- Each attribute and vital in a player description is there only if its bit in the mask is set.
+- A character's gameplay options (window positions) carry no length. They are in the client's archive format: counts and string lengths take 1, 2 or 4 bytes, and each property's type comes from the dat files. Padding follows them.
+
 **Timeouts and disconnect**
 
 - No data for 140 s means the connection is dead (`ClientNet::ProcessConnection`).
@@ -147,7 +158,10 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Trace: every datagram and message.
 - **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
 - **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
-- **`Messages/`**: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
+- **`Messages/`**:
+  - Login: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
+  - World entry: `PlayerCreate`, `ObjectCreate` (appearance, physics and weenie description), `ObjectDelete`, `PositionUpdate` and `PlayerDescription` (properties, attributes, skills, spells, enchantments, options, and what the character carries and wears). Each has a `TryParse` that takes a whole message. Nothing in the session calls them yet.
+  - A message that is cut short, or has a count it can't hold, is refused.
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
 - The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
@@ -159,6 +173,9 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
 - **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails. With game events, the ones that arrive out of order come out in order.
 - **Event order against the captures:** all 4,198 game events in the three captures go through the orderer and come out with consecutive stamps. 280 of them had arrived early and were held; none was dropped or given up on.
+- **World-entry messages against the captures:** every one in the three captures parses to its last byte: 9,227 object creates, 2,040 position updates, 33 deletes, 14 player creates and 14 player descriptions. The player's own object has the name the character list gave.
+  - A wider run, once, over 471 captures in six folders: about 928,000 object creates, 5.3 million position updates, 235,000 deletes and 450 player descriptions, with none refused. `ACE_CAPTURE_SWEEP=<folder>` repeats it for a folder.
+- **World-entry messages built by hand:** every optional part, the layouts the captures don't have, messages cut at every length, and 20,000 damaged ones.
 - **`ClientConnection`** and **`ClientSession`** over loopback sockets. The session test runs the whole login, from the login request to login complete, against a scripted server.
 - **Login messages against the captures:** the readers take every character list and server name in the three captures (15 of each), and the writers reproduce the retail client's dat check answers, enter-world messages and game action wrappers byte for byte.
 - **Live, from Linux, with throwaway runners that aren't tests in the project:**
@@ -171,7 +188,10 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 
 - A long live session, a busy area, or many connections at once. The live runs so far are minutes long, with one idle character.
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
-- Login complete waits a set time after the character's description, 4 s by default. Retail also waits until every object the character carries has arrived, which needs the description parsed.
+- Login complete waits a set time after the character's description, 4 s by default. Retail also waits until every object the character carries has arrived. The description and the object creates can now be read, but the session doesn't apply that rule yet.
+- The world-entry readers haven't been run on a live ACE server's messages, only on retail captures. ACE's writers were read and lay the messages out the same way.
+- Parts of the world-entry messages that are read past but not decoded: the movement data in an object's physics (kept as bytes), a character's gameplay options (kept as bytes; an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
+- Layouts the retail client still reads and these readers refuse: house restrictions older than version `0x10000002`, and the parts of a creature's description a player doesn't have. No capture has either.
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.

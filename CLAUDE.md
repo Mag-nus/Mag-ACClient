@@ -41,3 +41,5 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 `dotnet build Source/Mag-ACClient/Mag-ACClient.slnx`. All projects target net10.0.
 
 `dotnet test Source/ACE.Networking.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
+
+To run the message readers over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader.

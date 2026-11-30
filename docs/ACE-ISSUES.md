@@ -88,6 +88,14 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Impact:** a password of 128 to 254 characters would be read with a stray first character, and the login would fail. No real password is that long.
 - **Fix and ease:** trivial; skip the second byte when the first has its high bit set.
 
+## 9. SetCharacterOptions misreads the extra settings tables
+
+- **Status:** Latent. Read in both codebases.
+- **ACE:** `GameActionSetCharacterOptions` (`origin/master` `055a66c6a`, lines 168–183) reads each entry of the float table as a key and a string, and each entry of the string table as 8 bytes.
+- **Retail:** the float table holds a key and a double, 12 bytes, and the string table a key and a string (`GenericQualitiesData::UnPack`, acclient.c:721328).
+- **Impact:** none seen. Everything after the tables would be read from the wrong place, and the gameplay options are stored from whatever is left. But retail clients don't send this part: none of 122 option messages in 40 captures has its flag (`0x100`).
+- **Fix and ease:** trivial; swap the two bodies and skip 12 bytes for a float.
+
 ## Checked, no issue
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.

@@ -13,6 +13,8 @@ namespace ACE.Networking.Tests
         public static IEnumerable<CapturedDatagram> Read(string path)
         {
             var data = File.ReadAllBytes(path);
+            if (data.Length < 24)
+                throw new InvalidDataException($"{path} is too short to be a pcap file.");
 
             var magic = BinaryPrimitives.ReadUInt32LittleEndian(data);
             if (magic != 0xA1B2C3D4 && magic != 0xA1B23C4D)
@@ -28,6 +30,11 @@ namespace ACE.Networking.Tests
                 var fraction = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
                 var length = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 8));
                 var frame = offset + 16;
+
+                // A capture that was cut off in the middle of a record ends there.
+                if (length < 0 || length > data.Length - frame)
+                    yield break;
+
                 offset = frame + length;
 
                 // Ethernet, raw IP, or Linux cooked.
