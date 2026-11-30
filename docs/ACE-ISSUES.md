@@ -70,6 +70,23 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Impact:** it only works when LoginRequest is the first optional field. Retail's logon packet carries only `0x10000` (acclient.c:371698–371710), so it never triggers.
 - **Fix and ease:** trivial; pass offset 0.
 
+## 7. A RejectRetransmit packet takes a sequence number but no key
+
+- **Status:** Candidate. Both sides are read; the failure isn't reproduced.
+- **ACE:** `PacketRejectRetransmit` has a plain checksum. `NetworkSession.FlushPackets` gives every packet the next sequence number unless it is a lone ack or a NAK, so this one gets a new number. `SendPacket` takes a key from the generator only for encrypted packets, so no key goes with it.
+- **Retail:** each new sequence number takes the next key, in order (`CryptoSystem::EncryptData`, acclient.c:630381). A plain packet repeats the last sequence its sender used. When a plain packet's sequence is newer than the highest received, the client marks that sequence as missing and sets its key aside for it (`SharedNet::ProcessNewestSeqNum`, acclient.c:369054). The capture tests in `Source/ACE.Networking.Tests` verify every checksum in three retail sessions on that rule.
+- **Expected impact:** after ACE rejects a retransmit request, the client's keys are one ahead of ACE's. Every later packet from ACE fails its checksum, and the client keeps asking for the rejected packet's sequence. It's rare: ACE rejects only a request for a packet that has left its 120 s cache.
+- **Fix:** send it with the current sequence number, as a lone ack is, and don't cache it.
+- **Ease:** easy, one condition in `FlushPackets`. Untested.
+
+## 8. ReadString32L misreads strings of 128 to 254 characters
+
+- **Status:** Latent.
+- **ACE:** `BinaryReaderExtensions.ReadString32L` skips one length byte, and a second only when more than 255 bytes remain.
+- **Retail:** packs the string's length into one byte below 128, and two from 128 up. In captures, a 244-character login ticket starts with the bytes `80 F4`.
+- **Impact:** a password of 128 to 254 characters would be read with a stray first character, and the login would fail. No real password is that long.
+- **Fix and ease:** trivial; skip the second byte when the first has its high bit set.
+
 ## Checked, no issue
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.

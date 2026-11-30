@@ -22,13 +22,15 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 ACE.Server's network code is written from the server's side: `PacketHeaderOptional` only parses client-sent fields, and `NetworkSession` mixes acks and resends with server session logic.
 
 - [x] Document how often an idle retail client sends EchoRequest, TimeSync and Flow (in the ACE.Networking plan).
-- [ ] Packet and flag definitions: `PacketHeaderFlags`, `GameMessageOpcode`, `GameEventType` and friends. These aren't in `ACE.Entity`.
-- [ ] Packet header read/write and checksum (Hash32, with the ISAAC-encrypted checksum when the flag is set).
-- [ ] Fragment splitting and reassembly for messages larger than one packet.
-- [ ] Login handshake: LoginRequest → ConnectRequest (server sends cookie and ISAAC seeds) → ConnectResponse.
-- [ ] Sequence numbers, acks, resending lost packets, time sync and echo.
-- [ ] Clean disconnect and timeout handling.
-- [ ] Milestone: log in to a local ACE server and print the character list.
+- [x] Packet and flag definitions: `PacketHeaderFlags`, `GameMessageOpcode`, `GameEventType` and friends (in `ACE.Networking/Common`).
+- [x] Packet header read/write and checksum (Hash32, with the ISAAC-encrypted checksum when the flag is set).
+- [x] Fragment splitting and reassembly for messages larger than one packet.
+- [x] Login handshake: LoginRequest → ConnectRequest (server sends cookie and ISAAC seeds) → ConnectResponse.
+- [x] Sequence numbers, acks, resending lost packets, time sync and echo.
+- [x] Clean disconnect and timeout handling.
+- [ ] Milestone: log in to a local ACE server and print the character list. The client code passes its tests but hasn't met a live server yet.
+- [ ] The gaps listed under "Not done yet" in the [ACE.Networking plan](ACE.Networking.md#client-code).
+- [ ] Carry `Source/ACE.Networking/Client/` and `Source/ACE.Networking.Tests/` into ACE as phase 3.
 
 ## Headless client: Mag-ACClient-cli
 

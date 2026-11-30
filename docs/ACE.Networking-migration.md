@@ -102,6 +102,8 @@ They must pass unchanged at the end.
 
 ## Phase 3: client role
 
+**Started in Mag-ACClient.** The client code and its tests are being written there, in `Source/ACE.Networking/Client/` and `Source/ACE.Networking.Tests/`, and are to be carried into ACE for this PR. See [Client code](ACE.Networking.md#client-code) for what exists. It takes a different route from the steps below: it leaves `Common/` untouched and has its own packet reader and writer, so steps 1 to 4 describe what it does, not changes to make to ACE's classes.
+
 This adds client support without changing server behavior. What the client sends, when and in what format comes from the retail client, not from ACE's server code:
 - [ACE.Networking.md](ACE.Networking.md): the optional-header table, "Retail client behavior", and the idle cadence.
 - `../acclient-AI-RE`.

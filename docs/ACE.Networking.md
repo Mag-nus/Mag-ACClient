@@ -2,7 +2,7 @@
 
 A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
 
-**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo.
+**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here; it hasn't been run against a live server yet.
 
 ## Decisions
 
@@ -74,20 +74,29 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 
 1. **LoginRequest** to port P (ACE default 9000):
    - seqID 0, recID 0, iteration 0, flags `0x10000`, plain checksum.
-   - Body: version `"1802"`, auth type 2 (account and password), auth flags 0.
+   - Body: version `"1802"`, the length of what follows, auth type 2 (account and password), auth flags 0, the Unix time, the account, 4 zero bytes, then the password with a length before it (`CLogonHeader::CreateFromData`, `NetAuthenticator::StreamPack`).
    - Resent every 2.0 s, at most 20 times (`ClientNet::LogonUseTime`).
-2. **ConnectRequest** arrives from P: server time, cookie, the client's net ID, OutgoingSeed, IncomingSeed.
-3. **ConnectResponse** (the cookie) goes to **P + 1**. It's resent every 0.333 s until the connection is up (`SendConnectAck`, `ClientNet::ProcessConnection` state 4). Everything else is still sent to P.
+2. **ConnectRequest** arrives from P with seqID 0: server time, cookie, the client's net ID, OutgoingSeed, IncomingSeed. Its header carries the server's ID and `iteration_`, which every later packet in either direction repeats.
+3. **ConnectResponse** (the cookie) goes to **P + 1**, with the client's net ID as recID. It's resent every 0.333 s until any other packet arrives (`SendConnectAck`, `ClientNet::ProcessConnection` state 4). Everything else is still sent to P. The server sends from P + 1 from then on.
 4. **Encrypted checksums** from then on. Only the checksum is encrypted; payloads are plaintext.
    - Outgoing packets are signed with `ISAAC(IncomingSeed)`.
    - Incoming packets are verified with `CryptoSystem(OutgoingSeed)`.
    - The seed names are from the server's side.
+   - Each new seqID takes the next key from the generator, starting with seqID 2 (`CryptoSystem::EncryptData`).
 
 **Reliability**
 
-- NAKs at most every 0.6 s (`EnqueueNaks`), with at most 115 sequence IDs each.
-- PAKs (AckSequence) at most every 2.0 s (`EnqueuePak`).
-- A resend reuses the original seqID and encrypted checksum, with flags `0x3`, or `0x7` when it carries fragments (`FlowQueue::TransmitAcks`).
+- While any sequence is missing, a NAK goes out every 0.6 s; otherwise a PAK (AckSequence) every 2.0 s (`ClientNet::ProcessConnection`, `EnqueueNaks`, `EnqueuePak`).
+  - The two share one timer, kept on the server's clock. The first TimeSync moves that clock a long way, so the first PAK follows it at once.
+  - A NAK lists the lowest missing sequences, 114 at most (`ReceiverData::GetNaks`; captures).
+  - A PAK carries the highest seqID received.
+- A plain-checksum packet repeats the last seqID its sender used. If that is newer than the highest received, that sequence is still to come, and counts as missing (`SharedNet::ProcessNewestSeqNum`).
+- A missing packet's key is kept until it arrives, so a late or resent packet still verifies (`ReceiverData::AddNakked`).
+- When the server NAKs a sequence, the client resends that packet:
+  - same seqID and key, flags `0x3`, or `0x7` when it carries fragments;
+  - without its acks, and with fresh TimeSync and EchoRequest values (`FlowQueue::TransmitAcks`, `FlowQueue::DequeueAck`).
+  - A sequence it no longer holds is answered with an EmptyAck list (`0x2000`) instead.
+- The server's PAK releases the sent packets older than its value (`SentPacketStore::Flush`).
 - A packet whose seqID is more than `0x7FFF` above the highest received is rejected (`SeqIDSanityCheck`).
 
 **Fragments and queues**
@@ -96,6 +105,7 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 - Fragment `Id` (the blob ID's high word):
   - `0x23000000` for queues 4, 5 and 8, which go to the logon connection; `0x03000000` otherwise (`Proto_UI::SendBlob`).
   - The ordering stamp goes in its low 16 bits.
+  - Messages are numbered from 1 by one counter and stamped from 1 by another, so the stamp is the low 16 bits of the number (captures).
 - Received fragments on queue 0 or 12 and above are rejected. The client registers queues 2, 4, 5, 9 and 10 (`Client::AddNetQueue`).
 
 **Timeouts and disconnect**
@@ -107,11 +117,39 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 
 **Idle cadence and checksums** (decompilation, matched against the captures cited in [ACE-ISSUES.md](ACE-ISSUES.md))
 
-- The local interval advances every 0.5 s (`FlowQueue::Empty`), starts at 1, and goes in `interval_`. `iteration_` echoes the server's value from ConnectRequest.
-- Every 6 intervals (3 s), TimeSync (client time) and EchoRequest are queued together (`ClientFlowQueue::IncrementLocalInterval`). They ride the next sequenced packet, so on the wire the gaps are mostly 2 s and 4 s.
-- Every 220 intervals (110 s), CICMDCommand `{1, 0}` goes to port + 1 with a plain checksum and seqID 0.
+- The local interval counts 0.5 s steps (`FlowQueue::Empty`), starts at 1, and goes in `interval_`.
+  - It is only brought up to date when the send queue runs: when something is waiting to be sent. So the value in a packet can lag.
+  - The first step counts at once, so interval 221 comes 109.5 s after the connect request.
+- Every 6 intervals (3 s), TimeSync (the server's clock, as the client tracks it) and EchoRequest (the client's own clock) are queued together (`ClientFlowQueue::IncrementLocalInterval`).
+- TimeSync, EchoRequest and Flow don't start a packet. They wait for one that is going out anyway, usually the next PAK, so on the wire the TimeSync gaps are mostly 2 s and 4 s (`FlowQueue::TransmitNewPackets`).
+- Every 220 intervals (110 s), CICMDCommand `{1, 0}` goes to port + 1 with a plain checksum and every header field zero.
 - Flow `{bytes received, previous remote interval}` is queued whenever a packet arrives with a newer remote `interval_` (`SharedNet::ProcessNewRemoteInterval`).
 - A packet gets an encrypted checksum and a new seqID if it carries fragments or a non-disposable header: TimeSync, EchoRequest, Flow, NetErrorDisconnect. Otherwise it has a plain checksum and the last seqID sent; a NAK or PAK on its own is plain (`NetPacket::AddOptionalHeader`, `FlowQueue::TransmitNewPackets`).
+
+## Client code
+
+In `Source/ACE.Networking/Client/`. It is written in this repo and will be carried into ACE as phase 3. `Common/` is unchanged; the only edit outside `Client/` is an `InternalsVisibleTo` for the tests in `ACE.Networking.csproj`.
+
+- **`ClientConnection`** (public): one UDP socket, a receive loop and a timer around the protocol. It offers `ConnectAsync`, `Send`, `Messages` (a channel of whole messages), `LogOff`, `Completion` and `GetStatistics`.
+- **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
+- The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
+
+**Tests** (`Source/ACE.Networking.Tests`, MSTest like ACE's):
+
+- **Retail packets as fixed vectors:** the writer reproduces the retail client's packets byte for byte.
+- **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
+- **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
+- **`ClientConnection`** over loopback sockets.
+
+**Not done yet**
+
+- A run against a live ACE server.
+- Moving between servers: Referral, ServerSwitch and LogonServerAddr. ACE never sends them.
+- Answering an EchoRequest from the server. ACE never sends one.
+- Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
+- Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
+- Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
+- Logging.
 
 ## Steps
 
@@ -119,7 +157,7 @@ Three PRs in ACE, in the [migration plan](ACE.Networking-migration.md):
 
 1. Create the library and move the files, unchanged.
 2. Renames, and decouple `NetworkSession` from the server.
-3. Add the client role. **Milestone:** log in to a local ACE server and receive the character list.
+3. Add the client role: the [client code](#client-code) from this repo. **Milestone:** log in to a local ACE server and receive the character list.
 
 Then copy the library into this repo.
 

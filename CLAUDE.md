@@ -20,6 +20,15 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 
 - Keep it close to ACE, so fixes move easily between the two: ACE's file and member names, four-space indentation. Planned renames are listed in `docs/ACE.Networking.md`.
 
+## C#
+
+- Follow `.editorconfig`, which is ACE's: block-bodied methods, `var` for locals, usings outside the namespace.
+- `Nullable` and `ImplicitUsings` are disabled in every project.
+- One top-level type per file.
+- `using` groups: `System*`, then third-party and `Microsoft*`, then every `ACE.*` namespace together, whichever library it comes from.
+- Comments: one sentence per line, wrapped at 150 columns.
+- New client networking code goes in `Source/ACE.Networking/Client/`. Leave `Common/` as ACE has it.
+
 ## Docs
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
@@ -29,3 +38,5 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 ## Build
 
 `dotnet build Source/Mag-ACClient/Mag-ACClient.slnx`. All projects target net10.0.
+
+`dotnet test Source/ACE.Networking.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
