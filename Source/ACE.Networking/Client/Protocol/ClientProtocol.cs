@@ -3,6 +3,9 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 using ACE.Common.Cryptography;
 using ACE.Networking.Common;
 
@@ -53,6 +56,7 @@ namespace ACE.Networking.Client.Protocol
         private readonly IClientProtocolHost host;
         private readonly string account;
         private readonly string password;
+        private readonly ILogger logger;
 
         private readonly byte[] sendBuffer = new byte[WireFormat.MaxDatagramSize];
 
@@ -132,11 +136,12 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <exception cref="ArgumentException">The account and password don't fit in a login request.</exception>
-        public ClientProtocol(IClientProtocolHost host, string account, string password)
+        public ClientProtocol(IClientProtocolHost host, string account, string password, ILogger logger = null)
         {
             this.host = host ?? throw new ArgumentNullException(nameof(host));
             this.account = account ?? throw new ArgumentNullException(nameof(account));
             this.password = password ?? throw new ArgumentNullException(nameof(password));
+            this.logger = logger ?? NullLogger.Instance;
 
             // Fails here, not on the first send, if the credentials can't fit.
             LoginRequest.Write(sendBuffer.AsSpan(WireFormat.HeaderSize), account, password, 0);
@@ -158,6 +163,12 @@ namespace ACE.Networking.Client.Protocol
         /// Datagrams that were malformed, failed their checksum, arrived twice or weren't for this connection.
         /// </summary>
         public long DatagramsDropped { get; private set; }
+
+        /// <summary>
+        /// Dropped datagrams whose checksum was wrong.
+        /// On a sound connection there are none: a lost or repeated packet is not a damaged one.
+        /// </summary>
+        public long ChecksumFailures { get; private set; }
 
         /// <summary>
         /// Sequenced packets sent again because the server asked.
@@ -307,53 +318,62 @@ namespace ACE.Networking.Client.Protocol
 
             DatagramsReceived++;
 
-            if (!InboundPacket.TryParse(datagram, out var packet) || !Accept(ref packet, now))
+            var reason = InboundPacket.TryParse(datagram, out var packet) ? Accept(ref packet, now) : DropReason.Malformed;
+
+            if (reason != DropReason.None)
             {
                 DatagramsDropped++;
+                if (reason == DropReason.BadChecksum)
+                    ChecksumFailures++;
+
+                ProtocolLog.DatagramDropped(logger, account, reason, packet.Sequence, packet.Flags);
                 return;
             }
 
+            ProtocolLog.DatagramReceived(logger, account, datagram.Length, packet.Sequence, packet.Flags);
             Update(now);
         }
 
         private bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
 
-        private bool Accept(ref InboundPacket packet, double now)
+        private DropReason Accept(ref InboundPacket packet, double now)
         {
             if (packet.Has(PacketHeaderFlags.ConnectRequest))
                 return HandleConnectRequest(ref packet, now);
 
             if (!HasConnection)
-                return false;
+                return DropReason.NotConnected;
 
             // retail: SharedNet::ProcessPacket drops a packet from another server ID or connection iteration.
             if (packet.SenderId != serverId || packet.Iteration != iteration)
-                return false;
+                return DropReason.OtherConnection;
 
             var encrypted = packet.Has(PacketHeaderFlags.EncryptedChecksum);
 
             if (packet.Sequence == 0)
             {
                 if (encrypted || !packet.IsPlainChecksumValid)
-                    return false;
+                    return DropReason.BadChecksum;
             }
             else
             {
                 // retail: SharedNet::SeqIDSanityCheck
                 if (WireFormat.IsNewer(packet.Sequence, inbound.Highest) && packet.Sequence - inbound.Highest > RetailTiming.MaxSequenceGap)
-                    return false;
+                    return DropReason.SequenceOutOfRange;
                 if (inbound.MissingCount > RetailTiming.MaxMissingSequences)
-                    return false;
+                    return DropReason.SequenceOutOfRange;
 
                 // Retail takes the key before it checks the checksum, so one bad packet can put its keys out of step.
                 // Checking first changes nothing on the wire.
                 if (encrypted)
                 {
-                    if (!inbound.TryPeekKey(packet.Sequence, out var key) || packet.ChecksumKey != key)
-                        return false;
+                    if (!inbound.TryPeekKey(packet.Sequence, out var key))
+                        return DropReason.Duplicate;
+                    if (packet.ChecksumKey != key)
+                        return DropReason.BadChecksum;
                 }
                 else if (!packet.IsPlainChecksumValid)
-                    return false;
+                    return DropReason.BadChecksum;
 
                 inbound.Accept(packet.Sequence, encrypted);
             }
@@ -375,7 +395,7 @@ namespace ACE.Networking.Client.Protocol
             ProcessOptionalHeaders(ref packet, now);
 
             if (State == ClientConnectionState.Closed)
-                return true;
+                return DropReason.None;
 
             foreach (var fragment in packet.GetFragments())
             {
@@ -383,8 +403,16 @@ namespace ACE.Networking.Client.Protocol
                 if (fragment.Queue == 0 || fragment.Queue >= (ushort)GameMessageGroup.QueueMax)
                     continue;
 
-                if (assembler.TryAdd(fragment, out var message))
-                    host.OnMessage((GameMessageGroup)fragment.Queue, message);
+                if (!assembler.TryAdd(fragment, out var message))
+                    continue;
+
+                if (logger.IsEnabled(LogLevel.Trace))
+                {
+                    var opcode = message.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(message.Span) : 0;
+                    ProtocolLog.MessageReceived(logger, account, opcode, (GameMessageGroup)fragment.Queue, message.Length);
+                }
+
+                host.OnMessage((GameMessageGroup)fragment.Queue, message);
             }
 
             // retail: ClientNet::ProcessPacket.
@@ -392,21 +420,21 @@ namespace ACE.Networking.Client.Protocol
             if (State == ClientConnectionState.Connecting)
                 SetState(ClientConnectionState.Connected);
 
-            return true;
+            return DropReason.None;
         }
 
         /// <summary>
         /// retail: ClientNet::HandleConnectionRequest
         /// </summary>
-        private bool HandleConnectRequest(ref InboundPacket packet, double now)
+        private DropReason HandleConnectRequest(ref InboundPacket packet, double now)
         {
             if (packet.Sequence != 0 || packet.Has(PacketHeaderFlags.EncryptedChecksum) || !packet.IsPlainChecksumValid)
-                return false;
+                return DropReason.BadChecksum;
 
             // A repeat of the request for the connection this already has changes nothing.
             // A newer iteration replaces the connection.
             if (HasConnection && !WireFormat.IsNewer(packet.Iteration, iteration))
-                return false;
+                return DropReason.Duplicate;
 
             var request = packet.ConnectRequest;
             cookie = BinaryPrimitives.ReadUInt64LittleEndian(request.Slice(8));
@@ -442,7 +470,7 @@ namespace ACE.Networking.Client.Protocol
 
             SetState(ClientConnectionState.Connecting);
             SendConnectResponse(now);
-            return true;
+            return DropReason.None;
         }
 
         /// <summary>
@@ -466,7 +494,11 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.RejectRetransmit))
             {
                 for (var ids = packet.RetransmitReject; ids.Length >= 4; ids = ids.Slice(4))
-                    inbound.Forget(BinaryPrimitives.ReadUInt32LittleEndian(ids));
+                {
+                    var sequence = BinaryPrimitives.ReadUInt32LittleEndian(ids);
+                    inbound.Forget(sequence);
+                    ProtocolLog.ServerCannotResend(logger, account, sequence);
+                }
             }
 
             if (packet.Has(PacketHeaderFlags.AckSequence) && packet.AckSequence != 0)
@@ -552,6 +584,7 @@ namespace ACE.Networking.Client.Protocol
                             pendingRetransmitRequest.Add(missing[i]);
 
                         ackTimestamp = serverTime;
+                        ProtocolLog.RetransmitRequested(logger, account, count, missing[0]);
                     }
                 }
                 else if (serverTime - ackTimestamp >= RetailTiming.AckInterval)
@@ -636,8 +669,12 @@ namespace ACE.Networking.Client.Protocol
                 {
                     if (!pendingRetransmitReject.Contains(sequence))
                         pendingRetransmitReject.Add(sequence);
+
+                    ProtocolLog.CannotResend(logger, account, sequence);
                     continue;
                 }
+
+                ProtocolLog.Resending(logger, account, sequence);
 
                 // Same sequence and key.
                 // Acks are left out, and the time-sensitive headers get fresh values.
@@ -882,12 +919,21 @@ namespace ACE.Networking.Client.Protocol
         private void Transmit(int length, ServerPort port)
         {
             DatagramsSent++;
+
+            if (logger.IsEnabled(LogLevel.Trace))
+            {
+                var sequence = BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer);
+                var flags = (PacketHeaderFlags)BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer.AsSpan(4));
+                ProtocolLog.DatagramSent(logger, account, length, port, sequence, flags);
+            }
+
             host.SendDatagram(sendBuffer.AsSpan(0, length), port);
         }
 
         private void SetState(ClientConnectionState state)
         {
             State = state;
+            ProtocolLog.StateChanged(logger, account, state);
             host.OnStateChanged(state, default);
         }
 
@@ -897,6 +943,12 @@ namespace ACE.Networking.Client.Protocol
                 return;
 
             State = ClientConnectionState.Closed;
+
+            if (closed.Reason == DisconnectReason.LoggedOff)
+                ProtocolLog.Closed(logger, account, closed.Reason);
+            else
+                ProtocolLog.ClosedAbnormally(logger, account, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
+
             host.OnStateChanged(ClientConnectionState.Closed, closed);
         }
     }

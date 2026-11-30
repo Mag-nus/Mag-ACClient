@@ -20,8 +20,11 @@ namespace ACE.Networking.Tests
         public const ulong Cookie = 0x4BDA540B588E3C6D;
         public const double StartTime = 536068983.843;
 
-        private static readonly byte[] serverSeed = { 0xBA, 0x82, 0x0D, 0x54 };
-        private static readonly byte[] clientSeed = { 0xAF, 0x5C, 0xA7, 0x34 };
+        public const uint ServerSeed = 0x540D82BA;
+        public const uint ClientSeed = 0x34A75CAF;
+
+        private static readonly byte[] serverSeed = BitConverter.GetBytes(ServerSeed);
+        private static readonly byte[] clientSeed = BitConverter.GetBytes(ClientSeed);
 
         private readonly ISAAC serverKeys = new ISAAC(serverSeed);
         private readonly Dictionary<uint, ServerPacketSpec> sentSpecs = new Dictionary<uint, ServerPacketSpec>();
@@ -53,6 +56,11 @@ namespace ACE.Networking.Tests
             sentSpecs[sequence] = spec;
             sentKeys[sequence] = serverKeys.Next();
             return Build(spec, sequence, sentKeys[sequence], retransmission: false);
+        }
+
+        public bool HasSent(uint sequence)
+        {
+            return sentSpecs.ContainsKey(sequence);
         }
 
         public byte[] Resend(uint sequence)

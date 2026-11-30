@@ -604,6 +604,29 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void Logs_StateChanges_AndWhyADatagramWasDropped()
+        {
+            var log = new ListLogger();
+            var harness = new Harness(log);
+            harness.Connect();
+
+            var damaged = harness.Server.Send(new ServerPacketSpec().AddFragment(80, 1, 0, GameMessageGroup.UIQueue, new byte[] { 9, 9, 9, 9 }));
+            damaged[damaged.Length - 1] ^= 0xFF;
+            harness.Deliver(damaged);
+            harness.Protocol.LogOff();
+
+            CollectionAssert.Contains(log.Entries, "Information: testaccount: LoggingIn");
+            CollectionAssert.Contains(log.Entries, "Information: testaccount: Connected");
+            CollectionAssert.Contains(log.Entries, "Debug: testaccount: dropped a datagram, BadChecksum (sequence 3, EncryptedChecksum, BlobFragments)");
+            CollectionAssert.Contains(log.Entries, "Information: testaccount: closed, LoggedOff");
+            Assert.AreEqual(1, harness.Protocol.ChecksumFailures);
+
+            // Every datagram is traced, both ways.
+            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: testaccount: sent ")));
+            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: testaccount: received ")));
+        }
+
+        [TestMethod]
         public void Credentials_ThatCannotFit_AreRefused()
         {
             var host = new FakeHost();

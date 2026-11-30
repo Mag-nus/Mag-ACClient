@@ -26,6 +26,7 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 - `Nullable` and `ImplicitUsings` are disabled in every project.
 - One top-level type per file. Small private helper types can stay nested in the class that uses them.
 - `using` groups: `System*`, then third-party and `Microsoft*`, then every `ACE.*` namespace together, whichever library it comes from.
+- Every file has `using System;`, whether or not it needs it yet.
 - Comments: one sentence per line, wrapped at 150 columns.
 - New client networking code goes in `Source/ACE.Networking/Client/`. Leave `Common/` as ACE has it.
 

@@ -115,6 +115,34 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public async Task SimulatedLoss_OfEverything_LetsNothingOut()
+        {
+            using (var server = new LoopbackServer())
+            using (var cancellation = new CancellationTokenSource())
+            {
+                var connection = new ClientConnection(new ClientConnectionOptions
+                {
+                    Host = "127.0.0.1",
+                    Port = server.Port,
+                    Account = Harness.Account,
+                    Password = Harness.Password,
+                    SimulatedPacketLoss = 1,
+                });
+
+                var connecting = connection.ConnectAsync(cancellation.Token);
+                await Task.Delay(300);
+
+                Assert.AreEqual(0, server.Primary.Available);
+                Assert.IsTrue(connection.GetStatistics().SimulatedLosses >= 1);
+                Assert.AreEqual(ClientConnectionState.LoggingIn, connection.State);
+
+                cancellation.Cancel();
+                await Assert.ThrowsAsync<OperationCanceledException>(() => connecting.WaitAsync(timeout));
+                await connection.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task Send_BeforeConnecting_IsRefused()
         {
             var connection = new ClientConnection(new ClientConnectionOptions { Host = "127.0.0.1", Account = Harness.Account, Password = Harness.Password });

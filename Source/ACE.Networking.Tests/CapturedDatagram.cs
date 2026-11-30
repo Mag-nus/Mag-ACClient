@@ -1,3 +1,5 @@
+using System;
+
 namespace ACE.Networking.Tests
 {
     /// <summary>

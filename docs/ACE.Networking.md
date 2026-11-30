@@ -132,6 +132,11 @@ What the client role must do on the wire. Source: `../acclient-AI-RE/2013-09 11.
 In `Source/ACE.Networking/Client/`. It is written in this repo and will be carried into ACE as phase 3. `Common/` is unchanged; the only edit outside `Client/` is an `InternalsVisibleTo` for the tests in `ACE.Networking.csproj`.
 
 - **`ClientConnection`** (public): one UDP socket, a receive loop and a timer around the protocol. It offers `ConnectAsync`, `Send`, `Messages` (a channel of whole messages), `LogOff`, `Completion` and `GetStatistics`.
+- **Logging:** through `ILogger`, by default ACE's `LogManager`. Each message starts with the account.
+  - Information: state changes and why a connection closed (a warning if it wasn't a logoff).
+  - Debug: each dropped datagram with the reason, retransmit requests and resends.
+  - Trace: every datagram and message.
+- **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
 - The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
 
@@ -140,6 +145,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Retail packets as fixed vectors:** the writer reproduces the retail client's packets byte for byte.
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
 - **The protocol against ACE's own classes:** a test server builds packets with `ServerPacket` and reads the client's with `ClientPacket`, as ACE.Server does.
+- **A lossy link:** 150 messages each way with 5%, 20% and 40% of datagrams lost, on a test clock. Every message arrives and no checksum fails.
 - **`ClientConnection`** over loopback sockets.
 - **Live, once (2026-11-29), from Linux:** it logged in to an ACE server in 0.4 s, received the dat check (`0xF7E5`), the character list (`0xF658`) and the server name (`0xF7E1`), stayed 12 s with no packet dropped, and logged off. This was a throwaway runner, not a test in the project.
 
@@ -150,7 +156,6 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
-- Logging.
 
 **Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
 

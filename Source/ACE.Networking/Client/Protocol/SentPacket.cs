@@ -1,3 +1,5 @@
+using System;
+
 using ACE.Networking.Common;
 
 namespace ACE.Networking.Client.Protocol

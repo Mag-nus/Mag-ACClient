@@ -1,3 +1,5 @@
+using System;
+
 namespace ACE.Networking.Client
 {
     /// <summary>
@@ -24,5 +26,11 @@ namespace ACE.Networking.Client
         /// The local UDP port to use, or 0 to let the system choose.
         /// </summary>
         public int LocalPort { get; init; }
+
+        /// <summary>
+        /// For testing: the share of datagrams, in each direction, to throw away as if the network had lost them.
+        /// From 0, the default, to 1.
+        /// </summary>
+        public double SimulatedPacketLoss { get; init; }
     }
 }

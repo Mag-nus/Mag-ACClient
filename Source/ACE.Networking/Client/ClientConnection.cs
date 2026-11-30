@@ -5,6 +5,9 @@ using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
 using ACE.Networking.Client.Protocol;
 using ACE.Networking.Common;
 using ACE.Networking.Common.GameMessages;
@@ -27,7 +30,13 @@ namespace ACE.Networking.Client
 
         private readonly ClientConnectionOptions options;
         private readonly TimeProvider timeProvider;
+        private readonly ILogger logger;
         private readonly ClientProtocol protocol;
+
+        // One generator for each direction, because the two are used on different threads.
+        private readonly Random sendLoss = new Random();
+        private readonly Random receiveLoss = new Random();
+        private long simulatedLosses;
 
         /// <summary>
         /// Guards <see cref="protocol"/> and the timer.
@@ -58,17 +67,24 @@ namespace ACE.Networking.Client
         /// </summary>
         private bool closePending;
 
-        public ClientConnection(ClientConnectionOptions options, TimeProvider timeProvider = null)
+        /// <param name="logger">
+        /// Where to log.
+        /// By default, ACE's process-wide <see cref="LogManager"/>.
+        /// </param>
+        public ClientConnection(ClientConnectionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            this.logger = logger ?? LogManager.GetLogger(typeof(ClientConnection));
 
             if (string.IsNullOrEmpty(options.Host))
                 throw new ArgumentException("A host is required.", nameof(options));
             if (options.Port < 1 || options.Port >= IPEndPoint.MaxPort)
                 throw new ArgumentOutOfRangeException(nameof(options), "The port, and the port after it, must be valid.");
+            if (!(options.SimulatedPacketLoss >= 0 && options.SimulatedPacketLoss <= 1))
+                throw new ArgumentOutOfRangeException(nameof(options), "The simulated packet loss must be from 0 to 1.");
 
-            protocol = new ClientProtocol(this, options.Account, options.Password);
+            protocol = new ClientProtocol(this, options.Account, options.Password, this.logger);
         }
 
         public ClientConnectionState State { get; private set; }
@@ -93,6 +109,8 @@ namespace ACE.Networking.Client
                     protocol.DatagramsSent,
                     protocol.DatagramsReceived,
                     protocol.DatagramsDropped,
+                    protocol.ChecksumFailures,
+                    Interlocked.Read(ref simulatedLosses),
                     protocol.PacketsResent,
                     protocol.UnacknowledgedPackets,
                     protocol.PartialMessages,
@@ -204,13 +222,17 @@ namespace ACE.Networking.Client
 
         void IClientProtocolHost.SendDatagram(ReadOnlySpan<byte> datagram, ServerPort port)
         {
+            if (IsLostForTesting(sendLoss))
+                return;
+
             try
             {
                 socket.SendTo(datagram, SocketFlags.None, port == ServerPort.Primary ? primaryAddress : secondaryAddress);
             }
-            catch (SocketException)
+            catch (SocketException e)
             {
                 // A datagram that can't be sent is a lost datagram, which the protocol already recovers from.
+                ProtocolLog.SendFailed(logger, options.Account, e.SocketErrorCode);
             }
             catch (ObjectDisposedException)
             {
@@ -285,12 +307,16 @@ namespace ACE.Networking.Client
                     // Neither is about this socket: an ICMP error for something sent earlier, or a datagram too long to be one of ours.
                     continue;
                 }
-                catch (SocketException)
+                catch (SocketException e)
                 {
+                    ProtocolLog.SocketFailed(logger, options.Account, e.SocketErrorCode);
                     break;
                 }
 
                 if (!IsSameEndpoint(from, primaryAddress) && !IsSameEndpoint(from, secondaryAddress))
+                    continue;
+
+                if (IsLostForTesting(receiveLoss))
                     continue;
 
                 bool close;
@@ -330,6 +356,15 @@ namespace ACE.Networking.Client
                 return x.Slice(2, 2).SequenceEqual(y.Slice(2, 2)) && x.Slice(8, 16).SequenceEqual(y.Slice(8, 16));
 
             return x.Slice(2, 6).SequenceEqual(y.Slice(2, 6));
+        }
+
+        private bool IsLostForTesting(Random random)
+        {
+            if (options.SimulatedPacketLoss <= 0 || random.NextDouble() >= options.SimulatedPacketLoss)
+                return false;
+
+            Interlocked.Increment(ref simulatedLosses);
+            return true;
         }
 
         private void OnTimer(object state)

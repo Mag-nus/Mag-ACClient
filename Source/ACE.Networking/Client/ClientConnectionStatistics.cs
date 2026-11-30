@@ -1,3 +1,5 @@
+using System;
+
 namespace ACE.Networking.Client
 {
     /// <summary>
@@ -7,6 +9,8 @@ namespace ACE.Networking.Client
         long DatagramsSent,
         long DatagramsReceived,
         long DatagramsDropped,
+        long ChecksumFailures,
+        long SimulatedLosses,
         long PacketsResent,
         int UnacknowledgedPackets,
         int PartialMessages,

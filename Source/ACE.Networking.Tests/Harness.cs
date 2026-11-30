@@ -1,5 +1,6 @@
 using System;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
@@ -27,9 +28,9 @@ namespace ACE.Networking.Tests
         public readonly ClientProtocol Protocol;
         public double Now;
 
-        public Harness()
+        public Harness(ILogger logger = null)
         {
-            Protocol = new ClientProtocol(Host, Account, Password);
+            Protocol = new ClientProtocol(Host, Account, Password, logger);
         }
 
         public void Start()
