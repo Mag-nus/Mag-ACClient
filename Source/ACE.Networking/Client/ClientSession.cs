@@ -36,6 +36,7 @@ namespace ACE.Networking.Client
         private readonly TaskCompletionSource<bool> playerDescription = new TaskCompletionSource<bool>(Async);
 
         private readonly GameEventOrderer events = new GameEventOrderer();
+        private readonly CarriedObjectTracker carried = new CarriedObjectTracker();
         private readonly long startTimestamp;
 
         private Task pump = Task.CompletedTask;
@@ -125,6 +126,7 @@ namespace ACE.Networking.Client
         /// <summary>
         /// Enters the world as one of the account's characters, and returns once the client has told the server it is in.
         /// retail order: enter-world request, the server's go-ahead, enter world, the character's description, login complete.
+        /// Login complete waits for <see cref="ClientSessionOptions.LoginCompleteDelay"/>, and then for everything the character carries to arrive.
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused, for example because the character is already in the world.</exception>
         /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.EnterWorldTimeout"/>.</exception>
@@ -150,6 +152,7 @@ namespace ACE.Networking.Client
 
                     // The server numbers the character's events from 1 again too, and they wait for the character's object.
                     events.Reset(characterId);
+                    carried.Start(characterId);
 
                     Span<byte> message = stackalloc byte[LoginMessages.MaxLength];
                     var length = LoginMessages.WriteEnterWorld(message, characterId, Characters.AccountName);
@@ -158,11 +161,27 @@ namespace ACE.Networking.Client
                     await playerDescription.Task.WaitAsync(linked.Token).ConfigureAwait(false);
                     await Task.Delay(options.LoginCompleteDelay, timeProvider, linked.Token).ConfigureAwait(false);
 
+                    // retail: when its portal animation ends the client reports in if the character and all it carries have arrived.
+                    // Otherwise it reports in as soon as they have (CPlayerSystem::SendLoginCompleteNotification).
+                    var arrived = carried.WhenAllArrivedAsync();
+                    if (!arrived.IsCompleted)
+                        SessionLog.WaitingForCarriedObjects(logger, account, carried.CountMissing());
+
+                    await arrived.WaitAsync(linked.Token).ConfigureAwait(false);
+
                     SendGameAction(GameActionType.LoginComplete);
                 }
                 catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
                 {
-                    throw new TimeoutException($"Entering the world took longer than {options.EnterWorldTimeout.TotalSeconds:F0} seconds.");
+                    var missing = carried.CountMissing();
+                    var detail = playerDescription.Task.IsCompletedSuccessfully && missing > 0 ? $" {missing} of the objects the character carries never arrived." : "";
+
+                    throw new TimeoutException($"Entering the world took longer than {options.EnterWorldTimeout.TotalSeconds:F0} seconds.{detail}");
+                }
+                finally
+                {
+                    // The lists and the objects seen are only needed up to here.
+                    carried.Stop();
                 }
             }
 
@@ -205,6 +224,9 @@ namespace ACE.Networking.Client
 
                 foreach (var message in ready)
                 {
+                    if (!carried.Process(message))
+                        SessionLog.CarriedListNotRead(logger, account);
+
                     try
                     {
                         Handle(message);
@@ -316,6 +338,7 @@ namespace ACE.Networking.Client
             characterList.TrySetException(exception);
             serverReady.TrySetException(exception);
             playerDescription.TrySetException(exception);
+            carried.Fail(exception);
 
             // Nobody may be waiting on these, and an unobserved failure would be reported as an error later.
             _ = characterList.Task.Exception;

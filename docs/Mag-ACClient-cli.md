@@ -31,7 +31,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
   3. Client sends `CharacterEnterWorld` (`0xF657`).
   4. Server sends `ServerName` (`0xF7E1`), then PlayerDescription (event `0x13`).
   5. Client sends `LoginComplete` (action `0xA1`).
-     - Retail sends it when its portal-exit animation ends, which is 4 to 7 s after the world is ready (`CPlayerSystem::UseTime`), and only once the player's object and everything it carries exist (`CPlayerSystem::SendLoginCompleteNotification`). In one capture it came 8.4 s after PlayerDescription.
+     - Retail sends it when its portal-exit animation ends, which is 4 to 7 s after the world is ready (`CPlayerSystem::UseTime`), and only once the player's object and everything it carries exist (`CPlayerSystem::SendLoginCompleteNotification`; the rule is in [ACE.Networking.md](ACE.Networking.md#retail-client-behavior)). In one capture it came 8.4 s after PlayerDescription.
      - It is sent again after every later teleport.
 - **Before the character list:** the server's dat check (`0xF7E5`) is answered with `0xF7E6` on queue 5: language 1, then the portal, language and cell files, each with every iteration from 1 up to its count. The server's end-of-check (`0xF7EA`) is repeated back.
 - **Right after `CharacterEnterWorld`**, before PlayerDescription arrives, retail sends `AllegianceUpdateRequest` (action `0x1F`) as action 1. After PlayerDescription it sends a movement state (`0xF61C`), action `0x21E` and a second `AllegianceUpdateRequest`. The CLI doesn't send these yet.

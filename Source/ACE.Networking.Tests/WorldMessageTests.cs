@@ -194,6 +194,33 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void ContainerContents_Read()
+        {
+            var message = TestMessages.Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(Player);
+                writer.Write(5u);
+                writer.Write((uint)GameEventType.ViewContents);
+                writer.Write(0x80000300u);
+                writer.Write(2u);
+                writer.Write(Sword);
+                writer.Write((uint)ContainerType.NonContainer);
+                writer.Write(0x80000301u);
+                writer.Write((uint)ContainerType.Foci);
+            });
+
+            Assert.IsTrue(ContainerContents.TryParse(message, out var contents, out var length));
+            Assert.AreEqual(message.Length, length);
+            Assert.AreEqual(0x80000300u, contents.ContainerId);
+            Assert.AreEqual(new InventoryEntry(Sword, ContainerType.NonContainer), contents.Items[0]);
+            Assert.AreEqual(new InventoryEntry(0x80000301, ContainerType.Foci), contents.Items[1]);
+
+            // Another event, or a list cut short, is refused.
+            Assert.IsFalse(ContainerContents.TryParse(TestMessages.GameEvent(Player, 5), out _));
+            Assert.IsFalse(ContainerContents.TryParse(message.AsSpan(0, message.Length - 1), out _));
+        }
+
+        [TestMethod]
         public void PlayerDescription_ReadsEveryPart()
         {
             var message = BuildPlayerDescription(CharacterOptionDataFlag.SpellLists8, placementCount: 2);

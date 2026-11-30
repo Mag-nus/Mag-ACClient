@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Common.Extensions;
+using ACE.Entity.Enum;
 using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
@@ -164,6 +165,59 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public async Task LoginComplete_WaitsForEverythingTheCharacterCarries()
+        {
+            const uint Sword = 0x80000010;
+            const uint Pack = 0x80000020;
+            const uint Gem = 0x80000021;
+
+            using (var server = new ScriptedServer())
+            {
+                var session = NewSession(server);
+                var entering = await EnterAsFarAsTheDescriptionAsync(server, session, (Sword, ContainerType.NonContainer), (Pack, ContainerType.Container));
+
+                // The pack's own list, then the character, the sword and the pack: everything but the gem in the pack.
+                await server.SendAsync(TestMessages.ViewContents(FirstCharacter, 2, Pack, Gem));
+                await server.SendAsync(TestMessages.ObjectCreate(FirstCharacter), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectCreate(Sword), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectCreate(Pack), GameMessageGroup.SmartboxQueue);
+
+                // The set delay is zero, so only the missing gem holds login complete back.
+                var complete = server.ReceiveAsync();
+                await Task.Delay(300);
+                Assert.IsFalse(complete.IsCompleted, "Login complete was sent before everything the character carries had arrived.");
+                Assert.IsFalse(entering.IsCompleted);
+                Assert.AreEqual(ClientSessionState.EnteringWorld, session.State);
+
+                await server.SendAsync(TestMessages.ObjectCreate(Gem), GameMessageGroup.SmartboxQueue);
+
+                Assert.AreEqual("B1F7000001000000A1000000", Convert.ToHexString((await complete.WaitAsync(timeout)).Data));
+                await entering.WaitAsync(timeout);
+                Assert.AreEqual(ClientSessionState.InWorld, session.State);
+
+                await session.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task EnterWorld_SaysWhatNeverArrived_WhenItGivesUp()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var session = NewSession(server, enterWorldTimeout: TimeSpan.FromMilliseconds(1500));
+                var entering = await EnterAsFarAsTheDescriptionAsync(server, session, (0x80000010, ContainerType.NonContainer), (0x80000011, ContainerType.NonContainer));
+
+                await server.SendAsync(TestMessages.ObjectCreate(FirstCharacter), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectCreate(0x80000010), GameMessageGroup.SmartboxQueue);
+
+                var gaveUp = await Assert.ThrowsAsync<TimeoutException>(() => entering.WaitAsync(timeout));
+                StringAssert.Contains(gaveUp.Message, "1 of the objects the character carries never arrived");
+
+                await session.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task LogIn_FailsWhenTheServerRefuses()
         {
             using (var server = new ScriptedServer())
@@ -198,6 +252,25 @@ namespace ACE.Networking.Tests
 
                 await session.DisposeAsync();
             }
+        }
+
+        /// <summary>
+        /// Logs in and enters the world as the first character, up to the server sending the character's description.
+        /// </summary>
+        private static async Task<Task> EnterAsFarAsTheDescriptionAsync(ScriptedServer server, ClientSession session, params (uint Id, ContainerType Kind)[] carried)
+        {
+            var loggingIn = session.LogInAsync();
+            await server.AcceptAsync();
+            await server.SendAsync(TestMessages.CharacterList("testaccount", 11, (FirstCharacter, "First")));
+            await loggingIn.WaitAsync(timeout);
+
+            var entering = session.EnterWorldAsync(FirstCharacter);
+            await server.ReceiveAsync();
+            await server.SendAsync(TestMessages.Opcode(GameMessageOpcode.CharacterEnterWorldServerReady));
+            await server.ReceiveAsync();
+
+            await server.SendAsync(TestMessages.PlayerDescription(FirstCharacter, carried));
+            return entering;
         }
 
         private static ClientSession NewSession(ScriptedServer server, TimeSpan? loginCompleteDelay = null, TimeSpan? enterWorldTimeout = null)

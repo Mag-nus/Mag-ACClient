@@ -18,8 +18,9 @@ namespace ACE.Networking.Client
         public DatIterations Dats { get; init; } = DatIterations.EndOfRetail;
 
         /// <summary>
-        /// How long after the character's description arrives the client reports that it has finished entering the world.
+        /// The least time, after the character's description arrives, before the client reports that it has finished entering the world.
         /// Retail reports it when its portal animation ends, 4 to 7 seconds after the world is ready.
+        /// Like retail, the client then still waits for everything the character carries to arrive.
         /// retail: CPlayerSystem::UseTime, CPlayerSystem::SendLoginCompleteNotification
         /// </summary>
         public TimeSpan LoginCompleteDelay { get; init; } = TimeSpan.FromSeconds(4);

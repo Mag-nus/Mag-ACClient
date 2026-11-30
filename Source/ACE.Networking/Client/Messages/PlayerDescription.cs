@@ -134,12 +134,7 @@ namespace ACE.Networking.Client.Messages
             description.ReadCharacter(ref reader);
             description.Options = PlayerOptions.Read(ref reader, message);
 
-            var inventory = new InventoryEntry[reader.ReadCount(8)];
-            for (var i = 0; i < inventory.Length; i++)
-            {
-                var objectId = reader.ReadUInt32();
-                inventory[i] = new InventoryEntry(objectId, (ContainerType)reader.ReadUInt32());
-            }
+            var inventory = InventoryEntry.ReadList(ref reader);
 
             var equipped = new EquippedEntry[reader.ReadCount(12)];
             for (var i = 0; i < equipped.Length; i++)

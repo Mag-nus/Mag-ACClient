@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 
+using ACE.Entity.Enum;
 using ACE.Networking.Common;
 using ACE.Networking.Common.GameEvent;
 using ACE.Networking.Common.GameMessages;
@@ -71,16 +72,59 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
-        /// The start of a character's description: enough for a client to recognise the event.
+        /// A character's description with nothing in it but what the character carries.
+        /// It is the character's first event.
         /// </summary>
-        public static byte[] PlayerDescription(uint characterId)
+        public static byte[] PlayerDescription(uint characterId, params (uint Id, ContainerType Kind)[] carried)
         {
             return Build(GameMessageOpcode.GameEvent, writer =>
             {
                 writer.Write(characterId);
                 writer.Write(1u);
                 writer.Write((uint)GameEventType.PlayerDescription);
+
+                // No properties, and a creature.
                 writer.Write(0u);
+                writer.Write((uint)WeenieType.Creature);
+
+                // No attributes, skills, spells or enchantments.
+                writer.Write(0u);
+                writer.Write(1u);
+
+                // No options, and one empty spell bar.
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(0u);
+
+                writer.Write(carried.Length);
+                foreach (var entry in carried)
+                {
+                    writer.Write(entry.Id);
+                    writer.Write((uint)entry.Kind);
+                }
+
+                // Nothing worn.
+                writer.Write(0u);
+            });
+        }
+
+        /// <summary>
+        /// The list of what one of a character's packs holds.
+        /// </summary>
+        public static byte[] ViewContents(uint characterId, uint stamp, uint containerId, params uint[] items)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(stamp);
+                writer.Write((uint)GameEventType.ViewContents);
+                writer.Write(containerId);
+                writer.Write(items.Length);
+                foreach (var item in items)
+                {
+                    writer.Write(item);
+                    writer.Write((uint)ContainerType.NonContainer);
+                }
             });
         }
 

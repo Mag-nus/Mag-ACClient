@@ -5,6 +5,7 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Common.GameAction;
 using ACE.Networking.Common.GameEvent;
@@ -38,6 +39,24 @@ namespace ACE.Networking.Tests
             public int OwnObjects;
             public int Houses;
             public int WithMovement;
+            public int ContentLists;
+
+            /// <summary>
+            /// Follows what the character carries, from the client entering the world until it first reports that it has.
+            /// </summary>
+            public readonly CarriedObjectTracker Carried = new CarriedObjectTracker();
+
+            public bool EnteringWorld;
+            public bool PlayerDeleted;
+            public double? CarriedArrivedAt;
+            public int LoginCompletes;
+
+            /// <summary>
+            /// World entries during which the server sent a delete of the player's own object, which the retail client ignores.
+            /// </summary>
+            public int PlayerDeletes;
+            public double ShortestWait = double.MaxValue;
+            public double LongestWait;
         }
 
         [TestMethod]
@@ -61,7 +80,14 @@ namespace ACE.Networking.Tests
             }
 
             Console.WriteLine($"{capture}: {world.ObjectCreates} object creates ({world.WithMovement} with movement, {world.Houses} with house restrictions), " +
-                $"{world.ObjectDeletes} deletes, {world.PositionUpdates} position updates, {world.PlayerCreates} player creates, {world.Descriptions} descriptions");
+                $"{world.ObjectDeletes} deletes, {world.PositionUpdates} position updates, {world.PlayerCreates} player creates, {world.Descriptions} descriptions, " +
+                $"{world.ContentLists} lists of contents");
+
+            Console.WriteLine($"  login complete: {world.LoginCompletes} world entries, each reported with everything the character carried there, " +
+                $"{world.ShortestWait:F1} to {world.LongestWait:F1} s after the last of it arrived; {world.PlayerDeletes} had a delete of the player's own object");
+
+            Assert.IsTrue(world.LoginCompletes > 0);
+            Assert.IsTrue(world.ContentLists > 0);
 
             Assert.IsTrue(world.ObjectCreates > 500);
             Assert.IsTrue(world.PositionUpdates > 100);
@@ -100,6 +126,8 @@ namespace ACE.Networking.Tests
                     {
                         if (message.FromServer)
                             CheckServerMessage(world, message, strict: false);
+                        else
+                            CheckClientMessage(world, message);
                     }
                 }
                 catch (AssertFailedException failure)
@@ -119,10 +147,19 @@ namespace ACE.Networking.Tests
                 total.Descriptions += world.Descriptions;
                 total.Houses += world.Houses;
                 total.WithMovement += world.WithMovement;
+                total.ContentLists += world.ContentLists;
+                total.LoginCompletes += world.LoginCompletes;
+                total.PlayerDeletes += world.PlayerDeletes;
+                total.ShortestWait = Math.Min(total.ShortestWait, world.ShortestWait);
+                total.LongestWait = Math.Max(total.LongestWait, world.LongestWait);
             }
 
             Console.WriteLine($"{files.Count} captures: {total.ObjectCreates} object creates ({total.WithMovement} with movement, {total.Houses} with house restrictions), " +
-                $"{total.ObjectDeletes} deletes, {total.PositionUpdates} position updates, {total.PlayerCreates} player creates, {total.Descriptions} descriptions");
+                $"{total.ObjectDeletes} deletes, {total.PositionUpdates} position updates, {total.PlayerCreates} player creates, {total.Descriptions} descriptions, " +
+                $"{total.ContentLists} lists of contents");
+
+            Console.WriteLine($"  login complete: {total.LoginCompletes} world entries, each reported with everything the character carried there, " +
+                $"{total.ShortestWait:F1} to {total.LongestWait:F1} s after the last of it arrived; {total.PlayerDeletes} had a delete of the player's own object");
 
             foreach (var failure in failures.Take(40))
                 Console.WriteLine(failure);
@@ -136,7 +173,47 @@ namespace ACE.Networking.Tests
             {
                 world.EnteredAs = BitConverter.ToUInt32(message.Data, 4);
                 world.PlayerId = 0;
+
+                world.Carried.Start(world.EnteredAs);
+                world.EnteringWorld = true;
+                world.PlayerDeleted = false;
+                world.CarriedArrivedAt = null;
+                return;
             }
+
+            // The retail client's first login complete of a world session.
+            // It sends more, one after each portal, when what the character carries has changed in ways the tracker doesn't follow.
+            var loginComplete = message.Opcode == (uint)GameMessageOpcode.GameAction && message.Data.Length >= 12 &&
+                BitConverter.ToUInt32(message.Data, 8) == (uint)GameActionType.LoginComplete;
+
+            if (!loginComplete || !world.EnteringWorld)
+                return;
+
+            var where = $"packet {message.Packet} at {message.Time:F3}";
+            Assert.IsTrue(world.Carried.WhenAllArrivedAsync().IsCompletedSuccessfully,
+                $"{where}: the retail client reported in while {world.Carried.CountMissing()} objects the tracker waits for hadn't arrived.");
+
+            var wait = message.Time - world.CarriedArrivedAt.Value;
+            world.ShortestWait = Math.Min(world.ShortestWait, wait);
+            world.LongestWait = Math.Max(world.LongestWait, wait);
+            world.LoginCompletes++;
+
+            world.Carried.Stop();
+            world.EnteringWorld = false;
+        }
+
+        /// <summary>
+        /// Gives the tracker a server message, and notes when everything the character carries had first arrived.
+        /// </summary>
+        private static void TrackCarried(World world, CapturedMessage message, string where)
+        {
+            if (!world.EnteringWorld)
+                return;
+
+            Assert.IsTrue(world.Carried.Process(new InboundMessage(message.Queue, message.Data)), $"{where}: the tracker couldn't read a list of what is carried.");
+
+            if (!world.CarriedArrivedAt.HasValue && world.Carried.WhenAllArrivedAsync().IsCompletedSuccessfully)
+                world.CarriedArrivedAt = message.Time;
         }
 
         /// <param name="strict">Whether the capture is known to hold whole sessions, so that what a session must have can be checked too.</param>
@@ -144,6 +221,8 @@ namespace ACE.Networking.Tests
         {
             var data = message.Data.AsSpan();
             var where = $"packet {message.Packet} at {message.Time:F3}";
+
+            TrackCarried(world, message, where);
 
             switch ((GameMessageOpcode)message.Opcode)
             {
@@ -170,6 +249,12 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual(12, data.Length, where);
                     world.ObjectDeletes++;
                     world.Objects.Remove(deleted.ObjectId);
+
+                    if (world.EnteringWorld && deleted.ObjectId == world.EnteredAs && !world.PlayerDeleted)
+                    {
+                        world.PlayerDeleted = true;
+                        world.PlayerDeletes++;
+                    }
                     break;
 
                 case GameMessageOpcode.UpdatePosition:
@@ -180,8 +265,20 @@ namespace ACE.Networking.Tests
                     break;
 
                 case GameMessageOpcode.GameEvent:
-                    if (data.Length >= 16 && BitConverter.ToUInt32(message.Data, 12) == (uint)GameEventType.PlayerDescription)
+                    if (data.Length < 16)
+                        break;
+
+                    var type = (GameEventType)BitConverter.ToUInt32(message.Data, 12);
+                    if (type == GameEventType.PlayerDescription)
                         CheckDescription(world, data, where, strict);
+
+                    if (type == GameEventType.ViewContents)
+                    {
+                        Assert.IsTrue(ContainerContents.TryParse(data, out var contents, out var read), $"{where}: the list of contents doesn't parse.");
+                        Assert.AreEqual(data.Length, read, $"{where}: the list of contents has bytes left over.");
+                        Assert.AreNotEqual(0u, contents.ContainerId, where);
+                        world.ContentLists++;
+                    }
                     break;
             }
         }

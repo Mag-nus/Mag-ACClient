@@ -76,6 +76,7 @@ Client types are in `Client/Messages/`.
 | Player description | `PlayerDescription` | `GameEventPlayerDescription` in ACE.Server | ACE writes from the `Player`. Its flags for the parts are private enums (`DescriptionPropertyFlag`, `DescriptionVectorFlag`). The client has them as private constants. |
 | Options | `PlayerOptions`, `Shortcut`, `GameplayOptionsReader` | `GameActionSetCharacterOptions`, `Structure/Shortcut` and `Enum/GenericQualitiesPackHeader` in ACE.Server | ACE reads the client's copy of the same structure. It stores gameplay options as the bytes left in the message; the client has to find where they end. |
 | Carried and worn lists | `InventoryEntry`, `EquippedEntry` | None: written inline | |
+| A container's contents | `ContainerContents` | `GameEventViewContents` in ACE.Server | The client reads; ACE writes from a `Container`. |
 
 ### Login
 

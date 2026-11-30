@@ -26,5 +26,11 @@ namespace ACE.Networking.Client
 
         [LoggerMessage(EventId = 105, Level = LogLevel.Debug, Message = "{Account}: answered the dat check")]
         public static partial void DatCheckAnswered(ILogger logger, string account);
+
+        [LoggerMessage(EventId = 106, Level = LogLevel.Warning, Message = "{Account}: a list of what the character carries couldn't be read, so login complete won't wait for what is on it")]
+        public static partial void CarriedListNotRead(ILogger logger, string account);
+
+        [LoggerMessage(EventId = 107, Level = LogLevel.Debug, Message = "{Account}: holding login complete for {Count} objects that haven't arrived")]
+        public static partial void WaitingForCarriedObjects(ILogger logger, string account, int count);
     }
 }
