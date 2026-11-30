@@ -198,6 +198,8 @@ Server prompts become an inline selector: arrow keys or number keys, then Enter.
   - It has `GameClient`, which wraps a session, and the object table (`ObjectTable`). Its tests are in `Source/Mag-ACClient.Core.Tests`.
   - The login flow is `ClientSession`, in `Source/ACE.Networking/Client`, next to the protocol it follows. `GameClient` uses it.
 - **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, terminal UI, scripting and multi-client mode.
+  - The project and its solution, `Mag-ACClient-cli.slnx`, exist. The program is a placeholder.
+- **`Source/Mag-ACClient`:** the UI client, later, with its own solution.
 
 ## Milestones
 

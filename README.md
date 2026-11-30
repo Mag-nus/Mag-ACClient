@@ -27,7 +27,8 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 
 | Path | Contents |
 |---|---|
-| `Source/Mag-ACClient/` | The client app (.NET 10 console app) and the solution file, `Mag-ACClient.slnx` |
+| `Source/Mag-ACClient-cli/` | The command-line client and its solution file, `Mag-ACClient-cli.slnx`. A placeholder so far. |
+| `Source/Mag-ACClient/` | The UI client, to come, and its solution file, `Mag-ACClient.slnx`. A placeholder so far. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
@@ -50,11 +51,11 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 From the repository root:
 
 ```sh
-dotnet build Source/Mag-ACClient/Mag-ACClient.slnx
-dotnet run --project Source/Mag-ACClient
+dotnet build Source/Mag-ACClient-cli/Mag-ACClient-cli.slnx
+dotnet run --project Source/Mag-ACClient-cli
 ```
 
-Or open `Source/Mag-ACClient/Mag-ACClient.slnx` in Visual Studio.
+Or open `Source/Mag-ACClient-cli/Mag-ACClient-cli.slnx` in Visual Studio. The UI client has its own solution, `Source/Mag-ACClient/Mag-ACClient.slnx`.
 
 ## Platform notes
 

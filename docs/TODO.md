@@ -10,7 +10,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
 - [ ] Load the `.dat` files from `Dats/` (or a configured path) at startup using `DatManager`. Register `CodePagesEncodingProvider` first; the portal dat needs code page 1252.
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
-- [ ] ACE.DatLoader: replace the three `MethodBase.GetCurrentMethod()` logger lookups with `typeof(...)`. They're its only Native AOT warnings. ACE.Common and ACE.Entity have more; an AOT publish of the CLI will show which ones it reaches.
+- [ ] ACE.Networking `Common/`: two Native AOT warnings, to fix in ACE. `MessageFragment` gets its logger through `MethodBase.GetCurrentMethod()`, and `PacketHeaderFlagsUtil` calls `Enum.GetValues(Type)`. ACE.Common, ACE.DatLoader and ACE.Entity build without any.
 
 ## Next
 

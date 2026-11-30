@@ -40,10 +40,12 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 
 ## Build
 
-`dotnet build Source/Mag-ACClient/Mag-ACClient.slnx`. All projects target net10.0.
+`dotnet build Source/Mag-ACClient-cli/Mag-ACClient-cli.slnx` for the command-line client. `Source/Mag-ACClient/Mag-ACClient.slnx` is the UI client's solution. All projects target net10.0.
 
 `dotnet test Source/ACE.Networking.Tests` and `dotnet test Source/Mag-ACClient.Core.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
 
 To run the message readers, or the object table, over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader or the table.
 
 `Mag-ACClient.Core.Tests` references the `ACE.Networking.Tests` project for its helpers. Keep a helper that both use in a file of its own there.
+
+If `dotnet test` aborts on the VM with a `NullReferenceException` in `GetTestHostPath`, Visual Studio on the host has built the test project into the same `bin` folder. Delete `bin/Debug/net10.0/*.runtimeconfig.dev.json` in that project and run it again.
