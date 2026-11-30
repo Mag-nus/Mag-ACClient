@@ -2,10 +2,9 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
-    <RootNamespace>Mag_ACClient.Core.Tests</RootNamespace>
-    <Nullable>disable</Nullable>
-    <ImplicitUsings>disable</ImplicitUsings>
     <IsPackable>false</IsPackable>
+    <Platforms>x64</Platforms>
+    <RootNamespace>Mag_ACClient.Core.Tests</RootNamespace>
   </PropertyGroup>
 
   <ItemGroup>
