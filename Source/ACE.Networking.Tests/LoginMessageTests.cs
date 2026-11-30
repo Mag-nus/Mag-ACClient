@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -14,6 +15,34 @@ namespace ACE.Networking.Tests
     [TestClass]
     public class LoginMessageTests
     {
+        [TestMethod]
+        public void MovementState_MatchesTheRetailClients()
+        {
+            // From a retail capture: the client's second action after entering the world, sent once its own object had been created.
+            // Source: resources/Logs Unpacked/02-01-2017/Asherons-Call-1/pkt_2017-1-29_1485716588_log.pcap
+            var expected = Convert.FromHexString(
+                "B1F70000" + "02000000" + "1CF60000" + "00000000" +
+                "2F00E7A3" + "DC900543" + "67D71743" + "1F055042" + "D711383F" + "00000000" + "00000000" + "ACEA31BF" +
+                "0508" + "0000" + "0000" + "0000" + "00000000");
+
+            var position = new WorldPosition(0xA3E7002F,
+                new Vector3(BitConverter.ToSingle(expected, 20), BitConverter.ToSingle(expected, 24), BitConverter.ToSingle(expected, 28)),
+                new Quaternion(0, 0, BitConverter.ToSingle(expected, 44), BitConverter.ToSingle(expected, 32)));
+
+            // The sequences the server gave the character's object: the instance was 0x0805 and the other three it reports back were 0.
+            var sequences = new ObjectSequences(Position: 7, Movement: 8, State: 9, Vector: 10, Teleport: 0, ServerControlledMove: 0, ForcePosition: 0, Appearance: 11, Instance: 0x0805);
+
+            var buffer = new byte[MovementMessages.MoveToStateLength];
+            var length = MovementMessages.WriteStandingStill(buffer, 2, position, sequences, isGrounded: false);
+
+            Assert.AreEqual(MovementMessages.MoveToStateLength, length);
+            CollectionAssert.AreEqual(expected, buffer);
+
+            // Standing on the ground sets the first bit of the last value.
+            MovementMessages.WriteStandingStill(buffer, 2, position, sequences, isGrounded: true);
+            Assert.AreEqual((byte)1, buffer[56]);
+        }
+
         [TestMethod]
         public void InterrogationResponse_MatchesTheRetailClients()
         {

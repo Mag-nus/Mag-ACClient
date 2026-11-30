@@ -174,6 +174,26 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void Send_MessagesQueuedTogether_ShareAPacketInRetailsOrder()
+        {
+            var harness = new Harness();
+            harness.Connect();
+
+            // Four messages before one update, as a retail client queues several within one frame.
+            for (byte i = 1; i <= 4; i++)
+                harness.Protocol.Send(new byte[] { i, 0, 0, 0 }, GameMessageGroup.WeenieQueue);
+
+            harness.Protocol.Update(harness.Now);
+
+            var packet = harness.Server.Read(harness.Host.TakeSent().Single());
+            var order = packet.Fragments.Select(fragment => ((ClientPacketFragment)fragment).Header.Sequence).ToArray();
+
+            // retail: the first queued leaves first, and then the rest, newest first.
+            CollectionAssert.AreEqual(new uint[] { 1, 4, 3, 2 }, order);
+            CollectionAssert.AreEqual(new byte[] { 4, 0, 0, 0 }, ((ClientPacketFragment)packet.Fragments[1]).Data);
+        }
+
+        [TestMethod]
         public void Send_SplitsALongMessageIntoFragments()
         {
             var harness = new Harness();

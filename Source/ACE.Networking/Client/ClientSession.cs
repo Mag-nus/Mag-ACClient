@@ -25,6 +25,11 @@ namespace ACE.Networking.Client
     {
         private const TaskCreationOptions Async = TaskCreationOptions.RunContinuationsAsynchronously;
 
+        /// <summary>
+        /// The argument of an allegiance request that asks for updates to be sent.
+        /// </summary>
+        private static ReadOnlySpan<byte> AllegianceUpdatesOn => new byte[] { 1, 0, 0, 0 };
+
         private readonly ClientSessionOptions options;
         private readonly TimeProvider timeProvider;
         private readonly ILogger logger;
@@ -35,9 +40,17 @@ namespace ACE.Networking.Client
         private readonly TaskCompletionSource<bool> serverReady = new TaskCompletionSource<bool>(Async);
         private readonly TaskCompletionSource<bool> playerDescription = new TaskCompletionSource<bool>(Async);
 
+        private readonly PhysicsMessageGate physics = new PhysicsMessageGate();
         private readonly GameEventOrderer events = new GameEventOrderer();
         private readonly CarriedObjectTracker carried = new CarriedObjectTracker();
         private readonly long startTimestamp;
+
+        // What the client has sent of its own accord in this world session.
+        private volatile bool movementStateSent;
+        private volatile bool worldQueriesSent;
+
+        // Whether handling the messages that just arrived has queued something to send.
+        private bool sendsQueued;
 
         private Task pump = Task.CompletedTask;
         private int started;
@@ -102,6 +115,11 @@ namespace ACE.Networking.Client
         public long DroppedGameEvents => events.DroppedCount;
 
         /// <summary>
+        /// Messages about objects held back because the server hasn't yet said which object is the player's.
+        /// </summary>
+        public int HeldPhysicsMessages => physics.HeldCount;
+
+        /// <summary>
         /// Connects, answers the server's dat check, and returns the account's characters.
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused the login, for example over a wrong password.</exception>
@@ -127,6 +145,9 @@ namespace ACE.Networking.Client
         /// Enters the world as one of the account's characters, and returns once the client has told the server it is in.
         /// retail order: enter-world request, the server's go-ahead, enter world, the character's description, login complete.
         /// Login complete waits for <see cref="ClientSessionOptions.LoginCompleteDelay"/>, and then for everything the character carries to arrive.
+        /// <para />
+        /// On the way the client sends what the retail client sends of its own accord: an allegiance request after enter world, its movement state
+        /// when the character's object arrives, and a house query and a second allegiance request when the description does.
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused, for example because the character is already in the world.</exception>
         /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.EnterWorldTimeout"/>.</exception>
@@ -151,12 +172,19 @@ namespace ACE.Networking.Client
                     CharacterId = characterId;
 
                     // The server numbers the character's events from 1 again too, and they wait for the character's object.
+                    physics.Reset();
                     events.Reset(characterId);
                     carried.Start(characterId);
+                    movementStateSent = false;
+                    worldQueriesSent = false;
 
                     Span<byte> message = stackalloc byte[LoginMessages.MaxLength];
                     var length = LoginMessages.WriteEnterWorld(message, characterId, Characters.AccountName);
                     Connection.Send(message.Slice(0, length), GameMessageGroup.LoginQueue);
+
+                    // retail: the allegiance panel asks as soon as the game's interface is up, 0.4 to 2.4 s after enter world in captures.
+                    // It is the first action of the world session (gmAllegianceUI::PostInit).
+                    SendGameAction(GameActionType.AllegianceUpdateRequest, AllegianceUpdatesOn);
 
                     await playerDescription.Task.WaitAsync(linked.Token).ConfigureAwait(false);
                     await Task.Delay(options.LoginCompleteDelay, timeProvider, linked.Token).ConfigureAwait(false);
@@ -215,28 +243,43 @@ namespace ACE.Networking.Client
         /// </summary>
         private async Task PumpAsync()
         {
+            var released = new List<InboundMessage>();
             var ready = new List<InboundMessage>();
 
             await foreach (var arrived in Connection.Messages.ReadAllAsync().ConfigureAwait(false))
             {
-                ready.Clear();
-                events.Process(arrived, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds, ready);
+                // Messages about objects wait for the player to be named, and then game events wait for their turn.
+                released.Clear();
+                physics.Process(arrived, released);
 
-                foreach (var message in ready)
+                foreach (var passed in released)
                 {
-                    if (!carried.Process(message))
-                        SessionLog.CarriedListNotRead(logger, account);
+                    ready.Clear();
+                    events.Process(passed, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds, ready);
 
-                    try
+                    foreach (var message in ready)
                     {
-                        Handle(message);
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        // The connection closed between this message arriving and the answer to it being sent.
-                    }
+                        if (!carried.Process(message))
+                            SessionLog.CarriedListNotRead(logger, account);
 
-                    messages.Writer.TryWrite(message);
+                        try
+                        {
+                            Handle(message);
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // The connection closed between this message arriving and the answer to it being sent.
+                        }
+
+                        messages.Writer.TryWrite(message);
+                    }
+                }
+
+                // What handling these messages queued goes out together, as what the retail client queues in one frame does.
+                if (sendsQueued)
+                {
+                    sendsQueued = false;
+                    Connection.Flush();
                 }
             }
 
@@ -283,10 +326,18 @@ namespace ACE.Networking.Client
                     serverReady.TrySetResult(true);
                     break;
 
+                case GameMessageOpcode.ObjectCreate:
+                    if (!movementStateSent && data.Length >= 8 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) == CharacterId)
+                        SendMovementState(data);
+                    break;
+
                 case GameMessageOpcode.GameEvent:
                     // The opcode, the character, the event's number, then which event it is.
                     if (data.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == (uint)GameEventType.PlayerDescription)
+                    {
                         playerDescription.TrySetResult(true);
+                        SendWorldQueries();
+                    }
                     break;
 
                 case GameMessageOpcode.CharacterError:
@@ -304,6 +355,48 @@ namespace ACE.Networking.Client
                     Reject(new LoginRejectedException("The account is banned."));
                     break;
             }
+        }
+
+        /// <summary>
+        /// Reports the character's movement state once its own object has arrived: standing still, where the server put it.
+        /// retail: CommandInterpreter::SendMovementEvent
+        /// </summary>
+        private void SendMovementState(ReadOnlySpan<byte> objectCreate)
+        {
+            if (!ObjectCreate.TryParse(objectCreate, out var self) || (self.Physics.Flags & ACE.Entity.Enum.PhysicsDescriptionFlag.Position) == 0)
+                return;
+
+            movementStateSent = true;
+
+            Span<byte> message = stackalloc byte[MovementMessages.MoveToStateLength];
+            var sequence = Interlocked.Increment(ref gameActionSequence);
+            var length = MovementMessages.WriteStandingStill(message, sequence, self.Physics.Position, self.Physics.Sequences, isGrounded: false);
+
+            Connection.Queue(message.Slice(0, length), GameMessageGroup.WeenieQueue);
+            sendsQueued = true;
+        }
+
+        /// <summary>
+        /// Asks about the character's house and allegiance once its description has arrived, as the retail client's interface does.
+        /// retail: CPlayerSystem::InitializePlayer, gmAllegianceUI::RecvNotice_PlayerDescReceived
+        /// </summary>
+        private void SendWorldQueries()
+        {
+            if (worldQueriesSent)
+                return;
+
+            worldQueriesSent = true;
+            QueueGameAction(GameActionType.HouseQuery, default);
+            QueueGameAction(GameActionType.AllegianceUpdateRequest, AllegianceUpdatesOn);
+        }
+
+        private void QueueGameAction(GameActionType action, ReadOnlySpan<byte> arguments)
+        {
+            Span<byte> buffer = stackalloc byte[32];
+            var length = LoginMessages.WriteGameAction(buffer, Interlocked.Increment(ref gameActionSequence), action, arguments);
+
+            Connection.Queue(buffer.Slice(0, length), GameMessageGroup.WeenieQueue);
+            sendsQueued = true;
         }
 
         private void AnswerDatCheck()

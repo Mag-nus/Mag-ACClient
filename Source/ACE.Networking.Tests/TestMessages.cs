@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Numerics;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common;
@@ -134,6 +135,48 @@ namespace ACE.Networking.Tests
         public static byte[] ObjectCreate(uint objectId)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer => writer.Write(objectId));
+        }
+
+        /// <summary>
+        /// A whole object create with a place in the world and the nine sequences, numbered up from <paramref name="firstSequence"/>.
+        /// </summary>
+        public static byte[] ObjectCreate(uint objectId, uint cell, Vector3 origin, Quaternion orientation, ushort firstSequence)
+        {
+            return Build(GameMessageOpcode.ObjectCreate, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(new byte[] { 0x11, 0, 0, 0 });
+
+                writer.Write((uint)PhysicsDescriptionFlag.Position);
+                writer.Write(0u);
+                writer.Write(cell);
+                writer.Write(origin.X);
+                writer.Write(origin.Y);
+                writer.Write(origin.Z);
+                writer.Write(orientation.W);
+                writer.Write(orientation.X);
+                writer.Write(orientation.Y);
+                writer.Write(orientation.Z);
+                for (var i = 0; i < 9; i++)
+                    writer.Write((ushort)(firstSequence + i));
+                writer.Align();
+
+                writer.Write(0u);
+                writer.WriteString16L("Tester");
+                writer.WritePackedDword(1);
+                writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
+                writer.Write((uint)ItemType.Creature);
+                writer.Write((uint)ObjectDescriptionFlag.Player);
+                writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// Tells the client which object is its own character.
+        /// </summary>
+        public static byte[] PlayerCreate(uint characterId)
+        {
+            return Build(GameMessageOpcode.PlayerCreate, writer => writer.Write(characterId));
         }
 
         /// <summary>

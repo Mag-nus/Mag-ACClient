@@ -21,6 +21,12 @@ namespace ACE.Networking.Client.Protocol
     /// </summary>
     internal sealed class ClientProtocol
     {
+        /// <summary>
+        /// The priority the retail client gives every message it sends.
+        /// retail: Proto_UI::SendBlob
+        /// </summary>
+        private const uint MessagePriority = 5;
+
         private sealed class OutboundMessage
         {
             public byte[] Data;
@@ -110,7 +116,7 @@ namespace ACE.Networking.Client.Protocol
         private readonly List<uint> pendingResends = new List<uint>();
         private readonly Queue<EchoReply> pendingEchoResponses = new Queue<EchoReply>();
         private readonly Queue<FlowReport> pendingFlow = new Queue<FlowReport>();
-        private readonly List<OutboundMessage> outbound = new List<OutboundMessage>();
+        private readonly SendQueue<OutboundMessage> outbound = new SendQueue<OutboundMessage>();
 
         // retail: Proto_UI::SendBlob numbers every message from one counter and stamps it from another.
         // Both start at 1.
@@ -232,6 +238,7 @@ namespace ACE.Networking.Client.Protocol
         /// <summary>
         /// Queues a message.
         /// It goes out on the next <see cref="Update"/> once connected.
+        /// Messages queued between two updates share packets, and leave in the retail client's order (<see cref="SendQueue{T}"/>).
         /// </summary>
         public void Send(ReadOnlySpan<byte> message, GameMessageGroup queue)
         {
@@ -247,7 +254,7 @@ namespace ACE.Networking.Client.Protocol
             // retail: Proto_UI::SendBlob marks queues 4, 5 and 8 for the logon connection.
             var logon = queue == GameMessageGroup.LoginQueue || queue == GameMessageGroup.DatabaseQueue || queue == GameMessageGroup.SecureLoginQueue;
 
-            outbound.Add(new OutboundMessage
+            outbound.Insert(MessagePriority, new OutboundMessage
             {
                 Data = message.ToArray(),
                 Queue = (ushort)queue,
@@ -729,7 +736,8 @@ namespace ACE.Networking.Client.Protocol
             for (var i = 0; i < pendingFlow.Count; i++)
                 PlanHeader(PacketHeaderFlags.Flow, 6);
 
-            foreach (var message in outbound)
+            // A packet with fragments is never held back, so every queued message goes out.
+            while (outbound.TryRemoveMin(out var message))
             {
                 for (var i = 0; i < message.FragmentCount; i++)
                     PlanFragment(message, i);
@@ -760,9 +768,6 @@ namespace ACE.Networking.Client.Protocol
                 pendingTimeSync = false;
             if ((sentHeaders & PacketHeaderFlags.EchoRequest) != 0)
                 pendingEchoRequest = false;
-
-            // A packet with fragments is never held back, so every queued message went out.
-            outbound.Clear();
         }
 
         private void SendPlanned(PacketPlan plan, int rejects, double now)

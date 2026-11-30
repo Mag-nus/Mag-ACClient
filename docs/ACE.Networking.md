@@ -128,6 +128,26 @@ The layouts are in the readers under `Client/Messages/`. What the retail client 
 - Each attribute and vital in a player description is there only if its bit in the mask is set.
 - A character's gameplay options (window positions) carry no length. They are in the client's archive format: counts and string lengths take 1, 2 or 4 bytes, and each property's type comes from the dat files. Padding follows them.
 
+**What the client sends by itself on entering the world**
+
+Each of the 14 world entries in the three captures has all of these. In the wider run, each of 451 movement states could be rebuilt byte for byte from the character's own object create.
+
+- **An allegiance request** (action `0x1F`, argument 1) is the first action of the world session. The allegiance panel sends it as the game's interface starts (`gmAllegianceUI::PostInit`), 0.4 to 2.4 s after enter world.
+- **A movement state** (`0xF61C`) follows the character's own object create (`CommandInterpreter::SendMovementEvent`). It says the character stands still: no commands, the position and the instance, server-control, teleport and force-position sequences from the create, and not in contact with the ground.
+- **A house query** (`0x21E`) and **a second allegiance request** follow the character's description, in that order (`CPlayerSystem::InitializePlayer`, `gmAllegianceUI::RecvNotice_PlayerDescReceived`). The description waits for the character's object, so these usually leave in the same packet as the movement state.
+- A few seconds later, before login complete in most captures, the client sends its position with contact set (`0xF753`). That belongs with movement and isn't traced yet.
+
+**Order of messages in a packet** (`ClientFlowQueue::Enqueue`, `PQueueArray::Insert`, `RemoveMin`, `Proto_UI::SendBlob`)
+
+- Messages waiting to be sent are kept in a heap by priority, and every message gets priority 5. A heap doesn't keep equal entries in order.
+- So of messages queued in the same frame, the first leaves first and the rest follow newest first: 1, 4, 3, 2. Two leave as queued.
+- On entering the world that puts the movement state (action 2) first, then the allegiance request (4), then the house query (3).
+- Checked on 27,084 client packets with several whole messages, in 68 captures. 27,062 are in exactly that order. The other 22 are newest first throughout, as the rest of a batch is when its first message went in the packet before; that wasn't checked packet by packet.
+
+**Physics messages before the player is known** (`ACSmartBox::IsReadyToDispatchEvent`, `SmartBox::UseTime`, `SmartBox::ProcessNetBlobs`)
+
+- Until the player-create message (`0xF746`) arrives, the client sets aside every other message on the physics queue (queue 10). Then it handles them in the order they came.
+
 **Login complete** (`CPlayerSystem::SendLoginCompleteNotification`, `AttemptSendLoginCompleteNotification`, `ACCWeenieObject::AllContainedObjectsExist`)
 
 - The client sends it when its portal animation ends, if the player's object exists and everything the character carries does. If not, it sends it as soon as they do.
@@ -165,6 +185,8 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Debug: each dropped datagram with the reason, retransmit requests and resends.
   - Trace: every datagram and message.
 - **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
+- **World-entry sends** (in the session): the allegiance request after enter world, the movement state when the character's object arrives, and the house query and second allegiance request when its description does. What one arriving message sets off is sent together, as one retail frame is.
+- **`PhysicsMessageGate`** (internal, used by the session): sets the physics queue's messages aside until the player-create message, by the retail rule above.
 - **`CarriedObjectTracker`** (internal, used by the session): holds login complete until everything the character carries has arrived, by the retail rule above. It only runs from entering the world to login complete.
 - **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
 - **`Messages/`**:
@@ -173,6 +195,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - A message that is cut short, or has a count it can't hold, is refused.
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
+- **`Protocol/SendQueue`** (internal): the retail client's heap, copied step for step, so that messages queued together leave in retail's order. `ClientConnection.Send` sends one message at once; the session queues several and flushes.
 - The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
 
 **Tests** (`Source/ACE.Networking.Tests`, MSTest like ACE's):
@@ -185,6 +208,9 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **World-entry messages against the captures:** every one in the three captures parses to its last byte: 9,227 object creates, 2,040 position updates, 33 deletes, 14 player creates and 14 player descriptions. The player's own object has the name the character list gave.
   - A wider run, once, over 471 captures in six folders: about 928,000 object creates, 5.3 million position updates, 235,000 deletes and 450 player descriptions, with none refused. `ACE_CAPTURE_SWEEP=<folder>` repeats it for a folder.
 - **Login complete against the captures:** the tracker follows each world entry, and at the moment the retail client sent login complete everything the tracker waits for had arrived: 14 of 14 in the three captures, and 438 of 438 in the wider run.
+- **World-entry sends against the captures:** the movement-state writer reproduces the retail client's message from the character's object create in 14 of 14 world entries in the three captures, and 451 of 451 in the wider run. Each entry also has its house query and both allegiance requests.
+- **Send order against the captures:** in the three captures, 167 client packets carry several whole messages, 60 of them not in the order queued, and all are in the send queue's order.
+- **World entry over sockets:** the object create waits for the player create and the description for the object. Then the movement state, allegiance request and house query arrive in one packet in retail's order, numbered 2, 4 and 3, and login complete is action 5.
 - **Login complete over sockets:** the session holds it until the last object in a side pack arrives, and a timeout says how many never did.
 - **World-entry messages built by hand:** every optional part, the layouts the captures don't have, messages cut at every length, and 20,000 damaged ones.
 - **`ClientConnection`** and **`ClientSession`** over loopback sockets. The session test runs the whole login, from the login request to login complete, against a scripted server.
@@ -194,6 +220,10 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - 2026-11-30: `ClientSession` logged in, entered the world and sent an allegiance request twice a second, which ACE answers one for one.
     - Clean, 25 s: 50 requests and 50 answers, nothing lost or dropped.
     - With 10% of datagrams dropped each way, 240 s: all 480 requests answered. The switch dropped 153 datagrams. The client resent 54 packets at ACE's request, and asked ACE to resend 143 times. No checksum failed, and the connection stayed up throughout.
+  - 2026-11-30, after the event ordering, the world-entry readers and the login-complete rule went in: one login, 12 s in the world.
+    - All 112 messages from ACE were read, each to its last byte: 81 object creates, the character's description and one pack's list among them.
+    - The 19 game events came out in order, the description after the character's own object.
+    - Everything the character carries (55 objects) had arrived 0.11 s after the enter-world request, and login complete went out at 4.11 s, after the set delay.
 
 **Not done yet**
 
@@ -201,14 +231,16 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete follows retail's rule for carried objects, but the wait before it is a set time after the character's description, 4 s by default, where retail's is its portal animation.
 - The retail client follows objects that are moved, used up or deleted while the character is entering the world. The tracker doesn't: it keeps the lists as first sent, and counts an object once it has arrived. If a server took something off a list before creating it, the client would wait for it until the 110 s timeout.
-- The world-entry readers and the login-complete rule haven't been run on a live ACE server's messages, only on retail captures. ACE's writers were read: they lay the messages out the same way, and `Player.SendSelf` creates every object it lists.
+- Parts of the world-entry messages that the one live login didn't contain, so that ACE's writers for them are untried: position updates, deletes, enchantments, shortcuts, gameplay options, and a side pack with something in it. They are covered by retail captures only.
 - Parts of the world-entry messages that are read past but not decoded: the movement data in an object's physics (kept as bytes), a character's gameplay options (kept as bytes; an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
 - Layouts the retail client still reads and these readers refuse: house restrictions older than version `0x10000002`, and the parts of a creature's description a player doesn't have. No capture has either.
 - A run on Windows.
-- Retail's send throttle (`ClientFlowQueue::WireRoomLeft`). The client sends as soon as it has something.
+- Retail's send throttle (`ClientFlowQueue::WireRoomLeft`), and its frames. Retail sends once a frame, so everything queued in a frame shares packets. The client sends each message as it is given, except for what one arriving message sets off in the session.
+- The first allegiance request goes out at once after enter world, where retail's follows 0.4 to 2.4 s later. ACE drops a game action that arrives before it has loaded the character (`InboundMessageManager.HandleGameAction`), so it may answer only the second.
+- The position report retail sends a few seconds after its movement state (`0xF753`), and every later movement message. The character stands where the server put it and says nothing more.
+- The world-entry sends and the physics gate haven't been run on a live ACE server. They are checked against retail captures and a scripted server.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
-- Retail holds the physics queue's messages until the player-create message has set the player's ID (`IsReadyToDispatchEvent` in the RE notes). The client passes them straight through.
 
 **Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
 

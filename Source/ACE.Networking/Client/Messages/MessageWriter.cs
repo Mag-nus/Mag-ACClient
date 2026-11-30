@@ -30,6 +30,34 @@ namespace ACE.Networking.Client.Messages
             WriteUInt32((uint)value);
         }
 
+        public void WriteSingle(float value)
+        {
+            BinaryPrimitives.WriteSingleLittleEndian(buffer.Slice(Length), value);
+            Length += 4;
+        }
+
+        public void WriteUInt16(ushort value)
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(buffer.Slice(Length), value);
+            Length += 2;
+        }
+
+        public void WriteByte(byte value)
+        {
+            buffer[Length] = value;
+            Length++;
+        }
+
+        /// <summary>
+        /// Writes zeros up to a multiple of 4 bytes.
+        /// retail: PackObj::ALIGN_PTR
+        /// </summary>
+        public void Align()
+        {
+            while ((Length & 3) != 0)
+                WriteByte(0);
+        }
+
         public void WriteBytes(ReadOnlySpan<byte> bytes)
         {
             bytes.CopyTo(buffer.Slice(Length));

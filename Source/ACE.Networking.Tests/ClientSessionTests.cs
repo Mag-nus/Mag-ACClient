@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -35,6 +37,7 @@ namespace ACE.Networking.Tests
         {
             private readonly LoopbackServer sockets = new LoopbackServer();
             private readonly TestServer packets = new TestServer();
+            private readonly Queue<ClientPacketFragment> received = new Queue<ClientPacketFragment>();
             private uint nextMessage = 1;
 
             public int Port => sockets.Port;
@@ -59,14 +62,42 @@ namespace ACE.Networking.Tests
 
             /// <summary>
             /// Waits for the client's next message, skipping packets that only carry acks.
+            /// The messages of one packet come in the order they are in it.
             /// </summary>
             public async Task<ClientPacketFragment> ReceiveAsync()
+            {
+                while (received.Count == 0)
+                {
+                    foreach (var fragment in await ReceivePacketAsync())
+                        received.Enqueue(fragment);
+                }
+
+                return received.Dequeue();
+            }
+
+            /// <summary>
+            /// Waits for the client's next packet that carries messages, and returns them all.
+            /// </summary>
+            public async Task<List<ClientPacketFragment>> ReceivePacketAsync()
             {
                 while (true)
                 {
                     var packet = packets.Read(new SentDatagram { Data = await sockets.ReceiveAsync(sockets.Primary) });
                     if (packet.Fragments.Count > 0)
-                        return (ClientPacketFragment)packet.Fragments.Single();
+                        return packet.Fragments.Cast<ClientPacketFragment>().ToList();
+                }
+            }
+
+            /// <summary>
+            /// Waits for a game action of one kind, skipping the client's other messages.
+            /// </summary>
+            public async Task<ClientPacketFragment> ReceiveActionAsync(GameActionType action)
+            {
+                while (true)
+                {
+                    var message = await ReceiveAsync();
+                    if (message.Data.Length >= 12 && BitConverter.ToUInt32(message.Data, 0) == (uint)GameMessageOpcode.GameAction && BitConverter.ToUInt32(message.Data, 8) == (uint)action)
+                        return message;
                 }
             }
 
@@ -126,6 +157,11 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual("testaccount", reader.ReadString16L());
                 }
 
+                // The first action of the world session is the allegiance request the retail client's interface sends as it starts.
+                var first = await server.ReceiveAsync();
+                Assert.AreEqual((ushort)GameMessageGroup.WeenieQueue, first.Header.Queue);
+                Assert.AreEqual("B1F70000010000001F00000001000000", Convert.ToHexString(first.Data));
+
                 // The description is the character's first event, and it waits for the character's object, as it does in retail.
                 await server.SendAsync(TestMessages.PlayerDescription(SecondCharacter));
                 for (var i = 0; i < 100 && session.HeldGameEvents == 0; i++)
@@ -134,30 +170,76 @@ namespace ACE.Networking.Tests
                 Assert.AreEqual(1, session.HeldGameEvents);
                 Assert.IsFalse(entering.IsCompleted);
 
-                var described = Stopwatch.StartNew();
-                await server.SendAsync(TestMessages.ObjectCreate(SecondCharacter), GameMessageGroup.SmartboxQueue);
+                // The character's object waits in turn for the message that says which object is the player's.
+                var cell = 0xA9B40019u;
+                var origin = new Vector3(84.5f, 7.25f, 94.005f);
+                var facing = new Quaternion(0, 0, 0.6f, 0.8f);
+                await server.SendAsync(TestMessages.ObjectCreate(SecondCharacter, cell, origin, facing, firstSequence: 0x100), GameMessageGroup.SmartboxQueue);
+                for (var i = 0; i < 100 && session.HeldPhysicsMessages == 0; i++)
+                    await Task.Delay(20);
 
-                // Login complete is the first action of the world session, on the action queue, after the set delay.
+                Assert.AreEqual(1, session.HeldPhysicsMessages);
+                Assert.AreEqual(1, session.HeldGameEvents);
+
+                var described = Stopwatch.StartNew();
+                await server.SendAsync(TestMessages.PlayerCreate(SecondCharacter), GameMessageGroup.SmartboxQueue);
+
+                // Now the object and the description are handled together, and what they set off leaves in one packet, in the retail client's order:
+                // the movement state (action 2), the allegiance request (4), then the house query (3).
+                var burst = await server.ReceivePacketAsync();
+                Assert.AreEqual(3, burst.Count);
+
+                var state = new MemoryStream();
+                using (var writer = new BinaryWriter(state))
+                {
+                    writer.Write(0xF7B1u);
+                    writer.Write(2u);
+                    writer.Write(0xF61Cu);
+                    writer.Write(0u);
+                    writer.Write(cell);
+                    writer.Write(origin.X);
+                    writer.Write(origin.Y);
+                    writer.Write(origin.Z);
+                    writer.Write(facing.W);
+                    writer.Write(facing.X);
+                    writer.Write(facing.Y);
+                    writer.Write(facing.Z);
+
+                    // The instance, server-control, teleport and force-position sequences, out of the nine in the object create.
+                    writer.Write((ushort)0x108);
+                    writer.Write((ushort)0x105);
+                    writer.Write((ushort)0x104);
+                    writer.Write((ushort)0x106);
+                    writer.Write(0u);
+                }
+
+                CollectionAssert.AreEqual(state.ToArray(), burst[0].Data);
+                Assert.AreEqual("B1F70000040000001F00000001000000", Convert.ToHexString(burst[1].Data));
+                Assert.AreEqual("B1F70000030000001E020000", Convert.ToHexString(burst[2].Data));
+                Assert.IsTrue(burst.All(message => message.Header.Queue == (ushort)GameMessageGroup.WeenieQueue));
+
+                // Login complete follows after the set delay.
                 var complete = await server.ReceiveAsync();
                 Assert.IsTrue(described.ElapsedMilliseconds >= 140, $"Login complete came after {described.ElapsedMilliseconds} ms.");
                 Assert.AreEqual((ushort)GameMessageGroup.WeenieQueue, complete.Header.Queue);
-                Assert.AreEqual("B1F7000001000000A1000000", Convert.ToHexString(complete.Data));
+                Assert.AreEqual("B1F7000005000000A1000000", Convert.ToHexString(complete.Data));
 
                 await entering.WaitAsync(timeout);
                 Assert.AreEqual(ClientSessionState.InWorld, session.State);
                 Assert.AreEqual(SecondCharacter, session.CharacterId);
 
-                // The next action is numbered 2.
+                // The next action is numbered 6.
                 session.SendGameAction(GameActionType.AllegianceUpdateRequest, BitConverter.GetBytes(1u));
-                Assert.AreEqual("B1F70000020000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
+                Assert.AreEqual("B1F70000060000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
 
-                // The messages the session acted on still reach the reader, in order.
-                var opcodes = new uint[7];
+                // The messages the session acted on still reach the reader, in the order it took them.
+                var opcodes = new uint[8];
                 for (var i = 0; i < opcodes.Length; i++)
                     opcodes[i] = (await session.Messages.ReadAsync().AsTask().WaitAsync(timeout)).Opcode;
 
-                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF745, 0xF7B0 }, opcodes);
+                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF746, 0xF745, 0xF7B0 }, opcodes);
                 Assert.AreEqual(0, session.HeldGameEvents);
+                Assert.AreEqual(0, session.HeldPhysicsMessages);
 
                 await session.DisposeAsync();
                 Assert.AreEqual(ClientSessionState.Closed, session.State);
@@ -183,7 +265,7 @@ namespace ACE.Networking.Tests
                 await server.SendAsync(TestMessages.ObjectCreate(Pack), GameMessageGroup.SmartboxQueue);
 
                 // The set delay is zero, so only the missing gem holds login complete back.
-                var complete = server.ReceiveAsync();
+                var complete = server.ReceiveActionAsync(GameActionType.LoginComplete);
                 await Task.Delay(300);
                 Assert.IsFalse(complete.IsCompleted, "Login complete was sent before everything the character carries had arrived.");
                 Assert.IsFalse(entering.IsCompleted);
@@ -191,7 +273,8 @@ namespace ACE.Networking.Tests
 
                 await server.SendAsync(TestMessages.ObjectCreate(Gem), GameMessageGroup.SmartboxQueue);
 
-                Assert.AreEqual("B1F7000001000000A1000000", Convert.ToHexString((await complete.WaitAsync(timeout)).Data));
+                // It is the fourth action: an allegiance request, a house query and another allegiance request went before it.
+                Assert.AreEqual("B1F7000004000000A1000000", Convert.ToHexString((await complete.WaitAsync(timeout)).Data));
                 await entering.WaitAsync(timeout);
                 Assert.AreEqual(ClientSessionState.InWorld, session.State);
 
@@ -269,6 +352,8 @@ namespace ACE.Networking.Tests
             await server.SendAsync(TestMessages.Opcode(GameMessageOpcode.CharacterEnterWorldServerReady));
             await server.ReceiveAsync();
 
+            // The server names the player before it sends any object, as retail servers and ACE do.
+            await server.SendAsync(TestMessages.PlayerCreate(FirstCharacter), GameMessageGroup.SmartboxQueue);
             await server.SendAsync(TestMessages.PlayerDescription(FirstCharacter, carried));
             return entering;
         }

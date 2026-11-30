@@ -55,6 +55,13 @@ namespace ACE.Networking.Tests
             /// World entries during which the server sent a delete of the player's own object, which the retail client ignores.
             /// </summary>
             public int PlayerDeletes;
+
+            // What the retail client sent of its own accord while entering the world.
+            public bool MovementStateSeen;
+            public bool DescriptionSeen;
+            public int MovementStates;
+            public int HouseQueries;
+            public int AllegianceRequests;
             public double ShortestWait = double.MaxValue;
             public double LongestWait;
         }
@@ -86,8 +93,16 @@ namespace ACE.Networking.Tests
             Console.WriteLine($"  login complete: {world.LoginCompletes} world entries, each reported with everything the character carried there, " +
                 $"{world.ShortestWait:F1} to {world.LongestWait:F1} s after the last of it arrived; {world.PlayerDeletes} had a delete of the player's own object");
 
+            Console.WriteLine($"  sent while entering: {world.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
+                $"{world.HouseQueries} house queries, {world.AllegianceRequests} allegiance requests");
+
             Assert.IsTrue(world.LoginCompletes > 0);
             Assert.IsTrue(world.ContentLists > 0);
+
+            // Every world entry has one movement state and one house query, and an allegiance request before and after the description.
+            Assert.AreEqual(world.LoginCompletes, world.MovementStates);
+            Assert.AreEqual(world.LoginCompletes, world.HouseQueries);
+            Assert.IsTrue(world.AllegianceRequests >= world.LoginCompletes * 2);
 
             Assert.IsTrue(world.ObjectCreates > 500);
             Assert.IsTrue(world.PositionUpdates > 100);
@@ -150,6 +165,9 @@ namespace ACE.Networking.Tests
                 total.ContentLists += world.ContentLists;
                 total.LoginCompletes += world.LoginCompletes;
                 total.PlayerDeletes += world.PlayerDeletes;
+                total.MovementStates += world.MovementStates;
+                total.HouseQueries += world.HouseQueries;
+                total.AllegianceRequests += world.AllegianceRequests;
                 total.ShortestWait = Math.Min(total.ShortestWait, world.ShortestWait);
                 total.LongestWait = Math.Max(total.LongestWait, world.LongestWait);
             }
@@ -160,6 +178,9 @@ namespace ACE.Networking.Tests
 
             Console.WriteLine($"  login complete: {total.LoginCompletes} world entries, each reported with everything the character carried there, " +
                 $"{total.ShortestWait:F1} to {total.LongestWait:F1} s after the last of it arrived; {total.PlayerDeletes} had a delete of the player's own object");
+
+            Console.WriteLine($"  sent while entering: {total.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
+                $"{total.HouseQueries} house queries, {total.AllegianceRequests} allegiance requests");
 
             foreach (var failure in failures.Take(40))
                 Console.WriteLine(failure);
@@ -178,8 +199,14 @@ namespace ACE.Networking.Tests
                 world.EnteringWorld = true;
                 world.PlayerDeleted = false;
                 world.CarriedArrivedAt = null;
+                world.MovementStateSeen = false;
+                world.DescriptionSeen = false;
+                world.Objects.Remove(world.EnteredAs);
                 return;
             }
+
+            if (world.EnteringWorld && message.Opcode == (uint)GameMessageOpcode.GameAction && message.Data.Length >= 12)
+                CheckWorldEntryAction(world, message);
 
             // The retail client's first login complete of a world session.
             // It sends more, one after each portal, when what the character carries has changed in ways the tracker doesn't follow.
@@ -200,6 +227,47 @@ namespace ACE.Networking.Tests
 
             world.Carried.Stop();
             world.EnteringWorld = false;
+        }
+
+        /// <summary>
+        /// What the retail client sends of its own accord between entering the world and reporting in.
+        /// The writers must reproduce it from what the server had sent by then.
+        /// </summary>
+        private static void CheckWorldEntryAction(World world, CapturedMessage message)
+        {
+            var where = $"packet {message.Packet} at {message.Time:F3}";
+            var sequence = BitConverter.ToUInt32(message.Data, 4);
+
+            switch ((GameActionType)BitConverter.ToUInt32(message.Data, 8))
+            {
+                // The first movement state: standing still, at the place and with the sequences of the character's own object create.
+                case GameActionType.MoveToState:
+                    if (world.MovementStateSeen)
+                        break;
+
+                    world.MovementStateSeen = true;
+                    Assert.IsTrue(world.Objects.TryGetValue(world.EnteredAs, out var self), $"{where}: a movement state before the character's own object had arrived.");
+
+                    var buffer = new byte[MovementMessages.MoveToStateLength];
+                    var length = MovementMessages.WriteStandingStill(buffer, sequence, self.Physics.Position, self.Physics.Sequences, isGrounded: false);
+                    Assert.IsTrue(message.Data.AsSpan().SequenceEqual(buffer.AsSpan(0, length)), $"{where}: the writer's movement state differs from the retail client's.");
+                    world.MovementStates++;
+                    break;
+
+                case GameActionType.HouseQuery:
+                    Assert.AreEqual(12, message.Data.Length, where);
+                    Assert.IsTrue(world.DescriptionSeen && world.Objects.ContainsKey(world.EnteredAs), $"{where}: a house query before the description could be handled.");
+                    world.HouseQueries++;
+                    break;
+
+                // The ones the client sends by itself ask for updates.
+                // One that turns them off is the player closing the allegiance panel.
+                case GameActionType.AllegianceUpdateRequest:
+                    Assert.AreEqual(16, message.Data.Length, where);
+                    if (BitConverter.ToUInt32(message.Data, 12) == 1)
+                        world.AllegianceRequests++;
+                    break;
+            }
         }
 
         /// <summary>
@@ -248,7 +316,10 @@ namespace ACE.Networking.Tests
                     Assert.IsTrue(ObjectDelete.TryParse(data, out var deleted), $"{where}: the object delete doesn't parse.");
                     Assert.AreEqual(12, data.Length, where);
                     world.ObjectDeletes++;
-                    world.Objects.Remove(deleted.ObjectId);
+
+                    // retail: a delete of the player's own object is ignored (SmartBox::HandleDeleteObject).
+                    if (deleted.ObjectId != world.EnteredAs)
+                        world.Objects.Remove(deleted.ObjectId);
 
                     if (world.EnteringWorld && deleted.ObjectId == world.EnteredAs && !world.PlayerDeleted)
                     {
@@ -335,6 +406,7 @@ namespace ACE.Networking.Tests
 
         private static void CheckDescription(World world, ReadOnlySpan<byte> data, string where, bool strict)
         {
+            world.DescriptionSeen = true;
             Assert.IsTrue(PlayerDescription.TryParse(data, out var description, out var length), $"{where}: the player description doesn't parse.");
             Assert.AreEqual(data.Length, length, $"{where}: the player description has bytes left over.");
             world.Descriptions++;

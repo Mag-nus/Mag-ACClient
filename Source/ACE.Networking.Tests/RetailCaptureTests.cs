@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -59,6 +60,15 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
+        /// How the client's packets with several messages were ordered.
+        /// </summary>
+        private sealed class SendOrderCheck
+        {
+            public int Packets;
+            public int NotAsQueued;
+        }
+
+        /// <summary>
         /// What happened to the game events of a capture when they went through the orderer.
         /// </summary>
         private sealed class EventCheck
@@ -88,6 +98,7 @@ namespace ACE.Networking.Tests
             var events = new EventCheck();
             var packets = 0;
             var resends = 0;
+            var sendOrder = new SendOrderCheck();
             var messages = 0;
             var connections = 0;
 
@@ -146,6 +157,9 @@ namespace ACE.Networking.Tests
 
                 stream.Tracker.Accept(packet.Sequence, packet.Has(PacketHeaderFlags.EncryptedChecksum));
 
+                if (!fromServer)
+                    CheckSendOrder(sendOrder, packet, where);
+
                 foreach (var fragment in packet.GetFragments())
                 {
                     if (stream.Assembler.TryAdd(fragment, out var message))
@@ -180,7 +194,11 @@ namespace ACE.Networking.Tests
             Console.WriteLine($"  game events: {events.Delivered} delivered in order, {events.HeldForAWhile} of them after being held, at most {events.MostHeld} held at once, " +
                 $"{events.Orderer.HeldCount} still held at the end, {events.Orderer.DroppedCount} dropped, {events.Orderer.SkippedCount} skipped");
 
+            Console.WriteLine($"  send order: {sendOrder.Packets} client packets carry several whole messages, {sendOrder.NotAsQueued} of them not in the order they were queued, " +
+                $"all in the order of the retail client's send queue");
+
             Assert.IsTrue(login.CharacterLists > 0 && login.ServerNames > 0 && login.DatAnswers > 0 && login.WorldEntries > 0 && login.LoginCompletes > 0);
+            Assert.IsTrue(sendOrder.NotAsQueued > 0, "The capture has no packet that shows the send queue's order.");
 
             // A retail server's events must all come through: none refused as too old, none given up on.
             Assert.IsTrue(events.Delivered > 500);
@@ -190,6 +208,43 @@ namespace ACE.Networking.Tests
             Assert.IsTrue(packets > 10000, "The capture is shorter than expected.");
             Assert.IsTrue(connections >= 2);
             Assert.IsTrue(messages > 5000);
+        }
+
+        /// <summary>
+        /// The messages in a client's packet must be in the order <see cref="SendQueue{T}"/> gives them.
+        /// Messages queued together leave first one first and then newest first.
+        /// When the first of them filled the packet before, the rest are simply newest first.
+        /// </summary>
+        private static void CheckSendOrder(SendOrderCheck check, in InboundPacket packet, string where)
+        {
+            var sequences = new List<uint>();
+            foreach (var fragment in packet.GetFragments())
+            {
+                // A message in several fragments spans packets, which this check doesn't follow.
+                if (fragment.Count != 1)
+                    return;
+
+                sequences.Add(fragment.Sequence);
+            }
+
+            if (sequences.Count < 2)
+                return;
+
+            var queue = new SendQueue<uint>();
+            foreach (var sequence in sequences.OrderBy(sequence => sequence))
+                queue.Insert(5, sequence);
+
+            var expected = new List<uint>();
+            while (queue.TryRemoveMin(out var next))
+                expected.Add(next);
+
+            var newestFirst = sequences.OrderByDescending(sequence => sequence).ToList();
+            Assert.IsTrue(sequences.SequenceEqual(expected) || sequences.SequenceEqual(newestFirst),
+                $"{where}: messages {string.Join(" ", sequences)} aren't in the send queue's order, {string.Join(" ", expected)}.");
+
+            check.Packets++;
+            if (sequences.Count > 2 || sequences[0] > sequences[1])
+                check.NotAsQueued++;
         }
 
         /// <summary>

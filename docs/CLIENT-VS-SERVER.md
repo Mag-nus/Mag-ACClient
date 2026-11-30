@@ -37,6 +37,7 @@ Client types are in `Client/Protocol/`. ACE's are in `Common/` unless ACE.Server
 | Size constants | `WireFormat` | `PacketHeader.HeaderSize`, `PacketFragmentHeader.HeaderSize`, `PacketFragment.MaxFragmentDataSize` | The same numbers, declared twice. |
 | Checksum keys | `InboundSequenceTracker` | `SessionConnectionData`, with `CryptoSystem` from ACE.Common | The client ties each key to its sequence number and keeps the key of a missing packet. ACE accepts any of the next 256 keys. |
 | Acks, NAKs, resends, time sync, echo, timeout | `ClientProtocol`, `SentPacketStore`, `RetailTiming` | `NetworkSession` in ACE.Server | See [Different on purpose](#different-on-purpose). |
+| Order of waiting messages | `SendQueue`: retail's heap, where messages queued together don't leave in order | `NetworkBundle`; `NetworkSession` in ACE.Server | Not compared: how ACE.Server orders what it bundles wasn't read. |
 | Handshake packets | `LoginRequest` writes; `ClientProtocol` reads the connect request | `Packets/PacketInboundLoginRequest` reads, `PacketOutboundConnectRequest` writes, and the rest of `Packets/` | Each side has one direction of each packet. |
 | Counters | `ClientConnectionStatistics` | `NetworkStatistics` | Per connection, against static and process-wide. |
 | States and close reasons | `ClientConnectionState`, `ClientSessionState`, `DisconnectReason` | `SessionState`, `SessionTerminationReason` in ACE.Server | Different lists; each describes its own role. |
@@ -66,6 +67,7 @@ Client types are in `Client/Messages/`.
 | Sequences | `ObjectSequences` | `Sequence/SequenceType`, `SequenceManager` in `Common/` | The same nine in the same order: named values in the client, enum values 0 to 8 in ACE. |
 | House restrictions | `HouseRestrictions` | `RestrictionDB` in ACE.Server `Network/Structure` | ACE's is built from a `House` and only writes. |
 | Movement data | Kept as bytes | ACE.Server `Network/Motion/` | The client doesn't read it yet. |
+| The client's own movement state | `MovementMessages.WriteStandingStill` | `MoveToState` and `RawMotionState` in ACE.Server `Network/Motion/` | The client writes the one case of standing still. ACE reads every case, into types that hold a `WorldObject`. |
 
 ### The player's character
 

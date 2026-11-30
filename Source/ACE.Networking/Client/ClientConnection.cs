@@ -175,14 +175,39 @@ namespace ACE.Networking.Client
         /// <exception cref="InvalidOperationException">The connection isn't established.</exception>
         public void Send(ReadOnlySpan<byte> message, GameMessageGroup queue)
         {
-            bool close;
+            Queue(message, queue);
+            Flush();
+        }
 
+        /// <summary>
+        /// Queues a message without sending it yet.
+        /// Messages queued before a <see cref="Flush"/> go out together, as the messages the retail client queues within one frame do.
+        /// They share packets, and leave in the retail client's order, which isn't the order they were queued in.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The connection isn't established.</exception>
+        internal void Queue(ReadOnlySpan<byte> message, GameMessageGroup queue)
+        {
             lock (gate)
             {
                 if (protocol.State != ClientConnectionState.Connected)
                     throw new InvalidOperationException("The connection isn't established.");
 
                 protocol.Send(message, queue);
+            }
+        }
+
+        /// <summary>
+        /// Sends what has been queued.
+        /// </summary>
+        internal void Flush()
+        {
+            bool close;
+
+            lock (gate)
+            {
+                if (protocol.State != ClientConnectionState.Connected)
+                    return;
+
                 protocol.Update(Now);
                 close = AfterProtocolCall();
             }

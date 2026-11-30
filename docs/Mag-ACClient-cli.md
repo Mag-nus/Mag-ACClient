@@ -34,7 +34,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
      - Retail sends it when its portal-exit animation ends, which is 4 to 7 s after the world is ready (`CPlayerSystem::UseTime`), and only once the player's object and everything it carries exist (`CPlayerSystem::SendLoginCompleteNotification`; the rule is in [ACE.Networking.md](ACE.Networking.md#retail-client-behavior)). In one capture it came 8.4 s after PlayerDescription.
      - It is sent again after every later teleport.
 - **Before the character list:** the server's dat check (`0xF7E5`) is answered with `0xF7E6` on queue 5: language 1, then the portal, language and cell files, each with every iteration from 1 up to its count. The server's end-of-check (`0xF7EA`) is repeated back.
-- **Right after `CharacterEnterWorld`**, before PlayerDescription arrives, retail sends `AllegianceUpdateRequest` (action `0x1F`) as action 1. After PlayerDescription it sends a movement state (`0xF61C`), action `0x21E` and a second `AllegianceUpdateRequest`. The CLI doesn't send these yet.
+- **Right after `CharacterEnterWorld`**, before PlayerDescription arrives, retail sends `AllegianceUpdateRequest` (action `0x1F`) as action 1. After PlayerDescription it sends a movement state (`0xF61C`), action `0x21E` and a second `AllegianceUpdateRequest`. `ClientSession` sends all four; the details are in [ACE.Networking.md](ACE.Networking.md#retail-client-behavior).
 - **Game actions** are wrapped as follows and sent on queue 3. The sequence number counts up per action (`Proto_UI::GetNextUICounter`) and restarts on world entry.
   1. `0xF7B1`
   2. The sequence number.
