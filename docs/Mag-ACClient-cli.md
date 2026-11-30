@@ -195,6 +195,7 @@ Server prompts become an inline selector: arrow keys or number keys, then Enter.
 ## Projects
 
 - **`Source/Mag-ACClient.Core`:** client logic shared with the future graphical client. It covers the login flow, message handling, world state and slash-command parsing.
+  - Not created yet. The login flow and the object table were written in `Source/ACE.Networking/Client` (`ClientSession`, `ObjectTable`), next to the protocol they follow. Whether they move here is undecided.
 - **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, terminal UI, scripting and multi-client mode.
 
 ## Milestones

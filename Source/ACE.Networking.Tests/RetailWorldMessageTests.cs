@@ -56,6 +56,25 @@ namespace ACE.Networking.Tests
             /// </summary>
             public int PlayerDeletes;
 
+            /// <summary>
+            /// Follows every object in the capture.
+            /// </summary>
+            public readonly ObjectTable Table = new ObjectTable(ObjectTracking.All);
+
+            public int MovesApplied;
+            public int MovesOutOfDate;
+            public int MovesForUnknown;
+            public int DeletesApplied;
+            public int DeletesIgnored;
+            public int DeletesForUnknown;
+            public int DeletedOnArrival;
+            public int MostObjects;
+
+            /// <summary>
+            /// When a delete last arrived that removed nothing: for an object the table didn't have, or another creation of one it had.
+            /// </summary>
+            public readonly Dictionary<uint, double> EarlyDeletes = new Dictionary<uint, double>();
+
             // What the retail client sent of its own accord while entering the world.
             public bool MovementStateSeen;
             public bool DescriptionSeen;
@@ -95,6 +114,11 @@ namespace ACE.Networking.Tests
 
             Console.WriteLine($"  sent while entering: {world.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
                 $"{world.HouseQueries} house queries, {world.AllegianceRequests} allegiance requests");
+
+            Console.WriteLine($"  object table: {world.Table.Count} objects at the end, {world.MostObjects} at most; position updates {world.MovesApplied} applied, " +
+                $"{world.MovesOutOfDate} out of date, {world.MovesForUnknown} for objects not known; deletes {world.DeletesApplied} applied, {world.DeletesIgnored} ignored, " +
+                $"{world.DeletesForUnknown} for objects not known; {world.DeletedOnArrival} objects deleted as they were created; " +
+                $"{world.Table.WaitingCount} messages still waiting for their object");
 
             Assert.IsTrue(world.LoginCompletes > 0);
             Assert.IsTrue(world.ContentLists > 0);
@@ -165,6 +189,14 @@ namespace ACE.Networking.Tests
                 total.ContentLists += world.ContentLists;
                 total.LoginCompletes += world.LoginCompletes;
                 total.PlayerDeletes += world.PlayerDeletes;
+                total.MovesApplied += world.MovesApplied;
+                total.MovesOutOfDate += world.MovesOutOfDate;
+                total.MovesForUnknown += world.MovesForUnknown;
+                total.DeletesApplied += world.DeletesApplied;
+                total.DeletesIgnored += world.DeletesIgnored;
+                total.DeletesForUnknown += world.DeletesForUnknown;
+                total.DeletedOnArrival += world.DeletedOnArrival;
+                total.MostObjects = Math.Max(total.MostObjects, world.MostObjects);
                 total.MovementStates += world.MovementStates;
                 total.HouseQueries += world.HouseQueries;
                 total.AllegianceRequests += world.AllegianceRequests;
@@ -182,6 +214,10 @@ namespace ACE.Networking.Tests
             Console.WriteLine($"  sent while entering: {total.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
                 $"{total.HouseQueries} house queries, {total.AllegianceRequests} allegiance requests");
 
+            Console.WriteLine($"  object table: at most {total.MostObjects} objects in one capture; position updates {total.MovesApplied} applied, " +
+                $"{total.MovesOutOfDate} out of date, {total.MovesForUnknown} for objects not known; deletes {total.DeletesApplied} applied, {total.DeletesIgnored} ignored, " +
+                $"{total.DeletesForUnknown} for objects not known; {total.DeletedOnArrival} objects deleted as they were created");
+
             foreach (var failure in failures.Take(40))
                 Console.WriteLine(failure);
 
@@ -196,6 +232,7 @@ namespace ACE.Networking.Tests
                 world.PlayerId = 0;
 
                 world.Carried.Start(world.EnteredAs);
+                world.Table.Reset(world.EnteredAs);
                 world.EnteringWorld = true;
                 world.PlayerDeleted = false;
                 world.CarriedArrivedAt = null;
@@ -227,6 +264,60 @@ namespace ACE.Networking.Tests
 
             world.Carried.Stop();
             world.EnteringWorld = false;
+        }
+
+        /// <summary>
+        /// Gives the object table a server message, and counts what it did with it.
+        /// </summary>
+        private static void TrackObjects(World world, CapturedMessage message, string where)
+        {
+            var opcode = (GameMessageOpcode)message.Opcode;
+            if (message.Data.Length < 8 || (opcode != GameMessageOpcode.PlayerCreate && opcode != GameMessageOpcode.ObjectCreate &&
+                opcode != GameMessageOpcode.ObjectDelete && opcode != GameMessageOpcode.UpdatePosition))
+                return;
+
+            var objectId = BitConverter.ToUInt32(message.Data, 4);
+            var known = world.Table.TryGet(objectId, out var before);
+
+            world.Table.Process(new InboundMessage(message.Queue, message.Data), message.Time);
+
+            var still = world.Table.TryGet(objectId, out var after);
+            world.MostObjects = Math.Max(world.MostObjects, world.Table.Count);
+
+            if (opcode == GameMessageOpcode.UpdatePosition)
+            {
+                if (!known)
+                    world.MovesForUnknown++;
+                else if (ReferenceEquals(before, after))
+                    world.MovesOutOfDate++;
+                else
+                {
+                    Assert.IsTrue(PositionUpdate.TryParse(message.Data, out var update), where);
+                    Assert.AreEqual(update.Position, after.Position, $"{where}: the table has another position than the update gave.");
+                    world.MovesApplied++;
+                }
+            }
+            else if (opcode == GameMessageOpcode.ObjectDelete)
+            {
+                // A delete that removed nothing may be waiting for a creation that hasn't arrived.
+                if (!known || still)
+                    world.EarlyDeletes[objectId] = message.Time;
+
+                if (!known)
+                    world.DeletesForUnknown++;
+                else if (still)
+                    world.DeletesIgnored++;
+                else
+                    world.DeletesApplied++;
+            }
+            else if (opcode == GameMessageOpcode.ObjectCreate && !still)
+            {
+                // Retail servers send the delete of a short-lived object, such as an arrow that hits at once, just ahead of its create.
+                // The delete waits for the object and removes it as soon as it is created, as it does in the retail client.
+                Assert.IsTrue(world.EarlyDeletes.TryGetValue(objectId, out var deletedAt) && message.Time - deletedAt <= 25,
+                    $"{where}: an object create left no object in the table, and no delete had come for it.");
+                world.DeletedOnArrival++;
+            }
         }
 
         /// <summary>
@@ -291,6 +382,7 @@ namespace ACE.Networking.Tests
             var where = $"packet {message.Packet} at {message.Time:F3}";
 
             TrackCarried(world, message, where);
+            TrackObjects(world, message, where);
 
             switch ((GameMessageOpcode)message.Opcode)
             {

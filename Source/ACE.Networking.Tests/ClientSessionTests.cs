@@ -241,6 +241,12 @@ namespace ACE.Networking.Tests
                 Assert.AreEqual(0, session.HeldGameEvents);
                 Assert.AreEqual(0, session.HeldPhysicsMessages);
 
+                // The session knows its character, and where the server put it.
+                Assert.AreEqual(1, session.Objects.Count);
+                Assert.AreEqual(SecondCharacter, session.Objects.PlayerId);
+                Assert.AreEqual(new WorldPosition(cell, origin, facing), session.Objects.Player.Position);
+                Assert.AreEqual("Tester", session.Objects.Player.Name);
+
                 await session.DisposeAsync();
                 Assert.AreEqual(ClientSessionState.Closed, session.State);
             }

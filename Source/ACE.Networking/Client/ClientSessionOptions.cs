@@ -26,6 +26,12 @@ namespace ACE.Networking.Client
         public TimeSpan LoginCompleteDelay { get; init; } = TimeSpan.FromSeconds(4);
 
         /// <summary>
+        /// How much of the world the session keeps in <see cref="ClientSession.Objects"/>.
+        /// A session that only needs to be in the world, as in a load test, can keep less.
+        /// </summary>
+        public ObjectTracking ObjectTracking { get; init; } = ObjectTracking.All;
+
+        /// <summary>
         /// How long entering the world may take before the client gives up.
         /// retail: CPlayerSystem's 110 second watchdog
         /// </summary>

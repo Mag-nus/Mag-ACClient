@@ -44,11 +44,12 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Send what retail sends around world entry: `AllegianceUpdateRequest`, the movement state and action `0x21E` (see the CLI plan).
 - [x] Hold login complete until every object the character carries has arrived, as retail does.
 - [x] Parse the messages the server sends right after entering: player create, object create and delete, position update, player description. The movement data inside an object create is still packed.
-- [ ] Milestone: enter the world and print the objects around the player.
+- [ ] Milestone: enter the world and print the objects around the player. `ClientSession.Objects` has them; the app doesn't print them yet.
 
 ## World state
 
-- [ ] Object model: track objects by GUID and update them from create, update and delete messages.
+- [x] Object model: track objects by GUID from create, delete and position update messages (`ObjectTable`).
+- [ ] Object model: follow pickups, parenting, state, motion, appearance and property changes, and forget objects that leave view.
 - [ ] Player state: attributes, skills, vitals, inventory, spells.
 - [ ] Position and movement updates.
 - [ ] Chat: send and receive.

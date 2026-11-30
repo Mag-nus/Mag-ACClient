@@ -72,6 +72,7 @@ namespace ACE.Networking.Client
 
             account = options.Connection.Account;
             startTimestamp = this.timeProvider.GetTimestamp();
+            Objects = new ObjectTable(options.ObjectTracking);
             Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
         }
 
@@ -103,6 +104,12 @@ namespace ACE.Networking.Client
         /// Nothing limits how many can wait here, so keep reading.
         /// </summary>
         public ChannelReader<InboundMessage> Messages => messages.Reader;
+
+        /// <summary>
+        /// The objects the server has told the client about in this world session.
+        /// <see cref="ClientSessionOptions.ObjectTracking"/> sets how many of them are kept.
+        /// </summary>
+        public ObjectTable Objects { get; }
 
         /// <summary>
         /// Game events held back because an earlier one, or the character's own object, hasn't arrived yet.
@@ -175,6 +182,7 @@ namespace ACE.Networking.Client
                     physics.Reset();
                     events.Reset(characterId);
                     carried.Start(characterId);
+                    Objects.Reset(characterId);
                     movementStateSent = false;
                     worldQueriesSent = false;
 
@@ -252,13 +260,17 @@ namespace ACE.Networking.Client
                 released.Clear();
                 physics.Process(arrived, released);
 
+                var now = timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
                 foreach (var passed in released)
                 {
                     ready.Clear();
-                    events.Process(passed, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds, ready);
+                    events.Process(passed, now, ready);
 
                     foreach (var message in ready)
                     {
+                        Objects.Process(message, now);
+
                         if (!carried.Process(message))
                             SessionLog.CarriedListNotRead(logger, account);
 

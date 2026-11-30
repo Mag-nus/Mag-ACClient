@@ -19,6 +19,19 @@ namespace ACE.Networking.Client.Messages
         ushort Appearance,
         ushort Instance)
     {
+        /// <summary>
+        /// Whether a counter is ahead of another.
+        /// The counters wrap around, so the one less than half the range ahead is the newer.
+        /// retail: CPhysicsObj::newer_event
+        /// </summary>
+        public static bool IsNewer(ushort current, ushort candidate)
+        {
+            if (Math.Abs(candidate - current) > 0x7FFF)
+                return candidate < current;
+
+            return current < candidate;
+        }
+
         internal static ObjectSequences Read(ref MessageReader reader)
         {
             var position = reader.ReadUInt16();

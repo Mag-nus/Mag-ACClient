@@ -148,6 +148,17 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 
 - Until the player-create message (`0xF746`) arrives, the client sets aside every other message on the physics queue (queue 10). Then it handles them in the order they came.
 
+**Which object messages to act on** (`SmartBox::HandleCreateObject`, `HandleDeleteObject`, `UnpackPositionEvent`, `HandleReceivedPosition`, `CPhysicsObj::newer_event`)
+
+- Each object has an instance number, which goes up when the server creates it anew under the same ID. Creates, deletes and position updates all say which instance they are for. The numbers are 16 bits and wrap: of two, the one less than half the range ahead is the newer.
+- **Create:** a newer instance replaces the object, the same instance describes it again, and an older one is ignored.
+- **Delete:** it removes the object if the instance is the same, and is ignored if it is older. A delete of the player's own object is always ignored.
+- **Position update:** for the same instance, it applies if its position number is newer and its teleport number isn't older than the object's.
+- **Too early:** a delete or position update for an object that doesn't exist yet, or for a later instance, waits for that object for 25 s (`CObjectMaint::QueueBlobForObject`, `AddObjectToBeDestroyed`) and is handled when it is created.
+  - Retail servers rely on this. They send the delete of a short-lived object, such as an arrow that hits at once, just ahead of its create: 678 times in the captures. The object is deleted as it is created.
+  - A position update often runs ahead of its object's create too. The player's own did on every login in the three captures.
+- The client also drops an object by itself, 25 s after it is left with no cell in view. That shows in `HandleCreateObject`; the rest of the rule isn't traced.
+
 **Login complete** (`CPlayerSystem::SendLoginCompleteNotification`, `AttemptSendLoginCompleteNotification`, `ACCWeenieObject::AllContainedObjectsExist`)
 
 - The client sends it when its portal animation ends, if the player's object exists and everything the character carries does. If not, it sends it as soon as they do.
@@ -186,6 +197,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Trace: every datagram and message.
 - **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
 - **World-entry sends** (in the session): the allegiance request after enter world, the movement state when the character's object arrives, and the house query and second allegiance request when its description does. What one arriving message sets off is sent together, as one retail frame is.
+- **`ObjectTable`** (public, `ClientSession.Objects`): the objects the server has told the client about, kept up to date from creates, deletes and position updates by the retail rules above. A `KnownObject` read from it is a snapshot that never changes, so it can be read from any thread. `ClientSessionOptions.ObjectTracking` sets how much is kept: everything (the default), the session's own character, or nothing.
 - **`PhysicsMessageGate`** (internal, used by the session): sets the physics queue's messages aside until the player-create message, by the retail rule above.
 - **`CarriedObjectTracker`** (internal, used by the session): holds login complete until everything the character carries has arrived, by the retail rule above. It only runs from entering the world to login complete.
 - **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
@@ -210,6 +222,8 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Login complete against the captures:** the tracker follows each world entry, and at the moment the retail client sent login complete everything the tracker waits for had arrived: 14 of 14 in the three captures, and 438 of 438 in the wider run.
 - **World-entry sends against the captures:** the movement-state writer reproduces the retail client's message from the character's object create in 14 of 14 world entries in the three captures, and 451 of 451 in the wider run. Each entry also has its house query and both allegiance requests.
 - **Send order against the captures:** in the three captures, 167 client packets carry several whole messages, 60 of them not in the order queued, and all are in the send queue's order.
+- **Object table against the captures:** every create, delete and position update in the wider run goes through the table. 4.6 million position updates were applied and 57,000 dropped as out of date; 205,000 deletes were applied and 149 ignored. Each applied update left the object where the update said.
+- **Object table on a live login's messages**, replayed afterwards: 81 objects, the character among them, 55 in its pack, 2 worn and 23 around it, from a door 3 m away to sparring golems at 77 m.
 - **World entry over sockets:** the object create waits for the player create and the description for the object. Then the movement state, allegiance request and house query arrive in one packet in retail's order, numbered 2, 4 and 3, and login complete is action 5.
 - **Login complete over sockets:** the session holds it until the last object in a side pack arrives, and a timeout says how many never did.
 - **World-entry messages built by hand:** every optional part, the layouts the captures don't have, messages cut at every length, and 20,000 damaged ones.
@@ -224,6 +238,9 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
     - All 112 messages from ACE were read, each to its last byte: 81 object creates, the character's description and one pack's list among them.
     - The 19 game events came out in order, the description after the character's own object.
     - Everything the character carries (55 objects) had arrived 0.11 s after the enter-world request, and login complete went out at 4.11 s, after the set delay.
+  - 2026-11-30, after the world-entry sends, the send queue's order and the physics gate went in: one login, 12 s in the world.
+    - ACE took the movement state and sent a motion update back. It answered the house query and the second allegiance request, and not the first, which reached it before it had loaded the character.
+    - Nothing was held at the gate or refused, the 22 game events came out in order, and the connection stayed up until logoff.
 
 **Not done yet**
 
@@ -236,9 +253,12 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Layouts the retail client still reads and these readers refuse: house restrictions older than version `0x10000002`, and the parts of a creature's description a player doesn't have. No capture has either.
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`), and its frames. Retail sends once a frame, so everything queued in a frame shares packets. The client sends each message as it is given, except for what one arriving message sets off in the session.
-- The first allegiance request goes out at once after enter world, where retail's follows 0.4 to 2.4 s later. ACE drops a game action that arrives before it has loaded the character (`InboundMessageManager.HandleGameAction`), so it may answer only the second.
+- The first allegiance request goes out at once after enter world, where retail's follows 0.4 to 2.4 s later. ACE drops a game action that arrives before it has loaded the character (`InboundMessageManager.HandleGameAction`). In the live run it answered only the second.
+- The object table doesn't drop objects that are out of view, as retail does after 25 s, since it doesn't know which cells are in view. It grows as a character travels: up to 18,341 objects over one long capture.
+- The object table follows creates, deletes and position updates only. It doesn't follow an object being picked up or parented, or its state, motion, appearance or properties changing. It adds an attached object at once, where retail waits for the object it is attached to.
+- For the player's own object retail has further rules about forced positions (`SmartBox::HandleReceivedPosition`). The table treats it like any other object.
+- The carried-object tracker doesn't use the object table. It has to work when nothing is tracked, and following what a character carries needs the inventory messages, which aren't read yet.
 - The position report retail sends a few seconds after its movement state (`0xF753`), and every later movement message. The character stands where the server put it and says nothing more.
-- The world-entry sends and the physics gate haven't been run on a live ACE server. They are checked against retail captures and a scripted server.
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
 

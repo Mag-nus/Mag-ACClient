@@ -3,6 +3,7 @@ using System.IO;
 using System.Numerics;
 
 using ACE.Entity.Enum;
+using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
 using ACE.Networking.Common.GameEvent;
 using ACE.Networking.Common.GameMessages;
@@ -142,31 +143,88 @@ namespace ACE.Networking.Tests
         /// </summary>
         public static byte[] ObjectCreate(uint objectId, uint cell, Vector3 origin, Quaternion orientation, ushort firstSequence)
         {
+            var s = firstSequence;
+            var sequences = new ObjectSequences(s, (ushort)(s + 1), (ushort)(s + 2), (ushort)(s + 3), (ushort)(s + 4), (ushort)(s + 5), (ushort)(s + 6), (ushort)(s + 7), (ushort)(s + 8));
+
+            return ObjectCreate(objectId, cell, origin, orientation, sequences);
+        }
+
+        /// <summary>
+        /// A whole object create with a place in the world, or with no place if <paramref name="cell"/> is 0.
+        /// </summary>
+        public static byte[] ObjectCreate(uint objectId, uint cell, Vector3 origin, Quaternion orientation, ObjectSequences sequences, string name = "Tester")
+        {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
                 writer.Write(objectId);
                 writer.Write(new byte[] { 0x11, 0, 0, 0 });
 
-                writer.Write((uint)PhysicsDescriptionFlag.Position);
+                writer.Write((uint)(cell == 0 ? PhysicsDescriptionFlag.None : PhysicsDescriptionFlag.Position));
+                writer.Write(0u);
+
+                if (cell != 0)
+                {
+                    writer.Write(cell);
+                    writer.Write(origin.X);
+                    writer.Write(origin.Y);
+                    writer.Write(origin.Z);
+                    writer.Write(orientation.W);
+                    writer.Write(orientation.X);
+                    writer.Write(orientation.Y);
+                    writer.Write(orientation.Z);
+                }
+
+                writer.Write(sequences.Position);
+                writer.Write(sequences.Movement);
+                writer.Write(sequences.State);
+                writer.Write(sequences.Vector);
+                writer.Write(sequences.Teleport);
+                writer.Write(sequences.ServerControlledMove);
+                writer.Write(sequences.ForcePosition);
+                writer.Write(sequences.Appearance);
+                writer.Write(sequences.Instance);
+                writer.Align();
+
+                writer.Write(0u);
+                writer.WriteString16L(name);
+                writer.WritePackedDword(1);
+                writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
+                writer.Write((uint)ItemType.Creature);
+                writer.Write((uint)ObjectDescriptionFlag.Player);
+                writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// An object's new place, with every part of its facing sent.
+        /// </summary>
+        public static byte[] PositionUpdate(uint objectId, uint cell, Vector3 origin, ushort instance, ushort position, ushort teleport)
+        {
+            return Build(GameMessageOpcode.UpdatePosition, writer =>
+            {
+                writer.Write(objectId);
                 writer.Write(0u);
                 writer.Write(cell);
                 writer.Write(origin.X);
                 writer.Write(origin.Y);
                 writer.Write(origin.Z);
-                writer.Write(orientation.W);
-                writer.Write(orientation.X);
-                writer.Write(orientation.Y);
-                writer.Write(orientation.Z);
-                for (var i = 0; i < 9; i++)
-                    writer.Write((ushort)(firstSequence + i));
-                writer.Align();
+                writer.Write(1.0f);
+                writer.Write(0.0f);
+                writer.Write(0.0f);
+                writer.Write(0.0f);
+                writer.Write(instance);
+                writer.Write(position);
+                writer.Write(teleport);
+                writer.Write((ushort)0);
+            });
+        }
 
-                writer.Write(0u);
-                writer.WriteString16L("Tester");
-                writer.WritePackedDword(1);
-                writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
-                writer.Write((uint)ItemType.Creature);
-                writer.Write((uint)ObjectDescriptionFlag.Player);
+        public static byte[] ObjectDelete(uint objectId, ushort instance)
+        {
+            return Build(GameMessageOpcode.ObjectDelete, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(instance);
                 writer.Align();
             });
         }
