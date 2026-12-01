@@ -32,6 +32,24 @@ namespace ACE.Networking.Client.Messages
         public bool HasThroneOfDestiny { get; private set; }
 
         /// <summary>
+        /// The same list with one more character at its end, which is where the retail client puts one it has just created.
+        /// retail: CharacterSet::AddIdentity
+        /// </summary>
+        internal CharacterList With(CharacterIdentity character)
+        {
+            var characters = new List<CharacterIdentity>(Characters) { character };
+
+            return new CharacterList
+            {
+                Characters = characters,
+                SlotCount = SlotCount,
+                AccountName = AccountName,
+                UseTurbineChat = UseTurbineChat,
+                HasThroneOfDestiny = HasThroneOfDestiny,
+            };
+        }
+
+        /// <summary>
         /// Reads a whole message, opcode included.
         /// </summary>
         public static bool TryParse(ReadOnlySpan<byte> message, out CharacterList list)

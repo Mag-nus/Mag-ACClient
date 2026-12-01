@@ -30,6 +30,12 @@ namespace ACE.Networking.Client.Messages
             WriteUInt32((uint)value);
         }
 
+        public void WriteDouble(double value)
+        {
+            BinaryPrimitives.WriteDoubleLittleEndian(buffer.Slice(Length), value);
+            Length += 8;
+        }
+
         public void WriteSingle(float value)
         {
             BinaryPrimitives.WriteSingleLittleEndian(buffer.Slice(Length), value);

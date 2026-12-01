@@ -27,6 +27,11 @@ namespace ACE.Networking.Client
         InWorld,
 
         /// <summary>
+        /// The character has asked to leave the world, and the server hasn't yet said it has.
+        /// </summary>
+        LeavingWorld,
+
+        /// <summary>
         /// The connection is over.
         /// </summary>
         Closed,

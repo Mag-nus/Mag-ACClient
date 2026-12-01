@@ -70,11 +70,12 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 ## What Core can show today
 
-- **Selection screen:** the character list.
+- **Selection screen:** the character list, and `GameClient.CreateCharacterAsync` and `DeleteCharacterAsync`. `LeaveWorldAsync` comes back to it without dropping the connection. Choosing a new character's looks needs the lists in the dats.
 - **Nearby tab:** `GameClient.Objects`, with distances from the character.
 - **Inventory and equipment tabs:** `Objects.GetContents` and `Objects.GetWielded`, which follow items as they are moved, with stack sizes. The order of a pack's slots isn't kept.
 - **Vitals bar and character tab:** `GameClient.Character` has health, stamina and mana as they are now, attributes, skills and properties such as level. `Version` says when to redraw. The most a vital can be isn't there yet: it needs a formula from the dats.
-- **Chat and input line:** `ChatMessage.TryRead` gives every kind of text in one shape, with its type for coloring, and `GameClient.Chat` sends. Slash commands aren't parsed yet.
+- **Chat and input line:** `ChatMessage.TryRead` gives every kind of text in one shape, with its type for coloring. `GameClient.Chat.Submit` takes the typed line, commands and all, and says what the retail client would tell the player when it won't send one.
+- **Portal space:** `Session.IsTeleporting` is true from the server's teleport until the client reports that it has arrived.
 
 Everything else needs work in Core first: appraisal, spells and enchantments, combat, trade and party.
 

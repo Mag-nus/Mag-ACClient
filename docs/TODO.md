@@ -51,7 +51,10 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Hold login complete until every object the character carries has arrived, as retail does.
 - [x] Parse the messages the server sends right after entering: player create, object create and delete, position update, player description. The movement data inside an object create is still packed.
 - [x] Send the first position report after the movement state.
-- [ ] Run the position report, chat, property updates and item moves against ACE. The one attempt (2026-11-30) got no answer from the server.
+- [ ] Run chat rooms, channels and item moves against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
+- [x] Answer a teleport as retail does: movement state, position report, and login complete when the portal animation would end.
+- [x] Leave the world for character selection and enter again; create and delete characters.
+- [ ] Run a teleport, a log-off and re-entry, and a character create and delete against ACE.
 - [ ] Milestone: enter the world and print the objects around the player. `GameClient.Objects` has them; the app doesn't print them yet.
 
 ## World state
@@ -63,7 +66,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] Player state: the most each vital can be (needs the dats), and spells and enchantments after the description.
 - [ ] Position and movement updates.
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
-- [ ] Chat: the slash commands, and the poses the retail client takes out of typed text.
+- [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
+- [ ] Chat: the other 52 command words, and the poses the retail client takes out of speech (they need the dats).
 
 ## Client actions
 

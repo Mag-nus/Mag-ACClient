@@ -108,7 +108,7 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 
 These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typed.
 
-**Done:** the messages themselves. `GameClient.Chat` says, tells, emotes and talks on channels and in chat rooms, and `ChatMessage.TryRead` reads everything listed under Receiving. The commands aren't parsed yet.
+**Done:** the messages, and `GameClient.Chat.Submit`, which takes a typed line as the retail client does. It has all 116 command words. Say, tell, reply, retell, emote, the channels, the chat rooms, afk, age, birth and the recalls send what retail sends. The other 52 words are recognized and not yet done, and the poses in speech need the dats. Details are in the [networking plan](ACE.Networking.md#retail-client-behavior) under "Typed lines and commands".
 
 - **Command parsing matches acclient's `ClientCommunicationSystem`:**
   - The 116 command tokens and their aliases, listed in `../acclient-AI-RE/2013-09 11.4186/docs/08-client-core.md` §5.
@@ -132,7 +132,7 @@ These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typ
   3. friends, squelch, age, birth, loc.
   4. Everything else.
 - **Commands of our own:** `/quit` and `/logout`. Neither name is an acclient command.
-- **Open:** what acclient does with an unknown `/` command. Check in `ClientCommunicationSystem::DoCommand` and match it.
+- **An unknown command** is tried as a channel's name, and failing that goes to the server as speech, starting with `@` (`ClientCommunicationSystem::DoCommand`). So `/quit` and `/logout` have to be caught before the line reaches `Chat.Submit`.
 
 ## Prompts
 

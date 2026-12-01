@@ -116,6 +116,10 @@ Client types are in `Client/Messages/`. ACE's are in ACE.Server `Network/`, read
 | Dat check | `DatIterations`, `LoginMessages.WriteInterrogationResponse` | `GameMessageDDDInterrogation`, `DDDHandler` | The client writes the answer; ACE reads it. |
 | Enter world, game action wrapper | `LoginMessages` | `CharacterHandler`, `GameActionPacket` | The same. |
 | Character errors | A number, in `LoginRejectedException.ErrorCode` | `CharacterError` in `Network/Enum` | The enum isn't in a shared library. |
+| Creating a character | `CharacterCreation` (writes and reads), `CharacterCreateResponse` | `CharacterCreateInfo` and `Appearance` in ACE.Entity (read only), `GameMessageCharacterCreateResponse` | The same fields in the same order under other names. ACE doesn't read the sum at the end. A test has ACE's reader read the client's writer. |
+| Deleting, logging off | `LoginMessages.WriteDeleteCharacter`, `WriteLogOff` | `CharacterHandler.CharacterDelete`, `CharacterLogOff` | The client writes; ACE reads inline. Both take the character to delete by its place in the list. |
+| Teleports | `OwnPositionRules`, and the session's answers | `Player.Teleport`, `GameMessagePlayerTeleport` | ACE says a teleport is coming and sends one position. The client follows retail's rules for its own position, which ACE has no need of. |
+| Commands | `Chat.Submit`, `ChatCommandTable`, in `Mag-ACClient.Core` | `GameActionTalk`, `CommandManager` | Different sets. The client's are the retail client's own words. What it doesn't know reaches ACE as speech that starts with `@`, which `GameActionTalk` hands to `CommandManager`. |
 
 ## Different on purpose
 

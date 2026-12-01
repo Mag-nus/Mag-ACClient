@@ -46,6 +46,14 @@ namespace ACE.Networking.Tests
             public int RoomRequests;
             public int RoomRequestsOutOfStep;
 
+            // What the chat commands send besides text.
+            public int Recalls;
+            public int AgeAndBirthQueries;
+            public int AgeAndBirthQueriesAboutAnother;
+            public int AfkModes;
+            public int AfkMessages;
+            public int AfkMessagesWithoutALineBreak;
+
             /// <summary>
             /// How often each character outside Latin-1 turned up, which is where Windows-1252 and Latin-1 differ.
             /// </summary>
@@ -97,6 +105,10 @@ namespace ACE.Networking.Tests
                 Console.WriteLine($"  sent, each rebuilt byte for byte: {Says} say, {TellsSent} tells by name, {TellsSentById} by ID, {EmotesSent} emotes, " +
                     $"{ChannelSends} to channels, {RoomRequests} to chat rooms ({RoomRequestsOutOfStep} not numbered one after the last: " +
                     $"{string.Join(", ", OutOfStep.Take(12))})");
+
+                Console.WriteLine($"  commands: {Recalls} recalls, each the action alone; {AgeAndBirthQueries} age and birth queries " +
+                    $"({AgeAndBirthQueriesAboutAnother} about another character); {AfkModes} away switches; {AfkMessages} away messages rebuilt " +
+                    $"({AfkMessagesWithoutALineBreak} not ending in a line break)");
 
                 Console.WriteLine($"  characters outside Latin-1: {string.Join(", ", Windows1252Only.Select(pair => $"U+{(int)pair.Key:X4} x{pair.Value}"))}");
             }
@@ -368,6 +380,39 @@ namespace ACE.Networking.Tests
                     rebuiltArguments = ChatMessages.ChatChannel(channel, said);
                     totals.ChannelSends++;
                     totals.SentToChannels.Add(said);
+                    break;
+
+                // What the recall commands send: the action and nothing more.
+                case GameActionType.TeleToLifestone:
+                case GameActionType.TeleToMarketPlace:
+                case GameActionType.TeleToHouse:
+                case GameActionType.TeleToMansion:
+                case GameActionType.TeleToPkArena:
+                case GameActionType.TeleToPklArena:
+                case GameActionType.RecallAllegianceHometown:
+                    Assert.AreEqual(0, arguments.Length, $"{where}: a recall with arguments");
+                    totals.Recalls++;
+                    return;
+
+                // One number: the character asked about, or 0 for the client's own.
+                case GameActionType.QueryAge:
+                case GameActionType.QueryBirth:
+                    Assert.AreEqual(4, arguments.Length, $"{where}: an age or birth query");
+                    totals.AgeAndBirthQueries++;
+                    totals.AgeAndBirthQueriesAboutAnother += BitConverter.ToUInt32(arguments) != 0 ? 1 : 0;
+                    return;
+
+                case GameActionType.SetAfkMode:
+                    Assert.AreEqual(4, arguments.Length, $"{where}: an away switch");
+                    Assert.IsTrue(BitConverter.ToUInt32(arguments) <= 1, $"{where}: an away switch");
+                    totals.AfkModes++;
+                    return;
+
+                case GameActionType.SetAfkMessage:
+                    var away = reader.ReadString16();
+                    rebuiltArguments = ChatMessages.Text(away);
+                    totals.AfkMessages++;
+                    totals.AfkMessagesWithoutALineBreak += away.Length > 0 && !away.EndsWith('\n') ? 1 : 0;
                     break;
 
                 default:

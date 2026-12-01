@@ -98,7 +98,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 ## 10. Strings from the client are read as UTF-8
 
-- **Status:** Confirmed for the read, by running ACE's `ReadString16L` on the bytes of `café ok` in code page 1252: the `é` came back as U+FFFD. What players then see isn't traced.
+- **Status:** Confirmed, by running ACE's `ReadString16L` on the bytes of `café ok` in code page 1252, where the `é` came back as U+FFFD, and live: our client said `café ok` on an ACE server, and ACE sent it back to the speaker as `caf? ok` (2026-11-30).
 - **ACE:** `ReadString16L` (ACE.Common `BinaryReaderExtensions`) calls `ReadChars(length)` on a `BinaryReader` that `ClientMessage` makes with the default encoding, UTF-8. It counts characters, where the length on the wire counts bytes. ACE writes the same field in code page 1252 (`WriteString16L`).
 - **Retail:** the field is a byte count and that many bytes, one per character (`AC1Legacy::PStringBase<char>::UnPack`, acclient.c:296509). The client converts text with code page 0, the system's, at every `to_spstring` call, so the bytes are Windows-1252 from nearly every client. Retail servers' own text is in it too: `0x92` for an apostrophe.
 - **Impact:** a character above `0x7F` in a name or in chat arrives damaged. In that probe the read ended in the right place. A byte from `0xC2` to `0xF4` followed by one from `0x80` to `0xBF` would be taken together as one character, so the read would run past the string; that case wasn't run.
@@ -107,7 +107,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 ## 11. Chat room messages: both sizes are 8 too large, and long text gets the wrong count
 
-- **Status:** Confirmed by reading ACE's writer against retail's messages. ACE's own output wasn't captured: the one live run since didn't connect. What the retail client's chat library does with the sizes isn't known, because `chatclient.dll` isn't decompiled.
+- **Status:** Confirmed by reading ACE's writer against retail's messages. ACE's own output wasn't captured: the live run since sent nothing to a chat room. What the retail client's chat library does with the sizes isn't known, because `chatclient.dll` isn't decompiled.
 - **ACE:** `GameMessageTurbineChat` writes each size as `Position - sizePosition + 4`: the bytes from the size's own start, plus 4.
   - For a name of 128 characters or more it writes the text's length where the name's belongs.
   - For 128 or more it writes `0x80` and then the length's low byte, which drops the high bits from 256 up.
@@ -118,7 +118,22 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Ease:** easy, in the one class. `TurbineChatHandler` reads the client's request in retail's layout.
 - **Here:** `TurbineChat.TryParse` doesn't check the sizes, so that it reads ACE's messages; `TurbineChat.WriteRequest` writes retail's.
 
+## 12. Age and birth queries read a string where the client sends an object ID
+
+- **Status:** Latent. Read in both codebases.
+- **ACE:** `GameActionQueryAge` and `GameActionQueryBirth` read the argument with `ReadString16L`, and don't use it.
+- **Retail:** the argument is one number, the character asked about, or 0 for the client's own (`CM_Character::Event_QueryAge`, acclient.c:697985). All 16 in the captures are 0.
+- **Impact:** none while the number is 0, which reads as an empty string of the same length. The retail client sends another character's ID only for a player with the `PSR` flag who has someone selected (`ClientCommunicationSystem::DoAge`). ACE would then read part of the ID as a length.
+- **Fix:** read a `uint`.
+- **Ease:** easy.
+
 ## Checked, no issue
+
+- **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
+- **Deleting a character:** ACE takes the request's number as a place in the list it sent, as the retail client means it: in all 5 deletes in the captures the character at that place is the one the next list marks.
+- **Leaving the world:** ACE answers the request with the empty log-off and the character list, as retail servers did. By reading only.
+- **Teleports:** ACE sends the teleport message and one position under the new teleport number. Retail servers sent a second position later; the retail client's answer to the first is the same either way. By reading only.
+- **Commands:** the retail client turns a leading `/` into `@` before it sends a command it doesn't know as speech, so ACE checking for `@` alone is right (`ClientCommunicationSystem::OnChatCommand`, acclient.c:426126).
 
 - **Public string updates:** ACE writes the property before the object (`GameMessagePublicUpdatePropertyString`), as retail servers did (captures). The retail client reads the object first (`UIQueueManager::HandleStringUpdateEvents`, acclient.c:393994), so on a retail client the update names an object that doesn't exist and does nothing. That is the 2013 client; whether a later one differs isn't known. ACE can't rename an object for a retail client this way.
 - **Position reports:** `GameActionAutonomousPosition` reads the position, the four sequences and the contact byte as retail writes them (`AutonomousPositionPack::Pack`, acclient.c:323934).

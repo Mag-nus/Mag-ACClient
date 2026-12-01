@@ -83,6 +83,19 @@ namespace ACE.Networking.Tests
             }
         }
 
+        /// <summary>
+        /// Waits for a message with one opcode, skipping the client's other messages.
+        /// </summary>
+        public async Task<ClientPacketFragment> ReceiveOpcodeAsync(GameMessageOpcode opcode)
+        {
+            while (true)
+            {
+                var message = await ReceiveAsync();
+                if (message.Data.Length >= 4 && BitConverter.ToUInt32(message.Data, 0) == (uint)opcode)
+                    return message;
+            }
+        }
+
         public void Dispose()
         {
             sockets.Dispose();

@@ -43,7 +43,7 @@ namespace Mag_ACClient.Core
             Session = new ClientSession(options.Session, this.timeProvider, logger);
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
-            Chat = new Chat(Session);
+            Chat = new Chat(Session, Character, this.timeProvider);
         }
 
         /// <summary>
@@ -95,7 +95,40 @@ namespace Mag_ACClient.Core
             // What the server sends from here on is about a new world session.
             Objects.Reset(characterId);
             Character.Reset(characterId);
+            Chat.Reset();
             return Session.EnterWorldAsync(characterId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Takes the character out of the world and returns the account's characters.
+        /// The connection stays up, and the client can enter the world again, as the same character or another.
+        /// </summary>
+        public async Task<CharacterList> LeaveWorldAsync(CancellationToken cancellationToken = default)
+        {
+            var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
+
+            // What the client knew of the world was about that world session.
+            Objects.Reset(0);
+            Character.Reset(0);
+            Chat.Reset();
+
+            return characters;
+        }
+
+        /// <summary>
+        /// Creates a character on the account, from character selection, and returns it.
+        /// </summary>
+        public Task<CharacterIdentity> CreateCharacterAsync(CharacterCreation creation, CancellationToken cancellationToken = default)
+        {
+            return Session.CreateCharacterAsync(creation, cancellationToken);
+        }
+
+        /// <summary>
+        /// Marks one of the account's characters for deletion, from character selection, and returns the account's characters.
+        /// </summary>
+        public Task<CharacterList> DeleteCharacterAsync(uint characterId, CancellationToken cancellationToken = default)
+        {
+            return Session.DeleteCharacterAsync(characterId, cancellationToken);
         }
 
         /// <summary>

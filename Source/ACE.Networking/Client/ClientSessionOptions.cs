@@ -34,6 +34,24 @@ namespace ACE.Networking.Client
         public TimeSpan PositionReportDelay { get; init; } = TimeSpan.FromSeconds(2);
 
         /// <summary>
+        /// How long after the server starts to teleport the character the client reports that it has arrived, as it does on entering the world.
+        /// Retail reports it when its portal animation ends, which is 6.7 seconds after the server's message in nearly every teleport in captures.
+        /// retail: gmSmartBoxUI::UseTime
+        /// </summary>
+        public TimeSpan TeleportCompleteDelay { get; init; } = TimeSpan.FromSeconds(6.7);
+
+        /// <summary>
+        /// How long the server may take to log the character off before the client gives up waiting.
+        /// Retail servers took 5.2 seconds, and a server may hold a character longer after a fight.
+        /// </summary>
+        public TimeSpan LeaveWorldTimeout { get; init; } = TimeSpan.FromSeconds(60);
+
+        /// <summary>
+        /// How long the server may take to create or delete a character before the client gives up waiting.
+        /// </summary>
+        public TimeSpan CharacterRequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
+
+        /// <summary>
         /// How long entering the world may take before the client gives up.
         /// retail: CPlayerSystem's 110 second watchdog
         /// </summary>

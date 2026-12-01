@@ -69,6 +69,32 @@ namespace ACE.Networking.Client.Messages
         }
 
         /// <summary>
+        /// Asks the server to take the character out of the world, back to character selection.
+        /// retail: Proto_UI::LogOffCharacter
+        /// </summary>
+        public static int WriteLogOff(Span<byte> destination, uint characterId)
+        {
+            var writer = new MessageWriter(destination);
+            writer.WriteUInt32((uint)GameMessageOpcode.CharacterLogOff);
+            writer.WriteUInt32(characterId);
+            return writer.Length;
+        }
+
+        /// <summary>
+        /// Asks the server to delete a character, named by its place in the character list, counting from 0.
+        /// retail: Proto_UI::SendDeleteCharacter
+        /// </summary>
+        /// <param name="accountName">The account's name as the character list gave it.</param>
+        public static int WriteDeleteCharacter(Span<byte> destination, string accountName, uint slot)
+        {
+            var writer = new MessageWriter(destination);
+            writer.WriteUInt32((uint)GameMessageOpcode.CharacterDelete);
+            writer.WriteString16(accountName);
+            writer.WriteUInt32(slot);
+            return writer.Length;
+        }
+
+        /// <summary>
         /// Wraps a game action: the opcode, the action's number in this world session, the action, and its arguments.
         /// retail: Proto_UI::SendToWeenie
         /// </summary>

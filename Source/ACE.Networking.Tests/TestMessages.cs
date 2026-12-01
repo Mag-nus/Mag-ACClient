@@ -450,6 +450,35 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
+        /// Tells the client that its character is about to be moved somewhere else.
+        /// </summary>
+        public static byte[] PlayerTeleport(ushort teleportSequence)
+        {
+            return Build(GameMessageOpcode.PlayerTeleport, writer =>
+            {
+                writer.Write(teleportSequence);
+                writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// The server's answer to a request to create a character: code 1 and the new character, or another code alone.
+        /// </summary>
+        public static byte[] CharacterCreateResponse(uint code, uint characterId = 0, string name = null)
+        {
+            return Build(GameMessageOpcode.CharacterCreateResponse, writer =>
+            {
+                writer.Write(code);
+                if (code != 1)
+                    return;
+
+                writer.Write(characterId);
+                writer.WriteString16L(name);
+                writer.Write(0u);
+            });
+        }
+
+        /// <summary>
         /// Tells the client which object is its own character.
         /// </summary>
         public static byte[] PlayerCreate(uint characterId)
