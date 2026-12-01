@@ -355,13 +355,18 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
     - `café ok`, said aloud, came back as `caf? ok` ([ACE-ISSUES.md](ACE-ISSUES.md) #10).
     - ACE took the position report without complaint. It sent nothing back for it, so whether ACE then has the character on the ground wasn't seen.
     - An earlier attempt the same day got no answer to the login request.
+  - 2026-11-30, after teleports, leaving the world and the commands went in: one login, 33 s, in the world twice.
+    - All 230 messages from ACE were read and none refused.
+    - `/age` and `/birth` were each answered, and `/acehelp`, which the retail client doesn't know, reached ACE as a command and got its help text back.
+    - Leaving the world: ACE started the character's log-out at once, and 6.0 s after the request sent the empty log-off, the character list and the server's name, as retail servers did. The session was back at character selection, with the world's objects forgotten.
+    - Entering again as the same character, on the same connection: the description came as event 1 again, all 81 objects arrived again, and login complete went out 4.04 s after the request. The game events of both world sessions came out in order.
 
 **Not done yet**
 
 - A long live session, a busy area, or many connections at once. The live runs so far are minutes long, with one idle character.
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete follows retail's rule for carried objects, but the wait before it is a set time after the character's description, 4 s by default, where retail's is its portal animation.
-- **Teleports, leaving the world, creating and deleting characters, and the commands haven't been run against ACE.** They are checked against retail captures and a scripted server. Trying them changes a character on the server: a recall moves it, and a create adds one.
+- **Teleports, and creating and deleting characters, haven't been run against ACE.** They are checked against retail captures and a scripted server. Trying them changes things on the server: a recall moves a character, and a create adds one. Of the commands, only age, birth and one of ACE's own have run.
 - **Not yet run against ACE**, and checked against retail captures only: chat rooms in either direction, where ACE's messages differ from retail's ([ACE-ISSUES.md](ACE-ISSUES.md) #11); the channels; item moves, pickups and stack sizes; and every property update but an integer of the character's own. The live character stood idle.
 - Parts of the world-entry messages that the one live login didn't contain, so that ACE's writers for them are untried: position updates, deletes, enchantments, shortcuts, gameplay options, and a side pack with something in it. They are covered by retail captures only.
 - Chat: the poses the retail client takes out of speech (`*wave*`), which need the dat files' pose table. 52 of its command words do nothing here yet: friends, squelch, the house and allegiance commands, consent and permit, `die`, the channel lists, and those that only touch its own interface. The chat box's choice of whom plain text goes to isn't here: plain text is said aloud. Whether the player listens to a chat room is taken as yes. The answer to a chat room request is read but nothing is done with it. Which text type the retail client gives a channel broadcast isn't traced.

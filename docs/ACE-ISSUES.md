@@ -131,7 +131,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
 - **Deleting a character:** ACE takes the request's number as a place in the list it sent, as the retail client means it: in all 5 deletes in the captures the character at that place is the one the next list marks.
-- **Leaving the world:** ACE answers the request with the empty log-off and the character list, as retail servers did. By reading only.
+- **Leaving the world:** ACE answers the request with the empty log-off, the character list and the server's name, as retail servers did. Seen live: 6.0 s after the request (2026-11-30).
 - **Teleports:** ACE sends the teleport message and one position under the new teleport number. Retail servers sent a second position later; the retail client's answer to the first is the same either way. By reading only.
 - **Commands:** the retail client turns a leading `/` into `@` before it sends a command it doesn't know as speech, so ACE checking for `@` alone is right (`ClientCommunicationSystem::OnChatCommand`, acclient.c:426126).
 

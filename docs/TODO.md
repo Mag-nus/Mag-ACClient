@@ -54,7 +54,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] Run chat rooms, channels and item moves against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
 - [x] Answer a teleport as retail does: movement state, position report, and login complete when the portal animation would end.
 - [x] Leave the world for character selection and enter again; create and delete characters.
-- [ ] Run a teleport, a log-off and re-entry, and a character create and delete against ACE.
+- [ ] Run a teleport, and a character create and delete, against ACE. Leaving the world and entering again ran on 2026-11-30.
 - [ ] Milestone: enter the world and print the objects around the player. `GameClient.Objects` has them; the app doesn't print them yet.
 
 ## World state
