@@ -36,6 +36,9 @@ namespace ACE.Networking.Tests
             public int AppraisalsOfArmor;
             public int AppraisalsThatFailed;
             public int MoveFailures;
+            public int Questions;
+            public int QuestionsWithdrawn;
+            public int Answers;
 
             public int ItemsPutInContainers;
             public int ItemsWielded;
@@ -68,6 +71,7 @@ namespace ACE.Networking.Tests
                     $"{AppraisalsOfArmor} with armor; {MoveFailures} item moves refused");
                 Console.WriteLine($"  sent, each rebuilt byte for byte: {ItemsPutInContainers} items put in containers, {ItemsWielded} wielded, {ItemsDropped} dropped; " +
                     $"{AppraisalRequests} appraisal requests");
+                Console.WriteLine($"  {Questions} yes-or-no questions and {QuestionsWithdrawn} withdrawn; {Answers} answers, each rebuilt byte for byte");
             }
         }
 
@@ -220,6 +224,16 @@ namespace ACE.Networking.Tests
                         Assert.IsTrue(ItemMoveFailed.TryParse(data, out _, out length), $"item move refused, {where}");
                         totals.MoveFailures++;
                     }
+                    else if (type == GameEventType.CharacterConfirmationRequest)
+                    {
+                        Assert.IsTrue(ConfirmationRequest.TryParse(data, out _, out length), $"question, {where}");
+                        totals.Questions++;
+                    }
+                    else if (type == GameEventType.CharacterConfirmationDone)
+                    {
+                        Assert.IsTrue(ConfirmationDone.TryParse(data, out _, out length), $"question withdrawn, {where}");
+                        totals.QuestionsWithdrawn++;
+                    }
                     else
                     {
                         return;
@@ -278,6 +292,12 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual(4, arguments.Length, where);
                     rebuilt = InventoryMessages.DropItem(BitConverter.ToUInt32(arguments));
                     totals.ItemsDropped++;
+                    break;
+
+                case GameActionType.ConfirmationResponse:
+                    Assert.AreEqual(12, arguments.Length, where);
+                    rebuilt = ConfirmationMessages.Response((ConfirmationType)BitConverter.ToUInt32(arguments), BitConverter.ToUInt32(arguments.Slice(4)), BitConverter.ToUInt32(arguments.Slice(8)) != 0);
+                    totals.Answers++;
                     break;
 
                 // One number: the object to examine.

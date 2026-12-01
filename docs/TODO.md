@@ -38,15 +38,18 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Document `acclient.exe`'s command-line arguments (in the plan).
 - [x] Milestone 1: arguments and config, named loggers, one session into the world, the command input.
 - [x] Milestone 2: many idle sessions from an accounts file, started a set time apart, logging in again when dropped.
-- [x] Run it against an ACE server: ten sessions, with memory and CPU measured (2026-12-01).
-- [ ] Measure more than ten sessions, once characters can move apart.
+- [x] Run it against an ACE server: a hundred sessions, with memory and CPU measured, and logging in again after a drop (2026-12-01).
+- [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [ ] Milestones 3–5 in the plan: scripting, movement, the remaining commands.
 
 ## Terminal client: Mag-ACClient-tui
 
-- [ ] Choose the terminal library (candidates are in the plan).
-- [ ] Milestones 1–5 in the plan.
+- [x] The terminal layer: our own, with the windows set by `tui.json`.
+- [x] Milestones 1–5 in the plan, as far as Core goes: selection, the eight windows, chat and typed lines, dialog boxes, appraisal.
+- [ ] Run it on Windows.
+- [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
+- [ ] Scripting, with the CLI.
 
 ## Entering the world
 

@@ -52,10 +52,12 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
-`dotnet test Source/ACE.Networking.Tests`, `dotnet test Source/Mag-ACClient.Core.Tests` and `dotnet test Source/Mag-ACClient-cli.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
+`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests` and `Source/Mag-ACClient-tui.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
+
+To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 
 To run the message readers, or the object table, over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader or the table.
 
-`Mag-ACClient.Core.Tests` and `Mag-ACClient-cli.Tests` reference the `ACE.Networking.Tests` project for its helpers. Keep a helper that more than one of them uses in a file of its own there.
+`Mag-ACClient.Core.Tests`, `Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference the `ACE.Networking.Tests` project for its helpers. Keep a helper that more than one of them uses in a file of its own there.
 
 If `dotnet test` aborts on the VM with a `NullReferenceException` in `GetTestHostPath`, Visual Studio on the host has built the test project into the same `bin` folder. Delete the `*.runtimeconfig.dev.json` files under that project's `bin` and run it again.

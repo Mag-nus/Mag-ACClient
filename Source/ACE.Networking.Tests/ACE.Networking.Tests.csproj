@@ -27,6 +27,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Mag-ACClient.Core.Tests" />
     <InternalsVisibleTo Include="Mag-ACClient-cli.Tests" />
+    <InternalsVisibleTo Include="Mag-ACClient-tui.Tests" />
   </ItemGroup>
 
   <ItemGroup>

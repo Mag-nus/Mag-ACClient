@@ -14,6 +14,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Mag-ACClient-tui.Tests" />
+  </ItemGroup>
+
+  <!-- The window settings: beside the client for people to change, and inside it for when the file is gone. -->
+  <ItemGroup>
+    <EmbeddedResource Include="tui.json" LogicalName="tui.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Mag-ACClient.Core\Mag-ACClient.Core.csproj" />
   </ItemGroup>
 

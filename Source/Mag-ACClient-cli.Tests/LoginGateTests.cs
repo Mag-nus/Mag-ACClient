@@ -16,7 +16,7 @@ namespace Mag_ACClient.Cli.Tests
     [TestClass]
     public class LoginGateTests
     {
-        private static readonly TimeSpan timeout = ServerScript.Timeout;
+        private static readonly TimeSpan timeout = WorldScript.Timeout;
 
         // What may pass between two readings of the clock.
         private static readonly TimeSpan slack = TimeSpan.FromMilliseconds(50);
@@ -74,9 +74,9 @@ namespace Mag_ACClient.Cli.Tests
                 }, launchDelay, log.Create);
 
                 var running = manager.RunAsync();
-                await ServerScript.ServeEntryAsync(firstServer);
-                await ServerScript.ServeEntryAsync(secondServer);
-                await ServerScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
+                await WorldScript.ServeEntryAsync(firstServer);
+                await WorldScript.ServeEntryAsync(secondServer);
+                await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
 
                 // The server drops both at the same moment.
                 await Task.WhenAll(firstServer.DisconnectAsync(), secondServer.DisconnectAsync());
@@ -88,12 +88,12 @@ namespace Mag_ACClient.Cli.Tests
                 await Task.WhenAll(
                     Task.Run(async () =>
                     {
-                        await ServerScript.ServeLoginAsync(firstAgain);
+                        await WorldScript.ServeLoginAsync(firstAgain);
                         firstBack = clock.Elapsed;
                     }),
                     Task.Run(async () =>
                     {
-                        await ServerScript.ServeLoginAsync(secondAgain);
+                        await WorldScript.ServeLoginAsync(secondAgain);
                         secondBack = clock.Elapsed;
                     })).WaitAsync(timeout);
 

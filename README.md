@@ -31,7 +31,8 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/` | The projects, and a solution file for each client: `Mag-ACClient-cli.slnx`, `Mag-ACClient-tui.slnx` and `Mag-ACClient.slnx` |
 | `Source/Mag-ACClient-cli/` | The headless client: one session or many, logged in and kept in the world. No scripting yet. Its log is set up in `serilog.json`. |
 | `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the network tests' helpers |
-| `Source/Mag-ACClient-tui/` | The terminal client. A placeholder so far. |
+| `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. No scripting yet. |
+| `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the network tests' helpers |
 | `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |

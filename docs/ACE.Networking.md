@@ -246,6 +246,14 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - When the retail client asks by itself, on selecting an object and to keep the panel fresh, isn't traced.
 
 
+**The server's questions** (`CM_Character::DispatchUI_ConfirmationRequest`, `DispatchUI_ConfirmationDone`, `Event_ConfirmationResponse`, `ClientUISystem::Handle_Character__ConfirmationRequest`)
+
+- The server asks with the `0x274` event: a type, a context number of its own, and a text. The client answers with action `0x275`: the type, the context, and 1 or 0.
+- There are seven types: swearing allegiance, altering a skill or an attribute, a fellowship, crafting, an augmentation, and a plain yes or no.
+- The text is the question itself, except for allegiance and a fellowship, where it is the name of whoever asks and the retail client supplies the words.
+- The `0x276` event, with the same type and context, withdraws a question: the retail client takes its dialog away.
+- In 181 captures all 52 questions and 34 withdrawals read to their last byte, and the client's 52 answers are rebuilt byte for byte.
+
 **The client's own position** (`SmartBox::HandleReceivedPosition`, `CPhysicsObj::newer_event`, `SmartBox::BlipPlayer`, `SmartBox::TeleportPlayer`)
 
 - The client is the one that knows where its own character is. A position update from the server moves it in two cases only.
@@ -336,6 +344,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - State: `PropertyUpdate` reads all 46 property messages; `ItemMove`, `ItemRemoved`, `ObjectPickup` and `StackSizeUpdate` read the inventory ones; `MagicUpdate` reads the ten spell and enchantment events.
   - Objects: `MotionUpdate` and `MotionData`, `StateUpdate`, `ParentUpdate` and `AppearanceUpdate`. `MotionData` also reads the movement bytes of an object's creation.
   - Items and appraisal: `InventoryMessages` writes the three item actions' arguments, `ItemMoveFailed` reads the refusal, and `Appraisal` the appraisal with its armor, creature, weapon and hook parts.
+  - Questions: `ConfirmationRequest` and `ConfirmationDone` read the server's, and `ConfirmationMessages` writes the answer.
   - Text is read and written as Windows-1252 (`WireText`), with a faster path for ASCII.
   - A message that is cut short, or has a count it can't hold, is refused.
 - **`LocalPort` and `LocalAddress`** (options): where the socket is bound. `LocalInterface` picks the address as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
@@ -411,7 +420,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
     - `/age` and `/birth` were each answered, and `/acehelp`, which the retail client doesn't know, reached ACE as a command and got its help text back.
     - Leaving the world: ACE started the character's log-out at once, and 6.0 s after the request sent the empty log-off, the character list and the server's name, as retail servers did. The session was back at character selection, with the world's objects forgotten.
     - Entering again as the same character, on the same connection: the description came as event 1 again, all 81 objects arrived again, and login complete went out 4.04 s after the request. The game events of both world sessions came out in order.
-  - 2026-12-01, through `Mag-ACClient-cli`: ten accounts in the world at once, twice, for over three minutes each. No session logged a warning or was dropped, and every one left the world on request. The CLI reads only what a session needs, so this says nothing new about the message readers. The numbers are in the [CLI plan](Mag-ACClient-cli.md#milestones).
+  - 2026-12-01, through `Mag-ACClient-cli`: ten accounts in the world at once, and then a hundred, for about three minutes each time. No session logged a warning or was dropped, and every one left the world on request. The CLI reads only what a session needs, so this says nothing new about the message readers. The numbers are in the [CLI plan](Mag-ACClient-cli.md#milestones).
 
 **Not done yet**
 

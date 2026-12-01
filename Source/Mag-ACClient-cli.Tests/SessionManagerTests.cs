@@ -17,7 +17,7 @@ namespace Mag_ACClient.Cli.Tests
     [TestClass]
     public class SessionManagerTests
     {
-        private static readonly TimeSpan timeout = ServerScript.Timeout;
+        private static readonly TimeSpan timeout = WorldScript.Timeout;
 
         [TestMethod]
         public async Task Sessions_StartOneAfterAnother_AndEndWhenTheyAreAskedTo()
@@ -38,13 +38,13 @@ namespace Mag_ACClient.Cli.Tests
                 var clock = Stopwatch.StartNew();
                 var running = manager.RunAsync();
 
-                await ServerScript.ServeEntryAsync(firstServer);
-                await ServerScript.ServeEntryAsync(secondServer);
+                await WorldScript.ServeEntryAsync(firstServer);
+                await WorldScript.ServeEntryAsync(secondServer);
 
                 // The second didn't start until the launch delay had passed.
                 Assert.IsTrue(clock.Elapsed >= launchDelay, $"The second session was in after {clock.Elapsed.TotalMilliseconds:F0} ms.");
 
-                await ServerScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
+                await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
                 Assert.IsTrue(log.Has("[cli] Information: Starting 2 sessions, 0.4 s apart"), string.Join(" | ", log.Entries));
                 Assert.IsTrue(log.Has("[cli] Information: Starting session 2 of 2: two"));
                 Assert.IsTrue(log.Has("[one] Information: In the world as First"));
@@ -57,8 +57,8 @@ namespace Mag_ACClient.Cli.Tests
 
                 // One session by its character, and the other goes on.
                 manager.Execute("/logout -character \"+second\"");
-                Assert.AreEqual(ServerScript.Second, await ServerScript.ServeLogoutAsync(secondServer));
-                await ServerScript.WaitForAsync(() => manager.Sessions[1].Status == SessionStatus.LoggedOut, "the second session to end");
+                Assert.AreEqual(WorldScript.Second, await WorldScript.ServeLogoutAsync(secondServer));
+                await WorldScript.WaitForAsync(() => manager.Sessions[1].Status == SessionStatus.LoggedOut, "the second session to end");
                 Assert.AreEqual(SessionStatus.InWorld, manager.Sessions[0].Status);
                 Assert.IsFalse(running.IsCompleted);
 
@@ -71,7 +71,7 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.IsTrue(log.Has("[cli] Warning: Scripts aren't run yet."));
 
                 manager.Execute("/quit");
-                Assert.AreEqual(ServerScript.First, await ServerScript.ServeLogoutAsync(firstServer));
+                Assert.AreEqual(WorldScript.First, await WorldScript.ServeLogoutAsync(firstServer));
 
                 Assert.AreEqual(0, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[cli] Information: Every session has ended"));
@@ -87,11 +87,11 @@ namespace Mag_ACClient.Cli.Tests
                 var manager = new SessionManager(new[] { session }, _ => ServerScript.Options(server), TimeSpan.Zero, new NamedLog().Create);
 
                 var running = manager.RunAsync();
-                await ServerScript.ServeEntryAsync(server);
-                await ServerScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld, "the session to be in the world");
+                await WorldScript.ServeEntryAsync(server);
+                await WorldScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld, "the session to be in the world");
 
                 manager.Execute("/logout -account one");
-                await ServerScript.ServeLogoutAsync(server);
+                await WorldScript.ServeLogoutAsync(server);
 
                 // The process ends with its last session.
                 Assert.AreEqual(0, await running.WaitAsync(timeout));
@@ -120,12 +120,12 @@ namespace Mag_ACClient.Cli.Tests
                 }, TimeSpan.FromMinutes(5), new NamedLog().Create);
 
                 var running = manager.RunAsync();
-                await ServerScript.ServeEntryAsync(server);
-                await ServerScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld, "the first session to be in the world");
+                await WorldScript.ServeEntryAsync(server);
+                await WorldScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld, "the first session to be in the world");
 
                 // Plain /logout is for every session, so the ones that are waiting their turn never get it.
                 manager.Execute("/logout");
-                await ServerScript.ServeLogoutAsync(server);
+                await WorldScript.ServeLogoutAsync(server);
 
                 Assert.AreEqual(0, await running.WaitAsync(timeout));
                 CollectionAssert.AreEqual(new[] { "one" }, logins);
@@ -146,11 +146,11 @@ namespace Mag_ACClient.Cli.Tests
                 var manager = new SessionManager(new[] { good, bad }, session => ServerScript.Options(session == good ? goodServer : badServer), TimeSpan.Zero, log.Create);
 
                 var running = manager.RunAsync();
-                await Task.WhenAll(ServerScript.ServeEntryAsync(goodServer), ServerScript.ServeLoginAsync(badServer));
-                await ServerScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld && manager.Sessions[1].Status == SessionStatus.Failed, "one in and one failed");
+                await Task.WhenAll(WorldScript.ServeEntryAsync(goodServer), WorldScript.ServeLoginAsync(badServer));
+                await WorldScript.WaitForAsync(() => manager.Sessions[0].Status == SessionStatus.InWorld && manager.Sessions[1].Status == SessionStatus.Failed, "one in and one failed");
 
                 manager.Quit();
-                await ServerScript.ServeLogoutAsync(goodServer);
+                await WorldScript.ServeLogoutAsync(goodServer);
 
                 Assert.AreEqual(1, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[cli] Error: 1 of 2 sessions failed"), string.Join(" | ", log.Entries));

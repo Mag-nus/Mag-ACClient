@@ -1,6 +1,7 @@
 using System;
 using System.Net.Sockets;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
@@ -114,6 +115,8 @@ namespace Mag_ACClient.Cli
             status = (int)SessionStatus.LoggingIn;
 
             var client = new GameClient(createOptions(Settings), timeProvider, logger);
+            _ = DropMessagesAsync(client.Messages);
+
             try
             {
                 var characters = await client.LogInAsync(stop.Token).ConfigureAwait(false);
@@ -154,6 +157,17 @@ namespace Mag_ACClient.Cli
             finally
             {
                 await client.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Reads the server's messages and drops them.
+        /// The client keeps each one for whoever reads them, and until scripts do, nobody does: unread, they pile up for as long as the session lasts.
+        /// </summary>
+        private static async Task DropMessagesAsync(ChannelReader<InboundMessage> messages)
+        {
+            await foreach (var message in messages.ReadAllAsync().ConfigureAwait(false))
+            {
             }
         }
 

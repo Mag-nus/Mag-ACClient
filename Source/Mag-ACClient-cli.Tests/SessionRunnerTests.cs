@@ -17,7 +17,7 @@ namespace Mag_ACClient.Cli.Tests
     [TestClass]
     public class SessionRunnerTests
     {
-        private static readonly TimeSpan timeout = ServerScript.Timeout;
+        private static readonly TimeSpan timeout = WorldScript.Timeout;
         private static readonly TimeSpan retryDelay = TimeSpan.FromMilliseconds(50);
 
         [TestMethod]
@@ -30,16 +30,16 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.AreEqual(SessionStatus.NotStarted, runner.Status);
 
                 var running = runner.RunAsync();
-                Assert.AreEqual(ServerScript.Second, await ServerScript.ServeEntryAsync(server));
+                Assert.AreEqual(WorldScript.Second, await WorldScript.ServeEntryAsync(server));
 
-                await ServerScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
+                await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
                 Assert.AreEqual("+Second", runner.CharacterName);
                 Assert.IsTrue(log.Has("[s] Information: In the world as +Second"));
                 Assert.IsFalse(running.IsCompleted);
 
                 // It leaves as the retail client does: it asks, and waits for the server to see the character out.
                 runner.LogOut();
-                Assert.AreEqual(ServerScript.Second, await ServerScript.ServeLogoutAsync(server));
+                Assert.AreEqual(WorldScript.Second, await WorldScript.ServeLogoutAsync(server));
 
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
                 Assert.AreEqual(SessionStatus.LoggedOut, runner.Status);
@@ -57,11 +57,11 @@ namespace Mag_ACClient.Cli.Tests
                     new NamedLog().Create("s"));
 
                 var running = runner.RunAsync();
-                Assert.AreEqual(ServerScript.Second, await ServerScript.ServeEntryAsync(server));
-                await ServerScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
+                Assert.AreEqual(WorldScript.Second, await WorldScript.ServeEntryAsync(server));
+                await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
 
                 runner.LogOut();
-                await ServerScript.ServeLogoutAsync(server);
+                await WorldScript.ServeLogoutAsync(server);
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
             }
         }
@@ -76,13 +76,13 @@ namespace Mag_ACClient.Cli.Tests
 
                 var missingPlace = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 2 }, _ => ServerScript.Options(byPlace), new LoginGate(retryDelay), log.Create("place"));
                 var running = missingPlace.RunAsync();
-                await ServerScript.ServeLoginAsync(byPlace);
+                await WorldScript.ServeLoginAsync(byPlace);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[place] Error: The account has 2 characters, so none is at place 2."));
 
                 var missingName = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "Third" }, _ => ServerScript.Options(byName), new LoginGate(retryDelay), log.Create("name"));
                 running = missingName.RunAsync();
-                await ServerScript.ServeLoginAsync(byName);
+                await WorldScript.ServeLoginAsync(byName);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[name] Error: The account has no character named 'Third'."));
                 Assert.IsTrue(log.Has("[name] Information: Session ended: failed"));
@@ -130,8 +130,8 @@ namespace Mag_ACClient.Cli.Tests
                     _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay), log.Create("s"));
 
                 var running = runner.RunAsync();
-                await ServerScript.ServeEntryAsync(first);
-                await ServerScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
+                await WorldScript.ServeEntryAsync(first);
+                await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
 
                 // The server drops the client.
                 await first.DisconnectAsync();
@@ -141,15 +141,15 @@ namespace Mag_ACClient.Cli.Tests
                 await busy.SendAsync(TestMessages.Build(GameMessageOpcode.CharacterError, writer => writer.Write(1u)));
 
                 // The one after gets in, as the same character.
-                Assert.AreEqual(ServerScript.First, await ServerScript.ServeEntryAsync(last));
-                await ServerScript.WaitForAsync(() => Volatile.Read(ref logins) == 3 && runner.Status == SessionStatus.InWorld, "the session to be back in the world");
+                Assert.AreEqual(WorldScript.First, await WorldScript.ServeEntryAsync(last));
+                await WorldScript.WaitForAsync(() => Volatile.Read(ref logins) == 3 && runner.Status == SessionStatus.InWorld, "the session to be back in the world");
 
                 Assert.IsTrue(log.Has("[s] Warning: Connection closed, ServerDisconnected, server error 0CB97674 in table 8"), string.Join(" | ", log.Entries));
                 Assert.AreEqual(2, log.Entries.Count(entry => entry.StartsWith("[s] Information: Logging in again in ")), string.Join(" | ", log.Entries));
                 Assert.IsTrue(log.Entries.Any(entry => entry.StartsWith("[s] Warning: Couldn't get into the world: ")));
 
                 runner.LogOut();
-                await ServerScript.ServeLogoutAsync(last);
+                await WorldScript.ServeLogoutAsync(last);
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
             }
         }
@@ -167,11 +167,11 @@ namespace Mag_ACClient.Cli.Tests
                 }, new LoginGate(TimeSpan.FromMinutes(5)), new NamedLog().Create("s"));
 
                 var running = runner.RunAsync();
-                await ServerScript.ServeEntryAsync(server);
-                await ServerScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
+                await WorldScript.ServeEntryAsync(server);
+                await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
 
                 await server.DisconnectAsync();
-                await ServerScript.WaitForAsync(() => runner.Status == SessionStatus.WaitingToLogIn, "the session to wait");
+                await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.WaitingToLogIn, "the session to wait");
 
                 runner.LogOut();
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));

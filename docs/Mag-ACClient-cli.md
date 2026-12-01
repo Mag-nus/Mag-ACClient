@@ -4,7 +4,7 @@ A headless, command-line Asheron's Call client for load tests and unattended cha
 
 It has no interface to play through. Its screen is log output, and one line of input takes commands for the application. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
 
-**Status:** milestones 1 and 2 are written: one session or many log in, enter the world, stay, and log in again when they are dropped. Ten sessions have run against an ACE server; a larger run waits for characters that can move apart. Scripting is next.
+**Status:** milestones 1 and 2 are written: one session or many log in, enter the world, stay, and log in again when they are dropped. A hundred sessions have run against an ACE server. Scripting is next.
 
 ## Use cases
 
@@ -265,7 +265,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 - **World state is tracked at a chosen level.** An idle session tracks only its own character. Scripts will need more.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
-- **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process. Ten idle sessions came to about 1.2 MB each.
+- **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process. A hundred idle sessions came to about 0.64 MB each.
 
 ## Projects
 
@@ -281,7 +281,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 ## Milestones
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
-2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with ten sessions against an ACE server.
+2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
 3. Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. With it, load tests in which the sessions do something.
 4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
@@ -301,6 +301,11 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - **Memory:** 64.7 MB resident with one session in the world and 75.8 MB with ten: about 1.2 MB a session, against the 2 MB target. It crept up 0.8 MB over the next three minutes, which is too short a run to read anything into.
   - **CPU:** about 1% of one core for the ten, idle. 19 to 21 threads throughout.
   - That is ten sessions over four minutes, and says little about a thousand.
+- **A hundred sessions, against the same server, 2026-12-01**, started 5 s apart, their characters all in one place, twice:
+  - All hundred were in the world after 502 s, each 4.0 to 4.3 s after asking. None was refused, dropped or warned about, and each left 6.0 s after `/quit`.
+  - **CPU:** about 5% of one core for the hundred, idle. No more than 25 threads.
+  - **A leak, found by the first run and fixed:** the client keeps each of the server's messages for whoever reads them, and the CLI read none, so they piled up. With that fixed, a hundred sessions took 128.5 MB resident where they had taken 163.2: about 0.64 MB a session over the 64.7 MB of the first.
+  - **Memory still rose** 14 MB in the 150 s the second run held them. That is within what the runtime lets build up before it collects (48 MB on this machine, measured), so it may be garbage and no more. A run long enough to tell hasn't been made.
 - **Logging in again, against the same server:** three sessions in the world, and the client frozen for 90 s so that the server gave up on them.
   - ACE drops a client it hasn't heard from for 60 s, by its default setting (`DefaultSessionTimeout`). Whether it sends anything as it does wasn't seen: nothing more reached the client once it ran again.
   - The client closed each connection 140 s after the last thing it had from the server, which is the retail client's limit, logged in again and was back in the world 9 s later.
@@ -308,7 +313,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 **Not done in milestones 1 and 2:**
 
-- More than ten sessions at once against ACE: characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
+- More than a hundred sessions at once against ACE, and a run long enough to show whether memory settles. Characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
 - `Net.ComputeUniquePort`.
 - A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.

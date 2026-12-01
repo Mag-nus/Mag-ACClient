@@ -1,0 +1,97 @@
+{
+  // The windows of Mag-ACClient-tui, and how they are arranged.
+  // The first layout that the screen fits is used, and the last one if none does.
+  //
+  // A piece of a layout is a window, or a row or column of pieces.
+  // Along its parent's direction it takes:
+  //   "size" (or "width" in a row, "height" in a column): a fixed number of cells;
+  //   "percent": a share of the parent, 0 to 100;
+  //   "proportion": a share of what the others leave, against the other proportions (1 if nothing is given);
+  //   "min" and "max": limits on any of those.
+  // A row or column can put "spacing" empty cells between its children.
+  //
+  // The windows are vitals, status, dashboard, chat, context, target, input and network.
+  "layouts": [
+    {
+      // Dashboard, chat and context side by side, when the screen is more than three times as wide as it is tall.
+      "name": "wide",
+      "widerThan": 3.0,
+      "root": {
+        "direction": "column",
+        "children": [
+          {
+            "direction": "row",
+            "height": 3,
+            "children": [
+              { "window": "vitals", "percent": 50 },
+              { "window": "status", "percent": 50 }
+            ]
+          },
+          {
+            "direction": "row",
+            "proportion": 1,
+            "children": [
+              { "window": "dashboard", "percent": 25 },
+              { "window": "chat", "percent": 50 },
+              { "window": "context", "percent": 25 }
+            ]
+          },
+          { "window": "target", "height": 3 },
+          {
+            "direction": "row",
+            "height": 3,
+            "children": [
+              { "window": "input", "proportion": 1 },
+              { "window": "network", "width": 8 }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      // Dashboard and context on top, chat below.
+      "name": "tall",
+      "root": {
+        "direction": "column",
+        "children": [
+          {
+            "direction": "row",
+            "height": 3,
+            "children": [
+              { "window": "vitals", "percent": 50 },
+              { "window": "status", "percent": 50 }
+            ]
+          },
+          {
+            "direction": "row",
+            "proportion": 1,
+            "children": [
+              { "window": "dashboard", "percent": 50 },
+              { "window": "context", "percent": 50 }
+            ]
+          },
+          { "window": "target", "height": 3 },
+          { "window": "chat", "proportion": 1 },
+          {
+            "direction": "row",
+            "height": 3,
+            "children": [
+              { "window": "input", "proportion": 1 },
+              { "window": "network", "width": 8 }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+
+  // How a window is framed, where it differs from the usual plain border that turns double while the window has the keyboard.
+  //   "border" and "focusedBorder": "plain", "rounded", "double", "thick" or "none";
+  //   "borderSides": "all", or "top" for a rule across the top alone;
+  //   "margin": empty cells outside the border; "padding": empty cells inside it.
+  //     Each is one number for every side, or { "top": 0, "right": 1, "bottom": 0, "left": 1 };
+  //   "title": text for the top of the border, in place of the window's own.
+  "windows": {
+    "target": { "borderSides": "top" }
+  }
+}

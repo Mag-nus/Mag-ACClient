@@ -1,13 +1,131 @@
 using System;
+using System.IO;
+using System.Net;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
+using ACE.Networking.Client;
+using Mag_ACClient.Core;
+using Mag_ACClient.Tui.Layout;
+using Mag_ACClient.Tui.Terminal;
 
 namespace Mag_ACClient.Tui
 {
     internal static class Program
     {
-        private static int Main(string[] args)
+        // A command line that can't be carried out.
+        private const int BadCommandLine = 2;
+
+        // ACE's default, and ClientConnectionOptions'.
+        private const int DefaultPort = 9000;
+
+        private const string Usage = @"Mag-ACClient-tui: a terminal client for Asheron's Call, for one account and one character. The plan is in docs/Mag-ACClient-tui.md.
+
+  -host, -h <name>           The server.
+  -port, -p <port>           The server's port. 9000 if not given.
+  -account, -a <name>        The account.
+  -password, -P <password>   Its password.
+  -character, -c <name>      The character to enter the world as, by name. Without one, the client asks.
+  -character-index, -i <n>   Or by its place in the server's list, from 0.
+  -outport, -q <port>        The local UDP port.
+  -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
+  -log-level <level>         What the log tab shows: trace, debug, information, warning, error, critical or none.
+
+The windows are laid out by tui.json: the one in the working directory, or else the one beside the client.";
+
+        private static async Task<int> Main(string[] args)
         {
-            Console.WriteLine("Mag-ACClient-tui isn't written yet. The plan is in docs/Mag-ACClient-tui.md.");
-            return 0;
+            if (args.Length == 0)
+            {
+                Console.Error.WriteLine(Usage);
+                return BadCommandLine;
+            }
+
+            if (!ClientArguments.TryParse(args, manySessions: false, out var arguments, out var error) || !TryMakeOptions(arguments, out var options, out error))
+            {
+                Console.Error.WriteLine(error);
+                return BadCommandLine;
+            }
+
+            var settings = TuiSettings.Load(Directory.GetCurrentDirectory(), AppContext.BaseDirectory, out var settingsProblem);
+
+            // Ctrl+C has to arrive as a key: an interrupt would end the process with the terminal still on its other screen.
+            if (!Console.IsInputRedirected)
+                Console.TreatControlCAsInput = true;
+
+            using (var terminal = new AnsiTerminal())
+            {
+                var app = new TuiApp(options, settings, terminal, LogManager.GetLogger(options.Account));
+
+                // What the client and ACE's libraries log goes to the log tab.
+                LogManager.Factory.AddProvider(new ScreenLoggerProvider(app.PostLog, arguments.LogLevel ?? LogLevel.Information));
+
+                if (settingsProblem != null)
+                    app.PostLog(LogLevel.Warning, "tui", settingsProblem);
+
+                KeyReader.Start(app.PostKey);
+                return await app.RunAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Works out what to run from the command line and acclient's preferences file.
+        /// </summary>
+        private static bool TryMakeOptions(ClientArguments arguments, out TuiOptions options, out string error)
+        {
+            options = null;
+            error = null;
+
+            if (string.IsNullOrEmpty(arguments.Host))
+                error = "Name the server with -host.";
+            else if (string.IsNullOrEmpty(arguments.Account) || string.IsNullOrEmpty(arguments.Password))
+                error = "Give an account with -account and its password with -password.";
+            else if (arguments.Script != null)
+                error = "-script: scripts aren't run yet.";
+
+            if (error != null)
+                return false;
+
+            UserPreferences preferences;
+            try
+            {
+                // retail: the preferences file is the one -prefs names, and otherwise the one beside the client.
+                var path = arguments.PreferencesPath ?? Path.Combine(AppContext.BaseDirectory, UserPreferences.FileName);
+                preferences = arguments.PreferencesPath != null || File.Exists(path) ? UserPreferences.Load(path) : UserPreferences.Empty;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                error = e.Message;
+                return false;
+            }
+
+            // retail: the command line's port comes before the preference's, and 0 leaves the choice to the system.
+            var localPort = arguments.LocalPort ?? preferences.UserSpecifiedPort;
+            IPAddress localAddress = preferences.BindInterface == null ? null : LocalInterface.Find(preferences.BindInterface, LocalInterface.GetAddresses());
+
+            var host = arguments.Host;
+            var port = arguments.Port ?? DefaultPort;
+            var account = arguments.Account;
+            var password = arguments.Password;
+
+            options = new TuiOptions
+            {
+                Account = account,
+                Host = host,
+                Character = arguments.Character,
+                CharacterIndex = arguments.CharacterIndex,
+                CreateClientOptions = () => new GameClientOptions
+                {
+                    Session = new ClientSessionOptions
+                    {
+                        Connection = new ClientConnectionOptions { Host = host, Port = port, Account = account, Password = password, LocalPort = localPort, LocalAddress = localAddress },
+                    },
+                },
+            };
+
+            return true;
         }
     }
 }
