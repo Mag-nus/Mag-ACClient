@@ -4,7 +4,7 @@ A headless, command-line Asheron's Call client for load tests and unattended cha
 
 It has no interface to play through. Its screen is log output, and one line of input takes commands for the application. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
 
-**Status:** planned. The project is a placeholder.
+**Status:** milestones 1 and 2 are written, short of the measurement: one session or many log in, enter the world, stay, and log in again when they are dropped. It has run against the network tests' scripted server and against a port nothing listens on, and not yet against an ACE server. Scripting is next.
 
 ## Use cases
 
@@ -19,7 +19,7 @@ It has no interface to play through. Its screen is log output, and one line of i
 - Low memory and CPU per session, so one process can run many sessions.
 - Command line only: no graphics, sound or input devices. The screen is log output, and a [command input](#console) controls the application while it runs.
 - Runs on Linux and Windows.
-- `acclient.exe`'s arguments where they apply, its config files, and arguments of its own. If the config files prove too restrictive, this may change.
+- `acclient.exe`'s arguments where they apply, and arguments of its own. acclient's config files are read as a reference and never written.
 - `acclient.exe`'s chat and slash commands, for scripts to use, and the application's own commands, typed at the command input.
 - Server prompts (character select, yes/no) answered by a script, or by a default. Never from the command input: asking the player is the TUI's job.
 - Scripting, in Lua.
@@ -64,7 +64,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
 - Prefix `-` or `/`; `--` also works.
 - Long names are case-insensitive. A short form is one character, matched exactly: `-p` is the port and `-P` the password.
 - Double quotes allow spaces in values.
-- An argument the client doesn't know is an error.
+- An argument the client doesn't know is an error. The parser is `ClientArguments` in Core, which the TUI will use too.
 
 **From acclient:**
 
@@ -72,13 +72,12 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
 |---|---|---|---|
 | `account` | `a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
 | `host` | `h` | yes | Server host or IP. |
-| `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. |
+| `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. 9000, ACE's, if not given. |
 | `outport` | `q` | yes | Local UDP port. With many sessions, the first of a range. |
 | `prefs` | | yes | Preferences file path. |
 | `rodat` | | optional | Accepted. The CLI never writes dats. |
-| `debug` | | yes | Bitfield, mapped to log categories. |
 
-Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are), `create` (deferred with character creation), `language` (the client is English), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
+Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are), `create` (deferred with character creation), `language` (the client is English), `debug` (`log-level` sets what is written), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
 
 **The client's own:**
 
@@ -87,7 +86,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `password` | `P` | yes | Account password. |
 | `character` | `c` | yes | Character to enter the world as, by name. |
 | `character-index` | `i` | yes | Character to enter the world as, by its place in the server's list, from 0. A load test needn't know names. |
-| `script` | | yes | The Lua script each session runs. |
+| `script` | | yes | The Lua script each session runs. Refused until scripting is written. |
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
 | `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
@@ -98,10 +97,17 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 
 ## Configuration files
 
-- **`UserPreferences.ini`** is read from next to the executable, section `[Default]`; `-prefs` overrides the path.
-  - Only `Net_BindInterface`, `Net_ComputeUniquePort` and `Net_UserSpecifiedPort` apply. The rest are render, sound, input and display settings.
+acclient's config files are a read-only reference: the client takes what applies from them and never writes them.
+
+- **`UserPreferences.ini`** is read from next to the executable; `-prefs` overrides the path. The reader is `UserPreferences` in Core.
+  - A preference's name is its section, a dot and its key: `Net.UserSpecifiedPort` is the key `UserSpecifiedPort` under `[Net]` (`UserPreferences::Load` and `Save`, acclient.c:117610 and 117178).
+  - Only the three under `[Net]` apply. The rest are render, sound, input and display settings.
+    - `UserSpecifiedPort`: the local UDP port, when `-outport` gives none (`Client` start-up, acclient.c:78859).
+    - `BindInterface`: a network as `address/mask`, the mask dotted or a count of bits. The socket uses the first of the machine's addresses on it, and any address if none is (`ParseInterfaceString`, `ClientNet::InitAddresses`).
+    - `ComputeUniquePort`: the retail client then works a port out from its address and tries every 256th from there. **Not done:** the CLI warns and carries on.
   - It's parsed by our own INI reader, not the Win32 profile API, so it works cross-platform.
   - **Never written.** Retail saves it on exit, but many sessions writing one file would conflict.
+- **A file of the client's own** may be needed later, for properties the client itself has to save. A value there would override acclient's. It isn't designed.
 - **Not used:** `*.keymap` files (key bindings) and `UI-*.txt` files (window layouts).
 - **Server-side settings:** most per-character settings, such as chat filters and character options, live on the server. They arrive in PlayerDescription, so no file is needed.
 
@@ -130,6 +136,8 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | A session's script | Its account and `/script` | What the script prints, and its errors | |
 
 - `-log-level` sets the least severe level written, `information` unless it says otherwise.
+- The logging is Serilog behind ACE's `LogManager`, as in ACE.Server, at ACE's package versions. ACE.Server configures it from `serilog.json`; the CLI does it in code, from the command line.
+- A line looks like `2026-12-01 06:26:08,945 INF [load0001] Logging in again in 5 s`.
 - What a character hears is below `information`, so that a thousand sessions don't each log the same broadcast. A script that wants chat on the screen prints it.
 - `ClientSession` and `ClientConnection` already take an `ILogger`, so a session's networking logs under the session's name.
 
@@ -144,7 +152,8 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 
 - A session ends when it is logged out, by its script, a command or `/quit`, or when the server refuses its login. One that loses its connection [logs in again](#multi-client-and-efficiency).
 - Exit code 0: every session ended because it was asked to.
-- Non-zero: a login was refused, or a script failed.
+- 1: a session failed. Its login was refused, or the account doesn't have the character.
+- 2: the command line, the preferences or the accounts file couldn't be carried out, and nothing was started.
 
 ## Chat and slash commands
 
@@ -241,9 +250,11 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - Sessions start one after another, `-launch-delay` seconds apart. A new session every 5 to 12 s is typical.
   - Each session runs its own script, so different characters can do different things in one run.
   - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
-- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits the launch delay before each try, and keeps trying. A login the server refuses outright, such as a wrong password, ends the session.
+- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits the launch delay before each try, and keeps trying.
+  - It also tries again when the server doesn't answer, or refuses for a reason that passes: the account or the character is still in use from before, the server is full, or it is down.
+  - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
-- **World state is tracked at a chosen level.** Load tests can track only their own character.
+- **World state is tracked at a chosen level.** An idle session tracks only its own character. Scripts will need more.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
 - **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process.
@@ -254,19 +265,32 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - It has `GameClient`, which wraps a session, with the object table, the character's state, chat, item requests and appraisal. Its tests are in `Source/Mag-ACClient.Core.Tests`.
   - The login flow is `ClientSession`, in `Source/ACE.Networking/Client`, next to the protocol it follows. `GameClient` uses it.
 - **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, many sessions, the command input and the log output.
-  - The project exists, and its solution is `Source/Mag-ACClient-cli.slnx`. The program is a placeholder.
+  - Its solution is `Source/Mag-ACClient-cli.slnx`, and its tests are in `Source/Mag-ACClient-cli.Tests`.
+  - `SessionPlan` turns the command line, the preferences and the accounts file into sessions. `SessionRunner` is one session's life, and `SessionManager` starts them and carries out the typed commands.
 - **`Source/Mag-ACClient-tui`:** the terminal client for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 - **`Source/Mag-ACClient`:** the graphical client, later, with its own solution.
 
 ## Milestones
 
-1. Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
-2. Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measure memory and CPU against a local ACE server.
+1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
+2. **Done but for the measurement.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measure memory and CPU against a local ACE server.
 3. Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. With it, load tests in which the sessions do something.
 4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
 
-## Open questions
+**Checked in milestones 1 and 2:**
 
-- Whether `-debug` stays, now that `-log-level` sets what is written.
-- Whether the acclient config files stay the only config source.
+- **Over sockets, against the network tests' scripted server:**
+  - A session enters the world as the character at a place in the list, or by name, and leaves as the retail client does when asked.
+  - It fails without its character, and on a login the server refuses outright.
+  - Dropped by the server, it logs in again; refused because the account is still in use, it tries once more and gets in.
+  - Several sessions start a launch delay apart, and each typed command does what the table says.
+- **The built program, against a local port nothing listens on:** the login timed out after 40 s, as the retail client's does, and it logged in again after the delay. It took `/scripts` and `/quit` from standard input and exited with 0.
+
+**Not done in milestones 1 and 2:**
+
+- No run against an ACE server, with one session or many, so nothing is measured.
+- `Net.ComputeUniquePort`.
+- A published Native AOT build. The project builds with the AOT analyzers on and no warnings, Serilog included.
+- Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.
+- `/scripts` lists the sessions, each with no script. `/script` is refused.

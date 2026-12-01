@@ -1,4 +1,5 @@
 using System;
+using System.Net;
 
 namespace ACE.Networking.Client
 {
@@ -26,6 +27,12 @@ namespace ACE.Networking.Client
         /// The local UDP port to use, or 0 to let the system choose.
         /// </summary>
         public int LocalPort { get; init; }
+
+        /// <summary>
+        /// The local address to use, or null for any.
+        /// <see cref="LocalInterface"/> picks one as the retail client does.
+        /// </summary>
+        public IPAddress LocalAddress { get; init; }
 
         /// <summary>
         /// For testing: the share of datagrams, in each direction, to throw away as if the network had lost them.

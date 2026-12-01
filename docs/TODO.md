@@ -36,7 +36,11 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Headless client: Mag-ACClient-cli
 
 - [x] Document `acclient.exe`'s command-line arguments (in the plan).
-- [ ] Milestones 1–5 in the plan.
+- [x] Milestone 1: arguments and config, named loggers, one session into the world, the command input.
+- [x] Milestone 2: many idle sessions from an accounts file, started a set time apart, logging in again when dropped.
+- [ ] Run it against an ACE server, and measure memory and CPU with many sessions.
+- [ ] `Net.ComputeUniquePort`, and a published Native AOT build.
+- [ ] Milestones 3–5 in the plan: scripting, movement, the remaining commands.
 
 ## Terminal client: Mag-ACClient-tui
 

@@ -41,6 +41,7 @@ Client types are in `Client/Protocol/`. ACE's are in `Common/` unless ACE.Server
 | Handshake packets | `LoginRequest` writes; `ClientProtocol` reads the connect request | `Packets/PacketInboundLoginRequest` reads, `PacketOutboundConnectRequest` writes, and the rest of `Packets/` | Each side has one direction of each packet. |
 | Counters | `ClientConnectionStatistics` | `NetworkStatistics` | Per connection, against static and process-wide. |
 | States and close reasons | `ClientConnectionState`, `ClientSessionState`, `DisconnectReason` | `SessionState`, `SessionTerminationReason` in ACE.Server | Different lists; each describes its own role. |
+| Log output | `Logging` in `Mag-ACClient-cli` | `SerilogSetup` in ACE.Server | Both put Serilog behind `LogManager`, at the same package versions. ACE reads `serilog.json`; the client configures it in code from `-log-level`, with each logger's name in the line. |
 
 ### Reading and writing fields
 

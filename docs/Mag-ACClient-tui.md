@@ -55,7 +55,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 ## Scope
 
 - One account and one character at a time, as in the graphical client.
-- **Every argument and config file the [CLI](Mag-ACClient-cli.md#command-line-arguments) has**, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`). So the character can be named or numbered, and `-script` runs a script.
+- **Every argument and config file the [CLI](Mag-ACClient-cli.md#command-line-arguments) has**, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`). So the character can be named or numbered, and `-script` runs a script. Core has the parser (`ClientArguments`) and the preferences reader (`UserPreferences`).
 - Creating and deleting characters wait until something needs them, as in the CLI.
 - **Log output**, which is the CLI's whole screen, is a tab of the chat panel here.
 - **Chat and slash commands** as the [CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands) lists them, typed on the input line. The CLI's console takes none of them, so this is where a character is typed for. Each kind of chat has its color.

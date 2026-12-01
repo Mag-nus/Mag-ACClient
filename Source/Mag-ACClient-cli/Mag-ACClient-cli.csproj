@@ -14,6 +14,17 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Mag-ACClient-cli.Tests" />
+  </ItemGroup>
+
+  <!-- Serilog, at the versions ACE.Server uses. -->
+  <ItemGroup>
+    <PackageReference Include="Serilog" Version="4.4.1" />
+    <PackageReference Include="Serilog.Extensions.Logging" Version="10.0.0" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Mag-ACClient.Core\Mag-ACClient.Core.csproj" />
   </ItemGroup>
 

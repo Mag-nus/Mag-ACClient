@@ -33,7 +33,6 @@ namespace ACE.Networking.Client
         private readonly ClientSessionOptions options;
         private readonly TimeProvider timeProvider;
         private readonly ILogger logger;
-        private readonly string account;
 
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
         private readonly TaskCompletionSource<CharacterList> characterList = new TaskCompletionSource<CharacterList>(Async);
@@ -84,18 +83,18 @@ namespace ACE.Networking.Client
 
         /// <param name="logger">
         /// Where to log.
-        /// By default, ACE's process-wide <see cref="LogManager"/>.
+        /// The messages don't name the account, so each session wants a logger of its own.
+        /// By default, one named after the account, from ACE's process-wide <see cref="LogManager"/>.
         /// </param>
         public ClientSession(ClientSessionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
             this.timeProvider = timeProvider ?? TimeProvider.System;
-            this.logger = logger ?? LogManager.GetLogger(typeof(ClientSession));
 
             if (options.Connection == null)
                 throw new ArgumentException("Connection options are required.", nameof(options));
 
-            account = options.Connection.Account;
+            this.logger = logger ?? LogManager.GetLogger(options.Connection.Account);
             startTimestamp = this.timeProvider.GetTimestamp();
             Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
         }
@@ -169,7 +168,7 @@ namespace ACE.Networking.Client
             Characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             State = ClientSessionState.CharacterSelect;
 
-            SessionLog.LoggedIn(logger, account, Characters.Characters.Count);
+            SessionLog.LoggedIn(logger, Characters.Characters.Count);
             return Characters;
         }
 
@@ -190,7 +189,7 @@ namespace ACE.Networking.Client
                 throw new InvalidOperationException("Entering the world needs a session that is at character selection.");
 
             State = ClientSessionState.EnteringWorld;
-            SessionLog.EnteringWorld(logger, account, characterId);
+            SessionLog.EnteringWorld(logger, characterId);
 
             var ready = serverReady = new TaskCompletionSource<bool>(Async);
             var described = playerDescription = new TaskCompletionSource<bool>(Async);
@@ -231,7 +230,7 @@ namespace ACE.Networking.Client
                     // Otherwise it reports in as soon as they have (CPlayerSystem::SendLoginCompleteNotification).
                     var arrived = carried.WhenAllArrivedAsync();
                     if (!arrived.IsCompleted)
-                        SessionLog.WaitingForCarriedObjects(logger, account, carried.CountMissing());
+                        SessionLog.WaitingForCarriedObjects(logger, carried.CountMissing());
 
                     await arrived.WaitAsync(linked.Token).ConfigureAwait(false);
 
@@ -260,7 +259,7 @@ namespace ACE.Networking.Client
             }
 
             State = ClientSessionState.InWorld;
-            SessionLog.InWorld(logger, account, characterId);
+            SessionLog.InWorld(logger, characterId);
         }
 
         /// <summary>
@@ -276,7 +275,7 @@ namespace ACE.Networking.Client
                 throw new InvalidOperationException("Leaving the world needs a session that is in the world.");
 
             State = ClientSessionState.LeavingWorld;
-            SessionLog.LeavingWorld(logger, account);
+            SessionLog.LeavingWorld(logger);
 
             var answered = loggedOff = new TaskCompletionSource<bool>(Async);
             var listed = nextCharacterList = new TaskCompletionSource<CharacterList>(Async);
@@ -340,7 +339,7 @@ namespace ACE.Networking.Client
                 if (!response.IsCreated)
                     throw new LoginRejectedException($"The server didn't create the character: it answered {response.Code}.", response.Code);
 
-                SessionLog.CharacterCreated(logger, account, response.Character.Id);
+                SessionLog.CharacterCreated(logger, response.Character.Id);
                 return response.Character;
             }
             finally
@@ -384,7 +383,7 @@ namespace ACE.Networking.Client
                 await WaitForCharacterRequestAsync(answered.Task, cancellationToken).ConfigureAwait(false);
                 var list = await WaitForCharacterRequestAsync(listed.Task, cancellationToken).ConfigureAwait(false);
 
-                SessionLog.CharacterDeleted(logger, account, characterId);
+                SessionLog.CharacterDeleted(logger, characterId);
                 return list;
             }
             finally
@@ -441,7 +440,7 @@ namespace ACE.Networking.Client
                     foreach (var message in ready)
                     {
                         if (!carried.Process(message))
-                            SessionLog.CarriedListNotRead(logger, account);
+                            SessionLog.CarriedListNotRead(logger);
 
                         try
                         {
@@ -531,7 +530,7 @@ namespace ACE.Networking.Client
                     break;
 
                 case GameMessageOpcode.DDD_BeginDDD:
-                    SessionLog.PatchOffered(logger, account);
+                    SessionLog.PatchOffered(logger);
                     break;
 
                 case GameMessageOpcode.CharacterEnterWorldServerReady:
@@ -691,7 +690,7 @@ namespace ACE.Networking.Client
                 return;
 
             teleporting = true;
-            SessionLog.TeleportStarted(logger, account);
+            SessionLog.TeleportStarted(logger);
 
             var arrived = teleportArrived = new TaskCompletionSource<bool>(Async);
             _ = CompleteTeleportAsync(worldSession, arrived.Task);
@@ -751,7 +750,7 @@ namespace ACE.Networking.Client
                     return;
 
                 SendGameAction(GameActionType.LoginComplete);
-                SessionLog.TeleportCompleted(logger, account, timeProvider.GetElapsedTime(began).TotalSeconds);
+                SessionLog.TeleportCompleted(logger, timeProvider.GetElapsedTime(began).TotalSeconds);
             }
             catch (OperationCanceledException)
             {
@@ -841,7 +840,7 @@ namespace ACE.Networking.Client
 
             // retail: the dat messages use queue 5 (CLCache::SetNetQueue)
             Connection.Send(message.Slice(0, length), GameMessageGroup.DatabaseQueue);
-            SessionLog.DatCheckAnswered(logger, account);
+            SessionLog.DatCheckAnswered(logger);
         }
 
         private void SendOpcode(GameMessageOpcode opcode, GameMessageGroup queue)
@@ -853,7 +852,7 @@ namespace ACE.Networking.Client
 
         private void Reject(LoginRejectedException exception)
         {
-            SessionLog.Rejected(logger, account, exception.Message);
+            SessionLog.Rejected(logger, exception.Message);
             Fail(exception);
         }
 
@@ -895,7 +894,7 @@ namespace ACE.Networking.Client
             Volatile.Write(ref enteringWorld, 0);
             State = ClientSessionState.CharacterSelect;
 
-            SessionLog.LeftWorld(logger, account, Characters?.Characters.Count ?? 0);
+            SessionLog.LeftWorld(logger, Characters?.Characters.Count ?? 0);
         }
 
         /// <summary>

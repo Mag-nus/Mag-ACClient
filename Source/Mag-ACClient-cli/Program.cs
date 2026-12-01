@@ -1,13 +1,129 @@
 using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
+using ACE.Networking.Client;
+using Mag_ACClient.Core;
 
 namespace Mag_ACClient.Cli
 {
     internal static class Program
     {
-        private static int Main(string[] args)
+        // A command line that can't be carried out, as against a session that failed.
+        private const int BadCommandLine = 2;
+
+        private const string Usage = @"Mag-ACClient-cli: a headless Asheron's Call client. The plan is in docs/Mag-ACClient-cli.md.
+
+  -host, -h <name>           The server.
+  -port, -p <port>           The server's port. 9000 if not given.
+  -account, -a <name>        One session's account.
+  -password, -P <password>   Its password.
+  -character, -c <name>      The character to enter the world as, by name.
+  -character-index, -i <n>   Or by its place in the server's list, from 0.
+  -accounts <file>           Many sessions: a file of account,password,character,script lines.
+  -clients <n>               How many of the file's accounts to use.
+  -launch-delay <seconds>    The time between starting one session and the next. 5 if not given.
+  -outport, -q <port>        The local UDP port, or the first of them.
+  -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
+  -log-level <level>         trace, debug, information, warning, error, critical or none.
+
+While it runs: /scripts, /logout [-account <name> | -character <name>], /quit.";
+
+        private static async Task<int> Main(string[] args)
         {
-            Console.WriteLine("Mag-ACClient-cli isn't written yet. The plan is in docs/Mag-ACClient-cli.md.");
-            return 0;
+            if (args.Length == 0)
+            {
+                Console.Error.WriteLine(Usage);
+                return BadCommandLine;
+            }
+
+            if (!ClientArguments.TryParse(args, manySessions: true, out var arguments, out var error))
+            {
+                Console.Error.WriteLine(error);
+                return BadCommandLine;
+            }
+
+            using (Logging.Start(arguments.LogLevel))
+            {
+                var log = LogManager.GetLogger("cli");
+
+                if (!TryPlan(arguments, out var plan, out error))
+                {
+                    log.LogError("{Error}", error);
+                    return BadCommandLine;
+                }
+
+                foreach (var warning in plan.Warnings)
+                    log.LogWarning("{Warning}", warning);
+
+                var manager = new SessionManager(plan.Sessions, plan.CreateOptions, plan.LaunchDelay, LogManager.GetLogger);
+
+                // The first Ctrl+C logs every session out, and a second ends the process at once.
+                var interrupted = false;
+                Console.CancelKeyPress += (sender, e) =>
+                {
+                    if (interrupted)
+                        return;
+
+                    interrupted = true;
+                    e.Cancel = true;
+                    manager.Quit();
+                };
+
+                _ = ReadCommandsAsync(manager, Console.In);
+
+                return await manager.RunAsync().ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Reads the files the command line names, and works out what to run.
+        /// </summary>
+        private static bool TryPlan(ClientArguments arguments, out SessionPlan plan, out string error)
+        {
+            plan = null;
+
+            try
+            {
+                // retail: the preferences file is the one -prefs names, and otherwise the one beside the client.
+                var preferences = UserPreferences.Empty;
+                var preferencesPath = arguments.PreferencesPath ?? Path.Combine(AppContext.BaseDirectory, UserPreferences.FileName);
+                if (arguments.PreferencesPath != null || File.Exists(preferencesPath))
+                    preferences = UserPreferences.Load(preferencesPath);
+
+                IEnumerable<string> accountLines = null;
+                if (arguments.AccountsFile != null)
+                    accountLines = File.ReadAllLines(arguments.AccountsFile);
+
+                var addresses = preferences.BindInterface != null ? LocalInterface.GetAddresses() : null;
+                return SessionPlan.TryCreate(arguments, preferences, accountLines, addresses, out plan, out error);
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                error = e.Message;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Hands each line typed to the manager, until standard input ends.
+        /// </summary>
+        private static async Task ReadCommandsAsync(SessionManager manager, TextReader input)
+        {
+            while (true)
+            {
+                // Reading the console blocks, so a pool thread does the waiting.
+                var line = await Task.Run(input.ReadLine).ConfigureAwait(false);
+                if (line == null)
+                    return;
+
+                if (line.Trim().Length > 0)
+                    manager.Execute(line);
+            }
         }
     }
 }

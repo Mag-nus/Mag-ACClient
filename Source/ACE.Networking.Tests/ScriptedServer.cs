@@ -43,6 +43,14 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
+        /// Ends the connection from the server's side, as a server does when it drops a client.
+        /// </summary>
+        public Task DisconnectAsync()
+        {
+            return sockets.SendAsync(sockets.Secondary, packets.Send(new ServerPacketSpec { NetErrorDisconnect = new uint[] { 0x0CB97674, 8 } }));
+        }
+
+        /// <summary>
         /// Waits for the client's next message, skipping packets that only carry acks.
         /// The messages of one packet come in the order they are in it.
         /// </summary>

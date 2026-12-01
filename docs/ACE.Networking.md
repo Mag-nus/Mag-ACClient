@@ -308,7 +308,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 In `Source/ACE.Networking/Client/`. It is written in this repo and will be carried into ACE as phase 3. `Common/` is unchanged; the only edit outside `Client/` is an `InternalsVisibleTo` for the tests in `ACE.Networking.csproj`.
 
 - **`ClientConnection`** (public): one UDP socket, a receive loop and a timer around the protocol. It offers `ConnectAsync`, `Send`, `Messages` (a channel of whole messages), `LogOff`, `Completion` and `GetStatistics`.
-- **Logging:** through `ILogger`, by default ACE's `LogManager`. Each message starts with the account.
+- **Logging:** through `ILogger`. The messages don't name the account, so each session has a logger of its own: the one its host gives it, or by default one named after the account, from ACE's `LogManager`.
   - Information: state changes and why a connection closed (a warning if it wasn't a logoff).
   - Debug: each dropped datagram with the reason, retransmit requests and resends.
   - Trace: every datagram and message.
@@ -338,6 +338,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Items and appraisal: `InventoryMessages` writes the three item actions' arguments, `ItemMoveFailed` reads the refusal, and `Appraisal` the appraisal with its armor, creature, weapon and hook parts.
   - Text is read and written as Windows-1252 (`WireText`), with a faster path for ASCII.
   - A message that is cut short, or has a count it can't hold, is refused.
+- **`LocalPort` and `LocalAddress`** (options): where the socket is bound. `LocalInterface` picks the address as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
 - **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
 - **`Protocol/SendQueue`** (internal): the retail client's heap, copied step for step, so that messages queued together leave in retail's order. `ClientConnection.Send` sends one message at once; the session queues several and flushes.
@@ -367,6 +368,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Leaving, creating and deleting against the captures:** all 374 log-off requests, 12 creates and 5 deletes are rebuilt byte for byte. Each delete names the character the next list marks.
 - **A create request against ACE's reader:** `CharacterCreateInfo.Unpack` in ACE.Entity reads back what `CharacterCreation.Write` wrote.
 - **In and out of the world over sockets:** a teleport, with and without the server's message; leaving and entering as another character, with actions numbered from 1 again; a refused enter-world tried again; a character created, refused and deleted.
+- **The local interface:** each form of the retail preference built by hand, and which of a machine's addresses it picks.
 - **Typed lines over sockets** (in the Core tests): each implemented command sends what the retail client sends, an unknown one goes out as speech with its `@`, and a known one this client doesn't do sends nothing.
 - **Object table** (these are in `Source/Mag-ACClient.Core.Tests`, which borrows the capture reader, message builders and scripted server from the network tests):
   - Item moves, removals, pickups, stack sizes and public holder updates, each rule above built by hand.

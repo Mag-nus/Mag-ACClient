@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+
+using Microsoft.Extensions.Logging;
+
+namespace Mag_ACClient.Core
+{
+    /// <summary>
+    /// A client's command line: acclient.exe's arguments where they apply, and the clients' own.
+    /// The syntax is acclient's.
+    /// An argument starts with - or /, doubled or not.
+    /// A long name is matched without regard to case, and a one-character short form exactly.
+    /// Its value is the next argument.
+    /// retail: ArgumentParser::ParseArgs, CommandLineArgList::FindByShortCmd, CommandLineArgList::FindByLongCmd
+    /// </summary>
+    public sealed class ClientArguments
+    {
+        private enum Value
+        {
+            Required,
+
+            // acclient's rodat: a value may follow, and needn't.
+            Optional,
+        }
+
+        private sealed class Definition
+        {
+            public string Name;
+            public char Short;
+            public Value Value;
+            public bool ForManySessions;
+        }
+
+        private static readonly Definition[] definitions =
+        {
+            // acclient's own
+            new Definition { Name = "account", Short = 'a' },
+            new Definition { Name = "host", Short = 'h' },
+            new Definition { Name = "port", Short = 'p' },
+            new Definition { Name = "outport", Short = 'q' },
+            new Definition { Name = "prefs" },
+            new Definition { Name = "rodat", Value = Value.Optional },
+
+            // the clients'
+            new Definition { Name = "password", Short = 'P' },
+            new Definition { Name = "character", Short = 'c' },
+            new Definition { Name = "character-index", Short = 'i' },
+            new Definition { Name = "script" },
+            new Definition { Name = "log-level" },
+            new Definition { Name = "accounts", ForManySessions = true },
+            new Definition { Name = "clients", ForManySessions = true },
+            new Definition { Name = "launch-delay", ForManySessions = true },
+        };
+
+        // Arguments of acclient's that these clients gave other names.
+        private static readonly Dictionary<string, string> renamed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "user", "character" },
+            { "vgpassword", "password" },
+        };
+
+        private static readonly Dictionary<string, LogLevel> logLevels = new Dictionary<string, LogLevel>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "trace", LogLevel.Trace },
+            { "debug", LogLevel.Debug },
+            { "information", LogLevel.Information },
+            { "warning", LogLevel.Warning },
+            { "error", LogLevel.Error },
+            { "critical", LogLevel.Critical },
+            { "none", LogLevel.None },
+        };
+
+        private ClientArguments()
+        {
+        }
+
+        public string Account { get; private set; }
+
+        public string Password { get; private set; }
+
+        public string Host { get; private set; }
+
+        /// <summary>
+        /// The server's port, or null if none was given.
+        /// </summary>
+        public int? Port { get; private set; }
+
+        /// <summary>
+        /// The local UDP port, or null if none was given.
+        /// With many sessions it is the first of a range.
+        /// </summary>
+        public int? LocalPort { get; private set; }
+
+        /// <summary>
+        /// Where acclient's preferences file is, or null for the usual place.
+        /// </summary>
+        public string PreferencesPath { get; private set; }
+
+        /// <summary>
+        /// The character to enter the world as, by name.
+        /// </summary>
+        public string Character { get; private set; }
+
+        /// <summary>
+        /// The character to enter the world as, by its place in the server's list, from 0.
+        /// </summary>
+        public int? CharacterIndex { get; private set; }
+
+        public string Script { get; private set; }
+
+        public LogLevel LogLevel { get; private set; } = LogLevel.Information;
+
+        /// <summary>
+        /// A file of accounts, one session to a line.
+        /// </summary>
+        public string AccountsFile { get; private set; }
+
+        /// <summary>
+        /// How many of the file's accounts to use, or null for all of them.
+        /// </summary>
+        public int? Clients { get; private set; }
+
+        /// <summary>
+        /// How long after starting one session the next is started.
+        /// </summary>
+        public TimeSpan LaunchDelay { get; private set; } = TimeSpan.FromSeconds(5);
+
+        /// <summary>
+        /// Reads a command line.
+        /// </summary>
+        /// <param name="manySessions">Whether the arguments for many sessions are known: the CLI has them, and the TUI doesn't.</param>
+        /// <param name="error">What is wrong with the command line, when it can't be read.</param>
+        public static bool TryParse(IReadOnlyList<string> args, bool manySessions, out ClientArguments arguments, out string error)
+        {
+            arguments = null;
+            var parsed = new ClientArguments();
+
+            for (var i = 0; i < args.Count; i++)
+            {
+                var written = args[i];
+                if (!TryFind(written, manySessions, out var definition, out error))
+                    return false;
+
+                string value = null;
+                var next = i + 1 < args.Count ? args[i + 1] : null;
+
+                // A value that must follow is taken as it comes, so that a path can start with a slash.
+                if (definition.Value == Value.Required)
+                {
+                    if (next == null)
+                    {
+                        error = $"{written} needs a value.";
+                        return false;
+                    }
+
+                    value = next;
+                    i++;
+                }
+                else if (next != null && !IsArgument(next))
+                {
+                    value = next;
+                    i++;
+                }
+
+                if (!parsed.Set(definition.Name, written, value, out error))
+                    return false;
+            }
+
+            if (!parsed.Check(out error))
+                return false;
+
+            arguments = parsed;
+            return true;
+        }
+
+        private static bool IsArgument(string text)
+        {
+            return text.Length > 1 && (text[0] == '-' || text[0] == '/');
+        }
+
+        /// <summary>
+        /// retail: the prefix goes, and a second one like it; one character left is a short form, and anything longer a long name.
+        /// A short form that isn't known is tried as a long name.
+        /// </summary>
+        private static bool TryFind(string written, bool manySessions, out Definition found, out string error)
+        {
+            found = null;
+            error = null;
+
+            if (!IsArgument(written))
+            {
+                error = $"'{written}' isn't an argument. Arguments start with - or /.";
+                return false;
+            }
+
+            var name = written.Substring(written.Length > 2 && written[1] == written[0] ? 2 : 1);
+
+            foreach (var definition in definitions)
+            {
+                if (definition.ForManySessions && !manySessions)
+                    continue;
+
+                if (name.Length == 1 && definition.Short == name[0])
+                {
+                    found = definition;
+                    return true;
+                }
+            }
+
+            foreach (var definition in definitions)
+            {
+                if (definition.ForManySessions && !manySessions)
+                    continue;
+
+                if (string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    found = definition;
+                    return true;
+                }
+            }
+
+            error = $"{written} isn't an argument of this client.";
+            if (renamed.TryGetValue(name, out var now))
+                error += $" Its name here is -{now}.";
+
+            return false;
+        }
+
+        private bool Set(string name, string written, string value, out string error)
+        {
+            error = null;
+
+            switch (name)
+            {
+                case "account":
+                    Account = value;
+                    break;
+
+                case "password":
+                    Password = value;
+                    break;
+
+                case "host":
+                    Host = value;
+                    break;
+
+                case "port":
+                    if (!TryParseNumber(value, out var port) || port < 1 || port > 65535)
+                        error = $"{written}: '{value}' isn't a port from 1 to 65535.";
+
+                    Port = port;
+                    break;
+
+                case "outport":
+                    if (!TryParseNumber(value, out var localPort) || localPort > 65535)
+                        error = $"{written}: '{value}' isn't a port from 0 to 65535.";
+
+                    LocalPort = localPort;
+                    break;
+
+                case "prefs":
+                    PreferencesPath = value;
+                    break;
+
+                // Accepted, and it changes nothing: these clients never write the dat files.
+                case "rodat":
+                    break;
+
+                case "character":
+                    Character = value;
+                    break;
+
+                case "character-index":
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                        error = $"{written}: '{value}' isn't a place in the character list, counted from 0.";
+
+                    CharacterIndex = index;
+                    break;
+
+                case "script":
+                    Script = value;
+                    break;
+
+                case "log-level":
+                    if (!logLevels.TryGetValue(value, out var level))
+                        error = $"{written}: '{value}' isn't a level. The levels are trace, debug, information, warning, error, critical and none.";
+                    else
+                        LogLevel = level;
+
+                    break;
+
+                case "accounts":
+                    AccountsFile = value;
+                    break;
+
+                case "clients":
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var clients) || clients < 1)
+                        error = $"{written}: '{value}' isn't a number of sessions, 1 or more.";
+
+                    Clients = clients;
+                    break;
+
+                case "launch-delay":
+                    if (!double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds) || seconds > 86400)
+                        error = $"{written}: '{value}' isn't a number of seconds.";
+                    else
+                        LaunchDelay = TimeSpan.FromSeconds(seconds);
+
+                    break;
+            }
+
+            return error == null;
+        }
+
+        private bool Check(out string error)
+        {
+            error = null;
+
+            // GDLE's launchers pass the password with the account.
+            if (Account != null)
+            {
+                var colon = Account.IndexOf(':');
+                if (colon >= 0)
+                {
+                    Password ??= Account.Substring(colon + 1);
+                    Account = Account.Substring(0, colon);
+                }
+            }
+
+            if (Character != null && CharacterIndex != null)
+                error = "A character is named both by -character and by -character-index. Give one.";
+            else if (Clients != null && AccountsFile == null)
+                error = "-clients needs -accounts: every session needs an account of its own.";
+
+            return error == null;
+        }
+
+        /// <summary>
+        /// Reads a whole number as C's strtol does with base 0: decimal, hexadecimal after 0x, or octal after a 0.
+        /// retail: port and outport are read with it
+        /// </summary>
+        private static bool TryParseNumber(string text, out int number)
+        {
+            number = 0;
+            if (string.IsNullOrEmpty(text))
+                return false;
+
+            try
+            {
+                if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+                    number = Convert.ToInt32(text.Substring(2), 16);
+                else if (text.Length > 1 && text[0] == '0')
+                    number = Convert.ToInt32(text.Substring(1), 8);
+                else
+                    return int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out number);
+
+                return number >= 0;
+            }
+            catch (Exception e) when (e is FormatException || e is OverflowException || e is ArgumentException)
+            {
+                return false;
+            }
+        }
+    }
+}

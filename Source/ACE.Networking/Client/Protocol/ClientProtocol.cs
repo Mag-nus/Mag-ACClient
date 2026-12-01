@@ -333,11 +333,11 @@ namespace ACE.Networking.Client.Protocol
                 if (reason == DropReason.BadChecksum)
                     ChecksumFailures++;
 
-                ProtocolLog.DatagramDropped(logger, account, reason, packet.Sequence, packet.Flags);
+                ProtocolLog.DatagramDropped(logger, reason, packet.Sequence, packet.Flags);
                 return;
             }
 
-            ProtocolLog.DatagramReceived(logger, account, datagram.Length, packet.Sequence, packet.Flags);
+            ProtocolLog.DatagramReceived(logger, datagram.Length, packet.Sequence, packet.Flags);
             Update(now);
         }
 
@@ -416,7 +416,7 @@ namespace ACE.Networking.Client.Protocol
                 if (logger.IsEnabled(LogLevel.Trace))
                 {
                     var opcode = message.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(message.Span) : 0;
-                    ProtocolLog.MessageReceived(logger, account, opcode, (GameMessageGroup)fragment.Queue, message.Length);
+                    ProtocolLog.MessageReceived(logger, opcode, (GameMessageGroup)fragment.Queue, message.Length);
                 }
 
                 host.OnMessage((GameMessageGroup)fragment.Queue, message);
@@ -504,7 +504,7 @@ namespace ACE.Networking.Client.Protocol
                 {
                     var sequence = BinaryPrimitives.ReadUInt32LittleEndian(ids);
                     inbound.Forget(sequence);
-                    ProtocolLog.ServerCannotResend(logger, account, sequence);
+                    ProtocolLog.ServerCannotResend(logger, sequence);
                 }
             }
 
@@ -591,7 +591,7 @@ namespace ACE.Networking.Client.Protocol
                             pendingRetransmitRequest.Add(missing[i]);
 
                         ackTimestamp = serverTime;
-                        ProtocolLog.RetransmitRequested(logger, account, count, missing[0]);
+                        ProtocolLog.RetransmitRequested(logger, count, missing[0]);
                     }
                 }
                 else if (serverTime - ackTimestamp >= RetailTiming.AckInterval)
@@ -677,11 +677,11 @@ namespace ACE.Networking.Client.Protocol
                     if (!pendingRetransmitReject.Contains(sequence))
                         pendingRetransmitReject.Add(sequence);
 
-                    ProtocolLog.CannotResend(logger, account, sequence);
+                    ProtocolLog.CannotResend(logger, sequence);
                     continue;
                 }
 
-                ProtocolLog.Resending(logger, account, sequence);
+                ProtocolLog.Resending(logger, sequence);
 
                 // Same sequence and key.
                 // Acks are left out, and the time-sensitive headers get fresh values.
@@ -929,7 +929,7 @@ namespace ACE.Networking.Client.Protocol
             {
                 var sequence = BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer);
                 var flags = (PacketHeaderFlags)BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer.AsSpan(4));
-                ProtocolLog.DatagramSent(logger, account, length, port, sequence, flags);
+                ProtocolLog.DatagramSent(logger, length, port, sequence, flags);
             }
 
             host.SendDatagram(sendBuffer.AsSpan(0, length), port);
@@ -938,7 +938,7 @@ namespace ACE.Networking.Client.Protocol
         private void SetState(ClientConnectionState state)
         {
             State = state;
-            ProtocolLog.StateChanged(logger, account, state);
+            ProtocolLog.StateChanged(logger, state);
             host.OnStateChanged(state, default);
         }
 
@@ -950,9 +950,9 @@ namespace ACE.Networking.Client.Protocol
             State = ClientConnectionState.Closed;
 
             if (closed.Reason == DisconnectReason.LoggedOff)
-                ProtocolLog.Closed(logger, account, closed.Reason);
+                ProtocolLog.Closed(logger, closed.Reason);
             else
-                ProtocolLog.ClosedAbnormally(logger, account, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
+                ProtocolLog.ClosedAbnormally(logger, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
 
             host.OnStateChanged(ClientConnectionState.Closed, closed);
         }

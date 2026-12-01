@@ -635,15 +635,16 @@ namespace ACE.Networking.Tests
             harness.Deliver(damaged);
             harness.Protocol.LogOff();
 
-            CollectionAssert.Contains(log.Entries, "Information: testaccount: LoggingIn");
-            CollectionAssert.Contains(log.Entries, "Information: testaccount: Connected");
-            CollectionAssert.Contains(log.Entries, "Debug: testaccount: dropped a datagram, BadChecksum (sequence 3, EncryptedChecksum, BlobFragments)");
-            CollectionAssert.Contains(log.Entries, "Information: testaccount: closed, LoggedOff");
+            // The messages don't name the account: the logger is the session's own.
+            CollectionAssert.Contains(log.Entries, "Information: Connection state LoggingIn");
+            CollectionAssert.Contains(log.Entries, "Information: Connection state Connected");
+            CollectionAssert.Contains(log.Entries, "Debug: Dropped a datagram, BadChecksum (sequence 3, EncryptedChecksum, BlobFragments)");
+            CollectionAssert.Contains(log.Entries, "Information: Connection closed, LoggedOff");
             Assert.AreEqual(1, harness.Protocol.ChecksumFailures);
 
             // Every datagram is traced, both ways.
-            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: testaccount: sent ")));
-            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: testaccount: received ")));
+            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: Sent ")));
+            Assert.IsTrue(log.Entries.Any(e => e.StartsWith("Trace: Received ")));
         }
 
         [TestMethod]

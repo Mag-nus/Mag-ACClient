@@ -15,4 +15,7 @@
   <Project Path="Mag-ACClient-cli/Mag-ACClient-cli.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="Mag-ACClient-cli.Tests/Mag-ACClient-cli.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
 </Solution>

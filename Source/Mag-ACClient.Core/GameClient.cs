@@ -40,7 +40,7 @@ namespace Mag_ACClient.Core
         /// </param>
         /// <param name="logger">
         /// Where the session and its connection log.
-        /// By default, a logger from ACE's <c>LogManager</c>.
+        /// By default, a logger named after the account, from ACE's <c>LogManager</c>.
         /// </param>
         public GameClient(GameClientOptions options, TimeProvider timeProvider = null, ILogger logger = null)
         {

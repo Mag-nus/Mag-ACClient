@@ -69,13 +69,14 @@ namespace ACE.Networking.Client
 
         /// <param name="logger">
         /// Where to log.
-        /// By default, ACE's process-wide <see cref="LogManager"/>.
+        /// The messages don't name the account, so each connection wants a logger of its own.
+        /// By default, one named after the account, from ACE's process-wide <see cref="LogManager"/>.
         /// </param>
         public ClientConnection(ClientConnectionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
             this.timeProvider = timeProvider ?? TimeProvider.System;
-            this.logger = logger ?? LogManager.GetLogger(typeof(ClientConnection));
+            this.logger = logger ?? LogManager.GetLogger(options.Account);
 
             if (string.IsNullOrEmpty(options.Host))
                 throw new ArgumentException("A host is required.", nameof(options));
@@ -132,7 +133,8 @@ namespace ACE.Networking.Client
             var address = await ResolveAsync(options.Host, cancellationToken).ConfigureAwait(false);
 
             socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            socket.Bind(new IPEndPoint(address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, options.LocalPort));
+            var anyAddress = address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
+            socket.Bind(new IPEndPoint(options.LocalAddress ?? anyAddress, options.LocalPort));
 
             // Without this, Windows turns an ICMP "port unreachable" into an error on the next receive.
             if (OperatingSystem.IsWindows())
@@ -257,7 +259,7 @@ namespace ACE.Networking.Client
             catch (SocketException e)
             {
                 // A datagram that can't be sent is a lost datagram, which the protocol already recovers from.
-                ProtocolLog.SendFailed(logger, options.Account, e.SocketErrorCode);
+                ProtocolLog.SendFailed(logger, e.SocketErrorCode);
             }
             catch (ObjectDisposedException)
             {
@@ -334,7 +336,7 @@ namespace ACE.Networking.Client
                 }
                 catch (SocketException e)
                 {
-                    ProtocolLog.SocketFailed(logger, options.Account, e.SocketErrorCode);
+                    ProtocolLog.SocketFailed(logger, e.SocketErrorCode);
                     break;
                 }
 
