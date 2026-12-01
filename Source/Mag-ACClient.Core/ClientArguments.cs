@@ -60,15 +60,16 @@ namespace Mag_ACClient.Core
             { "vgpassword", "password" },
         };
 
+        // The enum is named in full here, where the property of the same name would be taken for it.
         private static readonly Dictionary<string, LogLevel> logLevels = new Dictionary<string, LogLevel>(StringComparer.OrdinalIgnoreCase)
         {
-            { "trace", LogLevel.Trace },
-            { "debug", LogLevel.Debug },
-            { "information", LogLevel.Information },
-            { "warning", LogLevel.Warning },
-            { "error", LogLevel.Error },
-            { "critical", LogLevel.Critical },
-            { "none", LogLevel.None },
+            { "trace", Microsoft.Extensions.Logging.LogLevel.Trace },
+            { "debug", Microsoft.Extensions.Logging.LogLevel.Debug },
+            { "information", Microsoft.Extensions.Logging.LogLevel.Information },
+            { "warning", Microsoft.Extensions.Logging.LogLevel.Warning },
+            { "error", Microsoft.Extensions.Logging.LogLevel.Error },
+            { "critical", Microsoft.Extensions.Logging.LogLevel.Critical },
+            { "none", Microsoft.Extensions.Logging.LogLevel.None },
         };
 
         private ClientArguments()
@@ -109,7 +110,10 @@ namespace Mag_ACClient.Core
 
         public string Script { get; private set; }
 
-        public LogLevel LogLevel { get; private set; } = LogLevel.Information;
+        /// <summary>
+        /// The least severe level to log, or null if none was given.
+        /// </summary>
+        public LogLevel? LogLevel { get; private set; }
 
         /// <summary>
         /// A file of accounts, one session to a line.

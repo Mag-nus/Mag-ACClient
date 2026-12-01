@@ -29,7 +29,9 @@ namespace Mag_ACClient.Cli
   -launch-delay <seconds>    The time between starting one session and the next. 5 if not given.
   -outport, -q <port>        The local UDP port, or the first of them.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
-  -log-level <level>         trace, debug, information, warning, error, critical or none.
+  -log-level <level>         trace, debug, information, warning, error, critical or none. It comes before serilog.json's.
+
+The log is set up in serilog.json: the one in the working directory, or else the one beside the client.
 
 While it runs: /scripts, /logout [-account <name> | -character <name>], /quit.";
 
@@ -47,9 +49,12 @@ While it runs: /scripts, /logout [-account <name> | -character <name>], /quit.";
                 return BadCommandLine;
             }
 
-            using (Logging.Start(arguments.LogLevel))
+            using (Logging.Start(arguments.LogLevel, Directory.GetCurrentDirectory(), AppContext.BaseDirectory, out var loggingProblem))
             {
                 var log = LogManager.GetLogger("cli");
+
+                if (loggingProblem != null)
+                    log.LogWarning("{Problem}", loggingProblem);
 
                 if (!TryPlan(arguments, out var plan, out error))
                 {

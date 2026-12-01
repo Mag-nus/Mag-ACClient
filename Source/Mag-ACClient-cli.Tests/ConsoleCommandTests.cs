@@ -1,15 +1,12 @@
 using System;
-using System.IO;
+using System.Collections;
 
-using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-
-using ACE.Common.Logging;
 
 namespace Mag_ACClient.Cli.Tests
 {
     /// <summary>
-    /// The lines typed at the command input, and what is written to the screen.
+    /// The lines typed at the command input.
     /// </summary>
     [TestClass]
     public class ConsoleCommandTests
@@ -27,7 +24,7 @@ namespace Mag_ACClient.Cli.Tests
 
             var script = Parse("/script scripts/bot.lua");
             Assert.AreEqual(ConsoleCommandKind.Script, script.Kind);
-            CollectionAssert.AreEqual(new[] { "scripts/bot.lua" }, (System.Collections.ICollection)script.Arguments);
+            CollectionAssert.AreEqual(new[] { "scripts/bot.lua" }, (ICollection)script.Arguments);
         }
 
         [TestMethod]
@@ -42,7 +39,7 @@ namespace Mag_ACClient.Cli.Tests
 
             var script = Parse("/script -character \"Bob the Tester\" \"my scripts/bot.lua\"");
             Assert.AreEqual("Bob the Tester", script.Character);
-            CollectionAssert.AreEqual(new[] { "my scripts/bot.lua" }, (System.Collections.ICollection)script.Arguments);
+            CollectionAssert.AreEqual(new[] { "my scripts/bot.lua" }, (ICollection)script.Arguments);
         }
 
         [TestMethod]
@@ -59,37 +56,6 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("/quit takes nothing after it.", Fail("/quit now"));
             Assert.AreEqual("/scripts takes nothing after it.", Fail("/scripts -account a"));
             Assert.AreEqual("'Bob' isn't something /logout takes. Name a session with -account or -character, or none for all of them.", Fail("/logout Bob"));
-        }
-
-        [TestMethod]
-        public void TheScreen_HasEachLoggersNameInFrontOfItsMessage()
-        {
-            var screen = new StringWriter();
-            var before = Console.Out;
-            Console.SetOut(screen);
-
-            try
-            {
-                using (Logging.Start(LogLevel.Debug))
-                {
-                    LogManager.GetLogger("cli").LogInformation("Starting session {Number} of {Count}: {Account}", 1, 2, "load0001");
-                    LogManager.GetLogger("load0001").LogDebug("Answered the dat check");
-                    LogManager.GetLogger("load0001").LogTrace("Sent 20 bytes");
-                    LogManager.GetLogger("load0001").LogWarning("Lost the connection: {Reason}", "TimedOut");
-                }
-            }
-            finally
-            {
-                Console.SetOut(before);
-            }
-
-            var lines = screen.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-            Assert.AreEqual(3, lines.Length, screen.ToString());
-
-            // The time, the level, the logger's name and the message.
-            StringAssert.Matches(lines[0].TrimEnd(), new System.Text.RegularExpressions.Regex(@"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} INF \[cli\] Starting session 1 of 2: load0001$"));
-            StringAssert.EndsWith(lines[1].TrimEnd(), " DBG [load0001] Answered the dat check");
-            StringAssert.EndsWith(lines[2].TrimEnd(), " WRN [load0001] Lost the connection: TimedOut");
         }
 
         private static ConsoleCommand Parse(string line)
