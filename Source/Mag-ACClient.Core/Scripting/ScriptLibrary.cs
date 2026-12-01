@@ -24,6 +24,9 @@ namespace Mag_ACClient.Core.Scripting
     {
         private static readonly TimeSpan appraisalTimeout = TimeSpan.FromSeconds(10);
 
+        // How long an attack may go on before the script takes it to be over, unless the script says.
+        private const double DefaultAttackTimeout = 60;
+
         private readonly Script script;
         private readonly GameClient client;
         private readonly ILogger logger;
@@ -53,6 +56,9 @@ namespace Mag_ACClient.Core.Scripting
             globals["on"] = new LuaFunction("on", On);
             globals["wait_for"] = new LuaFunction("wait_for", WaitFor);
             globals["logout"] = new LuaFunction("logout", LogOut);
+            globals["now"] = new LuaFunction("now", (context, _) => Done(context.Return(script.Elapsed.TotalSeconds)));
+            globals["every"] = new LuaFunction("every", Every);
+            globals["command_delay"] = new LuaFunction("command_delay", CommandDelay);
             globals["require"] = new LuaFunction("require", Require);
             globals["appraise"] = new LuaFunction("appraise", Appraise);
 
@@ -78,6 +84,7 @@ namespace Mag_ACClient.Core.Scripting
             character["stamina"] = new LuaFunction("character.stamina", (context, _) => Done(Return(context, client.Character.Stamina?.Current)));
             character["mana"] = new LuaFunction("character.mana", (context, _) => Done(Return(context, client.Character.Mana?.Current)));
             character["position"] = new LuaFunction("character.position", CharacterPosition);
+            character["in_portal_space"] = new LuaFunction("character.in_portal_space", (context, _) => Done(context.Return(client.Session.IsTeleporting)));
             character["attribute"] = new LuaFunction("character.attribute", CharacterAttribute);
             character["skill"] = new LuaFunction("character.skill", CharacterSkill);
             character["knows_spell"] = new LuaFunction("character.knows_spell", CharacterKnowsSpell);
@@ -97,7 +104,16 @@ namespace Mag_ACClient.Core.Scripting
             inventory["pick_up"] = new LuaFunction("inventory.pick_up", InventoryPickUp);
             inventory["drop"] = new LuaFunction("inventory.drop", InventoryDrop);
             inventory["move"] = new LuaFunction("inventory.move", InventoryMove);
+            inventory["equip"] = new LuaFunction("inventory.equip", InventoryEquip);
+            inventory["dequip"] = new LuaFunction("inventory.dequip", InventoryDequip);
             globals["inventory"] = inventory;
+
+            var combat = new LuaTable();
+            combat["mode"] = new LuaFunction("combat.mode", CombatModeFunction);
+            combat["attack"] = new LuaFunction("combat.attack", CombatAttack);
+            combat["cancel"] = new LuaFunction("combat.cancel", CombatCancel);
+            combat["health"] = new LuaFunction("combat.health", CombatHealth);
+            globals["combat"] = combat;
         }
 
         // ---------------------------------------------------------------- the script itself
@@ -169,6 +185,44 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
+        /// every(seconds, function): calls the function again and again, and returns a function that stops it.
+        /// </summary>
+        private ValueTask<int> Every(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var seconds = Number(context, 0, "every");
+            if (!(seconds > 0) || seconds > TimeSpan.MaxValue.TotalSeconds / 2)
+                throw Bad(context, 0, "every", "a number of seconds, more than 0");
+
+            if (!context.HasArgument(1) || !context.GetArgument(1).TryRead<LuaFunction>(out var function))
+                throw Bad(context, 1, "every", "a function");
+
+            var stop = script.StartTimer(TimeSpan.FromSeconds(seconds), function);
+
+            return Done(context.Return(new LuaFunction("stop", (inner, _) =>
+            {
+                stop();
+                return Done(inner.Return());
+            })));
+        }
+
+        /// <summary>
+        /// command_delay(seconds) sets the least time between two things the script sends the server, and command_delay() returns it.
+        /// </summary>
+        private ValueTask<int> CommandDelay(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil)
+            {
+                var seconds = Number(context, 0, "command_delay");
+                if (!(seconds >= 0) || seconds > 3600)
+                    throw Bad(context, 0, "command_delay", "a number of seconds, from 0 to 3600");
+
+                script.CommandDelay = TimeSpan.FromSeconds(seconds);
+            }
+
+            return Done(context.Return(script.CommandDelay.TotalSeconds));
+        }
+
+        /// <summary>
         /// Runs another Lua file once and returns what it returned, as Lua's own require does.
         /// The file is looked for beside the script: "common" is common.lua there, and "lib.common" is common.lua in its lib folder.
         /// </summary>
@@ -212,47 +266,61 @@ namespace Mag_ACClient.Core.Scripting
 
         // ---------------------------------------------------------------- chat
 
-        private ValueTask<int> ChatSend(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> ChatSend(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var result = client.Chat.Submit(Text(context, 0, "chat.send"));
+            var line = Text(context, 0, "chat.send");
+            await script.PaceAsync().ConfigureAwait(false);
+
+            var result = client.Chat.Submit(line);
 
             switch (result.Outcome)
             {
                 case ChatInputOutcome.Refused:
-                    return Done(context.Return(false, result.Message ?? "refused"));
+                    return context.Return(false, result.Message ?? "refused");
 
                 case ChatInputOutcome.NotSupported:
-                    return Done(context.Return(false, "this client doesn't do that command yet"));
+                    return context.Return(false, "this client doesn't do that command yet");
 
                 default:
-                    return Done(context.Return(true));
+                    return context.Return(true);
             }
         }
 
-        private ValueTask<int> ChatSay(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> ChatSay(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            client.Chat.Say(Text(context, 0, "chat.say"));
-            return Done(context.Return());
+            var text = Text(context, 0, "chat.say");
+            await script.PaceAsync().ConfigureAwait(false);
+
+            client.Chat.Say(text);
+            return context.Return();
         }
 
-        private ValueTask<int> ChatEmote(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> ChatEmote(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            client.Chat.Emote(Text(context, 0, "chat.emote"));
-            return Done(context.Return());
+            var text = Text(context, 0, "chat.emote");
+            await script.PaceAsync().ConfigureAwait(false);
+
+            client.Chat.Emote(text);
+            return context.Return();
         }
 
-        private ValueTask<int> ChatTell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        private async ValueTask<int> ChatTell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var text = Text(context, 1, "chat.tell");
             var target = context.HasArgument(0) ? context.GetArgument(0) : LuaValue.Nil;
 
             // A name, or someone the script has found.
-            if (target.Type == LuaValueType.String)
-                client.Chat.Tell(target.Read<string>(), text);
-            else
-                client.Chat.Tell(ObjectId(context, 0, "chat.tell"), text);
+            var name = target.Type == LuaValueType.String ? target.Read<string>() : null;
+            var id = name == null ? ObjectId(context, 0, "chat.tell") : 0;
 
-            return Done(context.Return());
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (name != null)
+                client.Chat.Tell(name, text);
+            else
+                client.Chat.Tell(id, text);
+
+            return context.Return();
         }
 
         // ---------------------------------------------------------------- the character
@@ -397,16 +465,17 @@ namespace Mag_ACClient.Core.Scripting
             if (name == null)
                 return fitting;
 
-            var exact = fitting.FindAll(entry => string.Equals(entry.Object.Name, name, StringComparison.OrdinalIgnoreCase));
-            if (exact.Count > 0 || !partial)
+            var exact = fitting.FindAll(entry => ObjectSearch.IsNamed(entry.Object, name));
+            if (exact.Count > 0)
                 return exact;
 
-            return fitting.FindAll(entry => entry.Object.Name != null && entry.Object.Name.Contains(name, StringComparison.OrdinalIgnoreCase));
+            return fitting.FindAll(entry => ObjectSearch.IsNamedLike(entry.Object, name, partial));
         }
 
         private async ValueTask<int> Appraise(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var id = ObjectId(context, 0, "appraise");
+            await script.PaceAsync().ConfigureAwait(false);
 
             try
             {
@@ -451,27 +520,265 @@ namespace Mag_ACClient.Core.Scripting
 
         private ValueTask<int> InventoryPickUp(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var id = ObjectId(context, 0, "inventory.pick_up");
+            // By name, it is the nearest such item lying about.
+            if (!TryGetItem(context, 0, "inventory.pick_up", NearbyItems, "nothing nearby", out var id, out var problem))
+                return Done(context.Return(false, problem));
+
             return MoveItem(context, () => client.Inventory.PickUpAsync(id));
         }
 
         private ValueTask<int> InventoryDrop(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var id = ObjectId(context, 0, "inventory.drop");
+            if (!TryGetItem(context, 0, "inventory.drop", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
+                return Done(context.Return(false, problem));
+
             return MoveItem(context, () => client.Inventory.DropAsync(id));
         }
 
         private ValueTask<int> InventoryMove(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
-            var id = ObjectId(context, 0, "inventory.move");
+            if (!TryGetItem(context, 0, "inventory.move", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out var id, out var problem))
+                return Done(context.Return(false, problem));
 
             // With no container, the character's main pack.
-            var container = context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil ? ObjectId(context, 1, "inventory.move") : client.Session.CharacterId;
+            var container = client.Session.CharacterId;
+            if (context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil &&
+                !TryGetItem(context, 1, "inventory.move", () => ObjectSearch.GetCarried(client.Objects), "nothing carried", out container, out problem))
+                return Done(context.Return(false, problem));
+
             return MoveItem(context, () => client.Inventory.PutInContainerAsync(id, container));
+        }
+
+        /// <summary>
+        /// inventory.equip(item): wears or wields something from the pack, as the retail client does when its player uses it.
+        /// By name, it is the first such thing in the pack that isn't already on, which is how Mag-Tools' equip picks.
+        /// </summary>
+        private async ValueTask<int> InventoryEquip(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetItem(context, 0, "inventory.equip", () => ObjectSearch.GetPacked(client.Objects), "nothing in the pack", out var id, out var problem))
+                return context.Return(false, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.EquipAsync(id).WaitAsync(token)).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// inventory.dequip(item): takes off something worn or wielded, into the main pack.
+        /// </summary>
+        private async ValueTask<int> InventoryDequip(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetItem(context, 0, "inventory.dequip", () => ObjectSearch.GetWielded(client.Objects), "nothing worn", out var id, out var problem))
+                return context.Return(false, problem);
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return Return(context, await script.WaitOutOfTurnAsync(token => client.Inventory.UnequipAsync(id).WaitAsync(token)).ConfigureAwait(false));
+        }
+
+        private static int Return(LuaFunctionExecutionContext context, EquipResult result)
+        {
+            switch (result.Outcome)
+            {
+                case InventoryOutcome.Moved:
+                    return context.Return(true);
+
+                case InventoryOutcome.Busy:
+                    return context.Return(false, "busy: the server hasn't answered the last item request yet");
+
+                case InventoryOutcome.Declined:
+                    return context.Return(false, result.Message);
+
+                default:
+                    return context.Return(false, result.Error.ToString());
+            }
+        }
+
+        // ---------------------------------------------------------------- fighting
+
+        /// <summary>
+        /// combat.mode() returns the character's combat mode, and combat.mode(name) changes it: "peace", "melee", "missile" or "magic".
+        /// </summary>
+        private async ValueTask<int> CombatModeFunction(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!context.HasArgument(0) || context.GetArgument(0).Type == LuaValueType.Nil)
+                return context.Return(Describe(client.Combat.Mode));
+
+            CombatMode wanted;
+            switch (Text(context, 0, "combat.mode").ToLowerInvariant())
+            {
+                case "peace":
+                    wanted = CombatMode.NonCombat;
+                    break;
+
+                case "melee":
+                    wanted = CombatMode.Melee;
+                    break;
+
+                case "missile":
+                    wanted = CombatMode.Missile;
+                    break;
+
+                case "magic":
+                    wanted = CombatMode.Magic;
+                    break;
+
+                default:
+                    throw Bad(context, 0, "combat.mode", "'peace', 'melee', 'missile' or 'magic'");
+            }
+
+            if (client.Combat.Mode == wanted)
+                return context.Return(true);
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            var refusal = client.Combat.SetMode(wanted);
+            return refusal == null ? context.Return(true) : context.Return(false, refusal);
+        }
+
+        /// <summary>
+        /// combat.attack(target, options) attacks a creature in melee and waits until the attack is over.
+        /// It returns whether a blow was begun, the server's last word, and how many blows were begun.
+        /// </summary>
+        private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = ObjectId(context, 0, "combat.attack");
+            var options = Options(context, 1, "combat.attack");
+            var height = AttackHeight.Medium;
+            var power = 0.5;
+            var timeout = DefaultAttackTimeout;
+
+            if (options != null)
+            {
+                if (options["height"].Type != LuaValueType.Nil)
+                {
+                    if (!options["height"].TryRead<string>(out var name) || !Enum.TryParse(name, true, out height) || !Enum.IsDefined(height))
+                        throw Bad(context, 1, "combat.attack", "height as 'high', 'medium' or 'low'");
+                }
+
+                if (options["power"].Type != LuaValueType.Nil && (!options["power"].TryRead(out power) || !(power >= 0 && power <= 1)))
+                    throw Bad(context, 1, "combat.attack", "power as a number from 0 to 1");
+
+                if (options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
+                    throw Bad(context, 1, "combat.attack", "timeout as a number of seconds");
+            }
+
+            // As a player selects a creature before attacking it: the server then says how its health goes.
+            if (client.Combat.SelectedId != id)
+            {
+                await script.PaceAsync().ConfigureAwait(false);
+                client.Combat.Select(id);
+            }
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            var attack = client.Combat.AttackAsync(id, height, (float)power);
+
+            try
+            {
+                var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
+
+                switch (result.Outcome)
+                {
+                    case AttackOutcome.Busy:
+                        return context.Return(false, "busy: the last attack isn't over yet", 0);
+
+                    case AttackOutcome.Declined:
+                        return context.Return(false, result.Message, 0);
+
+                    default:
+                        return context.Return(result.Swings > 0, result.Error.ToString(), result.Swings);
+                }
+            }
+            catch (TimeoutException)
+            {
+                // As a player who has had enough does: tell the server to stop, and stop waiting for it.
+                client.Combat.CancelAttack();
+                client.Combat.AbandonAttack();
+                return context.Return(false, "timed out", 0);
+            }
+            catch (OperationCanceledException)
+            {
+                // The script is being stopped: its attack isn't left going.
+                client.Combat.CancelAttack();
+                client.Combat.AbandonAttack();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// combat.health() returns how much of its health the creature last attacked has left, from 0 to 1, or nil if the server hasn't said.
+        /// </summary>
+        private ValueTask<int> CombatHealth(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var health = client.Combat.SelectedHealth;
+            return Done(health == null ? context.Return(LuaValue.Nil) : context.Return(health.Value));
+        }
+
+        private ValueTask<int> CombatCancel(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            client.Combat.CancelAttack();
+            return Done(context.Return());
+        }
+
+        private static string Describe(CombatMode mode)
+        {
+            switch (mode)
+            {
+                case CombatMode.Melee:
+                    return "melee";
+
+                case CombatMode.Missile:
+                    return "missile";
+
+                case CombatMode.Magic:
+                    return "magic";
+
+                default:
+                    return "peace";
+            }
+        }
+
+        private List<KnownObject> NearbyItems()
+        {
+            var items = new List<KnownObject>();
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+            {
+                if (ObjectClasses.IsItem(entry.Object))
+                    items.Add(entry.Object);
+            }
+
+            return items;
+        }
+
+        /// <summary>
+        /// An item as a script names it: by the table a function returned for it, by its ID, or by its name among the things it could be.
+        /// A name is matched as <see cref="ObjectSearch"/> matches names, and a * in it makes it a pattern.
+        /// Returns false, and what to tell the script, when a name fits nothing.
+        /// </summary>
+        private static bool TryGetItem(LuaFunctionExecutionContext context, int index, string function, Func<List<KnownObject>> among, string noneSuch,
+            out uint id, out string problem)
+        {
+            problem = null;
+
+            if (!context.HasArgument(index) || context.GetArgument(index).Type != LuaValueType.String)
+            {
+                id = ObjectId(context, index, function);
+                return true;
+            }
+
+            var name = context.GetArgument(index).Read<string>();
+            var found = ObjectSearch.Find(among(), name, partial: false);
+
+            id = found?.Id ?? 0;
+            if (found == null)
+                problem = $"{noneSuch} is called '{name}'";
+
+            return found != null;
         }
 
         private async ValueTask<int> MoveItem(LuaFunctionExecutionContext context, Func<Task<InventoryResult>> request)
         {
+            await script.PaceAsync().ConfigureAwait(false);
             var result = await script.WaitOutOfTurnAsync(token => request().WaitAsync(token)).ConfigureAwait(false);
 
             switch (result.Outcome)

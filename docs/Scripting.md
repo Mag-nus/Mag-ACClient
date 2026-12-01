@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving items, examining, and answering the server's questions. It can't yet use, give, cast, fight, trade or move. Examples are in `scripts/`.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving and wearing items, examining, melee attacks, and answering the server's questions. It can't yet use, give, cast, trade or move, and without moving, an attack only works on a creature already within reach. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
 
 ## Running one
 
@@ -62,8 +62,9 @@ end
 
 - **From the top, in order.** A call that has to wait, such as `sleep` or anything that asks the server, pauses the script until it is done. Nothing else is held up, however many sessions there are.
 - **Events come to handlers.** `on("chat", function(message) ... end)` asks to be told. A handler runs while the rest of the script is waiting, or after it has reached its end.
-- **One piece at a time.** A handler never runs in the middle of other code, only while that code waits. Events are handled one after another, in the order they came.
-- **It ends** when it reaches its end with no handlers left, when it calls `logout()`, when it is stopped, or on an error. With handlers it stays, listening.
+- **One piece at a time.** A handler never runs in the middle of other code, only while that code waits. Events and timers are handled one after another, in the order they came.
+- **What it sends is spaced out.** Everything a script sends the server, such as chat, item requests and attacks, goes out at least the command delay after the one before, so a list of commands isn't sent in one burst.
+- **It ends** when it reaches its end with no handlers or timers left, when it calls `logout()`, when it is stopped, or on an error. With handlers or timers it stays.
 - **An error stops it**, and the log names the file and line: `walk.lua:12: attempt to index a nil value`. The character stays in the world. In the CLI a session that ends with a failed script makes the exit code 1.
 - **`pcall`** runs a function and catches its error, for a script that would rather carry on.
 - Each script has a Lua state of its own and can't reach another session's.
@@ -83,6 +84,9 @@ end
 | `print(...)` | Writes to the log, at information |
 | `log.debug(text)`, `log.info`, `log.warn`, `log.error` | Writes to the log at that level |
 | `sleep(seconds)` | Waits. Fractions are fine |
+| `now()` | Seconds since the script started, with fractions |
+| `every(seconds, function)` | Calls the function again and again, each time that long after its last call ended. Returns a function that stops it |
+| `command_delay(seconds)` | Sets the least time between two things the script sends the server; without a number it returns it. It starts at 0.1 |
 | `on(event, handler)` | Calls `handler` with each event of that kind. `on(event, nil)` stops |
 | `wait_for(event, seconds)` | Waits for the next event of that kind and returns it, or `nil` when the time is up. Without `seconds` it waits as long as it takes |
 | `logout()` | Takes the character out of the world and ends the script. In the CLI the session ends; in the TUI it goes back to the characters |
@@ -92,7 +96,7 @@ end
 
 | Event | The handler gets | Its answer |
 |---|---|---|
-| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel` or `room` when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
+| `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
 | `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes; anything else is no |
 
 - A script with a `confirmation` handler answers every question. Without one, the CLI answers no and the TUI asks the player.
@@ -117,6 +121,7 @@ end
 | `character.attribute(name)` | The base number: `character.attribute("Strength")` |
 | `character.skill(name)` | `training` (`trained`, `specialized`, ...), `ranks` and `bonus`, by ACE's name for the skill: `"MeleeDefense"` |
 | `character.knows_spell(id)` | `true` or `false` |
+| `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
 **The world**
 
@@ -130,9 +135,10 @@ end
 
 - `options` is a table, and every part is optional: `{ partial = true, kind = "npc", within = 50 }`.
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
+- **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
 - **An object** is a table: `id`, `name`, `kind`, `distance` in meters, `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
-- Wherever a function takes an object, it takes the table or the ID.
+- Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
 
@@ -143,9 +149,31 @@ end
 | `inventory.find(name, options)` | One thing carried or worn, by name; `{ partial = true }` as above |
 | `inventory.pick_up(object)` | Picks an item up into the main pack |
 | `inventory.drop(object)` | Drops it on the ground |
-| `inventory.move(object, container)` | Puts it in a side pack, or with no container in the main pack. That is also how something worn is taken off |
+| `inventory.move(object, container)` | Puts it in a side pack, or with no container in the main pack |
+| `inventory.equip(item)` | Wears or wields something from the pack, as the retail client does when its player uses the item. By name, it is the first match that isn't already on |
+| `inventory.dequip(item)` | Takes off something worn or wielded, into the main pack |
 
 - The server answers one item request at a time. A second one sent before the answer returns `false, "busy..."`.
+- **`equip` does what a double-click does in the retail client:**
+  - Clothing and armor go on wherever they fit. If something worn is in the way, nothing is sent and the answer is `false, "You must remove your Leather Boots to wear that"`.
+  - A weapon goes in the hand. What is in the way is put in the pack first, one request at a time: the weapon in the hand, a shield if the new weapon needs both hands, or ammunition of the wrong kind.
+  - Jewelry, shields and ammunition aren't done yet, and nor are stacks.
+
+**Fighting**
+
+| Function | Does |
+|---|---|
+| `combat.mode()` | The character's combat mode: `peace`, `melee`, `missile` or `magic` |
+| `combat.mode(name)` | Changes it. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
+| `combat.attack(creature, options)` | Attacks in melee and waits until the attack is over. Returns whether a blow was begun, the server's last word, and how many blows were begun |
+| `combat.health()` | How much of its health the creature last attacked has left, from 0 to 1, or `nil` if the server hasn't said |
+| `combat.cancel()` | Tells the server to stop the attack |
+
+- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given) and `timeout` in seconds (60 if not given).
+- **One attack is usually one creature.** A character set to repeat its attacks, as a new one is, is kept attacking by the server until the creature is dead or out of reach. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
+- **The character can't walk.** For a creature that isn't already within reach, the server waits for the character to come to it, and the attack never ends: at the timeout the script tells the server to stop and gets `false, "timed out"`.
+- Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
+- Missile and magic attacks aren't done.
 
 **Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
 
@@ -159,13 +187,12 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt select[p] item` | `inventory.find`, `world.find`: a script holds what it found, and there is no selection | Done |
 | `/mt drop[p] item` | `inventory.drop(inventory.find(name))` | Done |
 | `/mt loot[p] item` | `inventory.pick_up(object)` for an item on the ground | Done. From a corpse or chest it needs `use`, to open it |
-| `/mt dequip[p] item` | `inventory.move(item)` | Done |
+| `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done for clothing, armor and weapons |
 | `/mt click yes`, `/mt click no` | `on("confirmation", ...)` | Done |
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Not yet: Core doesn't send use |
-| `/mt equip[p] item` | `inventory.wield(item)` | Not yet: the retail client picks the slot, and that isn't derived |
 | `/mt give[p] item to target` | `give(item, target)` | Not yet |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
-| `/mt combatstate`, `/mt attack_melee` | | Not yet |
+| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within reach |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | | Not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | | Not yet: Core can't move a character |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once `use` and movement are in |
@@ -180,18 +207,29 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
+- **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
 **Checked:**
 
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions, find and move things, fail with the right file and line, and stop wherever they are.
+- **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through two blows to the server's end, answered with a cancel as the retail client answers; an attack the server never ends given up at its timeout.
+- **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; an unanswered question is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, and `/script` typed.
+- **`loadtest.lua` against an ACE server, 2026-12-01**, one account, three runs of one to three minutes:
+  - The 22 setup commands went out 0.1 s apart, the teleport command took the character to a new place each time, and the script waited out portal space.
+  - That character already wore its gear, so the equip steps had nothing to do. Equipping hasn't run against a server.
+  - Attacks: some began a blow and ended at once, which fits a creature killed in one blow, though no health of 0 was seen to confirm it. Attacks on creatures a few meters off were cancelled by the server after about a second. In one run the server never answered the attacks on a creature that was hitting the character, and each ran to its timeout. The client had that creature at 0.0 m, which may mean its own position after a teleport is wrong; that hasn't been looked into.
 - **Against an ACE server, 2026-12-01:** `scripts/look.lua` with one account read the character, 56 things nearby and an Olthoi's health, and logged out. Ten accounts ran a ticking script for two minutes, one had its script changed and another stopped while they ran, and all left on `/quit` with exit code 0 and no warnings.
 
 **Not done:**
 
-- The functions marked "not yet" above. `use` and `give` are next, then movement.
+- **Movement, which fighting now waits on.** ACE moves an attacker to its target and expects the client to walk there and report its position. Until the client does, an attack works only by luck of where the creature stands.
+- The functions marked "not yet" above: `use`, `give`, casting, trade, vendors, fellowships.
+- Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
+- The character's own repeat-attacks option. The client doesn't read the character's options yet and takes it to be on, as it is for a new character.
+- A kill event. The script goes by the creature's health reaching 0, which hasn't been seen against a server yet.
 - Events for objects appearing and leaving, and for the character's own changes.
 - A pool of values that scripts share.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.

@@ -45,6 +45,19 @@ namespace ACE.Networking.Tests
             public int ItemsDropped;
             public int AppraisalRequests;
 
+            public int ModeChanges;
+            public int MeleeAttacks;
+            public int MeleeAttacksRightAfterAMovementState;
+            public int MeleeAttacksAtHalfPower;
+            public int AttackCancels;
+            public int HealthQueries;
+            public int AttacksDone;
+            public int AttacksDoneWithAnError;
+            public int HealthUpdates;
+
+            // The action the client sent last, for what goes out just ahead of an attack. It belongs to one capture.
+            public GameActionType LastAction;
+
             public readonly SortedDictionary<string, int> MotionTypes = new SortedDictionary<string, int>();
             public readonly SortedDictionary<string, int> MagicKinds = new SortedDictionary<string, int>();
 
@@ -72,6 +85,9 @@ namespace ACE.Networking.Tests
                 Console.WriteLine($"  sent, each rebuilt byte for byte: {ItemsPutInContainers} items put in containers, {ItemsWielded} wielded, {ItemsDropped} dropped; " +
                     $"{AppraisalRequests} appraisal requests");
                 Console.WriteLine($"  {Questions} yes-or-no questions and {QuestionsWithdrawn} withdrawn; {Answers} answers, each rebuilt byte for byte");
+                Console.WriteLine($"  fighting, sent and rebuilt byte for byte: {ModeChanges} combat mode changes, {MeleeAttacks} melee attacks " +
+                    $"({MeleeAttacksRightAfterAMovementState} right after a movement state, {MeleeAttacksAtHalfPower} at half power), {AttackCancels} cancels, " +
+                    $"{HealthQueries} health queries; received: {AttacksDone} attacks done ({AttacksDoneWithAnError} with an error), {HealthUpdates} health updates");
             }
         }
 
@@ -234,6 +250,18 @@ namespace ACE.Networking.Tests
                         Assert.IsTrue(ConfirmationDone.TryParse(data, out _, out length), $"question withdrawn, {where}");
                         totals.QuestionsWithdrawn++;
                     }
+                    else if (type == GameEventType.AttackDone)
+                    {
+                        Assert.IsTrue(AttackDone.TryParse(data, out var done, out length), $"attack done, {where}");
+                        totals.AttacksDone++;
+                        totals.AttacksDoneWithAnError += done.Error != WeenieError.None ? 1 : 0;
+                    }
+                    else if (type == GameEventType.UpdateHealth)
+                    {
+                        Assert.IsTrue(HealthUpdate.TryParse(data, out var health, out length), $"health update, {where}");
+                        Assert.IsTrue(health.Health >= 0 && health.Health <= 1, $"health {health.Health}, {where}");
+                        totals.HealthUpdates++;
+                    }
                     else
                     {
                         return;
@@ -274,8 +302,41 @@ namespace ACE.Networking.Tests
             var arguments = data.AsSpan(12);
             byte[] rebuilt;
 
-            switch ((GameActionType)BitConverter.ToUInt32(data, 8))
+            var action = (GameActionType)BitConverter.ToUInt32(data, 8);
+            var actionBefore = totals.LastAction;
+            totals.LastAction = action;
+
+            switch (action)
             {
+                case GameActionType.ChangeCombatMode:
+                    Assert.AreEqual(4, arguments.Length, where);
+                    rebuilt = CombatMessages.ChangeCombatMode((CombatMode)BitConverter.ToUInt32(arguments));
+                    Assert.IsTrue(BitConverter.ToUInt32(arguments) is 1 or 2 or 4 or 8, $"combat mode {BitConverter.ToUInt32(arguments)}, {where}");
+                    totals.ModeChanges++;
+                    break;
+
+                case GameActionType.TargetedMeleeAttack:
+                    Assert.AreEqual(12, arguments.Length, where);
+                    var power = BitConverter.ToSingle(arguments.Slice(8));
+                    rebuilt = CombatMessages.TargetedMeleeAttack(BitConverter.ToUInt32(arguments), (AttackHeight)BitConverter.ToUInt32(arguments.Slice(4)), power);
+                    Assert.IsTrue(BitConverter.ToUInt32(arguments.Slice(4)) is >= 1 and <= 3 && power >= 0 && power <= 1, $"height or power, {where}");
+                    totals.MeleeAttacks++;
+                    totals.MeleeAttacksRightAfterAMovementState += actionBefore == GameActionType.MoveToState ? 1 : 0;
+                    totals.MeleeAttacksAtHalfPower += Math.Abs(power - 0.5f) < 0.011f ? 1 : 0;
+                    break;
+
+                case GameActionType.QueryHealth:
+                    Assert.AreEqual(4, arguments.Length, where);
+                    rebuilt = CombatMessages.QueryHealth(BitConverter.ToUInt32(arguments));
+                    totals.HealthQueries++;
+                    break;
+
+                // Nothing after the action.
+                case GameActionType.CancelAttack:
+                    Assert.AreEqual(0, arguments.Length, where);
+                    totals.AttackCancels++;
+                    return;
+
                 case GameActionType.PutItemInContainer:
                     Assert.AreEqual(12, arguments.Length, where);
                     rebuilt = InventoryMessages.PutItemInContainer(BitConverter.ToUInt32(arguments), BitConverter.ToUInt32(arguments.Slice(4)), BitConverter.ToUInt32(arguments.Slice(8)));

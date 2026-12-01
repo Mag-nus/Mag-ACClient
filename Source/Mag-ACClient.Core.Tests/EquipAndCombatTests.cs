@@ -1,0 +1,213 @@
+using System;
+using System.IO;
+using System.Numerics;
+using System.Threading.Tasks;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity.Enum;
+using ACE.Networking.Client.Messages;
+using ACE.Networking.Common;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameEvent;
+using ACE.Networking.Tests;
+using Mag_ACClient.Core.Scripting;
+
+namespace Mag_ACClient.Core.Tests
+{
+    /// <summary>
+    /// Putting things on and fighting, as a script asks for them, against the network tests' scripted server.
+    /// What goes out is what the retail client sends when its player uses an item, changes combat mode and attacks.
+    /// </summary>
+    [TestClass]
+    public class EquipAndCombatTests
+    {
+        private const uint Character = TestWorld.Character;
+        private const uint Sword = 0x80000010;
+        private const uint Shield = 0x80000011;
+        private const uint Mace = 0x80000012;
+        private const uint Boots = 0x80000013;
+        private const uint Sollerets = 0x80000014;
+        private const uint Ring = 0x80000015;
+        private const uint Olthoi = 0x70000040;
+
+        // The same layer of the same part of the body, for the two things that go on the feet.
+        private const CoverageMask Feet = (CoverageMask)0x10000;
+
+        private static readonly TimeSpan timeout = TestWorld.Timeout;
+
+        private string directory;
+
+        [TestInitialize]
+        public void MakeADirectory()
+        {
+            directory = Path.Combine(Path.GetTempPath(), "Mag-ACClient.Core.Tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+        }
+
+        [TestCleanup]
+        public void RemoveTheDirectory()
+        {
+            Directory.Delete(directory, true);
+        }
+
+        [TestMethod]
+        public async Task WhatIsInTheWay_ComesOffFirst()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                // A sword and a shield in the hands and boots on the feet; a two-handed mace, better boots and a ring in the pack.
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", 0, Character, EquipMask.MeleeWeapon, validLocations: EquipMask.MeleeWeapon,
+                    combatUse: CombatUse.Melee), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Shield, "Kite Shield", 0, Character, EquipMask.Shield, validLocations: EquipMask.Shield,
+                    combatUse: CombatUse.Shield), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Boots, "Leather Boots", 0, Character, EquipMask.FootWear, validLocations: EquipMask.FootWear,
+                    priority: Feet), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Mace, "Acid Great Star Mace", Character, validLocations: EquipMask.TwoHanded,
+                    combatUse: CombatUse.TwoHanded), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Sollerets, "Relic Alduressa Sollerets", Character, validLocations: EquipMask.FootWear | EquipMask.LowerLegWear,
+                    priority: Feet), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Ring, "Gold Ring", Character, validLocations: EquipMask.FingerWear), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Ring), "the items");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "gear.lua", @"
+                    command_delay(0)
+                    print(inventory.equip('Relic*'))
+                    print(inventory.dequip('*Boots*'))
+                    print(inventory.equip('Relic*'))
+                    print(inventory.equip('*Tetsubo*'))
+                    print(inventory.equip('*Mace*'))
+                    print(inventory.equip('*Mace*'))
+                    print(inventory.equip('Gold Ring'))
+                    print(inventory.dequip('Gold Ring'))");
+
+                // The boots that are on are in the way of the better ones, and the retail client says so and sends nothing.
+                // Taken off, they go to the main pack; then the better ones go on, wherever they fit.
+                Assert.AreEqual("13000080" + "01000050" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, 2, Boots, Character));
+
+                Assert.AreEqual("14000080" + "80010000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemWielded(Character, 3, Sollerets, EquipMask.FootWear | EquipMask.LowerLegWear));
+
+                // The mace needs both hands: the sword goes to the pack, then the shield, each once the server has moved the one before.
+                Assert.AreEqual("10000080" + "01000050" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, 4, Sword, Character));
+
+                Assert.AreEqual("11000080" + "01000050" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, 5, Shield, Character));
+
+                Assert.AreEqual("12000080" + "00000002", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemWielded(Character, 6, Mace, EquipMask.TwoHanded));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script gear.lua started",
+                    "[script] Information: false\tYou must remove your Leather Boots to wear that",
+                    "[script] Information: true",
+                    "[script] Information: true",
+                    "[script] Information: false\tnothing in the pack is called '*Tetsubo*'",
+                    "[script] Information: true",
+                    "[script] Information: false\tnothing in the pack is called '*Mace*'",
+                    "[script] Information: false\tThis client doesn't put on the Gold Ring yet: only clothing, armor and weapons.",
+                    "[script] Information: false\tnothing worn is called 'Gold Ring'",
+                    "[script] Information: Script gear.lua finished",
+                }, log.Entries);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task ACharacter_Fights()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1);
+                await server.SendAsync(TestMessages.ObjectCreate(Olthoi, TestWorld.Here, new Vector3(2, 1, 1), Quaternion.Identity, sequences, "Olthoi Soldier",
+                    ItemType.Creature, ObjectDescriptionFlag.Attackable), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Mace, "Acid Great Star Mace", 0, Character, EquipMask.TwoHanded, validLocations: EquipMask.TwoHanded,
+                    combatUse: CombatUse.TwoHanded), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Mace) && client.Objects.Contains(Olthoi), "the creature and the mace");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "fight.lua", @"
+                    command_delay(0)
+                    local target = world.nearest('monster')
+                    print(combat.mode(), combat.attack(target))
+                    print(combat.mode('missile'))
+                    print(combat.mode('melee'), combat.mode())
+                    print(combat.attack(character.id() + 99))
+                    print(combat.attack(target, { height = 'low', power = 0.75 }))
+                    print(combat.attack(target, { timeout = 0.2 }))
+                    print(combat.mode('peace'), combat.mode())");
+
+                // Into melee mode, which the client takes up without waiting to be told.
+                Assert.AreEqual("02000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout)));
+
+                // A low blow at three quarters power. The server begins a blow, ends it, begins the next by itself, and then ends the attack with an
+                // error, as ACE does when the creature is dead; the retail client answers that by telling the server to stop.
+                Assert.AreEqual("40000070" + "03000000" + "0000403F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.CombatCommenceAttack));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.AttackDone, writer => writer.Write(0u)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 4, GameEventType.CombatCommenceAttack));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 5, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled)));
+                Assert.AreEqual(string.Empty, TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(timeout)));
+
+                // An attack the server never ends: at the script's limit the client tells it to stop and gives up waiting.
+                Assert.AreEqual("40000070" + "02000000" + "0000003F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
+                Assert.AreEqual(string.Empty, TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(timeout)));
+
+                Assert.AreEqual("01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout)));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script fight.lua started",
+                    "[script] Information: peace\tfalse\tThe character isn't in melee mode.\t0",
+                    "[script] Information: false\tYou can't enter missile mode while wielding the Acid Great Star Mace",
+                    "[script] Information: true\tmelee",
+                    "[script] Information: false\tYou must select a valid combat target before attacking\t0",
+                    "[script] Information: true\tActionCancelled\t2",
+                    "[script] Information: false\ttimed out\t0",
+                    "[script] Information: true\tpeace",
+                    "[script] Information: Script fight.lua finished",
+                }, log.Entries);
+
+                Assert.IsFalse(client.Combat.IsAttackPending);
+                await client.DisposeAsync();
+            }
+        }
+
+        /// <summary>
+        /// Starts a script, and gives it the server's messages as whoever runs a script does.
+        /// </summary>
+        private Script Start(GameClient client, NamedLog log, string name, string source)
+        {
+            var path = Path.Combine(directory, name);
+            File.WriteAllText(path, source);
+
+            var script = new Script(client, path, log.Create("script"));
+
+            _ = Task.Run(async () =>
+            {
+                await foreach (var message in client.Messages.ReadAllAsync())
+                    script.OnMessage(message);
+            });
+
+            script.Start();
+            return script;
+        }
+    }
+}

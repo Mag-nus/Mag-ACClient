@@ -36,6 +36,14 @@ namespace Mag_ACClient.Core.Scripting
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
 
+        // What a timer's turn is called among the events. It isn't an event a script can ask for by name.
+        private const string TimerEvent = "timer";
+
+        /// <summary>
+        /// The least time between two things a script sends the server, until the script sets its own.
+        /// </summary>
+        public static readonly TimeSpan DefaultCommandDelay = TimeSpan.FromSeconds(0.1);
+
         private const string LibraryPrefix = "Lua-CSharp: ";
 
         private readonly GameClient client;
@@ -51,6 +59,8 @@ namespace Mag_ACClient.Core.Scripting
         private readonly Dictionary<string, LuaFunction> handlers = new Dictionary<string, LuaFunction>();
         private readonly List<Waiter> waiters = new List<Waiter>();
 
+        private readonly long startTimestamp;
+
         private LuaState state;
         private Task running = Task.CompletedTask;
         private ScriptStatus status;
@@ -58,6 +68,11 @@ namespace Mag_ACClient.Core.Scripting
         private bool mainReturned;
         private bool hasLoggedOut;
         private int dropped;
+        private int timers;
+
+        // Changed only by the script's own code, which runs one piece at a time.
+        private TimeSpan commandDelay = DefaultCommandDelay;
+        private TimeSpan? lastCommand;
 
         /// <param name="client">The client of the character the script is for.</param>
         /// <param name="path">The script's file. It is read when the script is started.</param>
@@ -67,6 +82,7 @@ namespace Mag_ACClient.Core.Scripting
             this.client = client;
             this.logger = logger ?? NullLogger.Instance;
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            startTimestamp = this.timeProvider.GetTimestamp();
             Path = path;
 
             events = Channel.CreateBounded<PendingEvent>(new BoundedChannelOptions(MaxPendingEvents)
@@ -180,7 +196,7 @@ namespace Mag_ACClient.Core.Scripting
 
             if (hearsChat && ChatMessage.TryRead(message, out var chat))
             {
-                events.Writer.TryWrite(new PendingEvent(ChatEvent, ScriptValues.FromChat(chat), null));
+                events.Writer.TryWrite(new PendingEvent(ChatEvent, ScriptValues.FromChat(chat), null, null, default));
                 return false;
             }
 
@@ -194,13 +210,75 @@ namespace Mag_ACClient.Core.Scripting
                 !ConfirmationRequest.TryParse(data, out var request))
                 return false;
 
-            events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), answers ? results => Answer(request, results) : null));
+            events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), null,
+                answers ? results => Answer(request, results) : null, default));
+
             return answers;
         }
 
         // ---------------------------------------------------------------- for the script's functions
 
         internal CancellationToken StopToken => stop.Token;
+
+        /// <summary>
+        /// How long the script has been going.
+        /// </summary>
+        internal TimeSpan Elapsed => timeProvider.GetElapsedTime(startTimestamp);
+
+        /// <summary>
+        /// The least time between two things the script sends the server.
+        /// </summary>
+        internal TimeSpan CommandDelay
+        {
+            get => commandDelay;
+            set => commandDelay = value;
+        }
+
+        /// <summary>
+        /// Waits until the script may send the server its next command: no sooner than the command delay after the last one.
+        /// Each caller takes the next turn, so two pieces of the script that send at once still go out a delay apart.
+        /// </summary>
+        internal async ValueTask PaceAsync()
+        {
+            var now = Elapsed;
+            var turnAt = lastCommand is TimeSpan last && last + commandDelay > now ? last + commandDelay : now;
+            lastCommand = turnAt;
+
+            if (turnAt > now)
+            {
+                await WaitOutOfTurnAsync(async token =>
+                {
+                    await Task.Delay(turnAt - now, timeProvider, token).ConfigureAwait(false);
+                    return true;
+                }).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Calls a function of the script's again and again, each time the period after its last call ended, and returns what stops that.
+        /// The calls take their turn with the script's event handlers.
+        /// </summary>
+        internal Action StartTimer(TimeSpan period, LuaFunction function)
+        {
+            var cancel = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+
+            lock (sync)
+                timers++;
+
+            _ = RunTimerAsync(period, function, cancel);
+
+            return () =>
+            {
+                try
+                {
+                    cancel.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // It had already stopped.
+                }
+            };
+        }
 
         /// <summary>
         /// Waits for something on the script's behalf, letting other pieces of the script run meanwhile.
@@ -352,20 +430,24 @@ namespace Mag_ACClient.Core.Scripting
             {
                 await foreach (var pending in events.Reader.ReadAllAsync(stop.Token).ConfigureAwait(false))
                 {
-                    LuaFunction handler;
-
-                    lock (sync)
-                    {
-                        foreach (var waiter in waiters)
-                        {
-                            if (waiter.EventName == pending.Name)
-                                waiter.Arrived.TrySetResult(pending.Arguments);
-                        }
-
-                        handlers.TryGetValue(pending.Name, out handler);
-                    }
+                    // A timer's turn names its function; an event's is whatever the script has set for it by now.
+                    var handler = pending.Function;
 
                     if (handler == null)
+                    {
+                        lock (sync)
+                        {
+                            foreach (var waiter in waiters)
+                            {
+                                if (waiter.EventName == pending.Name)
+                                    waiter.Arrived.TrySetResult(pending.Arguments);
+                            }
+
+                            handlers.TryGetValue(pending.Name, out handler);
+                        }
+                    }
+
+                    if (handler == null || pending.Withdrawn.IsCancellationRequested)
                     {
                         pending.Answered?.Invoke(null);
                         continue;
@@ -377,8 +459,10 @@ namespace Mag_ACClient.Core.Scripting
                     try
                     {
                         // A handler has a thread of its own, since the script's main part may be in the middle of a wait.
+                        var arguments = pending.Arguments == null ? Array.Empty<LuaValue>() : new LuaValue[] { pending.Arguments };
+
                         using (var thread = state.CreateThread())
-                            results = await thread.CallAsync(handler, new LuaValue[] { pending.Arguments }, stop.Token).ConfigureAwait(false);
+                            results = await thread.CallAsync(handler, arguments, stop.Token).ConfigureAwait(false);
                     }
                     finally
                     {
@@ -395,6 +479,33 @@ namespace Mag_ACClient.Core.Scripting
             catch (Exception e)
             {
                 End(ScriptStatus.Failed, Describe(e));
+            }
+        }
+
+        private async Task RunTimerAsync(TimeSpan period, LuaFunction function, CancellationTokenSource cancel)
+        {
+            try
+            {
+                while (true)
+                {
+                    await Task.Delay(period, timeProvider, cancel.Token).ConfigureAwait(false);
+
+                    // The next wait starts when this call is over, so a slow function's calls don't pile up behind it.
+                    var called = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    events.Writer.TryWrite(new PendingEvent(TimerEvent, null, function, _ => called.TrySetResult(), cancel.Token));
+                    await called.Task.WaitAsync(cancel.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            finally
+            {
+                lock (sync)
+                    timers--;
+
+                cancel.Dispose();
+                EndIfIdle();
             }
         }
 
@@ -442,7 +553,7 @@ namespace Mag_ACClient.Core.Scripting
             bool idle;
 
             lock (sync)
-                idle = mainReturned && handlers.Count == 0;
+                idle = mainReturned && handlers.Count == 0 && timers == 0;
 
             if (idle)
                 End(ScriptStatus.Finished, null);
@@ -482,7 +593,10 @@ namespace Mag_ACClient.Core.Scripting
             }
         }
 
-        private readonly record struct PendingEvent(string Name, LuaTable Arguments, Action<LuaValue[]> Answered);
+        /// <param name="Function">What to call, for a timer's turn, or null for an event: the script's handler for it is called.</param>
+        /// <param name="Answered">Told what the call returned, or null if nothing was called.</param>
+        /// <param name="Withdrawn">Cancelled when the call is no longer wanted.</param>
+        private readonly record struct PendingEvent(string Name, LuaTable Arguments, LuaFunction Function, Action<LuaValue[]> Answered, CancellationToken Withdrawn);
 
         private sealed class Waiter
         {

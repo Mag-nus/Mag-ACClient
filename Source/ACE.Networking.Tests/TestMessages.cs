@@ -227,8 +227,11 @@ namespace ACE.Networking.Tests
         /// <summary>
         /// An item with no place in the world: in a container or on a wielder, and a stack if <paramref name="maxStackSize"/> isn't 0.
         /// </summary>
+        /// <param name="validLocations">Where on a character it may go, which with <paramref name="combatUse"/> and <paramref name="priority"/> is
+        /// what a client goes by to wield or wear it.</param>
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
-            ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1)
+            ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
+            CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -249,14 +252,26 @@ namespace ACE.Networking.Tests
                 if (wielderId != 0)
                     flags |= WeenieHeaderFlag.Wielder | WeenieHeaderFlag.CurrentlyWieldedLocation;
 
+                if (combatUse != CombatUse.None)
+                    flags |= WeenieHeaderFlag.CombatUse;
+
+                if (validLocations != EquipMask.None)
+                    flags |= WeenieHeaderFlag.ValidLocations;
+
+                if (priority != 0)
+                    flags |= WeenieHeaderFlag.Priority;
+
                 writer.Write((uint)flags);
                 writer.WriteString16L(name);
                 writer.WritePackedDword(1);
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
-                writer.Write((uint)ItemType.Misc);
+                writer.Write((uint)type);
                 writer.Write(0u);
 
                 writer.Write(value);
+
+                if (combatUse != CombatUse.None)
+                    writer.Write((byte)combatUse);
 
                 if (maxStackSize != 0)
                 {
@@ -267,10 +282,16 @@ namespace ACE.Networking.Tests
                 writer.Write(containerId);
 
                 if (wielderId != 0)
-                {
                     writer.Write(wielderId);
+
+                if (validLocations != EquipMask.None)
+                    writer.Write((uint)validLocations);
+
+                if (wielderId != 0)
                     writer.Write((uint)location);
-                }
+
+                if (priority != 0)
+                    writer.Write((uint)priority);
 
                 writer.Align();
             });

@@ -87,6 +87,10 @@ namespace Mag_ACClient.Core.Scripting
             if (chat.Kind == ChatKind.Room)
                 table["room"] = chat.RoomType.ToString();
 
+            // One of the server's numbered errors, by ACE's name for it: "YoureTooBusy".
+            if (chat.Kind == ChatKind.Error)
+                table["error"] = chat.Error.Error != WeenieError.None ? chat.Error.Error.ToString() : chat.Error.ErrorWithText.ToString();
+
             return table;
         }
 

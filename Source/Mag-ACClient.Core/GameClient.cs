@@ -53,7 +53,8 @@ namespace Mag_ACClient.Core
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
             Chat = new Chat(Session, Character, this.timeProvider);
-            Inventory = new Inventory(Session);
+            Inventory = new Inventory(Session, Objects);
+            Combat = new Combat(Session, Objects);
         }
 
         /// <summary>
@@ -82,6 +83,11 @@ namespace Mag_ACClient.Core
         /// Moves the character's items.
         /// </summary>
         public Inventory Inventory { get; }
+
+        /// <summary>
+        /// The character's combat mode and its attacks.
+        /// </summary>
+        public Combat Combat { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -213,6 +219,7 @@ namespace Mag_ACClient.Core
                 Character.Process(message);
                 Chat.Process(message);
                 Inventory.Process(message);
+                Combat.Process(message);
                 TakeAppraisal(message);
                 messages.Writer.TryWrite(message);
             }
@@ -252,6 +259,7 @@ namespace Mag_ACClient.Core
         private void ForgetRequests()
         {
             Inventory.Reset();
+            Combat.Reset();
 
             lock (appraisalGate)
             {

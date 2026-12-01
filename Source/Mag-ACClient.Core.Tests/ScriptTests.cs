@@ -226,7 +226,9 @@ namespace Mag_ACClient.Core.Tests
                     print(#world.objects({ within = 10 }), #world.objects({ kind = 'portal' }), world.find('portal'), world.find('portal', { partial = true }).name)
                     print(world.get(crier.id).name, world.get(12345))
 
-                    print(inventory.drop(sword))
+                    print(inventory.drop('nosuch'))
+                    print(inventory.drop('*bow*'), inventory.pick_up('Iron Sword'))
+                    print(inventory.drop('iron*'))
                     print(inventory.pick_up(sword.id))");
 
                 // It drops the sword, and the server says the sword is on the ground.
@@ -254,6 +256,8 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: portal\tPortal to Town\t30",
                     "[script] Information: 1\t1\tnil\tPortal to Town",
                     "[script] Information: Town Crier\tnil",
+                    "[script] Information: false\tnothing carried is called 'nosuch'",
+                    "[script] Information: false\tfalse\tnothing nearby is called 'Iron Sword'",
                     "[script] Information: true",
                     "[script] Information: false\tYoureTooBusy",
                     "[script] Information: Script things.lua finished",
@@ -261,6 +265,100 @@ namespace Mag_ACClient.Core.Tests
 
                 await client.DisposeAsync();
             }
+        }
+
+        [TestMethod]
+        public async Task WhatAScriptSends_GoesOutACommandDelayApart()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                // Three lines at once take two delays, and with no delay none. The clock counts from the script's start.
+                var log = new NamedLog();
+                var script = Start(client, log, "pace.lua", @"
+                    print(command_delay(), now() < 5, character.in_portal_space())
+                    local t = now()
+                    chat.say('a') chat.say('b') chat.send('c')
+                    local took = now() - t
+                    print(took >= 0.19, took < 2)
+
+                    print(command_delay(0))
+                    t = now()
+                    chat.say('d') chat.say('e')
+                    print(now() - t < 0.09)");
+
+                for (var i = 0; i < 5; i++)
+                    await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script pace.lua started",
+                    "[script] Information: 0.1\ttrue\tfalse",
+                    "[script] Information: true\ttrue",
+                    "[script] Information: 0",
+                    "[script] Information: true",
+                    "[script] Information: Script pace.lua finished",
+                }, log.Entries);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task ATimer_CallsItsFunction_UntilItIsStopped()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+
+                // The timer keeps the script going after its last line, and stopping the last timer ends it.
+                var log = new NamedLog();
+                var script = Start(client, log, "timer.lua", @"
+                    local count = 0
+                    local stop
+                    stop = every(0.03, function()
+                        count = count + 1
+                        print('tick', count)
+                        sleep(0.01)
+                        if count == 3 then stop() stop() end
+                    end)
+                    print('end of the file')");
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script timer.lua started",
+                    "[script] Information: end of the file",
+                    "[script] Information: tick\t1",
+                    "[script] Information: tick\t2",
+                    "[script] Information: tick\t3",
+                    "[script] Information: Script timer.lua finished",
+                }, log.Entries);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public void ANameWithAStar_IsAPattern()
+        {
+            Assert.IsTrue(ObjectSearch.FitsPattern("Relic Alduressa Sollerets", "Relic*"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("Leather Boots", "*boots*"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("Acid Great Star Mace", "*Mace*"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("Acid Great Star Mace", "acid*star*mace"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("Mace", "*Mace*"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("", "*"));
+            Assert.IsTrue(ObjectSearch.FitsPattern("anything", "**"));
+
+            Assert.IsFalse(ObjectSearch.FitsPattern("A Relic", "Relic*"));
+            Assert.IsFalse(ObjectSearch.FitsPattern("Leather Boot", "*Boots*"));
+            Assert.IsFalse(ObjectSearch.FitsPattern("Acid Great Star Mace", "*Star"));
+            Assert.IsFalse(ObjectSearch.FitsPattern("Mace", "Mace?"));
         }
 
         [TestMethod]
@@ -275,8 +373,12 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("own.lua:1: no arrows left", await FailAsync(client, "own.lua", "error('no arrows left')"));
                 Assert.AreEqual("sleep.lua:3: bad argument #1 to 'sleep' (a number expected, got string)", await FailAsync(client, "sleep.lua", "\n\nsleep('soon')"));
                 Assert.AreEqual("find.lua:1: bad argument #1 to 'world.find' (text expected, got nothing)", await FailAsync(client, "find.lua", "world.find()"));
-                Assert.AreEqual("drop.lua:1: bad argument #1 to 'inventory.drop' (an object, or an object's ID expected, got string)",
-                    await FailAsync(client, "drop.lua", "inventory.drop('sword')"));
+                Assert.AreEqual("drop.lua:1: bad argument #1 to 'inventory.drop' (an object, or an object's ID expected, got boolean)",
+                    await FailAsync(client, "drop.lua", "inventory.drop(true)"));
+                Assert.AreEqual("every.lua:1: bad argument #1 to 'every' (a number of seconds, more than 0 expected, got number)",
+                    await FailAsync(client, "every.lua", "every(0, print)"));
+                Assert.AreEqual("delay.lua:1: bad argument #1 to 'command_delay' (a number of seconds, from 0 to 3600 expected, got number)",
+                    await FailAsync(client, "delay.lua", "command_delay(-1)"));
                 Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation'; 'tell' isn't, and expected, got string)",
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",

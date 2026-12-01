@@ -42,7 +42,10 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
-- [ ] Scripts: `use` and `give`, then cast, combat, fellowship, trade and vendors, each from the retail client.
+- [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
+- [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. The load test's attacks wait on it.
+- [ ] Scripts: `use` and `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
+- [ ] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestones 4–5 in the plan: movement, the remaining commands.

@@ -35,6 +35,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the network tests' helpers |
 | `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
 | `scripts/` | Example Lua scripts. `docs/Scripting.md` lists what a script can do. |
+| `loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |

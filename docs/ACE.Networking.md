@@ -254,6 +254,16 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - The `0x276` event, with the same type and context, withdraws a question: the retail client takes its dialog away.
 - In 181 captures all 52 questions and 34 withdrawals read to their last byte, and the client's 52 answers are rebuilt byte for byte.
 
+**Fighting** (`ClientCombatSystem`, `CM_Combat`)
+
+- **Mode:** the client changes its own combat mode at once and sends `ChangeCombatMode` (`0x53`: the mode, 1 peace, 2 melee, 4 missile, 8 magic). It waits for no answer. It refuses a mode the wielded weapon doesn't suit, and any change in portal space (`SetCombatMode`, `CompatibleCombatMode`). The server can set the mode through the character's `CombatMode` property.
+- **A melee attack** is `TargetedMeleeAttack` (`0x08`: target, height 1 to 3, power 0 to 1), sent only in melee mode (`ExecuteAttack`).
+- **The server answers** with `CombatCommenceAttack` (`0x1B8`, nothing in it) as each blow begins and `AttackDone` (`0x1A7`: an error) as it ends.
+- **Repeating is the server's work.** With the repeat-attacks option on, the client sends nothing between blows. An `AttackDone` with an error ends the repeating, and the client then sends `CancelAttack` (`0x1B7`, nothing in it) (`HandleAttackDoneEvent`, `AbortAutomaticAttack`).
+- **Selecting a creature** sends `QueryHealth` (`0x1BF`: the creature), and the server then sends `UpdateHealth` (`0x1C0`: the creature, and its health from 0 to 1) as it changes (`gmToolbarUI::HandleSelectionChanged`).
+- **Wearing and wielding by use** (`ItemHolder::DetermineUseResult`, `CPlayerSystem::AutoWear`, `AutoWield`): clothing and armor send `GetAndWieldItem` with the whole of where the item may go; a weapon sends the part of that within `0x3500000`, after the client has put what is in the way in the pack.
+- In 120 captures the four actions are rebuilt byte for byte and the two events read to their last byte.
+
 **The client's own position** (`SmartBox::HandleReceivedPosition`, `CPhysicsObj::newer_event`, `SmartBox::BlipPlayer`, `SmartBox::TeleportPlayer`)
 
 - The client is the one that knows where its own character is. A position update from the server moves it in two cases only.
@@ -345,6 +355,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Objects: `MotionUpdate` and `MotionData`, `StateUpdate`, `ParentUpdate` and `AppearanceUpdate`. `MotionData` also reads the movement bytes of an object's creation.
   - Items and appraisal: `InventoryMessages` writes the three item actions' arguments, `ItemMoveFailed` reads the refusal, and `Appraisal` the appraisal with its armor, creature, weapon and hook parts.
   - Questions: `ConfirmationRequest` and `ConfirmationDone` read the server's, and `ConfirmationMessages` writes the answer.
+  - Fighting: `CombatMessages` writes the mode change, the melee attack and the health query; `AttackDone` and `HealthUpdate` read the server's answers.
   - Text is read and written as Windows-1252 (`WireText`), with a faster path for ASCII.
   - A message that is cut short, or has a count it can't hold, is refused.
 - **`LocalPort` and `LocalAddress`** (options): where the socket is bound. `LocalInterface` picks the address as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).

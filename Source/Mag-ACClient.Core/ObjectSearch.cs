@@ -6,6 +6,7 @@ namespace Mag_ACClient.Core
     /// <summary>
     /// Finds objects by where they are and what they are called, for scripts and commands.
     /// Names are matched as Mag-Tools matches them: the whole name first, whatever its case, and then, if asked, any name that has the text in it.
+    /// A name with a * in it is a pattern, in which each * stands for any run of characters: "Relic*", "*Boots*".
     /// </summary>
     public static class ObjectSearch
     {
@@ -90,14 +91,76 @@ namespace Mag_ACClient.Core
 
             foreach (var known in among)
             {
-                if (string.Equals(known.Name, name, StringComparison.OrdinalIgnoreCase))
+                if (IsNamed(known, name))
                     return known;
 
-                if (partial && close == null && known.Name != null && known.Name.Contains(name, StringComparison.OrdinalIgnoreCase))
+                if (close == null && IsNamedLike(known, name, partial))
                     close = known;
             }
 
             return close;
+        }
+
+        /// <summary>
+        /// Whether the object's whole name is the text, whatever its case.
+        /// </summary>
+        public static bool IsNamed(KnownObject known, string name)
+        {
+            return string.Equals(known.Name, name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Whether the object's name fits a pattern, or, if a part will do, has the text in it.
+        /// </summary>
+        public static bool IsNamedLike(KnownObject known, string name, bool partial)
+        {
+            if (known.Name == null)
+                return false;
+
+            if (name.Contains('*'))
+                return FitsPattern(known.Name, name);
+
+            return partial && known.Name.Contains(name, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Whether text fits a pattern in which each * stands for any run of characters, none included. Case doesn't count.
+        /// </summary>
+        public static bool FitsPattern(string text, string pattern)
+        {
+            var t = 0;
+            var p = 0;
+            var star = -1;
+            var afterStar = 0;
+
+            while (t < text.Length)
+            {
+                if (p < pattern.Length && pattern[p] == '*')
+                {
+                    // Try the star as nothing first, and come back here to let it take one more character each time the rest doesn't fit.
+                    star = p++;
+                    afterStar = t;
+                }
+                else if (p < pattern.Length && char.ToUpperInvariant(pattern[p]) == char.ToUpperInvariant(text[t]))
+                {
+                    p++;
+                    t++;
+                }
+                else if (star >= 0)
+                {
+                    p = star + 1;
+                    t = ++afterStar;
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            while (p < pattern.Length && pattern[p] == '*')
+                p++;
+
+            return p == pattern.Length;
         }
 
         private static int ByName(KnownObject a, KnownObject b)

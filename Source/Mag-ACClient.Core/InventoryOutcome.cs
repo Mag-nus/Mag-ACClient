@@ -22,5 +22,10 @@ namespace Mag_ACClient.Core
         /// The retail client says "You can only move or use one item at a time".
         /// </summary>
         Busy,
+
+        /// <summary>
+        /// Nothing was sent, because the retail client wouldn't ask the server for this, and <see cref="EquipResult.Message"/> says why.
+        /// </summary>
+        Declined,
     }
 }

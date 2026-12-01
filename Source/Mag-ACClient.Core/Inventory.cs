@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -24,15 +25,26 @@ namespace Mag_ACClient.Core
     {
         private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
 
+        // The places a weapon is held: melee, missile, held and two-handed. retail: CInvSlotModule's weaponReadySlot
+        private const EquipMask WeaponSlot = (EquipMask)0x3500000;
+
+        // Clothing, armor and a cloak, which are worn in layers. retail: CPlayerSystem::AutoWearIsLegal
+        private const EquipMask WornInLayers = (EquipMask)0x8007FFF;
+
+        // How many things in the way the client will put in the pack for one item: a weapon, then a shield or the ammunition.
+        private const int MostUnblocking = 3;
+
         private readonly ClientSession session;
+        private readonly ObjectTable objects;
         private readonly Lock gate = new Lock();
 
         private uint pendingItem;
         private TaskCompletionSource<InventoryResult> pending;
 
-        internal Inventory(ClientSession session)
+        internal Inventory(ClientSession session, ObjectTable objects)
         {
             this.session = session;
+            this.objects = objects;
         }
 
         /// <summary>
@@ -74,6 +86,125 @@ namespace Mag_ACClient.Core
         public Task<InventoryResult> WieldAsync(uint itemId, EquipMask location)
         {
             return RequestAsync(itemId, GameActionType.GetAndWieldItem, InventoryMessages.GetAndWieldItem(itemId, location));
+        }
+
+        /// <summary>
+        /// Wears or wields an item the character carries, as the retail client does when its player uses the item.
+        /// Clothing and armor go on wherever they fit, unless something worn is in the way.
+        /// A weapon goes in the hand: what is in the way of it, a weapon or a shield or ammunition of another kind, is put in the pack first, one
+        /// request at a time.
+        /// Jewelry, shields and ammunition aren't done yet, and nor are stacks, which the retail client merges or splits.
+        /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
+        /// </summary>
+        public async Task<EquipResult> EquipAsync(uint itemId)
+        {
+            var playerId = session.CharacterId;
+
+            for (var round = 0; ; round++)
+            {
+                if (!objects.TryGet(itemId, out var item) || !IsCarried(item, playerId))
+                    return EquipResult.Declined("The character doesn't carry that.");
+
+                if (item.WielderId == playerId)
+                    return EquipResult.Declined($"The {item.Name} is already being worn");
+
+                var valid = item.Weenie.ValidLocations;
+                var wielded = objects.GetWielded(playerId);
+
+                // retail: anything with a use in combat, a caster, or an item marked to be wielded when used goes to the hand.
+                var isForTheHand = item.Weenie.CombatUse != CombatUse.None || (item.Weenie.Type & ItemType.Caster) != 0 ||
+                    (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
+
+                if (!isForTheHand)
+                {
+                    if ((valid & WornInLayers) == 0)
+                        return EquipResult.Declined($"This client doesn't put on the {item.Name} yet: only clothing, armor and weapons.");
+
+                    // retail: nothing may be worn over the same layer of the same part of the body.
+                    foreach (var worn in wielded)
+                    {
+                        if ((worn.WieldLocation & WornInLayers) != 0 && (worn.Weenie.Priority & item.Weenie.Priority) != 0)
+                            return EquipResult.Declined($"You must remove your {worn.Name} to wear that");
+                    }
+
+                    // The whole of where it may go: the server works out which parts it covers.
+                    return EquipResult.From(await WieldAsync(itemId, valid).ConfigureAwait(false));
+                }
+
+                var hand = valid & WeaponSlot;
+                if (hand == 0)
+                    return EquipResult.Declined($"This client doesn't wield the {item.Name} yet: only weapons that go in the hand.");
+
+                var blocker = FindBlocker(item, wielded);
+                if (blocker == null)
+                    return EquipResult.From(await WieldAsync(itemId, hand).ConfigureAwait(false));
+
+                if (round >= MostUnblocking)
+                    return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
+
+                // retail: "Moving %s to your backpack", and the wielding is tried again when the server has moved it.
+                var moved = await PutInContainerAsync(blocker.Id, playerId).ConfigureAwait(false);
+                if (moved.Outcome != InventoryOutcome.Moved)
+                    return EquipResult.From(moved);
+            }
+        }
+
+        /// <summary>
+        /// Takes off something the character wears or wields, into its main pack, as the retail client does when its player uses the item.
+        /// retail: CPlayerSystem::PlaceInBackpack
+        /// </summary>
+        public async Task<EquipResult> UnequipAsync(uint itemId)
+        {
+            var playerId = session.CharacterId;
+
+            if (!objects.TryGet(itemId, out var item) || item.WielderId != playerId)
+                return EquipResult.Declined("The character isn't wearing or wielding that.");
+
+            return EquipResult.From(await PutInContainerAsync(itemId, playerId).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// What the character wields that has to come off before a weapon can go in its hand, or null.
+        /// retail: CPlayerSystem::AutoWield, ACCWeenieObject::BlocksUseOfShield
+        /// </summary>
+        private static KnownObject FindBlocker(KnownObject weapon, List<KnownObject> wielded)
+        {
+            KnownObject shield = null;
+            KnownObject ammunition = null;
+
+            foreach (var worn in wielded)
+            {
+                if ((worn.WieldLocation & WeaponSlot) != 0)
+                    return worn;
+
+                if ((worn.WieldLocation & EquipMask.Shield) != 0)
+                    shield = worn;
+                else if ((worn.WieldLocation & EquipMask.MissileAmmo) != 0)
+                    ammunition = worn;
+            }
+
+            // A launcher that takes ammunition, a two-handed weapon and a caster leave no hand for a shield.
+            var needsBothHands = weapon.Weenie.CombatUse == CombatUse.Missile && weapon.Weenie.AmmoType != 0 || weapon.Weenie.CombatUse == CombatUse.TwoHanded ||
+                (weapon.Weenie.Type & ItemType.Caster) != 0;
+
+            if (shield != null && needsBothHands)
+                return shield;
+
+            if (ammunition != null && weapon.Weenie.AmmoType != 0 && ammunition.Weenie.AmmoType != weapon.Weenie.AmmoType)
+                return ammunition;
+
+            return null;
+        }
+
+        /// <summary>
+        /// Whether the character has the item on it: in its pack or a side pack, or worn.
+        /// </summary>
+        private bool IsCarried(KnownObject item, uint playerId)
+        {
+            if (item.ContainerId == playerId || item.WielderId == playerId)
+                return true;
+
+            return item.ContainerId != 0 && objects.TryGet(item.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
         /// <summary>
