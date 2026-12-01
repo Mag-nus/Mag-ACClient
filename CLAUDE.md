@@ -2,6 +2,14 @@
 
 An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.*`). The root `../CLAUDE.md` applies too. This file holds this repo's additions.
 
+## Three clients
+
+They share `Source/Mag-ACClient.Core`. What they send is the same in each.
+
+- `Mag-ACClient-cli`: headless, for load tests and scripted characters. Many accounts, characters and scripts at once.
+- `Mag-ACClient-tui`: a full-screen terminal client. One account, one character.
+- `Mag-ACClient`: the graphical client. One account, one character.
+
 ## Retail defines the client's behavior
 
 - The retail client decides which messages the client sends, in what order, how often and in what format. ACE's libraries do the work.
@@ -35,12 +43,12 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
-- Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`. Other AC clients: `docs/REFERENCES.md`.
+- Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 
 ## Build
 
-`dotnet build Source/Mag-ACClient-cli.slnx` for the command-line client. `Source/Mag-ACClient.slnx` is the UI client's solution. Solution files go in `Source/`. All projects target net10.0.
+`dotnet build Source/Mag-ACClient-cli.slnx` for the headless client. `Source/Mag-ACClient-tui.slnx` and `Source/Mag-ACClient.slnx` are the terminal and graphical clients' solutions. Solution files go in `Source/`. All projects target net10.0.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 

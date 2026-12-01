@@ -15,7 +15,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 ## Next
 
 1. `ACE.Networking` library, built in ACE in three PRs. Plan: [ACE.Networking.md](ACE.Networking.md); PR sequence: [ACE.Networking-migration.md](ACE.Networking-migration.md).
-2. Headless client `Mag-ACClient-cli`. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
+2. Headless client `Mag-ACClient-cli`, for load tests and scripted characters. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
+3. Terminal client `Mag-ACClient-tui`, for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 
 ## ACE.Networking: connect and log in
 
@@ -35,7 +36,12 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Headless client: Mag-ACClient-cli
 
 - [x] Document `acclient.exe`'s command-line arguments (in the plan).
-- [ ] Milestones 1–6 in the plan.
+- [ ] Milestones 1–5 in the plan.
+
+## Terminal client: Mag-ACClient-tui
+
+- [ ] Choose the terminal library (candidates are in the plan).
+- [ ] Milestones 1–5 in the plan.
 
 ## Entering the world
 
@@ -63,7 +69,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Rendering and UI
 
 - [ ] Choose a rendering stack.
-- [ ] Texture decoding to raw pixels, without `System.Drawing`, so the UI client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
+- [ ] Texture decoding to raw pixels, without `System.Drawing`, so the graphical client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
 - [ ] Terrain and buildings from `client_cell_1.dat`.
 - [ ] Models and animations from `client_portal.dat`.
 - [ ] UI: chat, character info, inventory.

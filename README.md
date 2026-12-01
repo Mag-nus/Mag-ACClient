@@ -16,10 +16,11 @@ When the work turns up a discrepancy or bug in ACE's code, we fix it in ACE too.
 
 ## Platforms
 
-Both clients are cross-platform:
+There are three clients, all cross-platform:
 
-- **Mag-ACClient-cli**, built first: Linux and Windows.
-- **The UI client**, later: Linux and Windows, and possibly web and mobile.
+- **Mag-ACClient-cli**, built first: headless, for load tests and scripted characters, with many accounts, characters and scripts at once. Linux and Windows.
+- **Mag-ACClient-tui**: a full-screen terminal client for one account and one character. Linux and Windows.
+- **Mag-ACClient**, the graphical client, later: one account and one character. Linux and Windows, and possibly web and mobile.
 
 So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platform notes](#platform-notes)). Web and mobile also need trim-safe code. Browsers can't send raw UDP, so a web client would need a relay to reach a server.
 
@@ -27,18 +28,19 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 
 | Path | Contents |
 |---|---|
-| `Source/` | The projects, and a solution file for each client: `Mag-ACClient-cli.slnx` and `Mag-ACClient.slnx` |
-| `Source/Mag-ACClient-cli/` | The command-line client. A placeholder so far. |
-| `Source/Mag-ACClient/` | The UI client, to come. A placeholder so far. |
+| `Source/` | The projects, and a solution file for each client: `Mag-ACClient-cli.slnx`, `Mag-ACClient-tui.slnx` and `Mag-ACClient.slnx` |
+| `Source/Mag-ACClient-cli/` | The headless client. A placeholder so far. |
+| `Source/Mag-ACClient-tui/` | The terminal client. A placeholder so far. |
+| `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Source/ACE.Networking/` | The network protocol. `Common/` is from ACE; `Client/` is the client side, written here. |
 | `Source/ACE.Networking.Tests/` | Tests for the client side, including runs over retail packet captures |
-| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient` and the table of objects it knows. Shared by the command-line client and a future graphical one. |
+| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient` and the table of objects it knows. Shared by the three clients. |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, which use the network tests' helpers |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
 
 ## Requirements
@@ -56,7 +58,7 @@ dotnet build Source/Mag-ACClient-cli.slnx
 dotnet run --project Source/Mag-ACClient-cli
 ```
 
-Or open `Source/Mag-ACClient-cli.slnx` in Visual Studio. The UI client has its own solution, `Source/Mag-ACClient.slnx`.
+Or open `Source/Mag-ACClient-cli.slnx` in Visual Studio. The terminal and graphical clients have their own solutions, `Source/Mag-ACClient-tui.slnx` and `Source/Mag-ACClient.slnx`.
 
 ## Platform notes
 

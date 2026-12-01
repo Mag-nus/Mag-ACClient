@@ -1,8 +1,10 @@
 # Mag-ACClient-cli plan
 
-A headless, command-line Asheron's Call client. Built on [ACE.Networking](ACE.Networking.md).
+A headless, command-line Asheron's Call client for load tests and unattended characters: many accounts, characters and scripts in one process. Built on `Mag-ACClient.Core` and [ACE.Networking](ACE.Networking.md).
 
-**Status:** planned, not started.
+It has no interface to play through. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
+
+**Status:** planned. The project is a placeholder.
 
 ## Use cases
 
@@ -13,12 +15,13 @@ A headless, command-line Asheron's Call client. Built on [ACE.Networking](ACE.Ne
 ## Goals
 
 - Behave like the retail client on the wire: the same messages, order, timing and format. [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE) is the reference, and ACE's libraries do the work. See [Retail behavior](#retail-behavior).
+- Many accounts and characters at once, each with its own script.
 - Low memory and CPU per session, so one process can run many sessions.
-- Command line only. No graphics, sound, input devices or movement keys.
+- Command line only. No graphics, sound, input devices or movement keys, and nothing typed while it runs.
 - Runs on Linux and Windows.
 - Same arguments and config files as `acclient.exe`. If the config files prove too restrictive, this may change.
-- `acclient.exe`'s chat and slash commands.
-- Server prompts (character select, yes/no) shown as terminal selectors.
+- `acclient.exe`'s chat and slash commands, for scripts to use.
+- Server prompts (character select, yes/no) answered by a script, or by a default.
 - A scripting engine.
 
 ## Retail behavior
@@ -77,7 +80,6 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 **CLI-only additions** use long names that don't collide with any of the above:
 - `-script <file>`
 - `-clients <n>`, `-accounts <file>`
-- `-noninteractive`
 - `-json`
 
 ## Configuration files
@@ -104,6 +106,8 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 
 ## Chat and slash commands
 
+These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typed.
+
 - **Command parsing matches acclient's `ClientCommunicationSystem`:**
   - The 116 command tokens and their aliases, listed in `../acclient-AI-RE/2013-09 11.4186/docs/08-client-core.md` §5.
   - The Turbine chat rooms registered in `StartupTurbineChatSystem`: `general`/`cg`, `trade`/`ct`, `lfg`/`clfg`, `roleplay`/`crp`, `society`/`soc`, `olthoi`/`o`.
@@ -118,35 +122,25 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
   | `SetAfkMode`, `AddFriend`, `ModifyCharacterSquelch` | afk, friends, squelch |
   | `QueryAge`, `QueryBirth` | age, birth |
 
-- **Receiving:** `HearSpeech`, `HearRangedSpeech`, `EmoteText`, `SoulEmote`, the `Tell` and `ChannelBroadcast` events, `TurbineChat`, `ServerMessage` and `CommunicationTransientString`. Each is colored by its chat type.
+- **Receiving:** `HearSpeech`, `HearRangedSpeech`, `EmoteText`, `SoulEmote`, the `Tell` and `ChannelBroadcast` events, `TurbineChat`, `ServerMessage` and `CommunicationTransientString`. Each carries its chat type.
 - **Implementation order:**
   1. say, tell, reply and the chat rooms.
   2. Fellowship and allegiance channels, emote, afk.
   3. friends, squelch, age, birth, loc.
   4. Everything else.
-- **CLI-only commands:** `/quit` and `/logout`. Neither name is an acclient command.
+- **Commands of our own:** `/quit` and `/logout`. Neither name is an acclient command.
 - **Open:** what acclient does with an unknown `/` command. Check in `ClientCommunicationSystem::DoCommand` and match it.
 
 ## Prompts
 
-Server prompts become an inline selector: arrow keys or number keys, then Enter.
+The CLI never asks anyone. A script handler answers a prompt if it has one, and otherwise the default applies. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
 
-| Server sends | Prompt | Reply |
-|---|---|---|
-| `CharacterList` | Pick a character, unless `-user` was given | `CharacterEnterWorldRequest` |
-| `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes / No | `ConfirmationResponse` |
-| `CharacterError`, `PopupString` | Message; Enter dismisses | — |
-| Trade, vendor, books | Later | — |
-
-**Non-interactive** (no TTY, `-noninteractive`, or a script is attached):
-- A script handler answers a prompt if it has one.
-- Otherwise the default applies: decline confirmations, and exit with an error if the character list arrives without `-user`.
-
-**Terminal layout:**
-- One component owns the terminal. Output scrolls above a single input line, and incoming text redraws that line so typing isn't garbled.
-- While a selector is open, output is buffered and then flushed.
-- Spectre.Console handles colors and rendering. Its core library is listed as AOT-compatible; avoid `Spectre.Console.Cli`, which isn't.
-- The line editor, with history and tab completion of commands and names, is our own.
+| Server sends | Question | Default | Reply |
+|---|---|---|---|
+| `CharacterList` | Which character | The one `-user` or the accounts file names; without one, exit with an error | `CharacterEnterWorldRequest` |
+| `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No | `ConfirmationResponse` |
+| `CharacterError`, `PopupString` | None; it is logged | — | — |
+| Trade, vendor, books | Later | — | — |
 
 ## Scripting
 
@@ -177,7 +171,8 @@ Server prompts become an inline selector: arrow keys or number keys, then Enter.
 ## Multi-client and efficiency
 
 - **Many sessions per process:**
-  - `-clients <n>` with one account, or `-accounts <file>` with one account and character per line.
+  - `-clients <n>` with one account, or `-accounts <file>` with one account, character and script per line.
+  - Each session runs its own script, so different characters can do different things in one run.
   - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
 - **World state is tracked at a chosen level.** Load tests can track only their own character.
@@ -194,21 +189,21 @@ Server prompts become an inline selector: arrow keys or number keys, then Enter.
 
 ## Projects
 
-- **`Source/Mag-ACClient.Core`:** client logic shared with the future graphical client. It covers the login flow, message handling, world state and slash-command parsing.
+- **`Source/Mag-ACClient.Core`:** client logic shared by the three clients. It covers the login flow, message handling, world state, slash-command parsing, prompts and scripting.
   - It has `GameClient`, which wraps a session, and the object table (`ObjectTable`). Its tests are in `Source/Mag-ACClient.Core.Tests`.
   - The login flow is `ClientSession`, in `Source/ACE.Networking/Client`, next to the protocol it follows. `GameClient` uses it.
-- **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, terminal UI, scripting and multi-client mode.
+- **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, multi-client mode and output.
   - The project exists, and its solution is `Source/Mag-ACClient-cli.slnx`. The program is a placeholder.
-- **`Source/Mag-ACClient`:** the UI client, later, with its own solution.
+- **`Source/Mag-ACClient-tui`:** the terminal client for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
+- **`Source/Mag-ACClient`:** the graphical client, later, with its own solution.
 
 ## Milestones
 
-1. Arguments and config. Log in, show the character select prompt and enter the world.
-2. Chat: send and display say, tells and chat rooms, plus the first group of slash commands.
-3. Confirmations and popups.
-4. Scripting, non-interactive mode, JSON output.
-5. Multi-client mode; measure memory and CPU against a local ACE server.
-6. Remaining slash commands, then trade and vendors.
+1. Arguments and config. Log in and enter the world as the character `-user` names.
+2. Chat in Core: say, tells and chat rooms, plus the first group of slash commands.
+3. Scripting, prompt handlers, JSON output and exit codes.
+4. Multi-client mode, with an accounts file and a script for each session; measure memory and CPU against a local ACE server.
+5. Remaining slash commands, then trade and vendors.
 
 ## Open questions
 
