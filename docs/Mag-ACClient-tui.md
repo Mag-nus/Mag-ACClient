@@ -2,7 +2,7 @@
 
 A terminal client for one account and one character, with a full-screen interface. Built on `Mag-ACClient.Core`.
 
-**Status:** written up to scripting. It logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. On Windows it has been started once, which found a fault in its output that is since fixed and not yet seen working there. Scripting is next, with the [CLI](Mag-ACClient-cli.md#scripting).
+**Status:** written up to scripting. It logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. It runs on Windows too. Scripting is next, with the [CLI](Mag-ACClient-cli.md#scripting).
 
 ## The three clients
 
@@ -169,12 +169,12 @@ Colors aren't in the file yet.
   - A lost connection, logging in again, and quitting.
   - The log's view, and the screen rearranging when the terminal changes shape.
 - **The built program in a pseudo-terminal**, on Linux: it took the terminal's other screen, drew, took Ctrl+Q and Enter as keys, and gave the terminal back.
+- **On Windows, 2026-12-01**, by the user: it looks right and works. The first try drew every line-drawing character as three wrong ones, because the console was reading UTF-8 in its own code page; the client now tells the console its output is UTF-8, and puts the console's encoding back when it leaves.
 - **Against an ACE server, 2026-12-01**, one account: the windows filled with the character's vitals and level, its coordinates and heading, eleven creatures and objects nearby, the server's welcome, the inventory with its stacks, the character's attributes and skills, 64 enchantments, and what it wore. A Drudge Sage was examined and its health shown. `/quit` took the character out of the world.
 - **The server's questions against retail captures:** all 52 requests and 34 withdrawals in 181 captures read to their last byte, and the client's 52 answers are rebuilt byte for byte.
 
 **Not done:**
 
-- A good run on Windows. The first try there drew the screen, with every line-drawing character as three wrong ones: the console was reading UTF-8 in its own code page. The client now tells the console its output is UTF-8, and puts the console's encoding back when it leaves. Nobody has looked since.
 - The mouse.
 - Colors in `tui.json`.
 - A filter for the nearby list, and Holtburger's other verbs: approach, follow, target, use, open, talk.

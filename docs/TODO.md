@@ -47,7 +47,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 
 - [x] The terminal layer: our own, with the windows set by `tui.json`.
 - [x] Milestones 1–5 in the plan, as far as Core goes: selection, the eight windows, chat and typed lines, dialog boxes, appraisal.
-- [ ] Run it on Windows.
+- [x] Run it on Windows.
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
 - [ ] Scripting, with the CLI.
 
