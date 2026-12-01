@@ -1,5 +1,6 @@
 using System;
 
+using ACE.Entity.Enum;
 using ACE.Networking.Client.Messages;
 
 namespace Mag_ACClient.Core
@@ -41,7 +42,40 @@ namespace Mag_ACClient.Core
 
         public ushort TeleportSequence { get; private set; }
 
+        /// <summary>
+        /// The container the object is in now, or 0.
+        /// <see cref="Weenie"/> has where it was when it was created.
+        /// </summary>
+        public uint ContainerId { get; private set; }
+
+        /// <summary>
+        /// Who wears or wields the object now, or 0.
+        /// </summary>
+        public uint WielderId { get; private set; }
+
+        /// <summary>
+        /// Where on its wielder the object is now, or none.
+        /// </summary>
+        public EquipMask WieldLocation { get; private set; }
+
+        /// <summary>
+        /// How many are in the stack now, or 0 for an object that doesn't stack.
+        /// </summary>
+        public uint StackSize { get; private set; }
+
+        /// <summary>
+        /// What the object, or the whole stack, is worth now.
+        /// </summary>
+        public uint Value { get; private set; }
+
         public string Name => Weenie.Name;
+
+        // The last sequence applied to each of the values that have one, or null before the first.
+        internal byte? ContainerSequence { get; private set; }
+
+        internal byte? WielderSequence { get; private set; }
+
+        internal byte? StackSequence { get; private set; }
 
         internal static KnownObject From(ObjectCreate created)
         {
@@ -55,6 +89,11 @@ namespace Mag_ACClient.Core
                 InstanceSequence = created.Physics.Sequences.Instance,
                 PositionSequence = created.Physics.Sequences.Position,
                 TeleportSequence = created.Physics.Sequences.Teleport,
+                ContainerId = created.Weenie.ContainerId,
+                WielderId = created.Weenie.WielderId,
+                WieldLocation = created.Weenie.CurrentLocation,
+                StackSize = created.Weenie.StackSize,
+                Value = created.Weenie.Value,
             };
         }
 
@@ -68,6 +107,51 @@ namespace Mag_ACClient.Core
             moved.PositionSequence = positionSequence;
             moved.TeleportSequence = teleportSequence;
             return moved;
+        }
+
+        /// <summary>
+        /// The same object, in another container or on another wielder, or on none.
+        /// </summary>
+        internal KnownObject HeldBy(uint containerId, uint wielderId, EquipMask location)
+        {
+            var held = (KnownObject)MemberwiseClone();
+            held.ContainerId = containerId;
+            held.WielderId = wielderId;
+            held.WieldLocation = location;
+            return held;
+        }
+
+        internal KnownObject WithContainer(uint containerId, byte sequence)
+        {
+            var held = (KnownObject)MemberwiseClone();
+            held.ContainerId = containerId;
+            held.ContainerSequence = sequence;
+            return held;
+        }
+
+        internal KnownObject WithWielder(uint wielderId, byte sequence)
+        {
+            var held = (KnownObject)MemberwiseClone();
+            held.WielderId = wielderId;
+            held.WielderSequence = sequence;
+            return held;
+        }
+
+        /// <summary>
+        /// The same stack, with its sequence noted and, if they are given, a new size and value.
+        /// </summary>
+        internal KnownObject WithStack(byte sequence, uint? stackSize, uint value)
+        {
+            var stack = (KnownObject)MemberwiseClone();
+            stack.StackSequence = sequence;
+
+            if (stackSize.HasValue)
+            {
+                stack.StackSize = stackSize.Value;
+                stack.Value = value;
+            }
+
+            return stack;
         }
     }
 }

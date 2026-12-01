@@ -44,6 +44,29 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void PositionReport_MatchesTheRetailClients()
+        {
+            // From the same capture and world entry as the movement state above: the client's first position report, 5.6 s after it.
+            // The character is where its object create put it, and now stands on the ground.
+            var expected = Convert.FromHexString(
+                "B1F70000" + "0D000000" + "53F70000" +
+                "2F00E7A3" + "DC900543" + "67D71743" + "1F055042" + "D711383F" + "00000000" + "00000000" + "ACEA31BF" +
+                "0508" + "0000" + "0000" + "0000" + "01000000");
+
+            var position = new WorldPosition(0xA3E7002F,
+                new Vector3(BitConverter.ToSingle(expected, 16), BitConverter.ToSingle(expected, 20), BitConverter.ToSingle(expected, 24)),
+                new Quaternion(0, 0, BitConverter.ToSingle(expected, 40), BitConverter.ToSingle(expected, 28)));
+
+            var sequences = new ObjectSequences(Position: 7, Movement: 8, State: 9, Vector: 10, Teleport: 0, ServerControlledMove: 0, ForcePosition: 0, Appearance: 11, Instance: 0x0805);
+
+            var buffer = new byte[MovementMessages.PositionReportLength];
+            var length = MovementMessages.WritePositionReport(buffer, 13, position, sequences, isGrounded: true);
+
+            Assert.AreEqual(MovementMessages.PositionReportLength, length);
+            CollectionAssert.AreEqual(expected, buffer);
+        }
+
+        [TestMethod]
         public void InterrogationResponse_MatchesTheRetailClients()
         {
             // From a retail capture: language 1, then three files with every iteration from 1 up, an empty second list, and zero flags.

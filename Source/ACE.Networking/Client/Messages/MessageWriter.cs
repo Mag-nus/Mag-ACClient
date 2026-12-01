@@ -70,7 +70,7 @@ namespace ACE.Networking.Client.Messages
         /// </summary>
         public void WriteString16(string value)
         {
-            var length = Encoding.Latin1.GetBytes(value, buffer.Slice(Length + 2));
+            var length = WireText.GetBytes(value, buffer.Slice(Length + 2));
             BinaryPrimitives.WriteUInt16LittleEndian(buffer.Slice(Length), (ushort)length);
 
             var size = GetString16Size(length);
@@ -81,6 +81,47 @@ namespace ACE.Networking.Client.Messages
         public static int GetString16Size(int length)
         {
             return (2 + length + 3) & ~3;
+        }
+
+        /// <summary>
+        /// How many bytes <see cref="WriteString16"/> takes for this text.
+        /// </summary>
+        public static int GetString16Size(string value)
+        {
+            return GetString16Size(WireText.GetByteCount(value));
+        }
+
+        /// <summary>
+        /// Writes a count of characters in 1 or 2 bytes, then the characters in 16 bits each, with no padding.
+        /// retail: PStringBase&lt;unsigned short&gt;::Serialize, SB_As32Bit_Compressed::Serialize
+        /// </summary>
+        /// <exception cref="ArgumentException">The text is longer than 16,383 characters.</exception>
+        public void WriteWideString(string value)
+        {
+            if (value.Length > MaxWideStringLength)
+                throw new ArgumentException($"The text can be at most {MaxWideStringLength} characters.", nameof(value));
+
+            if (value.Length < 0x80)
+            {
+                WriteByte((byte)value.Length);
+            }
+            else
+            {
+                WriteByte((byte)(0x80 | (value.Length >> 8)));
+                WriteByte((byte)value.Length);
+            }
+
+            Length += Encoding.Unicode.GetBytes(value, buffer.Slice(Length));
+        }
+
+        /// <summary>
+        /// The longest text whose count still fits in 2 bytes.
+        /// </summary>
+        public const int MaxWideStringLength = 0x3FFF;
+
+        public static int GetWideStringSize(string value)
+        {
+            return (value.Length < 0x80 ? 1 : 2) + (value.Length * 2);
         }
     }
 }

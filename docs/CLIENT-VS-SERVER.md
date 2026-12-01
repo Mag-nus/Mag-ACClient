@@ -46,7 +46,7 @@ Client types are in `Client/Protocol/`. ACE's are in `Common/` unless ACE.Server
 
 | Job | Client | ACE | How they differ |
 |---|---|---|---|
-| Strings with a 16-bit length | `MessageReader.ReadString16`, `MessageWriter.WriteString16` | `ReadString16L` in ACE.Common, `WriteString16L` in `Common/Extensions` | Three encodings for one field. The client uses Latin-1 both ways. ACE writes code page 1252 and reads UTF-8 ([ACE-ISSUES](ACE-ISSUES.md) #10). Latin-1 and 1252 differ in bytes `0x80` to `0x9F`. Only the client reads the 32-bit length form, and only the client counts padding from the start of the message. Which code page retail shows the bytes in isn't traced. |
+| Strings with a 16-bit length | `MessageReader.ReadString16`, `MessageWriter.WriteString16`, `WireText` | `ReadString16L` in ACE.Common, `WriteString16L` in `Common/Extensions` | The client uses code page 1252 both ways, as retail does ([ACE.Networking](ACE.Networking.md#retail-client-behavior), Text), and gets the encoding from `CodePagesEncodingProvider.Instance` without registering it. ACE writes 1252 and reads UTF-8 ([ACE-ISSUES](ACE-ISSUES.md) #10). The login request still uses Latin-1 for the account and password. Only the client reads the 32-bit length form, and only the client counts padding from the start of the message. |
 | Packed IDs and compressed counts | `MessageReader.ReadPackedDataId`, `ReadPackedClassId`, `ReadCompressedUInt32` | Readers in ACE.DatLoader (`ReadAsDataIDOfKnownType`, `ReadCompressedUInt32`); writers in `Common/Extensions` (`WritePackedDword`, `WritePackedDwordOfKnownType`) | The same rules. ACE's readers take a `BinaryReader`, and ACE.Networking doesn't reference ACE.DatLoader. |
 | Hash table and list headers | `MessageReader.ReadTableCount`, `ReadCount` | `PackableHashTable`, `PackableList`, `PHashTable` in ACE.Server `Network/Structure` | ACE's only write. The client's refuse a count the message can't hold. |
 | Building a message | `MessageWriter`, `LoginMessages` | `GameMessage` | The client writes into the caller's buffer. ACE makes a stream and a writer for each message. |
@@ -66,10 +66,10 @@ Client types are in `Client/Messages/`.
 | Weenie description | `WeenieDescription` | None: `WorldObject.SerializeCreateObject` writes from the object | |
 | Sequences | `ObjectSequences` | `Sequence/SequenceType`, `SequenceManager` in `Common/` | The same nine in the same order: named values in the client, enum values 0 to 8 in ACE. |
 | House restrictions | `HouseRestrictions` | `RestrictionDB` in ACE.Server `Network/Structure` | ACE's is built from a `House` and only writes. |
-| The objects a client knows | `ObjectTable`, `KnownObject`, in `Mag-ACClient.Core` | `ObjectMaint` in ACE.Server `Physics/Common`, over `WorldObject` | ACE keeps, for each player, which objects that player's client knows, to decide what to send, and mirrors the client's 25 s rule for forgetting them. The client's table follows what it was sent. |
+| The objects a client knows | `ObjectTable`, `KnownObject`, in `Mag-ACClient.Core` | `ObjectMaint` in ACE.Server `Physics/Common`, over `WorldObject` | ACE keeps, for each player, which objects that player's client knows, to decide what to send, and mirrors the client's 25 s rule for forgetting them. The client's table follows what it was sent, and who holds each item. |
 | Sequence numbers | `ObjectSequences.IsNewer` | `SequenceManager` in `Common/Sequence` | ACE issues the numbers; whether it also compares them wasn't read. |
 | Movement data | Kept as bytes | ACE.Server `Network/Motion/` | The client doesn't read it yet. |
-| The client's own movement state | `MovementMessages.WriteStandingStill` | `MoveToState` and `RawMotionState` in ACE.Server `Network/Motion/` | The client writes the one case of standing still. ACE reads every case, into types that hold a `WorldObject`. |
+| The client's own movement state and position | `MovementMessages.WriteStandingStill`, `WritePositionReport` | `MoveToState` and `RawMotionState` in ACE.Server `Network/Motion/`; `GameActionAutonomousPosition` | The client writes the one case of standing still, and its position. ACE reads every case, into types that hold a `WorldObject`, and reads the position report inline. |
 
 ### The player's character
 
@@ -81,6 +81,32 @@ Client types are in `Client/Messages/`.
 | Options | `PlayerOptions`, `Shortcut`, `GameplayOptionsReader` | `GameActionSetCharacterOptions`, `Structure/Shortcut` and `Enum/GenericQualitiesPackHeader` in ACE.Server | ACE reads the client's copy of the same structure. It stores gameplay options as the bytes left in the message; the client has to find where they end. |
 | Carried and worn lists | `InventoryEntry`, `EquippedEntry` | None: written inline | |
 | A container's contents | `ContainerContents` | `GameEventViewContents` in ACE.Server | The client reads; ACE writes from a `Container`. |
+
+### Chat
+
+Client types are in `Client/Messages/`. ACE's are in ACE.Server `Network/`, read at `fee6afb2d`.
+
+| Data | Client | ACE | How they differ |
+|---|---|---|---|
+| Speech | `HeardSpeech` | `GameMessageHearSpeech`, `GameMessageHearRangedSpeech` | The client reads both into one type; ACE writes. |
+| Emotes | `HeardEmote` | `GameMessageEmoteText`, `GameMessageSoulEmote` | The same. |
+| Tells | `HeardTell` | `GameEventTell` | The client reads; ACE writes. |
+| Channel broadcasts | `ChannelBroadcast` | `GameEventChannelBroadcast` | The client reads; ACE writes. |
+| Server text | `ServerText`, `TransientText`, `PopupText` | `GameMessageSystemChat`, `GameEventCommunicationTransientString`, `GameEventPopupString` | The client reads; ACE writes. |
+| Errors | `ErrorNotice` | `GameEventWeenieError`, `GameEventWeenieErrorWithString` | The client reads both into one type. |
+| What the client says | `ChatMessages` | `GameActionTalk`, `GameActionTell`, `GameActionTalkDirect`, `GameActionEmote`, `GameActionSoulEmote`, `GameActionChatChannel` | The client writes the arguments; each ACE handler reads them inline and acts. |
+| Chat rooms | `TurbineChat` (reads all three kinds, writes the request), `ChatRoomList` | `GameMessageTurbineChat` (writes the event and the response), `TurbineChatHandler` (reads the request), `GameEventSetTurbineChatChannels` | Each side has half. ACE's sizes differ from retail's ([ACE-ISSUES](ACE-ISSUES.md) #11), so the client's reader doesn't check them. |
+| One line of chat | `ChatMessage`, `ChatKind`, in `Mag-ACClient.Core` | None | ACE sends each kind from where it arises. |
+
+### Properties and inventory
+
+| Data | Client | ACE | How they differ |
+|---|---|---|---|
+| Property updates | `PropertyUpdate`, one reader for all 46 | 20 classes, `GameMessagePrivateUpdate*` and `GameMessagePublicUpdate*` | ACE has a class for each message it sends, and sends no removals. Each takes the sequence from the object's `SequenceManager`. |
+| Sequence check | `PropertyUpdate.IsStale` | None | ACE issues the numbers and doesn't compare them. |
+| The character's values now | `CharacterState`, in `Mag-ACClient.Core` | `Biota` in `ACE.Entity.Models`, behind `WorldObject`'s properties | The same dictionaries by the same enums. ACE's is the stored character; the client's is what it has been told. |
+| Item moves | `ItemMove`, one reader for three events | `GameEventItemServerSaysContainId`, `GameEventWieldItem`, `GameEventItemServerSaysMoveItem` | ACE writes each from a `WorldObject`. |
+| Removal, pickup, stack size | `ItemRemoved`, `ObjectPickup`, `StackSizeUpdate` | `GameMessageInventoryRemoveObject`, `GameMessagePickupEvent`, `GameMessageSetStackSize` | The client reads; ACE writes. |
 
 ### Login
 
@@ -110,7 +136,7 @@ Roughly smallest first. Each says what it would take, as far as it was looked at
 
 1. **Size constants.** `WireFormat` could take the ones it shares from `Common/`.
 2. **Enums into a shared library:** `CharacterError`, `GenericQualitiesPackHeader`, and the player description's part flags made public. The client then drops its constants and its bare error number.
-3. **Strings: one encoding.** If retail's is 1252, the client's reader and writer should use it, as ACE's writer does, and ACE's reader needs fixing (#10). Hosts then have to register `CodePagesEncodingProvider`, which ACE.DatLoader already needs.
+3. **Strings: one encoding.** Retail's is the system code page, 1252 in practice, and the client now reads and writes it. What is left is ACE's reader (#10), and the login request's Latin-1.
 4. **Packed IDs and compressed counts.** One set of rules, now in ACE.DatLoader (read), `Common/Extensions` (write) and `MessageReader` (read). Sharing the readers needs either a span-based home that ACE.DatLoader can use too, or a reference from ACE.Networking to ACE.DatLoader.
 5. **Appearance.** ACE has two families already, and the client adds a third. DatLoader's is the closest match to the client's.
 6. **Small value types** (attributes, vitals, skills, enchantments): the client could fill ACE.Entity's `Properties*` classes. Against it: they are mutable classes, so one allocation each, and their names are storage names.

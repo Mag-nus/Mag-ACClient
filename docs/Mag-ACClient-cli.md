@@ -108,10 +108,13 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 
 These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typed.
 
+**Done:** the messages themselves. `GameClient.Chat` says, tells, emotes and talks on channels and in chat rooms, and `ChatMessage.TryRead` reads everything listed under Receiving. The commands aren't parsed yet.
+
 - **Command parsing matches acclient's `ClientCommunicationSystem`:**
   - The 116 command tokens and their aliases, listed in `../acclient-AI-RE/2013-09 11.4186/docs/08-client-core.md` §5.
   - The Turbine chat rooms registered in `StartupTurbineChatSystem`: `general`/`cg`, `trade`/`ct`, `lfg`/`clfg`, `roleplay`/`crp`, `society`/`soc`, `olthoi`/`o`.
 - **Text without a prefix** is sent as `Talk` (say). Text starting with `@` goes to the server as chat, which is how ACE receives its commands.
+  - First the retail client takes out anything between `*…*` or `<…>` that names a pose and sends the pose by itself, then trims the rest and sends it if any is left (`ClientCommunicationSystem::PublicChat`).
 - **Sending:**
 
   | Messages | Commands |

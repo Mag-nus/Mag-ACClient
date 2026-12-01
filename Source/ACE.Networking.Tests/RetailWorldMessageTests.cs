@@ -58,6 +58,9 @@ namespace ACE.Networking.Tests
 
             // What the retail client sent of its own accord while entering the world.
             public bool MovementStateSeen;
+            public bool PositionReportSeen;
+            public int PositionReports;
+            public int PositionReportsAfterAMove;
             public bool DescriptionSeen;
             public int MovementStates;
             public int HouseQueries;
@@ -94,7 +97,8 @@ namespace ACE.Networking.Tests
                 $"{world.ShortestWait:F1} to {world.LongestWait:F1} s after the last of it arrived; {world.PlayerDeletes} had a delete of the player's own object");
 
             Console.WriteLine($"  sent while entering: {world.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
-                $"{world.HouseQueries} house queries, {world.AllegianceRequests} allegiance requests");
+                $"{world.HouseQueries} house queries, {world.AllegianceRequests} allegiance requests, {world.PositionReports} position reports rebuilt the same way " +
+                $"and {world.PositionReportsAfterAMove} sent after the character had moved");
 
             Assert.IsTrue(world.LoginCompletes > 0);
             Assert.IsTrue(world.ContentLists > 0);
@@ -166,6 +170,8 @@ namespace ACE.Networking.Tests
                 total.LoginCompletes += world.LoginCompletes;
                 total.PlayerDeletes += world.PlayerDeletes;
                 total.MovementStates += world.MovementStates;
+                total.PositionReports += world.PositionReports;
+                total.PositionReportsAfterAMove += world.PositionReportsAfterAMove;
                 total.HouseQueries += world.HouseQueries;
                 total.AllegianceRequests += world.AllegianceRequests;
                 total.ShortestWait = Math.Min(total.ShortestWait, world.ShortestWait);
@@ -180,7 +186,8 @@ namespace ACE.Networking.Tests
                 $"{total.ShortestWait:F1} to {total.LongestWait:F1} s after the last of it arrived; {total.PlayerDeletes} had a delete of the player's own object");
 
             Console.WriteLine($"  sent while entering: {total.MovementStates} movement states, each rebuilt byte for byte from the character's object create, " +
-                $"{total.HouseQueries} house queries, {total.AllegianceRequests} allegiance requests");
+                $"{total.HouseQueries} house queries, {total.AllegianceRequests} allegiance requests, {total.PositionReports} position reports rebuilt the same way " +
+                $"and {total.PositionReportsAfterAMove} sent after the character had moved");
 
             foreach (var failure in failures.Take(40))
                 Console.WriteLine(failure);
@@ -200,6 +207,7 @@ namespace ACE.Networking.Tests
                 world.PlayerDeleted = false;
                 world.CarriedArrivedAt = null;
                 world.MovementStateSeen = false;
+                world.PositionReportSeen = false;
                 world.DescriptionSeen = false;
                 world.Objects.Remove(world.EnteredAs);
                 return;
@@ -252,6 +260,26 @@ namespace ACE.Networking.Tests
                     var length = MovementMessages.WriteStandingStill(buffer, sequence, self.Physics.Position, self.Physics.Sequences, isGrounded: false);
                     Assert.IsTrue(message.Data.AsSpan().SequenceEqual(buffer.AsSpan(0, length)), $"{where}: the writer's movement state differs from the retail client's.");
                     world.MovementStates++;
+                    break;
+
+                // The first position report: the same place and sequences, with the character on the ground.
+                // If the player or the server has moved the character in between, it can't be rebuilt from the object create.
+                case GameActionType.AutonomousPosition:
+                    if (world.PositionReportSeen)
+                        break;
+
+                    world.PositionReportSeen = true;
+                    Assert.AreEqual(MovementMessages.PositionReportLength, message.Data.Length, where);
+                    Assert.AreEqual((byte)1, message.Data[52], $"{where}: a position report from a character that isn't on the ground.");
+                    Assert.IsTrue(world.Objects.TryGetValue(world.EnteredAs, out var placed), $"{where}: a position report before the character's own object had arrived.");
+
+                    var report = new byte[MovementMessages.PositionReportLength];
+                    MovementMessages.WritePositionReport(report, sequence, placed.Physics.Position, placed.Physics.Sequences, isGrounded: true);
+
+                    if (message.Data.AsSpan().SequenceEqual(report))
+                        world.PositionReports++;
+                    else
+                        world.PositionReportsAfterAMove++;
                     break;
 
                 case GameActionType.HouseQuery:

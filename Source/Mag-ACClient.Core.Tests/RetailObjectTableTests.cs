@@ -25,6 +25,7 @@ namespace Mag_ACClient.Core.Tests
         private sealed class Tally
         {
             public readonly ObjectTable Table = new ObjectTable(ObjectTracking.All);
+            public readonly CharacterState Character = new CharacterState();
 
             public int Creates;
             public int MovesApplied;
@@ -35,6 +36,33 @@ namespace Mag_ACClient.Core.Tests
             public int DeletesForUnknown;
             public int DeletedOnArrival;
             public int MostObjects;
+
+            public int ItemMoves;
+            public int ItemMovesForUnknown;
+            public int ItemsRemoved;
+            public int Pickups;
+            public int PickupsOutOfDate;
+            public int PickupsForUnknown;
+            public int StackUpdates;
+            public int StackUpdatesStale;
+            public int StackUpdatesOverMax;
+            public int StackUpdatesForUnknown;
+            public int HolderUpdates;
+            public int HolderUpdatesIgnored;
+
+            /// <summary>
+            /// Objects the server described again, with the holder and the stack size the table had followed them to, or with another.
+            /// </summary>
+            public int HoldersConfirmed;
+            public int HoldersDiffered;
+            public int HoldersDifferedForThePlayer;
+            public int StacksConfirmed;
+            public int StacksDiffered;
+            public readonly List<string> Differences = new List<string>();
+
+            public int Descriptions;
+            public long CharacterUpdates;
+            public long CharacterStaleUpdates;
 
             /// <summary>
             /// When a delete last arrived that removed nothing: for an object the table didn't have, or another creation of one it had.
@@ -52,6 +80,43 @@ namespace Mag_ACClient.Core.Tests
                 DeletesForUnknown += other.DeletesForUnknown;
                 DeletedOnArrival += other.DeletedOnArrival;
                 MostObjects = Math.Max(MostObjects, other.MostObjects);
+
+                ItemMoves += other.ItemMoves;
+                ItemMovesForUnknown += other.ItemMovesForUnknown;
+                ItemsRemoved += other.ItemsRemoved;
+                Pickups += other.Pickups;
+                PickupsOutOfDate += other.PickupsOutOfDate;
+                PickupsForUnknown += other.PickupsForUnknown;
+                StackUpdates += other.StackUpdates;
+                StackUpdatesStale += other.StackUpdatesStale;
+                StackUpdatesOverMax += other.StackUpdatesOverMax;
+                StackUpdatesForUnknown += other.StackUpdatesForUnknown;
+                HolderUpdates += other.HolderUpdates;
+                HolderUpdatesIgnored += other.HolderUpdatesIgnored;
+                HoldersConfirmed += other.HoldersConfirmed;
+                HoldersDiffered += other.HoldersDiffered;
+                HoldersDifferedForThePlayer += other.HoldersDifferedForThePlayer;
+                StacksConfirmed += other.StacksConfirmed;
+                StacksDiffered += other.StacksDiffered;
+                Differences.AddRange(other.Differences);
+                Descriptions += other.Descriptions;
+                CharacterUpdates += other.CharacterUpdates;
+                CharacterStaleUpdates += other.CharacterStaleUpdates;
+            }
+
+            public string Inventory()
+            {
+                return $"item moves {ItemMoves} applied, {ItemMovesForUnknown} for items not known; {ItemsRemoved} items removed; " +
+                    $"pickups {Pickups} applied, {PickupsOutOfDate} out of date, {PickupsForUnknown} for objects not known; " +
+                    $"stack sizes {StackUpdates} applied, {StackUpdatesStale} stale, {StackUpdatesOverMax} over the stack's limit, {StackUpdatesForUnknown} for items not known; " +
+                    $"holder updates {HolderUpdates} applied, {HolderUpdatesIgnored} left alone; " +
+                    $"described again: holder as followed {HoldersConfirmed}, another {HoldersDiffered} ({HoldersDifferedForThePlayer} of them with the player " +
+                    $"as a holder before or after); stack as followed {StacksConfirmed}, another {StacksDiffered}";
+            }
+
+            public string CharacterSummary()
+            {
+                return $"{Descriptions} descriptions, {CharacterUpdates} changes to the character applied, {CharacterStaleUpdates} stale";
             }
 
             public override string ToString()
@@ -74,6 +139,15 @@ namespace Mag_ACClient.Core.Tests
 
             var tally = Follow(path);
             Console.WriteLine($"{capture}: {tally}; {tally.Table.Count} objects at the end, {tally.Table.WaitingCount} messages still waiting for their object");
+            Console.WriteLine($"  {tally.Inventory()}");
+            Console.WriteLine($"  {tally.CharacterSummary()}");
+
+            // The character was described, and has its three vitals.
+            Assert.IsTrue(tally.Descriptions > 0);
+            Assert.IsNotNull(tally.Character.Health);
+            Assert.IsNotNull(tally.Character.Stamina);
+            Assert.IsNotNull(tally.Character.Mana);
+            Assert.IsNotNull(tally.Character.GetInt(ACE.Entity.Enum.Properties.PropertyInt.Level));
 
             Assert.IsTrue(tally.Creates > 500);
             Assert.IsTrue(tally.MovesApplied > 50);
@@ -124,6 +198,11 @@ namespace Mag_ACClient.Core.Tests
             }
 
             Console.WriteLine($"{files.Count} captures: {total}");
+            Console.WriteLine($"  {total.Inventory()}");
+            Console.WriteLine($"  {total.CharacterSummary()}");
+            foreach (var difference in total.Differences.OrderByDescending(difference => difference.StartsWith("PLAYER")).Take(12))
+                Console.WriteLine($"  differed: {difference}");
+
             foreach (var failure in failures.Take(40))
                 Console.WriteLine(failure);
 
@@ -145,6 +224,7 @@ namespace Mag_ACClient.Core.Tests
                     if (message.Opcode == (uint)GameMessageOpcode.CharacterEnterWorld)
                     {
                         tally.Table.Reset(BitConverter.ToUInt32(message.Data, 4));
+                        tally.Character.Reset(BitConverter.ToUInt32(message.Data, 4));
                         tally.EarlyDeletes.Clear();
                     }
 
@@ -152,9 +232,109 @@ namespace Mag_ACClient.Core.Tests
                 }
 
                 Track(tally, message);
+                TrackCharacter(tally, message);
             }
 
             return tally;
+        }
+
+        private static void TrackCharacter(Tally tally, CapturedMessage message)
+        {
+            var described = tally.Character.Description;
+            var version = tally.Character.Version;
+            var stale = tally.Character.StaleUpdates;
+
+            tally.Character.Process(new InboundMessage(message.Queue, message.Data));
+
+            if (!ReferenceEquals(described, tally.Character.Description))
+                tally.Descriptions++;
+            else
+                tally.CharacterUpdates += tally.Character.Version - version;
+
+            tally.CharacterStaleUpdates += tally.Character.StaleUpdates - stale;
+        }
+
+        /// <summary>
+        /// Gives the table one of the messages about who holds an item, and counts what it did with it.
+        /// Returns false for any other message.
+        /// </summary>
+        private static bool TrackInventory(Tally tally, CapturedMessage message)
+        {
+            var opcode = (GameMessageOpcode)message.Opcode;
+            var data = message.Data;
+            uint objectId;
+
+            if (opcode == GameMessageOpcode.GameEvent)
+            {
+                if (data.Length < 20 || !ItemMove.IsItemMove((ACE.Networking.Common.GameEvent.GameEventType)BitConverter.ToUInt32(data, 12)))
+                    return false;
+
+                objectId = BitConverter.ToUInt32(data, 16);
+            }
+            else if (opcode == GameMessageOpcode.PublicUpdateInstanceId)
+            {
+                objectId = BitConverter.ToUInt32(data, 5);
+            }
+            else if (opcode == GameMessageOpcode.SetStackSize)
+            {
+                objectId = BitConverter.ToUInt32(data, 5);
+            }
+            else if (opcode == GameMessageOpcode.PickupEvent || opcode == GameMessageOpcode.InventoryRemoveObject)
+            {
+                objectId = BitConverter.ToUInt32(data, 4);
+            }
+            else
+            {
+                return false;
+            }
+
+            var known = tally.Table.TryGet(objectId, out var before);
+            tally.Table.Process(new InboundMessage(message.Queue, data), message.Time);
+            var still = tally.Table.TryGet(objectId, out var after);
+            var changed = !ReferenceEquals(before, after);
+
+            switch (opcode)
+            {
+                case GameMessageOpcode.GameEvent:
+                    if (known)
+                        tally.ItemMoves++;
+                    else
+                        tally.ItemMovesForUnknown++;
+                    break;
+
+                case GameMessageOpcode.InventoryRemoveObject:
+                    tally.ItemsRemoved += known && !still ? 1 : 0;
+                    break;
+
+                case GameMessageOpcode.PickupEvent:
+                    if (!known)
+                        tally.PickupsForUnknown++;
+                    else if (changed)
+                        tally.Pickups++;
+                    else
+                        tally.PickupsOutOfDate++;
+                    break;
+
+                case GameMessageOpcode.SetStackSize:
+                    if (!known)
+                        tally.StackUpdatesForUnknown++;
+                    else if (!changed)
+                        tally.StackUpdatesStale++;
+                    else if (StackSizeUpdate.TryParse(data, out var stack) && stack.Amount > before.Weenie.MaxStackSize)
+                        tally.StackUpdatesOverMax++;
+                    else
+                        tally.StackUpdates++;
+                    break;
+
+                case GameMessageOpcode.PublicUpdateInstanceId:
+                    if (known && changed && (before.ContainerId != after.ContainerId || before.WielderId != after.WielderId))
+                        tally.HolderUpdates++;
+                    else if (known && changed)
+                        tally.HolderUpdatesIgnored++;
+                    break;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -162,6 +342,9 @@ namespace Mag_ACClient.Core.Tests
         /// </summary>
         private static void Track(Tally tally, CapturedMessage message)
         {
+            if (TrackInventory(tally, message))
+                return;
+
             var opcode = (GameMessageOpcode)message.Opcode;
             if (opcode != GameMessageOpcode.PlayerCreate && opcode != GameMessageOpcode.ObjectCreate && opcode != GameMessageOpcode.ObjectDelete &&
                 opcode != GameMessageOpcode.UpdatePosition)
@@ -170,6 +353,34 @@ namespace Mag_ACClient.Core.Tests
             var where = $"packet {message.Packet} at {message.Time:F3}";
             var objectId = BitConverter.ToUInt32(message.Data, 4);
             var known = tally.Table.TryGet(objectId, out var before);
+
+            // The server describing an object again says where the object is, which checks where the table had followed it to.
+            if (opcode == GameMessageOpcode.ObjectCreate && known && ObjectCreate.TryParse(message.Data, out var again) &&
+                again.Physics.Sequences.Instance == before.InstanceSequence)
+            {
+                if (again.Weenie.ContainerId == before.ContainerId && again.Weenie.WielderId == before.WielderId)
+                {
+                    tally.HoldersConfirmed++;
+                }
+                else
+                {
+                    tally.HoldersDiffered++;
+
+                    var player = tally.Table.PlayerId;
+                    // A capture that starts in the middle of a session doesn't say which object is the player's.
+                    var forPlayer = player != 0 &&
+                        (before.ContainerId == player || before.WielderId == player || again.Weenie.ContainerId == player || again.Weenie.WielderId == player);
+                    tally.HoldersDifferedForThePlayer += forPlayer ? 1 : 0;
+
+                    tally.Differences.Add((forPlayer ? "PLAYER " : "") + $"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to container 0x{before.ContainerId:X8} wielder 0x{before.WielderId:X8}, " +
+                        $"described in container 0x{again.Weenie.ContainerId:X8} wielder 0x{again.Weenie.WielderId:X8}");
+                }
+
+                if (again.Weenie.StackSize == before.StackSize)
+                    tally.StacksConfirmed++;
+                else
+                    tally.StacksDiffered++;
+            }
 
             tally.Table.Process(new InboundMessage(message.Queue, message.Data), message.Time);
 

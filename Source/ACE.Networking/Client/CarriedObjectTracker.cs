@@ -19,12 +19,12 @@ namespace ACE.Networking.Client
     /// The rule is the retail client's: the character must exist, and so must everything in its main pack, its side packs, and each side pack
     /// whose list has come.
     /// What the character wears and wields isn't waited for.<para />
-    /// The retail client also follows objects that are moved, used up or deleted while the character is entering the world.
-    /// This doesn't: the lists are kept as the server gave them, and an object that has arrived stays counted.
-    /// So a delete is never taken for a missing object.
+    /// The lists follow the server's word that an item has moved or is gone, as the retail client's do.
+    /// An item that leaves the packs is no longer waited for, and one that is put in them is.<para />
+    /// An object that has arrived stays counted, so a delete is never taken for a missing object.
     /// Retail servers send one for the player's own object during some logins, and the retail client ignores every such delete
     /// (SmartBox::HandleDeleteObject).
-    /// retail: ACCWeenieObject::AllContainedObjectsExist, CPlayerSystem::AttemptSendLoginCompleteNotification
+    /// retail: ACCWeenieObject::AllContainedObjectsExist, CPlayerSystem::AttemptSendLoginCompleteNotification, ACCWeenieObject::ServerSaysMoveItem
     /// </summary>
     internal sealed class CarriedObjectTracker
     {
@@ -121,6 +121,10 @@ namespace ACE.Networking.Client
                         objects.Add(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)));
                         break;
 
+                    case GameMessageOpcode.InventoryRemoveObject:
+                        RemoveFromLists(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)));
+                        break;
+
                     case GameMessageOpcode.GameEvent:
                         if (data.Length < 16)
                             return true;
@@ -130,6 +134,8 @@ namespace ACE.Networking.Client
                             read = ReadDescription(data);
                         else if (type == GameEventType.ViewContents)
                             read = ReadContents(data);
+                        else if (ItemMove.IsItemMove(type) && ItemMove.TryParse(data, out var move))
+                            Move(move);
                         else
                             return true;
                         break;
@@ -230,6 +236,35 @@ namespace ACE.Networking.Client
             }
 
             contents[containerId] = held;
+        }
+
+        /// <summary>
+        /// Takes an item out of the list it is in, and puts it in the list of the container it has gone to, if that is one being followed.
+        /// retail: ACCWeenieObject::ServerSaysMoveItem, ACCWeenieObject::ServerSaysContainID
+        /// </summary>
+        private void Move(ItemMove move)
+        {
+            RemoveFromLists(move.ItemId);
+
+            if (move.ContainerId == 0 || !contents.TryGetValue(move.ContainerId, out var held))
+                return;
+
+            if (move.Kind == ContainerType.NonContainer)
+                held.Items.Add(move.ItemId);
+            else
+                held.Containers.Add(move.ItemId);
+        }
+
+        /// <summary>
+        /// retail: ACCWeenieObject::RemoveContent
+        /// </summary>
+        private void RemoveFromLists(uint itemId)
+        {
+            foreach (var held in contents.Values)
+            {
+                held.Items.Remove(itemId);
+                held.Containers.Remove(itemId);
+            }
         }
 
         /// <summary>

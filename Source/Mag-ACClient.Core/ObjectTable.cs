@@ -3,20 +3,24 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.GameEvent;
 using ACE.Networking.Common.GameMessages;
 
 namespace Mag_ACClient.Core
 {
     /// <summary>
     /// The objects the server has told the client about: which exist, what they are and where.
-    /// It follows the messages that create, delete and move objects, by the retail client's rules for which of them to act on.
+    /// It follows the messages that create, delete and move objects, and those that say who holds an item, by the retail client's rules for
+    /// which of them to act on.
     /// Each object has an instance number, which goes up when the server creates it anew under the same ID, and each message says which
     /// instance it is for.<para />
     /// It can be read from any thread.
     /// What it gives out doesn't change afterwards: a <see cref="KnownObject"/> is the object as it was at that moment.
-    /// retail: SmartBox::HandleCreateObject, SmartBox::HandleDeleteObject, SmartBox::UnpackPositionEvent, SmartBox::HandleReceivedPosition
+    /// retail: SmartBox::HandleCreateObject, SmartBox::HandleDeleteObject, SmartBox::UnpackPositionEvent, SmartBox::HandleReceivedPosition,
+    /// SmartBox::HandlePickupEvent, ACCWeenieObject::ServerSaysMoveItem
     /// </summary>
     public sealed class ObjectTable
     {
@@ -135,6 +139,49 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The objects in a container now: a character's main pack, by the character's ID, or a side pack or a chest by its own.
+        /// They come in no particular order: the order of a container's slots isn't kept.
+        /// </summary>
+        public List<KnownObject> GetContents(uint containerId)
+        {
+            var found = new List<KnownObject>();
+            if (containerId == 0)
+                return found;
+
+            lock (gate)
+            {
+                foreach (var known in objects.Values)
+                {
+                    if (known.ContainerId == containerId)
+                        found.Add(known);
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// The objects someone wears or wields now.
+        /// </summary>
+        public List<KnownObject> GetWielded(uint wielderId)
+        {
+            var found = new List<KnownObject>();
+            if (wielderId == 0)
+                return found;
+
+            lock (gate)
+            {
+                foreach (var known in objects.Values)
+                {
+                    if (known.WielderId == wielderId)
+                        found.Add(known);
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
         /// Starts over for a new world session.
         /// </summary>
         internal void Reset(uint characterId)
@@ -162,6 +209,17 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.ObjectCreate:
                 case GameMessageOpcode.ObjectDelete:
                 case GameMessageOpcode.UpdatePosition:
+                case GameMessageOpcode.PickupEvent:
+                case GameMessageOpcode.InventoryRemoveObject:
+                case GameMessageOpcode.SetStackSize:
+                case GameMessageOpcode.PublicUpdateInstanceId:
+                    break;
+
+                // The opcode, the character, the event's number, then which event it is.
+                case GameMessageOpcode.GameEvent:
+                    if (message.Data.Length < 20 || !ItemMove.IsItemMove((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(message.Data.Span.Slice(12))))
+                        return;
+
                     break;
 
                 default:
@@ -189,11 +247,48 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            // A game event's first number is the character it is for, and the item comes later.
+            if (opcode == GameMessageOpcode.GameEvent)
+            {
+                if (tracking == ObjectTracking.All && ItemMove.TryParse(data, out var move))
+                    OnItemMoved(move);
+
+                return;
+            }
+
+            // A property update's object comes after its one-byte sequence.
+            if (opcode == GameMessageOpcode.PublicUpdateInstanceId)
+            {
+                if (tracking == ObjectTracking.All && PropertyUpdate.TryParse(data, out var property))
+                    OnHolderChanged(property);
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.SetStackSize)
+            {
+                if (tracking == ObjectTracking.All && StackSizeUpdate.TryParse(data, out var stack))
+                    OnStackChanged(stack);
+
+                return;
+            }
+
             if (tracking == ObjectTracking.OwnCharacter && objectId != playerId)
                 return;
 
             switch (opcode)
             {
+                case GameMessageOpcode.PickupEvent:
+                    if (ObjectPickup.TryParse(data, out var pickup))
+                        OnPickedUp(pickup, message, now);
+                    break;
+
+                // retail: the object is taken out of its container at once, and destroyed some seconds later.
+                case GameMessageOpcode.InventoryRemoveObject:
+                    if (objectId != playerId)
+                        objects.Remove(objectId);
+                    break;
+
                 case GameMessageOpcode.ObjectCreate:
                     if (ObjectCreate.TryParse(data, out var created))
                         OnCreated(created, now);
@@ -284,6 +379,110 @@ namespace Mag_ACClient.Core
                 return;
 
             objects[update.ObjectId] = existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence);
+        }
+
+        /// <summary>
+        /// The object leaves the world, and stays known.
+        /// retail: SmartBox::HandlePickupEvent, SmartBox::DoPickupEvent
+        /// </summary>
+        private void OnPickedUp(ObjectPickup pickup, InboundMessage message, double now)
+        {
+            if (!objects.TryGetValue(pickup.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, pickup.InstanceSequence))
+            {
+                Wait(pickup.ObjectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence != pickup.InstanceSequence || !ObjectSequences.IsNewer(existing.PositionSequence, pickup.PositionSequence))
+                return;
+
+            objects[pickup.ObjectId] = existing.MovedTo(default, pickup.PositionSequence, existing.TeleportSequence);
+        }
+
+        /// <summary>
+        /// An item is put in a container, on the player's character, or out in the world.
+        /// A move of an item that isn't known does nothing here: the item says where it is when it arrives.
+        /// retail: ACCWeenieObject::ServerSaysMoveItem
+        /// </summary>
+        private void OnItemMoved(ItemMove move)
+        {
+            if (!objects.TryGetValue(move.ItemId, out var existing))
+                return;
+
+            // The retail client only follows what its own character wields.
+            var wielderId = existing.WielderId;
+            if (move.IsWielded)
+                wielderId = playerId;
+            else if (wielderId == playerId)
+                wielderId = 0;
+
+            objects[move.ItemId] = existing.HeldBy(move.ContainerId, wielderId, move.Location);
+        }
+
+        /// <summary>
+        /// A public update of an object's container or wielder, which is how the client learns who holds something that isn't the player's.
+        /// For what the player's character holds, the retail client goes by the item moves alone.
+        /// retail: ACCWeenieObject::OnStatUpdated
+        /// </summary>
+        private void OnHolderChanged(PropertyUpdate update)
+        {
+            if (update.Kind != PropertyUpdateKind.InstanceId || update.IsRemoval || !objects.TryGetValue(update.ObjectId, out var existing))
+                return;
+
+            var holderId = (uint)update.Integer;
+
+            switch ((PropertyInstanceId)update.Property)
+            {
+                case PropertyInstanceId.Container:
+                    if (existing.ContainerSequence.HasValue && PropertyUpdate.IsStale(existing.ContainerSequence.Value, update.Sequence))
+                        return;
+
+                    // The sequence counts either way.
+                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                        ? existing.WithContainer(existing.ContainerId, update.Sequence)
+                        : existing.WithContainer(holderId, update.Sequence);
+                    break;
+
+                case PropertyInstanceId.Wielder:
+                    if (existing.WielderSequence.HasValue && PropertyUpdate.IsStale(existing.WielderSequence.Value, update.Sequence))
+                        return;
+
+                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                        ? existing.WithWielder(existing.WielderId, update.Sequence)
+                        : existing.WithWielder(holderId, update.Sequence);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Whether the player's character carries, wears or wields the object, in its main pack or in a side pack.
+        /// retail: ACCWeenieObject::IsOwnedByObject
+        /// </summary>
+        private bool IsHeldByPlayer(KnownObject known)
+        {
+            if (playerId == 0)
+                return false;
+
+            if (known.Id == playerId || known.ContainerId == playerId || known.WielderId == playerId)
+                return true;
+
+            return known.ContainerId != 0 && objects.TryGetValue(known.ContainerId, out var pack) && pack.ContainerId == playerId;
+        }
+
+        /// <summary>
+        /// retail: ClientObjMaintSystem::UpdateStackSize
+        /// </summary>
+        private void OnStackChanged(StackSizeUpdate update)
+        {
+            if (update.ItemId == 0 || !objects.TryGetValue(update.ItemId, out var existing))
+                return;
+
+            if (existing.StackSequence.HasValue && PropertyUpdate.IsStale(existing.StackSequence.Value, update.Sequence))
+                return;
+
+            // retail: a size over what the stack can hold is noted and not applied.
+            var fits = update.Amount <= existing.Weenie.MaxStackSize;
+            objects[update.ItemId] = existing.WithStack(update.Sequence, fits ? update.Amount : null, update.Value);
         }
 
         /// <summary>

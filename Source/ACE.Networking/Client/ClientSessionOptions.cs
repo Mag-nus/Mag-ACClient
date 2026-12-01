@@ -26,6 +26,14 @@ namespace ACE.Networking.Client
         public TimeSpan LoginCompleteDelay { get; init; } = TimeSpan.FromSeconds(4);
 
         /// <summary>
+        /// How long after its movement state the client reports its character's position, with the character standing on the ground.
+        /// Retail reports it when its physics first finds ground under the character: 2 seconds later at the median in captures, and
+        /// from 0.3 to 6 seconds in most.
+        /// retail: CommandInterpreter::ShouldSendPositionEvent
+        /// </summary>
+        public TimeSpan PositionReportDelay { get; init; } = TimeSpan.FromSeconds(2);
+
+        /// <summary>
         /// How long entering the world may take before the client gives up.
         /// retail: CPlayerSystem's 110 second watchdog
         /// </summary>

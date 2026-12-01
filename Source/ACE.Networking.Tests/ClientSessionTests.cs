@@ -34,7 +34,7 @@ namespace ACE.Networking.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var session = NewSession(server, loginCompleteDelay: TimeSpan.FromMilliseconds(150));
+                var session = NewSession(server, loginCompleteDelay: TimeSpan.FromMilliseconds(300), positionReportDelay: TimeSpan.FromMilliseconds(60));
                 var loggingIn = session.LogInAsync();
 
                 await server.AcceptAsync();
@@ -140,19 +140,26 @@ namespace ACE.Networking.Tests
                 Assert.AreEqual("B1F70000030000001E020000", Convert.ToHexString(burst[2].Data));
                 Assert.IsTrue(burst.All(message => message.Header.Queue == (ushort)GameMessageGroup.WeenieQueue));
 
+                // The position report follows after its own delay: the same place and sequences, now standing on the ground.
+                var report = await server.ReceiveAsync();
+                var reported = state.ToArray().AsSpan(16, 44).ToArray();
+                reported[40] = 1;
+                Assert.AreEqual("B1F700000500000053F70000" + Convert.ToHexString(reported), Convert.ToHexString(report.Data));
+                Assert.IsTrue(described.ElapsedMilliseconds >= 50, $"The position report came after {described.ElapsedMilliseconds} ms.");
+
                 // Login complete follows after the set delay.
                 var complete = await server.ReceiveAsync();
-                Assert.IsTrue(described.ElapsedMilliseconds >= 140, $"Login complete came after {described.ElapsedMilliseconds} ms.");
+                Assert.IsTrue(described.ElapsedMilliseconds >= 290, $"Login complete came after {described.ElapsedMilliseconds} ms.");
                 Assert.AreEqual((ushort)GameMessageGroup.WeenieQueue, complete.Header.Queue);
-                Assert.AreEqual("B1F7000005000000A1000000", Convert.ToHexString(complete.Data));
+                Assert.AreEqual("B1F7000006000000A1000000", Convert.ToHexString(complete.Data));
 
                 await entering.WaitAsync(timeout);
                 Assert.AreEqual(ClientSessionState.InWorld, session.State);
                 Assert.AreEqual(SecondCharacter, session.CharacterId);
 
-                // The next action is numbered 6.
+                // The next action is numbered 7.
                 session.SendGameAction(GameActionType.AllegianceUpdateRequest, BitConverter.GetBytes(1u));
-                Assert.AreEqual("B1F70000060000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
+                Assert.AreEqual("B1F70000070000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
 
                 // The messages the session acted on still reach the reader, in the order it took them.
                 var opcodes = new uint[8];
@@ -302,7 +309,8 @@ namespace ACE.Networking.Tests
             return entering;
         }
 
-        private static ClientSession NewSession(ScriptedServer server, TimeSpan? loginCompleteDelay = null, TimeSpan? enterWorldTimeout = null)
+        private static ClientSession NewSession(ScriptedServer server, TimeSpan? loginCompleteDelay = null, TimeSpan? enterWorldTimeout = null,
+            TimeSpan? positionReportDelay = null)
         {
             return new ClientSession(new ClientSessionOptions
             {
@@ -314,6 +322,7 @@ namespace ACE.Networking.Tests
                     Password = Harness.Password,
                 },
                 LoginCompleteDelay = loginCompleteDelay ?? TimeSpan.Zero,
+                PositionReportDelay = positionReportDelay ?? TimeSpan.FromSeconds(2),
                 EnterWorldTimeout = enterWorldTimeout ?? TimeSpan.FromSeconds(110),
             });
         }

@@ -3,6 +3,7 @@ using System.IO;
 using System.Numerics;
 
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
 using ACE.Networking.Common.GameEvent;
@@ -192,6 +193,225 @@ namespace ACE.Networking.Tests
                 writer.Write((uint)ItemType.Creature);
                 writer.Write((uint)ObjectDescriptionFlag.Player);
                 writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// An item with no place in the world: in a container or on a wielder, and a stack if <paramref name="maxStackSize"/> isn't 0.
+        /// </summary>
+        public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
+            ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1)
+        {
+            return Build(GameMessageOpcode.ObjectCreate, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(new byte[] { 0x11, 0, 0, 0 });
+
+                // No physics but the nine sequences, of which the last is the instance.
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(new byte[16]);
+                writer.Write(instance);
+                writer.Align();
+
+                var flags = WeenieHeaderFlag.Value | WeenieHeaderFlag.Container;
+                if (maxStackSize != 0)
+                    flags |= WeenieHeaderFlag.StackSize | WeenieHeaderFlag.MaxStackSize;
+
+                if (wielderId != 0)
+                    flags |= WeenieHeaderFlag.Wielder | WeenieHeaderFlag.CurrentlyWieldedLocation;
+
+                writer.Write((uint)flags);
+                writer.WriteString16L(name);
+                writer.WritePackedDword(1);
+                writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
+                writer.Write((uint)ItemType.Misc);
+                writer.Write(0u);
+
+                writer.Write(value);
+
+                if (maxStackSize != 0)
+                {
+                    writer.Write(stackSize);
+                    writer.Write(maxStackSize);
+                }
+
+                writer.Write(containerId);
+
+                if (wielderId != 0)
+                {
+                    writer.Write(wielderId);
+                    writer.Write((uint)location);
+                }
+
+                writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// The server's word that an item is now in a container.
+        /// </summary>
+        public static byte[] ItemPutInContainer(uint characterId, uint stamp, uint itemId, uint containerId, ContainerType kind = ContainerType.NonContainer)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(stamp);
+                writer.Write((uint)GameEventType.InventoryPutObjInContainer);
+                writer.Write(itemId);
+                writer.Write(containerId);
+                writer.Write(0u);
+                writer.Write((uint)kind);
+            });
+        }
+
+        /// <summary>
+        /// The server's word that the character now wears or wields an item.
+        /// </summary>
+        public static byte[] ItemWielded(uint characterId, uint stamp, uint itemId, EquipMask location)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(stamp);
+                writer.Write((uint)GameEventType.WieldObject);
+                writer.Write(itemId);
+                writer.Write((uint)location);
+            });
+        }
+
+        /// <summary>
+        /// The server's word that an item is now out in the world.
+        /// </summary>
+        public static byte[] ItemPutInWorld(uint characterId, uint stamp, uint itemId)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(stamp);
+                writer.Write((uint)GameEventType.InventoryPutObjectIn3D);
+                writer.Write(itemId);
+            });
+        }
+
+        public static byte[] ItemRemoved(uint itemId)
+        {
+            return Build(GameMessageOpcode.InventoryRemoveObject, writer => writer.Write(itemId));
+        }
+
+        public static byte[] Pickup(uint objectId, ushort instance, ushort position)
+        {
+            return Build(GameMessageOpcode.PickupEvent, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(instance);
+                writer.Write(position);
+            });
+        }
+
+        public static byte[] StackSize(byte sequence, uint itemId, uint amount, uint value)
+        {
+            return Build(GameMessageOpcode.SetStackSize, writer =>
+            {
+                writer.Write(sequence);
+                writer.Write(itemId);
+                writer.Write(amount);
+                writer.Write(value);
+            });
+        }
+
+        /// <summary>
+        /// An update of one property of the player's own character.
+        /// </summary>
+        /// <param name="opcode">Which update, which also says what the value is.</param>
+        public static byte[] PrivateUpdate(uint opcode, byte sequence, uint property, Action<BinaryWriter> value = null)
+        {
+            return Build((GameMessageOpcode)opcode, writer =>
+            {
+                writer.Write(sequence);
+                writer.Write(property);
+                value?.Invoke(writer);
+            });
+        }
+
+        /// <summary>
+        /// An update of one property of an object.
+        /// </summary>
+        /// <param name="opcode">Which update, which also says what the value is.</param>
+        public static byte[] PublicUpdate(uint opcode, byte sequence, uint objectId, uint property, Action<BinaryWriter> value = null)
+        {
+            return Build((GameMessageOpcode)opcode, writer =>
+            {
+                writer.Write(sequence);
+                writer.Write(objectId);
+                writer.Write(property);
+                value?.Invoke(writer);
+            });
+        }
+
+        /// <summary>
+        /// A character's description with some properties, three attributes, health and a skill in it, and nothing carried.
+        /// </summary>
+        public static byte[] PlayerDescriptionWithValues(uint characterId, int level, uint strength, uint health, uint maxHealthRanks)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(1u);
+                writer.Write((uint)GameEventType.PlayerDescription);
+
+                // Integers and strings, and a creature.
+                writer.Write(0x0001u | 0x0010u);
+                writer.Write((uint)WeenieType.Creature);
+
+                // A table is its count, a size the client ignores, and its entries.
+                writer.Write((ushort)2);
+                writer.Write((ushort)64);
+                writer.Write((uint)PropertyInt.Level);
+                writer.Write(level);
+                writer.Write((uint)PropertyInt.CoinValue);
+                writer.Write(1000);
+
+                writer.Write((ushort)1);
+                writer.Write((ushort)32);
+                writer.Write((uint)PropertyString.Name);
+                writer.WriteString16L("Tester");
+
+                // Attributes and skills, and that health is there.
+                writer.Write(0x0001u | 0x0002u);
+                writer.Write(1u);
+
+                // Strength, endurance and health.
+                writer.Write(0x01u | 0x02u | 0x40u);
+                writer.Write(5u);
+                writer.Write(strength);
+                writer.Write(500u);
+                writer.Write(0u);
+                writer.Write(100u);
+                writer.Write(0u);
+                writer.Write(maxHealthRanks);
+                writer.Write(0u);
+                writer.Write(700u);
+                writer.Write(health);
+
+                writer.Write((ushort)1);
+                writer.Write((ushort)32);
+                writer.Write((uint)Skill.Run);
+                writer.Write(0x00010000u | 20u);
+                writer.Write((uint)SkillAdvancementClass.Trained);
+                writer.Write(9000u);
+                writer.Write(5u);
+                writer.Write(0u);
+                writer.Write(0.0);
+
+                // No options, and one empty spell bar.
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(0u);
+
+                // Nothing carried, and nothing worn.
+                writer.Write(0u);
+                writer.Write(0u);
             });
         }
 

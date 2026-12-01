@@ -98,14 +98,32 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 
 ## 10. Strings from the client are read as UTF-8
 
-- **Status:** Confirmed for the read, by running ACE's `ReadString16L` on the bytes of `café ok` in code page 1252: the `é` came back as U+FFFD. What players then see isn't traced, and neither is the code page retail uses.
+- **Status:** Confirmed for the read, by running ACE's `ReadString16L` on the bytes of `café ok` in code page 1252: the `é` came back as U+FFFD. What players then see isn't traced.
 - **ACE:** `ReadString16L` (ACE.Common `BinaryReaderExtensions`) calls `ReadChars(length)` on a `BinaryReader` that `ClientMessage` makes with the default encoding, UTF-8. It counts characters, where the length on the wire counts bytes. ACE writes the same field in code page 1252 (`WriteString16L`).
-- **Retail:** the field is a byte count and that many bytes, one per character (`AC1Legacy::PStringBase<char>::UnPack`, acclient.c:296509).
+- **Retail:** the field is a byte count and that many bytes, one per character (`AC1Legacy::PStringBase<char>::UnPack`, acclient.c:296509). The client converts text with code page 0, the system's, at every `to_spstring` call, so the bytes are Windows-1252 from nearly every client. Retail servers' own text is in it too: `0x92` for an apostrophe.
 - **Impact:** a character above `0x7F` in a name or in chat arrives damaged. In that probe the read ended in the right place. A byte from `0xC2` to `0xF4` followed by one from `0x80` to `0xBF` would be taken together as one character, so the read would run past the string; that case wasn't run.
 - **Fix:** read `length` bytes and decode them as ACE writes them.
 - **Ease:** easy in the method. ACE.Server calls it in 45 places; none was checked.
 
+## 11. Chat room messages: both sizes are 8 too large, and long text gets the wrong count
+
+- **Status:** Confirmed by reading ACE's writer against retail's messages. ACE's own output wasn't captured: the one live run since didn't connect. What the retail client's chat library does with the sizes isn't known, because `chatclient.dll` isn't decompiled.
+- **ACE:** `GameMessageTurbineChat` writes each size as `Position - sizePosition + 4`: the bytes from the size's own start, plus 4.
+  - For a name of 128 characters or more it writes the text's length where the name's belongs.
+  - For 128 or more it writes `0x80` and then the length's low byte, which drops the high bits from 256 up.
+- **Retail:** each size is the number of bytes after it, in all 169,361 events and 735 responses from retail servers in 184 captures.
+  - A count of 128 or more is `0x80 | (count >> 8)` and then the low byte: 975 of those events.
+- **Impact:** the client hands its chat library the first size as the length of the data (`Client::ProcessLogonEventQueue`, acclient.c:77662), so 8 bytes more than there are. Text of 256 characters or more would be read short and the rest misread; whether ACE lets text that long through wasn't checked.
+- **Fix:** `Position - sizePosition - 4` for both sizes, and write each string's own count in two bytes.
+- **Ease:** easy, in the one class. `TurbineChatHandler` reads the client's request in retail's layout.
+- **Here:** `TurbineChat.TryParse` doesn't check the sizes, so that it reads ACE's messages; `TurbineChat.WriteRequest` writes retail's.
+
 ## Checked, no issue
+
+- **Public string updates:** ACE writes the property before the object (`GameMessagePublicUpdatePropertyString`), as retail servers did (captures). The retail client reads the object first (`UIQueueManager::HandleStringUpdateEvents`, acclient.c:393994), so on a retail client the update names an object that doesn't exist and does nothing. That is the 2013 client; whether a later one differs isn't known. ACE can't rename an object for a retail client this way.
+- **Position reports:** `GameActionAutonomousPosition` reads the position, the four sequences and the contact byte as retail writes them (`AutonomousPositionPack::Pack`, acclient.c:323934).
+- **A channel's echo:** ACE sends the sender's own text back with no name (`GameEventChannelBroadcast`), as retail servers did: 681 of the 701 nameless broadcasts in captures were the client's own text.
+- **Item messages:** ACE's writers for the three item moves, the pickup, the stack size and the integer update have the layouts the retail client reads. By reading only.
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.
 - **Resent ConnectResponses:** retail resends every 0.333 s. After the first, ACE's session has left `AuthConnectResponse`, so the rest match nothing and are dropped quietly.

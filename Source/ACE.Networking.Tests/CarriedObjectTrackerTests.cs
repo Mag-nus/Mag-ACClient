@@ -32,6 +32,71 @@ namespace ACE.Networking.Tests
         }
 
         [TestMethod]
+        public void AnItemThatLeavesThePack_IsNoLongerWaitedFor()
+        {
+            Create(Player);
+            Describe((Sword, ContainerType.NonContainer), (Potion, ContainerType.NonContainer), (Gem, ContainerType.NonContainer), (Key, ContainerType.NonContainer));
+            Assert.AreEqual(4, tracker.CountMissing());
+
+            var waiting = tracker.WhenAllArrivedAsync();
+
+            // Used up, wielded, dropped, and put in a chest that isn't the character's.
+            tracker.Process(Event(TestMessages.ItemRemoved(Potion)));
+            Assert.AreEqual(3, tracker.CountMissing());
+
+            tracker.Process(Event(TestMessages.ItemWielded(Player, 2, Sword, EquipMask.MeleeWeapon)));
+            Assert.AreEqual(2, tracker.CountMissing());
+
+            tracker.Process(Event(TestMessages.ItemPutInWorld(Player, 3, Gem)));
+            Assert.AreEqual(1, tracker.CountMissing());
+            Assert.IsFalse(waiting.IsCompleted);
+
+            tracker.Process(Event(TestMessages.ItemPutInContainer(Player, 4, Key, 0x80000777)));
+            Assert.AreEqual(0, tracker.CountMissing());
+            Assert.IsTrue(waiting.IsCompletedSuccessfully);
+        }
+
+        [TestMethod]
+        public void AnItemPutInAPack_IsWaitedFor()
+        {
+            Create(Player);
+            Describe((Pack, ContainerType.Container));
+            Create(Pack);
+            tracker.Process(Event(TestMessages.ViewContents(Player, 2, Pack)));
+            Assert.IsTrue(tracker.WhenAllArrivedAsync().IsCompletedSuccessfully);
+
+            // Into the main pack, and into the side pack, before either item has arrived.
+            tracker.Process(Event(TestMessages.ItemPutInContainer(Player, 3, Sword, Player)));
+            tracker.Process(Event(TestMessages.ItemPutInContainer(Player, 4, Gem, Pack)));
+            Assert.AreEqual(2, tracker.CountMissing());
+
+            var waiting = tracker.WhenAllArrivedAsync();
+            Assert.IsFalse(waiting.IsCompleted);
+
+            Create(Sword);
+            Create(Gem);
+            Assert.IsTrue(waiting.IsCompletedSuccessfully);
+        }
+
+        [TestMethod]
+        public void AnItemMovedBetweenPacks_IsCountedOnce_AndAPackThatLeavesTakesItsListWithIt()
+        {
+            Create(Player);
+            Describe((Sword, ContainerType.NonContainer), (Pack, ContainerType.Container));
+            Create(Pack);
+            tracker.Process(Event(TestMessages.ViewContents(Player, 2, Pack, Gem)));
+            Assert.AreEqual(2, tracker.CountMissing());
+
+            tracker.Process(Event(TestMessages.ItemPutInContainer(Player, 3, Sword, Pack)));
+            Assert.AreEqual(2, tracker.CountMissing());
+
+            // The pack is dropped with both still missing.
+            tracker.Process(Event(TestMessages.ItemPutInWorld(Player, 4, Pack)));
+            Assert.AreEqual(0, tracker.CountMissing());
+            Assert.IsTrue(tracker.WhenAllArrivedAsync().IsCompletedSuccessfully);
+        }
+
+        [TestMethod]
         public void ACharacterThatCarriesNothing_NeedsItsDescriptionAndItself()
         {
             Assert.IsFalse(tracker.WhenAllArrivedAsync().IsCompleted);

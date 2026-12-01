@@ -52,6 +52,14 @@ namespace ACE.Networking.Client
         // Whether handling the messages that just arrived has queued something to send.
         private bool sendsQueued;
 
+        // Where the server last put the character, and the sequences the client's own reports carry back.
+        private readonly Lock ownGate = new Lock();
+        private WorldPosition ownPosition;
+        private ObjectSequences ownSequences;
+
+        // Counts world sessions, so that a report scheduled in one isn't sent in the next.
+        private int worldSession;
+
         private Task pump = Task.CompletedTask;
         private int started;
         private int enteringWorld;
@@ -148,7 +156,8 @@ namespace ACE.Networking.Client
         /// Login complete waits for <see cref="ClientSessionOptions.LoginCompleteDelay"/>, and then for everything the character carries to arrive.
         /// <para />
         /// On the way the client sends what the retail client sends of its own accord: an allegiance request after enter world, its movement state
-        /// when the character's object arrives, and a house query and a second allegiance request when the description does.
+        /// when the character's object arrives, a house query and a second allegiance request when the description does, and its position
+        /// <see cref="ClientSessionOptions.PositionReportDelay"/> after the movement state.
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused, for example because the character is already in the world.</exception>
         /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.EnterWorldTimeout"/>.</exception>
@@ -178,6 +187,7 @@ namespace ACE.Networking.Client
                     carried.Start(characterId);
                     movementStateSent = false;
                     worldQueriesSent = false;
+                    Interlocked.Increment(ref worldSession);
 
                     Span<byte> message = stackalloc byte[LoginMessages.MaxLength];
                     var length = LoginMessages.WriteEnterWorld(message, characterId, Characters.AccountName);
@@ -337,6 +347,11 @@ namespace ACE.Networking.Client
                         SendMovementState(data);
                     break;
 
+                case GameMessageOpcode.UpdatePosition:
+                    if (data.Length >= 8 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) == CharacterId)
+                        FollowOwnPosition(data);
+                    break;
+
                 case GameMessageOpcode.GameEvent:
                     // The opcode, the character, the event's number, then which event it is.
                     if (data.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == (uint)GameEventType.PlayerDescription)
@@ -380,6 +395,82 @@ namespace ACE.Networking.Client
 
             Connection.Queue(message.Slice(0, length), GameMessageGroup.WeenieQueue);
             sendsQueued = true;
+
+            lock (ownGate)
+            {
+                ownPosition = self.Physics.Position;
+                ownSequences = self.Physics.Sequences;
+            }
+
+            _ = ReportPositionLaterAsync(worldSession);
+        }
+
+        /// <summary>
+        /// Takes a move of the character by the server, so that the client's own reports say where the server put it.
+        /// </summary>
+        private void FollowOwnPosition(ReadOnlySpan<byte> positionUpdate)
+        {
+            if (!PositionUpdate.TryParse(positionUpdate, out var update))
+                return;
+
+            lock (ownGate)
+            {
+                // retail: SmartBox::UnpackPositionEvent, SmartBox::HandleReceivedPosition
+                if (update.InstanceSequence != ownSequences.Instance || !ObjectSequences.IsNewer(ownSequences.Position, update.PositionSequence))
+                    return;
+
+                if (ObjectSequences.IsNewer(update.TeleportSequence, ownSequences.Teleport))
+                    return;
+
+                ownPosition = update.Position;
+                ownSequences = ownSequences with
+                {
+                    Position = update.PositionSequence,
+                    Teleport = update.TeleportSequence,
+                    ForcePosition = update.ForcePositionSequence,
+                };
+            }
+        }
+
+        /// <summary>
+        /// Reports the character's position, standing on the ground, some time after its movement state.
+        /// It stands in for the moment the retail client's physics first finds ground under the character.
+        /// The character doesn't move after that, so, like a retail client standing still, the client sends no more reports.
+        /// retail: CommandInterpreter::ShouldSendPositionEvent, CommandInterpreter::SendPositionEvent
+        /// </summary>
+        private async Task ReportPositionLaterAsync(int session)
+        {
+            await Task.Delay(options.PositionReportDelay, timeProvider).ConfigureAwait(false);
+
+            if (session != worldSession)
+                return;
+
+            try
+            {
+                SendPositionReport();
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection closed while the report was waiting.
+            }
+        }
+
+        private void SendPositionReport()
+        {
+            WorldPosition position;
+            ObjectSequences sequences;
+
+            lock (ownGate)
+            {
+                position = ownPosition;
+                sequences = ownSequences;
+            }
+
+            Span<byte> message = stackalloc byte[MovementMessages.PositionReportLength];
+            var sequence = Interlocked.Increment(ref gameActionSequence);
+            var length = MovementMessages.WritePositionReport(message, sequence, position, sequences, isGrounded: true);
+
+            Connection.Send(message.Slice(0, length), GameMessageGroup.WeenieQueue);
         }
 
         /// <summary>

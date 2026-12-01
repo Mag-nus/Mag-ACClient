@@ -12,7 +12,7 @@ namespace Mag_ACClient.Core
 {
     /// <summary>
     /// A client in the game: a session with a server, and what the client knows of the world from it.
-    /// It is the part a command-line client and a graphical client share.<para />
+    /// It is the part the three clients share.<para />
     /// The session does what the protocol asks: logging in, entering the world, and what a client must send and when.
     /// This follows the session's messages and keeps the state of the world from them.
     /// </summary>
@@ -42,6 +42,8 @@ namespace Mag_ACClient.Core
 
             Session = new ClientSession(options.Session, this.timeProvider, logger);
             Objects = new ObjectTable(options.ObjectTracking);
+            Character = new CharacterState();
+            Chat = new Chat(Session);
         }
 
         /// <summary>
@@ -55,6 +57,16 @@ namespace Mag_ACClient.Core
         /// <see cref="GameClientOptions.ObjectTracking"/> sets how many of them are kept.
         /// </summary>
         public ObjectTable Objects { get; }
+
+        /// <summary>
+        /// The player's own character: its properties, attributes, vitals and skills, as they are now.
+        /// </summary>
+        public CharacterState Character { get; }
+
+        /// <summary>
+        /// What the character says, and the chat rooms it can say it in.
+        /// </summary>
+        public Chat Chat { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -82,6 +94,7 @@ namespace Mag_ACClient.Core
         {
             // What the server sends from here on is about a new world session.
             Objects.Reset(characterId);
+            Character.Reset(characterId);
             return Session.EnterWorldAsync(characterId, cancellationToken);
         }
 
@@ -102,6 +115,8 @@ namespace Mag_ACClient.Core
             await foreach (var message in Session.Messages.ReadAllAsync().ConfigureAwait(false))
             {
                 Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+                Character.Process(message);
+                Chat.Process(message);
                 messages.Writer.TryWrite(message);
             }
 

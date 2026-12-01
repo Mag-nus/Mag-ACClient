@@ -1,0 +1,255 @@
+using System;
+using System.Numerics;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Networking.Client;
+using ACE.Networking.Client.Messages;
+using ACE.Networking.Common;
+using ACE.Networking.Tests;
+
+namespace Mag_ACClient.Core.Tests
+{
+    /// <summary>
+    /// The retail client's rules for who holds an item, how many are in a stack, and an object that is picked up.
+    /// </summary>
+    [TestClass]
+    public class ObjectTableInventoryTests
+    {
+        private const uint Player = 0x50000001;
+        private const uint Other = 0x50000002;
+        private const uint Sword = 0x80000010;
+        private const uint Pack = 0x80000020;
+        private const uint Arrows = 0x80000030;
+        private const uint Chest = 0x80000040;
+        private const uint Here = 0xA9B40019;
+
+        private const uint PublicUpdateInstanceId = 0x02DA;
+
+        private readonly ObjectTable table = new ObjectTable(ObjectTracking.All);
+
+        [TestInitialize]
+        public void EnterWorld()
+        {
+            table.Reset(Player);
+            Send(TestMessages.PlayerCreate(Player));
+            Send(TestMessages.ObjectCreate(Player, Here, Vector3.Zero, Quaternion.Identity, firstSequence: 1));
+        }
+
+        [TestMethod]
+        public void AnItem_IsWhereItsCreateSays()
+        {
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Player, value: 250));
+            Send(TestMessages.ItemCreate(Pack, "Pack", containerId: Player));
+            Send(TestMessages.ItemCreate(Arrows, "Arrows", containerId: Pack, stackSize: 40, maxStackSize: 250, value: 80));
+
+            Assert.AreEqual(2, table.GetContents(Player).Count);
+            Assert.AreEqual(Arrows, table.GetContents(Pack)[0].Id);
+            Assert.AreEqual(0, table.GetWielded(Player).Count);
+            Assert.AreEqual(0, table.GetContents(0).Count);
+
+            var arrows = Get(Arrows);
+            Assert.AreEqual(Pack, arrows.ContainerId);
+            Assert.AreEqual(40u, arrows.StackSize);
+            Assert.AreEqual(80u, arrows.Value);
+            Assert.AreEqual(250u, Get(Sword).Value);
+        }
+
+        [TestMethod]
+        public void AnItem_FollowsTheServersMoves()
+        {
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Player));
+            Send(TestMessages.ItemCreate(Pack, "Pack", containerId: Player));
+            var before = Get(Sword);
+
+            // Into the side pack.
+            Send(TestMessages.ItemPutInContainer(Player, 2, Sword, Pack));
+            Assert.AreEqual(Pack, Get(Sword).ContainerId);
+            Assert.AreEqual(1, table.GetContents(Player).Count);
+            Assert.AreEqual(Player, before.ContainerId, "What was read before the move changed.");
+
+            // Into the hand.
+            Send(TestMessages.ItemWielded(Player, 3, Sword, EquipMask.MeleeWeapon));
+            var wielded = Get(Sword);
+            Assert.AreEqual(0u, wielded.ContainerId);
+            Assert.AreEqual(Player, wielded.WielderId);
+            Assert.AreEqual(EquipMask.MeleeWeapon, wielded.WieldLocation);
+            Assert.AreEqual(Sword, table.GetWielded(Player)[0].Id);
+            Assert.AreEqual(0, table.GetContents(Pack).Count);
+
+            // Back into the main pack.
+            Send(TestMessages.ItemPutInContainer(Player, 4, Sword, Player));
+            var packed = Get(Sword);
+            Assert.AreEqual(Player, packed.ContainerId);
+            Assert.AreEqual(0u, packed.WielderId);
+            Assert.AreEqual(EquipMask.None, packed.WieldLocation);
+
+            // Onto the ground.
+            Send(TestMessages.ItemPutInWorld(Player, 5, Sword));
+            Assert.AreEqual(0u, Get(Sword).ContainerId);
+            Assert.AreEqual(0, table.GetContents(Player).Count - 1);
+
+            // And gone.
+            Send(TestMessages.ItemRemoved(Pack));
+            Assert.IsFalse(table.Contains(Pack));
+            Assert.IsTrue(table.Contains(Sword));
+        }
+
+        [TestMethod]
+        public void AMove_LeavesAnotherWielderAlone_AndAMoveOfAnUnknownItemDoesNothing()
+        {
+            // Someone else's sword: the retail client only follows what its own character wields.
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: 0, wielderId: Other, location: EquipMask.MeleeWeapon));
+            Send(TestMessages.ItemPutInContainer(Player, 2, Sword, Chest));
+
+            Assert.AreEqual(Chest, Get(Sword).ContainerId);
+            Assert.AreEqual(Other, Get(Sword).WielderId);
+
+            Send(TestMessages.ItemPutInContainer(Player, 3, Arrows, Player));
+            Send(TestMessages.ItemRemoved(Arrows));
+            Assert.IsFalse(table.Contains(Arrows));
+            Assert.AreEqual(0, table.WaitingCount);
+
+            // The character's own object is never removed.
+            Send(TestMessages.ItemRemoved(Player));
+            Assert.IsNotNull(table.Player);
+        }
+
+        [TestMethod]
+        public void APickup_TakesTheObjectOutOfTheWorld()
+        {
+            Send(TestMessages.ObjectCreate(Sword, Here, new Vector3(1, 2, 3), Quaternion.Identity, Sequences(instance: 4, position: 10), "Sword"));
+            Assert.AreEqual(Here, Get(Sword).Position.Cell);
+
+            // An older move, and another creation, do nothing.
+            Send(TestMessages.Pickup(Sword, instance: 4, position: 10));
+            Send(TestMessages.Pickup(Sword, instance: 3, position: 50));
+            Assert.AreEqual(Here, Get(Sword).Position.Cell);
+
+            Send(TestMessages.Pickup(Sword, instance: 4, position: 11));
+            Assert.AreEqual(0u, Get(Sword).Position.Cell);
+            Assert.AreEqual((ushort)11, Get(Sword).PositionSequence);
+            Assert.IsFalse(Get(Sword).Position.IsInWorld);
+
+            // A position update from before the pickup doesn't put it back.
+            Send(TestMessages.PositionUpdate(Sword, Here, Vector3.One, instance: 4, position: 11, teleport: 0));
+            Assert.AreEqual(0u, Get(Sword).Position.Cell);
+        }
+
+        [TestMethod]
+        public void APickup_WaitsForItsObject()
+        {
+            Send(TestMessages.Pickup(Sword, instance: 4, position: 11));
+            Assert.AreEqual(1, table.WaitingCount);
+
+            Send(TestMessages.ObjectCreate(Sword, Here, new Vector3(1, 2, 3), Quaternion.Identity, Sequences(instance: 4, position: 10), "Sword"));
+            Assert.AreEqual(0, table.WaitingCount);
+            Assert.AreEqual(0u, Get(Sword).Position.Cell);
+        }
+
+        [TestMethod]
+        public void AStack_FollowsItsSize()
+        {
+            Send(TestMessages.ItemCreate(Arrows, "Arrows", containerId: Player, stackSize: 40, maxStackSize: 250, value: 80));
+
+            Send(TestMessages.StackSize(5, Arrows, 39, 78));
+            Assert.AreEqual(39u, Get(Arrows).StackSize);
+            Assert.AreEqual(78u, Get(Arrows).Value);
+
+            // Older than the last, then more than the stack holds.
+            Send(TestMessages.StackSize(4, Arrows, 100, 200));
+            Assert.AreEqual(39u, Get(Arrows).StackSize);
+
+            Send(TestMessages.StackSize(6, Arrows, 251, 502));
+            Assert.AreEqual(39u, Get(Arrows).StackSize);
+
+            Send(TestMessages.StackSize(7, Arrows, 250, 500));
+            Assert.AreEqual(250u, Get(Arrows).StackSize);
+            Assert.AreEqual(500u, Get(Arrows).Value);
+
+            // A stack that isn't known.
+            Send(TestMessages.StackSize(1, Sword, 2, 2));
+            Assert.IsFalse(table.Contains(Sword));
+        }
+
+        [TestMethod]
+        public void APublicUpdate_SaysWhoHoldsSomethingThatIsntThePlayers()
+        {
+            Send(TestMessages.ObjectCreate(Sword, Here, new Vector3(1, 2, 3), Quaternion.Identity, Sequences(instance: 1, position: 1), "Sword"));
+
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 3, Sword, (uint)PropertyInstanceId.Container, writer => writer.Write(Chest)));
+            Assert.AreEqual(Chest, Get(Sword).ContainerId);
+
+            // Older than the last.
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 2, Sword, (uint)PropertyInstanceId.Container, writer => writer.Write(0u)));
+            Assert.AreEqual(Chest, Get(Sword).ContainerId);
+
+            // The wielder has a sequence of its own.
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Wielder, writer => writer.Write(Other)));
+            Assert.AreEqual(Other, Get(Sword).WielderId);
+
+            // Another property, and another object.
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 9, Sword, (uint)PropertyInstanceId.HouseOwner, writer => writer.Write(Player)));
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 9, Arrows, (uint)PropertyInstanceId.Container, writer => writer.Write(Player)));
+            Assert.AreEqual(Chest, Get(Sword).ContainerId);
+            Assert.IsFalse(table.Contains(Arrows));
+        }
+
+        [TestMethod]
+        public void APublicUpdate_DoesntMoveWhatThePlayerHolds()
+        {
+            Send(TestMessages.ItemCreate(Pack, "Pack", containerId: Player));
+            Send(TestMessages.ItemCreate(Sword, "Sword", containerId: Pack));
+            Send(TestMessages.ItemCreate(Arrows, "Arrows", containerId: 0, wielderId: Player, location: EquipMask.MissileAmmo));
+
+            // The retail client goes by the item moves for these.
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Pack, (uint)PropertyInstanceId.Container, writer => writer.Write(Chest)));
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Container, writer => writer.Write(Chest)));
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Arrows, (uint)PropertyInstanceId.Wielder, writer => writer.Write(Other)));
+
+            Assert.AreEqual(Player, Get(Pack).ContainerId);
+            Assert.AreEqual(Pack, Get(Sword).ContainerId);
+            Assert.AreEqual(Player, Get(Arrows).WielderId);
+        }
+
+        [TestMethod]
+        public void TrackingTheOwnCharacter_FollowsNoItems()
+        {
+            var own = new ObjectTable(ObjectTracking.OwnCharacter);
+            own.Reset(Player);
+            own.Process(Message(TestMessages.PlayerCreate(Player)), 0);
+            own.Process(Message(TestMessages.ObjectCreate(Player, Here, Vector3.Zero, Quaternion.Identity, firstSequence: 1)), 0);
+            own.Process(Message(TestMessages.ItemCreate(Sword, "Sword", containerId: Player)), 0);
+            own.Process(Message(TestMessages.ItemPutInContainer(Player, 2, Sword, Pack)), 0);
+            own.Process(Message(TestMessages.Pickup(Sword, 1, 5)), 0);
+            own.Process(Message(TestMessages.StackSize(1, Sword, 2, 2)), 0);
+
+            Assert.AreEqual(1, own.Count);
+            Assert.AreEqual(0, own.WaitingCount);
+            Assert.AreEqual(0, own.GetContents(Player).Count);
+        }
+
+        private void Send(byte[] data)
+        {
+            table.Process(Message(data), 0);
+        }
+
+        private KnownObject Get(uint objectId)
+        {
+            Assert.IsTrue(table.TryGet(objectId, out var known));
+            return known;
+        }
+
+        private static ObjectSequences Sequences(ushort instance, ushort position)
+        {
+            return new ObjectSequences(position, 0, 0, 0, 0, 0, 0, 0, instance);
+        }
+
+        private static InboundMessage Message(byte[] data)
+        {
+            return new InboundMessage(GameMessageGroup.SmartboxQueue, data);
+        }
+    }
+}

@@ -72,9 +72,11 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 - **Selection screen:** the character list.
 - **Nearby tab:** `GameClient.Objects`, with distances from the character.
-- **Inventory and equipment tabs:** the same table, by who holds or wears each object. It doesn't follow items being moved yet.
+- **Inventory and equipment tabs:** `Objects.GetContents` and `Objects.GetWielded`, which follow items as they are moved, with stack sizes. The order of a pack's slots isn't kept.
+- **Vitals bar and character tab:** `GameClient.Character` has health, stamina and mana as they are now, attributes, skills and properties such as level. `Version` says when to redraw. The most a vital can be isn't there yet: it needs a formula from the dats.
+- **Chat and input line:** `ChatMessage.TryRead` gives every kind of text in one shape, with its type for coloring, and `GameClient.Chat` sends. Slash commands aren't parsed yet.
 
-Everything else needs work in Core first: the character's own state (vitals, attributes, skills), chat, appraisal, spells, combat, trade and party.
+Everything else needs work in Core first: appraisal, spells and enchantments, combat, trade and party.
 
 ## Terminal library
 

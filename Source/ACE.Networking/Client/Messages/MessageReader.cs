@@ -124,7 +124,19 @@ namespace ACE.Networking.Client.Messages
             if (!characters.IsEmpty && characters[characters.Length - 1] == 0)
                 characters = characters.Slice(0, characters.Length - 1);
 
-            return Failed ? null : Encoding.Latin1.GetString(characters);
+            return Failed ? null : WireText.GetString(characters);
+        }
+
+        /// <summary>
+        /// Reads a count of characters in 1, 2 or 4 bytes, then that many 16-bit characters, with no padding.
+        /// retail: PStringBase&lt;unsigned short&gt;::Serialize
+        /// </summary>
+        public string ReadWideString()
+        {
+            var length = ReadCompressedCount(2);
+            var characters = Take(length * 2);
+
+            return Failed ? null : Encoding.Unicode.GetString(characters);
         }
 
         /// <summary>
