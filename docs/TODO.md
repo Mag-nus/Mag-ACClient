@@ -39,7 +39,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Milestone 1: arguments and config, named loggers, one session into the world, the command input.
 - [x] Milestone 2: many idle sessions from an accounts file, started a set time apart, logging in again when dropped.
 - [ ] Run it against an ACE server, and measure memory and CPU with many sessions.
-- [ ] `Net.ComputeUniquePort`, and a published Native AOT build.
+- [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [ ] Milestones 3–5 in the plan: scripting, movement, the remaining commands.
 
 ## Terminal client: Mag-ACClient-tui

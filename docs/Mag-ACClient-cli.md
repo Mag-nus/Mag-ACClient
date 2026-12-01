@@ -90,7 +90,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
 | `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
-| `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. `information` by default. |
+| `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
 
 - A character named both ways is an error. With neither, and no script to pick one, the session ends with an error.
 - A password on the command line shows in the system's process list. The accounts file avoids that.
@@ -135,11 +135,18 @@ acclient's config files are a read-only reference: the client takes what applies
 | A session | Its account | Logging in, entering and leaving the world, losing the connection, prompts and how they were answered | What the character hears; the networking's detail |
 | A session's script | Its account and `/script` | What the script prints, and its errors | |
 
-- `-log-level` sets the least severe level written, `information` unless it says otherwise.
-- The logging is Serilog behind ACE's `LogManager`, as in ACE.Server, at ACE's package versions. ACE.Server configures it from `serilog.json`; the CLI does it in code, from the command line.
 - A line looks like `2026-12-01 06:26:08,945 INF [load0001] Logging in again in 5 s`.
 - What a character hears is below `information`, so that a thousand sessions don't each log the same broadcast. A script that wants chat on the screen prints it.
 - `ClientSession` and `ClientConnection` already take an `ILogger`, so a session's networking logs under the session's name.
+
+**The log is set up in `serilog.json`**, as ACE.Server's is: Serilog behind ACE's `LogManager`, at ACE's package versions.
+
+- The file used is the one in the working directory, or else the one beside the client. One ships with the client: the console, through Serilog's async sink, at `information` and above.
+- It can send the log to a file as well or instead (the file sink is included), change how a line looks, and set a level for one logger by its name: `"Override": { "load0001": "Warning" }`.
+- `-log-level` comes before the file's level, for a run that wants more or less without editing it.
+- The file is watched, so a level changed in it takes effect while the client runs. Not tried on the VM's shared folder.
+- With no file, or one that can't be read, information and above goes to the console, and a warning says why.
+- Serilog's own wiki calls code its primary configuration and a settings file a supplement. A file suits a tool that is run in different setups, and it is what ACE does.
 
 **Input** is one line of standard input at a time: a command for the application, from the [list below](#chat-and-slash-commands).
 
@@ -291,6 +298,6 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 - No run against an ACE server, with one session or many, so nothing is measured.
 - `Net.ComputeUniquePort`.
-- A published Native AOT build. The project builds with the AOT analyzers on and no warnings, Serilog included.
+- A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.
 - `/scripts` lists the sessions, each with no script. `/script` is refused.
