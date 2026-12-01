@@ -37,7 +37,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Source/ACE.Networking/` | The network protocol. `Common/` is from ACE; `Client/` is the client side, written here. |
 | `Source/ACE.Networking.Tests/` | Tests for the client side, including runs over retail packet captures |
-| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient`, the objects it knows, its character's state, and chat. Shared by the three clients. |
+| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient`, the objects it knows, its character's state, chat, and item requests. Shared by the three clients. |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, which use the network tests' helpers |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
 | `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |

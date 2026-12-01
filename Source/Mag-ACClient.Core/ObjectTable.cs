@@ -213,6 +213,10 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.InventoryRemoveObject:
                 case GameMessageOpcode.SetStackSize:
                 case GameMessageOpcode.PublicUpdateInstanceId:
+                case GameMessageOpcode.Motion:
+                case GameMessageOpcode.SetState:
+                case GameMessageOpcode.ObjDescEvent:
+                case GameMessageOpcode.ParentEvent:
                     break;
 
                 // The opcode, the character, the event's number, then which event it is.
@@ -273,11 +277,35 @@ namespace Mag_ACClient.Core
                 return;
             }
 
+            // A parent update names the parent first, and is about the child.
+            if (opcode == GameMessageOpcode.ParentEvent)
+            {
+                if (tracking == ObjectTracking.All && ParentUpdate.TryParse(data, out var parent))
+                    OnAttached(parent, message, now);
+
+                return;
+            }
+
             if (tracking == ObjectTracking.OwnCharacter && objectId != playerId)
                 return;
 
             switch (opcode)
             {
+                case GameMessageOpcode.Motion:
+                    if (MotionUpdate.TryParse(data, out var motion))
+                        OnMotion(motion, message, now);
+                    break;
+
+                case GameMessageOpcode.SetState:
+                    if (StateUpdate.TryParse(data, out var state))
+                        OnStateChanged(state, message, now);
+                    break;
+
+                case GameMessageOpcode.ObjDescEvent:
+                    if (AppearanceUpdate.TryParse(data, out var appearance))
+                        OnAppearanceChanged(appearance, message, now);
+                    break;
+
                 case GameMessageOpcode.PickupEvent:
                     if (ObjectPickup.TryParse(data, out var pickup))
                         OnPickedUp(pickup, message, now);
@@ -291,7 +319,7 @@ namespace Mag_ACClient.Core
 
                 case GameMessageOpcode.ObjectCreate:
                     if (ObjectCreate.TryParse(data, out var created))
-                        OnCreated(created, now);
+                        OnCreated(created, message, now);
                     break;
 
                 case GameMessageOpcode.ObjectDelete:
@@ -309,23 +337,24 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private void OnCreated(ObjectCreate created, double now)
+        private void OnCreated(ObjectCreate created, InboundMessage message, double now)
         {
+            // An object that is attached to another waits for it.
+            var parentId = created.Physics.ParentId;
+            if (parentId != 0 && !objects.ContainsKey(parentId))
+            {
+                Wait(parentId, message, now);
+                return;
+            }
+
             var instance = created.Physics.Sequences.Instance;
 
             if (objects.TryGetValue(created.ObjectId, out var existing) && !ObjectSequences.IsNewer(existing.InstanceSequence, instance))
             {
-                // An older creation than the one already known.
-                if (existing.InstanceSequence != instance)
-                    return;
+                // The same creation described again, or an older creation than the one already known.
+                if (existing.InstanceSequence == instance)
+                    objects[created.ObjectId] = existing.DescribedAgain(created, created.ObjectId == playerId);
 
-                // The same creation described again.
-                // It replaces the description, but doesn't undo a move it is older than.
-                var described = KnownObject.From(created);
-                if (ObjectSequences.IsNewer(described.PositionSequence, existing.PositionSequence))
-                    described = described.MovedTo(existing.Position, existing.PositionSequence, existing.TeleportSequence);
-
-                objects[created.ObjectId] = described;
                 return;
             }
 
@@ -397,6 +426,80 @@ namespace Mag_ACClient.Core
                 return;
 
             objects[pickup.ObjectId] = existing.MovedTo(default, pickup.PositionSequence, existing.TeleportSequence);
+        }
+
+        /// <summary>
+        /// retail: the motion update's case in the physics dispatch, CPhysics::SetObjectMovement
+        /// </summary>
+        private void OnMotion(MotionUpdate update, InboundMessage message, double now)
+        {
+            if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
+            {
+                Wait(update.ObjectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence != update.InstanceSequence)
+                return;
+
+            // What the player's own character does of itself is the client's to say: the server's word of it sets the numbers and nothing else.
+            var isOwnDoing = update.IsAutonomous && update.ObjectId == playerId;
+            objects[update.ObjectId] = existing.AfterMotion(update.Motion, update.MovementSequence, update.ServerControlSequence, isOwnDoing);
+        }
+
+        /// <summary>
+        /// retail: SmartBox::HandleSetState, SmartBox::DoSetState
+        /// </summary>
+        private void OnStateChanged(StateUpdate update, InboundMessage message, double now)
+        {
+            if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
+            {
+                Wait(update.ObjectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence == update.InstanceSequence && ObjectSequences.IsNewer(existing.StateSequence, update.StateSequence))
+                objects[update.ObjectId] = existing.WithState(update.State, update.StateSequence);
+        }
+
+        /// <summary>
+        /// retail: SmartBox::HandleObjDescEvent, SmartBox::UpdateVisualDesc
+        /// </summary>
+        private void OnAppearanceChanged(AppearanceUpdate update, InboundMessage message, double now)
+        {
+            if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
+            {
+                Wait(update.ObjectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence == update.InstanceSequence && ObjectSequences.IsNewer(existing.AppearanceSequence, update.AppearanceSequence))
+                objects[update.ObjectId] = existing.WithAppearance(update.Appearance, update.AppearanceSequence);
+        }
+
+        /// <summary>
+        /// A child is attached to its parent, and so has no place of its own.
+        /// The update waits for the parent, and then for the child.
+        /// retail: SmartBox::HandleParentEvent, SmartBox::DoParentEvent
+        /// </summary>
+        private void OnAttached(ParentUpdate update, InboundMessage message, double now)
+        {
+            if (!objects.TryGetValue(update.ParentId, out var parent) || ObjectSequences.IsNewer(parent.InstanceSequence, update.ParentInstanceSequence))
+            {
+                Wait(update.ParentId, message, now);
+                return;
+            }
+
+            if (!objects.TryGetValue(update.ChildId, out var child))
+            {
+                Wait(update.ChildId, message, now);
+                return;
+            }
+
+            if (parent.InstanceSequence != update.ParentInstanceSequence || !ObjectSequences.IsNewer(child.PositionSequence, update.ChildPositionSequence))
+                return;
+
+            objects[update.ChildId] = child.AttachedTo(update.ParentId, update.Location, update.ChildPositionSequence);
         }
 
         /// <summary>

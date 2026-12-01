@@ -15,6 +15,7 @@ namespace Mag_ACClient.Core
     /// <summary>
     /// What the player's own character is like now: its properties, attributes, vitals and skills.
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
+    /// So do the spells it knows and the enchantments acting on it.<para />
     /// The values are the character's own, before enchantments.
     /// The most health, stamina or mana it can have isn't here: that takes a formula from the dat files.
     /// </summary>
@@ -35,6 +36,14 @@ namespace Mag_ACClient.Core
 
         // Health, stamina and mana.
         private readonly VitalState?[] vitals = new VitalState?[3];
+
+        private readonly HashSet<uint> spells = new HashSet<uint>();
+
+        // The enchantments, in the retail client's four places for them.
+        private readonly List<Enchantment> multiplicative = new List<Enchantment>();
+        private readonly List<Enchantment> additive = new List<Enchantment>();
+        private readonly List<Enchantment> cooldowns = new List<Enchantment>();
+        private Enchantment vitae;
 
         // The last sequence applied to each property, as the retail client keeps it with the object.
         private readonly Dictionary<(PropertyUpdateKind Group, uint Property), byte> sequences = new Dictionary<(PropertyUpdateKind, uint), byte>();
@@ -150,6 +159,59 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether the character has the spell in its spellbook now.
+        /// </summary>
+        public bool KnowsSpell(uint spellId)
+        {
+            lock (gate)
+                return spells.Contains(spellId);
+        }
+
+        /// <summary>
+        /// A copy of the character's spellbook, as it is now.
+        /// </summary>
+        public uint[] GetSpells()
+        {
+            lock (gate)
+            {
+                var copy = new uint[spells.Count];
+                spells.CopyTo(copy);
+                return copy;
+            }
+        }
+
+        /// <summary>
+        /// Every enchantment acting on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
+        /// </summary>
+        public Enchantment[] GetEnchantments()
+        {
+            lock (gate)
+            {
+                var all = new List<Enchantment>(multiplicative.Count + additive.Count + cooldowns.Count + 1);
+                all.AddRange(multiplicative);
+                all.AddRange(additive);
+                all.AddRange(cooldowns);
+
+                if (vitae != null)
+                    all.Add(vitae);
+
+                return all.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// The penalty the character carries after dying, or null.
+        /// </summary>
+        public Enchantment Vitae
+        {
+            get
+            {
+                lock (gate)
+                    return vitae;
+            }
+        }
+
+        /// <summary>
         /// Starts over for a new world session.
         /// </summary>
         internal void Reset(uint newCharacterId)
@@ -176,8 +238,14 @@ namespace Mag_ACClient.Core
             {
                 // The opcode, the character, the event's number, then which event it is.
                 var data = message.Data.Span;
-                if (data.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == (uint)GameEventType.PlayerDescription)
+                if (data.Length < 16)
+                    return;
+
+                var type = (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
+                if (type == GameEventType.PlayerDescription)
                     Describe(data);
+                else if (MagicUpdate.IsMagicUpdate(type) && MagicUpdate.TryParse(data, out var magic))
+                    Apply(magic);
             }
             else if (PropertyUpdate.IsPropertyUpdate(opcode))
             {
@@ -236,9 +304,171 @@ namespace Mag_ACClient.Core
                 vitals[0] = described.Health;
                 vitals[1] = described.Stamina;
                 vitals[2] = described.Mana;
+
+                foreach (var spell in described.Spells.Keys)
+                    spells.Add(spell);
+
+                if (described.Enchantments != null)
+                {
+                    multiplicative.AddRange(described.Enchantments.Multiplicative);
+                    additive.AddRange(described.Enchantments.Additive);
+                    cooldowns.AddRange(described.Enchantments.Cooldowns);
+                    vitae = described.Enchantments.Vitae;
+                }
             }
 
             Interlocked.Increment(ref version);
+        }
+
+        /// <summary>
+        /// retail: the ClientMagicSystem handlers, which change the character's spellbook and its CEnchantmentRegistry
+        /// </summary>
+        private void Apply(MagicUpdate update)
+        {
+            lock (gate)
+            {
+                if (description == null)
+                    return;
+
+                switch (update.Kind)
+                {
+                    case MagicUpdateKind.SpellAdded:
+                        spells.Add(update.SpellId);
+                        break;
+
+                    case MagicUpdateKind.SpellRemoved:
+                        spells.Remove(update.SpellId);
+                        break;
+
+                    case MagicUpdateKind.EnchantmentsUpdated:
+                        foreach (var enchantment in update.Enchantments)
+                            UpdateEnchantment(enchantment);
+
+                        break;
+
+                    case MagicUpdateKind.EnchantmentsRemoved:
+                    case MagicUpdateKind.EnchantmentsDispelled:
+                        foreach (var id in update.EnchantmentIds)
+                            RemoveEnchantment(id);
+
+                        break;
+
+                    // retail: CEnchantmentRegistry::PurgeEnchantments keeps the permanent ones, whose duration is -1.
+                    case MagicUpdateKind.EnchantmentsPurged:
+                        multiplicative.RemoveAll(enchantment => enchantment.Duration != -1.0);
+                        additive.RemoveAll(enchantment => enchantment.Duration != -1.0);
+                        break;
+
+                    // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
+                    case MagicUpdateKind.BadEnchantmentsPurged:
+                        multiplicative.RemoveAll(IsBadAndTemporary);
+                        additive.RemoveAll(IsBadAndTemporary);
+                        break;
+                }
+            }
+
+            Interlocked.Increment(ref version);
+        }
+
+        /// <summary>
+        /// Puts an enchantment in its place, over the one with the same spell and layer if there is one.
+        /// retail: CEnchantmentRegistry::UpdateEnchantment
+        /// </summary>
+        private void UpdateEnchantment(Enchantment enchantment)
+        {
+            var type = enchantment.StatModType;
+            var isMultiplicative = (type & EnchantmentTypeFlags.Multiplicative) != 0;
+            var isAdditive = (type & EnchantmentTypeFlags.Additive) != 0;
+            var isCooldown = (type & EnchantmentTypeFlags.Cooldown) != 0;
+
+            // The retail client takes one that is exactly one of the three, or all of them.
+            if (!(isMultiplicative ^ isAdditive ^ isCooldown))
+                return;
+
+            if ((type & EnchantmentTypeFlags.Vitae) != 0)
+            {
+                vitae = enchantment;
+                return;
+            }
+
+            if (isCooldown && Replace(cooldowns, enchantment))
+                return;
+
+            if (isMultiplicative)
+            {
+                if (Replace(multiplicative, enchantment))
+                    return;
+            }
+            else if (isAdditive && Replace(additive, enchantment))
+            {
+                return;
+            }
+
+            if (isCooldown)
+                cooldowns.Add(enchantment);
+            else if (isMultiplicative)
+                multiplicative.Add(enchantment);
+            else if (isAdditive)
+                additive.Add(enchantment);
+        }
+
+        /// <summary>
+        /// retail: CEnchantmentRegistry::RemoveEnchantment
+        /// </summary>
+        private void RemoveEnchantment(uint id)
+        {
+            if (vitae != null && IdOf(vitae) == id)
+            {
+                vitae = null;
+                return;
+            }
+
+            if (!RemoveFirst(cooldowns, id) && !RemoveFirst(multiplicative, id))
+                RemoveFirst(additive, id);
+        }
+
+        private static bool Replace(List<Enchantment> list, Enchantment enchantment)
+        {
+            var replaced = false;
+            var id = IdOf(enchantment);
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (IdOf(list[i]) == id)
+                {
+                    list[i] = enchantment;
+                    replaced = true;
+                }
+            }
+
+            return replaced;
+        }
+
+        private static bool RemoveFirst(List<Enchantment> list, uint id)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (IdOf(list[i]) == id)
+                {
+                    list.RemoveAt(i);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsBadAndTemporary(Enchantment enchantment)
+        {
+            return (enchantment.StatModType & EnchantmentTypeFlags.Beneficial) == 0 && enchantment.Duration != -1.0;
+        }
+
+        /// <summary>
+        /// An enchantment is named by its spell, in the low 16 bits, and its layer, in the high 16.
+        /// </summary>
+        private static uint IdOf(Enchantment enchantment)
+        {
+            return enchantment.SpellId | ((uint)enchantment.Layer << 16);
         }
 
         /// <summary>
@@ -428,6 +658,11 @@ namespace Mag_ACClient.Core
             attributes.Clear();
             skills.Clear();
             Array.Clear(vitals);
+            spells.Clear();
+            multiplicative.Clear();
+            additive.Clear();
+            cooldowns.Clear();
+            vitae = null;
         }
     }
 }

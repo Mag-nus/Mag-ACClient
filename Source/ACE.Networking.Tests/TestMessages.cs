@@ -321,6 +321,161 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
+        /// What an object is now doing: its whole state, with a stance and a forward command and nothing else.
+        /// </summary>
+        /// <param name="stance">The low 16 bits of the stance.</param>
+        /// <param name="forwardCommand">The low 16 bits of the command.</param>
+        public static byte[] Motion(uint objectId, ushort instance, ushort movement, ushort serverControl, ushort stance, ushort forwardCommand,
+            bool isAutonomous = false)
+        {
+            return Build(GameMessageOpcode.Motion, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write(instance);
+                writer.Write(movement);
+                writer.Write(serverControl);
+                writer.Write((byte)(isAutonomous ? 1 : 0));
+                writer.Align();
+
+                // The kind of motion, the stance, then the state: which parts follow, the stance again unless it is the peaceful one, and the
+                // forward command.
+                var isPeaceful = stance == 0x3D;
+                writer.Write((ushort)0);
+                writer.Write(stance);
+                writer.Write(isPeaceful ? 0x2u : 0x3u);
+
+                if (!isPeaceful)
+                    writer.Write(stance);
+
+                writer.Write(forwardCommand);
+                writer.Align();
+            });
+        }
+
+        public static byte[] State(uint objectId, PhysicsState state, ushort instance, ushort sequence)
+        {
+            return Build(GameMessageOpcode.SetState, writer =>
+            {
+                writer.Write(objectId);
+                writer.Write((uint)state);
+                writer.Write(instance);
+                writer.Write(sequence);
+            });
+        }
+
+        public static byte[] Parent(uint parentId, uint childId, ParentLocation location, ushort parentInstance, ushort childPosition)
+        {
+            return Build(GameMessageOpcode.ParentEvent, writer =>
+            {
+                writer.Write(parentId);
+                writer.Write(childId);
+                writer.Write((uint)location);
+                writer.Write(1u);
+                writer.Write(parentInstance);
+                writer.Write(childPosition);
+            });
+        }
+
+        /// <summary>
+        /// A new look for an object: a palette, with one part of it replaced by another's.
+        /// </summary>
+        public static byte[] Appearance(uint objectId, uint paletteId, ushort instance, ushort sequence)
+        {
+            return Build(GameMessageOpcode.ObjDescEvent, writer =>
+            {
+                // One change of palette, and none of texture or of model.
+                writer.Write(objectId);
+                writer.Write(new byte[] { 0x11, 1, 0, 0 });
+                writer.WritePackedDwordOfKnownType(paletteId, 0x04000000);
+
+                // The other palette, then where in the first its colors go and how many of them, in eights.
+                writer.WritePackedDwordOfKnownType(0x04000BEF, 0x04000000);
+                writer.Write((byte)3);
+                writer.Write((byte)2);
+                writer.Align();
+                writer.Write(instance);
+                writer.Write(sequence);
+            });
+        }
+
+        /// <summary>
+        /// A character's description with nothing in it but the spells it knows and the enchantments on it.
+        /// It is the character's first event.
+        /// </summary>
+        /// <param name="writeEnchantments">Writes the enchantments: which lists there are, then each list.</param>
+        public static byte[] PlayerDescriptionWithMagic(uint characterId, uint[] spells, Action<BinaryWriter> writeEnchantments)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(1u);
+                writer.Write((uint)GameEventType.PlayerDescription);
+
+                // No properties, and a creature.
+                writer.Write(0u);
+                writer.Write((uint)WeenieType.Creature);
+
+                // Spells and enchantments, and no attributes.
+                writer.Write(0x0100u | 0x0200u);
+                writer.Write(1u);
+
+                writer.Write((ushort)spells.Length);
+                writer.Write((ushort)64);
+                foreach (var spell in spells)
+                {
+                    writer.Write(spell);
+                    writer.Write(2f);
+                }
+
+                writeEnchantments(writer);
+
+                // No options, and one empty spell bar.
+                writer.Write(0u);
+                writer.Write(0u);
+                writer.Write(0u);
+
+                // Nothing carried, and nothing worn.
+                writer.Write(0u);
+                writer.Write(0u);
+            });
+        }
+
+        /// <summary>
+        /// One of the character's game events, with what follows its type written by the caller.
+        /// </summary>
+        public static byte[] CharacterEvent(uint characterId, uint stamp, GameEventType type, Action<BinaryWriter> write = null)
+        {
+            return Build(GameMessageOpcode.GameEvent, writer =>
+            {
+                writer.Write(characterId);
+                writer.Write(stamp);
+                writer.Write((uint)type);
+                write?.Invoke(writer);
+            });
+        }
+
+        /// <summary>
+        /// An enchantment as it is laid out in a message: 60 bytes.
+        /// </summary>
+        public static void WriteEnchantment(BinaryWriter writer, ushort spellId, ushort layer, EnchantmentTypeFlags type, double duration = 1800, float value = 10)
+        {
+            writer.Write(spellId);
+            writer.Write(layer);
+            writer.Write((ushort)1);
+            writer.Write((ushort)0);
+            writer.Write(100u);
+            writer.Write(0.0);
+            writer.Write(duration);
+            writer.Write(0x50000001u);
+            writer.Write(0f);
+            writer.Write(0f);
+            writer.Write(0.0);
+            writer.Write((uint)type);
+            writer.Write(1u);
+            writer.Write(value);
+        }
+
+        /// <summary>
         /// An update of one property of the player's own character.
         /// </summary>
         /// <param name="opcode">Which update, which also says what the value is.</param>

@@ -43,6 +43,27 @@ namespace Mag_ACClient.Core
         public ushort TeleportSequence { get; private set; }
 
         /// <summary>
+        /// The object's physics state now: whether it is hidden, ethereal and so on.
+        /// </summary>
+        public PhysicsState State { get; private set; }
+
+        /// <summary>
+        /// What the object is doing now: its stance, and its motion or the move it is making.
+        /// Null for an object that was created with no motion and has been given none.
+        /// </summary>
+        public MotionData Motion { get; private set; }
+
+        /// <summary>
+        /// The object this one is attached to now, as a weapon is to the hand that holds it, or 0.
+        /// </summary>
+        public uint ParentId { get; private set; }
+
+        /// <summary>
+        /// Where on its parent the object is attached.
+        /// </summary>
+        public ParentLocation ParentLocation { get; private set; }
+
+        /// <summary>
         /// The container the object is in now, or 0.
         /// <see cref="Weenie"/> has where it was when it was created.
         /// </summary>
@@ -77,6 +98,14 @@ namespace Mag_ACClient.Core
 
         internal byte? StackSequence { get; private set; }
 
+        internal ushort StateSequence { get; private set; }
+
+        internal ushort MovementSequence { get; private set; }
+
+        internal ushort ServerControlSequence { get; private set; }
+
+        internal ushort AppearanceSequence { get; private set; }
+
         internal static KnownObject From(ObjectCreate created)
         {
             return new KnownObject
@@ -85,10 +114,19 @@ namespace Mag_ACClient.Core
                 Appearance = created.Appearance,
                 Physics = created.Physics,
                 Weenie = created.Weenie,
-                Position = created.Physics.Position,
+                // An object attached to another has no place of its own.
+                Position = created.Physics.ParentId != 0 ? default : created.Physics.Position,
                 InstanceSequence = created.Physics.Sequences.Instance,
                 PositionSequence = created.Physics.Sequences.Position,
                 TeleportSequence = created.Physics.Sequences.Teleport,
+                State = created.Physics.State,
+                Motion = FirstMotion(created.Physics),
+                ParentId = created.Physics.ParentId,
+                ParentLocation = created.Physics.ParentLocation,
+                StateSequence = created.Physics.Sequences.State,
+                MovementSequence = created.Physics.Sequences.Movement,
+                ServerControlSequence = created.Physics.Sequences.ServerControlledMove,
+                AppearanceSequence = created.Physics.Sequences.Appearance,
                 ContainerId = created.Weenie.ContainerId,
                 WielderId = created.Weenie.WielderId,
                 WieldLocation = created.Weenie.CurrentLocation,
@@ -99,6 +137,8 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// The same object, where a position update puts it.
+        /// An object that is given a place of its own is no longer attached to another.
+        /// retail: CPhysicsObj::unset_parent, in SmartBox::HandleReceivedPosition and SmartBox::DoPickupEvent
         /// </summary>
         internal KnownObject MovedTo(WorldPosition position, ushort positionSequence, ushort teleportSequence)
         {
@@ -106,7 +146,143 @@ namespace Mag_ACClient.Core
             moved.Position = position;
             moved.PositionSequence = positionSequence;
             moved.TeleportSequence = teleportSequence;
+            moved.ParentId = 0;
+            moved.ParentLocation = ParentLocation.None;
             return moved;
+        }
+
+        /// <summary>
+        /// The same object, attached to another and so with no place of its own.
+        /// </summary>
+        internal KnownObject AttachedTo(uint parentId, ParentLocation location, ushort positionSequence)
+        {
+            var attached = (KnownObject)MemberwiseClone();
+            attached.ParentId = parentId;
+            attached.ParentLocation = location;
+            attached.Position = default;
+            attached.PositionSequence = positionSequence;
+            return attached;
+        }
+
+        internal KnownObject WithState(PhysicsState state, ushort sequence)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            changed.State = state;
+            changed.StateSequence = sequence;
+            return changed;
+        }
+
+        /// <summary>
+        /// The same object after a motion from the server, or this one unchanged if the motion isn't newer than the last.
+        /// retail: CPhysics::SetObjectMovement
+        /// </summary>
+        /// <param name="isOwnDoing">The motion is one the player's own character made of itself, which is the client's to say and not the server's.</param>
+        internal KnownObject AfterMotion(MotionData motion, ushort movementSequence, ushort serverControlSequence, bool isOwnDoing)
+        {
+            if (!ObjectSequences.IsNewer(MovementSequence, movementSequence))
+                return this;
+
+            var changed = (KnownObject)MemberwiseClone();
+            changed.MovementSequence = movementSequence;
+
+            // One from before the server last moved the object leaves its number behind and nothing else.
+            if (ObjectSequences.IsNewer(serverControlSequence, ServerControlSequence))
+                return changed;
+
+            changed.ServerControlSequence = serverControlSequence;
+
+            if (!isOwnDoing && motion != null)
+                changed.Motion = motion;
+
+            return changed;
+        }
+
+        /// <summary>
+        /// The same creation of the object, described again.
+        /// What the description says of the item is taken as it is, and each of the rest as its own update would be: only if it is newer.
+        /// retail: SmartBox::HandleCreateObject
+        /// </summary>
+        internal KnownObject DescribedAgain(ObjectCreate created, bool isPlayer)
+        {
+            var physics = created.Physics;
+            var sequences = physics.Sequences;
+
+            var again = (KnownObject)MemberwiseClone();
+            again.Physics = physics;
+            again.Weenie = created.Weenie;
+            again.ContainerId = created.Weenie.ContainerId;
+            again.WielderId = created.Weenie.WielderId;
+            again.WieldLocation = created.Weenie.CurrentLocation;
+            again.StackSize = created.Weenie.StackSize;
+            again.Value = created.Weenie.Value;
+            again.ContainerSequence = null;
+            again.WielderSequence = null;
+            again.StackSequence = null;
+
+            // retail: SmartBox::UpdateVisualDesc
+            if (ObjectSequences.IsNewer(AppearanceSequence, sequences.Appearance))
+            {
+                again.Appearance = created.Appearance;
+                again.AppearanceSequence = sequences.Appearance;
+            }
+
+            // Attached to another, in a place of its own, or neither.
+            // retail: SmartBox::DoParentEvent, SmartBox::HandleReceivedPosition, SmartBox::DoPickupEvent
+            if (ObjectSequences.IsNewer(PositionSequence, sequences.Position))
+            {
+                if (physics.ParentId != 0)
+                {
+                    again.ParentId = physics.ParentId;
+                    again.ParentLocation = physics.ParentLocation;
+                    again.Position = default;
+                    again.PositionSequence = sequences.Position;
+                }
+                else if (!physics.Position.IsInWorld)
+                {
+                    again.ParentId = 0;
+                    again.ParentLocation = ParentLocation.None;
+                    again.Position = default;
+                    again.PositionSequence = sequences.Position;
+                }
+                else if (!ObjectSequences.IsNewer(sequences.Teleport, TeleportSequence))
+                {
+                    again.ParentId = 0;
+                    again.ParentLocation = ParentLocation.None;
+                    again.Position = physics.Position;
+                    again.PositionSequence = sequences.Position;
+                    again.TeleportSequence = sequences.Teleport;
+                }
+            }
+
+            if (!physics.Movement.IsEmpty)
+            {
+                var moved = again.AfterMotion(FirstMotion(physics), sequences.Movement, sequences.ServerControlledMove, isPlayer && physics.IsMovementAutonomous);
+                again.Motion = moved.Motion;
+                again.MovementSequence = moved.MovementSequence;
+                again.ServerControlSequence = moved.ServerControlSequence;
+            }
+
+            // retail: SmartBox::DoSetState
+            if (ObjectSequences.IsNewer(StateSequence, sequences.State))
+            {
+                again.State = physics.State;
+                again.StateSequence = sequences.State;
+            }
+
+            return again;
+        }
+
+        internal KnownObject WithAppearance(ObjectAppearance appearance, ushort sequence)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            changed.Appearance = appearance;
+            changed.AppearanceSequence = sequence;
+            return changed;
+        }
+
+        private static MotionData FirstMotion(PhysicsDescription physics)
+        {
+            return !physics.Movement.IsEmpty && MotionData.TryParse(physics.Movement.Span, out var motion) ? motion : null;
         }
 
         /// <summary>

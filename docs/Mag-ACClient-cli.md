@@ -168,7 +168,7 @@ The CLI never asks anyone. A script handler answers a prompt if it has one, and 
 
 **API outline:**
 - Events: `on_chat`, `on_tell`, `on_confirmation`, `on_character_list`, `on_login`, `on_disconnect`.
-- Actions: `say`, `tell`, `channel`, `command("/...")`, `wait(ms)`, `wait_for(event)`, `logout`.
+- Actions: `say`, `tell`, `channel`, `command("/...")`, `wait(ms)`, `wait_for(event)`, `logout`. Core can also move an item and appraise an object, for scripts that want them.
 - Only safe standard libraries are opened; no `io` or `os` by default.
 
 ## Multi-client and efficiency
@@ -193,7 +193,7 @@ The CLI never asks anyone. A script handler answers a prompt if it has one, and 
 ## Projects
 
 - **`Source/Mag-ACClient.Core`:** client logic shared by the three clients. It covers the login flow, message handling, world state, slash-command parsing, prompts and scripting.
-  - It has `GameClient`, which wraps a session, and the object table (`ObjectTable`). Its tests are in `Source/Mag-ACClient.Core.Tests`.
+  - It has `GameClient`, which wraps a session, with the object table, the character's state, chat, item requests and appraisal. Its tests are in `Source/Mag-ACClient.Core.Tests`.
   - The login flow is `ClientSession`, in `Source/ACE.Networking/Client`, next to the protocol it follows. `GameClient` uses it.
 - **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, multi-client mode and output.
   - The project exists, and its solution is `Source/Mag-ACClient-cli.slnx`. The program is a placeholder.

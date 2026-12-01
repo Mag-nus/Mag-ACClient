@@ -49,9 +49,9 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Character list, select a character, enter the world (`ClientSession`). Tested against a scripted server, the captures and a live ACE server.
 - [x] Send what retail sends around world entry: `AllegianceUpdateRequest`, the movement state and action `0x21E` (see the CLI plan).
 - [x] Hold login complete until every object the character carries has arrived, as retail does.
-- [x] Parse the messages the server sends right after entering: player create, object create and delete, position update, player description. The movement data inside an object create is still packed.
+- [x] Parse the messages the server sends right after entering: player create, object create and delete, position update, player description.
 - [x] Send the first position report after the movement state.
-- [ ] Run chat rooms, channels and item moves against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
+- [ ] Run chat rooms, channels, item requests and appraisal against ACE. Say, emote, tell, the character's state and the position report ran on 2026-11-30.
 - [x] Answer a teleport as retail does: movement state, position report, and login complete when the portal animation would end.
 - [x] Leave the world for character selection and enter again; create and delete characters.
 - [ ] Run a teleport, and a character create and delete, against ACE. Leaving the world and entering again ran on 2026-11-30.
@@ -61,9 +61,11 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 
 - [x] Object model: track objects by GUID from create, delete and position update messages (`ObjectTable`).
 - [x] Object model: follow pickups, who holds each item, and stack sizes.
-- [ ] Object model: follow parenting, state, motion, appearance and other property changes, and forget objects that leave view.
+- [x] Object model: follow parenting, state, motion and appearance, and take a re-description part by part as retail does.
+- [ ] Object model: velocity and other property changes, and forget objects that leave view.
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
-- [ ] Player state: the most each vital can be (needs the dats), and spells and enchantments after the description.
+- [x] Player state: spells and enchantments, kept up to date.
+- [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats).
 - [ ] Position and movement updates.
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
@@ -72,7 +74,9 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 ## Client actions
 
 - [ ] Movement: send position and motion updates.
-- [ ] Use items, pick up, drop, give.
+- [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
+- [x] Appraise an object (`GameClient.AppraiseAsync`).
+- [ ] Items: use, give, split and merge stacks.
 - [ ] Combat and spellcasting.
 
 ## Rendering and UI

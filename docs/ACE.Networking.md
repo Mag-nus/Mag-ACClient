@@ -153,13 +153,27 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 **Which object messages to act on** (`SmartBox::HandleCreateObject`, `HandleDeleteObject`, `UnpackPositionEvent`, `HandleReceivedPosition`, `CPhysicsObj::newer_event`)
 
 - Each object has an instance number, which goes up when the server creates it anew under the same ID. Creates, deletes and position updates all say which instance they are for. The numbers are 16 bits and wrap: of two, the one less than half the range ahead is the newer.
-- **Create:** a newer instance replaces the object, the same instance describes it again, and an older one is ignored.
+- **Create:** a newer instance replaces the object, and an older one is ignored.
+  - The same instance describes the object again. What it says of the item (its holder, stack and name) is taken as it is. Its look, its parent or place, its motion and its state are each taken as their own update would be: only under a newer number.
+  - A create that names a parent the client doesn't have waits for the parent, as an update waits for its object.
 - **Delete:** it removes the object if the instance is the same, and is ignored if it is older. A delete of the player's own object is always ignored.
 - **Position update:** for the same instance, it applies if its position number is newer and its teleport number isn't older than the object's.
 - **Too early:** a delete or position update for an object that doesn't exist yet, or for a later instance, waits for that object for 25 s (`CObjectMaint::QueueBlobForObject`, `AddObjectToBeDestroyed`) and is handled when it is created.
   - Retail servers rely on this. They send the delete of a short-lived object, such as an arrow that hits at once, just ahead of its create: 678 times in the captures. The object is deleted as it is created.
   - A position update often runs ahead of its object's create too. The player's own did on every login in the three captures.
 - The client also drops an object by itself, 25 s after it is left with no cell in view. That shows in `HandleCreateObject`; the rest of the rule isn't traced.
+
+**What changes about an object** (`SmartBox::DoSetState`, `DoParentEvent`, `UpdateVisualDesc`, `CPhysics::SetObjectMovement`, `MovementManager::unpack_movement`)
+
+- Four messages change an object after its creation: its motion (`0xF74C`), its physics state (`0xF74B`), its parent (`0xF749`) and its look (`0xF625`). Each names the instance, waits for its object as a position update does, and has a number of its own that must be newer.
+- **Parent:** the object is attached to another, as a weapon is to a hand. The message waits for the parent and then for the child, and applies if the child's position number is newer. The child then has no place of its own; a position update or a pickup detaches it.
+  - A create that names a parent carries a position too (all 5,501 in 25 captures). The client doesn't put the object there.
+- **Motion:** it applies if its movement number is newer. One whose server-control number is older leaves its movement number behind and nothing else.
+  - For the player's own character, a motion marked as the character's own doing sets the numbers only. That is the client's movement state coming back from the server.
+- **What a motion says** is either the object's whole state (stance; what it does going forward, sideways and turning, each with a speed; one-off actions such as an attack) or a move to an object or a place, or a turn to an object or a heading. The layout is in `Messages/MotionData.cs`. Commands are sent as their low 16 bits.
+  - A whole state has the stance twice: ahead of the state, and in it unless it is the peaceful one. The client ends up with the state's (`CMotionInterp::move_to_interpreted_state`). Retail servers always sent the same in both: all 2,251,807 whole states in 181 captures. ACE doesn't ([ACE-ISSUES.md](ACE-ISSUES.md) #13).
+- An object described again under a number that isn't newer keeps what it had. Followed through 165 captures, the description's state was the followed one in 85,966 of 87,336, a newer one in 850, and another under no newer number in 520, among them doors described open and spell projectiles. Its parent was the followed one in 85,398, a newer one in 1,769, and another in 169.
+
 
 **Login complete** (`CPlayerSystem::SendLoginCompleteNotification`, `AttemptSendLoginCompleteNotification`, `ACCWeenieObject::AllContainedObjectsExist`)
 
@@ -205,7 +219,32 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - A pickup (`0xF74A`) takes an object out of the world without destroying it. It waits for its object as a position update does, and applies if its position sequence is newer.
 - A stack's size (`0x197`) has a sequence like a property update's. A size over what the stack can hold is noted and not applied; one of 46,625 was.
 - A public update of an object's container or wielder is applied only to what the player's character doesn't hold. For its own things the client goes by the three events.
-- Servers also describe an object again to say who holds it now. Followed by these rules, the holder matched in 96,906 of 97,239 re-descriptions; of the rest, 2 involved the player's character, both an item handed over by someone else.
+- Servers also describe an object again to say who holds it now. Followed by these rules through 165 captures, the holder matched in 87,019 of 87,336 re-descriptions; of the rest, 2 involved the player's character, both an item handed over by someone else.
+
+**Moving items** (`ACCWeenieObject::UIAttemptPutInContainer`, `UIAttemptWield`, `UIAttemptPutIn3D`, `IsPlayerReadyToMakeInventoryRequest`, `RecordRequest`, `ServerSaysAttemptFailed`)
+
+- Three game actions: `PutItemInContainer` (`0x19`: item, container, slot), `GetAndWieldItem` (`0x1A`: item, where on the body) and `DropItem` (`0x1B`: item). Picking an item up, and taking off one that is worn, are the first.
+- **One request at a time.** The client notes the item it asked about and asks nothing else until the server answers: "You can only move or use one item at a time". It never gives up waiting.
+- **What ends a request:** one of the three item-move events, a removal (`0x24`) or a stack size (`0x197`) for that item; or the server's refusal (`0xA0`: item, reason), which the client takes to be about the request in hand, whichever item it names.
+- A log-off waits for it: the client says "Logging off..." and sends the request once the answer has come (`CPlayerSystem::LogOffCharacter`).
+- The client also won't ask while its character is attacking.
+- Using and giving an item, and splitting and merging stacks, go through the same record. They aren't written here.
+
+**Spells and enchantments** (`CM_Magic::DispatchUI_*`, `CEnchantmentRegistry::UpdateEnchantment`, `RemoveEnchantment`, `PurgeEnchantments`, `PurgeBadEnchantments`)
+
+- Ten game events follow the description: a spell learned (`0x2C1`) or forgotten (`0x1A8`); one enchantment or several started (`0x2C2`, `0x2C4`), removed (`0x2C3`, `0x2C5`) or dispelled (`0x2C7`, `0x2C8`); and two purges (`0x2C6`, and `0x312` for the harmful ones).
+- An enchantment is named by its spell, in the low 16 bits, and its layer, in the high 16.
+- **Where one goes:** vitae has a place of its own; a cooldown goes on the cooldown list; one that scales a value on one list, and one that adds to a value on another. It takes the place of one with the same name, or joins the end. One that is none of the three kinds, or two of them, is dropped.
+- **A purge** ends every enchantment on the two value lists that isn't permanent (a duration of −1). The purge of harmful ones leaves the helpful ones too. Neither touches cooldowns or vitae.
+- Followed through 165 captures, every one of the 4,810 enchantments a server ended was one the character had.
+
+**Appraisal** (`CM_Item::Event_Appraise`, `AppraisalProfile::UnPack`)
+
+- The client asks with `IdentifyObject` (`0xC8`) and the object's ID. The answer is the `0xC9` event: the object, which parts follow, whether the appraisal succeeded, and the parts.
+- The parts come in the client's order, which isn't the order of their flags: the property tables (int, int64, bool, float, string, data ID), the spells, then the armor, creature, weapon and hook profiles, three words of enchantment bits (armor, weapon, resistances) and the armor levels. The layout is in `Messages/Appraisal.cs`.
+- A failed appraisal still has the little anyone can see: 95,708 of the 252,964 in 181 captures.
+- When the retail client asks by itself, on selecting an object and to keep the panel fresh, isn't traced.
+
 
 **The client's own position** (`SmartBox::HandleReceivedPosition`, `CPhysicsObj::newer_event`, `SmartBox::BlipPlayer`, `SmartBox::TeleportPlayer`)
 
@@ -280,19 +319,23 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Out of the world** (in the session): `LeaveWorldAsync` returns to character selection and the session can enter again. `CreateCharacterAsync` and `DeleteCharacterAsync` work from there. An enter-world the server refuses can be tried again.
 - **The state of the world isn't here.** It is in `Source/Mag-ACClient.Core`, which reads the session's messages:
   - `GameClient` wraps a session and keeps the client's state from its messages. Read the server's messages from it, not from the session.
-  - `ObjectTable` (`GameClient.Objects`) holds the objects the server has told the client about, kept up to date from creates, deletes, position updates, pickups, item moves and stack sizes by the retail rules above. A `KnownObject` read from it is a snapshot that never changes, so it can be read from any thread. `GetContents` and `GetWielded` list what a container or a character holds.
-  - `CharacterState` (`GameClient.Character`) holds the player's own properties, attributes, vitals and skills: the description's, then each update's. `Version` goes up with every change.
+  - `ObjectTable` (`GameClient.Objects`) holds the objects the server has told the client about, kept up to date by the retail rules above from creates, deletes, position updates, pickups, item moves, stack sizes, and motion, state, parent and appearance updates. A `KnownObject` read from it is a snapshot that never changes, so it can be read from any thread. `GetContents` and `GetWielded` list what a container or a character holds.
+  - `CharacterState` (`GameClient.Character`) holds the player's own properties, attributes, vitals and skills, the spells it knows and the enchantments on it: the description's, then each update's. `Version` goes up with every change.
   - `Chat` (`GameClient.Chat`) says things: aloud, to one character, on a channel or in a chat room. `ChatMessage.TryRead` turns any message that is text for the player into one shape.
   - `Chat.Submit` takes a typed line and does what the retail client does with it. It has the whole table of words, and the functions that send something: say, tell, reply, retell, emote, the channels, the chat rooms, afk, age, birth and the recalls. For the rest it says the command isn't supported and sends nothing.
+  - `Inventory` (`GameClient.Inventory`) asks the server to put an item in a pack, pick it up, wield it or drop it, one request at a time, and its task ends with the server's move or refusal. Where the items are stays the table's to say.
+  - `GameClient.AppraiseAsync` examines an object and returns the server's `Appraisal`. `LeaveWorldAsync` waits for a pending item request first, as the retail client does.
   - `GameClientOptions.ObjectTracking` sets how much is kept: everything (the default), the client's own character, or nothing.
 - **`PhysicsMessageGate`** (internal, used by the session): sets the physics queue's messages aside until the player-create message, by the retail rule above.
 - **`CarriedObjectTracker`** (internal, used by the session): holds login complete until everything the character carries has arrived, by the retail rule above. Its lists follow items that are moved or removed. It only runs from entering the world to login complete.
 - **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
 - **`Messages/`**:
   - Login: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
-  - World entry: `PlayerCreate`, `ObjectCreate` (appearance, physics and weenie description), `ObjectDelete`, `PositionUpdate` and `PlayerDescription` (properties, attributes, skills, spells, enchantments, options, and what the character carries and wears). Each has a `TryParse` that takes a whole message. `ContainerContents` reads a pack's list. The session uses the description and the lists for login complete; nothing else calls the readers yet.
+  - World entry: `PlayerCreate`, `ObjectCreate` (appearance, physics and weenie description), `ObjectDelete`, `PositionUpdate` and `PlayerDescription` (properties, attributes, skills, spells, enchantments, options, and what the character carries and wears). Each has a `TryParse` that takes a whole message. `ContainerContents` reads a pack's list. The session uses the description and the lists for login complete, and Core the rest.
   - Chat: readers `HeardSpeech`, `HeardEmote`, `HeardTell`, `ChannelBroadcast`, `ServerText`, `TransientText`, `PopupText`, `ErrorNotice`, `ChatRoomList` and `TurbineChat`; writers `ChatMessages` (the game actions' arguments) and `TurbineChat.WriteRequest`.
-  - State: `PropertyUpdate` reads all 46 property messages; `ItemMove`, `ItemRemoved`, `ObjectPickup` and `StackSizeUpdate` read the inventory ones.
+  - State: `PropertyUpdate` reads all 46 property messages; `ItemMove`, `ItemRemoved`, `ObjectPickup` and `StackSizeUpdate` read the inventory ones; `MagicUpdate` reads the ten spell and enchantment events.
+  - Objects: `MotionUpdate` and `MotionData`, `StateUpdate`, `ParentUpdate` and `AppearanceUpdate`. `MotionData` also reads the movement bytes of an object's creation.
+  - Items and appraisal: `InventoryMessages` writes the three item actions' arguments, `ItemMoveFailed` reads the refusal, and `Appraisal` the appraisal with its armor, creature, weapon and hook parts.
   - Text is read and written as Windows-1252 (`WireText`), with a faster path for ASCII.
   - A message that is cut short, or has a count it can't hold, is refused.
 - **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
@@ -317,6 +360,9 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **Property updates against the captures** (209 captures): all 729,510 read to their last byte. Followed by the sequence rule, 600 were older than one already applied.
 - **Inventory messages against the captures** (209 captures): all read to their last byte: 7,161 item moves, 7,340 removals, 77,050 pickups and 54,304 stack sizes.
 - **Login complete with the tracker following moves:** everything had arrived at retail's login complete in all 267 world entries of those captures.
+- **Object updates against the captures** (181 captures in two folders): all read to their last byte: 2,422,444 motion updates, the motion of 190,491 creates, 212,331 states, 30,052 parents and 6,818 appearances.
+- **Spells, appraisals and item requests against the captures** (the same 181): 16,698 spell and enchantment events, 252,964 appraisals and 758 refusals read to their last byte. The client's 3,851 put-in-container, 1,061 wield and 152 drop requests are rebuilt byte for byte, and each of its 256,720 appraisal requests is one number.
+- **The object readers on ACE's messages**, from the dumps of the 2026-11-30 live runs: the motion of 45 creates, 4 motion updates and 4 states read to their last byte. Those runs had no parent or appearance update, spell event or appraisal.
 - **Teleports against the captures** (455 captures): after a teleport's first position, the movement state's place and sequences are what the session would send in 2,483 of 2,571, and the position report byte for byte in 2,496 of 2,534. Most of the rest are a character that moved first.
 - **Leaving, creating and deleting against the captures:** all 374 log-off requests, 12 creates and 5 deletes are rebuilt byte for byte. Each delete names the character the next list marks.
 - **A create request against ACE's reader:** `CharacterCreateInfo.Unpack` in ACE.Entity reads back what `CharacterCreation.Write` wrote.
@@ -327,8 +373,11 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
   - Over sockets, a `GameClient` learns its character and another object from the scripted server, follows a move and a delete, and ends its messages when the connection closes.
 - **Object table against the captures:** every create, delete and position update in the wider run goes through the table. 4.6 million position updates were applied and 57,000 dropped as out of date; 205,000 deletes were applied and 149 ignored. Each applied update left the object where the update said.
 - **Object table on a live login's messages**, replayed afterwards: 81 objects, the character among them, 55 in its pack, 2 worn and 23 around it, from a door 3 m away to sparring golems at 77 m.
-- **Holders against the captures** (181 captures): where the table had followed each object to is compared with the server's next description of it. See "Who holds an item" above.
+- **Holders against the captures** (165 captures): where the table had followed each object to is compared with the server's next description of it. See "Who holds an item" above.
 - **Character state:** each kind of update built by hand, and the captures replayed through it: 187 descriptions, 352,636 changes applied, none stale.
+- **Object updates and re-descriptions** (Core tests): each rule above built by hand, and the captures replayed: see "What changes about an object".
+- **Spells and enchantments** (Core tests): each event and each rule of the registry built by hand, and the captures replayed.
+- **Item requests and appraisal over sockets** (Core tests): each request sends what the retail client sends; a second request while one is out isn't sent; a move, a removal, a stack size and a refusal each end one; a log-off waits for the answer. An appraisal goes to everyone who asked for it, and one request serves them.
 - **Chat over sockets:** a `GameClient` says, tells, emotes and talks on a channel, and the scripted server gets what the retail client sends. A chat room request waits for the room list, and the requests are numbered 1 and 2.
 - **World entry over sockets:** the object create waits for the player create and the description for the object. Then the movement state, allegiance request and house query arrive in one packet in retail's order, numbered 2, 4 and 3, and login complete is action 5.
 - **Login complete over sockets:** the session holds it until the last object in a side pack arrives, and a timeout says how many never did.
@@ -367,20 +416,20 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete follows retail's rule for carried objects, but the wait before it is a set time after the character's description, 4 s by default, where retail's is its portal animation.
 - **Teleports, and creating and deleting characters, haven't been run against ACE.** They are checked against retail captures and a scripted server. Trying them changes things on the server: a recall moves a character, and a create adds one. Of the commands, only age, birth and one of ACE's own have run.
-- **Not yet run against ACE**, and checked against retail captures only: chat rooms in either direction, where ACE's messages differ from retail's ([ACE-ISSUES.md](ACE-ISSUES.md) #11); the channels; item moves, pickups and stack sizes; and every property update but an integer of the character's own. The live character stood idle.
+- **Not yet run against ACE**, and checked against retail captures only: chat rooms in either direction, where ACE's messages differ from retail's ([ACE-ISSUES.md](ACE-ISSUES.md) #11); the channels; item requests, moves, pickups and stack sizes; appraisal; the spell and enchantment events; parent and appearance updates; and every property update but an integer of the character's own. The live character stood idle.
 - Parts of the world-entry messages that the one live login didn't contain, so that ACE's writers for them are untried: position updates, deletes, enchantments, shortcuts, gameplay options, and a side pack with something in it. They are covered by retail captures only.
 - Chat: the poses the retail client takes out of speech (`*wave*`), which need the dat files' pose table. 52 of its command words do nothing here yet: friends, squelch, the house and allegiance commands, consent and permit, `die`, the channel lists, and those that only touch its own interface. The chat box's choice of whom plain text goes to isn't here: plain text is said aloud. Whether the player listens to a chat room is taken as yes. The answer to a chat room request is read but nothing is done with it. Which text type the retail client gives a channel broadcast isn't traced.
 - Teleports: the delay before login complete is a set time, where retail's is its animation. What retail sends after a server's second position for one teleport isn't explained, so the session answers it as it does the first.
 - Leaving the world: the retail client's saving of its options with the request. Restoring a deleted character (`0xF7D9`), which no capture has.
-- The character's state: the most health, stamina or mana it can have, which takes a formula from the dat files. Spells, enchantments and settings stay as the description gave them. Updates for other objects are read and not kept, except who holds them.
-- The retail client undoes its own pending move when the server refuses it (`0xA0`). The client makes no moves of its own yet.
-- Parts of the world-entry messages that are read past but not decoded: the movement data in an object's physics (kept as bytes), a character's gameplay options (kept as bytes; an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
+- The character's state: the most health, stamina or mana it can have, which takes a formula from the dat files. Enchantments are kept and not applied: the values are the character's own. Settings stay as the description gave them. Property updates for other objects are read and not kept, except who holds them.
+- Item requests: using and giving an item, and splitting and merging stacks. The retail client's refusal to ask while attacking isn't here, since nothing here attacks. `AppraiseAsync` asks once when called: when the retail client asks by itself isn't traced.
+- Parts of the world-entry messages that are read past but not decoded: a character's gameplay options (kept as bytes; an option with a property other than the eleven the retail client stores is refused), and the extra settings other than the timestamp format.
 - Layouts the retail client still reads and these readers refuse: house restrictions older than version `0x10000002`, and the parts of a creature's description a player doesn't have. No capture has either.
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`), and its frames. Retail sends once a frame, so everything queued in a frame shares packets. The client sends each message as it is given, except for what one arriving message sets off in the session.
 - The first allegiance request goes out at once after enter world, where retail's follows 0.4 to 2.4 s later. ACE drops a game action that arrives before it has loaded the character (`InboundMessageManager.HandleGameAction`). In the live run it answered only the second.
 - The object table doesn't drop objects that are out of view, as retail does after 25 s, since it doesn't know which cells are in view. It grows as a character travels: up to 18,341 objects over one long capture.
-- The object table doesn't follow an object being parented, or its state, motion, appearance or other properties changing. It adds an attached object at once, where retail waits for the object it is attached to. It doesn't keep the order of a container's slots, and it drops a removed item at once, where retail does some seconds later.
+- The object table doesn't follow an object's velocity (`0xF74E`) or the properties other clients are told of. A `KnownObject`'s motion is the last one the server sent: nothing plays it, so the table doesn't know how far along a move is. It doesn't keep the order of a container's slots, and it drops a removed item at once, where retail does some seconds later.
 - The object table treats the player's own object like any other, so `Objects.Player` follows every position update. The session keeps the character's own position by retail's rules, and that is what it reports.
 - The carried-object tracker doesn't use the object table, since it has to work when nothing is tracked. So the same item moves are followed in two places.
 - The position report goes out a set time after the movement state, where retail's waits for its physics to find the ground. No later movement message is sent: the character stands where the server put it.

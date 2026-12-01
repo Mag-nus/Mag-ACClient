@@ -13,7 +13,8 @@ using ACE.Networking.Tests;
 namespace Mag_ACClient.Core.Tests
 {
     /// <summary>
-    /// Runs every create, delete and position update a retail server sent through an <see cref="ObjectTable"/>.
+    /// Runs what a retail server sent about its objects through an <see cref="ObjectTable"/>, and what it sent about the character through a
+    /// <see cref="CharacterState"/>.
     /// The captures aren't in the repository: they are looked for in a "resources" folder beside it, and the tests are inconclusive without them.
     /// </summary>
     [TestClass]
@@ -65,6 +66,42 @@ namespace Mag_ACClient.Core.Tests
             public long CharacterStaleUpdates;
 
             /// <summary>
+            /// Enchantments the server ended that the character had, and that it didn't have.
+            /// </summary>
+            public int EnchantmentsEnded;
+            public int EnchantmentsEndedUnknown;
+
+            /// <summary>
+            /// For each kind of update: applied, left alone as out of date, and for an object the table didn't have.
+            /// A motion has two more, in which only its numbers are taken: the player's own motion come back from the server, and a motion from
+            /// before the server last moved the object.
+            /// </summary>
+            public readonly int[] Motions = new int[5];
+            public readonly int[] States = new int[5];
+            public readonly int[] Appearances = new int[5];
+            public readonly int[] Parents = new int[5];
+
+            /// <summary>
+            /// Of the motion numbers that differed, those where the server's was the later one: the object had moved while out of the player's view.
+            /// </summary>
+            public int MotionNumbersBehind;
+
+            /// <summary>
+            /// Objects the server described again, with the state, parent and motion number the table had followed them to, or with another.
+            /// Another one is news if its number is newer, and otherwise the retail client leaves the object as it was.
+            /// </summary>
+            public int StatesConfirmed;
+            public int StatesNews;
+            public int StatesDiffered;
+            public int ParentsConfirmed;
+            public int ParentsNews;
+            public int ParentsDiffered;
+            public int CreatesWaitingForParent;
+            public int MotionNumbersConfirmed;
+            public int MotionNumbersDiffered;
+            public readonly List<string> UpdateDifferences = new List<string>();
+
+            /// <summary>
             /// When a delete last arrived that removed nothing: for an object the table didn't have, or another creation of one it had.
             /// </summary>
             public readonly Dictionary<uint, double> EarlyDeletes = new Dictionary<uint, double>();
@@ -102,6 +139,42 @@ namespace Mag_ACClient.Core.Tests
                 Descriptions += other.Descriptions;
                 CharacterUpdates += other.CharacterUpdates;
                 CharacterStaleUpdates += other.CharacterStaleUpdates;
+                EnchantmentsEnded += other.EnchantmentsEnded;
+                EnchantmentsEndedUnknown += other.EnchantmentsEndedUnknown;
+
+                MotionNumbersBehind += other.MotionNumbersBehind;
+
+                for (var i = 0; i < 5; i++)
+                {
+                    Motions[i] += other.Motions[i];
+                    States[i] += other.States[i];
+                    Appearances[i] += other.Appearances[i];
+                    Parents[i] += other.Parents[i];
+                }
+
+                StatesConfirmed += other.StatesConfirmed;
+                StatesNews += other.StatesNews;
+                StatesDiffered += other.StatesDiffered;
+                ParentsConfirmed += other.ParentsConfirmed;
+                ParentsNews += other.ParentsNews;
+                ParentsDiffered += other.ParentsDiffered;
+                CreatesWaitingForParent += other.CreatesWaitingForParent;
+                MotionNumbersConfirmed += other.MotionNumbersConfirmed;
+                MotionNumbersDiffered += other.MotionNumbersDiffered;
+                UpdateDifferences.AddRange(other.UpdateDifferences);
+            }
+
+            public string Updates()
+            {
+                return $"motions {Motions[0]} applied, {Motions[3]} the player's own, {Motions[4]} from before the server's last move, {Motions[1]} out of date, " +
+                    $"{Motions[2]} for objects not known; " +
+                    $"states {States[0]} applied, {States[1]} out of date, {States[2]} for objects not known; " +
+                    $"appearances {Appearances[0]} applied, {Appearances[1]} out of date, {Appearances[2]} for objects not known; " +
+                    $"parents {Parents[0]} applied, {Parents[1]} out of date, {Parents[2]} for children not known; " +
+                    $"{CreatesWaitingForParent} creates waited for their parent; " +
+                    $"described again: state as followed {StatesConfirmed}, another under a newer number {StatesNews}, another under no newer number {StatesDiffered}; " +
+                    $"parent as followed {ParentsConfirmed}, another under a newer number {ParentsNews}, another under no newer number {ParentsDiffered}; " +
+                    $"motion number as followed {MotionNumbersConfirmed}, another {MotionNumbersDiffered} ({MotionNumbersBehind} of them later than the table's)";
             }
 
             public string Inventory()
@@ -116,7 +189,8 @@ namespace Mag_ACClient.Core.Tests
 
             public string CharacterSummary()
             {
-                return $"{Descriptions} descriptions, {CharacterUpdates} changes to the character applied, {CharacterStaleUpdates} stale";
+                return $"{Descriptions} descriptions, {CharacterUpdates} changes to the character applied, {CharacterStaleUpdates} stale; " +
+                    $"enchantments ended: {EnchantmentsEnded} that the character had, {EnchantmentsEndedUnknown} that it didn't";
             }
 
             public override string ToString()
@@ -140,7 +214,13 @@ namespace Mag_ACClient.Core.Tests
             var tally = Follow(path);
             Console.WriteLine($"{capture}: {tally}; {tally.Table.Count} objects at the end, {tally.Table.WaitingCount} messages still waiting for their object");
             Console.WriteLine($"  {tally.Inventory()}");
-            Console.WriteLine($"  {tally.CharacterSummary()}");
+            Console.WriteLine($"  {tally.Updates()}");
+            Console.WriteLine($"  {tally.CharacterSummary()}; {tally.Character.GetSpells().Length} spells and {tally.Character.GetEnchantments().Length} enchantments at the end");
+
+            // Nearly every motion and state for an object the table has is newer than the last.
+            Assert.IsTrue(tally.Motions[0] > 0);
+            Assert.IsTrue(tally.Motions[0] > tally.Motions[1] * 10);
+            Assert.IsTrue(tally.States[0] > tally.States[1] * 10);
 
             // The character was described, and has its three vitals.
             Assert.IsTrue(tally.Descriptions > 0);
@@ -199,7 +279,10 @@ namespace Mag_ACClient.Core.Tests
 
             Console.WriteLine($"{files.Count} captures: {total}");
             Console.WriteLine($"  {total.Inventory()}");
+            Console.WriteLine($"  {total.Updates()}");
             Console.WriteLine($"  {total.CharacterSummary()}");
+            foreach (var difference in total.UpdateDifferences.Take(12))
+                Console.WriteLine($"  differed: {difference}");
             foreach (var difference in total.Differences.OrderByDescending(difference => difference.StartsWith("PLAYER")).Take(12))
                 Console.WriteLine($"  differed: {difference}");
 
@@ -243,6 +326,20 @@ namespace Mag_ACClient.Core.Tests
             var described = tally.Character.Description;
             var version = tally.Character.Version;
             var stale = tally.Character.StaleUpdates;
+
+            // An enchantment the server ends is one the character has, if its enchantments were followed rightly.
+            if (described != null && message.Opcode == (uint)GameMessageOpcode.GameEvent && MagicUpdate.TryParse(message.Data, out var magic) &&
+                (magic.Kind == MagicUpdateKind.EnchantmentsRemoved || magic.Kind == MagicUpdateKind.EnchantmentsDispelled))
+            {
+                var had = new HashSet<uint>(tally.Character.GetEnchantments().Select(enchantment => enchantment.SpellId | ((uint)enchantment.Layer << 16)));
+                foreach (var id in magic.EnchantmentIds)
+                {
+                    if (had.Contains(id))
+                        tally.EnchantmentsEnded++;
+                    else
+                        tally.EnchantmentsEndedUnknown++;
+                }
+            }
 
             tally.Character.Process(new InboundMessage(message.Queue, message.Data));
 
@@ -338,11 +435,102 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
+        /// Gives the table one of the messages that change an object after its creation, and counts what it did with it.
+        /// Returns false for any other message.
+        /// </summary>
+        private static bool TrackUpdate(Tally tally, CapturedMessage message)
+        {
+            var opcode = (GameMessageOpcode)message.Opcode;
+            var data = message.Data;
+            int[] counts;
+            uint objectId;
+
+            switch (opcode)
+            {
+                case GameMessageOpcode.Motion:
+                    counts = tally.Motions;
+                    objectId = BitConverter.ToUInt32(data, 4);
+                    break;
+
+                case GameMessageOpcode.SetState:
+                    counts = tally.States;
+                    objectId = BitConverter.ToUInt32(data, 4);
+                    break;
+
+                case GameMessageOpcode.ObjDescEvent:
+                    counts = tally.Appearances;
+                    objectId = BitConverter.ToUInt32(data, 4);
+                    break;
+
+                // The parent comes first, and the update is about the child.
+                case GameMessageOpcode.ParentEvent:
+                    if (data.Length < 12)
+                        return false;
+
+                    counts = tally.Parents;
+                    objectId = BitConverter.ToUInt32(data, 8);
+                    break;
+
+                default:
+                    return false;
+            }
+
+            var where = $"packet {message.Packet} at {message.Time:F3}";
+            var known = tally.Table.TryGet(objectId, out var before);
+            tally.Table.Process(new InboundMessage(message.Queue, data), message.Time);
+            tally.Table.TryGet(objectId, out var after);
+
+            if (!known)
+            {
+                counts[2]++;
+                return true;
+            }
+
+            if (ReferenceEquals(before, after))
+            {
+                counts[1]++;
+                return true;
+            }
+
+            switch (opcode)
+            {
+                case GameMessageOpcode.Motion:
+                    if (!ReferenceEquals(before.Motion, after.Motion))
+                        counts[0]++;
+                    else if (objectId == tally.Table.PlayerId && data[14] != 0)
+                        counts[3]++;
+                    else
+                        counts[4]++;
+
+                    break;
+
+                case GameMessageOpcode.SetState:
+                    Assert.IsTrue(StateUpdate.TryParse(data, out var state), where);
+                    Assert.AreEqual(state.State, after.State, $"{where}: the table has another state than the update gave.");
+                    counts[0]++;
+                    break;
+
+                case GameMessageOpcode.ParentEvent:
+                    Assert.IsTrue(ParentUpdate.TryParse(data, out var parent), where);
+                    Assert.AreEqual(parent.ParentId, after.ParentId, $"{where}: the table has another parent than the update gave.");
+                    Assert.IsFalse(after.Position.IsInWorld, $"{where}: an attached object kept its place.");
+                    counts[0]++;
+                    break;
+
+                default:
+                    counts[0]++;
+                    break;
+            }
+
+            return true;
+        }
+
+        /// <summary>
         /// Gives the table a server message, and counts what it did with it.
         /// </summary>
         private static void Track(Tally tally, CapturedMessage message)
         {
-            if (TrackInventory(tally, message))
+            if (TrackInventory(tally, message) || TrackUpdate(tally, message))
                 return;
 
             var opcode = (GameMessageOpcode)message.Opcode;
@@ -380,6 +568,51 @@ namespace Mag_ACClient.Core.Tests
                     tally.StacksConfirmed++;
                 else
                     tally.StacksDiffered++;
+
+                // It also says the object's state, what it is attached to and how many motions it has had.
+                if (again.Physics.State == before.State)
+                {
+                    tally.StatesConfirmed++;
+                }
+                else if (ObjectSequences.IsNewer(before.StateSequence, again.Physics.Sequences.State))
+                {
+                    tally.StatesNews++;
+                }
+                else
+                {
+                    tally.StatesDiffered++;
+                    tally.UpdateDifferences.Add($"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to state {before.State} ({before.StateSequence}), " +
+                        $"described as {again.Physics.State} ({again.Physics.Sequences.State})");
+                }
+
+                if (again.Physics.ParentId == before.ParentId)
+                {
+                    tally.ParentsConfirmed++;
+                }
+                else if (ObjectSequences.IsNewer(before.PositionSequence, again.Physics.Sequences.Position))
+                {
+                    tally.ParentsNews++;
+                }
+                else
+                {
+                    tally.ParentsDiffered++;
+                    tally.UpdateDifferences.Add($"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to parent 0x{before.ParentId:X8} ({before.PositionSequence}), " +
+                        $"described on 0x{again.Physics.ParentId:X8} ({again.Physics.Sequences.Position})");
+                }
+
+                if (again.Physics.Sequences.Movement == before.MovementSequence)
+                {
+                    tally.MotionNumbersConfirmed++;
+                }
+                else
+                {
+                    tally.MotionNumbersDiffered++;
+
+                    if (ObjectSequences.IsNewer(before.MovementSequence, again.Physics.Sequences.Movement))
+                        tally.MotionNumbersBehind++;
+                    else
+                        tally.UpdateDifferences.Add($"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to motion {before.MovementSequence}, described at {again.Physics.Sequences.Movement}");
+                }
             }
 
             tally.Table.Process(new InboundMessage(message.Queue, message.Data), message.Time);
@@ -418,6 +651,13 @@ namespace Mag_ACClient.Core.Tests
                 tally.Creates++;
                 if (still)
                     return;
+
+                // An object that is attached to another waits for it.
+                if (ObjectCreate.TryParse(message.Data, out var made) && made.Physics.ParentId != 0 && !tally.Table.Contains(made.Physics.ParentId))
+                {
+                    tally.CreatesWaitingForParent++;
+                    return;
+                }
 
                 // Retail servers send the delete of a short-lived object, such as an arrow that hits at once, just ahead of its create.
                 // The delete waits for the object and removes it as soon as it is created, as it does in the retail client.

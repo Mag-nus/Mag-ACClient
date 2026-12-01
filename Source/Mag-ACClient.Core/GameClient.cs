@@ -1,4 +1,6 @@
 using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -7,6 +9,9 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Networking.Client;
 using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameEvent;
+using ACE.Networking.Common.GameMessages;
 
 namespace Mag_ACClient.Core
 {
@@ -21,6 +26,10 @@ namespace Mag_ACClient.Core
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+
+        // The appraisals asked for and not yet answered, by the object examined.
+        private readonly Lock appraisalGate = new Lock();
+        private readonly Dictionary<uint, TaskCompletionSource<Appraisal>> appraisals = new Dictionary<uint, TaskCompletionSource<Appraisal>>();
 
         private Task pump = Task.CompletedTask;
         private int started;
@@ -44,6 +53,7 @@ namespace Mag_ACClient.Core
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
             Chat = new Chat(Session, Character, this.timeProvider);
+            Inventory = new Inventory(Session);
         }
 
         /// <summary>
@@ -67,6 +77,11 @@ namespace Mag_ACClient.Core
         /// What the character says, and the chat rooms it can say it in.
         /// </summary>
         public Chat Chat { get; }
+
+        /// <summary>
+        /// Moves the character's items.
+        /// </summary>
+        public Inventory Inventory { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -96,7 +111,49 @@ namespace Mag_ACClient.Core
             Objects.Reset(characterId);
             Character.Reset(characterId);
             Chat.Reset();
+            ForgetRequests();
             return Session.EnterWorldAsync(characterId, cancellationToken);
+        }
+
+        /// <summary>
+        /// Examines an object, and returns what the server tells about it.
+        /// How much that is depends on how well the character's appraisal goes; <see cref="Appraisal.Succeeded"/> says whether it did.
+        /// A server may not answer for an object it doesn't know, so pass a way to give up.
+        /// retail: CM_Item::Event_Appraise
+        /// </summary>
+        public async Task<Appraisal> AppraiseAsync(uint objectId, CancellationToken cancellationToken = default)
+        {
+            TaskCompletionSource<Appraisal> request;
+            bool isNew;
+
+            lock (appraisalGate)
+            {
+                isNew = !appraisals.TryGetValue(objectId, out request);
+                if (isNew)
+                {
+                    request = new TaskCompletionSource<Appraisal>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    appraisals.Add(objectId, request);
+                }
+            }
+
+            // One request serves everyone who asks about the object while it is out.
+            if (isNew)
+                Session.SendGameAction(GameActionType.IdentifyObject, BitConverter.GetBytes(objectId));
+
+            try
+            {
+                return await request.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                lock (appraisalGate)
+                {
+                    if (appraisals.TryGetValue(objectId, out var current) && ReferenceEquals(current, request))
+                        appraisals.Remove(objectId);
+                }
+
+                throw;
+            }
         }
 
         /// <summary>
@@ -105,12 +162,17 @@ namespace Mag_ACClient.Core
         /// </summary>
         public async Task<CharacterList> LeaveWorldAsync(CancellationToken cancellationToken = default)
         {
+            // The retail client asks to leave only once the server has answered its request to move an item.
+            // retail: CPlayerSystem::LogOffCharacter
+            await Inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
+
             var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
 
             // What the client knew of the world was about that world session.
             Objects.Reset(0);
             Character.Reset(0);
             Chat.Reset();
+            ForgetRequests();
 
             return characters;
         }
@@ -150,10 +212,54 @@ namespace Mag_ACClient.Core
                 Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
                 Character.Process(message);
                 Chat.Process(message);
+                Inventory.Process(message);
+                TakeAppraisal(message);
                 messages.Writer.TryWrite(message);
             }
 
+            ForgetRequests();
             messages.Writer.TryComplete();
+        }
+
+        /// <summary>
+        /// Gives an appraisal to whoever asked for it.
+        /// </summary>
+        private void TakeAppraisal(InboundMessage message)
+        {
+            // The opcode, the character, the event's number, which event it is, then the object.
+            var data = message.Data.Span;
+            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 20
+                || BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != (uint)GameEventType.IdentifyObjectResponse)
+                return;
+
+            TaskCompletionSource<Appraisal> request;
+
+            lock (appraisalGate)
+            {
+                if (!appraisals.Remove(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16)), out request))
+                    return;
+            }
+
+            if (Appraisal.TryParse(data, out var appraisal))
+                request.TrySetResult(appraisal);
+            else
+                request.TrySetException(new FormatException("The server's appraisal couldn't be read."));
+        }
+
+        /// <summary>
+        /// Ends the requests that belong to a world session that is over.
+        /// </summary>
+        private void ForgetRequests()
+        {
+            Inventory.Reset();
+
+            lock (appraisalGate)
+            {
+                foreach (var request in appraisals.Values)
+                    request.TrySetCanceled();
+
+                appraisals.Clear();
+            }
         }
     }
 }

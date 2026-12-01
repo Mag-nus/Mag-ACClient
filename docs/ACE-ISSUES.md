@@ -127,6 +127,16 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Fix:** read a `uint`.
 - **Ease:** easy.
 
+## 13. The motion sent back for a client's movement state has no stance
+
+- **Status:** Confirmed, in code, live and in captures. What a retail client then shows isn't traced.
+- **ACE:** `MovementData(Creature, MoveToState)` takes the stance from the client's state only if the state names one (`rawState.Flags & CurrentStyle`), and the writer sends `(ushort)motion.CurrentStyle` ahead of the state. A client leaves out a stance that is the default, the peaceful one, so ACE sends 0. Seen live on 2026-11-30: `4CF70000 63900050 0500 0100 0000 0100 0000 0000 00000000`, three times.
+- **Retail servers:** always sent the stance there, `0x3D` when peaceful: 0 of 588,504 motion updates in 30 captures have a 0, and in all 2,251,807 whole states in 181 captures it is the stance of the state that follows.
+- **Retail client:** looks the number up and, if the object isn't in that stance, calls `CMotionInterp::DoMotion` with it before reading the state (`MovementManager::unpack_movement`, acclient.c:339492). For 0 that is command `0x80000000`. It then applies the state, whose own stance is the peaceful one unless the state names another (`CMotionInterp::move_to_interpreted_state`, acclient.c:344372).
+- **Impact:** every other client near a player who moves in the peaceful stance gets the call with `0x80000000`. What `DoMotion` does with it isn't traced; the stance the object ends in is right either way.
+- **Fix:** start `CurrentStyle` at `MotionStance.NonCombat` in that constructor.
+- **Ease:** looks easy. Untested, and what else reads `MovementData.CurrentStyle` wasn't checked. `InterpretedMotionState` would then write the stance in the state too, where retail servers left the peaceful one out; the client reads it the same.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
@@ -138,6 +148,8 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Public string updates:** ACE writes the property before the object (`GameMessagePublicUpdatePropertyString`), as retail servers did (captures). The retail client reads the object first (`UIQueueManager::HandleStringUpdateEvents`, acclient.c:393994), so on a retail client the update names an object that doesn't exist and does nothing. That is the 2013 client; whether a later one differs isn't known. ACE can't rename an object for a retail client this way.
 - **Position reports:** `GameActionAutonomousPosition` reads the position, the four sequences and the contact byte as retail writes them (`AutonomousPositionPack::Pack`, acclient.c:323934).
 - **A channel's echo:** ACE sends the sender's own text back with no name (`GameEventChannelBroadcast`), as retail servers did: 681 of the 701 nameless broadcasts in captures were the client's own text.
+- **Appraisals:** `AppraiseInfo`'s writer and its armor, creature, weapon and hook profiles put the parts in the order the retail client reads them, with the same widths (`AppraisalProfile::UnPack`). By reading only.
+- **State, parent and refusal:** `GameMessageSetState`, `GameMessageParentEvent` and `GameEventInventoryServerSaveFailed` have the layouts the retail client reads. ACE's states and motion updates from the 2026-11-30 runs read to their last byte; no parent update or refusal has been seen from ACE.
 - **Item messages:** ACE's writers for the three item moves, the pickup, the stack size and the integer update have the layouts the retail client reads. By reading only.
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.

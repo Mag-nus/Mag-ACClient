@@ -68,7 +68,8 @@ Client types are in `Client/Messages/`.
 | House restrictions | `HouseRestrictions` | `RestrictionDB` in ACE.Server `Network/Structure` | ACE's is built from a `House` and only writes. |
 | The objects a client knows | `ObjectTable`, `KnownObject`, in `Mag-ACClient.Core` | `ObjectMaint` in ACE.Server `Physics/Common`, over `WorldObject` | ACE keeps, for each player, which objects that player's client knows, to decide what to send, and mirrors the client's 25 s rule for forgetting them. The client's table follows what it was sent, and who holds each item. |
 | Sequence numbers | `ObjectSequences.IsNewer` | `SequenceManager` in `Common/Sequence` | ACE issues the numbers; whether it also compares them wasn't read. |
-| Movement data | Kept as bytes | ACE.Server `Network/Motion/` | The client doesn't read it yet. |
+| Movement data | `MotionData`, `MotionAction`, `MotionUpdate` | `MovementData`, `InterpretedMotionState`, `MotionItem`, `MoveToObject`, `MoveToPosition`, `MoveToParameters`, `TurnToObject`, `TurnToHeading` and `TurnToParameters` in ACE.Server `Network/Motion/`; `GameMessageUpdateMotion` | The client reads into one flat type; ACE has a class for each part and only writes. ACE sends no stance ahead of the state for a peaceful character ([ACE-ISSUES](ACE-ISSUES.md) #13). |
+| State, parent and appearance updates | `StateUpdate`, `ParentUpdate`, `AppearanceUpdate` | `GameMessageSetState`, `GameMessageParentEvent`, `GameMessageObjDescEvent` | The client reads; ACE writes from a `WorldObject`. |
 | The client's own movement state and position | `MovementMessages.WriteStandingStill`, `WritePositionReport` | `MoveToState` and `RawMotionState` in ACE.Server `Network/Motion/`; `GameActionAutonomousPosition` | The client writes the one case of standing still, and its position. ACE reads every case, into types that hold a `WorldObject`, and reads the position report inline. |
 
 ### The player's character
@@ -107,6 +108,9 @@ Client types are in `Client/Messages/`. ACE's are in ACE.Server `Network/`, read
 | The character's values now | `CharacterState`, in `Mag-ACClient.Core` | `Biota` in `ACE.Entity.Models`, behind `WorldObject`'s properties | The same dictionaries by the same enums. ACE's is the stored character; the client's is what it has been told. |
 | Item moves | `ItemMove`, one reader for three events | `GameEventItemServerSaysContainId`, `GameEventWieldItem`, `GameEventItemServerSaysMoveItem` | ACE writes each from a `WorldObject`. |
 | Removal, pickup, stack size | `ItemRemoved`, `ObjectPickup`, `StackSizeUpdate` | `GameMessageInventoryRemoveObject`, `GameMessagePickupEvent`, `GameMessageSetStackSize` | The client reads; ACE writes. |
+| Item requests | `InventoryMessages`, `ItemMoveFailed`; `Inventory` in `Mag-ACClient.Core` | `GameActionPutItemInContainer`, `GameActionGetAndWieldItem`, `GameActionDropItem`, `GameEventInventoryServerSaveFailed` | The client writes the arguments and reads the refusal; each ACE handler reads inline and acts. The client makes one request at a time, as retail does. |
+| Spell and enchantment events | `MagicUpdate`, one reader for ten events | `GameEventMagicUpdateSpell`, `GameEventMagicRemoveSpell`, `GameEventMagicUpdateEnchantment` and the other `GameEventMagic*` classes | ACE has a class for each event. The registry's rules are in `CharacterState`; ACE's are in `EnchantmentManager`, on the stored character. |
+| Appraisal | `Appraisal`, `AppraisedArmor`, `AppraisedCreature`, `AppraisedWeapon`, `AppraisedHook` | `AppraiseInfo`, `ArmorProfile`, `CreatureProfile`, `WeaponProfile`, `HookProfile`, `ArmorLevel` in ACE.Server `Network/Structure`; `GameEventIdentifyObjectResponse` | The same parts in the same order. ACE's build themselves from a `WorldObject` and only write. |
 
 ### Login
 
