@@ -8,7 +8,7 @@ A terminal client for one account and one character, with a full-screen interfac
 
 | | `Mag-ACClient-cli` | `Mag-ACClient-tui` | `Mag-ACClient` |
 |---|---|---|---|
-| Interface | None: arguments, scripts and log output | Full-screen terminal | Graphical |
+| Interface | Log output, and one line for commands to the application | Full-screen terminal | Graphical |
 | Sessions | Many accounts, characters and scripts at once | One account, one character | One account, one character |
 | For | Load tests, server tests, unattended bots | Playing from a terminal | Playing |
 | Plan | [Mag-ACClient-cli.md](Mag-ACClient-cli.md) | This doc | Not written |
@@ -50,21 +50,27 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 - **Retail on the wire.** Holtburger departs from retail on purpose. Here the interface is new but what it sends is retail's, and the input line takes `acclient.exe`'s slash commands.
 - **Movement.** Holtburger's terminal client can approach and follow, using navigation data it builds from the dats. This client stands still until Core can move a character.
-- **Scripting.** Holtburger runs JavaScript. This client uses whichever engine the [CLI plan](Mag-ACClient-cli.md#scripting) settles on, one script at most.
+- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the [CLI](Mag-ACClient-cli.md#scripting) does: one script at most, named with `-script`.
 
 ## Scope
 
 - One account and one character at a time, as in the graphical client.
-- The arguments and config files of the CLI that apply to one session: account, password, host, port, character.
-- **Chat and slash commands** as the [CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands) lists them, typed on the input line. Each kind of chat has its color.
-- **Prompts** as overlays, with arrow or number keys and Enter:
+- **Every argument and config file the [CLI](Mag-ACClient-cli.md#command-line-arguments) has**, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`). So the character can be named or numbered, and `-script` runs a script.
+- Creating and deleting characters wait until something needs them, as in the CLI.
+- **Log output**, which is the CLI's whole screen, is a tab of the chat panel here.
+- **Chat and slash commands** as the [CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands) lists them, typed on the input line. The CLI's console takes none of them, so this is where a character is typed for. Each kind of chat has its color.
+- **Dialog boxes** as overlays, answered with arrow or number keys and Enter. This is where the player is asked: the CLI answers the same prompts by script or by default.
 
   | Server sends | Shown as | Reply |
   |---|---|---|
-  | `CharacterList` | The selection screen, unless a character was named | `CharacterEnterWorldRequest` |
-  | `CharacterConfirmationRequest` | Yes / No | `ConfirmationResponse` |
+  | `CharacterList` | The selection screen, unless a character was named or numbered | `CharacterEnterWorldRequest` |
+  | `CharacterConfirmationRequest`, of every kind: swearing allegiance, altering a skill or an attribute, a fellowship, crafting, an augmentation, and a plain yes or no | The server's question, with Yes and No | `ConfirmationResponse` |
+  | `CharacterConfirmationDone` | The box closes: the server no longer wants an answer | — |
   | `CharacterError`, `PopupString` | A message; Enter dismisses | — |
-  | Trade, vendor, books | Later | — |
+  | Trade, vendor, books and the other boxes with something in them | Later, each when Core reads its messages | — |
+
+  - A script that handles a prompt answers it first, and no box is shown.
+  - Core doesn't read the confirmation messages yet.
 
 - Runs on Linux and Windows terminals.
 
@@ -104,12 +110,12 @@ Candidates, none tried yet:
 
 1. Pick the library. Log in, show the selection screen and enter the world. Status bar and the nearby tab.
 2. Chat panel and input line, with the first group of slash commands.
-3. Confirmations and popups as overlays.
+3. Dialog boxes: confirmations and popups as overlays.
 4. Vitals bar and the character, inventory and equipment tabs.
 5. Appraisal in the context panel, then the target bar, spells, trade and party as Core gains them.
 
 ## Open questions
 
 - The terminal library.
-- Whether the TUI runs a script, as Holtburger's does, or leaves scripts to the CLI.
+- Which boxes the retail client raises by itself, without the server asking. They haven't been listed.
 - How much of the layout is fixed, and whether panels can be hidden.

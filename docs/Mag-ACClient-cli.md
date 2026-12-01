@@ -2,7 +2,7 @@
 
 A headless, command-line Asheron's Call client for load tests and unattended characters: many accounts, characters and scripts in one process. Built on `Mag-ACClient.Core` and [ACE.Networking](ACE.Networking.md).
 
-It has no interface to play through. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
+It has no interface to play through. Its screen is log output, and one line of input takes commands for the application. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
 
 **Status:** planned. The project is a placeholder.
 
@@ -17,12 +17,15 @@ It has no interface to play through. Playing from a terminal, with one account a
 - Behave like the retail client on the wire: the same messages, order, timing and format. [acclient-AI-RE](https://github.com/Mag-nus/acclient-AI-RE) is the reference, and ACE's libraries do the work. See [Retail behavior](#retail-behavior).
 - Many accounts and characters at once, each with its own script.
 - Low memory and CPU per session, so one process can run many sessions.
-- Command line only. No graphics, sound, input devices or movement keys, and nothing typed while it runs.
+- Command line only: no graphics, sound or input devices. The screen is log output, and a [command input](#console) controls the application while it runs.
 - Runs on Linux and Windows.
-- Same arguments and config files as `acclient.exe`. If the config files prove too restrictive, this may change.
-- `acclient.exe`'s chat and slash commands, for scripts to use.
-- Server prompts (character select, yes/no) answered by a script, or by a default.
-- A scripting engine.
+- `acclient.exe`'s arguments where they apply, its config files, and arguments of its own. If the config files prove too restrictive, this may change.
+- `acclient.exe`'s chat and slash commands, for scripts to use, and the application's own commands, typed at the command input.
+- Server prompts (character select, yes/no) answered by a script, or by a default. Never from the command input: asking the player is the TUI's job.
+- Scripting, in Lua.
+- Movement, once scripts can ask for it.
+
+**Deferred until something needs them:** creating and deleting characters. Core can send both (`GameClient.CreateCharacterAsync`, `DeleteCharacterAsync`); the CLI offers neither.
 
 ## Retail behavior
 
@@ -49,38 +52,49 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
   - Room IDs come from `SetTurbineChatChannels` (event `0x295`).
   - Tells, fellowship chat and local speech don't use Turbine chat.
 - **Character list:** an allowed-slots value of −1 means 20.
-- **Idle traffic:** the CLI never moves, so it should send exactly what a retail client standing still sends. The cadence is in the [ACE.Networking plan](ACE.Networking.md#retail-client-behavior).
+- **Idle traffic:** a character that stands still sends exactly what a retail client standing still sends. The cadence is in the [ACE.Networking plan](ACE.Networking.md#retail-client-behavior).
+- **Movement** comes with scripting. It will send what the retail client sends when its player moves; Core can't move a character yet.
 - **Code comments** cite the retail source, e.g. `// retail: CPlayerSystem 110 s login watchdog`.
 
 ## Command-line arguments
 
-Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/14-command-line-arguments.md`. Short forms were read from `gmClient::` and `Client::BuildCommandLineArgs` in the 2013 decompilation.
+`acclient.exe`'s where they apply, and the client's own. Source for acclient's: `../acclient-AI-RE/2015-10 11.6096/docs/14-command-line-arguments.md`. Short forms were read from `gmClient::` and `Client::BuildCommandLineArgs` in the 2013 decompilation.
 
-**Syntax:**
+**Syntax**, as acclient's:
 - Prefix `-` or `/`; `--` also works.
-- Long names are case-insensitive. Short forms are a single character.
+- Long names are case-insensitive. A short form is one character, matched exactly: `-p` is the port and `-P` the password.
 - Double quotes allow spaces in values.
+- An argument the client doesn't know is an error.
+
+**From acclient:**
 
 | Long | Short | Value | CLI behavior |
 |---|---|---|---|
 | `account` | `a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
-| `vgpassword` | `v` | yes | Password; this is how ACE launchers pass it. |
 | `host` | `h` | yes | Server host or IP. |
 | `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. |
-| `outport` | `q` | yes | Local UDP port. In multi-client mode, the first of a range. |
-| `user` | `u` | yes | Character to play. Skips the character select prompt. |
-| `create` | `r` | yes | Character to create or play. Comes later; needs CharGen data from portal.dat. |
+| `outport` | `q` | yes | Local UDP port. With many sessions, the first of a range. |
 | `prefs` | | yes | Preferences file path. |
-| `language` | | yes | Selects `client_local_<language>.dat`. |
 | `rodat` | | optional | Accepted. The CLI never writes dats. |
 | `debug` | | yes | Bitfield, mapped to log categories. |
-| `glsticket`, `glsticketdirect`, `zoneticket`, `migrationurl` | | | Accepted and ignored. GLS login is out of scope until a server needs it. |
-| `usemem` | | no | Accepted and ignored; it does nothing in retail either. |
 
-**CLI-only additions** use long names that don't collide with any of the above:
-- `-script <file>`
-- `-clients <n>`, `-accounts <file>`
-- `-json`
+Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are), `create` (deferred with character creation), `language` (the client is English), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
+
+**The client's own:**
+
+| Long | Short | Value | Meaning |
+|---|---|---|---|
+| `password` | `P` | yes | Account password. |
+| `character` | `c` | yes | Character to enter the world as, by name. |
+| `character-index` | `i` | yes | Character to enter the world as, by its place in the server's list, from 0. A load test needn't know names. |
+| `script` | | yes | The Lua script each session runs. |
+| `accounts` | | yes | A file of accounts, for many sessions. |
+| `clients` | | yes | How many of that file's accounts to use. |
+| `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
+| `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. `information` by default. |
+
+- A character named both ways is an error. With neither, and no script to pick one, the session ends with an error.
+- A password on the command line shows in the system's process list. The accounts file avoids that.
 
 ## Configuration files
 
@@ -94,6 +108,7 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 ## Dat files
 
 - **Iteration numbers:** read from each dat's iteration file (`0xFFFF0001`, not the header). The server's DDD check compares them.
+- **Language:** English only, `client_local_English.dat`.
 - **Cost with ACE.DatLoader as it is:**
   - It finds a file only by loading the dat's whole directory first.
   - Opening all three dats took 1.75 s and added 100 MB of managed heap. Most of that is the cell dat's 805,348 entries; without the cell dat it was 0.33 s and 15 MB.
@@ -104,9 +119,36 @@ Matches `acclient.exe` exactly. Source: `../acclient-AI-RE/2015-10 11.6096/docs/
 - **No graphics:** textures, models and terrain are never loaded.
 - **Without dats:** the client reports configured iteration numbers and shows raw IDs instead of names.
 
+## Console
+
+**Output** is log output and nothing else, written through `ILogger`. Every logger has a name, and each line starts with the time, the level and the name of the logger that wrote it.
+
+| Logger | Name | At `information` | Below it |
+|---|---|---|---|
+| The application | `cli` | Arguments, sessions starting and ending, typed commands and their results | |
+| A session | Its account | Logging in, entering and leaving the world, losing the connection, prompts and how they were answered | What the character hears; the networking's detail |
+| A session's script | Its account and `/script` | What the script prints, and its errors | |
+
+- `-log-level` sets the least severe level written, `information` unless it says otherwise.
+- What a character hears is below `information`, so that a thousand sessions don't each log the same broadcast. A script that wants chat on the screen prints it.
+- `ClientSession` and `ClientConnection` already take an `ILogger`, so a session's networking logs under the session's name.
+
+**Input** is one line of standard input at a time: a command for the application, from the [list below](#chat-and-slash-commands).
+
+- It controls the application and its sessions. It doesn't answer a session's prompts.
+- In a terminal, log lines scroll past a line that is being typed. The line is still read whole. A line that stays put at the bottom is the TUI's.
+- When standard input ends, as under a test harness, the client runs on without it.
+- Ctrl+C does what `/quit` does. A second one ends the process at once.
+
+**The process ends** when its last session has ended, or on `/quit`.
+
+- A session ends when it is logged out, by its script, a command or `/quit`, or when the server refuses its login. One that loses its connection [logs in again](#multi-client-and-efficiency).
+- Exit code 0: every session ended because it was asked to.
+- Non-zero: a login was refused, or a script failed.
+
 ## Chat and slash commands
 
-These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typed.
+acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typed.
 
 **Done:** the messages, and `GameClient.Chat.Submit`, which takes a typed line as the retail client does. It has all 116 command words. Say, tell, reply, retell, emote, the channels, the chat rooms, afk, age, birth and the recalls send what retail sends. The other 52 words are recognized and not yet done, and the poses in speech need the dats. Details are in the [networking plan](ACE.Networking.md#retail-client-behavior) under "Typed lines and commands".
 
@@ -126,91 +168,105 @@ These are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they are typ
   | `QueryAge`, `QueryBirth` | age, birth |
 
 - **Receiving:** `HearSpeech`, `HearRangedSpeech`, `EmoteText`, `SoulEmote`, the `Tell` and `ChannelBroadcast` events, `TurbineChat`, `ServerMessage` and `CommunicationTransientString`. Each carries its chat type.
-- **Implementation order:**
-  1. say, tell, reply and the chat rooms.
-  2. Fellowship and allegiance channels, emote, afk.
-  3. friends, squelch, age, birth, loc.
-  4. Everything else.
-- **Commands of our own:** `/quit` and `/logout`. Neither name is an acclient command.
-- **An unknown command** is tried as a channel's name, and failing that goes to the server as speech, starting with `@` (`ClientCommunicationSystem::DoCommand`). So `/quit` and `/logout` have to be caught before the line reaches `Chat.Submit`.
+- **Implementation order** for the 52 words left: friends, squelch and loc, then everything else.
+- **An unknown command** is tried as a channel's name, and failing that goes to the server as speech, starting with `@` (`ClientCommunicationSystem::DoCommand`).
+
+**The application's own commands**, typed at the [command input](#console):
+
+| Command | Does |
+|---|---|
+| `/scripts` | Lists every session: its account, its character, its script, and whether the script is running, has finished or has failed |
+| `/script <file>` | Every session stops its script and starts this one |
+| `/script -account <name> <file>` | The same, for one account's session |
+| `/script -character <name> <file>` | The same, for the session playing that character |
+| `/logout` | Logs every session out as the retail client does, waits for the server's answer and closes the connection. With `-account` or `-character`, one session |
+| `/quit` | `/logout` for every session, then the process ends |
+
+- None of these words is an acclient command or a channel's name, so they can't hide one.
+- A name with spaces goes in double quotes, as on the command line.
+- These are the console's. A script has `logout` as an action, and reaches acclient's commands through `command`.
+- Nothing else is taken at the console: no `/say`, and none of acclient's commands. Typing for a character is the TUI's.
 
 ## Prompts
 
-The CLI never asks anyone. A script handler answers a prompt if it has one, and otherwise the default applies. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
+The CLI never asks anyone, and a prompt can't be answered from the command input. A script handler answers it if the script has one, and otherwise the default applies. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
 
 | Server sends | Question | Default | Reply |
 |---|---|---|---|
-| `CharacterList` | Which character | The one `-user` or the accounts file names; without one, exit with an error | `CharacterEnterWorldRequest` |
+| `CharacterList` | Which character | The one `-character`, `-character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
 | `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
 | Trade, vendor, books | Later | — | — |
 
 ## Scripting
 
-**Recommendation: Lua, using [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).**
+**Decided: Lua, with [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).**
 
 - Lua is the usual language for game macros.
-- It's pure C# with no IL generation, so it works with Native AOT.
+- It's pure C# with no IL generation, so it should work with Native AOT. Not yet tried with a published build.
 - It supports async/await, so a script can wait for a server event without holding a thread. That matters with 1,000 sessions in one process.
-- Each session gets its own Lua state.
 
 | Engine | Language | Notes |
 |---|---|---|
-| **Lua-CSharp** | Lua 5.2 | Pure C#, AOT-safe, async. Pre-1.0 (0.5.8); needs .NET Standard 2.1 or later, which is fine for a net10 executable. |
-| [Jint](https://github.com/sebastienros/jint) | JavaScript (ES2025) | Actively maintained (4.17), built-in limits on time, memory and statements. The strongest fallback, and the pick if you'd rather script in JavaScript or TypeScript. |
+| **Lua-CSharp** | Lua 5.2 | Pure C#, async. Pre-1.0: 0.5.8, last updated in October 2026. Needs .NET Standard 2.1 or later, which is fine for a net10 executable. Not all of Lua's standard libraries are there. |
+| [Jint](https://github.com/sebastienros/jint) | JavaScript (ES2025) | Actively maintained (4.17), built-in limits on time, memory and statements. The fallback if Lua-CSharp lets us down. |
 | [MoonSharp](https://www.nuget.org/packages/MoonSharp/) | Lua 5.2 | Last release 2.0.0 in 2017; allocates heavily. |
 | [NLua](https://www.nuget.org/packages/NLua) | Lua 5.4 (native) | Native binaries for each platform; calls between Lua and C# are slow. |
 | Roslyn C# scripting | C# | Heavy memory use and not AOT-compatible. |
 
-**Risk:** Lua-CSharp is pre-1.0.
-- The engine sits behind a small interface so Jint can replace it.
-- Before committing, measure the memory of 1,000 Lua states against 1,000 Jint engines.
+**Risk:** Lua-CSharp is pre-1.0. Measure the memory of 1,000 Lua states, and publish one build with Native AOT, as soon as a script runs.
+
+**A session's script**
+
+- A session runs one script at a time, in a Lua state of its own.
+- It starts with the script `-script` or the accounts file names. `/script` changes it while the client runs.
+- A script that is replaced is stopped at its next wait, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
+- When a session logs in again after losing its connection, its script starts again from the top.
+- Each script stands alone and can't reach another's. A pool of values that scripts share may come later.
+- What a script prints goes to its logger.
 
 **API outline:**
 - Events: `on_chat`, `on_tell`, `on_confirmation`, `on_character_list`, `on_login`, `on_disconnect`.
 - Actions: `say`, `tell`, `channel`, `command("/...")`, `wait(ms)`, `wait_for(event)`, `logout`. Core can also move an item and appraise an object, for scripts that want them.
+- Movement: turning, and walking or running to a place. It waits for Core.
 - Only safe standard libraries are opened; no `io` or `os` by default.
 
 ## Multi-client and efficiency
 
 - **Many sessions per process:**
-  - `-clients <n>` with one account, or `-accounts <file>` with one account, character and script per line.
+  - Every session needs an account of its own. `-accounts <file>` lists them, one session to a line: `account,password,character,script`, comma-separated, with `#` for comments.
+    - The character is a name or a number, its index.
+    - An empty character or script falls back to the command line's.
+  - `-clients <n>` uses the first n of them, and needs `-accounts`. Without it, every line is used.
+  - Sessions start one after another, `-launch-delay` seconds apart. A new session every 5 to 12 s is typical.
   - Each session runs its own script, so different characters can do different things in one run.
   - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
+- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits the launch delay before each try, and keeps trying. A login the server refuses outright, such as a wrong password, ends the session.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
 - **World state is tracked at a chosen level.** Load tests can track only their own character.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
 - **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process.
 
-## Output and exit codes
-
-- Plain text by default. `-json` writes one JSON object per event, for test harnesses and log processing.
-- Exit codes:
-  - 0 for a normal exit.
-  - Non-zero for a login failure, a script error or an unexpected disconnect.
-
 ## Projects
 
 - **`Source/Mag-ACClient.Core`:** client logic shared by the three clients. It covers the login flow, message handling, world state, slash-command parsing, prompts and scripting.
   - It has `GameClient`, which wraps a session, with the object table, the character's state, chat, item requests and appraisal. Its tests are in `Source/Mag-ACClient.Core.Tests`.
   - The login flow is `ClientSession`, in `Source/ACE.Networking/Client`, next to the protocol it follows. `GameClient` uses it.
-- **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, multi-client mode and output.
+- **`Source/Mag-ACClient-cli`:** a net10.0 executable with `AssemblyName` `Mag-ACClient-cli`. It adds the arguments, config files, many sessions, the command input and the log output.
   - The project exists, and its solution is `Source/Mag-ACClient-cli.slnx`. The program is a placeholder.
 - **`Source/Mag-ACClient-tui`:** the terminal client for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 - **`Source/Mag-ACClient`:** the graphical client, later, with its own solution.
 
 ## Milestones
 
-1. Arguments and config. Log in and enter the world as the character `-user` names.
-2. Chat in Core: say, tells and chat rooms, plus the first group of slash commands.
-3. Scripting, prompt handlers, JSON output and exit codes.
-4. Multi-client mode, with an accounts file and a script for each session; measure memory and CPU against a local ACE server.
+1. Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
+2. Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measure memory and CPU against a local ACE server.
+3. Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. With it, load tests in which the sessions do something.
+4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
 
 ## Open questions
 
-- Unknown `/` commands (see above).
-- `-create`: which heritage, gender and template to use by default.
-- Scripting engine: final pick after the memory measurement.
+- Whether `-debug` stays, now that `-log-level` sets what is written.
 - Whether the acclient config files stay the only config source.
