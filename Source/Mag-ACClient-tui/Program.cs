@@ -23,7 +23,7 @@ namespace Mag_ACClient.Tui
 
         private const string Usage = @"Mag-ACClient-tui: a terminal client for Asheron's Call, for one account and one character. The plan is in docs/Mag-ACClient-tui.md.
 
-  -host, -h <name>           The server.
+  -host, -h <name[:port]>    The server, with its port after a colon if you like.
   -port, -p <port>           The server's port. 9000 if not given.
   -account, -a <name>        The account.
   -password, -P <password>   Its password.

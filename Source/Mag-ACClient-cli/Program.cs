@@ -18,7 +18,7 @@ namespace Mag_ACClient.Cli
 
         private const string Usage = @"Mag-ACClient-cli: a headless Asheron's Call client. The plan is in docs/Mag-ACClient-cli.md.
 
-  -host, -h <name>           The server.
+  -host, -h <name[:port]>    The server, with its port after a colon if you like.
   -port, -p <port>           The server's port. 9000 if not given.
   -account, -a <name>        One session's account.
   -password, -P <password>   Its password.

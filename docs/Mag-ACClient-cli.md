@@ -71,7 +71,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
 | Long | Short | Value | CLI behavior |
 |---|---|---|---|
 | `account` | `a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
-| `host` | `h` | yes | Server host or IP. |
+| `host` | `h` | yes | Server host or IP. A port can follow it after a colon, `127.0.0.1:9000`, and then comes before `port`'s (`ClientNet::InitAddresses`). An IPv6 address with a port goes in brackets: `[::1]:9000`. |
 | `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. 9000, ACE's, if not given. |
 | `outport` | `q` | yes | Local UDP port. With many sessions, the first of a range. |
 | `prefs` | | yes | Preferences file path. |

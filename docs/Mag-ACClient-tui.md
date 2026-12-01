@@ -2,7 +2,7 @@
 
 A terminal client for one account and one character, with a full-screen interface. Built on `Mag-ACClient.Core`.
 
-**Status:** written up to scripting. It logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. It hasn't run on Windows. Scripting is next, with the [CLI](Mag-ACClient-cli.md#scripting).
+**Status:** written up to scripting. It logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. On Windows it has been started once, which found a fault in its output that is since fixed and not yet seen working there. Scripting is next, with the [CLI](Mag-ACClient-cli.md#scripting).
 
 ## The three clients
 
@@ -174,7 +174,7 @@ Colors aren't in the file yet.
 
 **Not done:**
 
-- A run on Windows. The console is asked to take escape sequences there, and that is untried.
+- A good run on Windows. The first try there drew the screen, with every line-drawing character as three wrong ones: the console was reading UTF-8 in its own code page. The client now tells the console its output is UTF-8, and puts the console's encoding back when it leaves. Nobody has looked since.
 - The mouse.
 - Colors in `tui.json`.
 - A filter for the nearby list, and Holtburger's other verbs: approach, follow, target, use, open, talk.

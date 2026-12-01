@@ -77,6 +77,40 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public void TheHost_MayCarryThePort()
+        {
+            // As servers are usually given to acclient.
+            var together = Parse("-h", "127.0.0.1:9000");
+            Assert.AreEqual("127.0.0.1", together.Host);
+            Assert.AreEqual(9000, together.Port);
+
+            // retail: the host's port comes before the port argument's, wherever each is on the line, and is read the same way.
+            Assert.AreEqual(9000, Parse("-p", "9050", "-h", "play.example:9000").Port);
+            Assert.AreEqual(9000, Parse("-h", "play.example:0x2328", "-p", "9050").Port);
+            Assert.AreEqual("play.example", Parse("-h", "play.example:9000").Host);
+
+            // Without one, the port argument's, or none.
+            Assert.AreEqual(9050, Parse("-h", "play.example", "-p", "9050").Port);
+            Assert.IsNull(Parse("-h", "play.example").Port);
+
+            // An IPv6 address has colons of its own, and takes a port in brackets.
+            var six = Parse("-h", "::1", "-p", "9050");
+            Assert.AreEqual("::1", six.Host);
+            Assert.AreEqual(9050, six.Port);
+
+            var bracketed = Parse("-h", "[fe80::1]:9000");
+            Assert.AreEqual("fe80::1", bracketed.Host);
+            Assert.AreEqual(9000, bracketed.Port);
+            Assert.AreEqual("::1", Parse("-h", "[::1]").Host);
+            Assert.IsNull(Parse("-h", "[::1]").Port);
+
+            Assert.AreEqual("-host: '' isn't a port from 1 to 65535.", Fail("-h", "play.example:"));
+            Assert.AreEqual("-host: 'abc' isn't a port from 1 to 65535.", Fail("-h", "play.example:abc"));
+            Assert.AreEqual("-host: '70000' isn't a port from 1 to 65535.", Fail("-h", "play.example:70000"));
+            Assert.AreEqual("-host: '0' isn't a port from 1 to 65535.", Fail("-h", "[::1]:0"));
+        }
+
+        [TestMethod]
         public void TheAccount_MayCarryItsPassword()
         {
             // As GDLE's launchers pass it.

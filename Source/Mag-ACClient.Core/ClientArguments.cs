@@ -80,10 +80,13 @@ namespace Mag_ACClient.Core
 
         public string Password { get; private set; }
 
+        /// <summary>
+        /// The server's name or address, without any port that was written after it.
+        /// </summary>
         public string Host { get; private set; }
 
         /// <summary>
-        /// The server's port, or null if none was given.
+        /// The server's port, from the host if it was written there and else from the port argument, or null if none was given.
         /// </summary>
         public int? Port { get; private set; }
 
@@ -332,12 +335,58 @@ namespace Mag_ACClient.Core
                 }
             }
 
+            if (Host != null && !TakePortFromHost(out error))
+                return false;
+
             if (Character != null && CharacterIndex != null)
                 error = "A character is named both by -character and by -character-index. Give one.";
             else if (Clients != null && AccountsFile == null)
                 error = "-clients needs -accounts: every session needs an account of its own.";
 
             return error == null;
+        }
+
+        /// <summary>
+        /// Takes a port written after the host, as in "play.example:9000", which is how servers are usually given to acclient.
+        /// It comes before the port argument's.
+        /// An IPv6 address has colons of its own, so with one a port needs the address in square brackets: "[::1]:9000".
+        /// retail: ClientNet::InitAddresses, which takes 7304 for a port that is missing or 0 where this refuses it
+        /// </summary>
+        private bool TakePortFromHost(out string error)
+        {
+            error = null;
+            string port;
+
+            if (Host.StartsWith('['))
+            {
+                var close = Host.IndexOf(']');
+                if (close < 0)
+                    return true;
+
+                port = close + 1 < Host.Length && Host[close + 1] == ':' ? Host.Substring(close + 2) : null;
+                Host = Host.Substring(1, close - 1);
+            }
+            else
+            {
+                var colon = Host.IndexOf(':');
+                if (colon < 0 || colon != Host.LastIndexOf(':'))
+                    return true;
+
+                port = Host.Substring(colon + 1);
+                Host = Host.Substring(0, colon);
+            }
+
+            if (port == null)
+                return true;
+
+            if (!TryParseNumber(port, out var number) || number < 1 || number > 65535)
+            {
+                error = $"-host: '{port}' isn't a port from 1 to 65535.";
+                return false;
+            }
+
+            Port = number;
+            return true;
         }
 
         /// <summary>
