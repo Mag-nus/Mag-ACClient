@@ -1,0 +1,18 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="ACE.Common/ACE.Common.csproj" />
+  <Project Path="ACE.Entity/ACE.Entity.csproj" />
+  <Project Path="ACE.Networking/ACE.Networking.csproj" />
+  <Project Path="ACE.Networking.Tests/ACE.Networking.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="Mag-ACClient.Core/Mag-ACClient.Core.csproj" />
+  <Project Path="Mag-ACClient.Core.Tests/Mag-ACClient.Core.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="Mag-ACClient-cli/Mag-ACClient-cli.csproj">
+    <Platform Project="x64" />
+  </Project>
+</Solution>

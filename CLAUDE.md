@@ -40,7 +40,9 @@ An Asheron's Call client in C#, built on libraries copied from ACE (`Source/ACE.
 
 ## Build
 
-`dotnet build Source/Mag-ACClient-cli/Mag-ACClient-cli.slnx` for the command-line client. `Source/Mag-ACClient/Mag-ACClient.slnx` is the UI client's solution. All projects target net10.0.
+`dotnet build Source/Mag-ACClient-cli.slnx` for the command-line client. `Source/Mag-ACClient.slnx` is the UI client's solution. Solution files go in `Source/`. All projects target net10.0.
+
+Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
 `dotnet test Source/ACE.Networking.Tests` and `dotnet test Source/Mag-ACClient.Core.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
 
@@ -48,4 +50,4 @@ To run the message readers, or the object table, over every capture in a folder 
 
 `Mag-ACClient.Core.Tests` references the `ACE.Networking.Tests` project for its helpers. Keep a helper that both use in a file of its own there.
 
-If `dotnet test` aborts on the VM with a `NullReferenceException` in `GetTestHostPath`, Visual Studio on the host has built the test project into the same `bin` folder. Delete `bin/Debug/net10.0/*.runtimeconfig.dev.json` in that project and run it again.
+If `dotnet test` aborts on the VM with a `NullReferenceException` in `GetTestHostPath`, Visual Studio on the host has built the test project into the same `bin` folder. Delete the `*.runtimeconfig.dev.json` files under that project's `bin` and run it again.
