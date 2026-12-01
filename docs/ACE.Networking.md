@@ -411,10 +411,11 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
     - `/age` and `/birth` were each answered, and `/acehelp`, which the retail client doesn't know, reached ACE as a command and got its help text back.
     - Leaving the world: ACE started the character's log-out at once, and 6.0 s after the request sent the empty log-off, the character list and the server's name, as retail servers did. The session was back at character selection, with the world's objects forgotten.
     - Entering again as the same character, on the same connection: the description came as event 1 again, all 81 objects arrived again, and login complete went out 4.04 s after the request. The game events of both world sessions came out in order.
+  - 2026-12-01, through `Mag-ACClient-cli`: ten accounts in the world at once, twice, for over three minutes each. No session logged a warning or was dropped, and every one left the world on request. The CLI reads only what a session needs, so this says nothing new about the message readers. The numbers are in the [CLI plan](Mag-ACClient-cli.md#milestones).
 
 **Not done yet**
 
-- A long live session, a busy area, or many connections at once. The live runs so far are minutes long, with one idle character.
+- A long live session, a busy area, or more than ten connections at once. The live runs so far are minutes long, with idle characters.
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete follows retail's rule for carried objects, but the wait before it is a set time after the character's description, 4 s by default, where retail's is its portal animation.
 - **Teleports, and creating and deleting characters, haven't been run against ACE.** They are checked against retail captures and a scripted server. Trying them changes things on the server: a recall moves a character, and a create adds one. Of the commands, only age, birth and one of ACE's own have run.

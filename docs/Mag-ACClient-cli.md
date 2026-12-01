@@ -4,7 +4,7 @@ A headless, command-line Asheron's Call client for load tests and unattended cha
 
 It has no interface to play through. Its screen is log output, and one line of input takes commands for the application. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
 
-**Status:** milestones 1 and 2 are written, short of the measurement: one session or many log in, enter the world, stay, and log in again when they are dropped. It has run against the network tests' scripted server and against a port nothing listens on, and not yet against an ACE server. Scripting is next.
+**Status:** milestones 1 and 2 are written: one session or many log in, enter the world, stay, and log in again when they are dropped. Ten sessions have run against an ACE server; a larger run waits for characters that can move apart. Scripting is next.
 
 ## Use cases
 
@@ -264,7 +264,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 - **World state is tracked at a chosen level.** An idle session tracks only its own character. Scripts will need more.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
-- **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process.
+- **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process. Ten idle sessions came to about 1.2 MB each.
 
 ## Projects
 
@@ -280,7 +280,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 ## Milestones
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
-2. **Done but for the measurement.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measure memory and CPU against a local ACE server.
+2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with ten sessions against an ACE server.
 3. Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. With it, load tests in which the sessions do something.
 4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
@@ -294,9 +294,16 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - Several sessions start a launch delay apart, and each typed command does what the table says.
 - **The built program, against a local port nothing listens on:** the login timed out after 40 s, as the retail client's does, and it logged in again after the delay. It took `/scripts` and `/quit` from standard input and exited with 0.
 
+- **Against an ACE server, 2026-12-01**, a Release build on the VM, ten accounts started 5 s apart, their characters all in one place:
+  - Every session was in the world 4.0 to 4.3 s after asking, stayed for the three minutes of each of two runs with no warning and no drop, and left 6.0 s after `/quit`, as ACE's log-out takes.
+  - **Memory:** 64.7 MB resident with one session in the world and 75.8 MB with ten: about 1.2 MB a session, against the 2 MB target. It crept up 0.8 MB over the next three minutes, which is too short a run to read anything into.
+  - **CPU:** about 1% of one core for the ten, idle. 19 to 21 threads throughout.
+  - That is ten sessions over four minutes, and says little about a thousand.
+
 **Not done in milestones 1 and 2:**
 
-- No run against an ACE server, with one session or many, so nothing is measured.
+- More than ten sessions at once against ACE: characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
+- Logging in again after a drop, against ACE. No session was dropped in these runs; the scripted server covers it.
 - `Net.ComputeUniquePort`.
 - A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.
