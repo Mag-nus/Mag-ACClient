@@ -254,10 +254,11 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
     - The character is a name or a number, its index.
     - An empty character or script falls back to the command line's.
   - `-clients <n>` uses the first n of them, and needs `-accounts`. Without it, every line is used.
-  - Sessions start one after another, `-launch-delay` seconds apart. A new session every 5 to 12 s is typical.
+  - **Logins take turns**, `-launch-delay` seconds apart: a session's first login, and its logins after a drop, alike. A new session every 5 to 12 s is typical.
+    - So sessions dropped together come back one at a time, and not all at once.
   - Each session runs its own script, so different characters can do different things in one run.
   - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
-- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits the launch delay before each try, and keeps trying.
+- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits at least the launch delay, then its turn, and keeps trying.
   - It also tries again when the server doesn't answer, or refuses for a reason that passes: the account or the character is still in use from before, the server is full, or it is down.
   - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
@@ -292,6 +293,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - It fails without its character, and on a login the server refuses outright.
   - Dropped by the server, it logs in again; refused because the account is still in use, it tries once more and gets in.
   - Several sessions start a launch delay apart, and each typed command does what the table says.
+  - Two sessions dropped at the same moment log in again a launch delay apart.
 - **The built program, against a local port nothing listens on:** the login timed out after 40 s, as the retail client's does, and it logged in again after the delay. It took `/scripts` and `/quit` from standard input and exited with 0.
 
 - **Against an ACE server, 2026-12-01**, a Release build on the VM, ten accounts started 5 s apart, their characters all in one place:
@@ -299,11 +301,14 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - **Memory:** 64.7 MB resident with one session in the world and 75.8 MB with ten: about 1.2 MB a session, against the 2 MB target. It crept up 0.8 MB over the next three minutes, which is too short a run to read anything into.
   - **CPU:** about 1% of one core for the ten, idle. 19 to 21 threads throughout.
   - That is ten sessions over four minutes, and says little about a thousand.
+- **Logging in again, against the same server:** three sessions in the world, and the client frozen for 90 s so that the server gave up on them.
+  - ACE drops a client it hasn't heard from for 60 s, by its default setting (`DefaultSessionTimeout`). Whether it sends anything as it does wasn't seen: nothing more reached the client once it ran again.
+  - The client closed each connection 140 s after the last thing it had from the server, which is the retail client's limit, logged in again and was back in the world 9 s later.
+  - All three logged in at the same moment, which is what the turns above were then added to prevent.
 
 **Not done in milestones 1 and 2:**
 
 - More than ten sessions at once against ACE: characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
-- Logging in again after a drop, against ACE. No session was dropped in these runs; the scripted server covers it.
 - `Net.ComputeUniquePort`.
 - A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.

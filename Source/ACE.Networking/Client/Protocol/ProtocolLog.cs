@@ -22,6 +22,9 @@ namespace ACE.Networking.Client.Protocol
         [LoggerMessage(EventId = 3, Level = LogLevel.Warning, Message = "Connection closed, {Reason}, server error {StringId:X8} in table {TableId}")]
         public static partial void ClosedAbnormally(ILogger logger, DisconnectReason reason, uint stringId, uint tableId);
 
+        [LoggerMessage(EventId = 14, Level = LogLevel.Warning, Message = "Connection closed, {Reason}")]
+        public static partial void ClosedUnexpectedly(ILogger logger, DisconnectReason reason);
+
         [LoggerMessage(EventId = 4, Level = LogLevel.Debug, Message = "Dropped a datagram, {Reason} (sequence {Sequence}, {Flags})")]
         public static partial void DatagramDropped(ILogger logger, DropReason reason, uint sequence, PacketHeaderFlags flags);
 

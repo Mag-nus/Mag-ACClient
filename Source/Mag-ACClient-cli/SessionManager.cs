@@ -17,22 +17,24 @@ namespace Mag_ACClient.Cli
     {
         private readonly List<SessionRunner> runners = new List<SessionRunner>();
         private readonly TimeSpan launchDelay;
+        private readonly LoginGate gate;
         private readonly ILogger log;
         private readonly TimeProvider timeProvider;
         private readonly CancellationTokenSource quit = new CancellationTokenSource();
 
         /// <param name="createOptions">Makes the options of a session's client, each time it logs in.</param>
-        /// <param name="launchDelay">How long after starting one session the next is started, and how long a session waits to log in again.</param>
+        /// <param name="launchDelay">The time between one login and the next, whether it is a session's first or one after a drop.</param>
         /// <param name="createLogger">Gives a logger its name: "cli" for the application's own, and its account for each session's.</param>
         public SessionManager(IReadOnlyList<SessionSettings> sessions, Func<SessionSettings, GameClientOptions> createOptions, TimeSpan launchDelay,
             Func<string, ILogger> createLogger, TimeProvider timeProvider = null)
         {
             this.launchDelay = launchDelay;
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            gate = new LoginGate(launchDelay, this.timeProvider);
             log = createLogger("cli");
 
             foreach (var session in sessions)
-                runners.Add(new SessionRunner(session, createOptions, launchDelay, createLogger(session.Account), this.timeProvider));
+                runners.Add(new SessionRunner(session, createOptions, gate, createLogger(session.Account), this.timeProvider));
         }
 
         public IReadOnlyList<SessionRunner> Sessions => runners;
@@ -47,21 +49,23 @@ namespace Mag_ACClient.Cli
             if (runners.Count > 1)
                 log.LogInformation("Starting {Count} sessions, {Seconds:0.#} s apart", runners.Count, launchDelay.TotalSeconds);
 
-            for (var i = 0; i < runners.Count && !quit.IsCancellationRequested; i++)
+            for (var i = 0; i < runners.Count; i++)
             {
-                log.LogInformation("Starting session {Number} of {Count}: {Account}", i + 1, runners.Count, runners[i].Settings.Account);
-                running.Add(runners[i].RunAsync());
-
-                if (i + 1 == runners.Count)
-                    break;
-
+                // A session's first login takes its turn with the logins of sessions that were dropped.
                 try
                 {
-                    await Task.Delay(launchDelay, timeProvider, quit.Token).ConfigureAwait(false);
+                    await Task.Delay(gate.TakeTurn(afterAFailure: false), timeProvider, quit.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
+                    break;
                 }
+
+                if (quit.IsCancellationRequested)
+                    break;
+
+                log.LogInformation("Starting session {Number} of {Count}: {Account}", i + 1, runners.Count, runners[i].Settings.Account);
+                running.Add(runners[i].RunAsync());
             }
 
             var ended = await Task.WhenAll(running).ConfigureAwait(false);

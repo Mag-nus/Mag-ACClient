@@ -14,7 +14,7 @@ namespace Mag_ACClient.Cli
     /// <summary>
     /// One session, from its first login until it ends.
     /// It logs in, enters the world as its character and stays there.
-    /// When it loses its connection, or can't get in for a reason that may pass, it waits and logs in again.
+    /// When it loses its connection, or can't get in for a reason that may pass, it waits its turn and logs in again.
     /// It ends when it is asked to, or when the server refuses it outright.
     /// </summary>
     internal sealed class SessionRunner
@@ -30,7 +30,7 @@ namespace Mag_ACClient.Cli
         private const uint ServerFull = 0x15;
 
         private readonly Func<SessionSettings, GameClientOptions> createOptions;
-        private readonly TimeSpan retryDelay;
+        private readonly LoginGate gate;
         private readonly ILogger logger;
         private readonly TimeProvider timeProvider;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
@@ -39,14 +39,14 @@ namespace Mag_ACClient.Cli
         private volatile int status;
 
         /// <param name="createOptions">Makes the options of the session's client, each time it logs in.</param>
-        /// <param name="retryDelay">How long it waits before logging in again.</param>
+        /// <param name="gate">Where it waits its turn to log in again. Its first login is whenever it is started.</param>
         /// <param name="logger">The session's own logger.</param>
-        public SessionRunner(SessionSettings settings, Func<SessionSettings, GameClientOptions> createOptions, TimeSpan retryDelay, ILogger logger,
+        public SessionRunner(SessionSettings settings, Func<SessionSettings, GameClientOptions> createOptions, LoginGate gate, ILogger logger,
             TimeProvider timeProvider = null)
         {
             Settings = settings;
             this.createOptions = createOptions;
-            this.retryDelay = retryDelay;
+            this.gate = gate;
             this.logger = logger;
             this.timeProvider = timeProvider ?? TimeProvider.System;
         }
@@ -79,11 +79,13 @@ namespace Mag_ACClient.Cli
                 while (!stop.IsCancellationRequested && await RunOnceAsync().ConfigureAwait(false))
                 {
                     status = (int)SessionStatus.WaitingToLogIn;
-                    logger.LogInformation("Logging in again in {Seconds:0.#} s", retryDelay.TotalSeconds);
+
+                    var wait = gate.TakeTurn(afterAFailure: true);
+                    logger.LogInformation("Logging in again in {Seconds:0.#} s", wait.TotalSeconds);
 
                     try
                     {
-                        await Task.Delay(retryDelay, timeProvider, stop.Token).ConfigureAwait(false);
+                        await Task.Delay(wait, timeProvider, stop.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -129,8 +131,8 @@ namespace Mag_ACClient.Cli
                 status = (int)SessionStatus.InWorld;
                 logger.LogInformation("In the world as {Character}", character.Name);
 
-                var closed = await client.Session.Connection.Completion.WaitAsync(stop.Token).ConfigureAwait(false);
-                logger.LogWarning("Lost the connection: {Reason}", closed.Reason);
+                // The connection says why it closed, in the session's log.
+                await client.Session.Connection.Completion.WaitAsync(stop.Token).ConfigureAwait(false);
                 return true;
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)

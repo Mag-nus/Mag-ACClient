@@ -26,7 +26,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ => ServerScript.Options(server), retryDelay, log.Create("s"));
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ => ServerScript.Options(server), new LoginGate(retryDelay), log.Create("s"));
                 Assert.AreEqual(SessionStatus.NotStarted, runner.Status);
 
                 var running = runner.RunAsync();
@@ -53,7 +53,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 // Without regard to case, and without the plus sign of an admin's character.
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "second" }, _ => ServerScript.Options(server), retryDelay,
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "second" }, _ => ServerScript.Options(server), new LoginGate(retryDelay),
                     new NamedLog().Create("s"));
 
                 var running = runner.RunAsync();
@@ -74,13 +74,13 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var log = new NamedLog();
 
-                var missingPlace = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 2 }, _ => ServerScript.Options(byPlace), retryDelay, log.Create("place"));
+                var missingPlace = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 2 }, _ => ServerScript.Options(byPlace), new LoginGate(retryDelay), log.Create("place"));
                 var running = missingPlace.RunAsync();
                 await ServerScript.ServeLoginAsync(byPlace);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[place] Error: The account has 2 characters, so none is at place 2."));
 
-                var missingName = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "Third" }, _ => ServerScript.Options(byName), retryDelay, log.Create("name"));
+                var missingName = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "Third" }, _ => ServerScript.Options(byName), new LoginGate(retryDelay), log.Create("name"));
                 running = missingName.RunAsync();
                 await ServerScript.ServeLoginAsync(byName);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
@@ -100,7 +100,7 @@ namespace Mag_ACClient.Cli.Tests
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
-                }, retryDelay, log.Create("s"));
+                }, new LoginGate(retryDelay), log.Create("s"));
 
                 var running = runner.RunAsync();
 
@@ -127,7 +127,7 @@ namespace Mag_ACClient.Cli.Tests
 
                 var log = new NamedLog();
                 var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 },
-                    _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), retryDelay, log.Create("s"));
+                    _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay), log.Create("s"));
 
                 var running = runner.RunAsync();
                 await ServerScript.ServeEntryAsync(first);
@@ -144,7 +144,7 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.AreEqual(ServerScript.First, await ServerScript.ServeEntryAsync(last));
                 await ServerScript.WaitForAsync(() => Volatile.Read(ref logins) == 3 && runner.Status == SessionStatus.InWorld, "the session to be back in the world");
 
-                Assert.IsTrue(log.Has("[s] Warning: Lost the connection: ServerDisconnected"), string.Join(" | ", log.Entries));
+                Assert.IsTrue(log.Has("[s] Warning: Connection closed, ServerDisconnected, server error 0CB97674 in table 8"), string.Join(" | ", log.Entries));
                 Assert.AreEqual(2, log.Entries.Count(entry => entry.StartsWith("[s] Information: Logging in again in ")), string.Join(" | ", log.Entries));
                 Assert.IsTrue(log.Entries.Any(entry => entry.StartsWith("[s] Warning: Couldn't get into the world: ")));
 
@@ -164,7 +164,7 @@ namespace Mag_ACClient.Cli.Tests
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
-                }, TimeSpan.FromMinutes(5), new NamedLog().Create("s"));
+                }, new LoginGate(TimeSpan.FromMinutes(5)), new NamedLog().Create("s"));
 
                 var running = runner.RunAsync();
                 await ServerScript.ServeEntryAsync(server);
@@ -187,7 +187,7 @@ namespace Mag_ACClient.Cli.Tests
             {
                 Interlocked.Increment(ref logins);
                 return null;
-            }, retryDelay, new NamedLog().Create("s"));
+            }, new LoginGate(retryDelay), new NamedLog().Create("s"));
 
             runner.LogOut();
 

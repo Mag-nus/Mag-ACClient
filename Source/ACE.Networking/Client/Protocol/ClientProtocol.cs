@@ -951,6 +951,8 @@ namespace ACE.Networking.Client.Protocol
 
             if (closed.Reason == DisconnectReason.LoggedOff)
                 ProtocolLog.Closed(logger, closed.Reason);
+            else if (closed.ErrorStringId == 0 && closed.ErrorTableId == 0)
+                ProtocolLog.ClosedUnexpectedly(logger, closed.Reason);
             else
                 ProtocolLog.ClosedAbnormally(logger, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
 
