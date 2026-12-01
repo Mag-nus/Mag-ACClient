@@ -1,0 +1,406 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity.Enum;
+using ACE.Networking.Client;
+using ACE.Networking.Client.Messages;
+using ACE.Networking.Common;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameEvent;
+using ACE.Networking.Tests;
+using Mag_ACClient.Core.Scripting;
+
+namespace Mag_ACClient.Core.Tests
+{
+    /// <summary>
+    /// Lua scripts, run for a character in the world of the network tests' scripted server.
+    /// </summary>
+    [TestClass]
+    public class ScriptTests
+    {
+        private const uint Character = TestWorld.Character;
+        private const uint Sword = 0x80000010;
+        private const uint Arrows = 0x80000030;
+        private const uint Crier = 0x70000040;
+        private const uint Portal = 0x70000050;
+
+        private static readonly TimeSpan timeout = TestWorld.Timeout;
+
+        private string directory;
+
+        [TestInitialize]
+        public void MakeADirectory()
+        {
+            directory = Path.Combine(Path.GetTempPath(), "Mag-ACClient.Core.Tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+        }
+
+        [TestCleanup]
+        public void RemoveTheDirectory()
+        {
+            Directory.Delete(directory, true);
+        }
+
+        [TestMethod]
+        public async Task AScript_RunsFromTheTop_AndPrintsToItsLog()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                Write("common.lua", "local m = {}\nfunction m.double(x) return x * 2 end\nreturn m");
+                Write("lib/quiet.lua", "loaded = (loaded or 0) + 1");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "main.lua", @"
+                    print('hello', 1 + 1, true, nil)
+                    log.warn('careful')
+                    print(character.id(), character.name())
+                    sleep(0.05)
+                    local common = require('common')
+                    print(common.double(21), require('common') == common)
+                    print(require('lib.quiet'), require('lib.quiet'), loaded)
+                    print(dofile, loadfile, io, os)");
+
+                await script.Completion.WaitAsync(timeout);
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                Assert.IsFalse(script.HasLoggedOut);
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script main.lua started",
+                    "[script] Information: hello\t2\ttrue\tnil",
+                    "[script] Warning: careful",
+                    "[script] Information: 1342177281\tTester",
+                    "[script] Information: 42\ttrue",
+                    "[script] Information: true\ttrue\t1",
+                    "[script] Information: nil\tnil\tnil\tnil",
+                    "[script] Information: Script main.lua finished",
+                }, log.Entries);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_Talks()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "talk.lua", @"
+                    chat.say('hi')
+                    chat.tell('Bob', 'psst')
+                    print(chat.send('/e waves'))
+                    print(chat.send('   '))");
+
+                // What goes out is what the retail client sends for the same line typed.
+                Assert.AreEqual("02006869", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout)));
+                await server.ReceiveActionAsync(GameActionType.Tell).WaitAsync(timeout);
+                await server.ReceiveActionAsync(GameActionType.Emote).WaitAsync(timeout);
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                Assert.AreEqual(2, log.Entries.Count(entry => entry == "[script] Information: true"));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task WhatTheCharacterHears_ReachesTheScript_WhileItWaits()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "listen.lua", @"
+                    heard = 0
+                    on('chat', function(m)
+                        heard = heard + 1
+                        print('handler', m.kind, m.sender, m.sender_id, m.text)
+                    end)
+                    print('ready')
+                    local m = wait_for('chat', 5)
+                    print('waited', m.text)
+                    print('nothing', wait_for('chat', 0.05))
+                    print('heard', heard)
+                    on('chat', nil)");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+                await server.SendAsync(TestMessages.Speech("Under attack", "Malar Zhavik", 0x5018D506));
+
+                // Its handler was the last thing keeping it going.
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                Assert.IsTrue(log.Has("[script] Information: handler\tspeech\tMalar Zhavik\t1343804678\tUnder attack"), string.Join("\n", log.Entries));
+                Assert.IsTrue(log.Has("[script] Information: waited\tUnder attack"));
+                Assert.IsTrue(log.Has("[script] Information: nothing\tnil"));
+                Assert.IsTrue(log.Has("[script] Information: heard\t1"));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_AnswersTheServersQuestions()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var taken = 0;
+                var script = Start(client, log, "answer.lua", @"
+                    on('confirmation', function(q)
+                        print(q.kind, q.text)
+                        sleep(0.02)
+                        return q.kind == 'Fellowship'
+                    end)
+                    print('ready')", () => Interlocked.Increment(ref taken));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                // One it accepts and one it declines, each answered with the question's own type and number.
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 2, ConfirmationType.Fellowship, 7, "Asheron"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.Yes_No, 8, "Really?"));
+
+                Assert.AreEqual("04000000" + "07000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                Assert.AreEqual("07000000" + "08000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+
+                // Both were the script's to answer, and it goes on listening after its last line.
+                Assert.AreEqual(2, Volatile.Read(ref taken));
+                Assert.AreEqual(ScriptStatus.Running, script.Status);
+                Assert.IsTrue(log.Has("[script] Information: Fellowship\tAsheron"));
+                Assert.IsTrue(log.Has("[script] Information: Script answer.lua answered yes to the server's question (Fellowship): Asheron"), string.Join("\n", log.Entries));
+
+                await script.DisposeAsync();
+                Assert.AreEqual(ScriptStatus.Stopped, script.Status);
+                Assert.IsTrue(log.Has("[script] Information: Script answer.lua stopped"));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_FindsThings_AndMovesThem()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                // The character is at (1, 1, 1): a town crier 5 m off, a portal 30 m off, and two things in its pack.
+                var sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1);
+                await server.SendAsync(TestMessages.ObjectCreate(Portal, TestWorld.Here, new Vector3(31, 1, 1), Quaternion.Identity, sequences, "Portal to Town",
+                    ItemType.Portal, ObjectDescriptionFlag.Portal), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ObjectCreate(Crier, TestWorld.Here, new Vector3(4, 5, 1), Quaternion.Identity, sequences, "Town Crier",
+                    ItemType.Creature, ObjectDescriptionFlag.None), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", Character), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Arrows, "Arrow", Character, stackSize: 40, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Arrows) && client.Objects.Contains(Crier) && client.Objects.Contains(Portal), "the objects");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "things.lua", @"
+                    local sword = inventory.find('sword', { partial = true })
+                    print(sword.name, sword.kind, sword.container == character.id(), inventory.find('sword'))
+                    print(#inventory.items(), #inventory.equipped(), inventory.find('ARROW').stack)
+
+                    local crier = world.nearest('npc')
+                    print(crier.name, crier.distance, world.nearest('monster'))
+                    for _, o in ipairs(world.objects()) do print(o.kind, o.name, o.distance) end
+                    print(#world.objects({ within = 10 }), #world.objects({ kind = 'portal' }), world.find('portal'), world.find('portal', { partial = true }).name)
+                    print(world.get(crier.id).name, world.get(12345))
+
+                    print(inventory.drop(sword))
+                    print(inventory.pick_up(sword.id))");
+
+                // It drops the sword, and the server says the sword is on the ground.
+                Assert.AreEqual("10000080", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.DropItem).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemPutInWorld(Character, 2, Sword));
+
+                // It picks the sword up again, and the server refuses.
+                Assert.AreEqual("10000080" + "01000050" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.InventoryServerSaveFailed, writer =>
+                {
+                    writer.Write(Sword);
+                    writer.Write((uint)WeenieError.YoureTooBusy);
+                }));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script things.lua started",
+                    "[script] Information: Iron Sword\titem\ttrue\tnil",
+                    "[script] Information: 2\t0\t40",
+                    "[script] Information: Town Crier\t5\tnil",
+                    "[script] Information: npc\tTown Crier\t5",
+                    "[script] Information: portal\tPortal to Town\t30",
+                    "[script] Information: 1\t1\tnil\tPortal to Town",
+                    "[script] Information: Town Crier\tnil",
+                    "[script] Information: true",
+                    "[script] Information: false\tYoureTooBusy",
+                    "[script] Information: Script things.lua finished",
+                }, log.Entries);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScriptThatGoesWrong_SaysWhere()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+
+                Assert.AreEqual("broken.lua:2: ')' expected (to close '(' at line 1) near '\nprint'", await FailAsync(client, "broken.lua", "print('a'\nprint('b')"));
+                Assert.AreEqual("nil.lua:2: attempt to index a nil value (local 'x')", await FailAsync(client, "nil.lua", "local x = nil\nprint(x.y)"));
+                Assert.AreEqual("own.lua:1: no arrows left", await FailAsync(client, "own.lua", "error('no arrows left')"));
+                Assert.AreEqual("sleep.lua:3: bad argument #1 to 'sleep' (a number expected, got string)", await FailAsync(client, "sleep.lua", "\n\nsleep('soon')"));
+                Assert.AreEqual("find.lua:1: bad argument #1 to 'world.find' (text expected, got nothing)", await FailAsync(client, "find.lua", "world.find()"));
+                Assert.AreEqual("drop.lua:1: bad argument #1 to 'inventory.drop' (an object, or an object's ID expected, got string)",
+                    await FailAsync(client, "drop.lua", "inventory.drop('sword')"));
+                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation'; 'tell' isn't, and expected, got string)",
+                    await FailAsync(client, "event.lua", "on('tell', print)"));
+                Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
+                    await FailAsync(client, "kind.lua", "world.nearest('dog')"));
+                StringAssert.StartsWith(await FailAsync(client, "module.lua", "require('nosuch')"), "module.lua:1: module 'nosuch' not found: ");
+                StringAssert.StartsWith(await FailAsync(client, "outside.lua", "require('../outside')"), "outside.lua:1: bad argument #1 to 'require' (a module's name");
+
+                // A script can keep an error to itself.
+                var log = new NamedLog();
+                var careful = Start(client, log, "careful.lua", "print(pcall(function() error('caught') end))");
+                await careful.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, careful.Status, careful.Error);
+                Assert.IsTrue(log.Has("[script] Information: false\tcareful.lua:1: caught"), string.Join("\n", log.Entries));
+
+                // A file that isn't there.
+                log = new NamedLog();
+                var missing = new Script(client, Path.Combine(directory, "missing.lua"), log.Create("script"));
+                missing.Start();
+                await missing.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Failed, missing.Status);
+                StringAssert.StartsWith(missing.Error, "The file couldn't be read: ");
+                StringAssert.StartsWith(log.Entries.Single(), "[script] Error: Script missing.lua failed: The file couldn't be read: ");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AHandlerThatGoesWrong_EndsTheScript()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "handler.lua", "on('chat', function(m)\n  local n = m.text + 1\nend)\nprint('ready')\nwhile true do sleep(1) end");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+                await server.SendAsync(TestMessages.Speech("hello", "Someone", 0x50000002));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Failed, script.Status);
+                StringAssert.StartsWith(script.Error, "handler.lua:2: attempt to add a string value (field 'text')");
+                Assert.IsTrue(log.Entries.Last().StartsWith("[script] Error: Script handler.lua failed: handler.lua:2: "), string.Join("\n", log.Entries));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_IsStoppedWhereverItIs()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+
+                // Waiting, and in a loop that never waits.
+                foreach (var source in new[] { "print('ready')\nwhile true do sleep(60) end", "print('ready')\nwhile true do end", "print('ready')\nwait_for('chat')" })
+                {
+                    var log = new NamedLog();
+                    var script = Start(client, log, "forever.lua", source);
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be running");
+
+                    script.Stop();
+                    await script.Completion.WaitAsync(timeout);
+                    Assert.AreEqual(ScriptStatus.Stopped, script.Status, source);
+                    Assert.IsNull(script.Error);
+                }
+
+                // One that asks for its character to leave the world ends there: whoever runs it does the leaving.
+                var leaving = new NamedLog();
+                var last = Start(client, leaving, "leave.lua", "print('before')\nlogout()\nprint('after')");
+                await last.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, last.Status, last.Error);
+                Assert.IsTrue(last.HasLoggedOut);
+                Assert.IsTrue(leaving.Has("[script] Information: before"));
+                Assert.IsFalse(leaving.Has("[script] Information: after"));
+
+                // One that was never started.
+                var idle = new Script(client, Path.Combine(directory, "leave.lua"));
+                await idle.DisposeAsync();
+                Assert.AreEqual(ScriptStatus.Stopped, idle.Status);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        private string Write(string name, string source)
+        {
+            var path = Path.Combine(directory, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, source);
+            return path;
+        }
+
+        /// <summary>
+        /// Starts a script, and gives it the server's messages as whoever runs a script does.
+        /// </summary>
+        private Script Start(GameClient client, NamedLog log, string name, string source, Action taken = null)
+        {
+            var script = new Script(client, Write(name, source), log.Create("script"));
+
+            _ = Task.Run(async () =>
+            {
+                await foreach (var message in client.Messages.ReadAllAsync())
+                {
+                    if (script.OnMessage(message))
+                        taken?.Invoke();
+                }
+            });
+
+            script.Start();
+            return script;
+        }
+
+        private async Task<string> FailAsync(GameClient client, string name, string source)
+        {
+            var script = new Script(client, Write(name, source));
+            script.Start();
+            await script.Completion.WaitAsync(timeout);
+
+            Assert.AreEqual(ScriptStatus.Failed, script.Status, name);
+            return script.Error;
+        }
+    }
+}

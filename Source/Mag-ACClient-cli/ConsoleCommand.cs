@@ -28,6 +28,11 @@ namespace Mag_ACClient.Cli
         public string Character { get; private set; }
 
         /// <summary>
+        /// For /script: whether it is to stop the script that is running, and start none.
+        /// </summary>
+        public bool Stop { get; private set; }
+
+        /// <summary>
         /// What else the line has: for /script, the file.
         /// </summary>
         public IReadOnlyList<string> Arguments { get; private set; }
@@ -75,6 +80,12 @@ namespace Mag_ACClient.Cli
 
             for (var i = 1; i < words.Count; i++)
             {
+                if (kind == ConsoleCommandKind.Script && words[i].Equals("-stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    parsed.Stop = true;
+                    continue;
+                }
+
                 var isAccount = words[i].Equals("-account", StringComparison.OrdinalIgnoreCase);
                 var isCharacter = words[i].Equals("-character", StringComparison.OrdinalIgnoreCase);
 
@@ -111,6 +122,12 @@ namespace Mag_ACClient.Cli
             if (kind == ConsoleCommandKind.Logout && arguments.Count > 0)
             {
                 error = $"'{arguments[0]}' isn't something /logout takes. Name a session with -account or -character, or none for all of them.";
+                return false;
+            }
+
+            if (kind == ConsoleCommandKind.Script && (parsed.Stop ? arguments.Count != 0 : arguments.Count != 1))
+            {
+                error = "/script takes one file, or -stop. A name with spaces in it goes in double quotes.";
                 return false;
             }
 

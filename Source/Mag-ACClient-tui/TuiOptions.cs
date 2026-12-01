@@ -27,6 +27,11 @@ namespace Mag_ACClient.Tui
         public int? CharacterIndex { get; init; }
 
         /// <summary>
+        /// The Lua script the character runs once it is in the world, or null for none.
+        /// </summary>
+        public string Script { get; init; }
+
+        /// <summary>
         /// Makes the options of the session's client, each time it logs in.
         /// </summary>
         public Func<GameClientOptions> CreateClientOptions { get; init; }

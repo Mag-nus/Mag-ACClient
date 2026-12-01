@@ -24,6 +24,7 @@ namespace Mag_ACClient.Cli
   -password, -P <password>   Its password.
   -character, -c <name>      The character to enter the world as, by name.
   -character-index, -i <n>   Or by its place in the server's list, from 0.
+  -script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
   -accounts <file>           Many sessions: a file of account,password,character,script lines.
   -clients <n>               How many of the file's accounts to use.
   -launch-delay <seconds>    The time between starting one session and the next. 5 if not given.
@@ -33,7 +34,8 @@ namespace Mag_ACClient.Cli
 
 The log is set up in serilog.json: the one in the working directory, or else the one beside the client.
 
-While it runs: /scripts, /logout [-account <name> | -character <name>], /quit.";
+While it runs: /scripts, /script <file> | -stop, /logout, /quit.
+/script and /logout are for every session, or for one named with -account <name> or -character <name>.";
 
         private static async Task<int> Main(string[] args)
         {
@@ -64,6 +66,15 @@ While it runs: /scripts, /logout [-account <name> | -character <name>], /quit.";
 
                 foreach (var warning in plan.Warnings)
                     log.LogWarning("{Warning}", warning);
+
+                foreach (var session in plan.Sessions)
+                {
+                    if (session.Script != null && !File.Exists(session.Script))
+                    {
+                        log.LogError("There is no script '{Path}', which {Account} is to run.", session.Script, session.Account);
+                        return BadCommandLine;
+                    }
+                }
 
                 var manager = new SessionManager(plan.Sessions, plan.CreateOptions, plan.LaunchDelay, LogManager.GetLogger);
 

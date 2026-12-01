@@ -1,7 +1,9 @@
 using System;
+using System.IO;
 using System.Numerics;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -283,7 +285,73 @@ namespace Mag_ACClient.Tui.Tests
             }
         }
 
-        private static TuiApp NewApp(ScriptedServer server, MemoryTerminal terminal, string characterName = null, int? characterIndex = null)
+        [TestMethod]
+        public async Task TheCharactersScript_RunsInTheWorld_AndIsChangedByTyping()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "Mag-ACClient-tui.Tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+
+            try
+            {
+                var hello = Path.Combine(directory, "hello.lua");
+                var leave = Path.Combine(directory, "leave.lua");
+                File.WriteAllText(hello, "chat.say('hi')\non('confirmation', function(q) return true end)\nprint('ready')");
+                File.WriteAllText(leave, "print('leaving')\nlogout()");
+
+                using (var server = new ScriptedServer())
+                {
+                    var log = new NamedLog();
+                    var terminal = new MemoryTerminal();
+                    var app = NewApp(server, terminal, characterIndex: 0, script: hello, scriptLogger: log.Create("script"));
+                    var running = app.RunAsync();
+
+                    // The command line's script starts once the character is in the world.
+                    Assert.AreEqual(WorldScript.First, await WorldScript.ServeEntryAsync(server));
+                    await server.ReceiveActionAsync(GameActionType.Talk).WaitAsync(timeout);
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                    // A question the script answers isn't put to the player as well.
+                    await server.SendAsync(Question(2, ConfirmationType.Yes_No, 0x1571, "Would you like to start a Carenzi Race?"));
+                    var answered = await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout);
+                    Assert.AreEqual("07000000" + "71150000" + "01000000", Convert.ToHexString(answered.Data.AsSpan(12)));
+                    Assert.IsFalse(terminal.Text.Contains(" Confirmation "), terminal.Text);
+
+                    // /script alone says how it is doing, and with -stop ends it.
+                    Press(app, ConsoleKey.Enter);
+                    Type(app, "/script");
+                    Press(app, ConsoleKey.Enter);
+                    await terminal.WaitForAsync("hello.lua is running.");
+
+                    Type(app, "/script -stop");
+                    Press(app, ConsoleKey.Enter);
+                    await terminal.WaitForAsync("Stopping hello.lua.");
+                    await WorldScript.WaitForAsync(() => log.Has("[script] Information: Script hello.lua stopped"), "the script to stop");
+
+                    Type(app, "/script nosuch.lua");
+                    Press(app, ConsoleKey.Enter);
+                    await terminal.WaitForAsync("There is no file 'nosuch.lua'.");
+
+                    // Another is started by typing its file, and this one asks for what /logout does.
+                    Type(app, "/script " + leave);
+                    Press(app, ConsoleKey.Enter);
+                    Assert.AreEqual(WorldScript.First, await WorldScript.ServeLogoutAsync(server));
+                    await terminal.WaitForAsync(" Character Dashboard ");
+                    Assert.IsTrue(log.Has("[script] Information: leaving"));
+
+                    Press(app, ConsoleKey.Q, '\u0011', ConsoleModifiers.Control);
+                    await terminal.WaitForAsync(" Exit Mag-ACClient? ");
+                    Press(app, ConsoleKey.Enter);
+                    Assert.AreEqual(0, await running.WaitAsync(timeout));
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
+        private static TuiApp NewApp(ScriptedServer server, MemoryTerminal terminal, string characterName = null, int? characterIndex = null, string script = null,
+            ILogger scriptLogger = null)
         {
             return new TuiApp(new TuiOptions
             {
@@ -291,8 +359,9 @@ namespace Mag_ACClient.Tui.Tests
                 Host = "127.0.0.1",
                 Character = characterName,
                 CharacterIndex = characterIndex,
+                Script = script,
                 CreateClientOptions = () => ClientOptions(server),
-            }, TuiSettings.Default, terminal);
+            }, TuiSettings.Default, terminal, scriptLogger: scriptLogger);
         }
 
         private static GameClientOptions ClientOptions(ScriptedServer server)
@@ -322,12 +391,7 @@ namespace Mag_ACClient.Tui.Tests
 
         private static byte[] Question(uint stamp, ConfirmationType type, uint contextId, string text)
         {
-            return TestMessages.CharacterEvent(WorldScript.First, stamp, GameEventType.CharacterConfirmationRequest, writer =>
-            {
-                writer.Write((uint)type);
-                writer.Write(contextId);
-                writer.WriteString16L(text);
-            });
+            return TestMessages.ConfirmationRequest(WorldScript.First, stamp, type, contextId, text);
         }
 
         private static void Press(TuiApp app, ConsoleKey key, char character = '\0', ConsoleModifiers modifiers = 0)

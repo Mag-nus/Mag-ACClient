@@ -1,0 +1,499 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+using Lua;
+using Lua.Standard;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
+using ACE.Networking.Client;
+using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameEvent;
+using ACE.Networking.Common.GameMessages;
+
+namespace Mag_ACClient.Core.Scripting
+{
+    /// <summary>
+    /// One Lua script, run for one character that is in the world.
+    /// The script's code runs in order, from the top.
+    /// A call that has to wait, such as sleep, pauses the script and holds no thread while it does.
+    /// What the script asked to be told of, with on, reaches it while it waits and after it has reached its end.
+    /// Only one piece of the script's code ever runs at a time.
+    /// </summary>
+    public sealed class Script : IAsyncDisposable
+    {
+        public const string ChatEvent = "chat";
+        public const string ConfirmationEvent = "confirmation";
+
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent };
+
+        // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
+        private const int MaxPendingEvents = 1000;
+
+        private const string LibraryPrefix = "Lua-CSharp: ";
+
+        private readonly GameClient client;
+        private readonly ILogger logger;
+        private readonly TimeProvider timeProvider;
+        private readonly CancellationTokenSource stop = new CancellationTokenSource();
+
+        // Held by whichever piece of the script's code is running, and let go while that code waits.
+        private readonly SemaphoreSlim turn = new SemaphoreSlim(1, 1);
+
+        private readonly Channel<PendingEvent> events;
+        private readonly Lock sync = new Lock();
+        private readonly Dictionary<string, LuaFunction> handlers = new Dictionary<string, LuaFunction>();
+        private readonly List<Waiter> waiters = new List<Waiter>();
+
+        private LuaState state;
+        private Task running = Task.CompletedTask;
+        private ScriptStatus status;
+        private string error;
+        private bool mainReturned;
+        private bool hasLoggedOut;
+        private int dropped;
+
+        /// <param name="client">The client of the character the script is for.</param>
+        /// <param name="path">The script's file. It is read when the script is started.</param>
+        /// <param name="logger">Where what the script prints goes, and word of how it ended.</param>
+        public Script(GameClient client, string path, ILogger logger = null, TimeProvider timeProvider = null)
+        {
+            this.client = client;
+            this.logger = logger ?? NullLogger.Instance;
+            this.timeProvider = timeProvider ?? TimeProvider.System;
+            Path = path;
+
+            events = Channel.CreateBounded<PendingEvent>(new BoundedChannelOptions(MaxPendingEvents)
+            {
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+            }, OnDropped);
+        }
+
+        public string Path { get; }
+
+        /// <summary>
+        /// The file's name without its folder, which is how the script's errors name it.
+        /// </summary>
+        public string Name => System.IO.Path.GetFileName(Path);
+
+        public ScriptStatus Status
+        {
+            get
+            {
+                lock (sync)
+                    return status;
+            }
+        }
+
+        /// <summary>
+        /// Why the script failed, with the line it failed on if it got as far as running, or null.
+        /// </summary>
+        public string Error
+        {
+            get
+            {
+                lock (sync)
+                    return error;
+            }
+        }
+
+        /// <summary>
+        /// Whether the script ended by asking for its character to leave the world.
+        /// Whoever runs the script does the leaving.
+        /// </summary>
+        public bool HasLoggedOut
+        {
+            get
+            {
+                lock (sync)
+                    return hasLoggedOut;
+            }
+        }
+
+        /// <summary>
+        /// Done when the script is over, however it ended. It never fails.
+        /// </summary>
+        public Task Completion => running;
+
+        /// <summary>
+        /// Reads the file and starts running it.
+        /// </summary>
+        public void Start()
+        {
+            lock (sync)
+            {
+                if (status != ScriptStatus.NotStarted)
+                    throw new InvalidOperationException("A script is started once.");
+
+                status = ScriptStatus.Running;
+            }
+
+            running = Task.Run(RunAsync);
+        }
+
+        /// <summary>
+        /// Stops the script wherever it is. <see cref="Completion"/> says when it has stopped.
+        /// </summary>
+        public void Stop()
+        {
+            lock (sync)
+            {
+                if (status == ScriptStatus.NotStarted)
+                    status = ScriptStatus.Stopped;
+            }
+
+            End(ScriptStatus.Stopped, null);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Stop();
+            await running.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Gives the script one of the server's messages, for the events it has asked to be told of.
+        /// Returns whether the message is a question from the server that the script is going to answer, so that nobody else should.
+        /// </summary>
+        public bool OnMessage(InboundMessage message)
+        {
+            bool hearsChat;
+            bool answers;
+            bool hearsQuestions;
+
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running)
+                    return false;
+
+                hearsChat = Listens(ChatEvent);
+                answers = handlers.ContainsKey(ConfirmationEvent);
+                hearsQuestions = answers || Listens(ConfirmationEvent);
+            }
+
+            if (hearsChat && ChatMessage.TryRead(message, out var chat))
+            {
+                events.Writer.TryWrite(new PendingEvent(ChatEvent, ScriptValues.FromChat(chat), null));
+                return false;
+            }
+
+            if (!hearsQuestions)
+                return false;
+
+            // The opcode, the character, the event's number, then which event it is.
+            var data = message.Data.Span;
+            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16 ||
+                (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != GameEventType.CharacterConfirmationRequest ||
+                !ConfirmationRequest.TryParse(data, out var request))
+                return false;
+
+            events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), answers ? results => Answer(request, results) : null));
+            return answers;
+        }
+
+        // ---------------------------------------------------------------- for the script's functions
+
+        internal CancellationToken StopToken => stop.Token;
+
+        /// <summary>
+        /// Waits for something on the script's behalf, letting other pieces of the script run meanwhile.
+        /// </summary>
+        internal async ValueTask<T> WaitOutOfTurnAsync<T>(Func<CancellationToken, Task<T>> wait)
+        {
+            turn.Release();
+
+            try
+            {
+                return await wait(stop.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Whatever came of the wait, the script's code goes on, if only to unwind, and it does that in its turn.
+                await turn.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
+        /// Sets, or with null takes away, what the script does about an event.
+        /// </summary>
+        internal void SetHandler(string eventName, LuaFunction handler)
+        {
+            lock (sync)
+            {
+                if (handler == null)
+                    handlers.Remove(eventName);
+                else
+                    handlers[eventName] = handler;
+            }
+        }
+
+        /// <summary>
+        /// Waits for the next event of a kind, and returns what it carries, or null when the time is up first.
+        /// </summary>
+        internal async ValueTask<LuaTable> WaitForEventAsync(string eventName, TimeSpan? timeout)
+        {
+            var waiter = new Waiter(eventName);
+
+            lock (sync)
+                waiters.Add(waiter);
+
+            try
+            {
+                return await WaitOutOfTurnAsync(token => timeout is TimeSpan limit
+                    ? waiter.Arrived.Task.WaitAsync(limit, timeProvider, token)
+                    : waiter.Arrived.Task.WaitAsync(token)).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                return null;
+            }
+            finally
+            {
+                lock (sync)
+                    waiters.Remove(waiter);
+            }
+        }
+
+        /// <summary>
+        /// Ends the script because it asked for its character to leave the world. It doesn't return.
+        /// </summary>
+        internal void LogOut()
+        {
+            lock (sync)
+                hasLoggedOut = status == ScriptStatus.Running;
+
+            End(ScriptStatus.Finished, null);
+            throw new OperationCanceledException(stop.Token);
+        }
+
+        // ---------------------------------------------------------------- running
+
+        private async Task RunAsync()
+        {
+            var dispatching = Task.CompletedTask;
+
+            try
+            {
+                var source = await File.ReadAllTextAsync(Path, stop.Token).ConfigureAwait(false);
+
+                state = LuaState.Create();
+                state.OpenBasicLibrary();
+                state.OpenStringLibrary();
+                state.OpenTableLibrary();
+                state.OpenMathLibrary();
+                state.OpenBitwiseLibrary();
+                state.OpenCoroutineLibrary();
+                new ScriptLibrary(this, client, logger, timeProvider).Register(state);
+
+                logger.LogInformation("Script {Script} started", Name);
+                dispatching = DispatchAsync();
+
+                await turn.WaitAsync(stop.Token).ConfigureAwait(false);
+
+                try
+                {
+                    await state.DoStringAsync(source, "@" + Name, stop.Token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    turn.Release();
+                }
+
+                lock (sync)
+                    mainReturned = true;
+
+                EndIfIdle();
+
+                // What is left is the events it asked to be told of, until it is stopped.
+                await Task.Delay(Timeout.InfiniteTimeSpan, stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception e)
+            {
+                End(ScriptStatus.Failed, Describe(e));
+            }
+
+            // However the running ended, by now something has said how; if nothing has, it was stopped.
+            End(ScriptStatus.Stopped, null);
+            await dispatching.ConfigureAwait(false);
+            state?.Dispose();
+
+            switch (Status)
+            {
+                case ScriptStatus.Failed:
+                    logger.LogError("Script {Script} failed: {Error}", Name, Error);
+                    break;
+
+                case ScriptStatus.Finished:
+                    logger.LogInformation("Script {Script} finished", Name);
+                    break;
+
+                default:
+                    logger.LogInformation("Script {Script} stopped", Name);
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// Hands each event to whoever in the script is waiting for it, and then to the script's handler, one event at a time and in order.
+        /// </summary>
+        private async Task DispatchAsync()
+        {
+            try
+            {
+                await foreach (var pending in events.Reader.ReadAllAsync(stop.Token).ConfigureAwait(false))
+                {
+                    LuaFunction handler;
+
+                    lock (sync)
+                    {
+                        foreach (var waiter in waiters)
+                        {
+                            if (waiter.EventName == pending.Name)
+                                waiter.Arrived.TrySetResult(pending.Arguments);
+                        }
+
+                        handlers.TryGetValue(pending.Name, out handler);
+                    }
+
+                    if (handler == null)
+                    {
+                        pending.Answered?.Invoke(null);
+                        continue;
+                    }
+
+                    LuaValue[] results;
+                    await turn.WaitAsync(stop.Token).ConfigureAwait(false);
+
+                    try
+                    {
+                        // A handler has a thread of its own, since the script's main part may be in the middle of a wait.
+                        using (var thread = state.CreateThread())
+                            results = await thread.CallAsync(handler, new LuaValue[] { pending.Arguments }, stop.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        turn.Release();
+                    }
+
+                    pending.Answered?.Invoke(results);
+                    EndIfIdle();
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception e)
+            {
+                End(ScriptStatus.Failed, Describe(e));
+            }
+        }
+
+        /// <summary>
+        /// Sends the script's answer to one of the server's questions: yes if its handler returned something true, and otherwise no.
+        /// </summary>
+        private void Answer(ConfirmationRequest request, LuaValue[] results)
+        {
+            var accepted = results != null && results.Length > 0 && results[0].ToBoolean();
+
+            if (client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            client.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, accepted));
+            logger.LogInformation("Script {Script} answered {Answer} to the server's question ({Type}): {Text}", Name, accepted ? "yes" : "no", request.Type, request.Text);
+        }
+
+        private void OnDropped(PendingEvent pending)
+        {
+            pending.Answered?.Invoke(null);
+
+            if (Interlocked.Increment(ref dropped) == 1)
+                logger.LogWarning("Script {Script} isn't keeping up with its events, and the oldest are being dropped", Name);
+        }
+
+        private bool Listens(string eventName)
+        {
+            if (handlers.ContainsKey(eventName))
+                return true;
+
+            foreach (var waiter in waiters)
+            {
+                if (waiter.EventName == eventName)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Ends the script if its main part has returned and it left nothing to wait for.
+        /// </summary>
+        private void EndIfIdle()
+        {
+            bool idle;
+
+            lock (sync)
+                idle = mainReturned && handlers.Count == 0;
+
+            if (idle)
+                End(ScriptStatus.Finished, null);
+        }
+
+        /// <summary>
+        /// Says how the script ended, unless something already has, and stops whatever of it is still going.
+        /// </summary>
+        private void End(ScriptStatus ended, string why)
+        {
+            lock (sync)
+            {
+                if (status != ScriptStatus.Running)
+                    return;
+
+                status = ended;
+                error = why;
+            }
+
+            stop.Cancel();
+        }
+
+        private string Describe(Exception e)
+        {
+            switch (e)
+            {
+                case LuaRuntimeException:
+                case LuaCompileException:
+                    return e.Message.StartsWith(LibraryPrefix, StringComparison.Ordinal) ? e.Message.Substring(LibraryPrefix.Length) : e.Message;
+
+                case IOException:
+                case UnauthorizedAccessException:
+                    return $"The file couldn't be read: {e.Message}";
+
+                default:
+                    return $"{e.GetType().Name}: {e.Message}";
+            }
+        }
+
+        private readonly record struct PendingEvent(string Name, LuaTable Arguments, Action<LuaValue[]> Answered);
+
+        private sealed class Waiter
+        {
+            public Waiter(string eventName)
+            {
+                EventName = eventName;
+            }
+
+            public string EventName { get; }
+
+            public TaskCompletionSource<LuaTable> Arrived { get; } = new TaskCompletionSource<LuaTable>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+    }
+}

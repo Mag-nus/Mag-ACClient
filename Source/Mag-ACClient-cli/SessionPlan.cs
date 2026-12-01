@@ -52,12 +52,6 @@ namespace Mag_ACClient.Cli
                 return false;
             }
 
-            if (arguments.Script != null)
-            {
-                error = "-script: scripts aren't run yet.";
-                return false;
-            }
-
             List<SessionSettings> sessions;
 
             if (accountLines != null)
@@ -98,11 +92,12 @@ namespace Mag_ACClient.Cli
                         Password = arguments.Password,
                         Character = arguments.Character,
                         CharacterIndex = arguments.CharacterIndex,
+                        Script = arguments.Script,
                     },
                 };
             }
 
-            // Until a script can pick one, each session has to be told its character.
+            // A script starts once its character is in the world, so each session has to be told its character.
             foreach (var session in sessions)
             {
                 if (session.Character == null && session.CharacterIndex == null)
@@ -150,7 +145,7 @@ namespace Mag_ACClient.Cli
 
         /// <summary>
         /// The options of one session's client.
-        /// An idle session keeps track of nothing but its own character.
+        /// A session with no script keeps track of nothing but its own character; one with a script may ask about anything around it.
         /// </summary>
         public GameClientOptions CreateOptions(SessionSettings session)
         {
@@ -168,7 +163,7 @@ namespace Mag_ACClient.Cli
                         LocalAddress = LocalAddress,
                     },
                 },
-                ObjectTracking = ObjectTracking.OwnCharacter,
+                ObjectTracking = session.Script != null ? ObjectTracking.All : ObjectTracking.OwnCharacter,
             };
         }
     }

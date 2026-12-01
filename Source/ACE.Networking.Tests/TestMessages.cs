@@ -153,7 +153,8 @@ namespace ACE.Networking.Tests
         /// <summary>
         /// A whole object create with a place in the world, or with no place if <paramref name="cell"/> is 0.
         /// </summary>
-        public static byte[] ObjectCreate(uint objectId, uint cell, Vector3 origin, Quaternion orientation, ObjectSequences sequences, string name = "Tester")
+        public static byte[] ObjectCreate(uint objectId, uint cell, Vector3 origin, Quaternion orientation, ObjectSequences sequences, string name = "Tester",
+            ItemType type = ItemType.Creature, ObjectDescriptionFlag flags = ObjectDescriptionFlag.Player)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -190,9 +191,36 @@ namespace ACE.Networking.Tests
                 writer.WriteString16L(name);
                 writer.WritePackedDword(1);
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
-                writer.Write((uint)ItemType.Creature);
-                writer.Write((uint)ObjectDescriptionFlag.Player);
+                writer.Write((uint)type);
+                writer.Write((uint)flags);
                 writer.Align();
+            });
+        }
+
+        /// <summary>
+        /// Something said aloud near the character.
+        /// </summary>
+        public static byte[] Speech(string text, string senderName, uint senderId, ChatMessageType type = ChatMessageType.Speech)
+        {
+            return Build(GameMessageOpcode.HearSpeech, writer =>
+            {
+                writer.WriteString16L(text);
+                writer.WriteString16L(senderName);
+                writer.Write(senderId);
+                writer.Write((uint)type);
+            });
+        }
+
+        /// <summary>
+        /// One of the server's yes-or-no questions.
+        /// </summary>
+        public static byte[] ConfirmationRequest(uint characterId, uint stamp, ConfirmationType type, uint contextId, string text)
+        {
+            return CharacterEvent(characterId, stamp, GameEventType.CharacterConfirmationRequest, writer =>
+            {
+                writer.Write((uint)type);
+                writer.Write(contextId);
+                writer.WriteString16L(text);
             });
         }
 

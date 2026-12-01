@@ -44,6 +44,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - `docs/TODO.md` tracks pending work. Check items off as they land.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
 - Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
+- `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 
 ## Build

@@ -29,20 +29,21 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | Path | Contents |
 |---|---|
 | `Source/` | The projects, and a solution file for each client: `Mag-ACClient-cli.slnx`, `Mag-ACClient-tui.slnx` and `Mag-ACClient.slnx` |
-| `Source/Mag-ACClient-cli/` | The headless client: one session or many, logged in and kept in the world. No scripting yet. Its log is set up in `serilog.json`. |
+| `Source/Mag-ACClient-cli/` | The headless client: one session or many, logged in and kept in the world, each running a Lua script if given one. Its log is set up in `serilog.json`. |
 | `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the network tests' helpers |
-| `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. No scripting yet. |
+| `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. It runs a Lua script too. |
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the network tests' helpers |
 | `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
+| `scripts/` | Example Lua scripts. `docs/Scripting.md` lists what a script can do. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Source/ACE.Networking/` | The network protocol. `Common/` is from ACE; `Client/` is the client side, written here. |
 | `Source/ACE.Networking.Tests/` | Tests for the client side, including runs over retail packet captures |
-| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient`, the objects it knows, its character's state, chat, and item requests. Shared by the three clients. |
+| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient`, the objects it knows, its character's state, chat, item requests, and the Lua script engine. Shared by the three clients. |
 | `Source/Mag-ACClient.Core.Tests/` | Tests for it, which use the network tests' helpers |
 | `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script reference](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
 
 ## Requirements

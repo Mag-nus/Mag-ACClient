@@ -41,8 +41,8 @@ namespace Mag_ACClient.Cli.Tests
                 await WorldScript.ServeEntryAsync(firstServer);
                 await WorldScript.ServeEntryAsync(secondServer);
 
-                // The second didn't start until the launch delay had passed.
-                Assert.IsTrue(clock.Elapsed >= launchDelay, $"The second session was in after {clock.Elapsed.TotalMilliseconds:F0} ms.");
+                // The second didn't start until the launch delay had passed, give or take what two clocks differ by.
+                Assert.IsTrue(clock.Elapsed >= launchDelay - TimeSpan.FromMilliseconds(50), $"The second session was in after {clock.Elapsed.TotalMilliseconds:F0} ms.");
 
                 await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
                 Assert.IsTrue(log.Has("[cli] Information: Starting 2 sessions, 0.4 s apart"), string.Join(" | ", log.Entries));
@@ -67,8 +67,8 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.IsTrue(log.Has("[cli] Warning: No session has the account 'three'."));
                 manager.Execute("/say hello");
                 Assert.IsTrue(log.Has("[cli] Warning: '/say' isn't a command here. The commands are /scripts, /script, /logout and /quit."));
-                manager.Execute("/script bot.lua");
-                Assert.IsTrue(log.Has("[cli] Warning: Scripts aren't run yet."));
+                manager.Execute("/script nosuch.lua");
+                Assert.IsTrue(log.Has("[cli] Warning: There is no file 'nosuch.lua'."));
 
                 manager.Execute("/quit");
                 Assert.AreEqual(WorldScript.First, await WorldScript.ServeLogoutAsync(firstServer));

@@ -4,7 +4,7 @@ using System.Linq;
 
 using Microsoft.Extensions.Logging;
 
-namespace Mag_ACClient.Cli.Tests
+namespace ACE.Networking.Tests
 {
     /// <summary>
     /// Keeps what every logger it makes writes, each entry as "[name] level: message".

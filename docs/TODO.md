@@ -41,7 +41,11 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Run it against an ACE server: a hundred sessions, with memory and CPU measured, and logging in again after a drop (2026-12-01).
 - [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
-- [ ] Milestones 3–5 in the plan: scripting, movement, the remaining commands.
+- [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
+- [ ] Scripts: `use` and `give`, then cast, combat, fellowship, trade and vendors, each from the retail client.
+- [ ] Scripts: events for objects appearing and leaving; values that scripts share.
+- [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
+- [ ] Milestones 4–5 in the plan: movement, the remaining commands.
 
 ## Terminal client: Mag-ACClient-tui
 
@@ -49,7 +53,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Milestones 1–5 in the plan, as far as Core goes: selection, the eight windows, chat and typed lines, dialog boxes, appraisal.
 - [x] Run it on Windows.
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
-- [ ] Scripting, with the CLI.
+- [x] Scripting, with the CLI: `-script`, and `/script` on the input line.
+- [ ] `/mt` lines on the input line, over the script functions.
 
 ## Entering the world
 

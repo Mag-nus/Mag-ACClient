@@ -47,7 +47,27 @@ namespace Mag_ACClient.Cli.Tests
             Assert.IsNull(options.Session.Connection.LocalAddress);
 
             // An idle session keeps track of nothing but its own character.
+            Assert.IsNull(plan.Sessions[0].Script);
             Assert.AreEqual(ObjectTracking.OwnCharacter, options.ObjectTracking);
+        }
+
+        [TestMethod]
+        public void ASessionsScript_ComesFromTheCommandLineOrItsLine()
+        {
+            // One with a script may ask about anything around it.
+            var one = Plan(null, "-h", "a", "-a", "bot:pw", "-i", "0", "-script", "bot.lua");
+            Assert.AreEqual("bot.lua", one.Sessions[0].Script);
+            Assert.AreEqual(ObjectTracking.All, one.CreateOptions(one.Sessions[0]).ObjectTracking);
+
+            // A line's own script comes before the command line's.
+            var many = Plan(new[] { "one,pw,0,walk.lua", "two,pw,0", "three,pw,0," }, "-h", "a", "-accounts", "a.txt", "-script", "idle.lua");
+            Assert.AreEqual("walk.lua", many.Sessions[0].Script);
+            Assert.AreEqual("idle.lua", many.Sessions[1].Script);
+            Assert.AreEqual("idle.lua", many.Sessions[2].Script);
+
+            var some = Plan(new[] { "one,pw,0,walk.lua", "two,pw,0" }, "-h", "a", "-accounts", "a.txt");
+            Assert.IsNull(some.Sessions[1].Script);
+            Assert.AreEqual(ObjectTracking.OwnCharacter, some.CreateOptions(some.Sessions[1]).ObjectTracking);
         }
 
         [TestMethod]
@@ -118,7 +138,6 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("Give an account with -account and its password with -password, or a file of accounts with -accounts.", Fail(null, "-h", "a", "-i", "0"));
             Assert.AreEqual("Give an account with -account and its password with -password, or a file of accounts with -accounts.", Fail(null, "-h", "a", "-a", "bot", "-i", "0"));
             Assert.AreEqual("The account 'bot' has no character to enter the world as. Give one with -character or -character-index.", Fail(null, "-h", "a", "-a", "bot:pw"));
-            Assert.AreEqual("-script: scripts aren't run yet.", Fail(null, "-h", "a", "-a", "bot:pw", "-i", "0", "-script", "bot.lua"));
 
             Assert.AreEqual("Give -account or -accounts, not both.", Fail(accounts, "-h", "a", "-a", "bot", "-accounts", "a.txt"));
             Assert.AreEqual("-clients 4: the accounts file has only 3 accounts.", Fail(accounts, "-h", "a", "-accounts", "a.txt", "-i", "0", "-clients", "4"));
@@ -137,7 +156,6 @@ namespace Mag_ACClient.Cli.Tests
                 Fail(new[] { "one,,0" }, "-h", "a", "-accounts", "a.txt"));
             Assert.AreEqual("Line 3 of the accounts file has the account 'ONE', which line 1 has too. Every session needs an account of its own.",
                 Fail(new[] { "one,pw", "two,pw", "ONE,pw" }, "-h", "a", "-accounts", "a.txt", "-i", "0"));
-            Assert.AreEqual("Line 1 of the accounts file names a script, and scripts aren't run yet.", Fail(new[] { "one,pw,0,bot.lua" }, "-h", "a", "-accounts", "a.txt"));
         }
 
         private static SessionPlan Plan(IEnumerable<string> accountLines, params string[] args)

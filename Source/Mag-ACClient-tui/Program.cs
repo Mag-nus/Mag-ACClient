@@ -29,11 +29,13 @@ namespace Mag_ACClient.Tui
   -password, -P <password>   Its password.
   -character, -c <name>      The character to enter the world as, by name. Without one, the client asks.
   -character-index, -i <n>   Or by its place in the server's list, from 0.
+  -script <file>             A Lua script the character runs once it is in the world. docs/Scripting.md has what one can do.
   -outport, -q <port>        The local UDP port.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
   -log-level <level>         What the log tab shows: trace, debug, information, warning, error, critical or none.
 
-The windows are laid out by tui.json: the one in the working directory, or else the one beside the client.";
+The windows are laid out by tui.json: the one in the working directory, or else the one beside the client.
+In the world, /script <file> runs a script in place of the one that is running, /script -stop stops it, and /script says how it is doing.";
 
         private static async Task<int> Main(string[] args)
         {
@@ -57,7 +59,7 @@ The windows are laid out by tui.json: the one in the working directory, or else 
 
             using (var terminal = new AnsiTerminal())
             {
-                var app = new TuiApp(options, settings, terminal, LogManager.GetLogger(options.Account));
+                var app = new TuiApp(options, settings, terminal, LogManager.GetLogger(options.Account), scriptLogger: LogManager.GetLogger(options.Account + "/script"));
 
                 // What the client and ACE's libraries log goes to the log tab.
                 LogManager.Factory.AddProvider(new ScreenLoggerProvider(app.PostLog, arguments.LogLevel ?? LogLevel.Information));
@@ -82,8 +84,8 @@ The windows are laid out by tui.json: the one in the working directory, or else 
                 error = "Name the server with -host.";
             else if (string.IsNullOrEmpty(arguments.Account) || string.IsNullOrEmpty(arguments.Password))
                 error = "Give an account with -account and its password with -password.";
-            else if (arguments.Script != null)
-                error = "-script: scripts aren't run yet.";
+            else if (arguments.Script != null && !File.Exists(arguments.Script))
+                error = $"-script: there is no file '{arguments.Script}'.";
 
             if (error != null)
                 return false;
@@ -116,6 +118,7 @@ The windows are laid out by tui.json: the one in the working directory, or else 
                 Host = host,
                 Character = arguments.Character,
                 CharacterIndex = arguments.CharacterIndex,
+                Script = arguments.Script,
                 CreateClientOptions = () => new GameClientOptions
                 {
                     Session = new ClientSessionOptions

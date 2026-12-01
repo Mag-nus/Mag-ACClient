@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using System.Threading.Channels;
 using System.Threading.Tasks;
@@ -14,6 +15,7 @@ using ACE.Networking.Common.GameAction;
 using ACE.Networking.Common.GameEvent;
 using ACE.Networking.Common.GameMessages;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
 using Mag_ACClient.Tui.Terminal;
@@ -42,6 +44,7 @@ namespace Mag_ACClient.Tui
         private readonly TuiSettings settings;
         private readonly ITerminal terminal;
         private readonly ILogger logger;
+        private readonly ILogger scriptLogger;
         private readonly TimeProvider timeProvider;
         // The name is given in full: ACE has a Channel of its own, for chat.
         private readonly Channel<Action> posted = System.Threading.Channels.Channel.CreateUnbounded<Action>();
@@ -49,6 +52,10 @@ namespace Mag_ACClient.Tui
 
         private GameClient client;
         private string characterName;
+
+        // The script the character runs when it is in the world, and the one that is running or last ran there.
+        private string scriptPath;
+        private Script script;
 
         // The command line's character is entered as once, at the first login.
         private bool useNamedCharacter = true;
@@ -70,13 +77,16 @@ namespace Mag_ACClient.Tui
         private FocusedPane focusBeforeInput = FocusedPane.Dashboard;
 
         /// <param name="logger">The logger the session and its connection write to.</param>
-        public TuiApp(TuiOptions options, TuiSettings settings, ITerminal terminal, ILogger logger = null, TimeProvider timeProvider = null)
+        /// <param name="scriptLogger">Where a script prints, or null for the session's own log.</param>
+        public TuiApp(TuiOptions options, TuiSettings settings, ITerminal terminal, ILogger logger = null, TimeProvider timeProvider = null, ILogger scriptLogger = null)
         {
             this.options = options;
             this.settings = settings;
             this.terminal = terminal;
             this.logger = logger;
+            this.scriptLogger = scriptLogger ?? logger;
             this.timeProvider = timeProvider ?? TimeProvider.System;
+            scriptPath = options.Script;
 
             model.Account = options.Account;
         }
@@ -134,6 +144,9 @@ namespace Mag_ACClient.Tui
                     Draw();
                 }
             }
+
+            if (script != null)
+                await script.DisposeAsync().ConfigureAwait(false);
 
             if (client != null)
                 await client.DisposeAsync().ConfigureAwait(false);
@@ -226,6 +239,7 @@ namespace Mag_ACClient.Tui
             model.Focus = FocusedPane.Dashboard;
             ForgetExamined();
             RefreshWorld();
+            StartScript();
         }
 
         /// <summary>
@@ -233,6 +247,7 @@ namespace Mag_ACClient.Tui
         /// </summary>
         private void LeaveWorld()
         {
+            StopScript();
             model.Screen = AppScreen.Waiting;
             model.Banner = "Leaving the world...";
 
@@ -260,6 +275,7 @@ namespace Mag_ACClient.Tui
                 return;
 
             leaving = true;
+            StopScript();
             model.Screen = AppScreen.Waiting;
             model.Banner = "Logging out...";
 
@@ -300,6 +316,7 @@ namespace Mag_ACClient.Tui
                 return;
 
             established = false;
+            StopScript();
             model.SessionSymbol = 'X';
             model.Show(new Dialog
             {
@@ -403,6 +420,10 @@ namespace Mag_ACClient.Tui
 
         private void OnMessage(InboundMessage message)
         {
+            // A question that the script answers isn't put to the player as well.
+            if (script != null && script.OnMessage(message))
+                return;
+
             if (ChatMessage.TryRead(message, out var chat))
             {
                 model.AddLine(ChatText.From(chat, client.Session.CharacterId));
@@ -796,9 +817,105 @@ namespace Mag_ACClient.Tui
                 return;
             }
 
+            if (word.Equals("/script", StringComparison.OrdinalIgnoreCase) || word.StartsWith("/script ", StringComparison.OrdinalIgnoreCase))
+            {
+                ChangeScript(word.Substring("/script".Length).Trim());
+                return;
+            }
+
             var result = client.Chat.Submit(line);
             if (result.Message != null)
                 model.AddLine(new ChatLine(result.Message, Color.LightYellow, ChatLineKind.Chat));
+        }
+
+        // ---------------------------------------------------------------- the script
+
+        /// <summary>
+        /// Carries out /script.
+        /// With a file, that script takes the place of the one that is running; with -stop, none does; with nothing, it says how the script is doing.
+        /// </summary>
+        private void ChangeScript(string argument)
+        {
+            if (argument.Length == 0)
+            {
+                Say(DescribeScript());
+                return;
+            }
+
+            if (argument.Equals("-stop", StringComparison.OrdinalIgnoreCase))
+            {
+                Say(script != null && script.Status == ScriptStatus.Running ? $"Stopping {script.Name}." : "No script is running.");
+                StopScript();
+                scriptPath = null;
+                return;
+            }
+
+            // The whole of the rest is the file, so that a name with spaces needs no quotes, and may have them.
+            var path = argument.Length >= 2 && argument[0] == '"' && argument[argument.Length - 1] == '"' ? argument.Substring(1, argument.Length - 2) : argument;
+
+            if (!File.Exists(path))
+            {
+                Say($"There is no file '{path}'.");
+                return;
+            }
+
+            // The file is read again each time, so the same file starts afresh.
+            StopScript();
+            scriptPath = path;
+            StartScript();
+        }
+
+        /// <summary>
+        /// Starts the character's script from its top, if it has one. What it prints and how it ends are in the log.
+        /// </summary>
+        private void StartScript()
+        {
+            if (scriptPath == null || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var started = script = new Script(client, scriptPath, scriptLogger, timeProvider);
+            started.Start();
+
+            _ = started.Completion.ContinueWith(_ => Post(() =>
+            {
+                // A script that asks for its character to leave the world gets what /logout does.
+                if (ReferenceEquals(started, script) && started.HasLoggedOut && model.Screen == AppScreen.Game)
+                    LeaveWorld();
+
+                dirty = true;
+            }), TaskScheduler.Default);
+        }
+
+        private void StopScript()
+        {
+            // It ends at its next step; nothing here waits for that.
+            script?.Stop();
+        }
+
+        private string DescribeScript()
+        {
+            if (script == null)
+                return scriptPath == null ? "The character has no script." : $"{scriptPath} starts when the character is in the world.";
+
+            switch (script.Status)
+            {
+                case ScriptStatus.Running:
+                    return $"{script.Path} is running.";
+
+                case ScriptStatus.Finished:
+                    return $"{script.Path} has finished.";
+
+                case ScriptStatus.Failed:
+                    return $"{script.Path} failed: {script.Error}";
+
+                default:
+                    return $"{script.Path} was stopped.";
+            }
+        }
+
+        private void Say(string text)
+        {
+            model.AddLine(new ChatLine(text, Color.LightYellow, ChatLineKind.Chat));
         }
 
         // ---------------------------------------------------------------- what the keys do

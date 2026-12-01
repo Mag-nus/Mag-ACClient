@@ -4,7 +4,7 @@ A headless, command-line Asheron's Call client for load tests and unattended cha
 
 It has no interface to play through. Its screen is log output, and one line of input takes commands for the application. Playing from a terminal, with one account and one character, is [Mag-ACClient-tui](Mag-ACClient-tui.md); that plan has a table of how the three clients differ.
 
-**Status:** milestones 1 and 2 are written: one session or many log in, enter the world, stay, and log in again when they are dropped. A hundred sessions have run against an ACE server. Scripting is next.
+**Status:** milestones 1 and 2 are written, and milestone 3 as far as Core goes: one session or many log in, enter the world, run a Lua script each, and log in again when they are dropped. A hundred idle sessions and ten scripted ones have run against an ACE server. Scripts can't use things or move yet.
 
 ## Use cases
 
@@ -86,13 +86,13 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `password` | `P` | yes | Account password. |
 | `character` | `c` | yes | Character to enter the world as, by name. |
 | `character-index` | `i` | yes | Character to enter the world as, by its place in the server's list, from 0. A load test needn't know names. |
-| `script` | | yes | The Lua script each session runs. Refused until scripting is written. |
+| `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
 | `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
 | `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
 
-- A character named both ways is an error. With neither, and no script to pick one, the session ends with an error.
+- A character named both ways is an error. With neither, nothing is started (exit code 2): a script starts only once its character is in the world.
 - A password on the command line shows in the system's process list. The accounts file avoids that.
 
 ## Configuration files
@@ -192,15 +192,16 @@ acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they ar
 | Command | Does |
 |---|---|
 | `/scripts` | Lists every session: its account, its character, its script, and whether the script is running, has finished or has failed |
-| `/script <file>` | Every session stops its script and starts this one |
-| `/script -account <name> <file>` | The same, for one account's session |
-| `/script -character <name> <file>` | The same, for the session playing that character |
+| `/script <file>` | Every session stops its script and starts this one. A file that isn't there changes nothing |
+| `/script -stop` | Every session stops its script and runs none |
+| `/script -account <name> <file>` | Either of those, for one account's session |
+| `/script -character <name> <file>` | Either, for the session playing that character |
 | `/logout` | Logs every session out as the retail client does, waits for the server's answer and closes the connection. With `-account` or `-character`, one session |
 | `/quit` | `/logout` for every session, then the process ends |
 
 - None of these words is an acclient command or a channel's name, so they can't hide one.
 - A name with spaces goes in double quotes, as on the command line.
-- These are the console's. A script has `logout` as an action, and reaches acclient's commands through `command`.
+- These are the console's. A script has `logout()`, and reaches acclient's commands through `chat.send`.
 - Nothing else is taken at the console: no `/say`, and none of acclient's commands. Typing for a character is the TUI's.
 
 ## Prompts
@@ -210,42 +211,36 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 | Server sends | Question | Default | Reply |
 |---|---|---|---|
 | `CharacterList` | Which character | The one `-character`, `-character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
-| `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No | `ConfirmationResponse` |
+| `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No, and the log says so | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
 | Trade, vendor, books | Later | — | — |
 
 ## Scripting
 
-**Decided: Lua, with [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).**
+**Lua, with [Lua-CSharp](https://github.com/nuskey8/Lua-CSharp).** [Scripting.md](Scripting.md) has what a script can do, how the engine is built and what was measured. It is in Core, so the TUI runs the same scripts.
 
 - Lua is the usual language for game macros.
-- It's pure C# with no IL generation, so it should work with Native AOT. Not yet tried with a published build.
-- It supports async/await, so a script can wait for a server event without holding a thread. That matters with 1,000 sessions in one process.
+- Lua-CSharp is pure C# with no code generation at run time, and a C# function called from Lua can await. So a script waits for the server without holding a thread, which matters with 1,000 sessions in one process.
 
 | Engine | Language | Notes |
 |---|---|---|
-| **Lua-CSharp** | Lua 5.2 | Pure C#, async. Pre-1.0: 0.5.8, last updated in October 2026. Needs .NET Standard 2.1 or later, which is fine for a net10 executable. Not all of Lua's standard libraries are there. |
+| **Lua-CSharp** | Lua 5.2 | Pure C#, async. Pre-1.0: 0.5.8. 1,000 states took about 19 KB each. |
 | [Jint](https://github.com/sebastienros/jint) | JavaScript (ES2025) | Actively maintained (4.17), built-in limits on time, memory and statements. The fallback if Lua-CSharp lets us down. |
 | [MoonSharp](https://www.nuget.org/packages/MoonSharp/) | Lua 5.2 | Last release 2.0.0 in 2017; allocates heavily. |
 | [NLua](https://www.nuget.org/packages/NLua) | Lua 5.4 (native) | Native binaries for each platform; calls between Lua and C# are slow. |
 | Roslyn C# scripting | C# | Heavy memory use and not AOT-compatible. |
 
-**Risk:** Lua-CSharp is pre-1.0. Measure the memory of 1,000 Lua states, and publish one build with Native AOT, as soon as a script runs.
-
 **A session's script**
 
 - A session runs one script at a time, in a Lua state of its own.
-- It starts with the script `-script` or the accounts file names. `/script` changes it while the client runs.
-- A script that is replaced is stopped at its next wait, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
+- It starts with the script `-script` or the accounts file names, once the character is in the world. `/script` changes it while the client runs.
+- A script that is replaced is stopped where it is, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
 - When a session logs in again after losing its connection, its script starts again from the top.
+- A script that calls `logout()` ends its session, which doesn't log in again.
+- A script that stops on an error leaves its character idle in the world, where `/script` can start it again. A session that ends that way makes the exit code 1.
 - Each script stands alone and can't reach another's. A pool of values that scripts share may come later.
-- What a script prints goes to its logger.
-
-**API outline:**
-- Events: `on_chat`, `on_tell`, `on_confirmation`, `on_character_list`, `on_login`, `on_disconnect`.
-- Actions: `say`, `tell`, `channel`, `command("/...")`, `wait(ms)`, `wait_for(event)`, `logout`. Core can also move an item and appraise an object, for scripts that want them.
-- Movement: turning, and walking or running to a place. It waits for Core.
-- Only safe standard libraries are opened; no `io` or `os` by default.
+- What a script prints goes to its logger, `<account>/script`.
+- **A session that starts with no script tracks only its own character.** Given one later with `/script`, it says so: the script sees nothing around it until the session next logs in.
 
 ## Multi-client and efficiency
 
@@ -262,7 +257,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - It also tries again when the server doesn't answer, or refuses for a reason that passes: the account or the character is still in use from before, the server is full, or it is down.
   - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
-- **World state is tracked at a chosen level.** An idle session tracks only its own character. Scripts will need more.
+- **World state is tracked at a chosen level.** A session with no script tracks only its own character. One with a script tracks everything the server tells it about.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
 - **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process. A hundred idle sessions came to about 0.64 MB each.
@@ -282,7 +277,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
-3. Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. With it, load tests in which the sessions do something.
+3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, fight, trade.
 4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
 
@@ -317,4 +312,3 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 - `Net.ComputeUniquePort`.
 - A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.
-- `/scripts` lists the sessions, each with no script. `/script` is refused.

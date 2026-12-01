@@ -22,8 +22,14 @@ namespace Mag_ACClient.Cli.Tests
             Assert.IsNull(everyone.Account);
             Assert.IsNull(everyone.Character);
 
+            var stop = Parse("/script -STOP -account load0001");
+            Assert.IsTrue(stop.Stop);
+            Assert.AreEqual("load0001", stop.Account);
+            Assert.AreEqual(0, stop.Arguments.Count);
+
             var script = Parse("/script scripts/bot.lua");
             Assert.AreEqual(ConsoleCommandKind.Script, script.Kind);
+            Assert.IsFalse(script.Stop);
             CollectionAssert.AreEqual(new[] { "scripts/bot.lua" }, (ICollection)script.Arguments);
         }
 
@@ -55,6 +61,9 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("Name the session by -account or by -character, not both.", Fail("/logout -account a -character b"));
             Assert.AreEqual("/quit takes nothing after it.", Fail("/quit now"));
             Assert.AreEqual("/scripts takes nothing after it.", Fail("/scripts -account a"));
+            Assert.AreEqual("/script takes one file, or -stop. A name with spaces in it goes in double quotes.", Fail("/script"));
+            Assert.AreEqual("/script takes one file, or -stop. A name with spaces in it goes in double quotes.", Fail("/script my scripts/bot.lua"));
+            Assert.AreEqual("/script takes one file, or -stop. A name with spaces in it goes in double quotes.", Fail("/script -stop bot.lua"));
             Assert.AreEqual("'Bob' isn't something /logout takes. Name a session with -account or -character, or none for all of them.", Fail("/logout Bob"));
         }
 

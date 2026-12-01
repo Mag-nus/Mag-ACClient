@@ -2,7 +2,7 @@
 
 A terminal client for one account and one character, with a full-screen interface. Built on `Mag-ACClient.Core`.
 
-**Status:** written up to scripting. It logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. It runs on Windows too. Scripting is next, with the [CLI](Mag-ACClient-cli.md#scripting).
+**Status:** it logs in, shows the account's characters, enters the world and shows it in eight windows, takes typed lines and the server's questions, runs a Lua script, and leaves. It has run on Linux against the network tests' scripted server, in a pseudo-terminal, and against an ACE server. It runs on Windows too.
 
 ## The three clients
 
@@ -41,7 +41,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 - **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open: Core can't do those yet.
 - **No mouse.**
 - **Movement.** Holtburger can approach and follow. This client stands still until Core can move a character.
-- **Scripting.** Holtburger runs JavaScript. This client will run Lua, as the CLI does: one script at most, named with `-script`.
+- **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([Scripting.md](Scripting.md)).
 
 ## What it shows
 
@@ -94,8 +94,17 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 | Ctrl+Q, Ctrl+D, Ctrl+C | Asks whether to leave |
 
 - The window with the keyboard has a double yellow border.
-- A typed line goes to `GameClient.Chat.Submit`, which does what the retail client does with it. Two commands are this client's own: `/logout` goes back to the characters, and `/quit` leaves.
+- A typed line goes to `GameClient.Chat.Submit`, which does what the retail client does with it. Three commands are this client's own: `/logout` goes back to the characters, `/quit` leaves, and `/script` runs a script.
 - Only the keys the footer shows for a row do anything.
+
+## Scripts
+
+The character runs one Lua script at a time, the same scripts the CLI runs. [Scripting.md](Scripting.md) says what one can do.
+
+- `-script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
+- What it prints is in the log view, under `<account>/script`, with how it started and ended.
+- A script with a handler for the server's questions answers them, and no box is shown.
+- A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script.
 
 ## The windows file
 
@@ -142,7 +151,7 @@ Colors aren't in the file yet.
   - A character is one cell. There is no support for characters two cells wide.
 - **One loop.** Keys, the server's messages, a 100 ms timer and the log all arrive as things to do, and one loop does them in turn. Each changes the model, and a frame is drawn when something changed. What takes time, such as a login or an appraisal, runs beside the loop and comes back as one more thing to do.
 - **The world is read from Core three times a second** into a snapshot, which the windows draw from.
-- **Arguments:** every one the [CLI](Mag-ACClient-cli.md#command-line-arguments) has, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`), through Core's `ClientArguments`. acclient's preferences file is read the same way. `-script` is refused until scripting is written.
+- **Arguments:** every one the [CLI](Mag-ACClient-cli.md#command-line-arguments) has, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`), through Core's `ClientArguments`. acclient's preferences file is read the same way.
 
 ## Project
 
@@ -158,7 +167,7 @@ Colors aren't in the file yet.
 3. **Done.** Dialog boxes: confirmations and popups.
 4. **Done.** Vitals bar and the character, inventory and equipment tabs.
 5. **Done as far as Core goes:** appraisal in the context window, the target bar, spells. Trade and party wait for Core.
-6. Scripting, with the CLI.
+6. **Done as far as Core goes.** Scripting, with the CLI.
 
 **Checked:**
 
@@ -169,6 +178,7 @@ Colors aren't in the file yet.
   - A lost connection, logging in again, and quitting.
   - The log's view, and the screen rearranging when the terminal changes shape.
 - **The built program in a pseudo-terminal**, on Linux: it took the terminal's other screen, drew, took Ctrl+Q and Enter as keys, and gave the terminal back.
+- **A script, against the scripted server:** the command line's script started in the world, answered a question with no box shown, and was asked about, stopped and replaced by typing; one that called `logout()` went back to the characters.
 - **On Windows, 2026-12-01**, by the user: it looks right and works. The first try drew every line-drawing character as three wrong ones, because the console was reading UTF-8 in its own code page; the client now tells the console its output is UTF-8, and puts the console's encoding back when it leaves.
 - **Against an ACE server, 2026-12-01**, one account: the windows filled with the character's vitals and level, its coordinates and heading, eleven creatures and objects nearby, the server's welcome, the inventory with its stacks, the character's attributes and skills, 64 enchantments, and what it wore. A Drudge Sage was examined and its health shown. `/quit` took the character out of the world.
 - **The server's questions against retail captures:** all 52 requests and 34 withdrawals in 181 captures read to their last byte, and the client's 52 answers are rebuilt byte for byte.

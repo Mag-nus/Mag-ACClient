@@ -50,12 +50,6 @@ namespace Mag_ACClient.Cli
 
                 seen.Add(fields[0], number);
 
-                if (fields.Length > 3 && fields[3].Length > 0)
-                {
-                    error = $"Line {number} of the accounts file names a script, and scripts aren't run yet.";
-                    return false;
-                }
-
                 var character = fields.Length > 2 && fields[2].Length > 0 ? fields[2] : null;
                 var index = defaults.CharacterIndex;
                 var name = defaults.Character;
@@ -75,7 +69,10 @@ namespace Mag_ACClient.Cli
                     }
                 }
 
-                sessions.Add(new SessionSettings { Account = fields[0], Password = fields[1], Character = name, CharacterIndex = index });
+                // A line without a script runs the command line's, if that names one.
+                var script = fields.Length > 3 && fields[3].Length > 0 ? fields[3] : defaults.Script;
+
+                sessions.Add(new SessionSettings { Account = fields[0], Password = fields[1], Character = name, CharacterIndex = index, Script = script });
             }
 
             if (sessions.Count == 0)
