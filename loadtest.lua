@@ -27,10 +27,11 @@ local LEAVE_THE_DEAD = 15               -- seconds to leave a creature alone onc
 local LEAVE_THE_UNREACHED = 3           -- seconds to leave a creature alone after an attack on it struck no blow
 local LEAVE_THE_STUCK = 30              -- seconds to leave one alone after the server never answered an attack on it
 local WAIT_AFTER_DRAWING = 2            -- seconds to wait after going into melee mode, for the character to draw its weapon
+local WAIT_FOR_OPTIONS = 5              -- seconds to wait for the server to apply the options, before saying which it didn't
 local REPORT_EVERY = 600                -- seconds between lines in the log that say how it is going
 local LOG_WHAT_IS_HEARD = false         -- true to put everything the character hears in the log, at debug, to see why something fails
 
--- Character options, set on the server with its /config command.
+-- Character options, set on the server with its /config command. The names are the ones /config takes: "/config list" shows them.
 local OPTIONS = {
     "VividTargetingIndicator off",
     "ShowTooltips off",
@@ -46,11 +47,11 @@ local OPTIONS = {
     "AcceptLootPermits on",
     "AllowGive off",
     "IgnoreTradeRequests on",
-    "ListenToAllegianceChat off",
+    "HearAllegianceChat off",
     "HearGeneralChat off",
     "HearTradeChat off",
     "HearLFGChat off",
-    "HearPKDeath off",
+    "HearPKDeaths off",
 }
 
 -- Other server commands to run once, after the options.
@@ -148,6 +149,50 @@ local function go_hunting()
     local place = character.position()
     local where = place and (place.coordinates or string.format("cell %08X", place.cell)) or "an unknown place"
     print("arrived at " .. where .. ", with " .. #world.objects({ kind = "monster", within = 40 }) .. " creatures within 40 m")
+end
+
+-- Whether an option is on now, by its name in any case, or nil if the client doesn't know the name.
+local function option_is_on(name)
+    for known, on in pairs(character.options()) do
+        if known:lower() == name:lower() then
+            return on
+        end
+    end
+
+    return nil
+end
+
+-- Says in the log which of the options didn't take.
+-- The server sends the character's options again after each /config, so this waits a while for the last ones to come.
+local function check_options()
+    local problems = {}
+    local waited = 0
+
+    while true do
+        problems = {}
+
+        for _, option in ipairs(OPTIONS) do
+            local name, setting = option:match("^(%S+)%s+(%S+)$")
+            local on = option_is_on(name or option)
+
+            if on == nil then
+                table.insert(problems, "'" .. option .. "': " .. tostring(name or option) .. " isn't an option's name")
+            elseif on ~= (setting == "on") then
+                table.insert(problems, "'" .. option .. "' didn't take: " .. name .. " is " .. (on and "on" or "off"))
+            end
+        end
+
+        if #problems == 0 or waited >= WAIT_FOR_OPTIONS then
+            break
+        end
+
+        sleep(0.5)
+        waited = waited + 0.5
+    end
+
+    for _, problem in ipairs(problems) do
+        log.warn("/config " .. problem)
+    end
 end
 
 ---------------------------------------------------------------- fighting
@@ -253,6 +298,8 @@ print("setting up " .. tostring(character.name()))
 for _, option in ipairs(OPTIONS) do
     command("/config " .. option)
 end
+
+check_options()
 
 for _, line in ipairs(SETUP) do
     command(line)

@@ -1,6 +1,6 @@
 # ACE issues
 
-Open discrepancies from retail and bugs in ACE's networking code, found while building the client. We fix them in ACE too, not just in our copies.
+Open discrepancies from retail and bugs in ACE's code, found while building the client. Most are in its networking code. We fix them in ACE too, not just in our copies.
 
 **Process**
 
@@ -110,6 +110,14 @@ The entries were last read against ACE's `origin/master` at `8c006611f`, on 2026
 - **Impact:** every other client near a player who moves in the peaceful stance gets the call with `0x80000000`. What `DoMotion` does with it isn't traced; the stance the object ends in is right either way.
 - **Fix:** start `CurrentStyle` at `MotionStance.NonCombat` in that constructor.
 - **Ease:** looks easy. Untested, and what else reads `MovementData.CurrentStyle` wasn't checked. `InterpretedMotionState` would then write the stance in the state too, where retail servers left the peaceful one out; the client reads it the same.
+
+## 14. `/config HearRoleplayChat` is refused
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `97093ab2d`. Not run.
+- **ACE:** `PlayerCommands.translateOptions` maps `HearRoleplayChat` to `"ListentoRoleplayChat"`, with a small "to". The option is `CharacterOption.ListenToRoleplayChat`, and `HandleConfig` reads the name with `Enum.TryParse(param, out CharacterOption ...)`, which is case-sensitive.
+- **Retail:** not involved. `/config` is the server's command; the retail client sets options from its panel.
+- **Impact:** `/config HearRoleplayChat on` answers "Unknown character option: HearRoleplayChat", so that option can't be set with the command. The other 52 names in the table map to the option whose flag has that name, or `HearPKDeath` for `HearPKDeaths`.
+- **Fix and ease:** trivial: spell it `ListenToRoleplayChat`, or pass `ignoreCase: true`.
 
 ## Checked, no issue
 
