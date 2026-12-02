@@ -258,6 +258,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
 - **World state is tracked at a chosen level.** A session with no script tracks only its own character. One with a script tracks everything the server tells it about.
+- **What a character leaves behind is forgotten** once it has been out of view for 25 s, as the retail client forgets it (`CObjectMaint::AddObjectToBeDestroyed`). Out of view is this client's own rule, since it doesn't know which cells a retail client would have loaded: in another landblock and more than 384 m away. Without it, a character that teleports about kept every object it ever saw.
 - **Shared data:** dat tables are loaded once per process and shared.
 - **Publishing:** Native AOT and trimmed. Workstation GC by default; benchmark server GC (DATAS) for large load tests.
 - **Proposed targets, to confirm by measurement:** at most 2 MB per in-world session, and 1,000 sessions in one process. A hundred idle sessions came to about 0.64 MB each.

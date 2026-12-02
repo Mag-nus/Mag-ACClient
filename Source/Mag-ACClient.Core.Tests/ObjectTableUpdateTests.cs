@@ -202,6 +202,50 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(PhysicsState.Ethereal, Get(Other).State);
         }
 
+        [TestMethod]
+        public void WhatTheCharacterLeavesBehind_IsForgotten()
+        {
+            const uint TheirSword = 0x80000051;
+            const uint Newcomer = 0x70000052;
+
+            // Ten landblocks east, which is a long way out of view.
+            const uint There = 0xB3B40019;
+
+            // The player has an item, and so has the other character.
+            Send(TestMessages.ItemCreate(Sword, "Sword", Player));
+            Send(TestMessages.ItemCreate(TheirSword, "Their Sword", 0, Other, EquipMask.MeleeWeapon));
+
+            // Nothing is out of view while the player stands where it was.
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(50));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(90));
+
+            // The player is teleported away, and something is there.
+            Send(TestMessages.PositionUpdate(Player, There, Vector3.Zero, 10, 11, 11));
+            Send(TestMessages.ObjectCreate(Newcomer, There, Vector3.One, Quaternion.Identity, AllAt(10)));
+            Assert.AreEqual(There, Get(Player).Position.Cell);
+
+            // What was left behind is kept for 25 s from when it is found out of view, as the retail client keeps it.
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(100));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(124));
+            Assert.IsTrue(table.Contains(Other));
+
+            // Back in view before then, it starts over.
+            Send(TestMessages.PositionUpdate(Player, Here, Vector3.Zero, 10, 12, 12));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(126));
+            Send(TestMessages.PositionUpdate(Player, There, Vector3.Zero, 10, 13, 13));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(130));
+            Assert.AreEqual(0, table.ForgetWhatIsOutOfView(154));
+
+            // Then it goes, and what it held goes with it. The player's own things and what is near stay.
+            Assert.AreEqual(2, table.ForgetWhatIsOutOfView(155));
+            Assert.IsFalse(table.Contains(Other));
+            Assert.IsFalse(table.Contains(TheirSword));
+            Assert.IsTrue(table.Contains(Player));
+            Assert.IsTrue(table.Contains(Sword));
+            Assert.IsTrue(table.Contains(Newcomer));
+            Assert.AreEqual(3, table.Count);
+        }
+
         private void Send(byte[] data)
         {
             table.Process(Message(data), 0);

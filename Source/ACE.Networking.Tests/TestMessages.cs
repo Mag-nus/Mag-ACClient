@@ -212,6 +212,30 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
+        /// The server's word to an attacker that its blow landed.
+        /// </summary>
+        public static byte[] BlowLanded(uint characterId, uint stamp, string defenderName, uint damage)
+        {
+            return CharacterEvent(characterId, stamp, GameEventType.AttackerNotification, writer =>
+            {
+                writer.WriteString16L(defenderName);
+                writer.Write((uint)DamageType.Bludgeon);
+                writer.Write(0.25);
+                writer.Write(damage);
+                writer.Write(0u);
+                writer.Write(0ul);
+            });
+        }
+
+        /// <summary>
+        /// The server's word to an attacker that its blow was evaded.
+        /// </summary>
+        public static byte[] BlowEvaded(uint characterId, uint stamp, string defenderName)
+        {
+            return CharacterEvent(characterId, stamp, GameEventType.EvasionAttackerNotification, writer => writer.WriteString16L(defenderName));
+        }
+
+        /// <summary>
         /// One of the server's yes-or-no questions.
         /// </summary>
         public static byte[] ConfirmationRequest(uint characterId, uint stamp, ConfirmationType type, uint contextId, string text)

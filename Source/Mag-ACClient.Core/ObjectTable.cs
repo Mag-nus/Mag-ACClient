@@ -32,6 +32,19 @@ namespace Mag_ACClient.Core
 
         private const double SweepInterval = 5.0;
 
+        /// <summary>
+        /// How long an object is kept once it is out of view.
+        /// retail: CObjectMaint::AddObjectToBeDestroyed
+        /// </summary>
+        private const double KeepOutOfView = 25.0;
+
+        /// <summary>
+        /// How far from the character an object in another landblock has to be for this client to take it as out of view.
+        /// The retail client goes by the cells it has loaded, which this client doesn't know.
+        /// Two landblocks is further off than a server tells a client about anything, so nothing is forgotten that the server still counts as known.
+        /// </summary>
+        private const float OutOfViewDistance = 384f;
+
         private struct WaitingMessage
         {
             public InboundMessage Message;
@@ -43,8 +56,12 @@ namespace Mag_ACClient.Core
         private readonly Dictionary<uint, List<WaitingMessage>> waiting = new Dictionary<uint, List<WaitingMessage>>();
         private readonly ObjectTracking tracking;
 
+        // When each object that is out of view was first found to be.
+        private readonly Dictionary<uint, double> outOfViewSince = new Dictionary<uint, double>();
+
         private uint playerId;
         private double lastSweep;
+        private double lastViewSweep;
 
         internal ObjectTable(ObjectTracking tracking)
         {
@@ -190,6 +207,7 @@ namespace Mag_ACClient.Core
             {
                 objects.Clear();
                 waiting.Clear();
+                outOfViewSince.Clear();
                 playerId = characterId;
             }
         }
@@ -236,6 +254,86 @@ namespace Mag_ACClient.Core
 
                 if (waiting.Count > 0 && now - lastSweep >= SweepInterval)
                     DropOldWaitingMessages(now);
+
+                if (now - lastViewSweep >= SweepInterval)
+                    ForgetWhatIsOutOfView(now);
+            }
+        }
+
+        /// <summary>
+        /// Forgets the objects the character has left behind: those that have been out of view for as long as the retail client keeps such an
+        /// object, and what they carried.
+        /// Without it a character that is teleported about keeps every object it ever saw.
+        /// The server forgets on the same schedule that the client knows of an object, and describes it again when it is back in view.
+        /// retail: CObjectMaint::AddObjectToBeDestroyed. What counts as out of view here is this client's own rule; see OutOfViewDistance.
+        /// </summary>
+        internal int ForgetWhatIsOutOfView(double now)
+        {
+            lastViewSweep = now;
+
+            lock (gate)
+            {
+                if (!objects.TryGetValue(playerId, out var player) || !player.Position.IsInWorld)
+                    return 0;
+
+                List<uint> gone = null;
+
+                foreach (var known in objects.Values)
+                {
+                    // What is carried or held goes with its holder, below.
+                    var isOutOfView = known.Id != playerId && known.Position.IsInWorld && known.ContainerId == 0 && known.WielderId == 0 && known.ParentId == 0 &&
+                        (known.Position.Cell >> 16) != (player.Position.Cell >> 16) && WorldGeometry.GetDistance(player.Position, known.Position) > OutOfViewDistance;
+
+                    if (!isOutOfView)
+                    {
+                        outOfViewSince.Remove(known.Id);
+                    }
+                    else if (!outOfViewSince.TryGetValue(known.Id, out var since))
+                    {
+                        outOfViewSince.Add(known.Id, now);
+                    }
+                    else if (now - since >= KeepOutOfView)
+                    {
+                        gone = gone ?? new List<uint>();
+                        gone.Add(known.Id);
+                    }
+                }
+
+                if (gone == null)
+                    return 0;
+
+                foreach (var objectId in gone)
+                {
+                    objects.Remove(objectId);
+                    outOfViewSince.Remove(objectId);
+                }
+
+                // What a forgotten object wore, wielded or held in a pack goes with it. A pack inside a pack takes a second pass.
+                var forgotten = gone.Count;
+                var holders = new HashSet<uint>(gone);
+
+                for (var pass = 0; pass < 2; pass++)
+                {
+                    gone.Clear();
+
+                    foreach (var known in objects.Values)
+                    {
+                        var holder = known.WielderId != 0 ? known.WielderId : known.ContainerId != 0 ? known.ContainerId : known.ParentId;
+
+                        if (holder != 0 && holders.Contains(holder))
+                            gone.Add(known.Id);
+                    }
+
+                    foreach (var objectId in gone)
+                    {
+                        objects.Remove(objectId);
+                        holders.Add(objectId);
+                    }
+
+                    forgotten += gone.Count;
+                }
+
+                return forgotten;
             }
         }
 

@@ -55,6 +55,8 @@ namespace ACE.Networking.Tests
             public int AttacksDoneWithAnError;
             public int HealthUpdates;
             public int BlowsLanded;
+            public int BlowsEvaded;
+            public int AttacksCommenced;
             public int BlowsLandedWithoutEightBytesOfConditions;
 
             // The action the client sent last, for what goes out just ahead of an attack. It belongs to one capture.
@@ -90,7 +92,8 @@ namespace ACE.Networking.Tests
                 Console.WriteLine($"  fighting, sent and rebuilt byte for byte: {ModeChanges} combat mode changes, {MeleeAttacks} melee attacks " +
                     $"({MeleeAttacksRightAfterAMovementState} right after a movement state, {MeleeAttacksAtHalfPower} at half power), {AttackCancels} cancels, " +
                     $"{HealthQueries} health queries; received: {AttacksDone} attacks done ({AttacksDoneWithAnError} with an error), {HealthUpdates} health updates, " +
-                    $"{BlowsLanded} blows landed ({BlowsLandedWithoutEightBytesOfConditions} whose last field isn't 8 bytes)");
+                    $"{BlowsLanded} blows landed ({BlowsLandedWithoutEightBytesOfConditions} whose last field isn't 8 bytes), {BlowsEvaded} evaded, " +
+                    $"{AttacksCommenced} blows begun");
             }
         }
 
@@ -274,6 +277,18 @@ namespace ACE.Networking.Tests
 
                         totals.BlowsLanded++;
                         totals.BlowsLandedWithoutEightBytesOfConditions += data.Length - blow.Position != 8 ? 1 : 0;
+                        return;
+                    }
+                    else if (type == GameEventType.EvasionAttackerNotification)
+                    {
+                        totals.BlowsEvaded++;
+                        return;
+                    }
+                    else if (type == GameEventType.CombatCommenceAttack)
+                    {
+                        // Nothing after the event's own header.
+                        Assert.AreEqual(16, data.Length, $"blow begun, {where}");
+                        totals.AttacksCommenced++;
                         return;
                     }
                     else if (type == GameEventType.UpdateHealth)

@@ -149,22 +149,30 @@ namespace Mag_ACClient.Core.Tests
                     print(combat.attack(character.id() + 99))
                     print(combat.attack(target, { height = 'low', power = 0.75 }))
                     print(combat.attack(target, { timeout = 0.2 }))
-                    print(combat.mode('peace'), combat.mode())");
+                    print(combat.mode('peace'), combat.mode(), combat.kills())");
 
                 // Into melee mode, which the client takes up without waiting to be told.
                 Assert.AreEqual("02000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout)));
 
-                // A low blow at three quarters power. The server begins a blow, ends it, begins the next by itself, and then ends the attack with an
-                // error, as ACE does when the creature is dead; the retail client answers that by telling the server to stop.
+                // A low blow at three quarters power. As ACE does it: the first blow lands and ends with no error, the server begins the next by
+                // itself, that one is evaded, and the attack ends with an error because the creature is dead.
+                // The retail client answers that error by telling the server to stop.
                 Assert.AreEqual("40000070" + "03000000" + "0000403F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
-                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.CombatCommenceAttack));
+                await server.SendAsync(TestMessages.BlowLanded(Character, 2, "Olthoi Soldier", 120));
                 await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.AttackDone, writer => writer.Write(0u)));
                 await server.SendAsync(TestMessages.CharacterEvent(Character, 4, GameEventType.CombatCommenceAttack));
-                await server.SendAsync(TestMessages.CharacterEvent(Character, 5, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled)));
+                await server.SendAsync(TestMessages.BlowEvaded(Character, 5, "Olthoi Soldier"));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 6, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed Olthoi Soldier!")));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 7, GameEventType.AttackDone, writer => writer.Write((uint)WeenieError.ActionCancelled)));
                 Assert.AreEqual(string.Empty, TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(timeout)));
 
-                // An attack the server never ends: at the script's limit the client tells it to stop and gives up waiting.
+                // A long fight: blows keep coming, so the script's limit, which is on the time with no blow, doesn't end it.
+                // When they stop and the server says nothing more, the client tells it to stop and gives up waiting.
                 Assert.AreEqual("40000070" + "02000000" + "0000003F", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout)));
+                await Task.Delay(150);
+                await server.SendAsync(TestMessages.BlowLanded(Character, 8, "Olthoi Soldier", 80));
+                await Task.Delay(150);
+                await server.SendAsync(TestMessages.BlowLanded(Character, 9, "Olthoi Soldier", 80));
                 Assert.AreEqual(string.Empty, TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(timeout)));
 
                 Assert.AreEqual("01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout)));
@@ -180,8 +188,8 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: true\tmelee",
                     "[script] Information: false\tYou must select a valid combat target before attacking\t0",
                     "[script] Information: true\tActionCancelled\t2",
-                    "[script] Information: false\ttimed out\t0",
-                    "[script] Information: true\tpeace",
+                    "[script] Information: true\ttimed out\t2",
+                    "[script] Information: true\tpeace\t1",
                     "[script] Information: Script fight.lua finished",
                 }, log.Entries);
 

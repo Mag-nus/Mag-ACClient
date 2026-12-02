@@ -14,12 +14,17 @@ local BUFF_EVERY = 2 * 3600 + 50 * 60   -- seconds between /buff
 local MOVE_EVERY = 6 * 3600             -- seconds between trips to the hunting ground
 local MOVE_COMMAND = "/teletoolthoi"    -- the server command that takes the character there
 
-local ATTACK_RANGE = 5                  -- meters: a creature further off than this is left alone
-local ATTACK_TIMEOUT = 20               -- seconds one attack may go on before it is given up
+-- The character can't walk yet. Within 4 m the server strikes without it having to; further off the server waits for it to come,
+-- and the attack never ends. So only what is already close is attacked, and when nothing has been for a while the character is
+-- sent to the hunting ground again, where it lands somewhere new.
+local ATTACK_RANGE = 2                  -- meters: a creature further off than this is left alone. Attacks at up to 3.5 m have worked
+local MOVE_WHEN_IDLE_FOR = 600          -- seconds with nothing to attack before going to the hunting ground again; 0 for never.
+                                        -- Creatures can take a while to spawn, depending on the place
+local ATTACK_TIMEOUT = 20               -- seconds an attack may go on with no blow struck before it is given up
 local WAIT_WITH_NOTHING_NEAR = 2        -- seconds to wait when there is nothing to attack
 local WAIT_AFTER_A_MISS = 1             -- seconds to wait when an attack couldn't be made
 local LEAVE_THE_DEAD = 15               -- seconds to leave a creature alone once it is dead, while its body lies there
-local LEAVE_THE_UNREACHED = 3           -- seconds to leave a creature alone after an attack on it began no blow
+local LEAVE_THE_UNREACHED = 3           -- seconds to leave a creature alone after an attack on it struck no blow
 local LEAVE_THE_STUCK = 30              -- seconds to leave one alone after the server never answered an attack on it
 local WAIT_AFTER_DRAWING = 2            -- seconds to wait after going into melee mode, for the character to draw its weapon
 local REPORT_EVERY = 600                -- seconds between lines in the log that say how it is going
@@ -105,8 +110,18 @@ local function gear_up()
     log.warn("no weapon to wield: looked for " .. table.concat(WEAPONS, ", "))
 end
 
+local travelling = false   -- true while the character is on its way, so that two trips aren't started at once
+local idle_since = nil     -- when, by now(), the character last had nothing to attack; nil while it has
+
 -- Sends the character to the hunting ground, and waits until it has arrived.
 local function go_hunting()
+    if travelling then
+        return
+    end
+
+    travelling = true
+    idle_since = nil
+
     combat.cancel()
     command(MOVE_COMMAND)
 
@@ -120,6 +135,7 @@ local function go_hunting()
 
     if waited >= 5 then
         log.warn(MOVE_COMMAND .. ": the server didn't move the character")
+        travelling = false
         return
     end
 
@@ -127,15 +143,17 @@ local function go_hunting()
         sleep(0.5)
     end
 
+    travelling = false
+
     local place = character.position()
-    print("arrived at " .. (place and (place.coordinates or string.format("cell %08X", place.cell)) or "an unknown place"))
+    local where = place and (place.coordinates or string.format("cell %08X", place.cell)) or "an unknown place"
+    print("arrived at " .. where .. ", with " .. #world.objects({ kind = "monster", within = 40 }) .. " creatures within 40 m")
 end
 
 ---------------------------------------------------------------- fighting
 
-local attacks = 0   -- attacks that began at least one blow
-local blows = 0     -- blows begun
-local kills = 0     -- creatures whose health the server said was gone when the attack on them ended
+local attacks = 0   -- attacks that struck at least one blow
+local blows = 0     -- blows the server reported on, landed or evaded
 
 -- Creatures to leave alone for now, each with the time, by now(), when it may be attacked again.
 local left_alone = {}
@@ -160,7 +178,7 @@ end
 -- The server keeps a character attacking until its target is dead or out of reach, so one attack is usually one creature.
 local function fight()
     -- Nothing can be done in portal space.
-    if character.in_portal_space() then
+    if travelling or character.in_portal_space() then
         sleep(1)
         return
     end
@@ -168,9 +186,20 @@ local function fight()
     local target = pick_target()
 
     if not target then
+        idle_since = idle_since or now()
+
+        -- Nothing has come near for a while: go where there is something.
+        if MOVE_WHEN_IDLE_FOR > 0 and now() - idle_since >= MOVE_WHEN_IDLE_FOR then
+            print(string.format("nothing within %d m for %d s, moving on", ATTACK_RANGE, MOVE_WHEN_IDLE_FOR))
+            go_hunting()
+            return
+        end
+
         sleep(WAIT_WITH_NOTHING_NEAR)
         return
     end
+
+    idle_since = nil
 
     if combat.mode() ~= "melee" then
         local ok, why = combat.mode("melee")
@@ -185,27 +214,29 @@ local function fight()
         sleep(WAIT_AFTER_DRAWING)
     end
 
-    local hit, last_word, begun = combat.attack(target, { timeout = ATTACK_TIMEOUT })
+    local started = now()
+    local hit, last_word, struck = combat.attack(target, { timeout = ATTACK_TIMEOUT })
     local health = combat.health()
 
-    log.debug(string.format("attacked %s at %.1f m: %s, %d blows, health %s", target.name, target.distance, tostring(last_word), begun, tostring(health)))
+    log.debug(string.format("attacked %s at %.1f m for %.0f s: %s, %d blows, health %s",
+        target.name, target.distance, now() - started, tostring(last_word), struck, health and string.format("%.2f", health) or "unknown"))
 
     if health == 0 then
         -- Dead. Its body stays a while, and still looks like a creature.
-        kills = kills + 1
         left_alone[target.id] = now() + LEAVE_THE_DEAD
     elseif last_word == "timed out" then
-        -- The server never answered. It waits for the character to walk to the creature, which this client can't do yet.
+        -- No blow for a while and no word from the server: it is waiting for the character to walk to the creature, which this
+        -- client can't do yet, or the creature has moved off.
         left_alone[target.id] = now() + LEAVE_THE_STUCK
     elseif not hit then
-        -- No blow was begun: it is out of reach, or dying. Try another, and don't ask again at once.
+        -- No blow was struck: it is out of reach, or dying. Try another, and don't ask again at once.
         left_alone[target.id] = now() + LEAVE_THE_UNREACHED
         sleep(WAIT_AFTER_A_MISS)
     end
 
     if hit then
         attacks = attacks + 1
-        blows = blows + begun
+        blows = blows + struck
     end
 end
 
@@ -237,7 +268,17 @@ every(BUFF_EVERY, function() command("/buff") end)
 every(MOVE_EVERY, go_hunting)
 
 every(REPORT_EVERY, function()
-    print(string.format("%.0f min: %d attacks, %d blows, %d kills, %d things nearby", now() / 60, attacks, blows, kills, #world.objects()))
+    -- combat.kills() is the server's own count, which includes what a sweeping weapon kills beside its target.
+    print(string.format("%.0f min: %d attacks, %d blows, %d kills, %d things nearby", now() / 60, attacks, blows, combat.kills(), #world.objects()))
+
+    -- Forget the creatures whose time to be left alone is up. Most are long gone.
+    local time = now()
+
+    for id, until_time in pairs(left_alone) do
+        if time >= until_time then
+            left_alone[id] = nil
+        end
+    end
 end)
 
 while true do

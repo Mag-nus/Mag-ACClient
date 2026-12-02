@@ -24,8 +24,8 @@ namespace Mag_ACClient.Core.Scripting
     {
         private static readonly TimeSpan appraisalTimeout = TimeSpan.FromSeconds(10);
 
-        // How long an attack may go on before the script takes it to be over, unless the script says.
-        private const double DefaultAttackTimeout = 60;
+        // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
+        private const double DefaultAttackTimeout = 20;
 
         private readonly Script script;
         private readonly GameClient client;
@@ -113,6 +113,7 @@ namespace Mag_ACClient.Core.Scripting
             combat["attack"] = new LuaFunction("combat.attack", CombatAttack);
             combat["cancel"] = new LuaFunction("combat.cancel", CombatCancel);
             combat["health"] = new LuaFunction("combat.health", CombatHealth);
+            combat["kills"] = new LuaFunction("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
             globals["combat"] = combat;
         }
 
@@ -636,7 +637,8 @@ namespace Mag_ACClient.Core.Scripting
 
         /// <summary>
         /// combat.attack(target, options) attacks a creature in melee and waits until the attack is over.
-        /// It returns whether a blow was begun, the server's last word, and how many blows were begun.
+        /// It returns whether a blow was struck, the server's last word, and how many blows the server reported on, landed or evaded.
+        /// The timeout is how long the attack may go on with no blow reported: a fight that is going on is left to go on.
         /// </summary>
         private async ValueTask<int> CombatAttack(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
@@ -671,29 +673,44 @@ namespace Mag_ACClient.Core.Scripting
             await script.PaceAsync().ConfigureAwait(false);
 
             var attack = client.Combat.AttackAsync(id, height, (float)power);
+            var blows = 0;
 
             try
             {
-                var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
-
-                switch (result.Outcome)
+                while (true)
                 {
-                    case AttackOutcome.Busy:
-                        return context.Return(false, "busy: the last attack isn't over yet", 0);
+                    try
+                    {
+                        var result = await script.WaitOutOfTurnAsync(token => attack.WaitAsync(TimeSpan.FromSeconds(timeout), timeProvider, token)).ConfigureAwait(false);
 
-                    case AttackOutcome.Declined:
-                        return context.Return(false, result.Message, 0);
+                        switch (result.Outcome)
+                        {
+                            case AttackOutcome.Busy:
+                                return context.Return(false, "busy: the last attack isn't over yet", 0);
 
-                    default:
-                        return context.Return(result.Swings > 0, result.Error.ToString(), result.Swings);
+                            case AttackOutcome.Declined:
+                                return context.Return(false, result.Message, 0);
+
+                            default:
+                                return context.Return(result.Blows > 0, result.Error.ToString(), result.Blows);
+                        }
+                    }
+                    catch (TimeoutException)
+                    {
+                        // Blows since the last look mean the fight is going on. None mean the server isn't going to answer.
+                        var soFar = client.Combat.BlowsSoFar;
+                        if (soFar > blows)
+                        {
+                            blows = soFar;
+                            continue;
+                        }
+
+                        // As a player who has had enough does: tell the server to stop, and stop waiting for it.
+                        client.Combat.CancelAttack();
+                        client.Combat.AbandonAttack();
+                        return context.Return(blows > 0, "timed out", blows);
+                    }
                 }
-            }
-            catch (TimeoutException)
-            {
-                // As a player who has had enough does: tell the server to stop, and stop waiting for it.
-                client.Combat.CancelAttack();
-                client.Combat.AbandonAttack();
-                return context.Return(false, "timed out", 0);
             }
             catch (OperationCanceledException)
             {

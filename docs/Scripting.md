@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving and wearing items, examining, melee attacks, and answering the server's questions. It can't yet use, give, cast, trade or move, and without moving, an attack only works on a creature already within reach. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving and wearing items, examining, melee attacks, and answering the server's questions. It can't yet use, give, cast, trade or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
 
 ## Running one
 
@@ -165,13 +165,16 @@ end
 |---|---|
 | `combat.mode()` | The character's combat mode: `peace`, `melee`, `missile` or `magic` |
 | `combat.mode(name)` | Changes it. Returns `true`, or `false` and what the retail client says, such as "You can't enter missile mode while wielding the Mace" |
-| `combat.attack(creature, options)` | Attacks in melee and waits until the attack is over. Returns whether a blow was begun, the server's last word, and how many blows were begun |
+| `combat.attack(creature, options)` | Attacks in melee and waits until the attack is over. Returns whether a blow was struck, the server's last word, and how many blows the server reported on, landed or evaded |
 | `combat.health()` | How much of its health the creature last attacked has left, from 0 to 1, or `nil` if the server hasn't said |
+| `combat.kills()` | How many times the server has told the character it killed something, since it entered the world |
 | `combat.cancel()` | Tells the server to stop the attack |
 
-- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given) and `timeout` in seconds (60 if not given).
-- **One attack is usually one creature.** A character set to repeat its attacks, as a new one is, is kept attacking by the server until the creature is dead or out of reach. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
-- **The character can't walk.** For a creature that isn't already within reach, the server waits for the character to come to it, and the attack never ends: at the timeout the script tells the server to stop and gets `false, "timed out"`.
+- `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on.
+- **One attack is usually one creature.** A character set to repeat its attacks, as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
+- **A dead creature** has `combat.health()` at 0 when the attack ends. Its body stays a while and still looks like a creature, and an attack on it ends at once with no blow.
+- **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
+- **The character can't walk.** Within 4 m the server strikes without it having to (ACE's `StickyDistance`). For a creature further off, the server waits for the character to come to it and says nothing more: at the timeout the script tells the server to stop and gets `false, "timed out"`.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
 - Missile and magic attacks aren't done.
 
@@ -192,7 +195,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Not yet: Core doesn't send use |
 | `/mt give[p] item to target` | `give(item, target)` | Not yet |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
-| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within reach |
+| `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | | Not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | | Not yet: Core can't move a character |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once `use` and movement are in |
@@ -213,23 +216,26 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Checked:**
 
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions, find and move things, fail with the right file and line, and stop wherever they are.
-- **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through two blows to the server's end, answered with a cancel as the retail client answers; an attack the server never ends given up at its timeout.
+- **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; an unanswered question is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, and `/script` typed.
-- **`loadtest.lua` against an ACE server, 2026-12-01**, one account, three runs of one to three minutes:
-  - The 22 setup commands went out 0.1 s apart, the teleport command took the character to a new place each time, and the script waited out portal space.
-  - That character already wore its gear, so the equip steps had nothing to do. Equipping hasn't run against a server.
-  - Attacks: some began a blow and ended at once, which fits a creature killed in one blow, though no health of 0 was seen to confirm it. Attacks on creatures a few meters off were cancelled by the server after about a second. In one run the server never answered the attacks on a creature that was hitting the character, and each ran to its timeout. The client had that creature at 0.0 m, which may mean its own position after a teleport is wrong; that hasn't been looked into.
+- **`loadtest.lua` against an ACE server, 2026-12-01**, one account, runs of four to seven minutes:
+  - **Setup:** the 22 commands went out 0.1 s apart, and the teleport command took the character somewhere new each time.
+  - **Gear:** boots taken off and put on again by pattern, and a pike wielded in place of the mace and the mace put back, each of which sent the mace or the pike to the pack first.
+  - **Fighting:** in the last six-minute run, 14 attacks, 139 blows and 11 kills, with fights of 1 to 31 blows and none stuck. With the limit at 2 m; attacks at up to 3.5 m worked too.
+  - **Out of reach:** a creature 6.3 m off got no answer in 22 s, nine times running, while the server's own position for the character wandered toward it.
+  - **Moving on:** when nothing came within reach for the set time, the character teleported again and found more.
+  - **Objects:** the client's count of known objects stayed between 7 and 44 across the teleports, where before it only grew.
 - **Against an ACE server, 2026-12-01:** `scripts/look.lua` with one account read the character, 56 things nearby and an Olthoi's health, and logged out. Ten accounts ran a ticking script for two minutes, one had its script changed and another stopped while they ran, and all left on `/quit` with exit code 0 and no warnings.
 
 **Not done:**
 
-- **Movement, which fighting now waits on.** ACE moves an attacker to its target and expects the client to walk there and report its position. Until the client does, an attack works only by luck of where the creature stands.
+- **Movement.** ACE moves an attacker to a target more than 4 m off and expects the client to walk there and report its position. Until the client does, a character fights only what comes to it, and the load test teleports to find more.
 - The functions marked "not yet" above: `use`, `give`, casting, trade, vendors, fellowships.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
 - The character's own repeat-attacks option. The client doesn't read the character's options yet and takes it to be on, as it is for a new character.
-- A kill event. The script goes by the creature's health reaching 0, which hasn't been seen against a server yet.
+- Events for a blow struck and a kill. A script has the counts, from `combat.attack` and `combat.kills()`.
 - Events for objects appearing and leaving, and for the character's own changes.
 - A pool of values that scripts share.
 - Limits on a script's memory or time. A script that loops without waiting holds one thread until it is stopped.

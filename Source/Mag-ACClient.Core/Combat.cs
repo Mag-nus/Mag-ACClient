@@ -16,7 +16,7 @@ namespace Mag_ACClient.Core
     /// <summary>
     /// The character's combat mode and its melee attacks.
     /// The client changes its own mode at once and tells the server, without waiting to be told it may.
-    /// One attack is out at a time: the server says when a blow begins and when the attack is over.
+    /// One attack is out at a time: the server reports each blow as it lands or is evaded, and says when the attack is over.
     /// A character set to repeat its attacks is kept attacking by the server, which reports each blow, and the attack is over when the server
     /// reports an error or the client cancels.
     /// Missile and magic attacks aren't here yet.
@@ -36,9 +36,11 @@ namespace Mag_ACClient.Core
         private CombatMode mode = CombatMode.NonCombat;
         private TaskCompletionSource<AttackResult> pending;
         private bool repeating;
-        private int swings;
+        private int hits;
+        private int evaded;
         private uint selectedId;
         private float? selectedHealth;
+        private int kills;
 
         internal Combat(ClientSession session, ObjectTable objects)
         {
@@ -76,6 +78,25 @@ namespace Mag_ACClient.Core
                     return pending != null;
             }
         }
+
+        /// <summary>
+        /// How many blows the server has reported on in the attack that is out, landed or evaded: a sign that the attack is going on.
+        /// </summary>
+        public int BlowsSoFar
+        {
+            get
+            {
+                lock (gate)
+                    return hits + evaded;
+            }
+        }
+
+        /// <summary>
+        /// How many times the server has told the character that it killed something, since it entered the world.
+        /// A weapon that strikes several creatures at once can kill ones the character wasn't attacking.
+        /// retail: ClientCombatSystem::HandleVictimNotificationEvent, for the killer's notification
+        /// </summary>
+        public int Kills => Volatile.Read(ref kills);
 
         /// <summary>
         /// The creature the client last asked the server to keep it told about, or 0.
@@ -193,19 +214,20 @@ namespace Mag_ACClient.Core
             {
                 // retail: the attack keys do nothing outside melee and missile mode.
                 if (mode != CombatMode.Melee)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, "The character isn't in melee mode."));
+                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in melee mode."));
 
                 // retail: ClientCombatSystem::StartAttackRequest, for a target that isn't a creature
                 if (!objects.TryGet(targetId, out var target) || (target.Weenie.Type & ItemType.Creature) == 0)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, "You must select a valid combat target before attacking"));
+                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
 
                 // retail: an attack asked for while one is out waits for the answer. Here the caller is told, and asks again if it still wants to.
                 if (pending != null)
-                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, null));
+                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
 
                 request = pending = new TaskCompletionSource<AttackResult>(async);
                 repeating = RepeatsAttacks;
-                swings = 0;
+                hits = 0;
+                evaded = 0;
             }
 
             session.SendGameAction(GameActionType.TargetedMeleeAttack, CombatMessages.TargetedMeleeAttack(targetId, height, power));
@@ -236,17 +258,19 @@ namespace Mag_ACClient.Core
         public void AbandonAttack()
         {
             TaskCompletionSource<AttackResult> request;
-            int begun;
+            int landed;
+            int missed;
 
             lock (gate)
             {
                 request = pending;
-                begun = swings;
+                landed = hits;
+                missed = evaded;
                 pending = null;
                 repeating = false;
             }
 
-            request?.TrySetResult(new AttackResult(AttackOutcome.Done, WeenieError.None, begun, null));
+            request?.TrySetResult(new AttackResult(AttackOutcome.Done, WeenieError.None, landed + missed, landed, null));
         }
 
         /// <summary>
@@ -278,12 +302,27 @@ namespace Mag_ACClient.Core
 
             switch ((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)))
             {
-                // retail: ClientCombatSystem::HandleCommenceAttackEvent
-                case GameEventType.CombatCommenceAttack:
+                // Each blow of the character's is reported as one of these two. They are counted, and not read: the text is for the player.
+                // The server's word that a blow begins isn't a count of blows: ACE sends it only for the blows after the first.
+                // retail: ClientCombatSystem::HandleAttackerNotificationEvent, HandleEvasionAttackerNotificationEvent
+                case GameEventType.AttackerNotification:
                     lock (gate)
                     {
                         if (pending != null)
-                            swings++;
+                            hits++;
+                    }
+
+                    break;
+
+                case GameEventType.KillerNotification:
+                    Interlocked.Increment(ref kills);
+                    break;
+
+                case GameEventType.EvasionAttackerNotification:
+                    lock (gate)
+                    {
+                        if (pending != null)
+                            evaded++;
                     }
 
                     break;
@@ -320,6 +359,7 @@ namespace Mag_ACClient.Core
                 mode = CombatMode.NonCombat;
                 selectedId = 0;
                 selectedHealth = null;
+                kills = 0;
             }
         }
 
@@ -330,7 +370,8 @@ namespace Mag_ACClient.Core
         {
             TaskCompletionSource<AttackResult> request;
             bool cancel;
-            int begun;
+            int landed;
+            int missed;
 
             lock (gate)
             {
@@ -340,15 +381,16 @@ namespace Mag_ACClient.Core
                     repeating = false;
 
                 // Without an error a repeating attack goes on: the server begins the next blow by itself.
+                landed = hits;
+                missed = evaded;
+
                 if (repeating || pending == null)
                 {
                     request = null;
-                    begun = 0;
                 }
                 else
                 {
                     request = pending;
-                    begun = swings;
                     pending = null;
                 }
             }
@@ -356,7 +398,7 @@ namespace Mag_ACClient.Core
             if (cancel)
                 session.SendGameAction(GameActionType.CancelAttack);
 
-            request?.TrySetResult(new AttackResult(AttackOutcome.Done, error, begun, null));
+            request?.TrySetResult(new AttackResult(AttackOutcome.Done, error, landed + missed, landed, null));
         }
 
         /// <summary>
