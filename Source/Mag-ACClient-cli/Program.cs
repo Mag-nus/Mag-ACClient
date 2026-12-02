@@ -28,6 +28,7 @@ namespace Mag_ACClient.Cli
   -accounts <file>           Many sessions: a file of account,password,character,script lines.
   -clients <n>               How many of the file's accounts to use.
   -launch-delay <seconds>    The time between starting one session and the next. 5 if not given.
+  -login-only                Each session logs in, sees its characters and logs off, without entering the world.
   -outport, -q <port>        The local UDP port, or the first of them.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
   -log-level <level>         trace, debug, information, warning, error, critical or none. It comes before serilog.json's.

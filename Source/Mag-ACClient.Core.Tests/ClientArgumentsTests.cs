@@ -151,6 +151,11 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual("a", Parse("-rodat", "1", "-host", "a").Host);
             Assert.AreEqual("a", Parse("-rodat", "-host", "a").Host);
             Assert.AreEqual("a", Parse("-host", "a", "-rodat").Host);
+
+            // A switch takes nothing after it, so what follows is the next argument, or a stray word.
+            Assert.IsTrue(Parse("-login-only", "-host", "a").LoginOnly);
+            Assert.IsTrue(Parse("-host", "a", "--LOGIN-ONLY").LoginOnly);
+            Assert.IsFalse(Parse("-host", "a").LoginOnly);
         }
 
         [TestMethod]

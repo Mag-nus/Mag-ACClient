@@ -97,10 +97,25 @@ namespace Mag_ACClient.Cli
                 };
             }
 
+            // A session that only logs in needs no character, and has nowhere to run a script.
+            if (arguments.LoginOnly)
+            {
+                foreach (var session in sessions)
+                {
+                    if (session.Script != null)
+                    {
+                        error = $"-login-only: the account '{session.Account}' has a script, and a script runs only in the world.";
+                        return false;
+                    }
+
+                    session.LoginOnly = true;
+                }
+            }
+
             // A script starts once its character is in the world, so each session has to be told its character.
             foreach (var session in sessions)
             {
-                if (session.Character == null && session.CharacterIndex == null)
+                if (!session.LoginOnly && session.Character == null && session.CharacterIndex == null)
                 {
                     error = $"The account '{session.Account}' has no character to enter the world as. Give one with -character or -character-index.";
                     return false;

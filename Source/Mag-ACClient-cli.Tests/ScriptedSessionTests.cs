@@ -46,7 +46,7 @@ namespace Mag_ACClient.Cli.Tests
                 var settings = new SessionSettings { Account = "one", CharacterIndex = 0, Script = Write("hello.lua", "chat.say('hi')\nprint('said it')\nwhile true do sleep(60) end") };
 
                 var log = new NamedLog();
-                var runner = new SessionRunner(settings, _ => ServerScript.Options(servers.Dequeue()), new LoginGate(TimeSpan.Zero), log.Create("one"),
+                var runner = new SessionRunner(settings, _ => ServerScript.Options(servers.Dequeue()), new LoginGate(TimeSpan.Zero, firstRetryWait: TimeSpan.Zero), log.Create("one"),
                     scriptLogger: log.Create("one/script"));
 
                 var running = runner.RunAsync();

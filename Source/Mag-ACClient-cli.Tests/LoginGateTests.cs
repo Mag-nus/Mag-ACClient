@@ -25,27 +25,35 @@ namespace Mag_ACClient.Cli.Tests
         public void Turns_AreADelayApart()
         {
             var delay = TimeSpan.FromSeconds(2);
-            var gate = new LoginGate(delay);
+            var gate = new LoginGate(delay, firstRetryWait: delay);
 
             // The first is at once, and each one after it a delay later than the last.
-            Assert.AreEqual(TimeSpan.Zero, gate.TakeTurn(afterAFailure: false));
-            AssertNear(delay, gate.TakeTurn(afterAFailure: false));
-            AssertNear(delay * 2, gate.TakeTurn(afterAFailure: true));
-            AssertNear(delay * 3, gate.TakeTurn(afterAFailure: false));
+            Assert.AreEqual(TimeSpan.Zero, gate.TakeTurn());
+            AssertNear(delay, gate.TakeTurn());
+            AssertNear(delay * 2, gate.TakeTurnAfterFailures(1));
+            AssertNear(delay * 3, gate.TakeTurn());
         }
 
         [TestMethod]
-        public void ATurnAfterAFailure_IsNeverAtOnce()
+        public void AfterAFailure_ASessionWaits_LongerEachTimeItFailsAgain()
         {
-            var delay = TimeSpan.FromSeconds(2);
+            // Five seconds, twice as long for each failure in a row after that, and no longer than a minute.
+            var gate = new LoginGate(TimeSpan.FromSeconds(0.2));
+            CollectionAssert.AreEqual(new[] { 0.0, 5, 10, 20, 40, 60, 60 }, Enumerable.Range(0, 7).Select(n => gate.GetRetryWait(n).TotalSeconds).ToArray());
 
-            // With nobody ahead, a first login goes at once, and one after a failure waits the delay.
-            AssertNear(delay, new LoginGate(delay).TakeTurn(afterAFailure: true));
+            // Never less than the launch delay.
+            var slow = new LoginGate(TimeSpan.FromSeconds(12));
+            Assert.AreEqual(TimeSpan.FromSeconds(12), slow.GetRetryWait(1));
+            Assert.AreEqual(TimeSpan.FromSeconds(20), slow.GetRetryWait(3));
 
-            // With no delay there is no waiting at all.
-            var open = new LoginGate(TimeSpan.Zero);
-            Assert.AreEqual(TimeSpan.Zero, open.TakeTurn(afterAFailure: true));
-            Assert.AreEqual(TimeSpan.Zero, open.TakeTurn(afterAFailure: false));
+            // With nobody ahead, a turn after a failure is that long from now, and a first login is at once.
+            AssertNear(TimeSpan.FromSeconds(5), new LoginGate(TimeSpan.FromSeconds(0.2)).TakeTurnAfterFailures(1));
+            AssertNear(TimeSpan.FromSeconds(10), new LoginGate(TimeSpan.FromSeconds(0.2)).TakeTurnAfterFailures(2));
+            Assert.AreEqual(TimeSpan.Zero, new LoginGate(TimeSpan.Zero).TakeTurn());
+
+            // A test can make the waits short, or none.
+            Assert.AreEqual(TimeSpan.FromMilliseconds(400), new LoginGate(TimeSpan.Zero, firstRetryWait: TimeSpan.FromMilliseconds(100)).GetRetryWait(3));
+            Assert.AreEqual(TimeSpan.Zero, new LoginGate(TimeSpan.Zero, firstRetryWait: TimeSpan.Zero).GetRetryWait(4));
         }
 
         [TestMethod]
@@ -71,7 +79,7 @@ namespace Mag_ACClient.Cli.Tests
                 {
                     lock (servers)
                         return ServerScript.Options(servers[session].Dequeue());
-                }, launchDelay, log.Create);
+                }, launchDelay, log.Create, firstRetryWait: launchDelay);
 
                 var running = manager.RunAsync();
                 await WorldScript.ServeEntryAsync(firstServer);

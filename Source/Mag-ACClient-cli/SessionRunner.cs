@@ -54,6 +54,9 @@ namespace Mag_ACClient.Cli
         private volatile string characterName;
         private volatile int status;
 
+        // How many times in a row the session has lost its connection or failed to get in. Only the running session's own loop uses it.
+        private int failuresInARow;
+
         /// <param name="createOptions">Makes the options of the session's client, each time it logs in.</param>
         /// <param name="gate">Where it waits its turn to log in again. Its first login is whenever it is started.</param>
         /// <param name="logger">The session's own logger.</param>
@@ -122,7 +125,7 @@ namespace Mag_ACClient.Cli
                 {
                     status = (int)SessionStatus.WaitingToLogIn;
 
-                    var wait = gate.TakeTurn(afterAFailure: true);
+                    var wait = gate.TakeTurnAfterFailures(++failuresInARow);
                     logger.LogInformation("Logging in again in {Seconds:0.#} s", wait.TotalSeconds);
 
                     try
@@ -162,6 +165,17 @@ namespace Mag_ACClient.Cli
             try
             {
                 var characters = await client.LogInAsync(stop.Token).ConfigureAwait(false);
+
+                // In: a later drop starts the waits over.
+                failuresInARow = 0;
+
+                // The retail client leaves from character selection by telling the server and closing the connection, which disposing the
+                // client does.
+                if (Settings.LoginOnly)
+                {
+                    logger.LogInformation("At character selection, which is as far as this session goes");
+                    return false;
+                }
 
                 if (!TryChoose(characters, out var character, out var problem))
                 {

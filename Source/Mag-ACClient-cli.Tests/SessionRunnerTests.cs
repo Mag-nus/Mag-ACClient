@@ -90,6 +90,27 @@ namespace Mag_ACClient.Cli.Tests
         }
 
         [TestMethod]
+        public async Task ASessionThatOnlyLogsIn_LeavesAtCharacterSelection()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var log = new NamedLog();
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, LoginOnly = true }, _ => ServerScript.Options(server),
+                    new LoginGate(retryDelay), log.Create("only"));
+
+                var running = runner.RunAsync();
+                await WorldScript.ServeLoginAsync(server);
+
+                // It logs off without asking to enter the world, and doesn't log in again.
+                Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
+                Assert.IsTrue(log.Has("[only] Information: Logged in, 2 characters"), string.Join("\n", log.Entries));
+                Assert.IsTrue(log.Has("[only] Information: At character selection, which is as far as this session goes"));
+                Assert.IsTrue(log.Has("[only] Information: Connection closed, LoggedOff"));
+                Assert.IsNull(runner.CharacterName);
+            }
+        }
+
+        [TestMethod]
         public async Task ALoginTheServerRefusesOutright_EndsTheSession()
         {
             using (var server = new ScriptedServer())
@@ -127,7 +148,8 @@ namespace Mag_ACClient.Cli.Tests
 
                 var log = new NamedLog();
                 var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 },
-                    _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay), log.Create("s"));
+                    _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay, firstRetryWait: TimeSpan.FromMilliseconds(100)),
+                    log.Create("s"));
 
                 var running = runner.RunAsync();
                 await WorldScript.ServeEntryAsync(first);
@@ -146,6 +168,10 @@ namespace Mag_ACClient.Cli.Tests
 
                 Assert.IsTrue(log.Has("[s] Warning: Connection closed, ServerDisconnected, server error 0CB97674 in table 8"), string.Join(" | ", log.Entries));
                 Assert.AreEqual(2, log.Entries.Count(entry => entry.StartsWith("[s] Information: Logging in again in ")), string.Join(" | ", log.Entries));
+
+                // After the drop the first wait, and after the refusal that followed, twice as long.
+                Assert.IsTrue(log.Has("[s] Information: Logging in again in 0.1 s"), string.Join(" | ", log.Entries));
+                Assert.IsTrue(log.Has("[s] Information: Logging in again in 0.2 s"));
                 Assert.IsTrue(log.Entries.Any(entry => entry.StartsWith("[s] Warning: Couldn't get into the world: ")));
 
                 runner.LogOut();

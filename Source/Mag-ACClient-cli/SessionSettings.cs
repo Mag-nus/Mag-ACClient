@@ -28,6 +28,11 @@ namespace Mag_ACClient.Cli
         public string Script { get; set; }
 
         /// <summary>
+        /// Whether the session ends at character selection, without entering the world.
+        /// </summary>
+        public bool LoginOnly { get; set; }
+
+        /// <summary>
         /// The local UDP port, or 0 for one the system chooses.
         /// </summary>
         public int LocalPort { get; set; }

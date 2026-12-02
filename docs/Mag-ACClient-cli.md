@@ -90,6 +90,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
 | `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
+| `login-only` | | no | Each session logs in, gets the account's characters and logs off from character selection, as the retail client does when its player quits there. For making sure accounts exist: ACE creates one at its first login. No character or script is needed, and a script is refused. |
 | `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
 
 - A character named both ways is an error. With neither, nothing is started (exit code 2): a script starts only once its character is in the world.
@@ -253,7 +254,11 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
     - So sessions dropped together come back one at a time, and not all at once.
   - Each session runs its own script, so different characters can do different things in one run.
   - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
-- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It waits at least the launch delay, then its turn, and keeps trying.
+- **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It keeps trying, and waits before each try:
+  - 5 s after the first failure, twice as long after each failure in a row after that, and no more than 60 s: 5, 10, 20, 40, 60, 60 s. Getting in starts the count over.
+  - Never less than the launch delay, and then its turn, so that tries from many sessions don't come together.
+  - The retail client never tries again by itself: it shows the server's refusal and waits for its player (`gmUIFlow::RecvNotice_CharacterError`). These waits are this client's own.
+  - Before, a session waited only the launch delay. At 0.2 s, two sessions refused as the server was full tried 386 times in 78 s between them (2026-12-01).
   - It also tries again when the server doesn't answer, or refuses for a reason that passes: the account or the character is still in use from before, the server is full, or it is down.
   - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
 - **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.

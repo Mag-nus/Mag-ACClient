@@ -52,6 +52,19 @@ namespace Mag_ACClient.Cli.Tests
         }
 
         [TestMethod]
+        public void SessionsThatOnlyLogIn_NeedNoCharacter_AndRunNoScript()
+        {
+            var plan = Plan(new[] { "one,pw", "two,pw,Bob" }, "-h", "a", "-accounts", "a.txt", "-login-only", "-launch-delay", "0.1");
+            Assert.IsTrue(plan.Sessions.TrueForAll(session => session.LoginOnly));
+            Assert.AreEqual(TimeSpan.FromSeconds(0.1), plan.LaunchDelay);
+
+            Assert.AreEqual("-login-only: the account 'bot' has a script, and a script runs only in the world.",
+                Fail(null, "-h", "a", "-a", "bot:pw", "-login-only", "-script", "bot.lua"));
+            Assert.AreEqual("-login-only: the account 'one' has a script, and a script runs only in the world.",
+                Fail(new[] { "one,pw,0,walk.lua" }, "-h", "a", "-accounts", "a.txt", "-login-only"));
+        }
+
+        [TestMethod]
         public void ASessionsScript_ComesFromTheCommandLineOrItsLine()
         {
             // One with a script may ask about anything around it.

@@ -22,6 +22,9 @@ namespace Mag_ACClient.Core
 
             // acclient's rodat: a value may follow, and needn't.
             Optional,
+
+            // A switch: nothing follows.
+            None,
         }
 
         private sealed class Definition
@@ -51,6 +54,7 @@ namespace Mag_ACClient.Core
             new Definition { Name = "accounts", ForManySessions = true },
             new Definition { Name = "clients", ForManySessions = true },
             new Definition { Name = "launch-delay", ForManySessions = true },
+            new Definition { Name = "login-only", Value = Value.None, ForManySessions = true },
         };
 
         // Arguments of acclient's that these clients gave other names.
@@ -129,6 +133,12 @@ namespace Mag_ACClient.Core
         public int? Clients { get; private set; }
 
         /// <summary>
+        /// Whether each session is to log in, see the account's characters and log off, without entering the world.
+        /// It is for making sure accounts exist: a server may create one at its first login.
+        /// </summary>
+        public bool LoginOnly { get; private set; }
+
+        /// <summary>
         /// How long after starting one session the next is started.
         /// </summary>
         public TimeSpan LaunchDelay { get; private set; } = TimeSpan.FromSeconds(5);
@@ -164,7 +174,7 @@ namespace Mag_ACClient.Core
                     value = next;
                     i++;
                 }
-                else if (next != null && !IsArgument(next))
+                else if (definition.Value == Value.Optional && next != null && !IsArgument(next))
                 {
                     value = next;
                     i++;
@@ -306,6 +316,10 @@ namespace Mag_ACClient.Core
                         error = $"{written}: '{value}' isn't a number of sessions, 1 or more.";
 
                     Clients = clients;
+                    break;
+
+                case "login-only":
+                    LoginOnly = true;
                     break;
 
                 case "launch-delay":

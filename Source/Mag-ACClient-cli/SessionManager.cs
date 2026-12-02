@@ -29,12 +29,13 @@ namespace Mag_ACClient.Cli
         /// <param name="createLogger">
         /// Gives a logger its name: "cli" for the application's own, its account for each session's, and the account and "/script" for its script's.
         /// </param>
+        /// <param name="firstRetryWait">The wait before a session tries again after a first failure, or null for the gate's own.</param>
         public SessionManager(IReadOnlyList<SessionSettings> sessions, Func<SessionSettings, GameClientOptions> createOptions, TimeSpan launchDelay,
-            Func<string, ILogger> createLogger, TimeProvider timeProvider = null)
+            Func<string, ILogger> createLogger, TimeProvider timeProvider = null, TimeSpan? firstRetryWait = null)
         {
             this.launchDelay = launchDelay;
             this.timeProvider = timeProvider ?? TimeProvider.System;
-            gate = new LoginGate(launchDelay, this.timeProvider);
+            gate = new LoginGate(launchDelay, this.timeProvider, firstRetryWait);
             log = createLogger("cli");
 
             foreach (var session in sessions)
@@ -58,7 +59,7 @@ namespace Mag_ACClient.Cli
                 // A session's first login takes its turn with the logins of sessions that were dropped.
                 try
                 {
-                    await Task.Delay(gate.TakeTurn(afterAFailure: false), timeProvider, quit.Token).ConfigureAwait(false);
+                    await Task.Delay(gate.TakeTurn(), timeProvider, quit.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
