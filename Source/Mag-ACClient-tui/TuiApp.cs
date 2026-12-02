@@ -205,7 +205,7 @@ namespace Mag_ACClient.Tui
 
             useNamedCharacter = false;
 
-            if (TryFindCharacter(list.Characters, out var character, out var problem))
+            if (CharacterChoice.TryFind(list.Characters, options.Character, options.CharacterIndex, out var character, out var problem))
                 EnterWorld(character);
             else
                 model.Show(new Dialog { Title = " Character ", Text = problem });
@@ -341,38 +341,6 @@ namespace Mag_ACClient.Tui
                 _ = old.DisposeAsync().AsTask();
 
             Connect();
-        }
-
-        private bool TryFindCharacter(IReadOnlyList<CharacterIdentity> characters, out CharacterIdentity character, out string problem)
-        {
-            character = default;
-            problem = null;
-
-            if (options.CharacterIndex is int index)
-            {
-                if (index < characters.Count)
-                {
-                    character = characters[index];
-                    return true;
-                }
-
-                problem = $"The account has {characters.Count} characters, so none is at place {index}.";
-                return false;
-            }
-
-            foreach (var candidate in characters)
-            {
-                // The server puts a plus sign before the name of an admin's character.
-                if (string.Equals(candidate.Name, options.Character, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(candidate.Name.TrimStart('+'), options.Character, StringComparison.OrdinalIgnoreCase))
-                {
-                    character = candidate;
-                    return true;
-                }
-            }
-
-            problem = $"The account has no character named '{options.Character}'.";
-            return false;
         }
 
         /// <summary>

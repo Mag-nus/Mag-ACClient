@@ -8,7 +8,7 @@ namespace Mag_ACClient.Cli
 {
     /// <summary>
     /// The file of accounts for many sessions, one session to a line: account,password,character,script.
-    /// The character is a name, or a number for its place in the server's list.
+    /// The character is a name, or a number: 0 for the first the account made, 1 for the second, and so on.
     /// A line that starts with # is a comment.
     /// A field can't have a comma in it.
     /// </summary>

@@ -188,7 +188,7 @@ namespace Mag_ACClient.Cli
                     return false;
                 }
 
-                if (!TryChoose(characters, out var character, out var problem))
+                if (!CharacterChoice.TryFind(characters.Characters, Settings.Character, Settings.CharacterIndex, out var character, out var problem))
                 {
                     logger.LogError("{Problem}", problem);
                     status = (int)SessionStatus.Failed;
@@ -400,40 +400,6 @@ namespace Mag_ACClient.Cli
             {
                 logger.LogWarning("The server didn't see the character out: {Reason}", e.Message);
             }
-        }
-
-        private bool TryChoose(CharacterList characters, out CharacterIdentity character, out string problem)
-        {
-            character = default;
-            problem = null;
-
-            var list = characters.Characters;
-
-            if (Settings.CharacterIndex is int index)
-            {
-                if (index < list.Count)
-                {
-                    character = list[index];
-                    return true;
-                }
-
-                problem = $"The account has {list.Count} characters, so none is at place {index}.";
-                return false;
-            }
-
-            foreach (var candidate in list)
-            {
-                // The server puts a plus sign before the name of an admin's character.
-                if (string.Equals(candidate.Name, Settings.Character, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(candidate.Name.TrimStart('+'), Settings.Character, StringComparison.OrdinalIgnoreCase))
-                {
-                    character = candidate;
-                    return true;
-                }
-            }
-
-            problem = $"The account has no character named '{Settings.Character}'.";
-            return false;
         }
 
         private static bool MayPass(LoginRejectedException refusal)

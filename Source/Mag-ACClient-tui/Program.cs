@@ -28,7 +28,7 @@ namespace Mag_ACClient.Tui
   -account, -a <name>        The account.
   -password, -P <password>   Its password.
   -character, -c <name>      The character to enter the world as, by name. Without one, the client asks.
-  -character-index, -i <n>   Or by its place in the server's list, from 0.
+  -character-index, -i <n>   Or by number: 0 for the first the account made, 1 for the second, and so on.
   -script <file>             A Lua script the character runs once it is in the world. docs/Scripting.md has what one can do.
   -outport, -q <port>        The local UDP port.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
