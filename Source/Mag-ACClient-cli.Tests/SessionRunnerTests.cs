@@ -26,7 +26,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ => ServerScript.Options(server), new LoginGate(retryDelay), log.Create("s"));
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 }, _ => ServerScript.Options(server), new LoginGate(retryDelay), log.Create("s"));
                 Assert.AreEqual(SessionStatus.NotStarted, runner.Status);
 
                 var running = runner.RunAsync();
@@ -34,7 +34,7 @@ namespace Mag_ACClient.Cli.Tests
 
                 await WorldScript.WaitForAsync(() => runner.Status == SessionStatus.InWorld, "the session to be in the world");
                 Assert.AreEqual("+Second", runner.CharacterName);
-                Assert.IsTrue(log.Has("[s] Information: In the world as +Second"));
+                Assert.IsTrue(log.Has("[s] Information: In the world as +Second (50000002)"));
                 Assert.IsFalse(running.IsCompleted);
 
                 // It leaves as the retail client does: it asks, and waits for the server to see the character out.
@@ -103,7 +103,7 @@ namespace Mag_ACClient.Cli.Tests
 
                 // It logs off without asking to enter the world, and doesn't log in again.
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
-                Assert.IsTrue(log.Has("[only] Information: Logged in, 2 characters"), string.Join("\n", log.Entries));
+                Assert.IsTrue(log.Has("[only] Information: Logged in, 2 characters: 0 +Second (50000002), 1 First (50000001)"), string.Join("\n", log.Entries));
                 Assert.IsTrue(log.Has("[only] Information: At character selection, which is as far as this session goes"));
                 Assert.IsTrue(log.Has("[only] Information: Connection closed, LoggedOff"));
                 Assert.IsNull(runner.CharacterName);
@@ -117,7 +117,7 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var log = new NamedLog();
                 var logins = 0;
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 }, _ =>
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
@@ -147,7 +147,7 @@ namespace Mag_ACClient.Cli.Tests
                 var logins = 0;
 
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 },
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 },
                     _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay, firstRetryWait: TimeSpan.FromMilliseconds(100)),
                     log.Create("s"));
 
@@ -186,7 +186,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var logins = 0;
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 }, _ =>
+                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
@@ -209,7 +209,7 @@ namespace Mag_ACClient.Cli.Tests
         public async Task ASession_AskedToEndBeforeItStarts_NeverLogsIn()
         {
             var logins = 0;
-            var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 }, _ =>
+            var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
             {
                 Interlocked.Increment(ref logins);
                 return null;

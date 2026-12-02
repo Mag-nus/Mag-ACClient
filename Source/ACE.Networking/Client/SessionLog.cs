@@ -9,14 +9,11 @@ namespace ACE.Networking.Client
     /// </summary>
     internal static partial class SessionLog
     {
-        [LoggerMessage(EventId = 100, Level = LogLevel.Information, Message = "Logged in, {Count} characters")]
-        public static partial void LoggedIn(ILogger logger, int count);
+        [LoggerMessage(EventId = 101, Level = LogLevel.Information, Message = "Entering the world as {CharacterName} ({CharacterId:X8})")]
+        public static partial void EnteringWorld(ILogger logger, string characterName, uint characterId);
 
-        [LoggerMessage(EventId = 101, Level = LogLevel.Information, Message = "Entering the world as {CharacterId:X8}")]
-        public static partial void EnteringWorld(ILogger logger, uint characterId);
-
-        [LoggerMessage(EventId = 102, Level = LogLevel.Information, Message = "In the world as {CharacterId:X8}")]
-        public static partial void InWorld(ILogger logger, uint characterId);
+        [LoggerMessage(EventId = 102, Level = LogLevel.Information, Message = "In the world as {CharacterName} ({CharacterId:X8})")]
+        public static partial void InWorld(ILogger logger, string characterName, uint characterId);
 
         [LoggerMessage(EventId = 103, Level = LogLevel.Warning, Message = "Refused by the server, {Reason}")]
         public static partial void Rejected(ILogger logger, string reason);
@@ -42,8 +39,8 @@ namespace ACE.Networking.Client
         [LoggerMessage(EventId = 110, Level = LogLevel.Information, Message = "Leaving the world")]
         public static partial void LeavingWorld(ILogger logger);
 
-        [LoggerMessage(EventId = 111, Level = LogLevel.Information, Message = "Back at character selection, {Count} characters")]
-        public static partial void LeftWorld(ILogger logger, int count);
+        [LoggerMessage(EventId = 111, Level = LogLevel.Information, Message = "The server took the character out of the world")]
+        public static partial void TakenOutOfWorld(ILogger logger);
 
         [LoggerMessage(EventId = 112, Level = LogLevel.Information, Message = "Created character {CharacterId:X8}")]
         public static partial void CharacterCreated(ILogger logger, uint characterId);

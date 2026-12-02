@@ -199,7 +199,6 @@ namespace Mag_ACClient.Cli
                 await client.EnterWorldAsync(character.Id, stop.Token).ConfigureAwait(false);
 
                 status = (int)SessionStatus.InWorld;
-                logger.LogInformation("In the world as {Character}", character.Name);
 
                 var left = await StartScriptAsync(client, options.ObjectTracking == ObjectTracking.All).ConfigureAwait(false);
 

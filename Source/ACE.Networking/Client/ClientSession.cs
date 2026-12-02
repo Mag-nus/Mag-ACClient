@@ -99,6 +99,11 @@ namespace ACE.Networking.Client
             Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
         }
 
+        /// <summary>
+        /// Where the session and its connection log.
+        /// </summary>
+        public ILogger Logger => logger;
+
         public ClientConnection Connection { get; }
 
         public ClientSessionState State { get; private set; }
@@ -167,8 +172,6 @@ namespace ACE.Networking.Client
 
             Characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             State = ClientSessionState.CharacterSelect;
-
-            SessionLog.LoggedIn(logger, Characters.Characters.Count);
             return Characters;
         }
 
@@ -189,7 +192,7 @@ namespace ACE.Networking.Client
                 throw new InvalidOperationException("Entering the world needs a session that is at character selection.");
 
             State = ClientSessionState.EnteringWorld;
-            SessionLog.EnteringWorld(logger, characterId);
+            SessionLog.EnteringWorld(logger, NameOf(characterId), characterId);
 
             var ready = serverReady = new TaskCompletionSource<bool>(Async);
             var described = playerDescription = new TaskCompletionSource<bool>(Async);
@@ -259,7 +262,7 @@ namespace ACE.Networking.Client
             }
 
             State = ClientSessionState.InWorld;
-            SessionLog.InWorld(logger, characterId);
+            SessionLog.InWorld(logger, NameOf(characterId), characterId);
         }
 
         /// <summary>
@@ -318,7 +321,7 @@ namespace ACE.Networking.Client
 
         /// <summary>
         /// Creates a character on the account and returns it.
-        /// It is then the last in <see cref="Characters"/>, as it is in the retail client's list.
+        /// It is then the last in <see cref="Characters"/>, as it is in the retail client's set of characters, though the list it shows is by name.
         /// retail: Proto_UI::SendCharGenResult, CPlayerSystem::Handle_CharGenVerificationResponse
         /// </summary>
         /// <exception cref="LoginRejectedException">The server refused, for example because the name is taken.</exception>
@@ -884,6 +887,8 @@ namespace ACE.Networking.Client
             if (State != ClientSessionState.InWorld && State != ClientSessionState.LeavingWorld)
                 return;
 
+            var asked = State == ClientSessionState.LeavingWorld;
+
             inWorld = false;
             teleporting = false;
             Interlocked.Increment(ref worldSession);
@@ -894,7 +899,23 @@ namespace ACE.Networking.Client
             Volatile.Write(ref enteringWorld, 0);
             State = ClientSessionState.CharacterSelect;
 
-            SessionLog.LeftWorld(logger, Characters?.Characters.Count ?? 0);
+            // A leave that was asked for returns the list that follows it, for the caller to log.
+            if (!asked)
+                SessionLog.TakenOutOfWorld(logger);
+        }
+
+        /// <summary>
+        /// The name of one of the account's characters, for the log.
+        /// </summary>
+        private string NameOf(uint characterId)
+        {
+            foreach (var character in Characters.Characters)
+            {
+                if (character.Id == characterId)
+                    return character.Name;
+            }
+
+            return "a character not on the account's list";
         }
 
         /// <summary>

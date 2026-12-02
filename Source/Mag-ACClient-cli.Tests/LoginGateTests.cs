@@ -65,8 +65,8 @@ namespace Mag_ACClient.Cli.Tests
             using (var secondAgain = new ScriptedServer())
             {
                 // Each session's first login goes to one server, and its next to another.
-                var one = new SessionSettings { Account = "one", CharacterIndex = 0 };
-                var two = new SessionSettings { Account = "two", CharacterIndex = 0 };
+                var one = new SessionSettings { Account = "one", CharacterIndex = 1 };
+                var two = new SessionSettings { Account = "two", CharacterIndex = 1 };
                 var servers = new Dictionary<SessionSettings, Queue<ScriptedServer>>
                 {
                     { one, new Queue<ScriptedServer>(new[] { firstServer, firstAgain }) },

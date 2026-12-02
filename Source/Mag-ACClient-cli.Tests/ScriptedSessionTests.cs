@@ -43,7 +43,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var again = new ScriptedServer())
             {
                 var servers = new Queue<ScriptedServer>(new[] { first, again });
-                var settings = new SessionSettings { Account = "one", CharacterIndex = 0, Script = Write("hello.lua", "chat.say('hi')\nprint('said it')\nwhile true do sleep(60) end") };
+                var settings = new SessionSettings { Account = "one", CharacterIndex = 1, Script = Write("hello.lua", "chat.say('hi')\nprint('said it')\nwhile true do sleep(60) end") };
 
                 var log = new NamedLog();
                 var runner = new SessionRunner(settings, _ => ServerScript.Options(servers.Dequeue()), new LoginGate(TimeSpan.Zero, firstRetryWait: TimeSpan.Zero), log.Create("one"),
@@ -76,7 +76,7 @@ namespace Mag_ACClient.Cli.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var settings = new SessionSettings { Account = "one", CharacterIndex = 0, Script = Write("leave.lua", "sleep(0.05)\nlogout()") };
+                var settings = new SessionSettings { Account = "one", CharacterIndex = 1, Script = Write("leave.lua", "sleep(0.05)\nlogout()") };
 
                 var log = new NamedLog();
                 var runner = new SessionRunner(settings, _ => ServerScript.Options(server), new LoginGate(TimeSpan.Zero), log.Create("one"));
@@ -88,6 +88,8 @@ namespace Mag_ACClient.Cli.Tests
                 // It isn't a drop: the session doesn't log in again.
                 Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[one] Information: Its script logged the character out"), string.Join("\n", log.Entries));
+                Assert.IsTrue(log.Has("[one] Information: Back at character selection, 2 characters: 0 +Second (50000002), 1 First (50000001)"),
+                    string.Join("\n", log.Entries));
                 Assert.AreEqual(ScriptStatus.Finished, runner.Script.Status);
             }
         }
@@ -97,7 +99,7 @@ namespace Mag_ACClient.Cli.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var settings = new SessionSettings { Account = "one", CharacterIndex = 0 };
+                var settings = new SessionSettings { Account = "one", CharacterIndex = 1 };
 
                 var log = new NamedLog();
                 var runner = new SessionRunner(settings, _ => ServerScript.Options(server), new LoginGate(TimeSpan.Zero), log.Create("one"),
@@ -135,7 +137,7 @@ namespace Mag_ACClient.Cli.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var settings = new SessionSettings { Account = "one", CharacterIndex = 0 };
+                var settings = new SessionSettings { Account = "one", CharacterIndex = 1 };
                 var hello = Write("hello.lua", "chat.say('hi')\non('chat', function() end)");
                 var broken = Write("broken.lua", "print('once')\nerror('no arrows left')");
 
@@ -185,7 +187,7 @@ namespace Mag_ACClient.Cli.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var settings = new SessionSettings { Account = "one", CharacterIndex = 0, Script = Write("broken.lua", "error('no arrows left')") };
+                var settings = new SessionSettings { Account = "one", CharacterIndex = 1, Script = Write("broken.lua", "error('no arrows left')") };
 
                 var log = new NamedLog();
                 var manager = new SessionManager(new[] { settings }, _ => ServerScript.Options(server), TimeSpan.Zero, log.Create);

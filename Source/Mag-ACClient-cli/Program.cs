@@ -23,7 +23,7 @@ namespace Mag_ACClient.Cli
   -account, -a <name>        One session's account.
   -password, -P <password>   Its password.
   -character, -c <name>      The character to enter the world as, by name.
-  -character-index, -i <n>   Or by number: 0 for the first the account made, 1 for the second, and so on.
+  -character-index, -i <n>   Or by its place in the retail client's list, from 0.
   -script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
   -accounts <file>           Many sessions: a file of account,password,character,script lines.
   -clients <n>               How many of the file's accounts to use.

@@ -25,6 +25,7 @@ namespace ACE.Networking.Tests
 
         /// <summary>
         /// The account's two characters, the second an admin's.
+        /// The retail client lists them by name: +Second, then First.
         /// </summary>
         public static readonly (uint Id, string Name)[] Characters = { (First, "First"), (Second, "+Second") };
 

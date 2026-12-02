@@ -85,7 +85,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 |---|---|---|---|
 | `password` | `P` | yes | Account password. |
 | `character` | `c` | yes | Character to enter the world as, by name. |
-| `character-index` | `i` | yes | Character to enter the world as, by number: 0 for the first the account made, 1 for the second, and so on, by the order of their IDs. Not the server's order, which changes as characters are played: ACE sends the one played last first, and retail's servers changed theirs between connections too. A load test needn't know names. |
+| `character-index` | `i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
 | `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |

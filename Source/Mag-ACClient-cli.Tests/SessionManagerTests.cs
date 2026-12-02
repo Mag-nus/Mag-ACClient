@@ -28,8 +28,8 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var servers = new Dictionary<SessionSettings, ScriptedServer>
                 {
-                    { new SessionSettings { Account = "one", CharacterIndex = 0 }, firstServer },
-                    { new SessionSettings { Account = "two", CharacterIndex = 1 }, secondServer },
+                    { new SessionSettings { Account = "one", CharacterIndex = 1 }, firstServer },
+                    { new SessionSettings { Account = "two", CharacterIndex = 0 }, secondServer },
                 };
 
                 var log = new NamedLog();
@@ -48,8 +48,10 @@ namespace Mag_ACClient.Cli.Tests
                 await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
                 Assert.IsTrue(log.Has("[cli] Information: Starting 2 sessions, 0.4 s apart"), string.Join(" | ", log.Entries));
                 Assert.IsTrue(log.Has("[cli] Information: Starting session 2 of 2: two"));
-                Assert.IsTrue(log.Has("[one] Information: In the world as First"));
-                Assert.IsTrue(log.Has("[two] Information: In the world as +Second"));
+                Assert.IsTrue(log.Has("[one] Information: Logged in, 2 characters: 0 +Second (50000002), 1 First (50000001)"), string.Join("\n", log.Entries));
+                Assert.IsTrue(log.Has("[one] Information: Entering the world as First (50000001)"));
+                Assert.IsTrue(log.Has("[one] Information: In the world as First (50000001)"));
+                Assert.IsTrue(log.Has("[two] Information: In the world as +Second (50000002)"));
 
                 manager.Execute("/scripts");
                 Assert.IsTrue(log.Has("[cli] Information: > /scripts"));
@@ -84,7 +86,7 @@ namespace Mag_ACClient.Cli.Tests
         {
             using (var server = new ScriptedServer())
             {
-                var session = new SessionSettings { Account = "One", CharacterIndex = 0 };
+                var session = new SessionSettings { Account = "One", CharacterIndex = 1 };
                 var manager = new SessionManager(new[] { session }, _ => ServerScript.Options(server), TimeSpan.Zero, new NamedLog().Create);
 
                 var running = manager.RunAsync();
@@ -107,9 +109,9 @@ namespace Mag_ACClient.Cli.Tests
                 var logins = new List<string>();
                 var sessions = new[]
                 {
-                    new SessionSettings { Account = "one", CharacterIndex = 0 },
-                    new SessionSettings { Account = "two", CharacterIndex = 0 },
-                    new SessionSettings { Account = "three", CharacterIndex = 0 },
+                    new SessionSettings { Account = "one", CharacterIndex = 1 },
+                    new SessionSettings { Account = "two", CharacterIndex = 1 },
+                    new SessionSettings { Account = "three", CharacterIndex = 1 },
                 };
 
                 var manager = new SessionManager(sessions, session =>
@@ -142,8 +144,8 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var servers = new Dictionary<SessionSettings, ScriptedServer>
                 {
-                    { new SessionSettings { Account = "one", CharacterIndex = 0 }, firstServer },
-                    { new SessionSettings { Account = "two", CharacterIndex = 1 }, secondServer },
+                    { new SessionSettings { Account = "one", CharacterIndex = 1 }, firstServer },
+                    { new SessionSettings { Account = "two", CharacterIndex = 0 }, secondServer },
                 };
 
                 var log = new NamedLog();
@@ -175,9 +177,9 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var servers = new Dictionary<SessionSettings, ScriptedServer>
                 {
-                    { new SessionSettings { Account = "one", CharacterIndex = 0 }, firstServer },
-                    { new SessionSettings { Account = "two", CharacterIndex = 0 }, secondServer },
-                    { new SessionSettings { Account = "three", CharacterIndex = 0 }, thirdServer },
+                    { new SessionSettings { Account = "one", CharacterIndex = 1 }, firstServer },
+                    { new SessionSettings { Account = "two", CharacterIndex = 1 }, secondServer },
+                    { new SessionSettings { Account = "three", CharacterIndex = 1 }, thirdServer },
                 };
 
                 var log = new NamedLog();
@@ -212,8 +214,8 @@ namespace Mag_ACClient.Cli.Tests
             using (var firstServer = new ScriptedServer())
             using (var secondServer = new ScriptedServer())
             {
-                var one = new SessionSettings { Account = "one", CharacterIndex = 0 };
-                var two = new SessionSettings { Account = "two", CharacterIndex = 0 };
+                var one = new SessionSettings { Account = "one", CharacterIndex = 1 };
+                var two = new SessionSettings { Account = "two", CharacterIndex = 1 };
                 var logins = 0;
 
                 var manager = new SessionManager(new[] { one, two }, session =>
@@ -242,7 +244,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var goodServer = new ScriptedServer())
             using (var badServer = new ScriptedServer())
             {
-                var good = new SessionSettings { Account = "good", CharacterIndex = 0 };
+                var good = new SessionSettings { Account = "good", CharacterIndex = 1 };
                 var bad = new SessionSettings { Account = "bad", Character = "Nobody" };
 
                 var log = new NamedLog();

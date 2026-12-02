@@ -41,13 +41,13 @@ namespace Mag_ACClient.Tui.Tests
                 await terminal.WaitForAsync("Logging in to 127.0.0.1 as testaccount...");
                 await WorldScript.ServeLoginAsync(server);
 
-                // The account's characters, the first under the cursor.
+                // The account's characters by name, as the retail client lists them, with the cursor on the first the server sent.
                 await terminal.WaitForAsync(" Character Dashboard ");
-                StringAssert.Contains(terminal.Text, "»  1. First");
-                StringAssert.Contains(terminal.Text, "   2. +Second");
+                StringAssert.Contains(terminal.Text, "   1. +Second");
+                StringAssert.Contains(terminal.Text, "»  2. First");
 
-                Press(app, ConsoleKey.DownArrow);
-                await terminal.WaitForAsync("»  2. +Second");
+                Press(app, ConsoleKey.UpArrow);
+                await terminal.WaitForAsync("»  1. +Second");
 
                 Press(app, ConsoleKey.Enter);
                 Assert.AreEqual(WorldScript.Second, await WorldScript.ServeWorldEntryAsync(server));
@@ -99,7 +99,7 @@ namespace Mag_ACClient.Tui.Tests
             using (var server = new ScriptedServer())
             {
                 var terminal = new MemoryTerminal();
-                var app = NewApp(server, terminal, characterIndex: 0);
+                var app = NewApp(server, terminal, characterIndex: 1);
                 var running = app.RunAsync();
 
                 // A character given on the command line is entered as without asking.
@@ -224,7 +224,7 @@ namespace Mag_ACClient.Tui.Tests
                 {
                     Account = Harness.Account,
                     Host = "127.0.0.1",
-                    CharacterIndex = 0,
+                    CharacterIndex = 1,
                     CreateClientOptions = () => ClientOptions(servers[logins++]),
                 }, TuiSettings.Default, terminal);
 
@@ -256,7 +256,7 @@ namespace Mag_ACClient.Tui.Tests
             using (var server = new ScriptedServer())
             {
                 var terminal = new MemoryTerminal { Width = 100, Height = 34 };
-                var app = NewApp(server, terminal, characterIndex: 0);
+                var app = NewApp(server, terminal, characterIndex: 1);
                 var running = app.RunAsync();
 
                 await WorldScript.ServeEntryAsync(server);
@@ -302,7 +302,7 @@ namespace Mag_ACClient.Tui.Tests
                 {
                     var log = new NamedLog();
                     var terminal = new MemoryTerminal();
-                    var app = NewApp(server, terminal, characterIndex: 0, script: hello, scriptLogger: log.Create("script"));
+                    var app = NewApp(server, terminal, characterIndex: 1, script: hello, scriptLogger: log.Create("script"));
                     var running = app.RunAsync();
 
                     // The command line's script starts once the character is in the world.

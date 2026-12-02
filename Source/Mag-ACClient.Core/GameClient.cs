@@ -105,7 +105,18 @@ namespace Mag_ACClient.Core
                 throw new InvalidOperationException("The client has already been started.");
 
             pump = PumpAsync();
-            return Session.LogInAsync(cancellationToken);
+            return LogInSessionAsync(cancellationToken);
+        }
+
+        private async Task<CharacterList> LogInSessionAsync(CancellationToken cancellationToken)
+        {
+            var characters = await Session.LogInAsync(cancellationToken).ConfigureAwait(false);
+
+            // By place in the retail client's list, which is how a character is chosen by number.
+            Session.Logger.LogInformation("Logged in, {Count} characters: {Characters}", characters.Characters.Count,
+                CharacterChoice.DescribePlaces(characters.Characters));
+
+            return characters;
         }
 
         /// <summary>
@@ -173,6 +184,9 @@ namespace Mag_ACClient.Core
             await Inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
 
             var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
+
+            Session.Logger.LogInformation("Back at character selection, {Count} characters: {Characters}", characters.Characters.Count,
+                CharacterChoice.DescribePlaces(characters.Characters));
 
             // What the client knew of the world was about that world session.
             Objects.Reset(0);

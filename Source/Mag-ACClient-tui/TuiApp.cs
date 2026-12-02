@@ -194,8 +194,7 @@ namespace Mag_ACClient.Tui
         private void OnLoggedIn(CharacterList list)
         {
             established = true;
-            model.Characters = list.Characters;
-            model.CharacterCursor = Math.Clamp(model.CharacterCursor, 0, Math.Max(0, list.Characters.Count - 1));
+            ShowCharacters(list.Characters);
             model.ServerName = client.Session.Server?.Name;
             model.SessionSymbol = 'S';
             model.Screen = AppScreen.Selection;
@@ -209,6 +208,25 @@ namespace Mag_ACClient.Tui
                 EnterWorld(character);
             else
                 model.Show(new Dialog { Title = " Character ", Text = problem });
+        }
+
+        /// <summary>
+        /// Lists the characters as the retail client does, with the cursor on the one it had before, or else where the retail client starts it.
+        /// </summary>
+        private void ShowCharacters(IReadOnlyList<CharacterIdentity> listed)
+        {
+            var before = model.Characters.Count > 0 ? model.Characters[Math.Clamp(model.CharacterCursor, 0, model.Characters.Count - 1)].Id : 0;
+            var shown = CharacterChoice.InRetailOrder(listed);
+
+            var cursor = shown.FindIndex(character => character.Id == before);
+            if (cursor < 0)
+            {
+                var first = CharacterChoice.FirstSelected(listed);
+                cursor = Math.Max(0, shown.FindIndex(character => character.Id == first));
+            }
+
+            model.Characters = shown;
+            model.CharacterCursor = cursor;
         }
 
         private void EnterWorld(CharacterIdentity character)
@@ -254,7 +272,7 @@ namespace Mag_ACClient.Tui
             var current = client;
             Run(current, () => current.LeaveWorldAsync(), list =>
             {
-                model.Characters = list.Characters;
+                ShowCharacters(list.Characters);
                 model.Screen = AppScreen.Selection;
                 model.SessionSymbol = 'S';
                 model.World = WorldSnapshot.Empty;
