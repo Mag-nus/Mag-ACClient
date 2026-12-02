@@ -11,6 +11,8 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
    - ACE (the `Mag-nus/ACE` fork), from a session working in `../ACE`: one branch per fix, based on `origin/master`. Sessions in this repo treat `../ACE` as read-only.
 4. **Delete** the entry once the fix is merged. Analysis that turned out clean stays under [Checked, no issue](#checked-no-issue).
 
+The entries were last read against ACE's `origin/master` at `8c006611f`, on 2026-12-01. Their numbers are kept when others are deleted, because other docs cite them.
+
 **Status** is Confirmed (read in both codebases, or seen in a capture), Candidate (needs a capture or a test) or Latent (wrong, but nothing retail does triggers it). **Ease** is a judgment; dependents were checked only where stated.
 
 **Captures** cited below, in `../resources/Logs Unpacked/02-01-2017/`, summarized with `tools/acpcap.py`:
@@ -18,34 +20,6 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - A: `Asherons-Call-1/pkt_2017-1-29_1485716588_log.pcap`
 - B: `Asherons-Call-5/pkt_2017-1-31_1485861182_log.pcap`
 - C: `baron-of-colier-random-last-day/pkt_2017-1-30_1485816047_log.pcap`
-
-## 1. EchoResponse holding time is wrong
-
-- **Status:** Confirmed, in code, in captures and live: against an ACE server, our client's echo gave a round trip of −310,123,600 s (2026-11-29). What retail does with its round-trip averages isn't traced.
-- **ACE:** `NetworkSession.WriteOptionalHeaders` writes `(float)Timers.PortalYearTicks - bundle.ClientTime` as the second float.
-- **Retail:** the second float is the holding time: how long the responder held the request before replying (`CEchoResponseHeader::UpdateTimeSensitivePayload`, acclient.c:369838). Retail servers send 0 to 21 s, median about 1 s (A–C). The client computes round-trip time as `local_time - LocalTime - HoldingTime` and adds it to its link-status averages (`ClientNet::ProcessOptionalHeader`, acclient.c:372736–372743).
-- **Impact:** every round-trip sample a retail client takes against ACE is wrong.
-- **Fix:** record when the EchoRequest arrived (`FlagEcho`) and send the elapsed seconds.
-- **Ease:** easy, about 10 lines in `NetworkSession` and `NetworkBundle`. The other reader of the echo time, `VerifyEcho`, uses only the client's time and isn't affected.
-
-## 2. NAKs in encrypted-checksum packets are ignored
-
-- **Status:** Confirmed, in code and captures. ACE ignoring one hasn't been observed directly, and the delay it causes isn't measured.
-- **ACE:** `NetworkSession.ProcessPacket` reads `RetransmitData` in one place, a block that runs only when the packet has `RequestRetransmit` and not `EncryptedChecksum` (`origin/master` `055a66c6a`, lines 290–316). `HandleOrderedPacket` never reads it.
-- **Retail client:** a NAK on its own goes out with a plain checksum. But it shares a packet with whatever else is waiting, and TimeSync, EchoRequest, Flow or fragments make that packet encrypted (`NetPacket::AddOptionalHeader`, acclient.c:376819; `FlowQueue::TransmitNewPackets`, 375138). In A–C, 57 of the client's 106 NAKs were in encrypted packets.
-- **Retail servers:** act on both kinds. In A–C they resent all 454 sequences asked for in encrypted NAKs within 1.5 s, half of them within 0.3 s. For plain NAKs it was 1,537 of 1,677; the rest came later or were lost again.
-- **Expected impact:** ACE resends nothing for those NAKs. The client repeats the NAK every 0.6 s while the gap remains (`ClientNet::ProcessConnection`), so recovery waits for a NAK that goes out alone. In a live run with 10% loss, our client asked 143 times for roughly 80 lost packets, which fits but doesn't prove it.
-- **Fix:** run that block for both checksum modes, and return early only for the plain one. An encrypted packet carries other headers or fragments, so it must go on through `ProcessPacket`.
-- **Ease:** easy, a few lines. `PacketHeaderOptional.Unpack` fills `RetransmitData` in both modes. A second copy of an encrypted packet can't trigger the resends twice: `VerifyCRC` consumes the key, so the copy fails before it reaches the block. Untested.
-
-## 3. A resent LoginRequest aborts the handshake
-
-- **Status:** Candidate. Both behaviors are confirmed; the failed login isn't reproduced yet.
-- **Retail:** resends LoginRequest every 2.0 s, up to 20 times, until a ConnectRequest arrives (`ClientNet::LogonUseTime`, acclient.c:372262).
-- **ACE:** a LoginRequest for a session still waiting in `AuthConnectResponse` removes the session, on the assumption that the ConnectRequest was corrupted (`NetworkManager.ProcessPacket`). It then still passes the packet to the removed session.
-- **Expected impact:** if the ConnectRequest is lost or takes more than 2 s, the client's resend kills the session. The client's ConnectResponse then matches no session, and the login fails.
-- **Fix:** resend the existing session's ConnectRequest instead of removing the session.
-- **Ease:** moderate. The change is small, but it's in the handshake, and what the removed session does with the packet isn't traced. Needs a test that drops the first ConnectRequest.
 
 ## 4. ACE can't follow a sequence gap over 256
 
@@ -91,7 +65,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 ## 9. SetCharacterOptions misreads the extra settings tables
 
 - **Status:** Latent. Read in both codebases.
-- **ACE:** `GameActionSetCharacterOptions` (`origin/master` `055a66c6a`, lines 168–183) reads each entry of the float table as a key and a string, and each entry of the string table as 8 bytes.
+- **ACE:** `GameActionSetCharacterOptions` (`origin/master` `8c006611f`, lines 168–184) reads each entry of the float table as a key and a string, and each entry of the string table as 8 bytes.
 - **Retail:** the float table holds a key and a double, 12 bytes, and the string table a key and a string (`GenericQualitiesData::UnPack`, acclient.c:721328).
 - **Impact:** none seen. Everything after the tables would be read from the wrong place, and the gameplay options are stored from whatever is left. But retail clients don't send this part: none of 122 option messages in 40 captures has its flag (`0x100`).
 - **Fix and ease:** trivial; swap the two bodies and skip 12 bytes for a float.
@@ -151,6 +125,7 @@ Open discrepancies from retail and bugs in ACE's networking code, found while bu
 - **Appraisals:** `AppraiseInfo`'s writer and its armor, creature, weapon and hook profiles put the parts in the order the retail client reads them, with the same widths (`AppraisalProfile::UnPack`). By reading only.
 - **State, parent and refusal:** `GameMessageSetState`, `GameMessageParentEvent` and `GameEventInventoryServerSaveFailed` have the layouts the retail client reads. ACE's states and motion updates from the 2026-11-30 runs read to their last byte; no parent update or refusal has been seen from ACE.
 - **Item messages:** ACE's writers for the three item moves, the pickup, the stack size and the integer update have the layouts the retail client reads. By reading only.
+- **A blow landed:** `GameEventAttackerNotification` writes the attack's conditions in eight bytes, where the retail client reads four (`UIQueueManager::ProcessNetBlobData`, case `0x1B1`, acclient.c:394716). Retail servers sent eight too: all 441 of these events in 120 captures end with eight bytes after the critical flag.
 
 - **`0x8000` is a real disconnect.** Retail's `ClientNet::LogOffServer` (acclient.c:371626) sends it when the client logs off: empty, plain checksum, seqID 0, to every connection. A ends with one. ACE's name (`Disconnect`) and handling (end the session) match, and `NetworkManager` routes it to the session by header ID and endpoint. acclient-AI-RE `02-networking.md` §2 says `0x8000` is never sent; that's wrong, because `LogOffServer` builds the header inline without naming `CEmptyHeader`.
 - **Resent ConnectResponses:** retail resends every 0.333 s. After the first, ACE's session has left `AuthConnectResponse`, so the rest match nothing and are dropped quietly.

@@ -54,6 +54,8 @@ namespace ACE.Networking.Tests
             public int AttacksDone;
             public int AttacksDoneWithAnError;
             public int HealthUpdates;
+            public int BlowsLanded;
+            public int BlowsLandedWithoutEightBytesOfConditions;
 
             // The action the client sent last, for what goes out just ahead of an attack. It belongs to one capture.
             public GameActionType LastAction;
@@ -87,7 +89,8 @@ namespace ACE.Networking.Tests
                 Console.WriteLine($"  {Questions} yes-or-no questions and {QuestionsWithdrawn} withdrawn; {Answers} answers, each rebuilt byte for byte");
                 Console.WriteLine($"  fighting, sent and rebuilt byte for byte: {ModeChanges} combat mode changes, {MeleeAttacks} melee attacks " +
                     $"({MeleeAttacksRightAfterAMovementState} right after a movement state, {MeleeAttacksAtHalfPower} at half power), {AttackCancels} cancels, " +
-                    $"{HealthQueries} health queries; received: {AttacksDone} attacks done ({AttacksDoneWithAnError} with an error), {HealthUpdates} health updates");
+                    $"{HealthQueries} health queries; received: {AttacksDone} attacks done ({AttacksDoneWithAnError} with an error), {HealthUpdates} health updates, " +
+                    $"{BlowsLanded} blows landed ({BlowsLandedWithoutEightBytesOfConditions} whose last field isn't 8 bytes)");
             }
         }
 
@@ -255,6 +258,23 @@ namespace ACE.Networking.Tests
                         Assert.IsTrue(AttackDone.TryParse(data, out var done, out length), $"attack done, {where}");
                         totals.AttacksDone++;
                         totals.AttacksDoneWithAnError += done.Error != WeenieError.None ? 1 : 0;
+                    }
+                    else if (type == GameEventType.AttackerNotification)
+                    {
+                        // The creature's name, the kind of damage, the part of its health taken as a double, the damage, whether it was critical, and
+                        // the conditions. Retail servers sent the conditions in eight bytes, as ACE does, and the retail client reads the first four.
+                        // retail: UIQueueManager::ProcessNetBlobData, case 0x1B1
+                        var blow = GameEventReader.Open(data, GameEventType.AttackerNotification);
+                        blow.ReadString16();
+                        blow.ReadUInt32();
+                        blow.ReadDouble();
+                        blow.ReadUInt32();
+                        blow.ReadUInt32();
+                        Assert.IsFalse(blow.Failed, $"blow landed, {where}");
+
+                        totals.BlowsLanded++;
+                        totals.BlowsLandedWithoutEightBytesOfConditions += data.Length - blow.Position != 8 ? 1 : 0;
+                        return;
                     }
                     else if (type == GameEventType.UpdateHealth)
                     {
