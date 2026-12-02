@@ -17,7 +17,7 @@ namespace Mag_ACClient.Cli
         /// <summary>/logout: logs sessions out.</summary>
         Logout,
 
-        /// <summary>/quit: logs every session out, and the process ends.</summary>
+        /// <summary>/quit: logs every session out, one at a time, and the process ends.</summary>
         Quit,
     }
 }

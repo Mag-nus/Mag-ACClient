@@ -197,11 +197,12 @@ acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they ar
 | `/script -stop` | Every session stops its script and runs none |
 | `/script -account <name> <file>` | Either of those, for one account's session |
 | `/script -character <name> <file>` | Either, for the session playing that character |
-| `/logout` | Logs every session out as the retail client does, waits for the server's answer and closes the connection. With `-account` or `-character`, one session |
-| `/quit` | `/logout` for every session, then the process ends |
+| `/logout` | Logs a session out as the retail client does, waits for the server's answer and closes the connection. With `-account` or `-character`, that session; with neither, every session, as `/quit` does |
+| `/quit [seconds]` | Logs every session out, one at a time in the order they started, then the process ends. The time between logouts is the launch delay, or the seconds given. Typed again, it changes that time for the sessions left |
 
 - None of these words is an acclient command or a channel's name, so they can't hide one.
 - A name with spaces goes in double quotes, as on the command line.
+- After `/quit` no session logs in again. One that isn't connected, or loses its connection while it waits its turn, ends without one.
 - These are the console's. A script has `logout()`, and reaches acclient's commands through `chat.send`.
 - Nothing else is taken at the console: no `/say`, and none of acclient's commands. Typing for a character is the TUI's.
 

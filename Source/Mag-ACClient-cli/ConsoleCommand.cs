@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Text;
 
 namespace Mag_ACClient.Cli
@@ -33,7 +34,12 @@ namespace Mag_ACClient.Cli
         public bool Stop { get; private set; }
 
         /// <summary>
-        /// What else the line has: for /script, the file.
+        /// For /quit: the time between one session's logout and the next, or null for the launch delay.
+        /// </summary>
+        public TimeSpan? Delay { get; private set; }
+
+        /// <summary>
+        /// What else the line has: for /script, the file; for /quit, the seconds.
         /// </summary>
         public IReadOnlyList<string> Arguments { get; private set; }
 
@@ -113,10 +119,28 @@ namespace Mag_ACClient.Cli
                 return false;
             }
 
-            if ((kind == ConsoleCommandKind.Scripts || kind == ConsoleCommandKind.Quit) && (parsed.Account != null || parsed.Character != null || arguments.Count > 0))
+            if (kind == ConsoleCommandKind.Scripts && (parsed.Account != null || parsed.Character != null || arguments.Count > 0))
             {
                 error = $"{words[0]} takes nothing after it.";
                 return false;
+            }
+
+            if (kind == ConsoleCommandKind.Quit && (parsed.Account != null || parsed.Character != null || arguments.Count > 1))
+            {
+                error = "/quit is for every session. It takes nothing after it but the seconds between one session's logout and the next.";
+                return false;
+            }
+
+            if (kind == ConsoleCommandKind.Quit && arguments.Count == 1)
+            {
+                // Read as -launch-delay is.
+                if (!double.TryParse(arguments[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds) || seconds > 86400)
+                {
+                    error = $"/quit: '{arguments[0]}' isn't a number of seconds.";
+                    return false;
+                }
+
+                parsed.Delay = TimeSpan.FromSeconds(seconds);
             }
 
             if (kind == ConsoleCommandKind.Logout && arguments.Count > 0)

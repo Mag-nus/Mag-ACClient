@@ -16,6 +16,9 @@ namespace Mag_ACClient.Cli.Tests
         {
             Assert.AreEqual(ConsoleCommandKind.Scripts, Parse("/scripts").Kind);
             Assert.AreEqual(ConsoleCommandKind.Quit, Parse("  /QUIT  ").Kind);
+            Assert.IsNull(Parse("/quit").Delay);
+            Assert.AreEqual(TimeSpan.FromSeconds(0.2), Parse("/quit 0.2").Delay);
+            Assert.AreEqual(TimeSpan.Zero, Parse("/quit 0").Delay);
 
             var everyone = Parse("/logout");
             Assert.AreEqual(ConsoleCommandKind.Logout, everyone.Kind);
@@ -59,7 +62,12 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("Nothing was typed.", Fail("   "));
             Assert.AreEqual("-account needs a name.", Fail("/logout -account"));
             Assert.AreEqual("Name the session by -account or by -character, not both.", Fail("/logout -account a -character b"));
-            Assert.AreEqual("/quit takes nothing after it.", Fail("/quit now"));
+            Assert.AreEqual("/quit: 'now' isn't a number of seconds.", Fail("/quit now"));
+            Assert.AreEqual("/quit: '-1' isn't a number of seconds.", Fail("/quit -1"));
+            Assert.AreEqual("/quit is for every session. It takes nothing after it but the seconds between one session's logout and the next.",
+                Fail("/quit -account a"));
+            Assert.AreEqual("/quit is for every session. It takes nothing after it but the seconds between one session's logout and the next.",
+                Fail("/quit 1 2"));
             Assert.AreEqual("/scripts takes nothing after it.", Fail("/scripts -account a"));
             Assert.AreEqual("/script takes one file, or -stop. A name with spaces in it goes in double quotes.", Fail("/script"));
             Assert.AreEqual("/script takes one file, or -stop. A name with spaces in it goes in double quotes.", Fail("/script my scripts/bot.lua"));

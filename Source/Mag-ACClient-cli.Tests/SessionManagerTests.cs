@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -130,6 +131,108 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.AreEqual(0, await running.WaitAsync(timeout));
                 CollectionAssert.AreEqual(new[] { "one" }, logins);
                 Assert.AreEqual(SessionStatus.NotStarted, manager.Sessions[2].Status);
+            }
+        }
+
+        [TestMethod]
+        public async Task Quit_LogsTheSessionsOutOneAtATime_TheLaunchDelayApart()
+        {
+            using (var firstServer = new ScriptedServer())
+            using (var secondServer = new ScriptedServer())
+            {
+                var servers = new Dictionary<SessionSettings, ScriptedServer>
+                {
+                    { new SessionSettings { Account = "one", CharacterIndex = 0 }, firstServer },
+                    { new SessionSettings { Account = "two", CharacterIndex = 1 }, secondServer },
+                };
+
+                var log = new NamedLog();
+                var launchDelay = TimeSpan.FromMilliseconds(300);
+                var manager = new SessionManager(servers.Keys.ToList(), session => ServerScript.Options(servers[session]), launchDelay, log.Create);
+
+                var running = manager.RunAsync();
+                await Task.WhenAll(WorldScript.ServeEntryAsync(firstServer), WorldScript.ServeEntryAsync(secondServer));
+                await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
+
+                manager.Execute("/quit");
+                Assert.AreEqual(WorldScript.First, await WorldScript.ServeLogoutAsync(firstServer));
+                var clock = Stopwatch.StartNew();
+                Assert.AreEqual(WorldScript.Second, await WorldScript.ServeLogoutAsync(secondServer));
+
+                // Give or take what two clocks differ by.
+                Assert.IsTrue(clock.Elapsed >= launchDelay - TimeSpan.FromMilliseconds(50), $"The second logged out {clock.Elapsed.TotalMilliseconds:F0} ms after the first.");
+                Assert.AreEqual(0, await running.WaitAsync(timeout));
+                Assert.IsTrue(log.Has("[cli] Information: Logging out 2 sessions, 0.3 s apart"), string.Join(" | ", log.Entries));
+            }
+        }
+
+        [TestMethod]
+        public async Task QuitTypedAgain_ChangesTheTimeBetweenLogouts()
+        {
+            using (var firstServer = new ScriptedServer())
+            using (var secondServer = new ScriptedServer())
+            using (var thirdServer = new ScriptedServer())
+            {
+                var servers = new Dictionary<SessionSettings, ScriptedServer>
+                {
+                    { new SessionSettings { Account = "one", CharacterIndex = 0 }, firstServer },
+                    { new SessionSettings { Account = "two", CharacterIndex = 0 }, secondServer },
+                    { new SessionSettings { Account = "three", CharacterIndex = 0 }, thirdServer },
+                };
+
+                var log = new NamedLog();
+                var manager = new SessionManager(servers.Keys.ToList(), session => ServerScript.Options(servers[session]), TimeSpan.Zero, log.Create);
+
+                var running = manager.RunAsync();
+                await Task.WhenAll(servers.Values.Select(WorldScript.ServeEntryAsync));
+                await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "the sessions to be in the world");
+
+                manager.Execute("/quit 60");
+                await WorldScript.ServeLogoutAsync(firstServer);
+
+                var second = WorldScript.ServeLogoutAsync(secondServer);
+                await Task.Delay(300);
+                Assert.IsFalse(second.IsCompleted, "The second session logged out before its turn.");
+
+                manager.Execute("/quit 0.2");
+                await second;
+                var clock = Stopwatch.StartNew();
+                await WorldScript.ServeLogoutAsync(thirdServer);
+
+                Assert.IsTrue(clock.Elapsed >= TimeSpan.FromMilliseconds(150), $"The third logged out {clock.Elapsed.TotalMilliseconds:F0} ms after the second.");
+                Assert.AreEqual(0, await running.WaitAsync(timeout));
+                Assert.IsTrue(log.Has("[cli] Information: Logging out 3 sessions, 60 s apart"), string.Join(" | ", log.Entries));
+                Assert.IsTrue(log.Has("[cli] Information: Logging out the rest 0.2 s apart"));
+            }
+        }
+
+        [TestMethod]
+        public async Task ASessionDroppedWhileItWaitsToLogOut_DoesntLogInAgain()
+        {
+            using (var firstServer = new ScriptedServer())
+            using (var secondServer = new ScriptedServer())
+            {
+                var one = new SessionSettings { Account = "one", CharacterIndex = 0 };
+                var two = new SessionSettings { Account = "two", CharacterIndex = 0 };
+                var logins = 0;
+
+                var manager = new SessionManager(new[] { one, two }, session =>
+                {
+                    Interlocked.Increment(ref logins);
+                    return ServerScript.Options(session == one ? firstServer : secondServer);
+                }, TimeSpan.Zero, new NamedLog().Create, firstRetryWait: TimeSpan.Zero);
+
+                var running = manager.RunAsync();
+                await Task.WhenAll(WorldScript.ServeEntryAsync(firstServer), WorldScript.ServeEntryAsync(secondServer));
+                await WorldScript.WaitForAsync(() => manager.Sessions.All(session => session.Status == SessionStatus.InWorld), "both sessions to be in the world");
+
+                manager.Execute("/quit 60");
+                await WorldScript.ServeLogoutAsync(firstServer);
+                await secondServer.DisconnectAsync();
+
+                // It ends with its connection, without waiting its turn to log out.
+                Assert.AreEqual(0, await running.WaitAsync(timeout));
+                Assert.AreEqual(2, Volatile.Read(ref logins));
             }
         }
 

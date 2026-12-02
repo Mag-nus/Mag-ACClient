@@ -40,6 +40,7 @@ namespace Mag_ACClient.Cli
         private readonly ILogger scriptLogger;
         private readonly TimeProvider timeProvider;
         private readonly CancellationTokenSource stop = new CancellationTokenSource();
+        private readonly CancellationTokenSource noMoreLogins = new CancellationTokenSource();
 
         // One script is stopped or started at a time, whether a login, a drop or /script asks for it.
         private readonly SemaphoreSlim scriptChange = new SemaphoreSlim(1, 1);
@@ -111,7 +112,17 @@ namespace Mag_ACClient.Cli
         /// </summary>
         public void LogOut()
         {
+            noMoreLogins.Cancel();
             stop.Cancel();
+        }
+
+        /// <summary>
+        /// Lets the session log in no more: one that is waiting to log in again ends, and one that is connected stays until it is logged out or
+        /// loses its connection.
+        /// </summary>
+        public void StopLoggingIn()
+        {
+            noMoreLogins.Cancel();
         }
 
         /// <summary>
@@ -121,7 +132,7 @@ namespace Mag_ACClient.Cli
         {
             try
             {
-                while (!stop.IsCancellationRequested && await RunOnceAsync().ConfigureAwait(false))
+                while (!noMoreLogins.IsCancellationRequested && await RunOnceAsync().ConfigureAwait(false) && !noMoreLogins.IsCancellationRequested)
                 {
                     status = (int)SessionStatus.WaitingToLogIn;
 
@@ -130,7 +141,7 @@ namespace Mag_ACClient.Cli
 
                     try
                     {
-                        await Task.Delay(wait, timeProvider, stop.Token).ConfigureAwait(false);
+                        await Task.Delay(wait, timeProvider, noMoreLogins.Token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {

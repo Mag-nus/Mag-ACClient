@@ -24,6 +24,11 @@ namespace Mag_ACClient.Cli
         private readonly TimeProvider timeProvider;
         private readonly CancellationTokenSource quit = new CancellationTokenSource();
 
+        // Once quitting: the time between one logout and the next, and what cuts a wait for a turn short when that time is changed.
+        private readonly Lock quitGate = new Lock();
+        private TimeSpan? logoutDelay;
+        private CancellationTokenSource logoutDelayChanged;
+
         /// <param name="createOptions">Makes the options of a session's client, each time it logs in.</param>
         /// <param name="launchDelay">The time between one login and the next, whether it is a session's first or one after a drop.</param>
         /// <param name="createLogger">
@@ -97,14 +102,31 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Logs every session out, and starts no more.
+        /// Starts no more sessions, and logs out the ones that are connected one at a time, in the order they started.
+        /// Asked again, it changes the time between logouts for the sessions that are left.
         /// </summary>
-        public void Quit()
+        /// <param name="delay">The time between one session's logout and the next, or null for the launch delay.</param>
+        public void Quit(TimeSpan? delay = null)
         {
-            quit.Cancel();
+            var pace = delay ?? launchDelay;
+            CancellationTokenSource changed;
 
-            foreach (var runner in runners)
-                runner.LogOut();
+            lock (quitGate)
+            {
+                changed = logoutDelayChanged;
+                logoutDelay = pace;
+                logoutDelayChanged = new CancellationTokenSource();
+            }
+
+            if (changed != null)
+            {
+                log.LogInformation("Logging out the rest {Seconds:0.#} s apart", pace.TotalSeconds);
+                changed.Cancel();
+                return;
+            }
+
+            quit.Cancel();
+            _ = LogOutOneAtATimeAsync(pace);
         }
 
         /// <summary>
@@ -136,13 +158,85 @@ namespace Mag_ACClient.Cli
                     break;
 
                 case ConsoleCommandKind.Quit:
-                    Quit();
+                    Quit(command.Delay);
                     break;
 
                 case ConsoleCommandKind.Logout:
                     LogOut(command);
                     break;
             }
+        }
+
+        /// <summary>
+        /// Logs the sessions out in the order they started, with the time between logouts after each one that was connected.
+        /// </summary>
+        private async Task LogOutOneAtATimeAsync(TimeSpan pace)
+        {
+            // The retail client has one character to log out.
+            // Spacing the logouts of many is this client's own, as spacing their logins is: the server isn't asked to save them all at once.
+            foreach (var runner in runners)
+                runner.StopLoggingIn();
+
+            var connected = 0;
+            foreach (var runner in runners)
+                connected += IsConnected(runner) ? 1 : 0;
+
+            if (connected > 1)
+                log.LogInformation("Logging out {Count} sessions, {Seconds:0.#} s apart", connected, pace.TotalSeconds);
+
+            long? lastLogout = null;
+            foreach (var runner in runners)
+            {
+                // One that isn't connected has nothing to tell the server, so it ends without taking a turn.
+                if (!IsConnected(runner))
+                {
+                    runner.LogOut();
+                    continue;
+                }
+
+                if (lastLogout != null)
+                    await WaitForTurnAsync(lastLogout.Value).ConfigureAwait(false);
+
+                runner.LogOut();
+                lastLogout = timeProvider.GetTimestamp();
+            }
+        }
+
+        /// <summary>
+        /// Waits until the time between logouts has passed since the last one, as that time is now.
+        /// </summary>
+        private async Task WaitForTurnAsync(long lastLogout)
+        {
+            while (true)
+            {
+                TimeSpan pace;
+                CancellationToken changed;
+
+                lock (quitGate)
+                {
+                    pace = logoutDelay.Value;
+                    changed = logoutDelayChanged.Token;
+                }
+
+                var left = pace - timeProvider.GetElapsedTime(lastLogout);
+                if (left <= TimeSpan.Zero)
+                    return;
+
+                try
+                {
+                    await Task.Delay(left, timeProvider, changed).ConfigureAwait(false);
+                    return;
+                }
+                catch (OperationCanceledException)
+                {
+                    // /quit was typed again, with another time: the wait is worked out again.
+                }
+            }
+        }
+
+        private static bool IsConnected(SessionRunner runner)
+        {
+            return runner.Status == SessionStatus.LoggingIn || runner.Status == SessionStatus.InWorld;
         }
 
         private void LogOut(ConsoleCommand command)
