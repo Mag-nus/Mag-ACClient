@@ -383,6 +383,8 @@ namespace Mag_ACClient.Core.Tests
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
                     await FailAsync(client, "kind.lua", "world.nearest('dog')"));
+                Assert.AreEqual("option.lua:1: bad argument #1 to 'character.option' (an option's name as /config takes it, such as 'AutoRepeatAttack' expected, got string)",
+                    await FailAsync(client, "option.lua", "character.option('NotUsed1')"));
                 StringAssert.StartsWith(await FailAsync(client, "module.lua", "require('nosuch')"), "module.lua:1: module 'nosuch' not found: ");
                 StringAssert.StartsWith(await FailAsync(client, "outside.lua", "require('../outside')"), "outside.lua:1: bad argument #1 to 'require' (a module's name");
 

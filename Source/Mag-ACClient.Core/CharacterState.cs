@@ -21,6 +21,11 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class CharacterState
     {
+        // The options a character has until its description says otherwise: those of a new character.
+        // retail: PlayerModule::PlayerModule
+        private const CharacterOptions1 DefaultOptions1 = (CharacterOptions1)1355064650;
+        private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)9733888;
+
         private readonly Lock gate = new Lock();
 
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
@@ -156,6 +161,47 @@ namespace Mag_ACClient.Core
         {
             lock (gate)
                 return new Dictionary<Skill, SkillState>(skills);
+        }
+
+        /// <summary>
+        /// The character's options, the ones the retail client's options panel shows, as its last description gave them.
+        /// A server that changes them sends a new description, as ACE does for its /config command.
+        /// retail: PlayerModule::options_
+        /// </summary>
+        public CharacterOptions1 Options1
+        {
+            get
+            {
+                lock (gate)
+                    return description?.Options.Options1 ?? DefaultOptions1;
+            }
+        }
+
+        /// <summary>
+        /// The rest of the character's options.
+        /// retail: PlayerModule::options2_
+        /// </summary>
+        public CharacterOptions2 Options2
+        {
+            get
+            {
+                lock (gate)
+                    return description?.Options.Options2 ?? DefaultOptions2;
+            }
+        }
+
+        /// <summary>
+        /// Whether the character has the option on.
+        /// retail: PlayerModule::GetOption
+        /// </summary>
+        public bool HasOption(CharacterOptions1 option)
+        {
+            return (Options1 & option) == option;
+        }
+
+        public bool HasOption(CharacterOptions2 option)
+        {
+            return (Options2 & option) == option;
         }
 
         /// <summary>

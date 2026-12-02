@@ -198,6 +198,55 @@ namespace Mag_ACClient.Core.Tests
             }
         }
 
+        [TestMethod]
+        public async Task ACharacterNotSetToRepeatItsAttacks_StrikesOnce()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+                Assert.IsTrue(client.Combat.RepeatsAttacks);
+
+                // As ACE answers /config AutoRepeatAttack off.
+                await server.SendAsync(TestMessages.PlayerDescription(Character, 2, CharacterOptions1.Default & ~CharacterOptions1.AutoRepeatAttack));
+
+                var sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1);
+                await server.SendAsync(TestMessages.ObjectCreate(Olthoi, TestWorld.Here, new Vector3(2, 1, 1), Quaternion.Identity, sequences, "Olthoi Soldier",
+                    ItemType.Creature, ObjectDescriptionFlag.Attackable), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Olthoi) && !client.Combat.RepeatsAttacks, "the creature and the new options");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "once.lua", @"
+                    command_delay(0)
+                    print(character.option('AutoRepeatAttack'), character.option('autotarget'), character.option('HearGeneralChat'))
+                    print(character.option('HearPKDeaths'), character.option('HearPKDeath'), character.options().ShowTooltips)
+                    combat.mode('melee')
+                    print(combat.attack(world.nearest('monster')))");
+
+                await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout);
+                await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
+
+                // The one blow, and the attack is over without the client telling the server to stop.
+                await server.SendAsync(TestMessages.BlowLanded(Character, 3, "Olthoi Soldier", 120));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 4, GameEventType.AttackDone, writer => writer.Write(0u)));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script once.lua started",
+                    "[script] Information: false\ttrue\ttrue",
+                    "[script] Information: false\tfalse\ttrue",
+                    "[script] Information: true\tNone\t1",
+                    "[script] Information: Script once.lua finished",
+                }, log.Entries);
+
+                Assert.IsFalse(client.Combat.IsAttackPending);
+                await client.DisposeAsync();
+            }
+        }
+
         /// <summary>
         /// Starts a script, and gives it the server's messages as whoever runs a script does.
         /// </summary>

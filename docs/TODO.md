@@ -45,7 +45,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
 - [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more.
 - [ ] Scripts: `use` and `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
-- [ ] Read the character's options from its description, for the repeat-attacks option among others.
+- [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
 - [ ] Milestones 4–5 in the plan: movement, the remaining commands.
@@ -78,7 +78,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Object model: track objects by GUID from create, delete and position update messages (`ObjectTable`).
 - [x] Object model: follow pickups, who holds each item, and stack sizes.
 - [x] Object model: follow parenting, state, motion and appearance, and take a re-description part by part as retail does.
-- [ ] Object model: velocity and other property changes, and forget objects that leave view.
+- [x] Object model: forget objects that leave view, 25 s after, as retail does.
+- [ ] Object model: velocity and other property changes.
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
 - [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats).
@@ -93,7 +94,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
 - [ ] Items: use, give, split and merge stacks.
-- [ ] Combat and spellcasting.
+- [x] Combat: melee attacks (`GameClient.Combat`).
+- [ ] Missile attacks and spellcasting.
 
 ## Rendering and UI
 

@@ -88,6 +88,8 @@ namespace Mag_ACClient.Core.Scripting
             character["attribute"] = new LuaFunction("character.attribute", CharacterAttribute);
             character["skill"] = new LuaFunction("character.skill", CharacterSkill);
             character["knows_spell"] = new LuaFunction("character.knows_spell", CharacterKnowsSpell);
+            character["option"] = new LuaFunction("character.option", CharacterOption);
+            character["options"] = new LuaFunction("character.options", CharacterOptions);
             globals["character"] = character;
 
             var world = new LuaTable();
@@ -375,6 +377,27 @@ namespace Mag_ACClient.Core.Scripting
         private ValueTask<int> CharacterKnowsSpell(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             return Done(context.Return(client.Character.KnowsSpell((uint)Number(context, 0, "character.knows_spell"))));
+        }
+
+        private ValueTask<int> CharacterOption(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!CharacterOptionNames.TryParse(Text(context, 0, "character.option"), out var first, out var second))
+                throw Bad(context, 0, "character.option", "an option's name as /config takes it, such as 'AutoRepeatAttack'");
+
+            return Done(context.Return(first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second)));
+        }
+
+        private ValueTask<int> CharacterOptions(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var table = new LuaTable();
+
+            foreach (var name in CharacterOptionNames.All)
+            {
+                CharacterOptionNames.TryParse(name, out var first, out var second);
+                table[name] = first != 0 ? client.Character.HasOption(first) : client.Character.HasOption(second);
+            }
+
+            return Done(context.Return(table));
         }
 
         // ---------------------------------------------------------------- the world

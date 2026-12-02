@@ -54,7 +54,7 @@ namespace Mag_ACClient.Core
             Character = new CharacterState();
             Chat = new Chat(Session, Character, this.timeProvider);
             Inventory = new Inventory(Session, Objects);
-            Combat = new Combat(Session, Objects);
+            Combat = new Combat(Session, Objects, Character);
         }
 
         /// <summary>

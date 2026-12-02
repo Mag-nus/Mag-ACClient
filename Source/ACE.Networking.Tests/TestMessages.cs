@@ -75,15 +75,23 @@ namespace ACE.Networking.Tests
         }
 
         /// <summary>
-        /// A character's description with nothing in it but what the character carries.
+        /// A character's description with nothing in it but what the character carries, and a new character's options.
         /// It is the character's first event.
         /// </summary>
         public static byte[] PlayerDescription(uint characterId, params (uint Id, ContainerType Kind)[] carried)
         {
+            return PlayerDescription(characterId, 1, CharacterOptions1.Default, carried);
+        }
+
+        /// <summary>
+        /// A character's description with these options, as ACE sends it again when they are changed.
+        /// </summary>
+        public static byte[] PlayerDescription(uint characterId, uint stamp, CharacterOptions1 options, params (uint Id, ContainerType Kind)[] carried)
+        {
             return Build(GameMessageOpcode.GameEvent, writer =>
             {
                 writer.Write(characterId);
-                writer.Write(1u);
+                writer.Write(stamp);
                 writer.Write((uint)GameEventType.PlayerDescription);
 
                 // No properties, and a creature.
@@ -94,9 +102,9 @@ namespace ACE.Networking.Tests
                 writer.Write(0u);
                 writer.Write(1u);
 
-                // No options, and one empty spell bar.
+                // The options without any of the parts that follow them, and one empty spell bar.
                 writer.Write(0u);
-                writer.Write(0u);
+                writer.Write((uint)options);
                 writer.Write(0u);
 
                 writer.Write(carried.Length);

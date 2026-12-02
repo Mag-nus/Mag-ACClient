@@ -31,6 +31,7 @@ namespace Mag_ACClient.Core
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly CharacterState character;
         private readonly Lock gate = new Lock();
 
         private CombatMode mode = CombatMode.NonCombat;
@@ -42,10 +43,11 @@ namespace Mag_ACClient.Core
         private float? selectedHealth;
         private int kills;
 
-        internal Combat(ClientSession session, ObjectTable objects)
+        internal Combat(ClientSession session, ObjectTable objects, CharacterState character)
         {
             this.session = session;
             this.objects = objects;
+            this.character = character;
         }
 
         /// <summary>
@@ -61,11 +63,12 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Whether the character is set to repeat its attacks, which decides when an attack counts as over.
-        /// The retail client reads this from the character's options, which this client doesn't read yet; a new character has it on.
+        /// Whether the character's options have it repeat its attacks, which decides when an attack is over.
+        /// Like the retail client, this reads the option each time it matters, so a change made during an attack counts when the server next
+        /// says a blow is done.
         /// retail: PlayerModule::AutoRepeatAttack
         /// </summary>
-        public bool RepeatsAttacks { get; set; } = true;
+        public bool RepeatsAttacks => character.HasOption(CharacterOptions1.AutoRepeatAttack);
 
         /// <summary>
         /// Whether an attack is waiting for the server to say it is over, so that another wouldn't be sent.
@@ -209,6 +212,7 @@ namespace Mag_ACClient.Core
                 throw new ArgumentOutOfRangeException(nameof(power));
 
             TaskCompletionSource<AttackResult> request;
+            var repeats = RepeatsAttacks;
 
             lock (gate)
             {
@@ -225,7 +229,7 @@ namespace Mag_ACClient.Core
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
 
                 request = pending = new TaskCompletionSource<AttackResult>(async);
-                repeating = RepeatsAttacks;
+                repeating = repeats;
                 hits = 0;
                 evaded = 0;
             }
@@ -372,12 +376,15 @@ namespace Mag_ACClient.Core
             bool cancel;
             int landed;
             int missed;
+            var repeats = RepeatsAttacks;
 
             lock (gate)
             {
                 // An error ends a repeating attack, and the retail client then tells the server to stop.
                 cancel = error != WeenieError.None && repeating;
-                if (cancel)
+
+                // A character whose option was turned off during the attack isn't kept attacking, and nothing is sent for that.
+                if (cancel || !repeats)
                     repeating = false;
 
                 // Without an error a repeating attack goes on: the server begins the next blow by itself.

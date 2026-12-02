@@ -121,6 +121,8 @@ end
 | `character.attribute(name)` | The base number: `character.attribute("Strength")` |
 | `character.skill(name)` | `training` (`trained`, `specialized`, ...), `ranks` and `bonus`, by ACE's name for the skill: `"MeleeDefense"` |
 | `character.knows_spell(id)` | `true` or `false` |
+| `character.option(name)` | Whether the character has an option on, by the name `/config` takes: `character.option("AutoRepeatAttack")` |
+| `character.options()` | Every option, as a table of names to `true` or `false` |
 | `character.in_portal_space()` | `true` from the server's teleport until the character has arrived |
 
 **The world**
@@ -171,10 +173,11 @@ end
 | `combat.cancel()` | Tells the server to stop the attack |
 
 - `options` may have `height` (`"high"`, `"medium"`, `"low"`; medium if not given), `power` (0 to 1; 0.5 if not given) and `timeout` (20 if not given): the seconds an attack may go on with no blow reported. A fight in which blows keep coming is left to go on.
-- **One attack is usually one creature.** A character set to repeat its attacks, as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
+- **One attack is usually one creature.** A character set to repeat its attacks (`character.option("AutoRepeatAttack")`), as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
 - **A dead creature** has `combat.health()` at 0 when the attack ends. Its body stays a while and still looks like a creature, and an attack on it ends at once with no blow.
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
 - **The character can't walk.** Within 4 m the server strikes without it having to (ACE's `StickyDistance`). For a creature further off, the server waits for the character to come to it and says nothing more: at the timeout the script tells the server to stop and gets `false, "timed out"`.
+- A character not set to repeat strikes one blow, and the attack is over when the server says so.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
 - Missile and magic attacks aren't done.
 
@@ -234,7 +237,6 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Movement.** ACE moves an attacker to a target more than 4 m off and expects the client to walk there and report its position. Until the client does, a character fights only what comes to it, and the load test teleports to find more.
 - The functions marked "not yet" above: `use`, `give`, casting, trade, vendors, fellowships.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
-- The character's own repeat-attacks option. The client doesn't read the character's options yet and takes it to be on, as it is for a new character.
 - Events for a blow struck and a kill. A script has the counts, from `combat.attack` and `combat.kills()`.
 - Events for objects appearing and leaving, and for the character's own changes.
 - A pool of values that scripts share.

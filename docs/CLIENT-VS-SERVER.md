@@ -81,6 +81,7 @@ Client types are in `Client/Messages/`.
 | Enchantments | `Enchantment`, `EnchantmentRegistry` | `PropertiesEnchantmentRegistry` in `ACE.Entity.Models`; `Enchantment` and `EnchantmentRegistry` in ACE.Server `Network/Structure` | The same fields. ACE.Server's hold a `WorldObject` and a `Spell`, are built from a `Player`, and only write. |
 | Player description | `PlayerDescription` | `GameEventPlayerDescription` in ACE.Server | ACE writes from the `Player`. Its flags for the parts are private enums (`DescriptionPropertyFlag`, `DescriptionVectorFlag`). The client has them as private constants. |
 | Options | `PlayerOptions`, `Shortcut`, `GameplayOptionsReader` | `GameActionSetCharacterOptions`, `Structure/Shortcut` and `Enum/GenericQualitiesPackHeader` in ACE.Server | ACE reads the client's copy of the same structure. It stores gameplay options as the bytes left in the message; the client has to find where they end. |
+| Options' names | `CharacterOptionNames`, in `Mag-ACClient.Core` | `translateOptions` in ACE.Server `Command/Handlers/PlayerCommands` | The same names. The client's are the flags' own, but for `HearPKDeaths`; ACE's map them to its `CharacterOption` names. |
 | Carried and worn lists | `InventoryEntry`, `EquippedEntry` | None: written inline | |
 | A container's contents | `ContainerContents` | `GameEventViewContents` in ACE.Server | The client reads; ACE writes from a `Container`. |
 

@@ -284,7 +284,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
-3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, fight, trade.
+3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, missile attacks, trade.
 4. Movement, for scripts.
 5. Remaining slash commands, then trade and vendors.
 
