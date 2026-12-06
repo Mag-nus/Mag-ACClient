@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving and wearing items, examining, melee attacks, and answering the server's questions. It can't yet use, give, cast, trade or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, and answering the server's questions. It can't yet give, cast, trade or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
 
 ## Running one
 
@@ -161,6 +161,23 @@ end
   - A weapon goes in the hand. What is in the way is put in the pack first, one request at a time: the weapon in the hand, a shield if the new weapon needs both hands, or ammunition of the wrong kind.
   - Jewelry, shields and ammunition aren't done yet, and nor are stacks.
 
+**Using things**
+
+| Function | Does |
+|---|---|
+| `use(object)` | Uses an item the character carries, or a thing in the world such as a door or an NPC |
+| `use(object, target)` | Uses one thing on another: `use("Healing Kit", character.id())` |
+| `use(object, target, options)` | The same, with `{ timeout = 30 }` for how long to wait for the server's answer, 10 s if not given. With no target, `use(object, nil, options)` |
+
+- It waits for the server's answer and returns `true`, or `false` and why: the server's error (`"YoureTooBusy"`), `"timed out"`, or what the retail client says when it won't ask the server.
+- By name, each thing is the first match the character carries, or else the nearest match in the world.
+- **It sends what a double-click in the retail client sends, and nothing when that sends nothing:**
+  - A thing that takes a target isn't used without one (`"Choose a target for the Mana Stone"`), and the target has to be of a kind the thing works on (`"Cannot use the Mana Stone with the Rock"`).
+  - No use goes out while an item is being moved, or from when an attack is sent until the server says its first blow is over (`"You cannot move or use an item while attacking"`). A script that fights tries again.
+  - Uses go out at least 0.2 s apart. A use asked for sooner waits.
+  - Where a double-click wears, wields, takes off or picks up the item, `use` returns `false` and says so: that is `inventory.equip`, `dequip` and `pick_up`.
+- Where the retail client asks its player first, such as before a mana stone destroys an item, `use` doesn't ask: the script has decided.
+
 **Fighting**
 
 | Function | Does |
@@ -192,16 +209,16 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt logoff`, `/mt quit` | `logout()` | Done |
 | `/mt select[p] item` | `inventory.find`, `world.find`: a script holds what it found, and there is no selection | Done |
 | `/mt drop[p] item` | `inventory.drop(inventory.find(name))` | Done |
-| `/mt loot[p] item` | `inventory.pick_up(object)` for an item on the ground | Done. From a corpse or chest it needs `use`, to open it |
+| `/mt loot[p] item` | `inventory.pick_up(object)` for an item on the ground | Done. From a corpse or chest the script has to `use` it first, to open it: untested |
 | `/mt equip[p] item`, `/mt dequip[p] item` | `inventory.equip(name)`, `inventory.dequip(name)`, with `*` in the name for a partial match | Done for clothing, armor and weapons |
 | `/mt click yes`, `/mt click no` | `on("confirmation", ...)` | Done |
-| `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Not yet: Core doesn't send use |
+| `/mt use[p] item [on target]`, `usei`, `usel`, `use closestnpc` ... | `use(object)`, `use(object, target)`; `world.nearest("npc")` picks the target | Done |
 | `/mt give[p] item to target` | `give(item, target)` | Not yet |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | | Not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | | Not yet: Core can't move a character |
-| `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once `use` and movement are in |
+| `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once movement is in |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
 
 ## How it is built
@@ -235,7 +252,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **Movement.** ACE moves an attacker to a target more than 4 m off and expects the client to walk there and report its position. Until the client does, a character fights only what comes to it, and the load test teleports to find more.
-- The functions marked "not yet" above: `use`, `give`, casting, trade, vendors, fellowships.
+- The functions marked "not yet" above: `give`, casting, trade, vendors, fellowships.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
 - Events for a blow struck and a kill. A script has the counts, from `combat.attack` and `combat.kills()`.
 - Events for objects appearing and leaving, and for the character's own changes.

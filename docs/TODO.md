@@ -44,7 +44,8 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
 - [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more.
-- [ ] Scripts: `use` and `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
+- [x] Scripts: `use`, alone or on a target; `loadtest.lua` uses a mana charge with each `/buff`.
+- [ ] Scripts: `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
@@ -93,7 +94,10 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] Movement: send position and motion updates.
 - [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
-- [ ] Items: use, give, split and merge stacks.
+- [x] Items: use, alone or on a target (`GameClient.ItemUse`).
+- [ ] Use: taking from a container on the ground once it is open, the retail client's use that skips the double-click's rules (for a wielded caster), and its checks for trading and vendors.
+- [ ] Items: refuse a move while an attack is beginning, as the retail client does and as `ItemUse` does ("You cannot move or use an item while attacking").
+- [ ] Items: give, split and merge stacks.
 - [x] Combat: melee attacks (`GameClient.Combat`).
 - [ ] Missile attacks and spellcasting.
 

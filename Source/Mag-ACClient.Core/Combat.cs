@@ -36,6 +36,7 @@ namespace Mag_ACClient.Core
 
         private CombatMode mode = CombatMode.NonCombat;
         private TaskCompletionSource<AttackResult> pending;
+        private bool awaitingDone;
         private bool repeating;
         private int hits;
         private int evaded;
@@ -79,6 +80,20 @@ namespace Mag_ACClient.Core
             {
                 lock (gate)
                     return pending != null;
+            }
+        }
+
+        /// <summary>
+        /// Whether an attack has been sent that the server hasn't yet said is done, which is when the retail client moves and uses no item.
+        /// For a character that repeats its attacks that is only until the first blow is over, though the attack goes on.
+        /// retail: ACCWeenieObject::attackInProgress
+        /// </summary>
+        public bool IsAttackInProgress
+        {
+            get
+            {
+                lock (gate)
+                    return awaitingDone;
             }
         }
 
@@ -229,6 +244,7 @@ namespace Mag_ACClient.Core
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
 
                 request = pending = new TaskCompletionSource<AttackResult>(async);
+                awaitingDone = true;
                 repeating = repeats;
                 hits = 0;
                 evaded = 0;
@@ -271,6 +287,7 @@ namespace Mag_ACClient.Core
                 landed = hits;
                 missed = evaded;
                 pending = null;
+                awaitingDone = false;
                 repeating = false;
             }
 
@@ -380,6 +397,8 @@ namespace Mag_ACClient.Core
 
             lock (gate)
             {
+                awaitingDone = false;
+
                 // An error ends a repeating attack, and the retail client then tells the server to stop.
                 cancel = error != WeenieError.None && repeating;
 

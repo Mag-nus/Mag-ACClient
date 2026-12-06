@@ -27,6 +27,9 @@ namespace Mag_ACClient.Core.Scripting
         // How long an attack may go on with no blow reported before the script takes it to be over, unless the script says.
         private const double DefaultAttackTimeout = 20;
 
+        // How long the server has to answer a use before the script stops waiting, unless the script says.
+        private const double DefaultUseTimeout = 10;
+
         private readonly Script script;
         private readonly GameClient client;
         private readonly ILogger logger;
@@ -61,6 +64,7 @@ namespace Mag_ACClient.Core.Scripting
             globals["command_delay"] = new LuaFunction("command_delay", CommandDelay);
             globals["require"] = new LuaFunction("require", Require);
             globals["appraise"] = new LuaFunction("appraise", Appraise);
+            globals["use"] = new LuaFunction("use", Use);
 
             var log = new LuaTable();
             log["debug"] = new LuaFunction("log.debug", (context, _) => Log(context, LogLevel.Debug, "log.debug"));
@@ -519,6 +523,70 @@ namespace Mag_ACClient.Core.Scripting
             {
                 return context.Return(LuaValue.Nil, "the server didn't answer");
             }
+        }
+
+        /// <summary>
+        /// use(object) uses something, as the retail client does when its player double-clicks it, and use(object, target) uses one thing on
+        /// another: use(kit, character.id()).
+        /// By name, each is the first such thing the character carries, or else the nearest such thing.
+        /// It returns whether the server did it, and if not why: the server's error, or what the retail client says when it won't ask.
+        /// </summary>
+        private async ValueTask<int> Use(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!TryGetItem(context, 0, "use", ThingsToUse, "nothing carried or nearby", out var id, out var problem))
+                return context.Return(false, problem);
+
+            var hasTarget = context.HasArgument(1) && context.GetArgument(1).Type != LuaValueType.Nil;
+            var targetId = 0u;
+
+            if (hasTarget && !TryGetItem(context, 1, "use", ThingsToUse, "nothing carried or nearby", out targetId, out problem))
+                return context.Return(false, problem);
+
+            var options = Options(context, 2, "use");
+            var timeout = DefaultUseTimeout;
+
+            if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
+                throw Bad(context, 2, "use", "timeout as a number of seconds");
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            try
+            {
+                var result = await script.WaitOutOfTurnAsync(async token =>
+                {
+                    // A server may never answer, and a script that waited for it would do nothing more.
+                    using (var limit = CancellationTokenSource.CreateLinkedTokenSource(token))
+                    {
+                        limit.CancelAfter(TimeSpan.FromSeconds(timeout));
+
+                        return hasTarget
+                            ? await client.ItemUse.UseAsync(id, targetId, limit.Token).ConfigureAwait(false)
+                            : await client.ItemUse.UseAsync(id, limit.Token).ConfigureAwait(false);
+                    }
+                }).ConfigureAwait(false);
+
+                if (result.Succeeded)
+                    return context.Return(true);
+
+                return context.Return(false, result.Sent ? result.Error.ToString() : result.Message);
+            }
+            catch (OperationCanceledException) when (!script.StopToken.IsCancellationRequested)
+            {
+                return context.Return(false, "timed out");
+            }
+        }
+
+        /// <summary>
+        /// What a name given to use is looked for among: what the character carries, then what is around it, nearest first.
+        /// </summary>
+        private List<KnownObject> ThingsToUse()
+        {
+            var things = ObjectSearch.GetCarried(client.Objects);
+
+            foreach (var entry in ObjectSearch.GetNearby(client.Objects))
+                things.Add(entry.Object);
+
+            return things;
         }
 
         // ---------------------------------------------------------------- what the character carries

@@ -1,0 +1,361 @@
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+
+using ACE.Entity.Enum;
+using ACE.Networking.Client;
+using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.GameAction;
+using ACE.Networking.Common.GameEvent;
+using ACE.Networking.Common.GameMessages;
+
+namespace Mag_ACClient.Core
+{
+    /// <summary>
+    /// Uses things, as the retail client does when its player double-clicks them: an item the character carries, or something in the world such
+    /// as a door, and one thing on another, such as a mana stone on the character.<para />
+    /// The server answers every use, and nothing in an answer says which use it is for. They are taken in the order the uses were sent.
+    /// The server ends a spell cast with the same answer, so casting, when this client does it, has to wait its turn here too.
+    /// retail: ItemHolder::UseObject, ItemHolder::TargetAcquired, ClientUISystem::Handle_Item__UseDone
+    /// </summary>
+    public sealed class ItemUse
+    {
+        private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
+
+        // retail: ItemHolder::UseObject does nothing within 0.2 s of the last use. Here a use waits until then.
+        private static readonly TimeSpan leastBetweenUses = TimeSpan.FromSeconds(0.2);
+
+        // Where armor, clothing and jewelry go. retail: ItemHolder::DetermineUseResult
+        private const EquipMask Armor = (EquipMask)0x7E00;
+        private const EquipMask Clothing = (EquipMask)0x80001FF;
+        private const EquipMask Jewelry = (EquipMask)0x7C0F8000;
+
+        private readonly ClientSession session;
+        private readonly ObjectTable objects;
+        private readonly Inventory inventory;
+        private readonly Combat combat;
+        private readonly TimeProvider timeProvider;
+        private readonly long startTimestamp;
+        private readonly Lock gate = new Lock();
+
+        // The uses the server hasn't answered, oldest first. The retail client keeps only how many: ClientUISystem::m_cBusy
+        private readonly List<TaskCompletionSource<UseResult>> pending = new List<TaskCompletionSource<UseResult>>();
+
+        private TimeSpan? lastUse;
+
+        internal ItemUse(ClientSession session, ObjectTable objects, Inventory inventory, Combat combat, TimeProvider timeProvider)
+        {
+            this.session = session;
+            this.objects = objects;
+            this.inventory = inventory;
+            this.combat = combat;
+            this.timeProvider = timeProvider;
+            startTimestamp = timeProvider.GetTimestamp();
+        }
+
+        /// <summary>
+        /// Uses something that needs no target, and waits for the server's answer.
+        /// The retail client's player is asked first before using an altar that changes who may attack the character, or a rare item that is used
+        /// up. Here whoever calls has decided.
+        /// retail: ItemHolder::UseObject
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
+        public async Task<UseResult> UseAsync(uint objectId, CancellationToken cancellationToken = default)
+        {
+            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!objects.TryGet(objectId, out var item))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            var problem = WhyNotUsedNow(item);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            if ((item.Weenie.Usable & Usable.TargetMask) != 0)
+                return UseResult.Declined($"Choose a target for the {item.Name}");
+
+            if ((item.Weenie.Usable & Usable.No) != 0)
+                return UseResult.Declined($"The {item.Name} cannot be used");
+
+            return await SendAsync(GameActionType.Use, InventoryMessages.Use(objectId), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Uses one thing on another, and waits for the server's answer.
+        /// The retail client's player is asked first before a mana stone destroys an item for its mana, or a salvaging tool an item for its
+        /// material. Here whoever calls has decided.
+        /// retail: ItemHolder::UseObject, which has its player choose the target, then ItemHolder::TargetAcquired
+        /// </summary>
+        /// <param name="cancellationToken">Gives up waiting for the answer, which the retail client never does.</param>
+        public async Task<UseResult> UseAsync(uint objectId, uint targetId, CancellationToken cancellationToken = default)
+        {
+            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
+
+            if (!objects.TryGet(objectId, out var item))
+                return UseResult.Declined("The client doesn't know of that object.");
+
+            if (!objects.TryGet(targetId, out var target))
+                return UseResult.Declined("The client doesn't know of the target.");
+
+            var problem = WhyNotUsedNow(item);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            // The retail client uses such a thing at once, without a target.
+            if ((item.Weenie.Usable & Usable.TargetMask) == 0)
+                return UseResult.Declined($"The {item.Name} isn't used on a target.");
+
+            problem = WhyNotUsedOn(item, target);
+            if (problem != null)
+                return UseResult.Declined(problem);
+
+            // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
+            // this client doesn't follow once the stone is created, so that is left to the server.
+            return await SendAsync(GameActionType.UseWithTarget, InventoryMessages.UseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Takes the server's answers.
+        /// </summary>
+        internal void Process(InboundMessage message)
+        {
+            var data = message.Data.Span;
+
+            // The opcode, the character, the event's number, then which event it is.
+            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16
+                || BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != (uint)GameEventType.UseDone || !UseDone.TryParse(data, out var done))
+                return;
+
+            TaskCompletionSource<UseResult> answered;
+
+            lock (gate)
+            {
+                if (pending.Count == 0)
+                    return;
+
+                answered = pending[0];
+                pending.RemoveAt(0);
+            }
+
+            answered.TrySetResult(new UseResult(true, done.Error, null));
+        }
+
+        /// <summary>
+        /// Forgets the uses that belong to a world session that is over.
+        /// </summary>
+        internal void Reset()
+        {
+            TaskCompletionSource<UseResult>[] abandoned;
+
+            lock (gate)
+            {
+                abandoned = pending.ToArray();
+                pending.Clear();
+            }
+
+            foreach (var request in abandoned)
+                request.TrySetCanceled();
+        }
+
+        /// <summary>
+        /// Waits until 0.2 s after the last use. Each caller takes the next turn, so two uses asked for at once go out that far apart.
+        /// </summary>
+        private async Task WaitForTurnAsync(CancellationToken cancellationToken)
+        {
+            TimeSpan wait;
+
+            lock (gate)
+            {
+                var now = timeProvider.GetElapsedTime(startTimestamp);
+                var turnAt = lastUse is TimeSpan last && last + leastBetweenUses > now ? last + leastBetweenUses : now;
+
+                lastUse = turnAt;
+                wait = turnAt - now;
+            }
+
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait, timeProvider, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't ask the server to use a thing just now, whatever it is used on, or null.
+        /// retail: ItemHolder::UseObject, ACCWeenieObject::IsPlayerReadyToMakeInventoryRequest
+        /// </summary>
+        private string WhyNotUsedNow(KnownObject item)
+        {
+            if (inventory.IsRequestPending)
+                return "You can only move or use one item at a time";
+
+            if (combat.IsAttackInProgress)
+                return "You cannot move or use an item while attacking";
+
+            switch (DetermineUseResult(item))
+            {
+                case 2:
+                    return $"The retail client puts the {item.Name} in the pack when it is used: move it there instead.";
+
+                case 3:
+                case 4:
+                case 8:
+                    return $"The retail client puts the {item.Name} on when it is used: equip it instead.";
+
+                case 6:
+                    return $"The retail client opens its salvaging panel when the {item.Name} is used, which this client doesn't have.";
+
+                case 7:
+                    return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";
+            }
+
+            if (item.WieldLocation == EquipMask.None && LeastLimited(item.Weenie.Usable & Usable.SourceMask) == Usable.Wielded)
+                return $"You must wield the {item.Name} to use it";
+
+            return null;
+        }
+
+        /// <summary>
+        /// What the retail client does when its player uses a thing: 0 nothing, 1 uses it, 2 puts it in the pack, 3 wields it, 4 wears it,
+        /// 6 opens the salvaging panel, 7 begins a game, 8 wields it in the left hand.
+        /// What isn't here: a container on the ground that is open, whose items the retail client takes; a pack of spell components, which it
+        /// tells from other packs by the dat files; and 5, trading with another player, which is 0 here.
+        /// For 8 the retail client also uses the thing, if it can be used. Here it is only put on, like 3.
+        /// retail: ItemHolder::DetermineUseResult
+        /// </summary>
+        private int DetermineUseResult(KnownObject item)
+        {
+            var playerId = session.CharacterId;
+            var weenie = item.Weenie;
+            var isPack = (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || weenie.ItemsCapacity != 0 || weenie.ContainersCapacity != 0;
+
+            // Something loose in the world, or on the character.
+            if (item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && (item.WielderId == 0 || item.WielderId == playerId) && !isPack)
+                return 2;
+
+            if (IsOwnedByPlayer(item))
+            {
+                var isForTheHand = weenie.CombatUse != CombatUse.None || (weenie.Type & ItemType.Caster) != 0 || (weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
+                if (isForTheHand && item.WielderId != playerId)
+                    return (weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0 ? 8 : 3;
+
+                if (GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Armor) || GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Clothing)
+                    || GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Jewelry))
+                    return 4;
+
+                if ((weenie.Type & ItemType.TinkeringTool) != 0)
+                    return 6;
+            }
+            else if ((weenie.Type & ItemType.Gameboard) != 0)
+            {
+                return 7;
+            }
+
+            return (weenie.Usable & Usable.No) == 0 ? 1 : 0;
+        }
+
+        private static bool GoesWhereNothingIs(EquipMask valid, EquipMask location, EquipMask places)
+        {
+            return (valid & places) != 0 && (location & places) == 0;
+        }
+
+        /// <summary>
+        /// Why the retail client wouldn't ask the server to use a thing on a target, or null.
+        /// retail: ItemHolder::TargetCompatibleWithObject
+        /// </summary>
+        private string WhyNotUsedOn(KnownObject item, KnownObject target)
+        {
+            var uses = item.Weenie.Usable & Usable.SourceMask;
+            var targetUses = (Usable)((uint)(item.Weenie.Usable & Usable.TargetMask) >> 16);
+
+            if (!IsOwnedByPlayer(item))
+            {
+                switch (LeastLimited(uses))
+                {
+                    case Usable.Contained:
+                        return $"You must own the {item.Name} to use it";
+
+                    case Usable.Wielded:
+                        return $"You must wield the {item.Name} to use it";
+                }
+            }
+
+            // The character is its own, so these are about something else.
+            if (!IsOwnedByPlayer(target))
+            {
+                switch (LeastLimited(targetUses))
+                {
+                    case Usable.Contained:
+                        return $"You can't use the {item.Name} on what you don't own";
+
+                    case Usable.Wielded:
+                        return $"You can't use the {item.Name} on what you aren't wielding";
+                }
+            }
+
+            if (target.Id == session.CharacterId && (targetUses & Usable.Self) == 0)
+                return $"Cannot use the {item.Name} on yourself";
+
+            if ((target.Weenie.Type & item.Weenie.TargetType) == 0)
+                return $"Cannot use the {item.Name} with the {target.Name}";
+
+            return null;
+        }
+
+        /// <summary>
+        /// The widest of the ways a thing may be used or used on: from afar, in view, carried, wielded.
+        /// retail: ItemUses::GetLeastLimitedSourceUse, ItemUses::GetLeastLimitedTargetUse
+        /// </summary>
+        private static Usable LeastLimited(Usable uses)
+        {
+            if ((uses & Usable.Remote) != 0)
+                return Usable.Remote;
+
+            if ((uses & Usable.Viewed) != 0)
+                return Usable.Viewed;
+
+            if ((uses & Usable.Contained) != 0)
+                return Usable.Contained;
+
+            if ((uses & Usable.Wielded) != 0)
+                return Usable.Wielded;
+
+            return uses & Usable.Self;
+        }
+
+        /// <summary>
+        /// Whether a thing is the character, or on it: in its pack or a side pack, or worn.
+        /// retail: ACCWeenieObject::IsOwnedByPlayer
+        /// </summary>
+        private bool IsOwnedByPlayer(KnownObject thing)
+        {
+            var playerId = session.CharacterId;
+
+            if (thing.Id == playerId || thing.ContainerId == playerId || thing.WielderId == playerId)
+                return true;
+
+            return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
+        }
+
+        private async Task<UseResult> SendAsync(GameActionType action, byte[] arguments, CancellationToken cancellationToken)
+        {
+            var request = new TaskCompletionSource<UseResult>(async);
+
+            lock (gate)
+                pending.Add(request);
+
+            try
+            {
+                session.SendGameAction(action, arguments);
+                return await request.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                // A use that wasn't sent, or is given up on, has no answer to wait for. Left here it would take the answer to the next.
+                lock (gate)
+                    pending.Remove(request);
+
+                throw;
+            }
+        }
+    }
+}

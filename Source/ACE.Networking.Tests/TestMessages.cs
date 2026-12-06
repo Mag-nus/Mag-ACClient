@@ -263,7 +263,8 @@ namespace ACE.Networking.Tests
         /// what a client goes by to wield or wear it.</param>
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
             ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
-            CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc)
+            CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc, Usable usable = Usable.Undef,
+            ItemType targetType = ItemType.None)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -287,6 +288,12 @@ namespace ACE.Networking.Tests
                 if (combatUse != CombatUse.None)
                     flags |= WeenieHeaderFlag.CombatUse;
 
+                if (usable != Usable.Undef)
+                    flags |= WeenieHeaderFlag.Usable;
+
+                if (targetType != ItemType.None)
+                    flags |= WeenieHeaderFlag.TargetType;
+
                 if (validLocations != EquipMask.None)
                     flags |= WeenieHeaderFlag.ValidLocations;
 
@@ -301,6 +308,12 @@ namespace ACE.Networking.Tests
                 writer.Write(0u);
 
                 writer.Write(value);
+
+                if (usable != Usable.Undef)
+                    writer.Write((uint)usable);
+
+                if (targetType != ItemType.None)
+                    writer.Write((uint)targetType);
 
                 if (combatUse != CombatUse.None)
                     writer.Write((byte)combatUse);

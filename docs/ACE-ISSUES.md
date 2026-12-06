@@ -119,6 +119,14 @@ The entries were last read against ACE's `origin/master` at `8c006611f`, on 2026
 - **Impact:** `/config HearRoleplayChat on` answers "Unknown character option: HearRoleplayChat", so that option can't be set with the command. The other 52 names in the table map to the option whose flag has that name, or `HearPKDeath` for `HearPKDeaths`.
 - **Fix and ease:** trivial: spell it `ListenToRoleplayChat`, or pass `ignoreCase: true`.
 
+## 15. Using an object the server doesn't know, while trading, throws
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `c5a9ad07e`. Not run.
+- **ACE:** `Player.HandleActionUseItem` (`Player_Use.cs:188`) takes `item` from `FindObject`, which returns null for an ID it doesn't find, and calls `item.IsBeingTradedOrContainsItemBeingTraded` when `IsTrading`, three lines before its own `if (item != null)`.
+- **Retail:** not involved. The retail client uses only objects it knows, but an object can be gone from the server by the time the use arrives.
+- **Impact:** a `NullReferenceException` in the action handler for a player with a trade window open, and no `UseDone` for that use, so the retail client's busy count stays up. What ACE does with the exception isn't traced.
+- **Fix and ease:** trivial: test `item != null` first. `HandleActionUseWithTarget` already returns before its trade check when either object is missing.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

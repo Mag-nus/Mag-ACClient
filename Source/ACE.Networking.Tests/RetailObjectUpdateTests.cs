@@ -43,6 +43,10 @@ namespace ACE.Networking.Tests
             public int ItemsPutInContainers;
             public int ItemsWielded;
             public int ItemsDropped;
+            public int Uses;
+            public int UsesOnATarget;
+            public int UsesDone;
+            public int UsesDoneWithAnError;
             public int AppraisalRequests;
 
             public int ModeChanges;
@@ -87,7 +91,8 @@ namespace ACE.Networking.Tests
                 Console.WriteLine($"  {Appraisals} appraisals ({AppraisalsThatFailed} failed): {AppraisalsOfCreatures} of creatures, {AppraisalsOfWeapons} with a weapon, " +
                     $"{AppraisalsOfArmor} with armor; {MoveFailures} item moves refused");
                 Console.WriteLine($"  sent, each rebuilt byte for byte: {ItemsPutInContainers} items put in containers, {ItemsWielded} wielded, {ItemsDropped} dropped; " +
-                    $"{AppraisalRequests} appraisal requests");
+                    $"{AppraisalRequests} appraisal requests, {Uses} uses and {UsesOnATarget} uses on a target; received: {UsesDone} uses done " +
+                    $"({UsesDoneWithAnError} with an error)");
                 Console.WriteLine($"  {Questions} yes-or-no questions and {QuestionsWithdrawn} withdrawn; {Answers} answers, each rebuilt byte for byte");
                 Console.WriteLine($"  fighting, sent and rebuilt byte for byte: {ModeChanges} combat mode changes, {MeleeAttacks} melee attacks " +
                     $"({MeleeAttacksRightAfterAMovementState} right after a movement state, {MeleeAttacksAtHalfPower} at half power), {AttackCancels} cancels, " +
@@ -262,6 +267,12 @@ namespace ACE.Networking.Tests
                         totals.AttacksDone++;
                         totals.AttacksDoneWithAnError += done.Error != WeenieError.None ? 1 : 0;
                     }
+                    else if (type == GameEventType.UseDone)
+                    {
+                        Assert.IsTrue(UseDone.TryParse(data, out var used, out length), $"use done, {where}");
+                        totals.UsesDone++;
+                        totals.UsesDoneWithAnError += used.Error != WeenieError.None ? 1 : 0;
+                    }
                     else if (type == GameEventType.AttackerNotification)
                     {
                         // The creature's name, the kind of damage, the part of its health taken as a double, the damage, whether it was critical, and
@@ -388,6 +399,18 @@ namespace ACE.Networking.Tests
                     Assert.AreEqual(4, arguments.Length, where);
                     rebuilt = InventoryMessages.DropItem(BitConverter.ToUInt32(arguments));
                     totals.ItemsDropped++;
+                    break;
+
+                case GameActionType.Use:
+                    Assert.AreEqual(4, arguments.Length, where);
+                    rebuilt = InventoryMessages.Use(BitConverter.ToUInt32(arguments));
+                    totals.Uses++;
+                    break;
+
+                case GameActionType.UseWithTarget:
+                    Assert.AreEqual(8, arguments.Length, where);
+                    rebuilt = InventoryMessages.UseWithTarget(BitConverter.ToUInt32(arguments), BitConverter.ToUInt32(arguments.Slice(4)));
+                    totals.UsesOnATarget++;
                     break;
 
                 case GameActionType.ConfirmationResponse:

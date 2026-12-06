@@ -10,14 +10,19 @@
 -- The least time between two things sent to the server, in seconds.
 command_delay(0.1)
 
-local BUFF_EVERY = 2 * 3600 + 50 * 60   -- seconds between /buff
+local BUFF_EVERY = 2 * 3600 + 50 * 60   -- seconds between /buff, each with a use of the mana charge. Both are also done at the start
+local MANA_CHARGE = "Upgraded Eternal Mana Charge"   -- an item in the pack, used on the character to fill what it wears with mana;
+                                        -- nil for none
+local MANA_CHARGE_TRIES = 30            -- times to try to use it, a second apart, when an attack is in the way
 local MOVE_EVERY = 6 * 3600             -- seconds between trips to the hunting ground
 local MOVE_COMMAND = "/teletoolthoi"    -- the server command that takes the character there
 
 -- The character can't walk yet. Within 4 m the server strikes without it having to; further off the server waits for it to come,
 -- and the attack never ends. So only what is already close is attacked, and when nothing has been for a while the character is
 -- sent to the hunting ground again, where it lands somewhere new.
-local ATTACK_RANGE = 2                  -- meters: a creature further off than this is left alone. Attacks at up to 3.5 m have worked
+-- The distance is the client's, center to center, from where the server last said the creature was. A creature fighting the
+-- character can stand 2 m or more off by it, and one near the limit may be further for the server: that attack times out.
+local ATTACK_RANGE = 4                  -- meters: a creature further off than this is left alone. ACE's StickyDistance
 local MOVE_WHEN_IDLE_FOR = 600          -- seconds with nothing to attack before going to the hunting ground again; 0 for never.
                                         -- Creatures can take a while to spawn, depending on the place
 local ATTACK_TIMEOUT = 20               -- seconds an attack may go on with no blow struck before it is given up
@@ -109,6 +114,42 @@ local function gear_up()
     end
 
     log.warn("no weapon to wield: looked for " .. table.concat(WEAPONS, ", "))
+end
+
+-- Uses the mana charge on the character.
+-- Like the retail client, this one uses nothing from when it sends an attack until the server says the first blow is over, and the
+-- character is nearly always fighting. So a use that is refused for that is tried again.
+local function charge_items()
+    if not MANA_CHARGE then
+        return
+    end
+
+    local why
+
+    for _ = 1, MANA_CHARGE_TRIES do
+        local ok
+        ok, why = use(MANA_CHARGE, character.id())
+
+        -- ActionCancelled is ACE's answer when nothing the character wears needs mana.
+        if ok or why == "ActionCancelled" then
+            log.debug("used the " .. MANA_CHARGE .. (ok and "" or ": nothing needed mana"))
+            return
+        end
+
+        if not (why:find("while attacking") or why:find("one item at a time") or why == "timed out") then
+            break
+        end
+
+        sleep(1)
+    end
+
+    log.warn("couldn't use the " .. MANA_CHARGE .. ": " .. tostring(why))
+end
+
+-- Buffs the character, and fills what it wears with mana.
+local function buff()
+    command("/buff")
+    charge_items()
 end
 
 local travelling = false   -- true while the character is on its way, so that two trips aren't started at once
@@ -307,11 +348,11 @@ end
 
 gear_up()
 
-command("/buff")
+buff()
 go_hunting()
 
 -- every(seconds, function) calls the function again and again, while the loop below waits.
-every(BUFF_EVERY, function() command("/buff") end)
+every(BUFF_EVERY, buff)
 every(MOVE_EVERY, go_hunting)
 
 every(REPORT_EVERY, function()

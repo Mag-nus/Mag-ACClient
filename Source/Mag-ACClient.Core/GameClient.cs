@@ -55,6 +55,7 @@ namespace Mag_ACClient.Core
             Chat = new Chat(Session, Character, this.timeProvider);
             Inventory = new Inventory(Session, Objects);
             Combat = new Combat(Session, Objects, Character);
+            ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
         }
 
         /// <summary>
@@ -88,6 +89,11 @@ namespace Mag_ACClient.Core
         /// The character's combat mode and its attacks.
         /// </summary>
         public Combat Combat { get; }
+
+        /// <summary>
+        /// Uses items and things in the world.
+        /// </summary>
+        public ItemUse ItemUse { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -234,6 +240,7 @@ namespace Mag_ACClient.Core
                 Chat.Process(message);
                 Inventory.Process(message);
                 Combat.Process(message);
+                ItemUse.Process(message);
                 TakeAppraisal(message);
                 messages.Writer.TryWrite(message);
             }
@@ -274,6 +281,7 @@ namespace Mag_ACClient.Core
         {
             Inventory.Reset();
             Combat.Reset();
+            ItemUse.Reset();
 
             lock (appraisalGate)
             {
