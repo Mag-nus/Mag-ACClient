@@ -137,7 +137,7 @@ namespace Mag_ACClient.Core.Tests
 
             // What isn't given has its default.
             var defaults = Parse("-host", "a");
-            Assert.AreEqual(TimeSpan.FromSeconds(5), defaults.LaunchDelay);
+            Assert.AreEqual(TimeSpan.FromSeconds(2), defaults.LaunchDelay);
             Assert.IsNull(defaults.LogLevel);
             Assert.IsNull(defaults.Port);
             Assert.IsNull(defaults.LocalPort);

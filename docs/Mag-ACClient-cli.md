@@ -89,7 +89,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
-| `launch-delay` | | yes | Seconds between starting one session and the next. 5 by default. |
+| `launch-delay` | | yes | Seconds between starting one session and the next. 2 by default. |
 | `login-only` | | no | Each session logs in, gets the account's characters and logs off from character selection, as the retail client does when its player quits there. For making sure accounts exist: ACE creates one at its first login. No character or script is needed, and a script is refused. |
 | `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
 

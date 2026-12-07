@@ -36,7 +36,7 @@ namespace Mag_ACClient.Cli.Tests
             Assert.AreEqual("secret", plan.Sessions[0].Password);
             Assert.AreEqual("Bob", plan.Sessions[0].Character);
             Assert.AreEqual(0, plan.Sessions[0].LocalPort);
-            Assert.AreEqual(TimeSpan.FromSeconds(5), plan.LaunchDelay);
+            Assert.AreEqual(TimeSpan.FromSeconds(2), plan.LaunchDelay);
             Assert.AreEqual(0, plan.Warnings.Count);
 
             var options = plan.CreateOptions(plan.Sessions[0]);

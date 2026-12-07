@@ -141,7 +141,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// How long after starting one session the next is started.
         /// </summary>
-        public TimeSpan LaunchDelay { get; private set; } = TimeSpan.FromSeconds(5);
+        public TimeSpan LaunchDelay { get; private set; } = TimeSpan.FromSeconds(2);
 
         /// <summary>
         /// Reads a command line.

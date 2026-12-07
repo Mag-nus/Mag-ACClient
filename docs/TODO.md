@@ -43,7 +43,7 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
-- [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more.
+- [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more. It needs ACE's physics as a library: [ACE.Physics-migration.md](ACE.Physics-migration.md).
 - [x] Scripts: `use`, alone or on a target; `loadtest.lua` uses a mana charge with each `/buff`.
 - [ ] Scripts: `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
 - [x] Read the character's options from its description, for the repeat-attacks option among others.

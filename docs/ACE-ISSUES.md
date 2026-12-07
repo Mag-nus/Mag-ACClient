@@ -127,6 +127,20 @@ The entries were last read against ACE's `origin/master` at `8c006611f`, on 2026
 - **Impact:** a `NullReferenceException` in the action handler for a player with a trade window open, and no `UseDone` for that use, so the retail client's busy count stays up. What ACE does with the exception isn't traced.
 - **Fix and ease:** trivial: test `item != null` first. `HandleActionUseWithTarget` already returns before its trade check when either object is missing.
 
+## 16. Three defects in physics code that only a client would run
+
+- **Status:** Latent. Confirmed by reading ACE's `origin/master` at `c5a9ad07e` and the decompilation. Not run: nothing outside the physics folder calls `ConstrainTo`, `InterpolateTo`, `MoveOrTeleport` or `set_state`.
+- **ACE:**
+  - `ConstraintManager.adjust_offset` ends with `ConstraintPosOffset = offset.Origin.Length();`.
+  - `InterpolationManager`: nothing creates `PositionQueue`. `adjust_offset(AFrame frame, ...)` takes a struct by value, so its `frame = offset` is lost. `UseTime`'s loop starts at `ElementAt(PositionQueue.Count)`.
+  - `PhysicsObj.set_state` never assigns the new state, and passes the old one to `set_nodraw` and `set_hidden`.
+- **Retail:**
+  - `ConstraintManager::adjust_offset` adds the offset's length to `constraint_pos_offset`: the leash measures how far the object has moved since the server's last position.
+  - `InterpolationManager::adjust_offset` takes a `Frame *`.
+  - `CPhysicsObj::set_state` stores `new_state` before anything else.
+- **Impact:** none on the server. In a client, the leash would never tighten, the first interpolated position would throw, and a state change from the server would be lost.
+- **Fix and ease:** easy. They are fixed in phase 3 of [ACE.Physics-migration.md](ACE.Physics-migration.md), with the rest of the client's paths, which [ACE.Physics.md](ACE.Physics.md#where-the-port-stands-for-a-client) lists.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

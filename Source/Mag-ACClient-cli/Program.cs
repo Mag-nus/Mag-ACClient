@@ -27,7 +27,7 @@ namespace Mag_ACClient.Cli
   -script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
   -accounts <file>           Many sessions: a file of account,password,character,script lines.
   -clients <n>               How many of the file's accounts to use.
-  -launch-delay <seconds>    The time between starting one session and the next. 5 if not given.
+  -launch-delay <seconds>    The time between starting one session and the next. 2 if not given.
   -login-only                Each session logs in, sees its characters and logs off, without entering the world.
   -outport, -q <port>        The local UDP port, or the first of them.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
