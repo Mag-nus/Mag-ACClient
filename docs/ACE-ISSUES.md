@@ -141,6 +141,20 @@ The entries were last read against ACE's `origin/master` at `8c006611f`, on 2026
 - **Impact:** none on the server. In a client, the leash would never tighten, the first interpolated position would throw, and a state change from the server would be lost.
 - **Fix and ease:** easy. They are fixed in phase 3 of [ACE.Physics-migration.md](ACE.Physics-migration.md), with the rest of the client's paths, which [ACE.Physics.md](ACE.Physics.md#where-the-port-stands-for-a-client) lists.
 
+## 17. Three trade events carry other values than retail's
+
+- **Status:** Confirmed by reading ACE's `origin/master` at `a3e62c01f`, and by the trades in 89 captures: `pcaps-20170203071513`, `pcaps2-20170203071709` and `Tiderius-playthrough-early-level-pcap-2017-01` in `02-03-2017`, and `CatDevnull-01-30-2107-Aerbax-Citadel` in `02-02-2017`. `RetailTradeTests` in `Mag-ACClient.Core.Tests` prints these counts for a folder named in `ACE_CAPTURE_SWEEP`.
+- **ACE:**
+  - `GameEventRegisterTrade` writes 0 for the trade's stamp.
+  - After a trade goes through, `Player.FinalizeTrade` sends each player a `GameEventResetTrade` that names that player (`HandleActionResetTrade(Guid)`).
+  - `GameEventCloseTrade` writes an `EndTradeReason`: 1 by default, which is every close a player asks for, and 2 on entering combat. Its third value, `Canceled = 0x51`, is unused.
+- **Retail:**
+  - The stamp is a double that isn't 0 in the trades looked at (`5349DEB60202C041` on the wire in the CatDevnull capture). The client keeps it (`Trade::Register`) and sends it back when it accepts (`Trade::Pack`).
+  - Of 64 resets, the 53 that come straight after an acceptance all name nobody: the source is 0. The other 11 all name a player.
+  - Of 80 closes, the 34 that follow the capture's own player closing the trade all carry `0x451`, which is `WeenieError.TradeClosed`. Of the other 46, 32 carry 2 and 14 carry `0x451`. None carries 1 or `0x51`. What sets 2 apart wasn't traced.
+- **Impact:** nothing a retail player sees. The client only stores the stamp, and its trade window ignores the reset's source and the close's reason (`gmSecureTradeUI::RecvNotice_ResetTrade`, `RecvNotice_CloseTrade`). Decal hands both to plugins (`ResetTradeEventArgs.TraderId`, `EndTradeEventArgs.ReasonId`). ACE reads the stamp in `GameActionAcceptTrade` and drops it.
+- **Fix and ease:** easy for two of them: 0 as the reset's source after a trade that went through, and `0x451` for a close a player asked for. ACE's `0x51` may be that `0x451` with a digit lost. When retail closes with 2, and what its stamp counts, aren't known.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

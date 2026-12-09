@@ -103,7 +103,7 @@ The character runs one Lua script at a time, the same scripts the CLI runs. [Scr
 
 - `-script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
 - What it prints is in the log view, under `<account>/script`, with how it started and ended.
-- A script with a handler for the server's questions answers them, and no box is shown.
+- A script with a handler for the server's questions gets them first, and no box is shown for one it answers. One its handler returns nothing for is put to the player.
 - A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script.
 
 ## The windows file
@@ -178,7 +178,7 @@ Colors aren't in the file yet.
   - A lost connection, logging in again, and quitting.
   - The log's view, and the screen rearranging when the terminal changes shape.
 - **The built program in a pseudo-terminal**, on Linux: it took the terminal's other screen, drew, took Ctrl+Q and Enter as keys, and gave the terminal back.
-- **A script, against the scripted server:** the command line's script started in the world, answered a question with no box shown, and was asked about, stopped and replaced by typing; one that called `logout()` went back to the characters.
+- **A script, against the scripted server:** the command line's script started in the world, answered a question with no box shown, left another that then came up in a box, and was asked about, stopped and replaced by typing; one that called `logout()` went back to the characters.
 - **On Windows, 2026-12-01**, by the user: it looks right and works. The first try drew every line-drawing character as three wrong ones, because the console was reading UTF-8 in its own code page; the client now tells the console its output is UTF-8, and puts the console's encoding back when it leaves.
 - **Against an ACE server, 2026-12-01**, one account: the windows filled with the character's vitals and level, its coordinates and heading, eleven creatures and objects nearby, the server's welcome, the inventory with its stacks, the character's attributes and skills, 64 enchantments, and what it wore. A Drudge Sage was examined and its health shown. `/quit` took the character out of the world.
 - **The server's questions against retail captures:** all 52 requests and 34 withdrawals in 181 captures read to their last byte, and the client's 52 answers are rebuilt byte for byte.

@@ -44,8 +44,11 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
 - [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more. It needs ACE's physics as a library: [ACE.Physics-migration.md](ACE.Physics-migration.md).
-- [x] Scripts: `use`, alone or on a target; `loadtest.lua` uses a mana charge with each `/buff`.
-- [ ] Scripts: `give`, then casting, missile attacks, fellowship, trade and vendors, each from the retail client.
+- [x] Scripts: `use`, alone or on a target.
+- [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `loadtest.lua` loads `AutoRecharge.lua` for its mana.
+- [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
+- [ ] Scripts: `give`, then casting, missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
+- [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.

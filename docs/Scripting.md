@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, and answering the server's questions. It can't yet give, cast, trade or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. Examples are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, open a trade or offer items in one, or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
 
 ## Running one
 
@@ -97,10 +97,21 @@ end
 | Event | The handler gets | Its answer |
 |---|---|---|
 | `chat` | `kind`, `text`, and `sender`, `sender_id`, `channel`, `room` or `error` (ACE's name for a numbered error, such as `YoureTooBusy`) when there is one. `kind` is `speech`, `emote`, `tell`, `channel`, `room`, `servertext`, `transient`, `popup` or `error` | — |
-| `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes; anything else is no |
+| `confirmation` | `kind` and `text`: one of the server's yes-or-no questions. `kind` is `Fellowship`, `SwearAllegiance`, `AlterSkill`, `AlterAttribute`, `CraftInteraction`, `Augmentation` or `Yes_No` | Return `true` for yes and `false` for no. Return nothing to leave the question alone |
+| `death` | `text`: the line the server sends a character that has died, such as "Frozen Wight Sorcerer's attack stops you cold!" | — |
+| `trade` | `kind`, and with it `player` and `player_id`, `item` and `item_id`, `side` or `reason`: a change to the character's trade with another player | — |
 
-- A script with a `confirmation` handler answers every question. Without one, the CLI answers no and the TUI asks the player.
+- A script with a `confirmation` handler gets every question first. One its handler returns nothing for goes on as if there were no handler: the CLI answers no, and the TUI asks the player.
 - For `Fellowship` and `SwearAllegiance` the text is only the name of whoever asks.
+- **A `trade` event's `kind`:**
+  - `opened`: a trade is open with `player`.
+  - `added`, `removed`: `item` is offered, or no longer offered, on `side`: `own` or `partner`.
+  - `accepted`, `declined`: `player` accepts what is offered, or takes that back. The server says so for the character itself too.
+  - `failed`: the character can't offer `item`, for `reason`.
+  - `cleared`: a trade both had accepted didn't go through.
+  - `reset`: the offers and acceptances are cleared, as after a trade that went through.
+  - `closed`: the trade is over, for `reason`.
+- `player` and `item` are names, and are missing when the client doesn't know the object. `player_id` and `item_id` are always there. `reason` is ACE's name for a numbered error, such as `TradeClosed`.
 
 **Chat**
 
@@ -139,7 +150,7 @@ end
 - **Names are matched as Mag-Tools matches them:** the whole name, whatever its case. With `partial = true`, a name that has the text in it will do when no whole name matches.
 - **A name with a `*` in it is a pattern**, in which each `*` stands for any run of characters: `"Relic*"`, `"*Boots*"`.
 - **Kinds:** `player`, `monster`, `npc`, `vendor`, `portal`, `lifestone`, `door`, `corpse`, `container`, `item`, `unknown`.
-- **An object** is a table: `id`, `name`, `kind`, `distance` in meters, `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
+- **An object** is a table: `id`, `name`, `kind`, `wcid` (its weenie class ID, the number that says what it is on the server), `type` (the server's item type by ACE's name, such as `ManaStone`, `MeleeWeapon`, `Armor` or `Gem`), `distance` in meters, `stack`, `value`, `burden`, and `container`, `wielder` and `slot` when it is held. It is what was known when the function returned, and doesn't change afterwards.
 - Wherever a function takes an object, it takes the table or the ID. The `inventory` functions that act on an item also take its name or a pattern.
 
 **What the character carries**
@@ -198,7 +209,34 @@ end
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
 - Missile and magic attacks aren't done.
 
+**Trading**
+
+| Function | Does |
+|---|---|
+| `trade.accept()` | Accepts the trade that is open, as the Accept button of the retail client's trade window does. Returns `true`, or `false` and why: `"no trade is open"` |
+
+- The trade goes through when both players have accepted. The `trade` event says what the other player does.
+- Opening a trade, offering items and declining aren't done.
+
 **Lua's own libraries:** `string`, `table`, `math`, `bit32` and `coroutine`, and the basic functions. There is no `io`, `os` or `debug`, and no `dofile` or `loadfile`: a script reads no files but the ones `require` finds beside it.
+
+## Scripts in the repo
+
+**`scripts/macros/`** has four of [Mag-Tools' macros](https://github.com/Mag-nus/Mag-Plugins/tree/master/Mag-Tools/Macros), each a script that does what the macro does. Settings are at the top of each file.
+
+| Script | Does | Differs from Mag-Tools |
+|---|---|---|
+| `AutoPercentConfirmation.lua` | Says yes to a craft the server gives a 100 percent chance. Leaves every other question alone | |
+| `AutoRecharge.lua` | When the server says an item is low on mana: uses an infinite mana stone if the character carries one, or else a Mana Stone that has mana in it, or else a Mana Charge | Infinite stones first, by the weenie class IDs in the file. It gives up after 60 s. It uses the first charge, not the smallest |
+| `AutoTradeAccept.lua` | Accepts a trade once a player on the file's list has accepted it, at most once every 2 s | The list holds names with `*`, not regular expressions |
+| `LogOutOnDeath.lua` | Logs the character out when it dies | |
+
+- A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
+- A script has one handler for each event. The four macros each handle a different one, so they load together.
+- A script that handles `chat` itself keeps what `require` gives back for `AutoRecharge`, and passes each message on from its own handler: `recharger.heard(message)`.
+- `loadtest.lua` loads `AutoRecharge.lua` that way, as `require("scripts.macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
+
+**`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
 
 ## Mag-Tools commands
 
@@ -216,7 +254,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt give[p] item to target` | `give(item, target)` | Not yet |
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
-| `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | | Not yet |
+| `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
 | `/mt face`, `/mt jump`, `/mt movement` | | Not yet: Core can't move a character |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once movement is in |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
@@ -230,16 +268,20 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Whoever runs the script gives it the server's messages** (`Script.OnMessage`), since a client's messages have one reader. The CLI's session and the TUI's loop each do.
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
+- **`Trade`**, in Core, keeps the character's trade from the server's events as the retail client does (`ClientTradeSystem`, `Trade`), because accepting a trade sends all of it back.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
 **Checked:**
 
-- **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions, find and move things, fail with the right file and line, and stop wherever they are.
+- **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, find and move things, fail with the right file and line, and stop wherever they are.
+- **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
+- **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
+- **Not run against a server:** trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
-- **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; an unanswered question is answered no; the exit code.
-- **In the TUI:** the command line's script, a question answered without a box, and `/script` typed.
+- **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; a question nobody answers, or that a script leaves, is answered no; the exit code.
+- **In the TUI:** the command line's script, a question answered without a box, one the script leaves put to the player, and `/script` typed.
 - **`loadtest.lua` against an ACE server, 2026-12-01**, one account, runs of four to seven minutes:
   - **Setup:** the 22 commands went out 0.1 s apart, and the teleport command took the character somewhere new each time.
   - **Gear:** boots taken off and put on again by pattern, and a pike wielded in place of the mace and the mace put back, each of which sent the mace or the pike to the pack first.
@@ -247,12 +289,14 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
   - **Out of reach:** a creature 6.3 m off got no answer in 22 s, nine times running, while the server's own position for the character wandered toward it.
   - **Moving on:** when nothing came within reach for the set time, the character teleported again and found more.
   - **Objects:** the client's count of known objects stayed between 7 and 44 across the teleports, where before it only grew.
-- **Against an ACE server, 2026-12-01:** `scripts/look.lua` with one account read the character, 56 things nearby and an Olthoi's health, and logged out. Ten accounts ran a ticking script for two minutes, one had its script changed and another stopped while they ran, and all left on `/quit` with exit code 0 and no warnings.
+- **Against an ACE server, 2026-12-01:** `scripts/testing/look-around.lua` (then `scripts/look.lua`) with one account read the character, 56 things nearby and an Olthoi's health, and logged out. Ten accounts ran a ticking script for two minutes, one had its script changed and another stopped while they ran, and all left on `/quit` with exit code 0 and no warnings.
 
 **Not done:**
 
 - **Movement.** ACE moves an attacker to a target more than 4 m off and expects the client to walk there and report its position. Until the client does, a character fights only what comes to it, and the load test teleports to find more.
-- The functions marked "not yet" above: `give`, casting, trade, vendors, fellowships.
+- The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
+- The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
+- More than one handler for an event, so that scripts loaded together can each hear `chat`.
 - Equipping jewelry, shields, ammunition and stacks; the retail client's "Cannot hold while in combat" refusal.
 - Events for a blow struck and a kill. A script has the counts, from `combat.attack` and `combat.kills()`.
 - Events for objects appearing and leaving, and for the character's own changes.

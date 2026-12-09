@@ -77,13 +77,13 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
 | `prefs` | | yes | Preferences file path. |
 | `rodat` | | optional | Accepted. The CLI never writes dats. |
 
-Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are), `create` (deferred with character creation), `language` (the client is English), `debug` (`log-level` sets what is written), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
+Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are; `vgpassword`'s short form, `v`, is taken as `password`'s), `create` (deferred with character creation), `language` (the client is English), `debug` (`log-level` sets what is written), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
 
 **The client's own:**
 
 | Long | Short | Value | Meaning |
 |---|---|---|---|
-| `password` | `P` | yes | Account password. |
+| `password` | `P`, `v` | yes | Account password. `v` is acclient's short form for its `vgpassword`, which launchers written for it pass. |
 | `character` | `c` | yes | Character to enter the world as, by name. |
 | `character-index` | `i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
 | `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
@@ -208,7 +208,7 @@ acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they ar
 
 ## Prompts
 
-The CLI never asks anyone, and a prompt can't be answered from the command input. A script handler answers it if the script has one, and otherwise the default applies. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
+The CLI never asks anyone, and a prompt can't be answered from the command input. A script handler answers it if the script has one, and otherwise the default applies. It applies too when the handler returns nothing. The [TUI](Mag-ACClient-tui.md#scope) shows the same prompts on screen.
 
 | Server sends | Question | Default | Reply |
 |---|---|---|---|

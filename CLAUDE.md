@@ -45,6 +45,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
 - Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
+- Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
 
 ## Build
@@ -57,7 +58,7 @@ Both solutions have one platform, x64, as ACE's does. The libraries build as Any
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 
-To run the message readers, or the object table, over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader or the table.
+To run the message readers, the object table or the trades over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table or the trade.
 
 `Mag-ACClient.Core.Tests`, `Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference the `ACE.Networking.Tests` project for its helpers. Keep a helper that more than one of them uses in a file of its own there.
 
