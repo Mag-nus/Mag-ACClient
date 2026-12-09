@@ -341,7 +341,7 @@ end
 
 -- Fills what the character wears with mana whenever the server says an item is running low. The file has its own settings.
 -- It starts listening as it is loaded, and uses the mana charge that ensure_mana_charge sees to below.
-local recharger = require("scripts.macros.AutoRecharge")
+local recharger = require("macros.AutoRecharge")
 
 if LOG_WHAT_IS_HEARD then
     -- A script has one handler for chat, and this one takes the recharger's place. So it passes on what it hears.
