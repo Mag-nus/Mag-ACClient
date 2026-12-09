@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Text;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -22,6 +24,7 @@ namespace Mag_ACClient.Core.Tests
 {
     /// <summary>
     /// The macros in the repo's scripts/macros folder, each run for a character in the world of the network tests' scripted server.
+    /// The repo's loadtest.lua is run too, because it loads one of them.
     /// A test runs a copy of the file, with a last line that says when it has loaded, and with other settings where the file's own would make
     /// the test slow or do nothing.
     /// They are inconclusive when the folder isn't found.
@@ -364,6 +367,87 @@ namespace Mag_ACClient.Core.Tests
             }
         }
 
+        /// <summary>
+        /// The repo's loadtest.lua loads AutoRecharge.lua, and leaves the mana charge to it.
+        /// With LOG_WHAT_IS_HEARD the load test has a chat handler of its own, which has to pass on what it hears.
+        /// </summary>
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TheLoadTest_LeavesTheManaChargeToAutoRecharge(bool logsWhatIsHeard)
+        {
+            const uint Stone = 0x80000020;
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                // The character has its infinite stone already, so the load test doesn't ask the server for one.
+                await server.SendAsync(TestMessages.ItemCreate(Stone, "Eternal Mana Charge", Character, type: ItemType.ManaStone,
+                    usable: Usable.SourceContainedTargetSelfOrContained, targetType: ItemType.Creature | ItemType.Jewelry, classId: 30254), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Stone), "the stone");
+
+                // The two files as they are, where the load test expects them, but for its waits, which are cut short.
+                var macros = Path.Combine(directory, "scripts", "macros");
+                Directory.CreateDirectory(macros);
+                File.Copy(Path.Combine(MacrosFolder(), "AutoRecharge.lua"), Path.Combine(macros, "AutoRecharge.lua"));
+
+                var settings = new List<(string Old, string New)>
+                {
+                    ("command_delay(0.1)", "command_delay(0.01)"),
+                    ("local WAIT_FOR_OPTIONS = 5 ", "local WAIT_FOR_OPTIONS = 0 "),
+                    ("local WAIT_FOR_PORTAL = 5 ", "local WAIT_FOR_PORTAL = 0.25 "),
+                };
+
+                if (logsWhatIsHeard)
+                    settings.Add(("local LOG_WHAT_IS_HEARD = false ", "local LOG_WHAT_IS_HEARD = true "));
+
+                var path = Path.Combine(directory, "loadtest.lua");
+                var source = File.ReadAllText(Path.Combine(MacrosFolder(), "..", "..", "loadtest.lua"));
+                File.WriteAllText(path, WithSettings("loadtest.lua", source, settings.ToArray()));
+
+                var log = new NamedLog();
+                var script = Start(client, log, path);
+
+                // Setting up ends with the buff and the trip to the hunting ground, and nothing is used on the way.
+                // A command typed with a / goes to the server with an @.
+                var sent = new List<string>();
+                try
+                {
+                    while (!sent.Contains(Said("@teletoolthoi")))
+                        sent.Add(await NextActionAsync(server));
+                }
+                catch (TimeoutException)
+                {
+                    Assert.Fail($"Setting up stopped short: {script.Status} {script.Error}\n{string.Join("\n", log.Entries)}\n{string.Join("\n", sent)}");
+                }
+
+                CollectionAssert.Contains(sent, Said("@buff"));
+                Assert.IsFalse(sent.Any(action => action.StartsWith("Use", StringComparison.Ordinal)), string.Join("\n", sent));
+
+                // From then on the stone is used when the server warns, and that is the macro's doing.
+                await server.SendAsync(ServerText("Your Leather Boots is low on Mana."));
+
+                string next;
+                do
+                    next = await NextActionAsync(server);
+                while (!next.StartsWith("Use", StringComparison.Ordinal));
+
+                Assert.AreEqual("UseWithTarget 20000080" + "01000050", next);
+
+                await server.SendAsync(ServerText("The Mana Stone gives 1,200 points of mana to the following items: Leather Boots."));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.UseDone, writer => writer.Write(0u)));
+                await WorldScript.WaitForAsync(() => log.Entries.Any(entry => entry.StartsWith("[script] Information: Recharged: ")), "the recharge to end");
+
+                Assert.AreEqual(logsWhatIsHeard, log.Has("[script] Debug: heard (servertext) Your Leather Boots is low on Mana."), string.Join("\n", log.Entries));
+                Assert.AreEqual(ScriptStatus.Running, script.Status, script.Error);
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
         // ---------------------------------------------------------------- helpers
 
         /// <summary>
@@ -373,15 +457,27 @@ namespace Mag_ACClient.Core.Tests
         {
             var source = File.ReadAllText(Path.Combine(MacrosFolder(), name + ".lua"));
 
+            source = WithSettings(name + ".lua", source, settings);
+
+            // The line that says the file has run to its end is its last. A file that ends by giving require something has it before that.
+            const string Marker = "print('macro loaded')\n";
+            var last = source.LastIndexOf("\nreturn ", StringComparison.Ordinal);
+            source = last < 0 ? source + "\n" + Marker : source.Insert(last + 1, Marker);
+
+            var path = Path.Combine(directory, name + ".lua");
+            File.WriteAllText(path, source);
+            return path;
+        }
+
+        private static string WithSettings(string file, string source, (string Old, string New)[] settings)
+        {
             foreach (var (old, replacement) in settings)
             {
-                Assert.IsTrue(source.Contains(old, StringComparison.Ordinal), $"{name}.lua no longer has the line '{old}'.");
+                Assert.IsTrue(source.Contains(old, StringComparison.Ordinal), $"{file} no longer has the line '{old}'.");
                 source = source.Replace(old, replacement, StringComparison.Ordinal);
             }
 
-            var path = Path.Combine(directory, name + ".lua");
-            File.WriteAllText(path, source + "\nprint('macro loaded')\n");
-            return path;
+            return source;
         }
 
         private static string MacrosFolder()
@@ -417,7 +513,8 @@ namespace Mag_ACClient.Core.Tests
 
         /// <summary>
         /// The next game action a script has the client send, whatever it is: its name, and what follows its opcode, sequence and action.
-        /// The client's own report of where the character is, which it sends every second, isn't one.
+        /// What the client sends by itself isn't one: where the character is, every second, and what it asks about the character's house and
+        /// allegiance once it is in the world.
         /// </summary>
         private static async Task<string> NextActionAsync(ScriptedServer server)
         {
@@ -428,9 +525,20 @@ namespace Mag_ACClient.Core.Tests
                     continue;
 
                 var action = (GameActionType)BitConverter.ToUInt32(message.Data, 8);
-                if (action != GameActionType.AutonomousPosition)
+                if (action != GameActionType.AutonomousPosition && action != GameActionType.HouseQuery && action != GameActionType.AllegianceUpdateRequest)
                     return action + " " + TestWorld.Arguments(message);
             }
+        }
+
+        /// <summary>
+        /// A line of chat the client sent, as <see cref="NextActionAsync"/> gives it: the text with its length before it, padded to four bytes.
+        /// </summary>
+        private static string Said(string text)
+        {
+            var bytes = new byte[(2 + text.Length + 3) / 4 * 4];
+            BitConverter.TryWriteBytes(bytes, (ushort)text.Length);
+            Encoding.ASCII.GetBytes(text, 0, text.Length, bytes, 2);
+            return "Talk " + Convert.ToHexString(bytes);
         }
 
         private static byte[] Accepted(uint stamp, uint who)

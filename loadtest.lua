@@ -3,6 +3,9 @@
 -- Run it for many accounts with:
 --   Mag-ACClient-cli -h <server> -accounts accounts-test1.txt -clients 10 -script loadtest.lua
 --
+-- It loads scripts/macros/AutoRecharge.lua, which keeps what the character wears filled with mana. So the scripts folder has to
+-- be beside this file.
+--
 -- docs/Scripting.md lists every function used here.
 
 ---------------------------------------------------------------- settings
@@ -10,12 +13,15 @@
 -- The least time between two things sent to the server, in seconds.
 command_delay(0.1)
 
-local BUFF_EVERY = 2 * 3600 + 50 * 60   -- seconds between /buff, each with a use of the mana charge. Both are also done at the start
-local MANA_CHARGE = "Upgraded Eternal Mana Charge"   -- an item in the pack, used on the character to fill what it wears with mana;
-                                        -- nil for none
-local MANA_CHARGE_TRIES = 30            -- times to try to use it, a second apart, when an attack is in the way
+local BUFF_EVERY = 2 * 3600 + 50 * 60   -- seconds between /buff, which is also done at the start
+local MANA_CHARGE = 30254               -- the weenie class ID (wcid) of the infinite mana stone that AutoRecharge uses on the
+                                        -- character: ACE's manastonerareeternalmajor. A character without one is given it at the
+                                        -- start with /ci, which needs the privilege on the server. nil to give none.
+                                        -- AutoRecharge.lua has its own list of these, INFINITE_STONES, which must have this one
+local WAIT_FOR_NEW_ITEM = 10            -- seconds to wait for an item the server was asked to make
 local MOVE_EVERY = 6 * 3600             -- seconds between trips to the hunting ground
 local MOVE_COMMAND = "/teletoolthoi"    -- the server command that takes the character there
+local WAIT_FOR_PORTAL = 5               -- seconds to wait for the server to start moving the character
 
 -- The character can't walk yet. Within 4 m the server strikes without it having to; further off the server waits for it to come,
 -- and the attack never ends. So only what is already close is attacked, and when nothing has been for a while the character is
@@ -116,40 +122,45 @@ local function gear_up()
     log.warn("no weapon to wield: looked for " .. table.concat(WEAPONS, ", "))
 end
 
--- Uses the mana charge on the character.
--- Like the retail client, this one uses nothing from when it sends an attack until the server says the first blow is over, and the
--- character is nearly always fighting. So a use that is refused for that is tried again.
-local function charge_items()
-    if not MANA_CHARGE then
+-- The mana charge in the character's packs, or nil.
+local function find_mana_charge()
+    for _, item in ipairs(inventory.items()) do
+        if item.wcid == MANA_CHARGE then
+            return item
+        end
+    end
+
+    return nil
+end
+
+-- Makes sure the character has the mana charge: one that doesn't is given it by the server.
+-- Like the retail client, this one says it has entered the world only once everything the character carries has arrived. So a
+-- charge that isn't found here isn't there, and a slow login doesn't get the character a second one.
+local function ensure_mana_charge()
+    if not MANA_CHARGE or find_mana_charge() then
         return
     end
 
-    local why
+    local line = string.format("/ci %d", MANA_CHARGE)
 
-    for _ = 1, MANA_CHARGE_TRIES do
-        local ok
-        ok, why = use(MANA_CHARGE, character.id())
+    print("no mana charge in the pack: " .. line)
+    command(line)
 
-        -- ActionCancelled is ACE's answer when nothing the character wears needs mana.
-        if ok or why == "ActionCancelled" then
-            log.debug("used the " .. MANA_CHARGE .. (ok and "" or ": nothing needed mana"))
-            return
-        end
+    local waited = 0
 
-        if not (why:find("while attacking") or why:find("one item at a time") or why == "timed out") then
-            break
-        end
-
-        sleep(1)
+    while not find_mana_charge() and waited < WAIT_FOR_NEW_ITEM do
+        sleep(0.5)
+        waited = waited + 0.5
     end
 
-    log.warn("couldn't use the " .. MANA_CHARGE .. ": " .. tostring(why))
+    if not find_mana_charge() then
+        log.warn(line .. ": no mana charge came. The character may lack the privilege, or its pack may be full")
+    end
 end
 
--- Buffs the character, and fills what it wears with mana.
+-- Buffs the character.
 local function buff()
     command("/buff")
-    charge_items()
 end
 
 local travelling = false   -- true while the character is on its way, so that two trips aren't started at once
@@ -167,15 +178,15 @@ local function go_hunting()
     combat.cancel()
     command(MOVE_COMMAND)
 
-    -- The server answers by putting the character in portal space. Give that 5 seconds to start.
+    -- The server answers by putting the character in portal space. Give that a while to start.
     local waited = 0
 
-    while not character.in_portal_space() and waited < 5 do
+    while not character.in_portal_space() and waited < WAIT_FOR_PORTAL do
         sleep(0.25)
         waited = waited + 0.25
     end
 
-    if waited >= 5 then
+    if waited >= WAIT_FOR_PORTAL then
         log.warn(MOVE_COMMAND .. ": the server didn't move the character")
         travelling = false
         return
@@ -328,9 +339,15 @@ end
 
 ---------------------------------------------------------------- the run
 
+-- Fills what the character wears with mana whenever the server says an item is running low. The file has its own settings.
+-- It starts listening as it is loaded, and uses the mana charge that ensure_mana_charge sees to below.
+local recharger = require("scripts.macros.AutoRecharge")
+
 if LOG_WHAT_IS_HEARD then
+    -- A script has one handler for chat, and this one takes the recharger's place. So it passes on what it hears.
     on("chat", function(message)
         log.debug("heard (" .. message.kind .. (message.error and (" " .. message.error) or "") .. ") " .. message.text)
+        recharger.heard(message)
     end)
 end
 
@@ -346,6 +363,7 @@ for _, line in ipairs(SETUP) do
     command(line)
 end
 
+ensure_mana_charge()
 gear_up()
 
 buff()

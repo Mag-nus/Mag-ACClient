@@ -1,5 +1,15 @@
--- Says who the character is and what is around it, then leaves the world.
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/look.lua
+-- A smoke test: shows that a character can enter the world, see what is there and ask the server about it, then logs out.
+--
+-- What it is for: a first check of a server, an account or a new build. A run takes a few seconds.
+--
+-- What it logs:
+--   - the character's name and level, where it is, and its health, stamina and mana;
+--   - how many things it carries and how many it wears;
+--   - how many things are around it, and the five nearest with their kind and distance;
+--   - the health of the nearest creature that isn't a player, which it asks the server for by examining the creature.
+-- Then it takes the character out of the world, which ends the session.
+--
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/testing/look-around.lua
 
 local place = character.position()
 print(character.name() .. ", level " .. tostring(character.level()))
