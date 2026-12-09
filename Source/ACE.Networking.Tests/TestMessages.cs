@@ -264,7 +264,7 @@ namespace ACE.Networking.Tests
         public static byte[] ItemCreate(uint objectId, string name, uint containerId, uint wielderId = 0, EquipMask location = EquipMask.None,
             ushort stackSize = 0, ushort maxStackSize = 0, uint value = 0, ushort instance = 1, EquipMask validLocations = EquipMask.None,
             CombatUse combatUse = CombatUse.None, CoverageMask priority = 0, ItemType type = ItemType.Misc, Usable usable = Usable.Undef,
-            ItemType targetType = ItemType.None)
+            ItemType targetType = ItemType.None, uint classId = 1)
         {
             return Build(GameMessageOpcode.ObjectCreate, writer =>
             {
@@ -302,7 +302,7 @@ namespace ACE.Networking.Tests
 
                 writer.Write((uint)flags);
                 writer.WriteString16L(name);
-                writer.WritePackedDword(1);
+                writer.WritePackedDword(classId);
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
                 writer.Write((uint)type);
                 writer.Write(0u);

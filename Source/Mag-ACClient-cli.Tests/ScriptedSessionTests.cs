@@ -116,12 +116,18 @@ namespace Mag_ACClient.Cli.Tests
                 await WorldScript.WaitForAsync(() => log.Has("[one] Information: Answered no to the server's question (Fellowship): Asheron"), "the answer to be logged");
 
                 // A script that wants to be asked answers for itself.
-                runner.SetScript(Write("join.lua", "on('confirmation', function(q) return q.kind == 'Fellowship' end)\nprint('ready')"));
+                runner.SetScript(Write("join.lua", "on('confirmation', function(q) if q.kind == 'Fellowship' then return true end end)\nprint('ready')"));
                 await WorldScript.WaitForAsync(() => log.Has("[one/script] Information: ready"), "the script to be listening");
 
                 await server.SendAsync(TestMessages.ConfirmationRequest(character, 3, ConfirmationType.Fellowship, 8, "Asheron"));
                 var accepted = await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout);
                 Assert.AreEqual("04000000" + "08000000" + "01000000", Convert.ToHexString(accepted.Data.AsSpan(12)));
+
+                // A question the script's handler returns nothing for is left to the session, which has nobody to ask.
+                await server.SendAsync(TestMessages.ConfirmationRequest(character, 4, ConfirmationType.Yes_No, 9, "Really?"));
+                var left = await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout);
+                Assert.AreEqual("07000000" + "09000000" + "00000000", Convert.ToHexString(left.Data.AsSpan(12)));
+                await WorldScript.WaitForAsync(() => log.Has("[one] Information: Answered no to the server's question (Yes_No): Really?"), "the answer to be logged");
 
                 // The session logged in with no script, and says what that means for one given to it later.
                 Assert.IsTrue(log.Entries.Any(entry => entry.StartsWith("[one] Warning: The session logged in with no script")));

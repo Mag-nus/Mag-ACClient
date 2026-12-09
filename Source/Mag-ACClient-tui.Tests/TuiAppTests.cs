@@ -295,7 +295,7 @@ namespace Mag_ACClient.Tui.Tests
             {
                 var hello = Path.Combine(directory, "hello.lua");
                 var leave = Path.Combine(directory, "leave.lua");
-                File.WriteAllText(hello, "chat.say('hi')\non('confirmation', function(q) return true end)\nprint('ready')");
+                File.WriteAllText(hello, "chat.say('hi')\non('confirmation', function(q) if q.kind == 'Yes_No' then return true end end)\nprint('ready')");
                 File.WriteAllText(leave, "print('leaving')\nlogout()");
 
                 using (var server = new ScriptedServer())
@@ -315,6 +315,14 @@ namespace Mag_ACClient.Tui.Tests
                     var answered = await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout);
                     Assert.AreEqual("07000000" + "71150000" + "01000000", Convert.ToHexString(answered.Data.AsSpan(12)));
                     Assert.IsFalse(terminal.Text.Contains(" Confirmation "), terminal.Text);
+
+                    // One its handler returns nothing for is put to the player after all.
+                    await server.SendAsync(Question(3, ConfirmationType.Fellowship, 0x2C3, "Brota"));
+                    await terminal.WaitForAsync("Brota invites you to join a fellowship.");
+                    Press(app, ConsoleKey.Escape);
+                    var declined = await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout);
+                    Assert.AreEqual("04000000" + "C3020000" + "00000000", Convert.ToHexString(declined.Data.AsSpan(12)));
+                    await terminal.WaitForAsync(screen => !screen.Contains(" Confirmation "), "the box gone");
 
                     // /script alone says how it is doing, and with -stop ends it.
                     Press(app, ConsoleKey.Enter);

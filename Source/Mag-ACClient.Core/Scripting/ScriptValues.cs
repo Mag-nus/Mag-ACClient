@@ -14,12 +14,17 @@ namespace Mag_ACClient.Core.Scripting
     /// </summary>
     internal static class ScriptValues
     {
+        // A trade event's kind as scripts read it, by TradeUpdateKind.
+        private static readonly string[] tradeKinds = { "opened", "closed", "added", "removed", "accepted", "declined", "reset", "failed", "cleared" };
+
         public static LuaTable FromObject(KnownObject known, float? distance)
         {
             var table = new LuaTable();
             table["id"] = known.Id;
             table["name"] = known.Name ?? string.Empty;
             table["kind"] = ObjectClasses.GetName(ObjectClasses.Of(known));
+            table["wcid"] = known.Weenie.ClassId;
+            table["type"] = known.Weenie.Type.ToString();
             table["stack"] = known.StackSize;
             table["value"] = known.Value;
             table["burden"] = known.Weenie.Burden;
@@ -100,6 +105,66 @@ namespace Mag_ACClient.Core.Scripting
             table["kind"] = request.Type.ToString();
             table["text"] = request.Text ?? string.Empty;
             return table;
+        }
+
+        public static LuaTable FromDeath(VictimNotification death)
+        {
+            var table = new LuaTable();
+            table["text"] = death.Text ?? string.Empty;
+            return table;
+        }
+
+        /// <summary>
+        /// A change to the character's trade. Players and items have their names when the client knows the objects.
+        /// </summary>
+        public static LuaTable FromTrade(TradeUpdate update, ObjectTable objects)
+        {
+            var table = new LuaTable();
+            table["kind"] = tradeKinds[(int)update.Kind];
+
+            switch (update.Kind)
+            {
+                case TradeUpdateKind.Registered:
+                    SetObject(table, "player", objects, update.PartnerId);
+                    break;
+
+                case TradeUpdateKind.Accepted:
+                case TradeUpdateKind.Declined:
+                case TradeUpdateKind.Reset:
+                    SetObject(table, "player", objects, update.SourceId);
+                    break;
+
+                case TradeUpdateKind.ItemAdded:
+                case TradeUpdateKind.ItemRemoved:
+                    SetObject(table, "item", objects, update.ItemId);
+                    table["side"] = update.Side == TradeSide.Self ? "own" : "partner";
+                    break;
+
+                case TradeUpdateKind.ItemFailed:
+                    SetObject(table, "item", objects, update.ItemId);
+                    table["reason"] = ((WeenieError)update.Reason).ToString();
+                    break;
+
+                case TradeUpdateKind.Closed:
+                    table["reason"] = ((WeenieError)update.Reason).ToString();
+                    break;
+            }
+
+            return table;
+        }
+
+        /// <summary>
+        /// Sets an object's ID under the name with "_id" after it, and under the name itself what the object is called, if the client knows it.
+        /// </summary>
+        private static void SetObject(LuaTable table, string name, ObjectTable objects, uint id)
+        {
+            if (id == 0)
+                return;
+
+            table[name + "_id"] = id;
+
+            if (objects.TryGet(id, out var known) && known.Name != null)
+                table[name] = known.Name;
         }
 
         /// <summary>

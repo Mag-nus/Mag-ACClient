@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Numerics;
@@ -197,6 +198,159 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task AQuestionTheHandlerLeaves_GoesToWhoeverRunsTheScript()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var left = new ConcurrentQueue<ConfirmationRequest>();
+                var script = Start(client, log, "leave.lua", @"
+                    on('confirmation', function(q)
+                        if q.kind == 'CraftInteraction' then return true end
+                        if q.kind == 'Yes_No' then return false end
+                    end)
+                    print('ready')");
+                script.QuestionLeft = left.Enqueue;
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                // The handler returns nothing for an invitation, so the script sends no answer to it.
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 2, ConfirmationType.Fellowship, 7, "Asheron"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 3, ConfirmationType.CraftInteraction, 8, "Sure?"));
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 4, ConfirmationType.Yes_No, 9, "Really?"));
+
+                Assert.AreEqual("05000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                Assert.AreEqual("07000000" + "09000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+                CollectionAssert.AreEqual(new[] { new ConfirmationRequest(ConfirmationType.Fellowship, 7, "Asheron") }, left.ToArray());
+
+                // With nobody to leave it to, the answer is no.
+                script.QuestionLeft = null;
+                await server.SendAsync(TestMessages.ConfirmationRequest(Character, 5, ConfirmationType.Fellowship, 10, "Asheron"));
+                Assert.AreEqual("04000000" + "0A000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_HearsOfATrade_AndAcceptsIt()
+        {
+            const uint Trader = 0x50000060;
+            const uint Unknown = 0x80000070;
+
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 1);
+                await server.SendAsync(TestMessages.ObjectCreate(Trader, TestWorld.Here, new Vector3(2, 1, 1), Quaternion.Identity, sequences, "Bob the Trader"),
+                    GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Trader) && client.Objects.Contains(Sword), "the objects");
+
+                var log = new NamedLog();
+                var script = Start(client, log, "trade.lua", @"
+                    print(trade.accept())
+                    on('trade', function(e)
+                        print(e.kind, e.player, e.player_id, e.item, e.item_id, e.side, e.reason)
+                        if e.kind == 'accepted' and e.player_id ~= character.id() then print('accept', trade.accept()) end
+                    end)
+                    print('ready')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.RegisterTrade, writer =>
+                {
+                    writer.Write(Trader);
+                    writer.Write(Trader);
+                    writer.Write(2.5);
+                }));
+                await server.SendAsync(TradeItem(3, GameEventType.AddToTrade, Sword, TradeSide.Self, 0));
+                await server.SendAsync(TradeItem(4, GameEventType.AddToTrade, Unknown, TradeSide.Partner, 0));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 5, GameEventType.AcceptTrade, writer => writer.Write(Trader)));
+
+                // The script accepts once the other player has, and what goes out is the trade as the client has it by then.
+                Assert.AreEqual("60000050" + "0000000000000440" + "02000000" + "00000000" + "01000000" + "01000000" +
+                    "01000000" + "1000008000000000" + "01000000" + "7000008000000000",
+                    TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.AcceptTrade).WaitAsync(timeout)));
+
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 6, GameEventType.AcceptTrade, writer => writer.Write(Character)));
+                await server.SendAsync(TradeItem(7, GameEventType.RemoveFromTrade, Unknown, TradeSide.Partner));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 8, GameEventType.DeclineTrade, writer => writer.Write(Trader)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 9, GameEventType.TradeFailure, writer =>
+                {
+                    writer.Write(Sword);
+                    writer.Write((uint)WeenieError.TradeItemBeingTraded);
+                }));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 10, GameEventType.ClearTradeAcceptance));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 11, GameEventType.ResetTrade, writer => writer.Write(0u)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 12, GameEventType.CloseTrade, writer => writer.Write((uint)WeenieError.TradeClosed)));
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: closed\tnil\tnil\tnil\tnil\tnil\tTradeClosed"), "the trade to close");
+
+                CollectionAssert.AreEqual(new[]
+                {
+                    "[script] Information: Script trade.lua started",
+                    "[script] Information: false\tno trade is open",
+                    "[script] Information: ready",
+                    "[script] Information: opened\tBob the Trader\t1342177376\tnil\tnil\tnil\tnil",
+                    "[script] Information: added\tnil\tnil\tIron Sword\t2147483664\town\tnil",
+                    "[script] Information: added\tnil\tnil\tnil\t2147483760\tpartner\tnil",
+                    "[script] Information: accepted\tBob the Trader\t1342177376\tnil\tnil\tnil\tnil",
+                    "[script] Information: accept\ttrue",
+                    "[script] Information: accepted\tTester\t1342177281\tnil\tnil\tnil\tnil",
+                    "[script] Information: removed\tnil\tnil\tnil\t2147483760\tpartner\tnil",
+                    "[script] Information: declined\tBob the Trader\t1342177376\tnil\tnil\tnil\tnil",
+                    "[script] Information: failed\tnil\tnil\tIron Sword\t2147483664\tnil\tTradeItemBeingTraded",
+                    "[script] Information: cleared\tnil\tnil\tnil\tnil\tnil\tnil",
+                    "[script] Information: reset\tnil\tnil\tnil\tnil\tnil\tnil",
+                    "[script] Information: closed\tnil\tnil\tnil\tnil\tnil\tTradeClosed",
+                }, log.Entries);
+
+                await script.DisposeAsync();
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_HearsThatItsCharacterDied()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var log = new NamedLog();
+                var script = Start(client, log, "die.lua", @"
+                    on('death', function(e)
+                        print('died', e.text)
+                        logout()
+                    end)
+                    print('ready')");
+
+                await WorldScript.WaitForAsync(() => log.Has("[script] Information: ready"), "the script to be listening");
+
+                // The killer's notice has the same layout, and isn't a death.
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.KillerNotification, writer => writer.WriteString16L("You killed a Drudge!")));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.VictimNotification,
+                    writer => writer.WriteString16L("Frozen Wight Sorcerer's attack stops you cold!")));
+
+                await script.Completion.WaitAsync(timeout);
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+                Assert.IsTrue(script.HasLoggedOut);
+                Assert.IsTrue(log.Has("[script] Information: died\tFrozen Wight Sorcerer's attack stops you cold!"), string.Join("\n", log.Entries));
+                Assert.AreEqual(1, log.Entries.Count(entry => entry.StartsWith("[script] Information: died")));
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task AScript_FindsThings_AndMovesThem()
         {
             using (var server = new ScriptedServer())
@@ -211,14 +365,14 @@ namespace Mag_ACClient.Core.Tests
                 await server.SendAsync(TestMessages.ObjectCreate(Crier, TestWorld.Here, new Vector3(4, 5, 1), Quaternion.Identity, sequences, "Town Crier",
                     ItemType.Creature, ObjectDescriptionFlag.None), GameMessageGroup.SmartboxQueue);
                 await server.SendAsync(TestMessages.ItemCreate(Sword, "Iron Sword", Character), GameMessageGroup.SmartboxQueue);
-                await server.SendAsync(TestMessages.ItemCreate(Arrows, "Arrow", Character, stackSize: 40, maxStackSize: 100), GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Arrows, "Arrow", Character, stackSize: 40, maxStackSize: 100, classId: 300), GameMessageGroup.SmartboxQueue);
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Arrows) && client.Objects.Contains(Crier) && client.Objects.Contains(Portal), "the objects");
 
                 var log = new NamedLog();
                 var script = Start(client, log, "things.lua", @"
                     local sword = inventory.find('sword', { partial = true })
                     print(sword.name, sword.kind, sword.container == character.id(), inventory.find('sword'))
-                    print(#inventory.items(), #inventory.equipped(), inventory.find('ARROW').stack)
+                    print(#inventory.items(), #inventory.equipped(), inventory.find('ARROW').stack, inventory.find('ARROW').wcid, sword.wcid)
 
                     local crier = world.nearest('npc')
                     print(crier.name, crier.distance, world.nearest('monster'))
@@ -250,7 +404,7 @@ namespace Mag_ACClient.Core.Tests
                 {
                     "[script] Information: Script things.lua started",
                     "[script] Information: Iron Sword\titem\ttrue\tnil",
-                    "[script] Information: 2\t0\t40",
+                    "[script] Information: 2\t0\t40\t300\t1",
                     "[script] Information: Town Crier\t5\tnil",
                     "[script] Information: npc\tTown Crier\t5",
                     "[script] Information: portal\tPortal to Town\t30",
@@ -379,7 +533,7 @@ namespace Mag_ACClient.Core.Tests
                     await FailAsync(client, "every.lua", "every(0, print)"));
                 Assert.AreEqual("delay.lua:1: bad argument #1 to 'command_delay' (a number of seconds, from 0 to 3600 expected, got number)",
                     await FailAsync(client, "delay.lua", "command_delay(-1)"));
-                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation'; 'tell' isn't, and expected, got string)",
+                Assert.AreEqual("event.lua:1: bad argument #1 to 'on' (an event's name, one of 'chat', 'confirmation', 'death', 'trade'; 'tell' isn't, and expected, got string)",
                     await FailAsync(client, "event.lua", "on('tell', print)"));
                 Assert.AreEqual("kind.lua:1: bad argument #1 to 'world.nearest' (a kind of object, such as 'npc' or 'portal'; 'dog' isn't one, and expected, got string)",
                     await FailAsync(client, "kind.lua", "world.nearest('dog')"));
@@ -467,6 +621,21 @@ namespace Mag_ACClient.Core.Tests
 
                 await client.DisposeAsync();
             }
+        }
+
+        /// <summary>
+        /// One of the events that names an item in a trade, with its place in the list where the event has one.
+        /// </summary>
+        private static byte[] TradeItem(uint stamp, GameEventType type, uint item, TradeSide side, uint? position = null)
+        {
+            return TestMessages.CharacterEvent(Character, stamp, type, writer =>
+            {
+                writer.Write(item);
+                writer.Write((uint)side);
+
+                if (position is uint place)
+                    writer.Write(place);
+            });
         }
 
         private string Write(string name, string source)

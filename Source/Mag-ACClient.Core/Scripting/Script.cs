@@ -30,8 +30,10 @@ namespace Mag_ACClient.Core.Scripting
     {
         public const string ChatEvent = "chat";
         public const string ConfirmationEvent = "confirmation";
+        public const string DeathEvent = "death";
+        public const string TradeEvent = "trade";
 
-        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent };
+        internal static readonly string[] EventNames = { ChatEvent, ConfirmationEvent, DeathEvent, TradeEvent };
 
         // Events the script hasn't got to yet. Past this many the oldest is dropped: a script that never waits can't keep up with the server.
         private const int MaxPendingEvents = 1000;
@@ -139,6 +141,14 @@ namespace Mag_ACClient.Core.Scripting
         public Task Completion => running;
 
         /// <summary>
+        /// Given each of the server's questions that the script took and then left unanswered, by its handler returning nothing.
+        /// Whoever runs the script sets it, to do what it does with a question when no script takes it.
+        /// It may be called on any thread.
+        /// Until it is set, such a question is answered no.
+        /// </summary>
+        public Action<ConfirmationRequest> QuestionLeft { get; set; }
+
+        /// <summary>
         /// Reads the file and starts running it.
         /// </summary>
         public void Start()
@@ -176,13 +186,16 @@ namespace Mag_ACClient.Core.Scripting
 
         /// <summary>
         /// Gives the script one of the server's messages, for the events it has asked to be told of.
-        /// Returns whether the message is a question from the server that the script is going to answer, so that nobody else should.
+        /// Returns whether the message is a question from the server that the script has taken, so that nobody else should answer it.
+        /// A question the script takes and then leaves goes to <see cref="QuestionLeft"/>.
         /// </summary>
         public bool OnMessage(InboundMessage message)
         {
             bool hearsChat;
             bool answers;
             bool hearsQuestions;
+            bool hearsDeath;
+            bool hearsTrade;
 
             lock (sync)
             {
@@ -192,6 +205,8 @@ namespace Mag_ACClient.Core.Scripting
                 hearsChat = Listens(ChatEvent);
                 answers = handlers.ContainsKey(ConfirmationEvent);
                 hearsQuestions = answers || Listens(ConfirmationEvent);
+                hearsDeath = Listens(DeathEvent);
+                hearsTrade = Listens(TradeEvent);
             }
 
             if (hearsChat && ChatMessage.TryRead(message, out var chat))
@@ -200,14 +215,30 @@ namespace Mag_ACClient.Core.Scripting
                 return false;
             }
 
-            if (!hearsQuestions)
-                return false;
-
             // The opcode, the character, the event's number, then which event it is.
             var data = message.Data.Span;
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16 ||
-                (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != GameEventType.CharacterConfirmationRequest ||
-                !ConfirmationRequest.TryParse(data, out var request))
+            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16)
+                return false;
+
+            var type = (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
+
+            if (type == GameEventType.VictimNotification)
+            {
+                if (hearsDeath && VictimNotification.TryParse(data, out var death))
+                    events.Writer.TryWrite(new PendingEvent(DeathEvent, ScriptValues.FromDeath(death), null, null, default));
+
+                return false;
+            }
+
+            if (TradeUpdate.IsTradeUpdate(type))
+            {
+                if (hearsTrade && TradeUpdate.TryParse(data, out var trade))
+                    events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
+
+                return false;
+            }
+
+            if (!hearsQuestions || type != GameEventType.CharacterConfirmationRequest || !ConfirmationRequest.TryParse(data, out var request))
                 return false;
 
             events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), null,
@@ -510,11 +541,20 @@ namespace Mag_ACClient.Core.Scripting
         }
 
         /// <summary>
-        /// Sends the script's answer to one of the server's questions: yes if its handler returned something true, and otherwise no.
+        /// Sends the script's answer to one of the server's questions: yes if its handler returned something true, and no if something false.
+        /// A handler that returned nothing, or wasn't called, has left the question to whoever runs the script.
         /// </summary>
         private void Answer(ConfirmationRequest request, LuaValue[] results)
         {
-            var accepted = results != null && results.Length > 0 && results[0].ToBoolean();
+            var left = results == null || results.Length == 0 || results[0].Type == LuaValueType.Nil;
+
+            if (left && QuestionLeft is Action<ConfirmationRequest> hand)
+            {
+                hand(request);
+                return;
+            }
+
+            var accepted = !left && results[0].ToBoolean();
 
             if (client.Session.State != ClientSessionState.InWorld)
                 return;

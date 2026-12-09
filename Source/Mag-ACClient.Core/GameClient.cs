@@ -56,6 +56,7 @@ namespace Mag_ACClient.Core
             Inventory = new Inventory(Session, Objects);
             Combat = new Combat(Session, Objects, Character);
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
+            Trade = new Trade(Session);
         }
 
         /// <summary>
@@ -94,6 +95,11 @@ namespace Mag_ACClient.Core
         /// Uses items and things in the world.
         /// </summary>
         public ItemUse ItemUse { get; }
+
+        /// <summary>
+        /// The character's trade with another player.
+        /// </summary>
+        public Trade Trade { get; }
 
         /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
@@ -241,6 +247,7 @@ namespace Mag_ACClient.Core
                 Inventory.Process(message);
                 Combat.Process(message);
                 ItemUse.Process(message);
+                Trade.Process(message);
                 TakeAppraisal(message);
                 messages.Writer.TryWrite(message);
             }
@@ -282,6 +289,7 @@ namespace Mag_ACClient.Core
             Inventory.Reset();
             Combat.Reset();
             ItemUse.Reset();
+            Trade.Reset();
 
             lock (appraisalGate)
             {

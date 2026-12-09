@@ -859,7 +859,11 @@ namespace Mag_ACClient.Tui
             if (scriptPath == null || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
+            var current = client;
             var started = script = new Script(client, scriptPath, scriptLogger, timeProvider);
+
+            // A question the script leaves is put to the player, as it would have been without the script.
+            started.QuestionLeft = request => Post(() => Deliver(current, () => AskForTheServer(request)));
             started.Start();
 
             _ = started.Completion.ContinueWith(_ => Post(() =>

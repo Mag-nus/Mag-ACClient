@@ -121,6 +121,10 @@ namespace Mag_ACClient.Core.Scripting
             combat["health"] = new LuaFunction("combat.health", CombatHealth);
             combat["kills"] = new LuaFunction("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
             globals["combat"] = combat;
+
+            var trade = new LuaTable();
+            trade["accept"] = new LuaFunction("trade.accept", TradeAccept);
+            globals["trade"] = trade;
         }
 
         // ---------------------------------------------------------------- the script itself
@@ -900,6 +904,18 @@ namespace Mag_ACClient.Core.Scripting
                 default:
                     return context.Return(false, result.Error.ToString());
             }
+        }
+
+        // ---------------------------------------------------------------- trading
+
+        /// <summary>
+        /// trade.accept() accepts the trade that is open, as the Accept button of the retail client's trade window does.
+        /// </summary>
+        private async ValueTask<int> TradeAccept(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            await script.PaceAsync().ConfigureAwait(false);
+
+            return client.Trade.Accept() ? context.Return(true) : context.Return(false, "no trade is open");
         }
 
         // ---------------------------------------------------------------- reading what the script passed

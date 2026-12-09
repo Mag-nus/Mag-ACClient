@@ -31,6 +31,9 @@ namespace Mag_ACClient.Core
         {
             public string Name;
             public char Short;
+
+            // A second short form, where acclient has one of its own for the same thing.
+            public char OtherShort;
             public Value Value;
             public bool ForManySessions;
         }
@@ -46,7 +49,8 @@ namespace Mag_ACClient.Core
             new Definition { Name = "rodat", Value = Value.Optional },
 
             // the clients'
-            new Definition { Name = "password", Short = 'P' },
+            // retail: gmClient::BuildCommandLineArgs gives its vgpassword the short form v, which launchers pass.
+            new Definition { Name = "password", Short = 'P', OtherShort = 'v' },
             new Definition { Name = "character", Short = 'c' },
             new Definition { Name = "character-index", Short = 'i' },
             new Definition { Name = "script" },
@@ -218,7 +222,7 @@ namespace Mag_ACClient.Core
                 if (definition.ForManySessions && !manySessions)
                     continue;
 
-                if (name.Length == 1 && definition.Short == name[0])
+                if (name.Length == 1 && (definition.Short == name[0] || definition.OtherShort == name[0]))
                 {
                     found = definition;
                     return true;

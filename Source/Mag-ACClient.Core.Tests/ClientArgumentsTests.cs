@@ -17,7 +17,10 @@ namespace Mag_ACClient.Core.Tests
             var longForms = Parse("-host", "play.example", "-port", "9050", "-account", "bot", "-password", "secret", "-character", "Bob the Tester", "-outport", "5000");
             var shortForms = Parse("-h", "play.example", "-p", "9050", "-a", "bot", "-P", "secret", "-c", "Bob the Tester", "-q", "5000");
 
-            foreach (var arguments in new[] { longForms, shortForms })
+            // acclient's own short form for a password, as a launcher written for it passes one.
+            var retailForms = Parse("-h", "play.example", "-p", "9050", "-a", "bot", "-v", "secret", "-c", "Bob the Tester", "-q", "5000");
+
+            foreach (var arguments in new[] { longForms, shortForms, retailForms })
             {
                 Assert.AreEqual("play.example", arguments.Host);
                 Assert.AreEqual(9050, arguments.Port);
@@ -50,6 +53,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual("9001", arguments.Password);
 
             Assert.AreEqual("-A isn't an argument of this client.", Fail("-A", "bot"));
+            Assert.AreEqual("-V isn't an argument of this client.", Fail("-V", "secret"));
         }
 
         [TestMethod]
@@ -167,7 +171,6 @@ namespace Mag_ACClient.Core.Tests
 
             // acclient's arguments that have other names here, and those that were left out.
             Assert.AreEqual("-user isn't an argument of this client. Its name here is -character.", Fail("-user", "Bob"));
-            Assert.AreEqual("-v isn't an argument of this client.", Fail("-v", "secret"));
             Assert.AreEqual("-vgpassword isn't an argument of this client. Its name here is -password.", Fail("-vgpassword", "secret"));
             Assert.AreEqual("-debug isn't an argument of this client.", Fail("-debug", "1"));
 

@@ -252,13 +252,24 @@ namespace Mag_ACClient.Cli
                 var data = message.Data.Span;
                 if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16 ||
                     (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != GameEventType.CharacterConfirmationRequest ||
-                    !ConfirmationRequest.TryParse(data, out var request) || client.Session.State != ClientSessionState.InWorld)
+                    !ConfirmationRequest.TryParse(data, out var request))
                     continue;
 
-                // Nobody is here to ask, and a question left open keeps the server waiting.
-                client.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, false));
-                logger.LogInformation("Answered no to the server's question ({Type}): {Text}", request.Type, request.Text);
+                AnswerNo(client, request);
             }
+        }
+
+        /// <summary>
+        /// Answers no to a question from the server that no script answered.
+        /// Nobody is here to ask, and a question left open keeps the server waiting.
+        /// </summary>
+        private void AnswerNo(GameClient client, ConfirmationRequest request)
+        {
+            if (client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            client.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, false));
+            logger.LogInformation("Answered no to the server's question ({Type}): {Text}", request.Type, request.Text);
         }
 
         /// <summary>
@@ -370,6 +381,7 @@ namespace Mag_ACClient.Cli
         private void Start(GameClient client, string path, TaskCompletionSource left)
         {
             var started = new Script(client, path, scriptLogger, timeProvider);
+            started.QuestionLeft = request => AnswerNo(client, request);
 
             lock (scriptGate)
                 script = started;

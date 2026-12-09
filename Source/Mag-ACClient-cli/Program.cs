@@ -21,7 +21,7 @@ namespace Mag_ACClient.Cli
   -host, -h <name[:port]>    The server, with its port after a colon if you like.
   -port, -p <port>           The server's port. 9000 if not given.
   -account, -a <name>        One session's account.
-  -password, -P <password>   Its password.
+  -password, -P <password>   Its password. -v, the retail client's, does the same.
   -character, -c <name>      The character to enter the world as, by name.
   -character-index, -i <n>   Or by its place in the retail client's list, from 0.
   -script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
