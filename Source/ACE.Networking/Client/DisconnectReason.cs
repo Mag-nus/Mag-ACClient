@@ -1,9 +1,7 @@
-using System;
-
 namespace ACE.Networking.Client
 {
     /// <summary>
-    /// Why a connection ended.
+    /// Why a client's connection ended
     /// </summary>
     public enum DisconnectReason
     {
@@ -25,20 +23,18 @@ namespace ACE.Networking.Client
         TimedOut,
 
         /// <summary>
-        /// The server ended the connection.
-        /// The error IDs say why.
+        /// The server ended the connection. The error ids say why.
         /// </summary>
         ServerDisconnected,
 
         /// <summary>
-        /// The server reported an error.
-        /// The error IDs say which.
+        /// The server reported an error. The error ids say which.
         /// </summary>
         ServerError,
 
         /// <summary>
         /// The socket failed.
         /// </summary>
-        SocketError,
+        SocketError
     }
 }

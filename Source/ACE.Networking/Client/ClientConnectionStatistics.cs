@@ -1,9 +1,7 @@
-using System;
-
 namespace ACE.Networking.Client
 {
     /// <summary>
-    /// Counters and gauges for one connection, read at one moment.
+    /// Counters and gauges of one connection, read at one moment
     /// </summary>
     public readonly record struct ClientConnectionStatistics(
         long DatagramsSent,

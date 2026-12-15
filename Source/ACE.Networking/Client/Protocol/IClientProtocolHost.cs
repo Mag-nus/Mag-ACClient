@@ -5,22 +5,20 @@ using ACE.Networking.Common;
 namespace ACE.Networking.Client.Protocol
 {
     /// <summary>
-    /// What <see cref="ClientProtocol"/> needs from whoever runs it: a way to send, and somewhere to deliver what arrives.
-    /// Every call happens inside a call into the protocol.
+    /// What a <see cref="ClientProtocol"/> needs from its owner, and what it tells it.<para />
+    /// The calls come from inside the connection's own calls. The spans are valid only during the call.
     /// </summary>
-    internal interface IClientProtocolHost
+    public interface IClientProtocolHost
     {
-        /// <summary>
-        /// Sends a datagram.
-        /// The span is only valid during the call.
-        /// </summary>
         void SendDatagram(ReadOnlySpan<byte> datagram, ServerPort port);
 
-        void OnMessage(GameMessageGroup queue, ReadOnlyMemory<byte> message);
-
         /// <summary>
-        /// <paramref name="closed"/> is only meaningful when <paramref name="state"/> is <see cref="ClientConnectionState.Closed"/>.
+        /// A whole message from the server, in the order in which the messages were completed.
         /// </summary>
+        /// <param name="queue">The queue that the server sent it for</param>
+        void OnMessage(GameMessageGroup queue, ReadOnlySpan<byte> message);
+
+        /// <param name="closed">Meaningful only when <paramref name="state"/> is <see cref="ClientConnectionState.Closed"/></param>
         void OnStateChanged(ClientConnectionState state, ConnectionClosed closed);
     }
 }

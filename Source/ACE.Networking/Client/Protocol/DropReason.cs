@@ -1,39 +1,37 @@
-using System;
-
 namespace ACE.Networking.Client.Protocol
 {
     /// <summary>
-    /// Why a received datagram was not acted on.
+    /// Why a received datagram was not acted on
     /// </summary>
-    internal enum DropReason
+    public enum DropReason
     {
         None,
 
         /// <summary>
-        /// Its lengths don't add up, or it has flags nobody sends.
+        /// Its lengths don't add up, or it has flags that nobody sends.
         /// </summary>
         Malformed,
 
         /// <summary>
-        /// It needs a connection, and there isn't one yet.
+        /// It needs a connection, and there isn't one.
         /// </summary>
         NotConnected,
 
         /// <summary>
-        /// It carries another server's ID, or another connection's iteration.
+        /// It carries another server's id, or another connection's iteration.
         /// </summary>
         OtherConnection,
 
         BadChecksum,
 
         /// <summary>
-        /// A packet that already arrived, or a connect request for the connection that already exists.
+        /// A packet that has arrived already, or a connect request for the connection that exists already.
         /// </summary>
         Duplicate,
 
         /// <summary>
-        /// Its sequence number is too far ahead, or too many packets are already missing.
+        /// Its sequence is too far ahead, or too many packets are missing already.
         /// </summary>
-        SequenceOutOfRange,
+        SequenceOutOfRange
     }
 }

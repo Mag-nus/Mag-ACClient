@@ -1,5 +1,9 @@
 namespace ACE.Networking.Common
 {
+    /// <summary>
+    /// The queue that a message travels in. The receiver takes a message only for a queue that it has.<para />
+    /// retail: the queue ids of PacketController::AddReceivedBlobToQueue
+    /// </summary>
     public enum GameMessageGroup
     {
         InvalidQueue        = 0x00,

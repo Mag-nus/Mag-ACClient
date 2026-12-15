@@ -1,31 +1,52 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
-
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
+using System.Text;
 
 using ACE.Common.Cryptography;
 using ACE.Networking.Common;
+using ACE.Networking.Common.Connection;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Packets;
 
 namespace ACE.Networking.Client.Protocol
 {
     /// <summary>
-    /// The client's side of the protocol, with no socket and no clock of its own.
-    /// It covers login, the connect handshake, checksums, acks and resends, fragments, and the retail client's timing.<para />
-    /// The caller passes in received datagrams and the current time.
-    /// Datagrams to send and whole messages come back through <see cref="IClientProtocolHost"/>.
-    /// Times are seconds on any clock that only moves forward.<para />
+    /// The client's side of a connection, with no socket and no clock of its own.
+    /// It covers login, the connect handshake, checksums, acknowledgements and retransmission, fragments, and the retail client's timing.<para />
+    /// The owner passes in received datagrams and the time, in seconds on any clock that only moves forward.
+    /// Datagrams to send and whole messages come back through <see cref="IClientProtocolHost"/>.<para />
     /// Not thread-safe: calls must not overlap.
     /// </summary>
-    internal sealed class ClientProtocol
+    public sealed class ClientProtocol : IMessageSender
     {
         /// <summary>
-        /// The priority the retail client gives every message it sends.
+        /// The longest account or password that is taken, in bytes. Together they must still fit one packet.
+        /// </summary>
+        public const int MaxCredentialLength = 255;
+
+        /// <summary>
+        /// The priority that the retail client gives every message it sends.<para />
         /// retail: Proto_UI::SendBlob
         /// </summary>
         private const uint MessagePriority = 5;
+
+        /// <summary>
+        /// Headers that never start a packet on their own. They wait for a packet that is going out anyway.<para />
+        /// retail: FlowQueue::TransmitNewPackets
+        /// </summary>
+        private const PacketHeaderFlags PiggybackOnly = PacketHeaderFlags.TimeSync | PacketHeaderFlags.EchoRequest | PacketHeaderFlags.EchoResponse | PacketHeaderFlags.Flow;
+
+        /// <summary>
+        /// Headers that give a packet a sequence of its own and an encrypted checksum, and that go out again with it. The others are disposable.<para />
+        /// retail: NetPacket::AddOptionalHeader
+        /// </summary>
+        private const PacketHeaderFlags Sequenced = PiggybackOnly | PacketHeaderFlags.NetErrorDisconnect;
+
+        private const int MaxSentBytes = 8 * 1024 * 1024;
+
+        // Latin-1 matches Windows-1252, which retail uses, for everything but 0x80-0x9F, and needs no code page provider
+        private static readonly Encoding encoding = Encoding.Latin1;
 
         private sealed class OutboundMessage
         {
@@ -39,6 +60,7 @@ namespace ACE.Networking.Client.Protocol
             public ReadOnlySpan<byte> GetFragment(int index)
             {
                 var start = index * WireFormat.MaxFragmentDataSize;
+
                 return Data.AsSpan(start, Math.Min(WireFormat.MaxFragmentDataSize, Data.Length - start));
             }
         }
@@ -50,53 +72,65 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// One packet being put together: which waiting headers and fragments it will carry.
+        /// One packet being put together: which of the waiting headers and fragments it will carry
         /// </summary>
         private sealed class PacketPlan
         {
             public PacketHeaderFlags Headers;
             public int Size;
+
             public readonly List<PlannedFragment> Fragments = new List<PlannedFragment>();
         }
 
+        private struct FlowReport
+        {
+            public uint Bytes;
+            public ushort Interval;
+        }
+
+        private struct EchoReply
+        {
+            public float RequestTime;
+            public double ReceivedTime;
+        }
+
         private readonly IClientProtocolHost host;
-        private readonly string account;
-        private readonly string password;
-        private readonly ILogger logger;
+        private readonly byte[] account;
+        private readonly byte[] password;
 
         private readonly byte[] sendBuffer = new byte[WireFormat.MaxDatagramSize];
+
+        private readonly FragmentAssembler assembler = new FragmentAssembler(ushort.MaxValue, int.MaxValue);
+        private readonly SentPacketStore sent = new SentPacketStore(MaxSentBytes);
 
         // Login
         private uint loginTimestamp;
         private int loginRequestsSent;
         private double lastLoginRequestTime;
 
-        // The connection, set up by the server's connect request.
+        // From the connect request
         private ushort serverId;
         private ushort netId;
         private ushort iteration;
         private ulong cookie;
         private ISAAC outboundKeys;
         private InboundSequenceTracker inbound;
-        private SentPacketStore sent = new SentPacketStore();
-        private FragmentAssembler assembler = new FragmentAssembler();
 
         private double lastConnectResponseTime;
         private double lastReceiveTime;
 
         /// <summary>
-        /// retail: FlowQueue::FlowQueue starts highestIDSent_ at 1, so the first sequenced packet is 2.
+        /// retail: FlowQueue::FlowQueue starts highestIDSent_ at 1, so the first packet with a sequence of its own is number 2
         /// </summary>
         private uint highestSequenceSent = 1;
 
         /// <summary>
-        /// Added to local time to get the server's clock.
-        /// Zero until the first TimeSync arrives.
+        /// Added to the local time, it gives the server's clock. Zero until the first TimeSync arrives.
         /// </summary>
         private double serverTimeOffset;
 
         /// <summary>
-        /// When the last ack or retransmit request was queued, on the server's clock.
+        /// When the last acknowledgement or request for retransmission was queued, on the server's clock.<para />
         /// retail: ReceiverData::timeStamp_
         /// </summary>
         private double ackTimestamp;
@@ -118,8 +152,7 @@ namespace ACE.Networking.Client.Protocol
         private readonly Queue<FlowReport> pendingFlow = new Queue<FlowReport>();
         private readonly SendQueue<OutboundMessage> outbound = new SendQueue<OutboundMessage>();
 
-        // retail: Proto_UI::SendBlob numbers every message from one counter and stamps it from another.
-        // Both start at 1.
+        // retail: Proto_UI::SendBlob numbers every message from one counter and stamps it from another. Both start at 1.
         private uint nextMessageSequence = 1;
         private ushort nextMessageStamp = 1;
 
@@ -129,34 +162,28 @@ namespace ACE.Networking.Client.Protocol
         private bool disconnecting;
         private ConnectionClosed closing;
 
-        private struct FlowReport
-        {
-            public uint Bytes;
-            public ushort Interval;
-        }
-
-        private struct EchoReply
-        {
-            public float RequestTime;
-            public double ReceivedTime;
-        }
-
         /// <exception cref="ArgumentException">The account and password don't fit in a login request.</exception>
-        public ClientProtocol(IClientProtocolHost host, string account, string password, ILogger logger = null)
+        public ClientProtocol(IClientProtocolHost host, string account, string password)
         {
-            this.host = host ?? throw new ArgumentNullException(nameof(host));
-            this.account = account ?? throw new ArgumentNullException(nameof(account));
-            this.password = password ?? throw new ArgumentNullException(nameof(password));
-            this.logger = logger ?? NullLogger.Instance;
+            ArgumentNullException.ThrowIfNull(host);
+            ArgumentNullException.ThrowIfNull(account);
+            ArgumentNullException.ThrowIfNull(password);
 
-            // Fails here, not on the first send, if the credentials can't fit.
-            LoginRequest.Write(sendBuffer.AsSpan(WireFormat.HeaderSize), account, password, 0);
+            this.host = host;
+            this.account = encoding.GetBytes(account);
+            this.password = encoding.GetBytes(password);
+
+            if (this.account.Length > MaxCredentialLength || this.password.Length > MaxCredentialLength)
+                throw new ArgumentException($"The account and password can each be at most {MaxCredentialLength} bytes.");
+
+            // It fails here, and not on the first send, when the two don't fit
+            LoginRequestHeader.Write(sendBuffer.AsSpan(0, WireFormat.MaxPayloadSize), "1802"u8, this.account, this.password, 0);
         }
 
         public ClientConnectionState State { get; private set; }
 
         /// <summary>
-        /// The last round trip measured from an echo, in seconds.
+        /// The last round trip measured from an echo, in seconds.<para />
         /// retail: ClientNet::ProcessOptionalHeader
         /// </summary>
         public float? RoundTripTime { get; private set; }
@@ -166,48 +193,50 @@ namespace ACE.Networking.Client.Protocol
         public long DatagramsReceived { get; private set; }
 
         /// <summary>
-        /// Datagrams that were malformed, failed their checksum, arrived twice or weren't for this connection.
+        /// Datagrams that were malformed, failed their checksum, arrived twice or weren't for this connection
         /// </summary>
         public long DatagramsDropped { get; private set; }
 
         /// <summary>
-        /// Dropped datagrams whose checksum was wrong.
-        /// On a sound connection there are none: a lost or repeated packet is not a damaged one.
+        /// Dropped datagrams whose checksum was wrong. On a sound connection there are none: a lost or repeated packet is not a damaged one.
         /// </summary>
         public long ChecksumFailures { get; private set; }
 
         /// <summary>
-        /// Sequenced packets sent again because the server asked.
+        /// Packets sent again because the server asked
         /// </summary>
         public long PacketsResent { get; private set; }
 
         /// <summary>
-        /// Sequenced packets the server hasn't acknowledged yet.
+        /// The packets that the server has not acknowledged yet
         /// </summary>
         public int UnacknowledgedPackets => sent.Count;
 
         /// <summary>
-        /// Messages still waiting for some of their fragments.
+        /// Messages still waiting for some of their fragments
         /// </summary>
         public int PartialMessages => assembler.PartialCount;
+
+        private bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
 
         /// <summary>
         /// Sends the first login request.
         /// </summary>
-        /// <param name="unixTime">Seconds since 1970, which the login request carries.</param>
+        /// <param name="unixTime">Seconds since 1970, which the login request carries</param>
         public void Start(double now, uint unixTime)
         {
             if (State != ClientConnectionState.NotStarted)
                 throw new InvalidOperationException("The connection has already been started.");
 
             loginTimestamp = unixTime;
+
             SetState(ClientConnectionState.LoggingIn);
+
             Update(now);
         }
 
         /// <summary>
-        /// When <see cref="Update"/> next needs to run if nothing arrives and nothing is sent first.
-        /// Infinity once the connection has closed.
+        /// When <see cref="Update"/> next needs to run, if nothing arrives and nothing is sent before. Infinity once the connection has closed.
         /// </summary>
         public double GetNextUpdateTime()
         {
@@ -236,22 +265,24 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// Queues a message.
-        /// It goes out on the next <see cref="Update"/> once connected.
+        /// Queues a copy of a message. It goes out with the next <see cref="Update"/> once connected.<para />
         /// Messages queued between two updates share packets, and leave in the retail client's order (<see cref="SendQueue{T}"/>).
         /// </summary>
-        public void Send(ReadOnlySpan<byte> message, GameMessageGroup queue)
+        public void Send(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
             if (State == ClientConnectionState.Closed)
                 throw new InvalidOperationException("The connection is closed.");
+
             if (message.IsEmpty)
                 throw new ArgumentException("A message can't be empty.", nameof(message));
+
             if (queue <= GameMessageGroup.InvalidQueue || queue >= GameMessageGroup.QueueMax)
                 throw new ArgumentOutOfRangeException(nameof(queue));
-            if (message.Length > ushort.MaxValue * WireFormat.MaxFragmentDataSize)
-                throw new ArgumentException("The message is too long to fragment.", nameof(message));
 
-            // retail: Proto_UI::SendBlob marks queues 4, 5 and 8 for the logon connection.
+            if (message.Length > OutboundMessageQueue.MaxMessageLength)
+                throw new ArgumentException("The message is too long to be sent in fragments.", nameof(message));
+
+            // retail: Proto_UI::SendBlob marks the messages of these queues for the logon connection
             var logon = queue == GameMessageGroup.LoginQueue || queue == GameMessageGroup.DatabaseQueue || queue == GameMessageGroup.SecureLoginQueue;
 
             outbound.Insert(MessagePriority, new OutboundMessage
@@ -259,12 +290,12 @@ namespace ACE.Networking.Client.Protocol
                 Data = message.ToArray(),
                 Queue = (ushort)queue,
                 Sequence = nextMessageSequence++,
-                Id = (logon ? 0x23000000u : 0x03000000u) | nextMessageStamp++,
+                Id = (logon ? 0x23000000u : 0x03000000u) | nextMessageStamp++
             });
         }
 
         /// <summary>
-        /// Tells the server this client is leaving, and closes.
+        /// Tells the server that this client is leaving, and closes.<para />
         /// retail: ClientNet::LogOffServer
         /// </summary>
         public void LogOff()
@@ -279,7 +310,7 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// Closes without telling the server, for when the host can no longer send or receive.
+        /// Closes without telling the server, for when the owner can no longer send or receive.
         /// </summary>
         public void Abort(DisconnectReason reason)
         {
@@ -287,7 +318,8 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// Does whatever is due: resends of the login or connect response, acks, retransmit requests, queued messages, and the receive timeout.
+        /// Does whatever is due: the login request or the connect response again, acknowledgements, requests for retransmission,
+        /// the messages that are waiting, and the receive timeout.
         /// </summary>
         public void Update(double now)
         {
@@ -307,6 +339,7 @@ namespace ACE.Networking.Client.Protocol
                         SendNetErrorDisconnect();
                         Close(new ConnectionClosed(DisconnectReason.TimedOut));
                     }
+
                     break;
 
                 case ClientConnectionState.Connected:
@@ -318,41 +351,41 @@ namespace ACE.Networking.Client.Protocol
         /// <summary>
         /// Takes one datagram from the server, then does whatever is due.
         /// </summary>
-        public void OnDatagram(Span<byte> datagram, double now)
+        /// <returns>Why the datagram was not acted on, or <see cref="DropReason.None"/></returns>
+        public DropReason OnDatagram(ReadOnlySpan<byte> datagram, double now)
         {
             if (State == ClientConnectionState.NotStarted || State == ClientConnectionState.Closed)
-                return;
+                return DropReason.NotConnected;
 
             DatagramsReceived++;
 
-            var reason = InboundPacket.TryParse(datagram, out var packet) ? Accept(ref packet, now) : DropReason.Malformed;
+            var reason = InboundPacket.TryParse(datagram, out var packet) ? Accept(packet, now) : DropReason.Malformed;
 
             if (reason != DropReason.None)
             {
                 DatagramsDropped++;
+
                 if (reason == DropReason.BadChecksum)
                     ChecksumFailures++;
 
-                ProtocolLog.DatagramDropped(logger, reason, packet.Sequence, packet.Flags);
-                return;
+                return reason;
             }
 
-            ProtocolLog.DatagramReceived(logger, datagram.Length, packet.Sequence, packet.Flags);
             Update(now);
+
+            return DropReason.None;
         }
 
-        private bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
-
-        private DropReason Accept(ref InboundPacket packet, double now)
+        private DropReason Accept(in InboundPacket packet, double now)
         {
             if (packet.Has(PacketHeaderFlags.ConnectRequest))
-                return HandleConnectRequest(ref packet, now);
+                return HandleConnectRequest(packet, now);
 
             if (!HasConnection)
                 return DropReason.NotConnected;
 
-            // retail: SharedNet::ProcessPacket drops a packet from another server ID or connection iteration.
-            if (packet.SenderId != serverId || packet.Iteration != iteration)
+            // retail: SharedNet::ProcessPacket drops a packet with another server's id or another connection's iteration
+            if (packet.Id != serverId || packet.Iteration != iteration)
                 return DropReason.OtherConnection;
 
             var encrypted = packet.Has(PacketHeaderFlags.EncryptedChecksum);
@@ -365,9 +398,7 @@ namespace ACE.Networking.Client.Protocol
             else
             {
                 // retail: SharedNet::SeqIDSanityCheck
-                if (WireFormat.IsNewer(packet.Sequence, inbound.Highest) && packet.Sequence - inbound.Highest > RetailTiming.MaxSequenceGap)
-                    return DropReason.SequenceOutOfRange;
-                if (inbound.MissingCount > RetailTiming.MaxMissingSequences)
+                if (inbound.IsOutOfReach(packet.Sequence, encrypted))
                     return DropReason.SequenceOutOfRange;
 
                 // Retail takes the key before it checks the checksum, so one bad packet can put its keys out of step.
@@ -376,6 +407,7 @@ namespace ACE.Networking.Client.Protocol
                 {
                     if (!inbound.TryPeekKey(packet.Sequence, out var key))
                         return DropReason.Duplicate;
+
                     if (packet.ChecksumKey != key)
                         return DropReason.BadChecksum;
                 }
@@ -386,44 +418,44 @@ namespace ACE.Networking.Client.Protocol
             }
 
             // retail: SharedNet::ProcessPacket
-            if (remoteInterval == 0 || WireFormat.IsNewer(packet.Interval, remoteInterval))
+            if (remoteInterval == 0 || IsNewer(packet.Time, remoteInterval))
             {
-                // retail: SharedNet::ProcessNewRemoteInterval reports what arrived during the interval that just ended.
+                // retail: SharedNet::ProcessNewRemoteInterval reports what arrived during the interval that just ended
                 if (remoteInterval != 0)
                     pendingFlow.Enqueue(new FlowReport { Bytes = bytesReceived, Interval = remoteInterval });
 
-                remoteInterval = packet.Interval;
+                remoteInterval = packet.Time;
                 bytesReceived = 0;
             }
 
             bytesReceived += (uint)(packet.Size + WireFormat.HeaderSize);
             lastReceiveTime = now;
 
-            ProcessOptionalHeaders(ref packet, now);
+            ProcessOptionalHeaders(packet, now);
 
             if (State == ClientConnectionState.Closed)
                 return DropReason.None;
 
-            foreach (var fragment in packet.GetFragments())
+            // No key stands behind a plain checksum, so messages are taken only from the packets that have one. Servers send them in no other.
+            if (encrypted)
             {
-                // retail: PacketController::AddReceivedBlobToQueue rejects queue 0 and anything from 12 up.
-                if (fragment.Queue == 0 || fragment.Queue >= (ushort)GameMessageGroup.QueueMax)
-                    continue;
-
-                if (!assembler.TryAdd(fragment, out var message))
-                    continue;
-
-                if (logger.IsEnabled(LogLevel.Trace))
+                foreach (var fragment in packet.GetFragments())
                 {
-                    var opcode = message.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(message.Span) : 0;
-                    ProtocolLog.MessageReceived(logger, opcode, (GameMessageGroup)fragment.Queue, message.Length);
-                }
+                    // retail: PacketController::AddReceivedBlobToQueue rejects queue 0 and anything from 12 up
+                    if (fragment.Queue == 0 || fragment.Queue >= WireFormat.QueueCount)
+                        continue;
 
-                host.OnMessage((GameMessageGroup)fragment.Queue, message);
+                    if (assembler.Add(fragment, out var message) != FragmentResult.Complete)
+                        continue;
+
+                    host.OnMessage((GameMessageGroup)fragment.Queue, message);
+
+                    if (State == ClientConnectionState.Closed)
+                        return DropReason.None;
+                }
             }
 
-            // retail: ClientNet::ProcessPacket.
-            // The first packet after the connect request means the server took the response.
+            // retail: ClientNet::ProcessPacket. The first packet after the connect request means that the server took the response.
             if (State == ClientConnectionState.Connecting)
                 SetState(ClientConnectionState.Connected);
 
@@ -433,33 +465,31 @@ namespace ACE.Networking.Client.Protocol
         /// <summary>
         /// retail: ClientNet::HandleConnectionRequest
         /// </summary>
-        private DropReason HandleConnectRequest(ref InboundPacket packet, double now)
+        private DropReason HandleConnectRequest(in InboundPacket packet, double now)
         {
             if (packet.Sequence != 0 || packet.Has(PacketHeaderFlags.EncryptedChecksum) || !packet.IsPlainChecksumValid)
                 return DropReason.BadChecksum;
 
-            // A repeat of the request for the connection this already has changes nothing.
-            // A newer iteration replaces the connection.
-            if (HasConnection && !WireFormat.IsNewer(packet.Iteration, iteration))
+            // A repeat of the request for the connection that this already has changes nothing. A newer iteration replaces the connection.
+            if (HasConnection && !IsNewer(packet.Iteration, iteration))
                 return DropReason.Duplicate;
 
-            var request = packet.ConnectRequest;
-            cookie = BinaryPrimitives.ReadUInt64LittleEndian(request.Slice(8));
-            netId = (ushort)BinaryPrimitives.ReadUInt32LittleEndian(request.Slice(16));
+            var request = ConnectRequestHeader.Read(packet.ConnectRequest);
 
-            // The seeds are named from the server's side: it signs with "outgoing" and checks with "incoming".
-            var serverSeed = BinaryPrimitives.ReadUInt32LittleEndian(request.Slice(20));
-            var clientSeed = BinaryPrimitives.ReadUInt32LittleEndian(request.Slice(24));
+            cookie = request.Cookie;
+            netId = (ushort)request.NetId;
 
-            serverId = packet.SenderId;
+            serverId = packet.Id;
             iteration = packet.Iteration;
-            remoteInterval = packet.Interval;
+            remoteInterval = packet.Time;
             bytesReceived = 0;
 
-            inbound = new InboundSequenceTracker(serverSeed);
-            outboundKeys = new ISAAC(BitConverter.GetBytes(clientSeed));
-            sent = new SentPacketStore();
-            assembler = new FragmentAssembler();
+            inbound = new InboundSequenceTracker(request.ServerSeed, InboundSequenceTracker.RetailMaxSequenceGap, InboundSequenceTracker.RetailMaxMissing);
+            outboundKeys = new ISAAC(BitConverter.GetBytes(request.ClientSeed));
+
+            sent.Clear();
+            assembler.Clear();
+
             highestSequenceSent = 1;
             localInterval = 1;
             nextIntervalTime = now;
@@ -476,23 +506,26 @@ namespace ACE.Networking.Client.Protocol
             pendingFlow.Clear();
 
             SetState(ClientConnectionState.Connecting);
+
             SendConnectResponse(now);
+
             return DropReason.None;
         }
 
         /// <summary>
         /// retail: SharedNet::ProcessOptionalHeader, ClientNet::ProcessOptionalHeader
         /// </summary>
-        private void ProcessOptionalHeaders(ref InboundPacket packet, double now)
+        private void ProcessOptionalHeaders(in InboundPacket packet, double now)
         {
             // Referral, ServerSwitch and LogonServerAddr move a client between servers.
-            // ACE runs as one server and never sends them, so for now they are parsed and ignored.
+            // ACE runs as one server and never sends them, so for now they are read and ignored.
 
             if (packet.Has(PacketHeaderFlags.RequestRetransmit))
             {
-                for (var ids = packet.RetransmitRequest; ids.Length >= 4; ids = ids.Slice(4))
+                for (var i = 0; i < packet.RetransmitRequest.Count; i++)
                 {
-                    var sequence = BinaryPrimitives.ReadUInt32LittleEndian(ids);
+                    var sequence = packet.RetransmitRequest[i];
+
                     if (!pendingResends.Contains(sequence))
                         pendingResends.Add(sequence);
                 }
@@ -500,12 +533,8 @@ namespace ACE.Networking.Client.Protocol
 
             if (packet.Has(PacketHeaderFlags.RejectRetransmit))
             {
-                for (var ids = packet.RetransmitReject; ids.Length >= 4; ids = ids.Slice(4))
-                {
-                    var sequence = BinaryPrimitives.ReadUInt32LittleEndian(ids);
-                    inbound.Forget(sequence);
-                    ProtocolLog.ServerCannotResend(logger, sequence);
-                }
+                for (var i = 0; i < packet.RetransmitReject.Count; i++)
+                    inbound.Forget(packet.RetransmitReject[i]);
             }
 
             if (packet.Has(PacketHeaderFlags.AckSequence) && packet.AckSequence != 0)
@@ -513,11 +542,12 @@ namespace ACE.Networking.Client.Protocol
 
             if (packet.Has(PacketHeaderFlags.NetError))
             {
-                // retail: ClientNet::ProcessOptionalHeader logs off and reports that the server died.
+                // retail: ClientNet::ProcessOptionalHeader logs off and reports that the server died
                 if (State == ClientConnectionState.Connected)
                     SendDisconnect();
 
                 Close(new ConnectionClosed(DisconnectReason.ServerError, packet.NetErrorStringId, packet.NetErrorTableId));
+
                 return;
             }
 
@@ -526,10 +556,10 @@ namespace ACE.Networking.Client.Protocol
                 // The reply goes out with the next flush.
                 // retail: FlowQueue::Empty, connection state 6
                 disconnecting = true;
-                closing = new ConnectionClosed(DisconnectReason.ServerDisconnected, packet.NetErrorStringId, packet.NetErrorTableId);
+                closing = new ConnectionClosed(DisconnectReason.ServerDisconnected, packet.NetErrorDisconnectStringId, packet.NetErrorDisconnectTableId);
             }
 
-            // retail: ClientNet::HandleTimeSynch sets the client's clock to the server's.
+            // retail: ClientNet::HandleTimeSynch sets the client's clock to the server's
             if (packet.Has(PacketHeaderFlags.TimeSync))
                 serverTimeOffset = packet.TimeSync - now;
 
@@ -542,7 +572,7 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.EchoResponse))
                 RoundTripTime = (float)now - packet.EchoResponseTime - packet.EchoResponseHoldingTime;
 
-            // Flow from the server is ignored, as in retail.
+            // Flow from the server is ignored, as in retail
         }
 
         /// <summary>
@@ -556,22 +586,25 @@ namespace ACE.Networking.Client.Protocol
             if (loginRequestsSent >= RetailTiming.LoginRequestAttempts)
             {
                 Close(new ConnectionClosed(DisconnectReason.LoginTimedOut));
+
                 return;
             }
 
             loginRequestsSent++;
             lastLoginRequestTime = now;
 
-            // retail: ClientNet::SendLoginRequest.
-            // Every header field is zero.
+            Span<byte> loginRequest = stackalloc byte[WireFormat.MaxPayloadSize];
+
+            var length = LoginRequestHeader.Write(loginRequest, "1802"u8, account, password, loginTimestamp);
+
+            // retail: ClientNet::SendLoginRequest. Every field of the header is zero.
             var writer = new PacketWriter(sendBuffer);
-            writer.WriteLoginRequest(account, password, loginTimestamp);
-            Transmit(writer.Finish(sequence: 0, recipientId: 0, interval: 0, iteration: 0), ServerPort.Primary);
+
+            writer.WriteLoginRequest(loginRequest.Slice(0, length));
+
+            Transmit(writer.Finish(sequence: 0, id: 0, time: 0, iteration: 0), ServerPort.Primary);
         }
 
-        /// <summary>
-        /// retail: ClientNet::ProcessConnection state 5, then FlowQueue::Empty
-        /// </summary>
         private void UpdateConnected(double now)
         {
             if (!disconnecting)
@@ -584,14 +617,15 @@ namespace ACE.Networking.Client.Protocol
                     if (serverTime - ackTimestamp > RetailTiming.RetransmitRequestInterval)
                     {
                         Span<uint> missing = stackalloc uint[RetailTiming.MaxRetransmitRequestIds];
+
                         var count = inbound.CopyMissing(missing);
 
                         pendingRetransmitRequest.Clear();
+
                         for (var i = 0; i < count; i++)
                             pendingRetransmitRequest.Add(missing[i]);
 
                         ackTimestamp = serverTime;
-                        ProtocolLog.RetransmitRequested(logger, count, missing[0]);
                     }
                 }
                 else if (serverTime - ackTimestamp >= RetailTiming.AckInterval)
@@ -616,6 +650,7 @@ namespace ACE.Networking.Client.Protocol
             {
                 SendNetErrorDisconnect();
                 Close(closing);
+
                 return;
             }
 
@@ -624,7 +659,7 @@ namespace ACE.Networking.Client.Protocol
 
         /// <summary>
         /// Counts the half-second intervals that have passed.
-        /// Retail does this only when its send queue runs, so the counter in its packets catches up in steps too.
+        /// Retail does this only when its send queue runs, so the counter in its packets catches up in steps too.<para />
         /// retail: FlowQueue::Empty, ClientFlowQueue::IncrementLocalInterval
         /// </summary>
         private void AdvanceLocalInterval(double now)
@@ -633,6 +668,7 @@ namespace ACE.Networking.Client.Protocol
                 return;
 
             var count = 0;
+
             do
             {
                 nextIntervalTime += RetailTiming.LocalInterval;
@@ -653,55 +689,57 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// True when adding <paramref name="count"/> to <paramref name="interval"/> lands on, or passes, a value one more than a multiple of
-        /// <paramref name="period"/>.
+        /// True when adding <paramref name="count"/> to <paramref name="interval"/> lands on, or passes, a value one more than a multiple of <paramref name="period"/>.
         /// The test is retail's, quirks included.
         /// </summary>
         private static bool Reaches(int interval, int count, int period)
         {
             var after = (interval + count) % period;
+
             return after == 1 || count >= period || (after > 0 && after < interval % period);
         }
 
         /// <summary>
-        /// Sends again what the server asked for.
-        /// A sequence that is no longer held is rejected instead.
+        /// Sends again what the server asked for. A sequence that is no longer kept is refused instead.<para />
         /// retail: RecipientData::ProcessNaks, FlowQueue::TransmitAcks
         /// </summary>
         private void SendResends(double now)
         {
             foreach (var sequence in pendingResends)
             {
-                if (!sent.TryGet(sequence, out var packet))
+                if (!sent.TryGet(sequence, out var kept, out var sentTime) || !InboundPacket.TryParse(kept, out var packet))
                 {
                     if (!pendingRetransmitReject.Contains(sequence))
                         pendingRetransmitReject.Add(sequence);
 
-                    ProtocolLog.CannotResend(logger, sequence);
                     continue;
                 }
 
-                ProtocolLog.Resending(logger, sequence);
-
-                // Same sequence and key.
-                // Acks are left out, and the time-sensitive headers get fresh values.
+                // The same sequence and key. Acknowledgements and requests are left out, and the headers that tell a time get fresh values.
                 // retail: FlowQueue::DequeueAck, SentPacketStore::AddSentPacket
                 var writer = new PacketWriter(sendBuffer);
 
-                if ((packet.Headers & PacketHeaderFlags.NetErrorDisconnect) != 0)
-                    writer.WriteNetErrorDisconnect(0, 0);
-                if ((packet.Headers & PacketHeaderFlags.TimeSync) != 0)
+                if (packet.Has(PacketHeaderFlags.NetErrorDisconnect))
+                    writer.WriteNetErrorDisconnect(packet.NetErrorDisconnectStringId, packet.NetErrorDisconnectTableId);
+
+                if (packet.Has(PacketHeaderFlags.TimeSync))
                     writer.WriteTimeSync(now + serverTimeOffset);
-                if ((packet.Headers & PacketHeaderFlags.EchoRequest) != 0)
+
+                if (packet.Has(PacketHeaderFlags.EchoRequest))
                     writer.WriteEchoRequest((float)now);
-                if ((packet.Headers & PacketHeaderFlags.EchoResponse) != 0)
-                    writer.WriteEchoResponse(packet.EchoRequestTime, (float)(now - packet.EchoRequestReceivedTime));
-                if ((packet.Headers & PacketHeaderFlags.Flow) != 0)
+
+                // The answer has been held for longer by now
+                if (packet.Has(PacketHeaderFlags.EchoResponse))
+                    writer.WriteEchoResponse(packet.EchoResponseTime, packet.EchoResponseHoldingTime + (float)(now - sentTime));
+
+                if (packet.Has(PacketHeaderFlags.Flow))
                     writer.WriteFlow(packet.FlowBytes, packet.FlowInterval);
-                if (packet.Fragments != null)
+
+                if (!packet.Fragments.IsEmpty)
                     writer.WriteFragments(packet.Fragments);
 
                 Transmit(writer.Finish(packet.Sequence, netId, localInterval, iteration, packet.ChecksumKey, retransmission: true), ServerPort.Primary);
+
                 PacketsResent++;
             }
 
@@ -709,34 +747,38 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <summary>
-        /// Packs the waiting headers and fragments into as few packets as they fit in, and sends them.
+        /// Packs the waiting headers and fragments into as few packets as they fit in, and sends them.<para />
         /// retail: FlowQueue::CoalesceData, FlowQueue::TransmitNewPackets
         /// </summary>
         private void SendNewPackets(double now)
         {
             planCount = 0;
 
-            // Headers first, in ascending flag order.
-            // Each goes in the first packet with room that doesn't have one of its kind already.
+            // Headers first, in ascending flag order. Each goes in the first packet with room that doesn't have one of its kind already.
             if (pendingRetransmitRequest.Count > 0)
                 PlanHeader(PacketHeaderFlags.RequestRetransmit, 4 + pendingRetransmitRequest.Count * 4);
 
             var rejects = Math.Min(pendingRetransmitReject.Count, RetailTiming.MaxRetransmitRequestIds);
+
             if (rejects > 0)
                 PlanHeader(PacketHeaderFlags.RejectRetransmit, 4 + rejects * 4);
 
             if (pendingAck)
-                PlanHeader(PacketHeaderFlags.AckSequence, 4);
-            if (pendingTimeSync)
-                PlanHeader(PacketHeaderFlags.TimeSync, 8);
-            if (pendingEchoRequest)
-                PlanHeader(PacketHeaderFlags.EchoRequest, 4);
-            for (var i = 0; i < pendingEchoResponses.Count; i++)
-                PlanHeader(PacketHeaderFlags.EchoResponse, 8);
-            for (var i = 0; i < pendingFlow.Count; i++)
-                PlanHeader(PacketHeaderFlags.Flow, 6);
+                PlanHeader(PacketHeaderFlags.AckSequence, WireFormat.AckSequenceSize);
 
-            // A packet with fragments is never held back, so every queued message goes out.
+            if (pendingTimeSync)
+                PlanHeader(PacketHeaderFlags.TimeSync, WireFormat.TimeSyncSize);
+
+            if (pendingEchoRequest)
+                PlanHeader(PacketHeaderFlags.EchoRequest, WireFormat.EchoRequestSize);
+
+            for (var i = 0; i < pendingEchoResponses.Count; i++)
+                PlanHeader(PacketHeaderFlags.EchoResponse, WireFormat.EchoResponseSize);
+
+            for (var i = 0; i < pendingFlow.Count; i++)
+                PlanHeader(PacketHeaderFlags.Flow, WireFormat.FlowSize);
+
+            // A packet with fragments is never held back, so every queued message goes out
             while (outbound.TryRemoveMin(out var message))
             {
                 for (var i = 0; i < message.FragmentCount; i++)
@@ -751,21 +793,26 @@ namespace ACE.Networking.Client.Protocol
 
                 // A last packet with nothing but TimeSync, EchoRequest, EchoResponse or Flow waits for something to ride with.
                 // retail: FlowQueue::TransmitNewPackets
-                if (i == planCount - 1 && plan.Fragments.Count == 0 && (plan.Headers & ~WireFormat.PiggybackOnly) == 0)
+                if (i == planCount - 1 && plan.Fragments.Count == 0 && (plan.Headers & ~PiggybackOnly) == 0)
                     break;
 
                 SendPlanned(plan, rejects, now);
+
                 sentHeaders |= plan.Headers;
             }
 
             if ((sentHeaders & PacketHeaderFlags.RequestRetransmit) != 0)
                 pendingRetransmitRequest.Clear();
+
             if ((sentHeaders & PacketHeaderFlags.RejectRetransmit) != 0)
                 pendingRetransmitReject.RemoveRange(0, rejects);
+
             if ((sentHeaders & PacketHeaderFlags.AckSequence) != 0)
                 pendingAck = false;
+
             if ((sentHeaders & PacketHeaderFlags.TimeSync) != 0)
                 pendingTimeSync = false;
+
             if ((sentHeaders & PacketHeaderFlags.EchoRequest) != 0)
                 pendingEchoRequest = false;
         }
@@ -773,57 +820,59 @@ namespace ACE.Networking.Client.Protocol
         private void SendPlanned(PacketPlan plan, int rejects, double now)
         {
             var writer = new PacketWriter(sendBuffer);
-            var packet = new SentPacket { Headers = plan.Headers & WireFormat.Sequenced };
 
             if ((plan.Headers & PacketHeaderFlags.RequestRetransmit) != 0)
                 writer.WriteRetransmitRequest(CollectionsMarshal.AsSpan(pendingRetransmitRequest));
+
             if ((plan.Headers & PacketHeaderFlags.RejectRetransmit) != 0)
                 writer.WriteRetransmitReject(CollectionsMarshal.AsSpan(pendingRetransmitReject).Slice(0, rejects));
+
             if ((plan.Headers & PacketHeaderFlags.AckSequence) != 0)
                 writer.WriteAck(pendingAckSequence);
+
             if ((plan.Headers & PacketHeaderFlags.TimeSync) != 0)
                 writer.WriteTimeSync(now + serverTimeOffset);
+
             if ((plan.Headers & PacketHeaderFlags.EchoRequest) != 0)
                 writer.WriteEchoRequest((float)now);
 
             if ((plan.Headers & PacketHeaderFlags.EchoResponse) != 0)
             {
                 var reply = pendingEchoResponses.Dequeue();
-                packet.EchoRequestTime = reply.RequestTime;
-                packet.EchoRequestReceivedTime = reply.ReceivedTime;
+
                 writer.WriteEchoResponse(reply.RequestTime, (float)(now - reply.ReceivedTime));
             }
 
             if ((plan.Headers & PacketHeaderFlags.Flow) != 0)
             {
                 var flow = pendingFlow.Dequeue();
-                packet.FlowBytes = flow.Bytes;
-                packet.FlowInterval = flow.Interval;
+
                 writer.WriteFlow(flow.Bytes, flow.Interval);
             }
 
             foreach (var planned in plan.Fragments)
             {
                 var message = planned.Message;
+
                 writer.WriteFragment(message.Sequence, message.Id, (ushort)message.FragmentCount, (ushort)planned.Index, message.Queue, message.GetFragment(planned.Index));
             }
 
-            // Fragments, or a header that isn't disposable, give the packet its own sequence number and an encrypted checksum.
+            // Fragments, or a header that isn't disposable, give the packet a sequence of its own and an encrypted checksum.
             // Anything else repeats the last sequence sent, in the clear.
             // retail: NetPacket::AddOptionalHeader, FlowQueue::TransmitNewPackets
-            if (plan.Fragments.Count == 0 && packet.Headers == 0)
+            if (plan.Fragments.Count == 0 && (plan.Headers & Sequenced) == 0)
             {
                 Transmit(writer.Finish(highestSequenceSent, netId, localInterval, iteration), ServerPort.Primary);
+
                 return;
             }
 
-            packet.Sequence = ++highestSequenceSent;
-            packet.ChecksumKey = outboundKeys.Next();
-            if (plan.Fragments.Count > 0)
-                packet.Fragments = writer.Fragments.ToArray();
-            sent.Add(packet);
+            var sequence = ++highestSequenceSent;
+            var length = writer.Finish(sequence, netId, localInterval, iteration, outboundKeys.Next());
 
-            Transmit(writer.Finish(packet.Sequence, netId, localInterval, iteration, packet.ChecksumKey), ServerPort.Primary);
+            sent.Add(sequence, sendBuffer.AsSpan(0, length), now);
+
+            Transmit(length, ServerPort.Primary);
         }
 
         private void PlanHeader(PacketHeaderFlags flag, int size)
@@ -831,15 +880,18 @@ namespace ACE.Networking.Client.Protocol
             for (var i = 0; i < planCount; i++)
             {
                 var plan = plans[i];
+
                 if ((plan.Headers & flag) == 0 && plan.Size + size <= WireFormat.MaxPayloadSize)
                 {
                     plan.Headers |= flag;
                     plan.Size += size;
+
                     return;
                 }
             }
 
             var added = AddPlan();
+
             added.Headers = flag;
             added.Size = size;
         }
@@ -849,6 +901,7 @@ namespace ACE.Networking.Client.Protocol
             var size = WireFormat.FragmentHeaderSize + message.GetFragment(index).Length;
 
             PacketPlan target = null;
+
             for (var i = 0; i < planCount && target == null; i++)
             {
                 if (plans[i].Size + size <= WireFormat.MaxPayloadSize)
@@ -868,34 +921,38 @@ namespace ACE.Networking.Client.Protocol
                 plans.Add(new PacketPlan());
 
             var plan = plans[planCount++];
+
             plan.Headers = PacketHeaderFlags.None;
             plan.Size = 0;
             plan.Fragments.Clear();
+
             return plan;
         }
 
         /// <summary>
-        /// retail: ClientNet::SendConnectAck.
-        /// It goes to the server's second port.
+        /// retail: ClientNet::SendConnectAck. It goes to the server's second port.
         /// </summary>
         private void SendConnectResponse(double now)
         {
             lastConnectResponseTime = now;
 
             var writer = new PacketWriter(sendBuffer);
+
             writer.WriteConnectResponse(cookie);
-            Transmit(writer.Finish(sequence: 0, netId, interval: 0, iteration), ServerPort.Secondary);
+
+            Transmit(writer.Finish(sequence: 0, netId, time: 0, iteration), ServerPort.Secondary);
         }
 
         /// <summary>
-        /// retail: ClientFlowQueue::IncrementLocalInterval.
-        /// It goes to the second port with every header field zero.
+        /// retail: ClientFlowQueue::IncrementLocalInterval. It goes to the second port, with every field of the header zero.
         /// </summary>
         private void SendKeepAlive()
         {
             var writer = new PacketWriter(sendBuffer);
+
             writer.WriteCommand(command: 1, parameter: 0);
-            Transmit(writer.Finish(sequence: 0, recipientId: 0, interval: 0, iteration: 0), ServerPort.Secondary);
+
+            Transmit(writer.Finish(sequence: 0, id: 0, time: 0, iteration: 0), ServerPort.Secondary);
         }
 
         /// <summary>
@@ -904,33 +961,28 @@ namespace ACE.Networking.Client.Protocol
         private void SendDisconnect()
         {
             var writer = new PacketWriter(sendBuffer);
+
             writer.WriteDisconnect();
-            Transmit(writer.Finish(sequence: 0, netId, interval: 0, iteration), ServerPort.Primary);
+
+            Transmit(writer.Finish(sequence: 0, netId, time: 0, iteration), ServerPort.Primary);
         }
 
         /// <summary>
-        /// The last packet of a connection the server ended or that timed out: an empty NetError, sequenced.
+        /// The last packet of a connection that the server ended or that timed out: an empty NetError, with a sequence of its own.<para />
         /// retail: FlowQueue::Empty, connection state 6
         /// </summary>
         private void SendNetErrorDisconnect()
         {
             var writer = new PacketWriter(sendBuffer);
+
             writer.WriteNetErrorDisconnect(0, 0);
 
-            var key = outboundKeys.Next();
-            Transmit(writer.Finish(++highestSequenceSent, netId, localInterval, iteration, key), ServerPort.Primary);
+            Transmit(writer.Finish(++highestSequenceSent, netId, localInterval, iteration, outboundKeys.Next()), ServerPort.Primary);
         }
 
         private void Transmit(int length, ServerPort port)
         {
             DatagramsSent++;
-
-            if (logger.IsEnabled(LogLevel.Trace))
-            {
-                var sequence = BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer);
-                var flags = (PacketHeaderFlags)BinaryPrimitives.ReadUInt32LittleEndian(sendBuffer.AsSpan(4));
-                ProtocolLog.DatagramSent(logger, length, port, sequence, flags);
-            }
 
             host.SendDatagram(sendBuffer.AsSpan(0, length), port);
         }
@@ -938,7 +990,7 @@ namespace ACE.Networking.Client.Protocol
         private void SetState(ClientConnectionState state)
         {
             State = state;
-            ProtocolLog.StateChanged(logger, state);
+
             host.OnStateChanged(state, default);
         }
 
@@ -949,14 +1001,18 @@ namespace ACE.Networking.Client.Protocol
 
             State = ClientConnectionState.Closed;
 
-            if (closed.Reason == DisconnectReason.LoggedOff)
-                ProtocolLog.Closed(logger, closed.Reason);
-            else if (closed.ErrorStringId == 0 && closed.ErrorTableId == 0)
-                ProtocolLog.ClosedUnexpectedly(logger, closed.Reason);
-            else
-                ProtocolLog.ClosedAbnormally(logger, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
+            assembler.Clear();
+            sent.Clear();
 
             host.OnStateChanged(ClientConnectionState.Closed, closed);
+        }
+
+        /// <summary>
+        /// True when the 16-bit counter <paramref name="a"/> comes after <paramref name="b"/>, allowing for wraparound.
+        /// </summary>
+        private static bool IsNewer(ushort a, ushort b)
+        {
+            return (short)(a - b) > 0;
         }
     }
 }

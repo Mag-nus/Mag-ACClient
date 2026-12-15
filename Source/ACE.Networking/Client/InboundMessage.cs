@@ -6,7 +6,7 @@ using ACE.Networking.Common;
 namespace ACE.Networking.Client
 {
     /// <summary>
-    /// A whole message from the server, reassembled from its fragments.
+    /// A whole message from the server, put together from its fragments
     /// </summary>
     public readonly struct InboundMessage
     {
@@ -17,17 +17,17 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
-        /// The queue the server sent it on.
+        /// The queue that the server sent it in
         /// </summary>
         public GameMessageGroup Queue { get; }
 
         /// <summary>
-        /// The message, starting with its opcode.
+        /// The message, which starts with its opcode
         /// </summary>
         public ReadOnlyMemory<byte> Data { get; }
 
         /// <summary>
-        /// The first 4 bytes, or 0 if the message is shorter than that.
+        /// The first 4 bytes, or 0 for a message shorter than that
         /// </summary>
         public uint Opcode => Data.Length >= 4 ? BinaryPrimitives.ReadUInt32LittleEndian(Data.Span) : 0;
     }
