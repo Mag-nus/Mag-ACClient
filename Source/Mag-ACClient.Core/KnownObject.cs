@@ -1,7 +1,9 @@
 using System;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Core
 {
@@ -51,7 +53,7 @@ namespace Mag_ACClient.Core
         /// What the object is doing now: its stance, and its motion or the move it is making.
         /// Null for an object that was created with no motion and has been given none.
         /// </summary>
-        public MotionData Motion { get; private set; }
+        public MovementData? Motion { get; private set; }
 
         /// <summary>
         /// The object this one is attached to now, as a weapon is to the hand that holds it, or 0.
@@ -106,8 +108,10 @@ namespace Mag_ACClient.Core
 
         internal ushort AppearanceSequence { get; private set; }
 
-        internal static KnownObject From(ObjectCreate created)
+        internal static KnownObject From(in GameMessageObjectCreate created)
         {
+            var parentId = created.Physics.ParentId ?? 0;
+
             return new KnownObject
             {
                 Id = created.ObjectId,
@@ -115,23 +119,23 @@ namespace Mag_ACClient.Core
                 Physics = created.Physics,
                 Weenie = created.Weenie,
                 // An object attached to another has no place of its own.
-                Position = created.Physics.ParentId != 0 ? default : created.Physics.Position,
+                Position = parentId != 0 ? default : created.Physics.Position ?? default,
                 InstanceSequence = created.Physics.Sequences.Instance,
                 PositionSequence = created.Physics.Sequences.Position,
                 TeleportSequence = created.Physics.Sequences.Teleport,
                 State = created.Physics.State,
-                Motion = FirstMotion(created.Physics),
-                ParentId = created.Physics.ParentId,
+                Motion = created.Physics.Movement,
+                ParentId = parentId,
                 ParentLocation = created.Physics.ParentLocation,
                 StateSequence = created.Physics.Sequences.State,
                 MovementSequence = created.Physics.Sequences.Movement,
-                ServerControlSequence = created.Physics.Sequences.ServerControlledMove,
+                ServerControlSequence = created.Physics.Sequences.ServerControl,
                 AppearanceSequence = created.Physics.Sequences.Appearance,
-                ContainerId = created.Weenie.ContainerId,
-                WielderId = created.Weenie.WielderId,
-                WieldLocation = created.Weenie.CurrentLocation,
-                StackSize = created.Weenie.StackSize,
-                Value = created.Weenie.Value,
+                ContainerId = created.Weenie.ContainerId ?? 0,
+                WielderId = created.Weenie.WielderId ?? 0,
+                WieldLocation = created.Weenie.CurrentLocation ?? EquipMask.None,
+                StackSize = created.Weenie.StackSize ?? 0,
+                Value = created.Weenie.Value ?? 0,
             };
         }
 
@@ -148,6 +152,16 @@ namespace Mag_ACClient.Core
             moved.TeleportSequence = teleportSequence;
             moved.ParentId = 0;
             moved.ParentLocation = ParentLocation.None;
+            return moved;
+        }
+
+        /// <summary>
+        /// The same object, where the client has it.
+        /// </summary>
+        internal KnownObject At(WorldPosition position)
+        {
+            var moved = (KnownObject)MemberwiseClone();
+            moved.Position = position;
             return moved;
         }
 
@@ -177,7 +191,7 @@ namespace Mag_ACClient.Core
         /// retail: CPhysics::SetObjectMovement
         /// </summary>
         /// <param name="isOwnDoing">The motion is one the player's own character made of itself, which is the client's to say and not the server's.</param>
-        internal KnownObject AfterMotion(MotionData motion, ushort movementSequence, ushort serverControlSequence, bool isOwnDoing)
+        internal KnownObject AfterMotion(MovementData? motion, ushort movementSequence, ushort serverControlSequence, bool isOwnDoing)
         {
             if (!ObjectSequences.IsNewer(MovementSequence, movementSequence))
                 return this;
@@ -202,19 +216,20 @@ namespace Mag_ACClient.Core
         /// What the description says of the item is taken as it is, and each of the rest as its own update would be: only if it is newer.
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        internal KnownObject DescribedAgain(ObjectCreate created, bool isPlayer)
+        internal KnownObject DescribedAgain(in GameMessageObjectCreate created, bool isPlayer)
         {
             var physics = created.Physics;
             var sequences = physics.Sequences;
+            var place = physics.Position ?? default;
 
             var again = (KnownObject)MemberwiseClone();
             again.Physics = physics;
             again.Weenie = created.Weenie;
-            again.ContainerId = created.Weenie.ContainerId;
-            again.WielderId = created.Weenie.WielderId;
-            again.WieldLocation = created.Weenie.CurrentLocation;
-            again.StackSize = created.Weenie.StackSize;
-            again.Value = created.Weenie.Value;
+            again.ContainerId = created.Weenie.ContainerId ?? 0;
+            again.WielderId = created.Weenie.WielderId ?? 0;
+            again.WieldLocation = created.Weenie.CurrentLocation ?? EquipMask.None;
+            again.StackSize = created.Weenie.StackSize ?? 0;
+            again.Value = created.Weenie.Value ?? 0;
             again.ContainerSequence = null;
             again.WielderSequence = null;
             again.StackSequence = null;
@@ -230,14 +245,14 @@ namespace Mag_ACClient.Core
             // retail: SmartBox::DoParentEvent, SmartBox::HandleReceivedPosition, SmartBox::DoPickupEvent
             if (ObjectSequences.IsNewer(PositionSequence, sequences.Position))
             {
-                if (physics.ParentId != 0)
+                if (physics.ParentId is uint parentId && parentId != 0)
                 {
-                    again.ParentId = physics.ParentId;
+                    again.ParentId = parentId;
                     again.ParentLocation = physics.ParentLocation;
                     again.Position = default;
                     again.PositionSequence = sequences.Position;
                 }
-                else if (!physics.Position.IsInWorld)
+                else if (!place.IsInWorld)
                 {
                     again.ParentId = 0;
                     again.ParentLocation = ParentLocation.None;
@@ -248,15 +263,15 @@ namespace Mag_ACClient.Core
                 {
                     again.ParentId = 0;
                     again.ParentLocation = ParentLocation.None;
-                    again.Position = physics.Position;
+                    again.Position = place;
                     again.PositionSequence = sequences.Position;
                     again.TeleportSequence = sequences.Teleport;
                 }
             }
 
-            if (!physics.Movement.IsEmpty)
+            if (physics.Movement != null)
             {
-                var moved = again.AfterMotion(FirstMotion(physics), sequences.Movement, sequences.ServerControlledMove, isPlayer && physics.IsMovementAutonomous);
+                var moved = again.AfterMotion(physics.Movement, sequences.Movement, sequences.ServerControl, isPlayer && physics.IsMovementAutonomous);
                 again.Motion = moved.Motion;
                 again.MovementSequence = moved.MovementSequence;
                 again.ServerControlSequence = moved.ServerControlSequence;
@@ -278,11 +293,6 @@ namespace Mag_ACClient.Core
             changed.Appearance = appearance;
             changed.AppearanceSequence = sequence;
             return changed;
-        }
-
-        private static MotionData FirstMotion(PhysicsDescription physics)
-        {
-            return !physics.Movement.IsEmpty && MotionData.TryParse(physics.Movement.Span, out var motion) ? motion : null;
         }
 
         /// <summary>

@@ -54,6 +54,7 @@ namespace Mag_ACClient.Core
             new Definition { Name = "character", Short = 'c' },
             new Definition { Name = "character-index", Short = 'i' },
             new Definition { Name = "script" },
+            new Definition { Name = "dats" },
             new Definition { Name = "log-level" },
             new Definition { Name = "accounts", ForManySessions = true },
             new Definition { Name = "clients", ForManySessions = true },
@@ -120,6 +121,11 @@ namespace Mag_ACClient.Core
         public int? CharacterIndex { get; private set; }
 
         public string Script { get; private set; }
+
+        /// <summary>
+        /// The folder of the dat files that moving the character takes, "none" to do without them, or null for the usual place.
+        /// </summary>
+        public string DatsFolder { get; private set; }
 
         /// <summary>
         /// The least severe level to log, or null if none was given.
@@ -301,6 +307,10 @@ namespace Mag_ACClient.Core
 
                 case "script":
                     Script = value;
+                    break;
+
+                case "dats":
+                    DatsFolder = value;
                     break;
 
                 case "log-level":

@@ -1,10 +1,10 @@
 -- A generic load test: sets the character up, sends it to the hunting ground, and fights what comes near.
 --
 -- Run it for many accounts with:
---   Mag-ACClient-cli -h <server> -accounts accounts-test1.txt -clients 10 -script loadtest.lua
+--   Mag-ACClient-cli -h <server> -accounts accounts-test1.txt -clients 10 -script scripts/loadtest.lua
 --
--- It loads scripts/macros/AutoRecharge.lua, which keeps what the character wears filled with mana. So the scripts folder has to
--- be beside this file.
+-- It loads macros/AutoRecharge.lua, which keeps what the character wears filled with mana. So the macros folder has to be beside
+-- this file.
 --
 -- docs/Scripting.md lists every function used here.
 
@@ -23,9 +23,9 @@ local MOVE_EVERY = 6 * 3600             -- seconds between trips to the hunting 
 local MOVE_COMMAND = "/teletoolthoi"    -- the server command that takes the character there
 local WAIT_FOR_PORTAL = 5               -- seconds to wait for the server to start moving the character
 
--- The character can't walk yet. Within 4 m the server strikes without it having to; further off the server waits for it to come,
--- and the attack never ends. So only what is already close is attacked, and when nothing has been for a while the character is
--- sent to the hunting ground again, where it lands somewhere new.
+-- Within 4 m the server strikes without the character having to walk. Further off it has the character run to the creature, which
+-- takes the dat files (-dats) and hasn't been tried against a server yet. So only what is already close is attacked, and when
+-- nothing has been for a while the character is sent to the hunting ground again, where it lands somewhere new.
 -- The distance is the client's, center to center, from where the server last said the creature was. A creature fighting the
 -- character can stand 2 m or more off by it, and one near the limit may be further for the server: that attack times out.
 local ATTACK_RANGE = 4                  -- meters: a creature further off than this is left alone. ACE's StickyDistance
@@ -322,8 +322,8 @@ local function fight()
         -- Dead. Its body stays a while, and still looks like a creature.
         left_alone[target.id] = now() + LEAVE_THE_DEAD
     elseif last_word == "timed out" then
-        -- No blow for a while and no word from the server: it is waiting for the character to walk to the creature, which this
-        -- client can't do yet, or the creature has moved off.
+        -- No blow for a while and no word from the server: it is waiting for the character to reach the creature, or the creature
+        -- has moved off.
         left_alone[target.id] = now() + LEAVE_THE_STUCK
     elseif not hit then
         -- No blow was struck: it is out of reach, or dying. Try another, and don't ask again at once.

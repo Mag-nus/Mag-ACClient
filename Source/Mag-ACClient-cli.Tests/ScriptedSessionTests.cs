@@ -7,9 +7,9 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
 using Mag_ACClient.Core.Scripting;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Cli.Tests
 {

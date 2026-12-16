@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -12,10 +11,10 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -146,7 +145,7 @@ namespace Mag_ACClient.Core.Scripting
         /// It may be called on any thread.
         /// Until it is set, such a question is answered no.
         /// </summary>
-        public Action<ConfirmationRequest> QuestionLeft { get; set; }
+        public Action<GameEventCharacterConfirmationRequest> QuestionLeft { get; set; }
 
         /// <summary>
         /// Reads the file and starts running it.
@@ -215,30 +214,21 @@ namespace Mag_ACClient.Core.Scripting
                 return false;
             }
 
-            // The opcode, the character, the event's number, then which event it is.
-            var data = message.Data.Span;
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16)
-                return false;
-
-            var type = (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
-
-            if (type == GameEventType.VictimNotification)
+            if (message.TryReadEvent(out GameEventVictimNotification death))
             {
-                if (hearsDeath && VictimNotification.TryParse(data, out var death))
+                if (hearsDeath)
                     events.Writer.TryWrite(new PendingEvent(DeathEvent, ScriptValues.FromDeath(death), null, null, default));
 
                 return false;
             }
 
-            if (TradeUpdate.IsTradeUpdate(type))
+            if (hearsTrade && TradeUpdate.TryRead(message, out var trade))
             {
-                if (hearsTrade && TradeUpdate.TryParse(data, out var trade))
-                    events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
-
+                events.Writer.TryWrite(new PendingEvent(TradeEvent, ScriptValues.FromTrade(trade, client.Objects), null, null, default));
                 return false;
             }
 
-            if (!hearsQuestions || type != GameEventType.CharacterConfirmationRequest || !ConfirmationRequest.TryParse(data, out var request))
+            if (!hearsQuestions || !message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
                 return false;
 
             events.Writer.TryWrite(new PendingEvent(ConfirmationEvent, ScriptValues.FromConfirmation(request), null,
@@ -544,11 +534,11 @@ namespace Mag_ACClient.Core.Scripting
         /// Sends the script's answer to one of the server's questions: yes if its handler returned something true, and no if something false.
         /// A handler that returned nothing, or wasn't called, has left the question to whoever runs the script.
         /// </summary>
-        private void Answer(ConfirmationRequest request, LuaValue[] results)
+        private void Answer(GameEventCharacterConfirmationRequest request, LuaValue[] results)
         {
             var left = results == null || results.Length == 0 || results[0].Type == LuaValueType.Nil;
 
-            if (left && QuestionLeft is Action<ConfirmationRequest> hand)
+            if (left && QuestionLeft is Action<GameEventCharacterConfirmationRequest> hand)
             {
                 hand(request);
                 return;
@@ -559,7 +549,7 @@ namespace Mag_ACClient.Core.Scripting
             if (client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            client.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, accepted));
+            client.Session.SendAction(new GameActionConfirmationResponse(request.Type, request.ContextId, accepted));
             logger.LogInformation("Script {Script} answered {Answer} to the server's question ({Type}): {Text}", Name, accepted ? "yes" : "no", request.Type, request.Text);
         }
 

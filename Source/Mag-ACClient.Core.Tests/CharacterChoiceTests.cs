@@ -2,7 +2,7 @@ using System;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Core.Tests
 {

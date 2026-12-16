@@ -4,6 +4,8 @@ using System.Net;
 
 using ACE.Networking.Client;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Cli
 {
@@ -31,6 +33,11 @@ namespace Mag_ACClient.Cli
         public List<SessionSettings> Sessions { get; private set; }
 
         public TimeSpan LaunchDelay { get; private set; }
+
+        /// <summary>
+        /// The dat files that moving the characters takes, or null to have them stand where the server puts them.
+        /// </summary>
+        public ClientPhysics Physics { get; set; }
 
         /// <summary>
         /// Things the user should know that don't stop the run.
@@ -178,6 +185,7 @@ namespace Mag_ACClient.Cli
                         LocalAddress = LocalAddress,
                     },
                 },
+                Physics = Physics,
                 ObjectTracking = session.Script != null ? ObjectTracking.All : ObjectTracking.OwnCharacter,
             };
         }

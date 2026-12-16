@@ -2,9 +2,9 @@
 
 A client for Asheron's Call, written in C#, for connecting to [ACEmulator (ACE)](https://github.com/ACEmulator/ACE) servers.
 
-It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, and the ISAAC cipher used for packet checksums.
+It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, the network protocol, and the physics that moves a character.
 
-> **Status:** early. The solution builds, but the client doesn't do anything yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
+> **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Movement hasn't been tried against a live server yet. The graphical client is a placeholder. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
 
 ## Design principle
 
@@ -30,28 +30,28 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 |---|---|
 | `Source/` | The projects, and a solution file for each client: `Mag-ACClient-cli.slnx`, `Mag-ACClient-tui.slnx` and `Mag-ACClient.slnx` |
 | `Source/Mag-ACClient-cli/` | The headless client: one session or many, logged in and kept in the world, each running a Lua script if given one. Its log is set up in `serilog.json`. |
-| `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the network tests' helpers |
+| `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. It runs a Lua script too. |
-| `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the network tests' helpers |
+| `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
 | `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, and scripts for trying a server or a build in `testing/`. `docs/Scripting.md` lists what a script can do. |
-| `loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
+| `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
-| `Source/ACE.Networking/` | The network protocol. `Common/` is from ACE; `Client/` is the client side, written here. |
-| `Source/ACE.Networking.Tests/` | Tests for the client side, including runs over retail packet captures |
-| `Source/Mag-ACClient.Core/` | Client logic that isn't the protocol: `GameClient`, the objects it knows, its character's state, chat, item requests, and the Lua script engine. Shared by the three clients. |
-| `Source/Mag-ACClient.Core.Tests/` | Tests for it, which use the network tests' helpers |
-| `Dats/` | Your copy of the game's `.dat` files. Not included, and ignored by git. |
-| `docs/` | [TODO list](docs/TODO.md), [ACE.Networking plan](docs/ACE.Networking.md) and [migration plan](docs/ACE.Networking-migration.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script reference](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
+| `Source/ACE.Networking/` | From ACE: the network protocol, for a client and a server, with a definition for each message |
+| `Source/ACE.Networking.Tests/` | From ACE: tests for it, including runs over retail packet captures |
+| `Source/ACE.Physics/` | From ACE: the retail client's physics, which moves the character. `Source/ACE.Physics.Tests/` has no tests yet, in ACE either. |
+| `Source/Mag-ACClient.Core/` | What the three clients share: `GameClient`, the session, the objects it knows, its character's state and movement, chat, item requests, and the Lua script engine |
+| `Source/Mag-ACClient.Core.Tests/` | Tests for it, including runs over retail packet captures |
+| `docs/` | [TODO list](docs/TODO.md), [networking](docs/ACE.Networking.md), [movement](docs/ACE.Physics.md), [CLI client plan](docs/Mag-ACClient-cli.md), [script reference](docs/Scripting.md), [TUI client plan](docs/Mag-ACClient-tui.md), [ACE issues](docs/ACE-ISSUES.md), [client and server differences](docs/CLIENT-VS-SERVER.md), [references](docs/REFERENCES.md) to other AC clients |
 | `tools/` | `acpcap.py`: summarizes AC transport behavior (flags, checksums, cadence, header values) in packet captures. Python 3, standard library only. |
 
 ## Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- The Asheron's Call `.dat` files from your own copy of the game, placed in `Dats/`. They're large and copyrighted, so they are never committed.
-- An ACE server to connect to, once networking is in place.
+- For a character that moves: `client_portal.dat` and `client_cell_1.dat` from your own copy of the game, beside the built program, in a `Dats` folder there, or wherever `-dats` says. They're large and copyrighted, so they are never committed. Without them a character stands where the server puts it.
+- An ACE server to connect to.
 
 ## Building and running
 

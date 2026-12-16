@@ -6,9 +6,12 @@ using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -328,13 +331,12 @@ namespace Mag_ACClient.Core.Tests
             var stale = tally.Character.StaleUpdates;
 
             // An enchantment the server ends is one the character has, if its enchantments were followed rightly.
-            if (described != null && message.Opcode == (uint)GameMessageOpcode.GameEvent && MagicUpdate.TryParse(message.Data, out var magic) &&
-                (magic.Kind == MagicUpdateKind.EnchantmentsRemoved || magic.Kind == MagicUpdateKind.EnchantmentsDispelled))
+            if (described != null)
             {
-                var had = new HashSet<uint>(tally.Character.GetEnchantments().Select(enchantment => enchantment.SpellId | ((uint)enchantment.Layer << 16)));
-                foreach (var id in magic.EnchantmentIds)
+                var had = new HashSet<LayeredSpell>(tally.Character.GetEnchantments().Select(enchantment => new LayeredSpell(enchantment.SpellId, enchantment.Layer)));
+                foreach (var one in EndedBy(message.ToInbound()))
                 {
-                    if (had.Contains(id))
+                    if (had.Contains(one))
                         tally.EnchantmentsEnded++;
                     else
                         tally.EnchantmentsEndedUnknown++;
@@ -343,12 +345,32 @@ namespace Mag_ACClient.Core.Tests
 
             tally.Character.Process(new InboundMessage(message.Queue, message.Data));
 
-            if (!ReferenceEquals(described, tally.Character.Description))
+            if (message.ToInbound().EventType() == GameEventType.PlayerDescription)
                 tally.Descriptions++;
             else
                 tally.CharacterUpdates += tally.Character.Version - version;
 
             tally.CharacterStaleUpdates += tally.Character.StaleUpdates - stale;
+        }
+
+        /// <summary>
+        /// The enchantments that the server says have run out or been dispelled.
+        /// </summary>
+        private static IReadOnlyList<LayeredSpell> EndedBy(InboundMessage message)
+        {
+            if (message.TryReadEvent(out GameEventMagicRemoveEnchantment removed))
+                return new[] { new LayeredSpell(removed.SpellId, removed.Layer) };
+
+            if (message.TryReadEvent(out GameEventMagicDispelEnchantment dispelled))
+                return new[] { new LayeredSpell(dispelled.SpellId, dispelled.Layer) };
+
+            if (message.TryReadEvent(out GameEventMagicRemoveMultipleEnchantments allRemoved))
+                return allRemoved.Enchantments;
+
+            if (message.TryReadEvent(out GameEventMagicDispelMultipleEnchantments allDispelled))
+                return allDispelled.Enchantments;
+
+            return Array.Empty<LayeredSpell>();
         }
 
         /// <summary>
@@ -363,10 +385,10 @@ namespace Mag_ACClient.Core.Tests
 
             if (opcode == GameMessageOpcode.GameEvent)
             {
-                if (data.Length < 20 || !ItemMove.IsItemMove((ACE.Networking.Common.GameEvent.GameEventType)BitConverter.ToUInt32(data, 12)))
+                if (!ItemMove.TryRead(message.ToInbound(), out var move))
                     return false;
 
-                objectId = BitConverter.ToUInt32(data, 16);
+                objectId = move.ItemId;
             }
             else if (opcode == GameMessageOpcode.PublicUpdateInstanceId)
             {
@@ -417,7 +439,7 @@ namespace Mag_ACClient.Core.Tests
                         tally.StackUpdatesForUnknown++;
                     else if (!changed)
                         tally.StackUpdatesStale++;
-                    else if (StackSizeUpdate.TryParse(data, out var stack) && stack.Amount > before.Weenie.MaxStackSize)
+                    else if (message.ToInbound().TryRead(out GameMessageSetStackSize stack) && stack.StackSize > (before.Weenie.MaxStackSize ?? 0))
                         tally.StackUpdatesOverMax++;
                     else
                         tally.StackUpdates++;
@@ -495,7 +517,7 @@ namespace Mag_ACClient.Core.Tests
             switch (opcode)
             {
                 case GameMessageOpcode.Motion:
-                    if (!ReferenceEquals(before.Motion, after.Motion))
+                    if (before.Motion != after.Motion)
                         counts[0]++;
                     else if (objectId == tally.Table.PlayerId && data[14] != 0)
                         counts[3]++;
@@ -505,13 +527,13 @@ namespace Mag_ACClient.Core.Tests
                     break;
 
                 case GameMessageOpcode.SetState:
-                    Assert.IsTrue(StateUpdate.TryParse(data, out var state), where);
+                    Assert.IsTrue(WholeMessage.TryRead(data, out GameMessageSetState state), where);
                     Assert.AreEqual(state.State, after.State, $"{where}: the table has another state than the update gave.");
                     counts[0]++;
                     break;
 
                 case GameMessageOpcode.ParentEvent:
-                    Assert.IsTrue(ParentUpdate.TryParse(data, out var parent), where);
+                    Assert.IsTrue(WholeMessage.TryRead(data, out GameMessageParentEvent parent), where);
                     Assert.AreEqual(parent.ParentId, after.ParentId, $"{where}: the table has another parent than the update gave.");
                     Assert.IsFalse(after.Position.IsInWorld, $"{where}: an attached object kept its place.");
                     counts[0]++;
@@ -543,10 +565,10 @@ namespace Mag_ACClient.Core.Tests
             var known = tally.Table.TryGet(objectId, out var before);
 
             // The server describing an object again says where the object is, which checks where the table had followed it to.
-            if (opcode == GameMessageOpcode.ObjectCreate && known && ObjectCreate.TryParse(message.Data, out var again) &&
+            if (opcode == GameMessageOpcode.ObjectCreate && known && message.ToInbound().TryRead(out GameMessageObjectCreate again) &&
                 again.Physics.Sequences.Instance == before.InstanceSequence)
             {
-                if (again.Weenie.ContainerId == before.ContainerId && again.Weenie.WielderId == before.WielderId)
+                if ((again.Weenie.ContainerId ?? 0) == before.ContainerId && (again.Weenie.WielderId ?? 0) == before.WielderId)
                 {
                     tally.HoldersConfirmed++;
                 }
@@ -557,14 +579,14 @@ namespace Mag_ACClient.Core.Tests
                     var player = tally.Table.PlayerId;
                     // A capture that starts in the middle of a session doesn't say which object is the player's.
                     var forPlayer = player != 0 &&
-                        (before.ContainerId == player || before.WielderId == player || again.Weenie.ContainerId == player || again.Weenie.WielderId == player);
+                        (before.ContainerId == player || before.WielderId == player || (again.Weenie.ContainerId ?? 0) == player || (again.Weenie.WielderId ?? 0) == player);
                     tally.HoldersDifferedForThePlayer += forPlayer ? 1 : 0;
 
                     tally.Differences.Add((forPlayer ? "PLAYER " : "") + $"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to container 0x{before.ContainerId:X8} wielder 0x{before.WielderId:X8}, " +
-                        $"described in container 0x{again.Weenie.ContainerId:X8} wielder 0x{again.Weenie.WielderId:X8}");
+                        $"described in container 0x{again.Weenie.ContainerId ?? 0:X8} wielder 0x{again.Weenie.WielderId ?? 0:X8}");
                 }
 
-                if (again.Weenie.StackSize == before.StackSize)
+                if ((again.Weenie.StackSize ?? 0) == before.StackSize)
                     tally.StacksConfirmed++;
                 else
                     tally.StacksDiffered++;
@@ -585,7 +607,7 @@ namespace Mag_ACClient.Core.Tests
                         $"described as {again.Physics.State} ({again.Physics.Sequences.State})");
                 }
 
-                if (again.Physics.ParentId == before.ParentId)
+                if ((again.Physics.ParentId ?? 0) == before.ParentId)
                 {
                     tally.ParentsConfirmed++;
                 }
@@ -597,7 +619,7 @@ namespace Mag_ACClient.Core.Tests
                 {
                     tally.ParentsDiffered++;
                     tally.UpdateDifferences.Add($"{where}: {again.Weenie.Name} 0x{objectId:X8} followed to parent 0x{before.ParentId:X8} ({before.PositionSequence}), " +
-                        $"described on 0x{again.Physics.ParentId:X8} ({again.Physics.Sequences.Position})");
+                        $"described on 0x{again.Physics.ParentId ?? 0:X8} ({again.Physics.Sequences.Position})");
                 }
 
                 if (again.Physics.Sequences.Movement == before.MovementSequence)
@@ -628,7 +650,7 @@ namespace Mag_ACClient.Core.Tests
                     tally.MovesOutOfDate++;
                 else
                 {
-                    Assert.IsTrue(PositionUpdate.TryParse(message.Data, out var update), where);
+                    Assert.IsTrue(WholeMessage.TryRead(message.Data, out GameMessageUpdatePosition update), where);
                     Assert.AreEqual(update.Position, after.Position, $"{where}: the table has another position than the update gave.");
                     tally.MovesApplied++;
                 }
@@ -653,7 +675,7 @@ namespace Mag_ACClient.Core.Tests
                     return;
 
                 // An object that is attached to another waits for it.
-                if (ObjectCreate.TryParse(message.Data, out var made) && made.Physics.ParentId != 0 && !tally.Table.Contains(made.Physics.ParentId))
+                if (message.ToInbound().TryRead(out GameMessageObjectCreate made) && made.Physics.ParentId is uint holder && holder != 0 && !tally.Table.Contains(holder))
                 {
                     tally.CreatesWaitingForParent++;
                     return;

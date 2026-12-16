@@ -5,11 +5,11 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -47,17 +47,17 @@ namespace Mag_ACClient.Core.Tests
 
                 Assert.AreEqual(2, client.Objects.Count);
                 Assert.AreEqual(Character, client.Objects.PlayerId);
-                Assert.AreEqual(origin, client.Objects.Player.Position.Origin);
+                Assert.AreEqual(origin, client.Objects.Player.Position.Frame.Origin);
                 Assert.IsTrue(client.Objects.TryGet(Drudge, out var drudge));
-                Assert.AreEqual(5.0f, drudge.Position.DistanceTo(client.Objects.Player.Position), 0.001f);
+                Assert.AreEqual(5.0f, drudge.Position.Distance(client.Objects.Player.Position), 0.001f);
 
                 // The object moves, and then goes.
                 // Its sequences were numbered from 1: position 1, teleport 5, instance 9.
                 await server.SendAsync(TestMessages.PositionUpdate(Drudge, Here, origin, instance: 9, position: 2, teleport: 5), GameMessageGroup.SmartboxQueue);
                 await ReadUntilAsync(client, GameMessageOpcode.UpdatePosition);
                 Assert.IsTrue(client.Objects.TryGet(Drudge, out var moved));
-                Assert.AreEqual(origin, moved.Position.Origin);
-                Assert.AreNotEqual(origin, drudge.Position.Origin, "What was read before the move changed.");
+                Assert.AreEqual(origin, moved.Position.Frame.Origin);
+                Assert.AreNotEqual(origin, drudge.Position.Frame.Origin, "What was read before the move changed.");
 
                 await server.SendAsync(TestMessages.ObjectDelete(Drudge, 9), GameMessageGroup.SmartboxQueue);
                 await ReadUntilAsync(client, GameMessageOpcode.ObjectDelete);
@@ -149,8 +149,8 @@ namespace Mag_ACClient.Core.Tests
                     {
                         Host = "127.0.0.1",
                         Port = server.Port,
-                        Account = Harness.Account,
-                        Password = Harness.Password,
+                        Account = ScriptedServer.Account,
+                        Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },

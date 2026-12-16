@@ -1,15 +1,14 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -73,13 +72,13 @@ namespace Mag_ACClient.Core
             if (problem != null)
                 return UseResult.Declined(problem);
 
-            if ((item.Weenie.Usable & Usable.TargetMask) != 0)
+            if ((UsableOf(item) & Usable.TargetMask) != 0)
                 return UseResult.Declined($"Choose a target for the {item.Name}");
 
-            if ((item.Weenie.Usable & Usable.No) != 0)
+            if ((UsableOf(item) & Usable.No) != 0)
                 return UseResult.Declined($"The {item.Name} cannot be used");
 
-            return await SendAsync(GameActionType.Use, InventoryMessages.Use(objectId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionUse(objectId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -104,7 +103,7 @@ namespace Mag_ACClient.Core
                 return UseResult.Declined(problem);
 
             // The retail client uses such a thing at once, without a target.
-            if ((item.Weenie.Usable & Usable.TargetMask) == 0)
+            if ((UsableOf(item) & Usable.TargetMask) == 0)
                 return UseResult.Declined($"The {item.Name} isn't used on a target.");
 
             problem = WhyNotUsedOn(item, target);
@@ -113,7 +112,7 @@ namespace Mag_ACClient.Core
 
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
-            return await SendAsync(GameActionType.UseWithTarget, InventoryMessages.UseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionUseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -121,11 +120,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Process(InboundMessage message)
         {
-            var data = message.Data.Span;
-
-            // The opcode, the character, the event's number, then which event it is.
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16
-                || BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != (uint)GameEventType.UseDone || !UseDone.TryParse(data, out var done))
+            if (!message.TryReadEvent(out GameEventUseDone done))
                 return;
 
             TaskCompletionSource<UseResult> answered;
@@ -208,7 +203,7 @@ namespace Mag_ACClient.Core
                     return $"The retail client begins a game when the {item.Name} is used, which this client can't play.";
             }
 
-            if (item.WieldLocation == EquipMask.None && LeastLimited(item.Weenie.Usable & Usable.SourceMask) == Usable.Wielded)
+            if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
                 return $"You must wield the {item.Name} to use it";
 
             return null;
@@ -226,7 +221,8 @@ namespace Mag_ACClient.Core
         {
             var playerId = session.CharacterId;
             var weenie = item.Weenie;
-            var isPack = (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || weenie.ItemsCapacity != 0 || weenie.ContainersCapacity != 0;
+            var isPack = (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0 || (weenie.ItemsCapacity ?? 0) != 0 || (weenie.ContainersCapacity ?? 0) != 0;
+            var valid = weenie.ValidLocations ?? EquipMask.None;
 
             // Something loose in the world, or on the character.
             if (item.ContainerId == 0 && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && (item.WielderId == 0 || item.WielderId == playerId) && !isPack)
@@ -234,12 +230,12 @@ namespace Mag_ACClient.Core
 
             if (IsOwnedByPlayer(item))
             {
-                var isForTheHand = weenie.CombatUse != CombatUse.None || (weenie.Type & ItemType.Caster) != 0 || (weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
+                var isForTheHand = (weenie.CombatUse ?? CombatUse.None) != CombatUse.None || (weenie.Type & ItemType.Caster) != 0 || (weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
                 if (isForTheHand && item.WielderId != playerId)
                     return (weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0 ? 8 : 3;
 
-                if (GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Armor) || GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Clothing)
-                    || GoesWhereNothingIs(weenie.ValidLocations, item.WieldLocation, Jewelry))
+                if (GoesWhereNothingIs(valid, item.WieldLocation, Armor) || GoesWhereNothingIs(valid, item.WieldLocation, Clothing)
+                    || GoesWhereNothingIs(valid, item.WieldLocation, Jewelry))
                     return 4;
 
                 if ((weenie.Type & ItemType.TinkeringTool) != 0)
@@ -250,7 +246,7 @@ namespace Mag_ACClient.Core
                 return 7;
             }
 
-            return (weenie.Usable & Usable.No) == 0 ? 1 : 0;
+            return (UsableOf(item) & Usable.No) == 0 ? 1 : 0;
         }
 
         private static bool GoesWhereNothingIs(EquipMask valid, EquipMask location, EquipMask places)
@@ -264,8 +260,8 @@ namespace Mag_ACClient.Core
         /// </summary>
         private string WhyNotUsedOn(KnownObject item, KnownObject target)
         {
-            var uses = item.Weenie.Usable & Usable.SourceMask;
-            var targetUses = (Usable)((uint)(item.Weenie.Usable & Usable.TargetMask) >> 16);
+            var uses = UsableOf(item) & Usable.SourceMask;
+            var targetUses = (Usable)((uint)(UsableOf(item) & Usable.TargetMask) >> 16);
 
             if (!IsOwnedByPlayer(item))
             {
@@ -295,10 +291,18 @@ namespace Mag_ACClient.Core
             if (target.Id == session.CharacterId && (targetUses & Usable.Self) == 0)
                 return $"Cannot use the {item.Name} on yourself";
 
-            if ((target.Weenie.Type & item.Weenie.TargetType) == 0)
+            if ((target.Weenie.Type & (item.Weenie.TargetType ?? ItemType.None)) == 0)
                 return $"Cannot use the {item.Name} with the {target.Name}";
 
             return null;
+        }
+
+        /// <summary>
+        /// How a thing may be used, which the server leaves out when it has nothing to say about it.
+        /// </summary>
+        private static Usable UsableOf(KnownObject item)
+        {
+            return item.Weenie.Usable ?? Usable.Undef;
         }
 
         /// <summary>
@@ -336,7 +340,7 @@ namespace Mag_ACClient.Core
             return thing.ContainerId != 0 && objects.TryGet(thing.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private async Task<UseResult> SendAsync(GameActionType action, byte[] arguments, CancellationToken cancellationToken)
+        private async Task<UseResult> SendAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
         {
             var request = new TaskCompletionSource<UseResult>(async);
 
@@ -345,7 +349,7 @@ namespace Mag_ACClient.Core
 
             try
             {
-                session.SendGameAction(action, arguments);
+                session.SendAction(action);
                 return await request.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
             catch

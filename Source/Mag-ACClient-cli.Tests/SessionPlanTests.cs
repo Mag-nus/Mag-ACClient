@@ -4,7 +4,6 @@ using System.Net;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.Networking.Client;
 using Mag_ACClient.Core;
 
 namespace Mag_ACClient.Cli.Tests

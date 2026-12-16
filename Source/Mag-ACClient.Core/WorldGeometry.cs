@@ -1,7 +1,7 @@
 using System;
 using System.Globalization;
 
-using ACE.Networking.Client.Messages;
+using ACE.Entity;
 
 namespace Mag_ACClient.Core
 {
@@ -38,9 +38,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         public static float GetDistance(WorldPosition from, WorldPosition to)
         {
-            var dx = ((int)(to.Cell >> 24) - (int)(from.Cell >> 24)) * LandblockLength + to.Origin.X - from.Origin.X;
-            var dy = ((int)((to.Cell >> 16) & 0xFF) - (int)((from.Cell >> 16) & 0xFF)) * LandblockLength + to.Origin.Y - from.Origin.Y;
-            var dz = to.Origin.Z - from.Origin.Z;
+            var dx = ((int)(to.Cell >> 24) - (int)(from.Cell >> 24)) * LandblockLength + to.Frame.Origin.X - from.Frame.Origin.X;
+            var dy = ((int)((to.Cell >> 16) & 0xFF) - (int)((from.Cell >> 16) & 0xFF)) * LandblockLength + to.Frame.Origin.Y - from.Frame.Origin.Y;
+            var dz = to.Frame.Origin.Z - from.Frame.Origin.Z;
 
             return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
         }
@@ -51,7 +51,7 @@ namespace Mag_ACClient.Core
         public static double GetHeading(WorldPosition position)
         {
             // The orientation turns about the vertical, counter-clockwise from north.
-            var turned = 2 * Math.Atan2(position.Orientation.Z, position.Orientation.W) * 180 / Math.PI;
+            var turned = 2 * Math.Atan2(position.Frame.Orientation.Z, position.Frame.Orientation.W) * 180 / Math.PI;
             var heading = (360 - turned) % 360;
 
             return heading < 0 ? heading + 360 : heading;
@@ -77,8 +77,8 @@ namespace Mag_ACClient.Core
             if (position.Cell == 0 || IsIndoors(position))
                 return false;
 
-            east = ((position.Cell >> 24) * LandblockLength + position.Origin.X) / MetersPerMapUnit - MapCenter;
-            north = (((position.Cell >> 16) & 0xFF) * LandblockLength + position.Origin.Y) / MetersPerMapUnit - MapCenter;
+            east = ((position.Cell >> 24) * LandblockLength + position.Frame.Origin.X) / MetersPerMapUnit - MapCenter;
+            north = (((position.Cell >> 16) & 0xFF) * LandblockLength + position.Frame.Origin.Y) / MetersPerMapUnit - MapCenter;
             return true;
         }
 

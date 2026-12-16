@@ -1,11 +1,12 @@
 using System;
-using System.Buffers.Binary;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -73,14 +74,12 @@ namespace Mag_ACClient.Core
         /// </summary>
         public static bool TryRead(InboundMessage message, out ChatMessage chat)
         {
-            var data = message.Data.Span;
             chat = null;
 
             switch ((GameMessageOpcode)message.Opcode)
             {
                 case GameMessageOpcode.HearSpeech:
-                case GameMessageOpcode.HearRangedSpeech:
-                    if (HeardSpeech.TryParse(data, out var speech))
+                    if (message.TryRead(out GameMessageHearSpeech speech))
                     {
                         chat = new ChatMessage
                         {
@@ -89,37 +88,47 @@ namespace Mag_ACClient.Core
                             SenderName = speech.SenderName,
                             SenderId = speech.SenderId,
                             Type = speech.Type,
-                            Range = speech.Range,
+                        };
+                    }
+
+                    break;
+
+                case GameMessageOpcode.HearRangedSpeech:
+                    if (message.TryRead(out GameMessageHearRangedSpeech ranged))
+                    {
+                        chat = new ChatMessage
+                        {
+                            Kind = ChatKind.Speech,
+                            Text = ranged.Text,
+                            SenderName = ranged.SenderName,
+                            SenderId = ranged.SenderId,
+                            Type = ranged.Type,
+                            Range = ranged.Range,
                         };
                     }
 
                     break;
 
                 case GameMessageOpcode.EmoteText:
+                    if (message.TryRead(out GameMessageEmoteText emote))
+                        chat = FromEmote(emote.SenderId, emote.SenderName, emote.Text);
+
+                    break;
+
                 case GameMessageOpcode.SoulEmote:
-                    if (HeardEmote.TryParse(data, out var emote))
-                    {
-                        // retail: ClientCommunicationSystem::Handle_Communication__HearEmote shows it as an emote.
-                        chat = new ChatMessage
-                        {
-                            Kind = ChatKind.Emote,
-                            Text = emote.Text,
-                            SenderName = emote.SenderName,
-                            SenderId = emote.SenderId,
-                            Type = ChatMessageType.Emote,
-                        };
-                    }
+                    if (message.TryRead(out GameMessageSoulEmote soulEmote))
+                        chat = FromEmote(soulEmote.SenderId, soulEmote.SenderName, soulEmote.Text);
 
                     break;
 
                 case GameMessageOpcode.ServerMessage:
-                    if (ServerText.TryParse(data, out var line))
+                    if (message.TryRead(out GameMessageServerMessage line))
                         chat = new ChatMessage { Kind = ChatKind.ServerText, Text = line.Text, Type = line.Type };
 
                     break;
 
                 case GameMessageOpcode.TurbineChat:
-                    if (TurbineChat.TryParse(data, out var room) && room.BlobType == ChatNetworkBlobType.NETBLOB_EVENT_BINARY)
+                    if (message.TryRead(out GameMessageTurbineChat turbine) && turbine.Event is TurbineChatEvent room)
                     {
                         chat = new ChatMessage
                         {
@@ -135,46 +144,63 @@ namespace Mag_ACClient.Core
                     break;
 
                 case GameMessageOpcode.GameEvent:
-                    chat = ReadEvent(data);
+                    chat = ReadEvent(message);
                     break;
             }
 
             return chat != null;
         }
 
-        private static ChatMessage ReadEvent(ReadOnlySpan<byte> data)
+        /// <summary>
+        /// retail: ClientCommunicationSystem::Handle_Communication__HearEmote shows it as an emote.
+        /// </summary>
+        private static ChatMessage FromEmote(uint senderId, string senderName, string text)
         {
-            // The opcode, the character, the event's number, then which event it is.
-            if (data.Length < 16)
-                return null;
+            return new ChatMessage { Kind = ChatKind.Emote, Text = text, SenderName = senderName, SenderId = senderId, Type = ChatMessageType.Emote };
+        }
 
-            switch ((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)))
+        private static ChatMessage ReadEvent(InboundMessage message)
+        {
+            switch (message.EventType())
             {
                 case GameEventType.Tell:
-                    if (!HeardTell.TryParse(data, out var tell))
+                    if (!message.TryReadEvent(out GameEventTell tell))
                         return null;
 
                     return new ChatMessage { Kind = ChatKind.Tell, Text = tell.Text, SenderName = tell.SenderName, SenderId = tell.SenderId, Type = tell.Type };
 
                 case GameEventType.ChannelBroadcast:
-                    if (!ChannelBroadcast.TryParse(data, out var broadcast))
+                    if (!message.TryReadEvent(out GameEventChannelBroadcast broadcast))
                         return null;
 
                     return new ChatMessage { Kind = ChatKind.Channel, Text = broadcast.Text, SenderName = broadcast.SenderName, Channel = broadcast.Channel };
 
                 case GameEventType.CommunicationTransientString:
-                    return TransientText.TryParse(data, out var transient) ? new ChatMessage { Kind = ChatKind.Transient, Text = transient.Text } : null;
+                    if (!message.TryReadEvent(out GameEventCommunicationTransientString transient))
+                        return null;
+
+                    return new ChatMessage { Kind = ChatKind.Transient, Text = transient.Text };
 
                 case GameEventType.PopupString:
-                    return PopupText.TryParse(data, out var popup) ? new ChatMessage { Kind = ChatKind.Popup, Text = popup.Text } : null;
+                    return message.TryReadEvent(out GameEventPopupString popup) ? new ChatMessage { Kind = ChatKind.Popup, Text = popup.Text } : null;
 
                 case GameEventType.WeenieError:
+                    return message.TryReadEvent(out GameEventWeenieError error) ? FromError(new ErrorNotice(error.Error, 0, null)) : null;
+
                 case GameEventType.WeenieErrorWithString:
-                    return ErrorNotice.TryParse(data, out var error) ? new ChatMessage { Kind = ChatKind.Error, Text = error.Text, Error = error } : null;
+                    if (!message.TryReadEvent(out GameEventWeenieErrorWithString errorWithText))
+                        return null;
+
+                    return FromError(new ErrorNotice(WeenieError.None, errorWithText.Error, errorWithText.Text));
 
                 default:
                     return null;
             }
+        }
+
+        private static ChatMessage FromError(ErrorNotice error)
+        {
+            return new ChatMessage { Kind = ChatKind.Error, Text = error.Text, Error = error };
         }
     }
 }

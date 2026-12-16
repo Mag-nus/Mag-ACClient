@@ -7,11 +7,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -186,7 +187,7 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual(ChatInputOutcome.Sent, chat.Submit("/cg oh  snap").Outcome);
 
                 var request = await server.ReceiveOpcodeAsync(GameMessageOpcode.TurbineChat);
-                Assert.IsTrue(TurbineChat.TryParse(request.Data, out var sent));
+                Assert.IsTrue(WholeMessage.TryRead(request.Data, out GameMessageTurbineChatRequest sent));
                 Assert.AreEqual(1u, sent.ContextId);
                 Assert.AreEqual(0x30BDu, sent.RoomId);
                 Assert.AreEqual("oh snap", sent.Text);
@@ -242,8 +243,8 @@ namespace Mag_ACClient.Core.Tests
                     {
                         Host = "127.0.0.1",
                         Port = server.Port,
-                        Account = Harness.Account,
-                        Password = Harness.Password,
+                        Account = ScriptedServer.Account,
+                        Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.FromMilliseconds(120),
                     PositionReportDelay = TimeSpan.FromMilliseconds(20),
@@ -278,7 +279,7 @@ namespace Mag_ACClient.Core.Tests
         /// <summary>
         /// What follows a game action's opcode, sequence and action.
         /// </summary>
-        private static string Arguments(ClientPacketFragment action)
+        private static string Arguments(ReceivedMessage action)
         {
             return Convert.ToHexString(action.Data.AsSpan(12));
         }
@@ -286,7 +287,7 @@ namespace Mag_ACClient.Core.Tests
         /// <summary>
         /// The text that is a game action's first argument.
         /// </summary>
-        private static string Text(ClientPacketFragment action)
+        private static string Text(ReceivedMessage action)
         {
             var length = BitConverter.ToUInt16(action.Data, 12);
             return Encoding.Latin1.GetString(action.Data, 14, length);

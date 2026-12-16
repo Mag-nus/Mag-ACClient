@@ -13,15 +13,15 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.5.3" />
     <PackageReference Include="MSTest.TestFramework" Version="4.5.3" />
   </ItemGroup>
 
-  <!-- The network tests' helpers are used here too: the message builders and the scripted server. -->
+  <!-- The core tests' helpers are used here too: the message builders and the scripted server. -->
   <ItemGroup>
     <ProjectReference Include="..\Mag-ACClient-tui\Mag-ACClient-tui.csproj" />
-    <ProjectReference Include="..\ACE.Networking.Tests\ACE.Networking.Tests.csproj" />
+    <ProjectReference Include="..\Mag-ACClient.Core.Tests\Mag-ACClient.Core.Tests.csproj" />
   </ItemGroup>
 
 </Project>

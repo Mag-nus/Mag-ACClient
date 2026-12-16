@@ -1,0 +1,88 @@
+using System;
+
+using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages.Structures;
+using ACE.Physics.Common;
+
+namespace Mag_ACClient.Core.Movement
+{
+    /// <summary>
+    /// What the physics asks about an object, answered from the server's description of it.
+    /// retail: ACCWeenieObject.
+    /// Its IsStorage isn't answered: it only matters for putting a house's storage chest somewhere, which the server does.
+    /// </summary>
+    internal class DescribedWeenie : WeenieObject
+    {
+        private WeenieDescription description;
+
+        public DescribedWeenie(uint objectId, in WeenieDescription description)
+        {
+            ObjectId = objectId;
+            this.description = description;
+        }
+
+        public uint ObjectId { get; }
+
+        public override string Name => description.Name;
+
+        public override bool IsPlayer => Has(ObjectDescriptionFlag.Player);
+
+        public override bool IsCreature => (description.Type & ItemType.Creature) != 0;
+
+        public override bool IsCorpse => Has(ObjectDescriptionFlag.Corpse);
+
+        public override bool IsImpenetrable => Has(ObjectDescriptionFlag.FreePkStatus);
+
+        public override bool IsPK => Has(ObjectDescriptionFlag.PlayerKiller);
+
+        public override bool IsPKLite => Has(ObjectDescriptionFlag.PkLiteStatus);
+
+        public override bool CanBypassMoveRestrictions => Has(ObjectDescriptionFlag.Admin) && Has(ObjectDescriptionFlag.ImmuneCellRestrictions);
+
+        /// <summary>
+        /// The server has described the object again.
+        /// </summary>
+        public void Update(in WeenieDescription newDescription)
+        {
+            description = newDescription;
+        }
+
+        /// <summary>
+        /// The server says how fast an object runs with each move it gives it, and the physics keeps that.
+        /// </summary>
+        public override bool InqRunRate(ref float rate)
+        {
+            return false;
+        }
+
+        /// <summary>
+        /// Asked of a house: whether another may come in.
+        /// retail: ACCWeenieObject::CanMoveInto, RestrictionDB::IsAllowedIn
+        /// </summary>
+        public override bool CanMoveInto(WeenieObject mover)
+        {
+            if (mover is not DescribedWeenie guest)
+                return false;
+
+            var ownerId = description.HouseOwnerId ?? 0;
+            if (ownerId == 0 || ownerId == guest.ObjectId || description.HouseRestrictions is not HouseRestrictions restrictions || restrictions.IsOpen)
+                return true;
+
+            if (restrictions.MonarchId != 0 && restrictions.MonarchId == (guest.description.MonarchId ?? 0))
+                return true;
+
+            foreach (var allowed in restrictions.Guests)
+            {
+                if (allowed.CharacterId == guest.ObjectId)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private bool Has(ObjectDescriptionFlag flag)
+        {
+            return (description.ObjectFlags & flag) != 0;
+        }
+    }
+}

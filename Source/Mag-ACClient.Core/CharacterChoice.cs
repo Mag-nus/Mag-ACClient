@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Core
 {

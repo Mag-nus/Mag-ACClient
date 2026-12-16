@@ -5,9 +5,8 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.Networking.Common;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Cli.Tests
 {
@@ -26,7 +25,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 0 }, _ => ServerScript.Options(server), new LoginGate(retryDelay), log.Create("s"));
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 0 }, _ => ServerScript.Options(server), new LoginGate(retryDelay), log.Create("s"));
                 Assert.AreEqual(SessionStatus.NotStarted, runner.Status);
 
                 var running = runner.RunAsync();
@@ -53,7 +52,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 // Without regard to case, and without the plus sign of an admin's character.
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "second" }, _ => ServerScript.Options(server), new LoginGate(retryDelay),
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, Character = "second" }, _ => ServerScript.Options(server), new LoginGate(retryDelay),
                     new NamedLog().Create("s"));
 
                 var running = runner.RunAsync();
@@ -74,13 +73,13 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var log = new NamedLog();
 
-                var missingPlace = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 2 }, _ => ServerScript.Options(byPlace), new LoginGate(retryDelay), log.Create("place"));
+                var missingPlace = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 2 }, _ => ServerScript.Options(byPlace), new LoginGate(retryDelay), log.Create("place"));
                 var running = missingPlace.RunAsync();
                 await WorldScript.ServeLoginAsync(byPlace);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
                 Assert.IsTrue(log.Has("[place] Error: The account has 2 characters, so none is at place 2."));
 
-                var missingName = new SessionRunner(new SessionSettings { Account = Harness.Account, Character = "Third" }, _ => ServerScript.Options(byName), new LoginGate(retryDelay), log.Create("name"));
+                var missingName = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, Character = "Third" }, _ => ServerScript.Options(byName), new LoginGate(retryDelay), log.Create("name"));
                 running = missingName.RunAsync();
                 await WorldScript.ServeLoginAsync(byName);
                 Assert.AreEqual(SessionStatus.Failed, await running.WaitAsync(timeout));
@@ -95,7 +94,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, LoginOnly = true }, _ => ServerScript.Options(server),
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, LoginOnly = true }, _ => ServerScript.Options(server),
                     new LoginGate(retryDelay), log.Create("only"));
 
                 var running = runner.RunAsync();
@@ -117,7 +116,7 @@ namespace Mag_ACClient.Cli.Tests
             {
                 var log = new NamedLog();
                 var logins = 0;
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 1 }, _ =>
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
@@ -147,7 +146,7 @@ namespace Mag_ACClient.Cli.Tests
                 var logins = 0;
 
                 var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 },
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 1 },
                     _ => ServerScript.Options(servers[Interlocked.Increment(ref logins) - 1]), new LoginGate(retryDelay, firstRetryWait: TimeSpan.FromMilliseconds(100)),
                     log.Create("s"));
 
@@ -166,7 +165,7 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.AreEqual(WorldScript.First, await WorldScript.ServeEntryAsync(last));
                 await WorldScript.WaitForAsync(() => Volatile.Read(ref logins) == 3 && runner.Status == SessionStatus.InWorld, "the session to be back in the world");
 
-                Assert.IsTrue(log.Has("[s] Warning: Connection closed, ServerDisconnected, server error 0CB97674 in table 8"), string.Join(" | ", log.Entries));
+                Assert.IsTrue(log.Has("[s] Warning: Connection lost, ServerDisconnected, server error 0CB97674 in table 8"), string.Join(" | ", log.Entries));
                 Assert.AreEqual(2, log.Entries.Count(entry => entry.StartsWith("[s] Information: Logging in again in ")), string.Join(" | ", log.Entries));
 
                 // After the drop the first wait, and after the refusal that followed, twice as long.
@@ -186,7 +185,7 @@ namespace Mag_ACClient.Cli.Tests
             using (var server = new ScriptedServer())
             {
                 var logins = 0;
-                var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
+                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 1 }, _ =>
                 {
                     Interlocked.Increment(ref logins);
                     return ServerScript.Options(server);
@@ -209,7 +208,7 @@ namespace Mag_ACClient.Cli.Tests
         public async Task ASession_AskedToEndBeforeItStarts_NeverLogsIn()
         {
             var logins = 0;
-            var runner = new SessionRunner(new SessionSettings { Account = Harness.Account, CharacterIndex = 1 }, _ =>
+            var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, CharacterIndex = 1 }, _ =>
             {
                 Interlocked.Increment(ref logins);
                 return null;

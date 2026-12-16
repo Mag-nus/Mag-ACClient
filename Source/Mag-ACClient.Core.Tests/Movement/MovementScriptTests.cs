@@ -1,0 +1,135 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Threading.Tasks;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Networking.Common;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Scripting;
+using Mag_ACClient.Core.Tests.Helpers;
+
+namespace Mag_ACClient.Core.Tests.Movement
+{
+    /// <summary>
+    /// Has a script move a whole client's character, over real sockets and by the real clock.
+    /// </summary>
+    [TestClass]
+    public class MovementScriptTests
+    {
+        private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
+
+        private string directory;
+
+        [TestInitialize]
+        public void MakeDirectory()
+        {
+            directory = Directory.CreateTempSubdirectory("mag-acclient-").FullName;
+        }
+
+        [TestCleanup]
+        public void DeleteDirectory()
+        {
+            Directory.Delete(directory, true);
+        }
+
+        [TestMethod]
+        public async Task AScript_MovesTheCharacter()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+
+                // The character again, with a body this time, on the land of the dat files.
+                await server.SendAsync(RecordingSender.Write(new GameMessageObjectCreate
+                {
+                    ObjectId = TestWorld.Character,
+                    Physics = new PhysicsDescription
+                    {
+                        State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
+                        SetupId = 0x02000001,
+                        MotionTableId = 0x09000001,
+                        Position = new WorldPosition(TestWorld.Here, start, Quaternion.Identity),
+                        Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                        IsMovementAutonomous = false,
+                        Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 100),
+                    },
+                    Weenie = new WeenieDescription { Name = "First", Type = ItemType.Creature, ObjectFlags = ObjectDescriptionFlag.Player },
+                }), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
+
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    print(movement.available(), movement.moving(), movement.on_ground())
+                    print(movement.run(true), movement.start('forward'), movement.moving())
+                    sleep(1)
+                    print(movement.stop(), movement.turn_to(90))
+                    while movement.moving() do sleep(0.05) end
+                    print(movement.moving(), math.floor(character.position().heading + 0.5), character.position().y > 9)
+                    print(movement.jump(0), movement.jump(0))
+                    print(pcall(movement.start, 'up'))
+                    print(pcall(movement.jump, 2))");
+
+                await server.ReceiveActionAsync(GameActionType.MoveToState).WaitAsync(TestWorld.Timeout);
+                await server.ReceiveActionAsync(GameActionType.AutonomousPosition).WaitAsync(TestWorld.Timeout);
+                await server.ReceiveActionAsync(GameActionType.Jump).WaitAsync(TestWorld.Timeout);
+                await script.Completion.WaitAsync(TestWorld.Timeout);
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true\tfalse\ttrue", printed[0]);
+                Assert.AreEqual("true\ttrue\ttrue", printed[1]);
+                Assert.AreEqual("true\ttrue", printed[2]);
+                Assert.AreEqual("false\t90\ttrue", printed[3]);
+                Assert.AreEqual("true\tfalse\tthe character can't jump now", printed[4]);
+                StringAssert.Contains(printed[5], "'forward', 'backward', 'turn_left', 'turn_right', 'step_left' or 'step_right' expected");
+                StringAssert.Contains(printed[6], "a power from 0 to 1 expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task WithoutTheDatFiles_AScriptIsToldWhy()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                var (script, log) = Start(client, "print(movement.available(), movement.start('forward'))");
+                await script.Completion.WaitAsync(TestWorld.Timeout);
+
+                CollectionAssert.Contains(log.Entries, "[script] Information: false\tfalse\tthe client has no dat files, so the character can't move");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        private (Script, NamedLog) Start(GameClient client, string source)
+        {
+            var path = Path.Combine(directory, "move.lua");
+            File.WriteAllText(path, source);
+
+            var log = new NamedLog();
+            var script = new Script(client, path, log.Create("script"));
+
+            _ = Task.Run(async () =>
+            {
+                await foreach (var message in client.Messages.ReadAllAsync())
+                    script.OnMessage(message);
+            });
+
+            script.Start();
+            return (script, log);
+        }
+    }
+}

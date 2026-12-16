@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
@@ -10,11 +9,13 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Scripting;
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
@@ -191,7 +192,7 @@ namespace Mag_ACClient.Tui
             Run(current, () => current.LogInAsync(), OnLoggedIn, e => OnCouldntConnect("Couldn't log in", e));
         }
 
-        private void OnLoggedIn(CharacterList list)
+        private void OnLoggedIn(GameMessageCharacterList list)
         {
             established = true;
             ShowCharacters(list.Characters);
@@ -420,20 +421,15 @@ namespace Mag_ACClient.Tui
                 return;
             }
 
-            // The opcode, the character, the event's number, then which event it is.
-            var data = message.Data.Span;
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16)
-                return;
-
-            switch ((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)))
+            switch (message.EventType())
             {
                 case GameEventType.CharacterConfirmationRequest:
-                    if (ConfirmationRequest.TryParse(data, out var request))
+                    if (message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
                         AskForTheServer(request);
                     break;
 
                 case GameEventType.CharacterConfirmationDone:
-                    if (ConfirmationDone.TryParse(data, out var done))
+                    if (message.TryReadEvent(out GameEventCharacterConfirmationDone done))
                         Withdraw(done.ContextId);
                     break;
             }
@@ -442,7 +438,7 @@ namespace Mag_ACClient.Tui
         /// <summary>
         /// Puts one of the server's yes-or-no questions to the player, and sends the answer.
         /// </summary>
-        private void AskForTheServer(ConfirmationRequest request)
+        private void AskForTheServer(GameEventCharacterConfirmationRequest request)
         {
             var current = client;
 
@@ -456,7 +452,7 @@ namespace Mag_ACClient.Tui
                 Answered = accepted =>
                 {
                     if (ReferenceEquals(current, client) && current.Session.State == ClientSessionState.InWorld)
-                        current.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, accepted));
+                        current.Session.SendAction(new GameActionConfirmationResponse(request.Type, request.ContextId, accepted));
                 },
             });
         }
@@ -465,7 +461,7 @@ namespace Mag_ACClient.Tui
         /// The question as the player reads it.
         /// For an invitation the server sends only who asks, and the wording here is this client's own.
         /// </summary>
-        private static string Word(ConfirmationRequest request)
+        private static string Word(GameEventCharacterConfirmationRequest request)
         {
             switch (request.Type)
             {

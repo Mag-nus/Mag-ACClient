@@ -4,9 +4,9 @@ using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {

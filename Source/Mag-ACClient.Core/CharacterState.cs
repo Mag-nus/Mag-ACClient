@@ -1,14 +1,15 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -48,13 +49,13 @@ namespace Mag_ACClient.Core
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
         private readonly List<Enchantment> additive = new List<Enchantment>();
         private readonly List<Enchantment> cooldowns = new List<Enchantment>();
-        private Enchantment vitae;
+        private Enchantment? vitae;
 
         // The last sequence applied to each property, as the retail client keeps it with the object.
         private readonly Dictionary<(PropertyUpdateKind Group, uint Property), byte> sequences = new Dictionary<(PropertyUpdateKind, uint), byte>();
 
         private uint characterId;
-        private PlayerDescription description;
+        private GameEventPlayerDescription? description;
         private long version;
         private long staleUpdates;
 
@@ -66,7 +67,7 @@ namespace Mag_ACClient.Core
         /// The description the server sent on entering the world, as it was then, or null if it hasn't come.
         /// What it lists besides the values kept here, such as spells, enchantments and settings, is only there.
         /// </summary>
-        public PlayerDescription Description
+        public GameEventPlayerDescription? Description
         {
             get
             {
@@ -238,8 +239,8 @@ namespace Mag_ACClient.Core
                 all.AddRange(additive);
                 all.AddRange(cooldowns);
 
-                if (vitae != null)
-                    all.Add(vitae);
+                if (vitae is Enchantment penalty)
+                    all.Add(penalty);
 
                 return all.ToArray();
             }
@@ -248,7 +249,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// The penalty the character carries after dying, or null.
         /// </summary>
-        public Enchantment Vitae
+        public Enchantment? Vitae
         {
             get
             {
@@ -278,88 +279,157 @@ namespace Mag_ACClient.Core
         /// </summary>
         internal void Process(InboundMessage message)
         {
-            var opcode = message.Opcode;
-
-            if (opcode == (uint)GameMessageOpcode.GameEvent)
+            switch (message.EventType())
             {
-                // The opcode, the character, the event's number, then which event it is.
-                var data = message.Data.Span;
-                if (data.Length < 16)
-                    return;
+                case GameEventType.PlayerDescription:
+                    Describe(message);
+                    break;
 
-                var type = (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
-                if (type == GameEventType.PlayerDescription)
-                    Describe(data);
-                else if (MagicUpdate.IsMagicUpdate(type) && MagicUpdate.TryParse(data, out var magic))
-                    Apply(magic);
-            }
-            else if (PropertyUpdate.IsPropertyUpdate(opcode))
-            {
-                if (PropertyUpdate.TryParse(message.Data.Span, out var update))
-                    Apply(update);
+                case GameEventType.MagicUpdateSpell:
+                    if (message.TryReadEvent(out GameEventMagicUpdateSpell added))
+                        Apply(() => spells.Add(IdOf(added.SpellId, added.Layer)));
+
+                    break;
+
+                case GameEventType.MagicRemoveSpell:
+                    if (message.TryReadEvent(out GameEventMagicRemoveSpell removed))
+                        Apply(() => spells.Remove(IdOf(removed.SpellId, removed.Layer)));
+
+                    break;
+
+                case GameEventType.MagicUpdateEnchantment:
+                    if (message.TryReadEvent(out GameEventMagicUpdateEnchantment enchantment))
+                        Apply(() => UpdateEnchantment(enchantment.Enchantment));
+
+                    break;
+
+                case GameEventType.MagicUpdateMultipleEnchantments:
+                    if (message.TryReadEvent(out GameEventMagicUpdateMultipleEnchantments enchantments))
+                    {
+                        Apply(() =>
+                        {
+                            foreach (var one in enchantments.Enchantments)
+                                UpdateEnchantment(one);
+                        });
+                    }
+
+                    break;
+
+                case GameEventType.MagicRemoveEnchantment:
+                    if (message.TryReadEvent(out GameEventMagicRemoveEnchantment ended))
+                        Apply(() => RemoveEnchantment(IdOf(ended.SpellId, ended.Layer)));
+
+                    break;
+
+                case GameEventType.MagicDispelEnchantment:
+                    if (message.TryReadEvent(out GameEventMagicDispelEnchantment dispelled))
+                        Apply(() => RemoveEnchantment(IdOf(dispelled.SpellId, dispelled.Layer)));
+
+                    break;
+
+                case GameEventType.MagicRemoveMultipleEnchantments:
+                    if (message.TryReadEvent(out GameEventMagicRemoveMultipleEnchantments allEnded))
+                        Apply(() => RemoveEnchantments(allEnded.Enchantments));
+
+                    break;
+
+                case GameEventType.MagicDispelMultipleEnchantments:
+                    if (message.TryReadEvent(out GameEventMagicDispelMultipleEnchantments allDispelled))
+                        Apply(() => RemoveEnchantments(allDispelled.Enchantments));
+
+                    break;
+
+                // retail: CEnchantmentRegistry::PurgeEnchantments keeps the permanent ones, whose duration is -1.
+                case GameEventType.MagicPurgeEnchantments:
+                    Apply(() =>
+                    {
+                        multiplicative.RemoveAll(one => one.Duration != -1.0);
+                        additive.RemoveAll(one => one.Duration != -1.0);
+                    });
+
+                    break;
+
+                // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
+                case GameEventType.MagicPurgeBadEnchantments:
+                    Apply(() =>
+                    {
+                        multiplicative.RemoveAll(IsBadAndTemporary);
+                        additive.RemoveAll(IsBadAndTemporary);
+                    });
+
+                    break;
+
+                case null:
+                    if (PropertyUpdate.TryRead(message, out var update))
+                        Apply(update);
+
+                    break;
             }
         }
 
-        private void Describe(ReadOnlySpan<byte> data)
+        private void Describe(InboundMessage message)
         {
-            if (!PlayerDescription.TryParse(data, out var described))
+            if (!MessageHeader.TryReadGameEvent(message.Data.Span, out var objectId, out _, out _) || !message.TryReadEvent(out GameEventPlayerDescription described))
                 return;
 
             lock (gate)
             {
-                if (described.ObjectId != characterId)
+                if (objectId != characterId)
                     return;
 
                 description = described;
                 ClearValues();
 
-                foreach (var pair in described.Ints)
-                    ints[pair.Key] = pair.Value;
+                foreach (var pair in described.Ints ?? [])
+                    ints[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Int64s)
-                    int64s[pair.Key] = pair.Value;
+                foreach (var pair in described.Int64s ?? [])
+                    int64s[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Bools)
-                    bools[pair.Key] = pair.Value;
+                foreach (var pair in described.Bools ?? [])
+                    bools[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Floats)
-                    floats[pair.Key] = pair.Value;
+                foreach (var pair in described.Floats ?? [])
+                    floats[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Strings)
-                    strings[pair.Key] = pair.Value;
+                foreach (var pair in described.Strings ?? [])
+                    strings[pair.Property] = pair.Value;
 
-                foreach (var pair in described.DataIds)
-                    dataIds[pair.Key] = pair.Value;
+                foreach (var pair in described.DataIds ?? [])
+                    dataIds[pair.Property] = pair.Value;
 
-                foreach (var pair in described.InstanceIds)
-                    instanceIds[pair.Key] = pair.Value;
+                foreach (var pair in described.InstanceIds ?? [])
+                    instanceIds[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Positions)
-                    positions[pair.Key] = pair.Value;
+                foreach (var pair in described.Positions ?? [])
+                    positions[pair.Property] = pair.Value;
 
-                foreach (var pair in described.Skills)
-                    skills[pair.Key] = pair.Value;
+                foreach (var skill in described.Skills ?? [])
+                    skills[skill.Skill] = skill;
 
-                SetAttribute(PropertyAttribute.Strength, described.Strength);
-                SetAttribute(PropertyAttribute.Endurance, described.Endurance);
-                SetAttribute(PropertyAttribute.Quickness, described.Quickness);
-                SetAttribute(PropertyAttribute.Coordination, described.Coordination);
-                SetAttribute(PropertyAttribute.Focus, described.Focus);
-                SetAttribute(PropertyAttribute.Self, described.Self);
-
-                vitals[0] = described.Health;
-                vitals[1] = described.Stamina;
-                vitals[2] = described.Mana;
-
-                foreach (var spell in described.Spells.Keys)
-                    spells.Add(spell);
-
-                if (described.Enchantments != null)
+                if (described.Attributes is AttributeSet set)
                 {
-                    multiplicative.AddRange(described.Enchantments.Multiplicative);
-                    additive.AddRange(described.Enchantments.Additive);
-                    cooldowns.AddRange(described.Enchantments.Cooldowns);
-                    vitae = described.Enchantments.Vitae;
+                    SetAttribute(PropertyAttribute.Strength, set.Strength);
+                    SetAttribute(PropertyAttribute.Endurance, set.Endurance);
+                    SetAttribute(PropertyAttribute.Quickness, set.Quickness);
+                    SetAttribute(PropertyAttribute.Coordination, set.Coordination);
+                    SetAttribute(PropertyAttribute.Focus, set.Focus);
+                    SetAttribute(PropertyAttribute.Self, set.Self);
+
+                    vitals[0] = set.Health;
+                    vitals[1] = set.Stamina;
+                    vitals[2] = set.Mana;
+                }
+
+                foreach (var page in described.Spells ?? [])
+                    spells.Add(page.SpellId);
+
+                if (described.Enchantments is EnchantmentRegistry registry)
+                {
+                    multiplicative.AddRange(registry.Multiplicative ?? []);
+                    additive.AddRange(registry.Additive ?? []);
+                    cooldowns.AddRange(registry.Cooldowns ?? []);
+                    vitae = registry.Vitae;
                 }
             }
 
@@ -367,50 +437,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Makes a change to the character's spellbook or its enchantments, which come with its description.
         /// retail: the ClientMagicSystem handlers, which change the character's spellbook and its CEnchantmentRegistry
         /// </summary>
-        private void Apply(MagicUpdate update)
+        private void Apply(Action change)
         {
             lock (gate)
             {
                 if (description == null)
                     return;
 
-                switch (update.Kind)
-                {
-                    case MagicUpdateKind.SpellAdded:
-                        spells.Add(update.SpellId);
-                        break;
-
-                    case MagicUpdateKind.SpellRemoved:
-                        spells.Remove(update.SpellId);
-                        break;
-
-                    case MagicUpdateKind.EnchantmentsUpdated:
-                        foreach (var enchantment in update.Enchantments)
-                            UpdateEnchantment(enchantment);
-
-                        break;
-
-                    case MagicUpdateKind.EnchantmentsRemoved:
-                    case MagicUpdateKind.EnchantmentsDispelled:
-                        foreach (var id in update.EnchantmentIds)
-                            RemoveEnchantment(id);
-
-                        break;
-
-                    // retail: CEnchantmentRegistry::PurgeEnchantments keeps the permanent ones, whose duration is -1.
-                    case MagicUpdateKind.EnchantmentsPurged:
-                        multiplicative.RemoveAll(enchantment => enchantment.Duration != -1.0);
-                        additive.RemoveAll(enchantment => enchantment.Duration != -1.0);
-                        break;
-
-                    // retail: CEnchantmentRegistry::PurgeBadEnchantments keeps those too, and the ones that do the character good.
-                    case MagicUpdateKind.BadEnchantmentsPurged:
-                        multiplicative.RemoveAll(IsBadAndTemporary);
-                        additive.RemoveAll(IsBadAndTemporary);
-                        break;
-                }
+                change();
             }
 
             Interlocked.Increment(ref version);
@@ -451,11 +488,40 @@ namespace Mag_ACClient.Core
             }
 
             if (isCooldown)
-                cooldowns.Add(enchantment);
+                Add(cooldowns, enchantment);
             else if (isMultiplicative)
-                multiplicative.Add(enchantment);
+                Add(multiplicative, enchantment);
             else if (isAdditive)
-                additive.Add(enchantment);
+                Add(additive, enchantment);
+        }
+
+        /// <summary>
+        /// Adds an enchantment, in the place of another layer of the same spell if there is one.
+        /// The server says only of the newest layer that it has ended.
+        /// Those without an end, which worn items give, stay side by side.
+        /// retail: CEnchantmentRegistry::AddEnchantmentToList, CEnchantmentRegistry::AttemptToReplaceSpellInList
+        /// </summary>
+        private static void Add(List<Enchantment> list, Enchantment enchantment)
+        {
+            if (enchantment.Duration > 0)
+            {
+                for (var i = 0; i < list.Count; i++)
+                {
+                    if (list[i].SpellId == enchantment.SpellId && list[i].Duration > 0)
+                    {
+                        list[i] = enchantment;
+                        return;
+                    }
+                }
+            }
+
+            list.Insert(0, enchantment);
+        }
+
+        private void RemoveEnchantments(IReadOnlyList<LayeredSpell> ended)
+        {
+            foreach (var one in ended)
+                RemoveEnchantment(IdOf(one.SpellId, one.Layer));
         }
 
         /// <summary>
@@ -463,7 +529,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void RemoveEnchantment(uint id)
         {
-            if (vitae != null && IdOf(vitae) == id)
+            if (vitae is Enchantment penalty && IdOf(penalty) == id)
             {
                 vitae = null;
                 return;
@@ -514,7 +580,12 @@ namespace Mag_ACClient.Core
         /// </summary>
         private static uint IdOf(Enchantment enchantment)
         {
-            return enchantment.SpellId | ((uint)enchantment.Layer << 16);
+            return IdOf(enchantment.SpellId, enchantment.Layer);
+        }
+
+        private static uint IdOf(ushort spellId, ushort layer)
+        {
+            return spellId | ((uint)layer << 16);
         }
 
         /// <summary>

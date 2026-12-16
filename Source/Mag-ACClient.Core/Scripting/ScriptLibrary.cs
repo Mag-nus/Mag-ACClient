@@ -9,7 +9,6 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client.Messages;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -121,6 +120,17 @@ namespace Mag_ACClient.Core.Scripting
             combat["health"] = new LuaFunction("combat.health", CombatHealth);
             combat["kills"] = new LuaFunction("combat.kills", (context, _) => Done(context.Return(client.Combat.Kills)));
             globals["combat"] = combat;
+
+            var movement = new LuaTable();
+            movement["available"] = new LuaFunction("movement.available", (context, _) => Done(context.Return(client.Motion.IsAvailable)));
+            movement["start"] = new LuaFunction("movement.start", MovementStart);
+            movement["stop"] = new LuaFunction("movement.stop", MovementStop);
+            movement["run"] = new LuaFunction("movement.run", MovementRun);
+            movement["turn_to"] = new LuaFunction("movement.turn_to", MovementTurnTo);
+            movement["jump"] = new LuaFunction("movement.jump", MovementJump);
+            movement["moving"] = new LuaFunction("movement.moving", (context, _) => Done(context.Return(client.Motion.IsMoving)));
+            movement["on_ground"] = new LuaFunction("movement.on_ground", (context, _) => Done(context.Return(client.Motion.IsOnGround)));
+            globals["movement"] = movement;
 
             var trade = new LuaTable();
             trade["accept"] = new LuaFunction("trade.accept", TradeAccept);
@@ -685,6 +695,102 @@ namespace Mag_ACClient.Core.Scripting
 
                 default:
                     return context.Return(false, result.Error.ToString());
+            }
+        }
+
+        // ---------------------------------------------------------------- moving about
+
+        /// <summary>
+        /// movement.start(direction) sets the character off, and it goes on until movement.stop.
+        /// </summary>
+        private async ValueTask<int> MovementStart(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var command = Direction(context, "movement.start");
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return ReturnMoved(context, client.Motion.Start(command));
+        }
+
+        /// <summary>
+        /// movement.stop(direction) ends one movement, and movement.stop() all of them.
+        /// </summary>
+        private async ValueTask<int> MovementStop(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var isOne = context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil;
+            var command = isOne ? Direction(context, "movement.stop") : default;
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return ReturnMoved(context, isOne ? client.Motion.Stop(command) : client.Motion.StopAll());
+        }
+
+        /// <summary>
+        /// movement.run(true) has the character run where it would walk, and movement.run(false) the other way about.
+        /// </summary>
+        private async ValueTask<int> MovementRun(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            if (!context.HasArgument(0) || !context.GetArgument(0).TryRead<bool>(out var runs))
+                throw Bad(context, 0, "movement.run", "true or false");
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return ReturnMoved(context, client.Motion.Run(runs));
+        }
+
+        private async ValueTask<int> MovementTurnTo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var heading = Number(context, 0, "movement.turn_to");
+            if (!double.IsFinite(heading))
+                throw Bad(context, 0, "movement.turn_to", "degrees from north");
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return ReturnMoved(context, client.Motion.TurnTo((float)heading));
+        }
+
+        private async ValueTask<int> MovementJump(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var power = context.HasArgument(0) && context.GetArgument(0).Type != LuaValueType.Nil ? Number(context, 0, "movement.jump") : 1;
+            if (!(power >= 0 && power <= 1))
+                throw Bad(context, 0, "movement.jump", "a power from 0 to 1");
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            if (!client.Motion.IsAvailable)
+                return ReturnMoved(context, false);
+
+            return client.Motion.Jump((float)power) ? context.Return(true) : context.Return(false, "the character can't jump now");
+        }
+
+        private int ReturnMoved(LuaFunctionExecutionContext context, bool moved)
+        {
+            if (moved)
+                return context.Return(true);
+
+            return context.Return(false, client.Motion.IsAvailable ? "the character isn't in the world" : "the client has no dat files, so the character can't move");
+        }
+
+        private static MotionCommand Direction(LuaFunctionExecutionContext context, string function)
+        {
+            switch (Text(context, 0, function).ToLowerInvariant())
+            {
+                case "forward":
+                    return MotionCommand.WalkForward;
+
+                case "backward":
+                    return MotionCommand.WalkBackwards;
+
+                case "turn_left":
+                    return MotionCommand.TurnLeft;
+
+                case "turn_right":
+                    return MotionCommand.TurnRight;
+
+                case "step_left":
+                    return MotionCommand.SideStepLeft;
+
+                case "step_right":
+                    return MotionCommand.SideStepRight;
+
+                default:
+                    throw Bad(context, 0, function, "'forward', 'backward', 'turn_left', 'turn_right', 'step_left' or 'step_right'");
             }
         }
 

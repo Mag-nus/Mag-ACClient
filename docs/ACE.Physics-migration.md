@@ -1,5 +1,7 @@
 # ACE.Physics migration plan
 
+**Superseded, 2026-12-15.** ACE rewrote its physics as a library instead (PR #4607, `../ACE/PR-physics-rewrite.md`). What the clients do with it is in [ACE.Physics.md](ACE.Physics.md). Nothing below is to be done.
+
 For an agent working in `../ACE` (the `Mag-nus/ACE` fork). Three PRs, one per phase, each on its own branch from `origin/master`.
 Follow `../CLAUDE.md` and ACE's own `CLAUDE.md`: branch with `--no-track`, never commit, keep each file's line endings and encoding, stage by file name, no worktrees on the share. The user commits, pushes and opens the PRs.
 
@@ -161,7 +163,7 @@ The server behaves the same. Start with characterization tests in `ACE.Physics.T
 
 Then:
 
-1. **Give render data its own flag.** `PhysicsEngine.Instance.Server` is read in 9 places and chooses three different things (the table is in [ACE.Physics.md](ACE.Physics.md#what-the-server-flag-chooses)): the server's bookkeeping, who owns the landblocks, and whether to build what only a renderer needs.
+1. **Give render data its own flag.** `PhysicsEngine.Instance.Server` is read in 9 places and chooses three different things (the table is in [ACE.Physics.md](ACE.Physics.md)): the server's bookkeeping, who owns the landblocks, and whether to build what only a renderer needs.
    - A client without a renderer, as Mag-ACClient's headless and terminal clients are, wants none of the three. With one flag it would build polygon tables for every model and read textures from the dat for every landblock.
    - Add a flag for the third group and read it there. The server, and client mode as it is today, do what they did.
    - `PhysicsObj.cs:3661` is in `set_frame`. It must stay a field read.

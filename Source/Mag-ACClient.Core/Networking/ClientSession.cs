@@ -1,0 +1,834 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Channels;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
+using ACE.Networking.Client;
+using ACE.Networking.Common;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Movement;
+
+namespace Mag_ACClient.Core.Networking
+{
+    /// <summary>
+    /// A login to a server, on top of a <see cref="ClientConnection"/>.
+    /// It takes a client from connecting, through the character list, into the world, sending what the retail client sends at each step.<para />
+    /// Every message from the server still reaches <see cref="Messages"/>, including the ones the session acts on itself.
+    /// </summary>
+    public sealed class ClientSession : IActionQueue, IAsyncDisposable
+    {
+        private const TaskCreationOptions Async = TaskCreationOptions.RunContinuationsAsynchronously;
+
+        /// <summary>
+        /// The client's language.
+        /// retail: DBCache::GetLocalLanguage
+        /// </summary>
+        private const uint English = 1;
+
+        private readonly ClientSessionOptions options;
+        private readonly TimeProvider timeProvider;
+        private readonly ILogger logger;
+
+        private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly TaskCompletionSource<GameMessageCharacterList> characterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
+
+        // What the request in hand is waiting for from the server, each made anew for each request.
+        private volatile TaskCompletionSource<bool> serverReady = new TaskCompletionSource<bool>(Async);
+        private volatile TaskCompletionSource<bool> playerDescription = new TaskCompletionSource<bool>(Async);
+        private volatile TaskCompletionSource<bool> loggedOff;
+        private volatile TaskCompletionSource<GameMessageCharacterList> nextCharacterList;
+        private volatile TaskCompletionSource<GameMessageCharacterCreateResponse> characterCreated;
+        private volatile TaskCompletionSource<bool> characterDeleted;
+
+        private readonly PhysicsMessageGate physics = new PhysicsMessageGate();
+        private readonly GameEventOrderer events = new GameEventOrderer();
+        private readonly CarriedObjectTracker carried = new CarriedObjectTracker();
+        private readonly long startTimestamp;
+
+        // How the character moves, and what the server is told of it.
+        private readonly ICharacterMovement movement;
+
+        // Whether the questions the retail client's interface asks on entering the world have been sent in this world session.
+        private volatile bool worldQueriesSent;
+
+        // Whether something has been queued and not yet sent.
+        private volatile bool sendsQueued;
+
+        // Whether login complete has gone out in this world session, and whether the server is moving the character somewhere else.
+        private volatile bool inWorld;
+        private volatile bool teleporting;
+        private volatile TaskCompletionSource<bool> teleportArrived;
+
+        // Counts world sessions, so that a report scheduled in one isn't sent in the next.
+        private int worldSession;
+
+        private Task pump = Task.CompletedTask;
+        private int started;
+        private int enteringWorld;
+        private int leavingWorld;
+        private int characterRequest;
+
+        // Guards the numbering of the actions, so that they go out in the order of their numbers.
+        private readonly Lock actionGate = new Lock();
+        private readonly IMessageSender queue;
+        private uint gameActionSequence;
+
+        /// <param name="logger">
+        /// Where to log.
+        /// The messages don't name the account, so each session wants a logger of its own.
+        /// By default, one named after the account, from ACE's process-wide <see cref="LogManager"/>.
+        /// </param>
+        public ClientSession(ClientSessionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
+            : this(options, timeProvider, logger, createMovement: null)
+        {
+        }
+
+        /// <param name="createMovement">
+        /// Makes what moves the character.
+        /// By default, the character stands where the server puts it.
+        /// </param>
+        internal ClientSession(ClientSessionOptions options, TimeProvider timeProvider, ILogger logger, Func<ClientSession, ICharacterMovement> createMovement)
+        {
+            this.options = options ?? throw new ArgumentNullException(nameof(options));
+            this.timeProvider = timeProvider ?? TimeProvider.System;
+
+            if (options.Connection == null)
+                throw new ArgumentException("Connection options are required.", nameof(options));
+
+            this.logger = logger ?? LogManager.GetLogger(options.Connection.Account);
+            startTimestamp = this.timeProvider.GetTimestamp();
+            Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
+            queue = new QueueSender(this);
+            movement = createMovement?.Invoke(this) ?? new StandingCharacter(this, this.timeProvider, options.PositionReportDelay);
+        }
+
+        /// <summary>
+        /// Where the session and its connection log.
+        /// </summary>
+        public ILogger Logger => logger;
+
+        public ClientConnection Connection { get; }
+
+        public ClientSessionState State { get; private set; }
+
+        /// <summary>
+        /// The account's characters, once logged in.
+        /// </summary>
+        public GameMessageCharacterList? Characters { get; private set; }
+
+        /// <summary>
+        /// The server's name and connection counts, once it has sent them.
+        /// </summary>
+        public GameMessageServerName? Server { get; private set; }
+
+        /// <summary>
+        /// The character this session entered the world as, or 0.
+        /// </summary>
+        public uint CharacterId { get; private set; }
+
+        /// <summary>
+        /// The account's name as the server spells it, which the messages at character selection have to repeat exactly.
+        /// </summary>
+        private string AccountName => Characters.GetValueOrDefault().AccountName;
+
+        /// <summary>
+        /// Every message from the server.
+        /// Game events come in the order the server numbered them, as the retail client handles them, even when the network delivered them out of
+        /// order.
+        /// Everything else comes in the order it was completed.
+        /// It ends when the connection closes.
+        /// Nothing limits how many can wait here, so keep reading.
+        /// </summary>
+        public ChannelReader<InboundMessage> Messages => messages.Reader;
+
+        /// <summary>
+        /// Game events held back because an earlier one, or the character's own object, hasn't arrived yet.
+        /// </summary>
+        public int HeldGameEvents => events.HeldCount;
+
+        /// <summary>
+        /// Game events dropped because a later one had already been delivered.
+        /// </summary>
+        public long DroppedGameEvents => events.DroppedCount;
+
+        /// <summary>
+        /// Messages about objects held back because the server hasn't yet said which object is the player's.
+        /// </summary>
+        public int HeldPhysicsMessages => physics.HeldCount;
+
+        /// <summary>
+        /// Whether the server is teleporting the character, and the client hasn't yet reported that it has arrived.
+        /// The retail client shows its portal animation meanwhile.
+        /// </summary>
+        public bool IsTeleporting => teleporting;
+
+        /// <summary>
+        /// Connects, answers the server's dat check, and returns the account's characters.
+        /// </summary>
+        /// <exception cref="LoginRejectedException">The server refused the login, for example over a wrong password.</exception>
+        /// <exception cref="ClientConnectionException">The server didn't answer, or the connection closed.</exception>
+        public async Task<GameMessageCharacterList> LogInAsync(CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Exchange(ref started, 1) != 0)
+                throw new InvalidOperationException("The session has already been started.");
+
+            State = ClientSessionState.LoggingIn;
+
+            // The pump runs from the start, so that the session's messages end with the connection even if it never connects.
+            pump = PumpAsync();
+            await Connection.ConnectAsync(cancellationToken).ConfigureAwait(false);
+
+            var characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            State = ClientSessionState.CharacterSelect;
+            return characters;
+        }
+
+        /// <summary>
+        /// Enters the world as one of the account's characters, and returns once the client has told the server it is in.
+        /// retail order: enter-world request, the server's go-ahead, enter world, the character's description, login complete.
+        /// Login complete waits for <see cref="ClientSessionOptions.LoginCompleteDelay"/>, and then for everything the character carries to arrive.
+        /// <para />
+        /// On the way the client sends what the retail client sends of its own accord: an allegiance request after enter world, its movement state
+        /// when the character's object arrives, a house query and a second allegiance request when the description does, and its position once the
+        /// character stands on the ground.
+        /// </summary>
+        /// <exception cref="LoginRejectedException">The server refused, for example because the character is already in the world.</exception>
+        /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.EnterWorldTimeout"/>.</exception>
+        public async Task EnterWorldAsync(uint characterId, CancellationToken cancellationToken = default)
+        {
+            if (State != ClientSessionState.CharacterSelect || Interlocked.Exchange(ref enteringWorld, 1) != 0)
+                throw new InvalidOperationException("Entering the world needs a session that is at character selection.");
+
+            State = ClientSessionState.EnteringWorld;
+            SessionLog.EnteringWorld(logger, NameOf(characterId), characterId);
+
+            var ready = serverReady = new TaskCompletionSource<bool>(Async);
+            var described = playerDescription = new TaskCompletionSource<bool>(Async);
+
+            using (var timeout = new CancellationTokenSource(options.EnterWorldTimeout, timeProvider))
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
+            {
+                try
+                {
+                    Connection.Send(new GameMessageCharacterEnterWorldRequest());
+                    await ready.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+
+                    // retail: actions are numbered from 1 again in each world session (Proto_UI::SetEventCounter)
+                    lock (actionGate)
+                        gameActionSequence = 0;
+
+                    CharacterId = characterId;
+
+                    // The server numbers the character's events from 1 again too, and they wait for the character's object.
+                    physics.Reset();
+                    events.Reset(characterId);
+                    carried.Start(characterId);
+                    movement.EnterWorld(characterId);
+                    worldQueriesSent = false;
+                    Interlocked.Increment(ref worldSession);
+
+                    Connection.Send(new GameMessageCharacterEnterWorld(characterId, AccountName));
+
+                    // retail: the allegiance panel asks as soon as the game's interface is up, 0.4 to 2.4 s after enter world in captures.
+                    // It is the first action of the world session (gmAllegianceUI::PostInit).
+                    SendAction(new GameActionAllegianceUpdateRequest(PanelOpen: true));
+
+                    await described.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+                    await Task.Delay(options.LoginCompleteDelay, timeProvider, linked.Token).ConfigureAwait(false);
+
+                    // retail: when its portal animation ends the client reports in if the character and all it carries have arrived.
+                    // Otherwise it reports in as soon as they have (CPlayerSystem::SendLoginCompleteNotification).
+                    var arrived = carried.WhenAllArrivedAsync();
+                    if (!arrived.IsCompleted)
+                        SessionLog.WaitingForCarriedObjects(logger, carried.CountMissing());
+
+                    await arrived.WaitAsync(linked.Token).ConfigureAwait(false);
+
+                    SendAction(new GameActionLoginComplete());
+                    inWorld = true;
+                    movement.CompleteEntry();
+                }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    var missing = carried.CountMissing();
+                    var detail = described.Task.IsCompletedSuccessfully && missing > 0 ? $" {missing} of the objects the character carries never arrived." : "";
+
+                    BackToCharacterSelect();
+                    throw new TimeoutException($"Entering the world took longer than {options.EnterWorldTimeout.TotalSeconds:F0} seconds.{detail}");
+                }
+                catch
+                {
+                    // The server said no, or the caller gave up: the session can try again, with this character or another.
+                    BackToCharacterSelect();
+                    throw;
+                }
+                finally
+                {
+                    // The lists and the objects seen are only needed up to here.
+                    carried.Stop();
+                }
+            }
+
+            State = ClientSessionState.InWorld;
+            SessionLog.InWorld(logger, NameOf(characterId), characterId);
+        }
+
+        /// <summary>
+        /// Takes the character out of the world and returns the account's characters, as the server lists them afterwards.
+        /// The connection stays up, and the session can enter the world again.
+        /// retail order: the log-off request, the server's word that the character is out, the character list.
+        /// retail: CPlayerSystem::RequestLogOff, CPlayerSystem::ExecuteLogOff
+        /// </summary>
+        /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.LeaveWorldTimeout"/>.</exception>
+        public async Task<GameMessageCharacterList> LeaveWorldAsync(CancellationToken cancellationToken = default)
+        {
+            if (State != ClientSessionState.InWorld || Interlocked.Exchange(ref leavingWorld, 1) != 0)
+                throw new InvalidOperationException("Leaving the world needs a session that is in the world.");
+
+            State = ClientSessionState.LeavingWorld;
+            SessionLog.LeavingWorld(logger);
+
+            var answered = loggedOff = new TaskCompletionSource<bool>(Async);
+            var listed = nextCharacterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
+            GameMessageCharacterList characters;
+
+            try
+            {
+                using (var timeout = new CancellationTokenSource(options.LeaveWorldTimeout, timeProvider))
+                using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
+                {
+                    try
+                    {
+                        Connection.Send(new GameMessageCharacterLogOffRequest(CharacterId));
+
+                        await answered.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+                        characters = await listed.Task.WaitAsync(linked.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                    {
+                        throw new TimeoutException($"Leaving the world took longer than {options.LeaveWorldTimeout.TotalSeconds:F0} seconds.");
+                    }
+                }
+            }
+            catch
+            {
+                // The character is still in the world as far as the client knows.
+                if (State == ClientSessionState.LeavingWorld)
+                    State = ClientSessionState.InWorld;
+
+                throw;
+            }
+            finally
+            {
+                Volatile.Write(ref leavingWorld, 0);
+            }
+
+            return characters;
+        }
+
+        /// <summary>
+        /// Creates a character on the account and returns it.
+        /// It is then the last in <see cref="Characters"/>, as it is in the retail client's set of characters, though the list it shows is by name.
+        /// retail: Proto_UI::SendCharGenResult, CPlayerSystem::Handle_CharGenVerificationResponse
+        /// </summary>
+        /// <exception cref="LoginRejectedException">The server refused, for example because the name is taken.</exception>
+        /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.CharacterRequestTimeout"/>.</exception>
+        public async Task<CharacterIdentity> CreateCharacterAsync(CharacterGenerationResult character, CancellationToken cancellationToken = default)
+        {
+            if (State != ClientSessionState.CharacterSelect || Interlocked.Exchange(ref characterRequest, 1) != 0)
+                throw new InvalidOperationException("Creating a character needs a session that is at character selection, with no other request under way.");
+
+            try
+            {
+                var answered = characterCreated = new TaskCompletionSource<GameMessageCharacterCreateResponse>(Async);
+                Connection.Send(new GameMessageCharacterCreate(AccountName, character));
+
+                var answer = await WaitForCharacterRequestAsync(answered.Task, cancellationToken).ConfigureAwait(false);
+                if (answer.Character is not CharacterIdentity created)
+                    throw new LoginRejectedException($"The server didn't create the character: it answered {answer.Response}.", (uint)answer.Response);
+
+                SessionLog.CharacterCreated(logger, created.Id);
+                return created;
+            }
+            finally
+            {
+                Volatile.Write(ref characterRequest, 0);
+            }
+        }
+
+        /// <summary>
+        /// Marks one of the account's characters for deletion, and returns the account's characters as the server lists them afterwards.
+        /// The server keeps the character for a while, in which it can be restored.
+        /// retail: Proto_UI::SendDeleteCharacter, CPlayerSystem::Handle_CharacterDelete
+        /// </summary>
+        /// <exception cref="LoginRejectedException">The server refused.</exception>
+        /// <exception cref="TimeoutException">It took longer than <see cref="ClientSessionOptions.CharacterRequestTimeout"/>.</exception>
+        public async Task<GameMessageCharacterList> DeleteCharacterAsync(uint characterId, CancellationToken cancellationToken = default)
+        {
+            if (State != ClientSessionState.CharacterSelect || Interlocked.Exchange(ref characterRequest, 1) != 0)
+                throw new InvalidOperationException("Deleting a character needs a session that is at character selection, with no other request under way.");
+
+            try
+            {
+                // The request names the character by its place in the list the server sent.
+                var characters = Characters.GetValueOrDefault().Characters;
+                var slot = -1;
+
+                for (var i = 0; i < characters.Count; i++)
+                {
+                    if (characters[i].Id == characterId)
+                        slot = i;
+                }
+
+                if (slot < 0)
+                    throw new ArgumentException($"The account has no character {characterId:X8}.", nameof(characterId));
+
+                var answered = characterDeleted = new TaskCompletionSource<bool>(Async);
+                var listed = nextCharacterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
+
+                Connection.Send(new GameMessageCharacterDeleteRequest(AccountName, (uint)slot));
+
+                await WaitForCharacterRequestAsync(answered.Task, cancellationToken).ConfigureAwait(false);
+                var list = await WaitForCharacterRequestAsync(listed.Task, cancellationToken).ConfigureAwait(false);
+
+                SessionLog.CharacterDeleted(logger, characterId);
+                return list;
+            }
+            finally
+            {
+                Volatile.Write(ref characterRequest, 0);
+            }
+        }
+
+        /// <summary>
+        /// Sends a game action, numbered as the next one in this world session.
+        /// retail: Proto_UI::SendToWeenie
+        /// </summary>
+        public void SendAction<T>(in T action) where T : IGameAction<T>
+        {
+            lock (actionGate)
+                Connection.SendAction(++gameActionSequence, action);
+        }
+
+        /// <summary>
+        /// Queues a game action, to go out with the rest of what is queued at the next <see cref="Flush"/>.
+        /// What the retail client queues in one frame goes out together in the same way.
+        /// </summary>
+        internal void QueueAction<T>(in T action) where T : IGameAction<T>
+        {
+            lock (actionGate)
+                queue.SendAction(++gameActionSequence, action);
+
+            sendsQueued = true;
+        }
+
+        /// <summary>
+        /// Sends what has been queued, if anything has.
+        /// </summary>
+        internal void FlushQueued()
+        {
+            if (sendsQueued)
+                Flush();
+        }
+
+        /// <summary>
+        /// Sends what has been queued.
+        /// </summary>
+        internal void Flush()
+        {
+            sendsQueued = false;
+            Connection.Flush();
+        }
+
+        void IActionQueue.QueueAction<T>(in T action)
+        {
+            QueueAction(action);
+        }
+
+        void IActionQueue.FlushQueued()
+        {
+            FlushQueued();
+        }
+
+        /// <summary>
+        /// Logs off and closes the connection.
+        /// </summary>
+        public async ValueTask DisposeAsync()
+        {
+            await Connection.DisposeAsync().ConfigureAwait(false);
+            await pump.ConfigureAwait(false);
+            movement.Dispose();
+
+            // A session that was never started has no pump to end its messages.
+            messages.Writer.TryComplete();
+        }
+
+        /// <summary>
+        /// Reads the connection's messages until it closes, acting on the ones that belong to the login.
+        /// </summary>
+        private async Task PumpAsync()
+        {
+            var released = new List<InboundMessage>();
+            var ready = new List<InboundMessage>();
+
+            await foreach (var arrived in Connection.Messages.ReadAllAsync().ConfigureAwait(false))
+            {
+                // Messages about objects wait for the player to be named, and then game events wait for their turn.
+                released.Clear();
+                physics.Process(arrived, released);
+
+                var now = timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+                foreach (var passed in released)
+                {
+                    ready.Clear();
+                    events.Process(passed, now, ready);
+
+                    foreach (var message in ready)
+                    {
+                        if (!carried.Process(message))
+                            SessionLog.CarriedListNotRead(logger);
+
+                        try
+                        {
+                            Handle(message);
+
+                            // A server may move the character without saying so first.
+                            if (movement.Process(message) && inWorld)
+                            {
+                                BeginTeleport();
+                                teleportArrived?.TrySetResult(true);
+                            }
+                        }
+                        catch (InvalidOperationException)
+                        {
+                            // The connection closed between this message arriving and the answer to it being sent.
+                        }
+
+                        messages.Writer.TryWrite(message);
+                    }
+                }
+
+                // What handling these messages queued goes out together, as what the retail client queues in one frame does.
+                FlushQueued();
+            }
+
+            var closed = await Connection.Completion.ConfigureAwait(false);
+
+            if (closed.ErrorStringId != 0)
+                SessionLog.ConnectionLostToAnError(logger, closed.Reason, closed.ErrorStringId, closed.ErrorTableId);
+            else if (closed.Reason != DisconnectReason.LoggedOff)
+                SessionLog.ConnectionLost(logger, closed.Reason);
+
+            Fail(new ClientConnectionException(closed));
+            movement.LeaveWorld();
+
+            State = ClientSessionState.Closed;
+            messages.Writer.TryComplete();
+        }
+
+        private void Handle(InboundMessage message)
+        {
+            switch ((GameMessageOpcode)message.Opcode)
+            {
+                case GameMessageOpcode.CharacterList:
+                    if (message.TryRead(out GameMessageCharacterList list))
+                    {
+                        Characters = list;
+                        characterList.TrySetResult(list);
+                        nextCharacterList?.TrySetResult(list);
+                    }
+                    break;
+
+                // retail: CPlayerSystem::ExecuteLogOff
+                case GameMessageOpcode.CharacterLogOff:
+                    LeaveWorld();
+                    loggedOff?.TrySetResult(true);
+                    break;
+
+                case GameMessageOpcode.CharacterCreateResponse:
+                    if (message.TryRead(out GameMessageCharacterCreateResponse response))
+                    {
+                        // retail: CharacterSet::AddIdentity puts a new character at the end.
+                        if (response.Character is CharacterIdentity created && Characters is GameMessageCharacterList before)
+                            Characters = before with { Characters = new List<CharacterIdentity>(before.Characters) { created } };
+
+                        characterCreated?.TrySetResult(response);
+                    }
+                    break;
+
+                case GameMessageOpcode.CharacterDelete:
+                    characterDeleted?.TrySetResult(true);
+                    break;
+
+                case GameMessageOpcode.PlayerTeleport:
+                    if (inWorld)
+                        BeginTeleport();
+                    break;
+
+                case GameMessageOpcode.ServerName:
+                    if (message.TryRead(out GameMessageServerName info))
+                        Server = info;
+                    break;
+
+                case GameMessageOpcode.DDD_Interrogation:
+                    AnswerDatCheck();
+                    break;
+
+                // retail: the client repeats the server's end-of-check message back (CLCache::UseTime)
+                case GameMessageOpcode.DDD_EndDDD:
+                    Connection.Send(new GameMessageDDDEndDDD());
+                    break;
+
+                case GameMessageOpcode.DDD_BeginDDD:
+                    SessionLog.PatchOffered(logger);
+                    break;
+
+                case GameMessageOpcode.CharacterEnterWorldServerReady:
+                    serverReady.TrySetResult(true);
+                    break;
+
+                case GameMessageOpcode.GameEvent:
+                    if (message.EventType() == GameEventType.PlayerDescription)
+                    {
+                        playerDescription.TrySetResult(true);
+                        SendWorldQueries();
+                    }
+                    break;
+
+                case GameMessageOpcode.CharacterError:
+                    var code = message.FirstField();
+                    Reject(new LoginRejectedException($"The server reported character error {code}.", code));
+                    break;
+
+                case GameMessageOpcode.AccountBoot:
+                    message.TryRead(out GameMessageAccountBoot boot);
+                    Reject(new LoginRejectedException($"The server closed the session{boot.Reason}."));
+                    break;
+
+                case GameMessageOpcode.AccountBanned:
+                    Reject(new LoginRejectedException("The account is banned."));
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// The server has said it is about to move the character somewhere else.
+        /// The retail client shows its portal animation from here, and reports in when it ends.
+        /// retail: SmartBox::HandlePlayerTeleport, gmSmartBoxUI::UseTime
+        /// </summary>
+        private void BeginTeleport()
+        {
+            if (teleporting)
+                return;
+
+            teleporting = true;
+            SessionLog.TeleportStarted(logger);
+
+            var arrived = teleportArrived = new TaskCompletionSource<bool>(Async);
+            _ = CompleteTeleportAsync(worldSession, arrived.Task);
+        }
+
+        /// <summary>
+        /// Reports that the character has arrived, <see cref="ClientSessionOptions.TeleportCompleteDelay"/> after the teleport began.
+        /// If the new position comes later than that, the client reports as soon as it has it, where retail waits for its animation to come round.
+        /// retail: gmSmartBoxUI::UseTime, CPlayerSystem::SendLoginCompleteNotification
+        /// </summary>
+        private async Task CompleteTeleportAsync(int session, Task arrived)
+        {
+            var began = timeProvider.GetTimestamp();
+
+            try
+            {
+                await Task.Delay(options.TeleportCompleteDelay, timeProvider).ConfigureAwait(false);
+                await arrived.ConfigureAwait(false);
+
+                if (session != worldSession || !inWorld)
+                    return;
+
+                SendAction(new GameActionLoginComplete());
+                SessionLog.TeleportCompleted(logger, timeProvider.GetElapsedTime(began).TotalSeconds);
+            }
+            catch (OperationCanceledException)
+            {
+                // The character left the world first.
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection closed first.
+            }
+            finally
+            {
+                if (session == worldSession)
+                    teleporting = false;
+            }
+        }
+
+        /// <summary>
+        /// Asks about the character's house and allegiance once its description has arrived, as the retail client's interface does.
+        /// retail: CPlayerSystem::InitializePlayer, gmAllegianceUI::RecvNotice_PlayerDescReceived
+        /// </summary>
+        private void SendWorldQueries()
+        {
+            if (worldQueriesSent)
+                return;
+
+            worldQueriesSent = true;
+            QueueAction(new GameActionHouseQuery());
+            QueueAction(new GameActionAllegianceUpdateRequest(PanelOpen: true));
+        }
+
+        /// <summary>
+        /// Answers the server's dat check with the iterations the client holds: for each file, every one from 1 up to its count.
+        /// Retail lists the portal, language and cell files, in that order, as captures show.
+        /// retail: CLCache::OnServerInterrogation
+        /// </summary>
+        private void AnswerDatCheck()
+        {
+            var iterations = new[]
+            {
+                DatIterationList.UpTo(fileType: 0, fileId: 1, options.Dats.Portal),
+                DatIterationList.UpTo(fileType: 1, fileId: 3, options.Dats.Language),
+                DatIterationList.UpTo(fileType: 1, fileId: 2, options.Dats.Cell),
+            };
+
+            Connection.Send(new GameMessageDDDInterrogationResponse(English, iterations, Array.Empty<DatIterationList>(), Flags: 0));
+            SessionLog.DatCheckAnswered(logger);
+        }
+
+        private void Reject(LoginRejectedException exception)
+        {
+            SessionLog.Rejected(logger, exception.Message);
+            Fail(exception);
+        }
+
+        /// <summary>
+        /// Waits for the server's answer to a request made at character selection.
+        /// </summary>
+        private async Task<T> WaitForCharacterRequestAsync<T>(Task<T> answer, CancellationToken cancellationToken)
+        {
+            using (var timeout = new CancellationTokenSource(options.CharacterRequestTimeout, timeProvider))
+            using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token))
+            {
+                try
+                {
+                    return await answer.WaitAsync(linked.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (timeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+                {
+                    throw new TimeoutException($"The server didn't answer within {options.CharacterRequestTimeout.TotalSeconds:F0} seconds.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// The server has taken the character out of the world, asked to or not.
+        /// retail: CPlayerSystem::ExecuteLogOff
+        /// </summary>
+        private void LeaveWorld()
+        {
+            if (State != ClientSessionState.InWorld && State != ClientSessionState.LeavingWorld)
+                return;
+
+            var asked = State == ClientSessionState.LeavingWorld;
+
+            inWorld = false;
+            teleporting = false;
+            Interlocked.Increment(ref worldSession);
+            teleportArrived?.TrySetCanceled();
+            movement.LeaveWorld();
+            carried.Stop();
+
+            CharacterId = 0;
+            Volatile.Write(ref enteringWorld, 0);
+            State = ClientSessionState.CharacterSelect;
+
+            // A leave that was asked for returns the list that follows it, for the caller to log.
+            if (!asked)
+                SessionLog.TakenOutOfWorld(logger);
+        }
+
+        /// <summary>
+        /// The name of one of the account's characters, for the log.
+        /// </summary>
+        private string NameOf(uint characterId)
+        {
+            foreach (var character in Characters.GetValueOrDefault().Characters)
+            {
+                if (character.Id == characterId)
+                    return character.Name;
+            }
+
+            return "a character not on the account's list";
+        }
+
+        /// <summary>
+        /// After a failed try at entering the world, lets the session try again if it is still connected.
+        /// </summary>
+        private void BackToCharacterSelect()
+        {
+            if (State != ClientSessionState.EnteringWorld)
+                return;
+
+            inWorld = false;
+            movement.LeaveWorld();
+            State = ClientSessionState.CharacterSelect;
+            Volatile.Write(ref enteringWorld, 0);
+        }
+
+        /// <summary>
+        /// Ends whichever step of the login is still waiting.
+        /// A step that already finished is not affected.
+        /// </summary>
+        private void Fail(Exception exception)
+        {
+            characterList.TrySetException(exception);
+            carried.Fail(exception);
+
+            // Nobody may be waiting on these, and an unobserved failure would be reported as an error later.
+            _ = characterList.Task.Exception;
+
+            FailRequest(serverReady, exception);
+            FailRequest(playerDescription, exception);
+            FailRequest(loggedOff, exception);
+            FailRequest(nextCharacterList, exception);
+            FailRequest(characterCreated, exception);
+            FailRequest(characterDeleted, exception);
+            teleportArrived?.TrySetCanceled();
+        }
+
+        private static void FailRequest<T>(TaskCompletionSource<T> request, Exception exception)
+        {
+            if (request == null)
+                return;
+
+            request.TrySetException(exception);
+            _ = request.Task.Exception;
+        }
+
+        /// <summary>
+        /// Sends into the connection's queue, for what is to go out together.
+        /// </summary>
+        private sealed class QueueSender : IMessageSender
+        {
+            private readonly ClientSession session;
+
+            public QueueSender(ClientSession session)
+            {
+                this.session = session;
+            }
+
+            public void Send(GameMessageGroup group, ReadOnlySpan<byte> message)
+            {
+                session.Connection.Queue(group, message);
+            }
+        }
+    }
+}

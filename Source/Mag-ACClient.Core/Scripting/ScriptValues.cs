@@ -3,8 +3,10 @@ using System.Collections.Generic;
 
 using Lua;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -27,7 +29,7 @@ namespace Mag_ACClient.Core.Scripting
             table["type"] = known.Weenie.Type.ToString();
             table["stack"] = known.StackSize;
             table["value"] = known.Value;
-            table["burden"] = known.Weenie.Burden;
+            table["burden"] = known.Weenie.Burden ?? 0;
 
             if (distance is float meters)
                 table["distance"] = meters;
@@ -58,9 +60,9 @@ namespace Mag_ACClient.Core.Scripting
         {
             var table = new LuaTable();
             table["cell"] = position.Cell;
-            table["x"] = position.Origin.X;
-            table["y"] = position.Origin.Y;
-            table["z"] = position.Origin.Z;
+            table["x"] = position.Frame.Origin.X;
+            table["y"] = position.Frame.Origin.Y;
+            table["z"] = position.Frame.Origin.Z;
             table["heading"] = WorldGeometry.GetHeading(position);
             table["indoors"] = WorldGeometry.IsIndoors(position);
 
@@ -99,7 +101,7 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
-        public static LuaTable FromConfirmation(ConfirmationRequest request)
+        public static LuaTable FromConfirmation(GameEventCharacterConfirmationRequest request)
         {
             var table = new LuaTable();
             table["kind"] = request.Type.ToString();
@@ -107,7 +109,7 @@ namespace Mag_ACClient.Core.Scripting
             return table;
         }
 
-        public static LuaTable FromDeath(VictimNotification death)
+        public static LuaTable FromDeath(GameEventVictimNotification death)
         {
             var table = new LuaTable();
             table["text"] = death.Text ?? string.Empty;
@@ -142,11 +144,11 @@ namespace Mag_ACClient.Core.Scripting
 
                 case TradeUpdateKind.ItemFailed:
                     SetObject(table, "item", objects, update.ItemId);
-                    table["reason"] = ((WeenieError)update.Reason).ToString();
+                    table["reason"] = update.Reason.ToString();
                     break;
 
                 case TradeUpdateKind.Closed:
-                    table["reason"] = ((WeenieError)update.Reason).ToString();
+                    table["reason"] = update.Reason.ToString();
                     break;
             }
 
@@ -170,43 +172,47 @@ namespace Mag_ACClient.Core.Scripting
         /// <summary>
         /// What the server told about an object: its properties by ACE's names for them, its spells, and a creature's health.
         /// </summary>
-        public static LuaTable FromAppraisal(Appraisal appraisal)
+        public static LuaTable FromAppraisal(in GameEventIdentifyObjectResponse appraisal)
         {
             var table = new LuaTable();
             table["id"] = appraisal.ObjectId;
-            table["success"] = appraisal.Succeeded;
+            table["success"] = appraisal.Success;
 
             var properties = new LuaTable();
-            Add(properties, appraisal.Ints, value => value);
-            Add(properties, appraisal.Int64s, value => value);
-            Add(properties, appraisal.Bools, value => value);
-            Add(properties, appraisal.Floats, value => value);
-            Add(properties, appraisal.Strings, value => value);
-            Add(properties, appraisal.DataIds, value => value);
+
+            foreach (var one in appraisal.Ints ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
+            foreach (var one in appraisal.Int64s ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
+            foreach (var one in appraisal.Bools ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
+            foreach (var one in appraisal.Floats ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
+            foreach (var one in appraisal.Strings ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
+            foreach (var one in appraisal.DataIds ?? [])
+                properties[one.Property.ToString()] = one.Value;
+
             table["properties"] = properties;
 
-            var spells = new LuaTable(appraisal.Spells.Count, 0);
-            for (var i = 0; i < appraisal.Spells.Count; i++)
-                spells[i + 1] = appraisal.Spells[i];
+            var known = appraisal.Spells ?? [];
+            var spells = new LuaTable(known.Count, 0);
+            for (var i = 0; i < known.Count; i++)
+                spells[i + 1] = known[i];
             table["spells"] = spells;
 
-            if (appraisal.Creature is AppraisedCreature creature)
+            if (appraisal.Creature is CreatureProfile creature)
             {
                 table["health"] = creature.Health;
                 table["max_health"] = creature.MaxHealth;
             }
 
             return table;
-        }
-
-        private static void Add<TKey, TValue>(LuaTable properties, IReadOnlyDictionary<TKey, TValue> values, Func<TValue, LuaValue> convert)
-            where TKey : struct, Enum
-        {
-            if (values == null)
-                return;
-
-            foreach (var pair in values)
-                properties[pair.Key.ToString()] = convert(pair.Value);
         }
     }
 }

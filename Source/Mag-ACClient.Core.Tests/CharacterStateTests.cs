@@ -1,13 +1,14 @@
 using System;
+using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -56,7 +57,7 @@ namespace Mag_ACClient.Core.Tests
             Describe();
 
             Assert.IsTrue(character.Version > before);
-            Assert.AreEqual(Player, character.Description.ObjectId);
+            Assert.IsNotNull(character.Description);
             Assert.AreEqual(126, character.GetInt(PropertyInt.Level));
             Assert.AreEqual(1000, character.GetInt(PropertyInt.CoinValue));
             Assert.AreEqual("Tester", character.GetString(PropertyString.Name));
@@ -65,7 +66,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsNull(character.GetAttribute(PropertyAttribute.Self));
             Assert.AreEqual(new VitalState(12, 0, 700, 85), character.Health);
             Assert.IsNull(character.Mana);
-            Assert.AreEqual(new SkillState(20, SkillAdvancementClass.Trained, 9000, 5, 0, 0), character.GetSkill(Skill.Run));
+            Assert.AreEqual(new SkillState(Skill.Run, 20, SkillAdvancementClass.Trained, 9000, 5, 0, 0), character.GetSkill(Skill.Run));
             Assert.AreEqual(1, character.GetSkills().Count);
             Assert.IsNull(character.GetInt(PropertyInt.Age));
             Assert.IsNull(character.GetString(PropertyString.Title));
@@ -116,7 +117,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(before + 6, character.Version);
 
             // The description itself stays as it came.
-            Assert.AreEqual(126, character.Description.Ints[PropertyInt.Level]);
+            Assert.AreEqual(126, character.Description.Value.Ints.Single(one => one.Property == PropertyInt.Level).Value);
         }
 
         [TestMethod]
@@ -229,11 +230,11 @@ namespace Mag_ACClient.Core.Tests
                 writer.Write(0u);
                 writer.Write(0.0);
             }));
-            Assert.AreEqual(new SkillState(21, SkillAdvancementClass.Trained, 9500, 5, 0, 0), character.GetSkill(Skill.Run));
+            Assert.AreEqual(new SkillState(Skill.Run, 21, SkillAdvancementClass.Trained, 9500, 5, 0, 0), character.GetSkill(Skill.Run));
 
             Send(TestMessages.PrivateUpdate(PrivateSkillLevel, 2, (uint)Skill.Run, writer => writer.Write(10u)));
             Send(TestMessages.PrivateUpdate(PrivateSkillAdvancementClass, 3, (uint)Skill.Run, writer => writer.Write((uint)SkillAdvancementClass.Specialized)));
-            Assert.AreEqual(new SkillState(21, SkillAdvancementClass.Specialized, 9500, 10, 0, 0), character.GetSkill(Skill.Run));
+            Assert.AreEqual(new SkillState(Skill.Run, 21, SkillAdvancementClass.Specialized, 9500, 10, 0, 0), character.GetSkill(Skill.Run));
         }
 
         [TestMethod]

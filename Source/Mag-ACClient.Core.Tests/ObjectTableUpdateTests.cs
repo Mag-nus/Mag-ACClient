@@ -5,9 +5,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -48,27 +48,27 @@ namespace Mag_ACClient.Core.Tests
 
             Send(TestMessages.Motion(Other, 10, 11, 10, HandCombat, RunForward));
             var running = Get(Other).Motion;
-            Assert.AreEqual(MotionStance.HandCombat, running.Stance);
-            Assert.AreEqual(MotionCommand.RunForward, running.ForwardCommand);
+            Assert.AreEqual(MotionStance.HandCombat, running.Value.CurrentStyle);
+            Assert.AreEqual(MotionCommand.RunForward, running.Value.State.ForwardCommand);
 
             // One that arrives late, and the same one again.
             Send(TestMessages.Motion(Other, 10, 10, 10, NonCombat, WalkForward));
             Send(TestMessages.Motion(Other, 10, 11, 10, NonCombat, WalkForward));
-            Assert.AreSame(running, Get(Other).Motion);
+            Assert.AreEqual(running, Get(Other).Motion);
 
             // One from before the server last moved the object: its number counts, and what it says doesn't.
             Send(TestMessages.Motion(Other, 10, 13, 9, NonCombat, WalkForward));
-            Assert.AreSame(running, Get(Other).Motion);
+            Assert.AreEqual(running, Get(Other).Motion);
             Send(TestMessages.Motion(Other, 10, 12, 10, NonCombat, WalkForward));
-            Assert.AreSame(running, Get(Other).Motion);
+            Assert.AreEqual(running, Get(Other).Motion);
 
             Send(TestMessages.Motion(Other, 10, 14, 11, NonCombat, WalkForward));
-            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.ForwardCommand);
-            Assert.AreEqual(MotionStance.NonCombat, Get(Other).Motion.Stance);
+            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.Value.State.ForwardCommand);
+            Assert.AreEqual(MotionStance.NonCombat, Get(Other).Motion.Value.CurrentStyle);
 
             // For another creation of the object: an older one is dropped.
             Send(TestMessages.Motion(Other, 9, 20, 11, HandCombat, RunForward));
-            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.Value.State.ForwardCommand);
             Assert.AreEqual(0, table.WaitingCount);
         }
 
@@ -77,17 +77,17 @@ namespace Mag_ACClient.Core.Tests
         {
             // What the server makes the character do is taken.
             Send(TestMessages.Motion(Player, 10, 11, 10, HandCombat, RunForward));
-            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.Value.State.ForwardCommand);
 
             // What the character did of itself comes back from the server, and changes nothing but the numbers.
             Send(TestMessages.Motion(Player, 10, 12, 10, NonCombat, WalkForward, isAutonomous: true));
-            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.Value.State.ForwardCommand);
             Send(TestMessages.Motion(Player, 10, 12, 10, NonCombat, WalkForward));
-            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.RunForward, Get(Player).Motion.Value.State.ForwardCommand);
 
             // Another character's own motion is taken.
             Send(TestMessages.Motion(Other, 10, 11, 10, NonCombat, WalkForward, isAutonomous: true));
-            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.WalkForward, Get(Other).Motion.Value.State.ForwardCommand);
         }
 
         [TestMethod]
@@ -111,11 +111,11 @@ namespace Mag_ACClient.Core.Tests
             var first = Get(Other).Appearance;
 
             Send(TestMessages.Appearance(Other, 0x04001234, 10, 10));
-            Assert.AreSame(first, Get(Other).Appearance);
+            Assert.AreEqual(first, Get(Other).Appearance);
 
             Send(TestMessages.Appearance(Other, 0x04001234, 10, 11));
             var changed = Get(Other).Appearance;
-            Assert.AreNotSame(first, changed);
+            Assert.AreNotEqual(first, changed);
             Assert.AreEqual(0x04001234u, changed.PaletteId);
         }
 
@@ -161,7 +161,7 @@ namespace Mag_ACClient.Core.Tests
 
             Send(TestMessages.ObjectCreate(Late, Here, Vector3.One, Quaternion.Identity, AllAt(10)));
             var arrived = Get(Late);
-            Assert.AreEqual(MotionCommand.RunForward, arrived.Motion.ForwardCommand);
+            Assert.AreEqual(MotionCommand.RunForward, arrived.Motion.Value.State.ForwardCommand);
             Assert.AreEqual(PhysicsState.Hidden, arrived.State);
             Assert.AreEqual(0x04001234u, arrived.Appearance.PaletteId);
             Assert.AreEqual(1, table.WaitingCount);
@@ -185,13 +185,13 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual("Renamed", same.Name);
             Assert.AreEqual(PhysicsState.Hidden, same.State);
             Assert.AreEqual(0x04001234u, same.Appearance.PaletteId);
-            Assert.AreEqual(Vector3.UnitX, same.Position.Origin);
-            Assert.AreEqual(MotionCommand.RunForward, same.Motion.ForwardCommand);
+            Assert.AreEqual(Vector3.UnitX, same.Position.Frame.Origin);
+            Assert.AreEqual(MotionCommand.RunForward, same.Motion.Value.State.ForwardCommand);
 
             // One that is newer: its place and its state are taken.
             Send(TestMessages.ObjectCreate(Other, Here, Vector3.UnitZ, Quaternion.Identity, SameCreationAt(13)));
             var newer = Get(Other);
-            Assert.AreEqual(Vector3.UnitZ, newer.Position.Origin);
+            Assert.AreEqual(Vector3.UnitZ, newer.Position.Frame.Origin);
             Assert.AreEqual((PhysicsState)0, newer.State);
             Assert.AreEqual(0u, newer.Appearance.PaletteId);
 

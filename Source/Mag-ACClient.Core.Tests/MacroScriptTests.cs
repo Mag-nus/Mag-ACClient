@@ -12,19 +12,18 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Scripting;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
     /// <summary>
     /// The macros in the repo's scripts/macros folder, each run for a character in the world of the network tests' scripted server.
-    /// The repo's loadtest.lua is run too, because it loads one of them.
+    /// scripts/loadtest.lua is run too, because it loads one of them.
     /// A test runs a copy of the file, with a last line that says when it has loaded, and with other settings where the file's own would make
     /// the test slow or do nothing.
     /// They are inconclusive when the folder isn't found.
@@ -61,7 +60,7 @@ namespace Mag_ACClient.Core.Tests
                 await TestWorld.EnterAsync(server, client);
 
                 var log = new NamedLog();
-                var left = new ConcurrentQueue<ConfirmationRequest>();
+                var left = new ConcurrentQueue<GameEventCharacterConfirmationRequest>();
                 var script = Start(client, log, Macro("AutoPercentConfirmation"), left.Enqueue);
                 await WorldScript.WaitForAsync(() => log.Has(Loaded), "the macro to load");
 
@@ -368,7 +367,7 @@ namespace Mag_ACClient.Core.Tests
         }
 
         /// <summary>
-        /// The repo's loadtest.lua loads AutoRecharge.lua, and leaves the mana charge to it.
+        /// scripts/loadtest.lua loads AutoRecharge.lua, and leaves the mana charge to it.
         /// With LOG_WHAT_IS_HEARD the load test has a chat handler of its own, which has to pass on what it hears.
         /// </summary>
         [TestMethod]
@@ -389,7 +388,7 @@ namespace Mag_ACClient.Core.Tests
                 await WorldScript.WaitForAsync(() => client.Objects.Contains(Stone), "the stone");
 
                 // The two files as they are, where the load test expects them, but for its waits, which are cut short.
-                var macros = Path.Combine(directory, "scripts", "macros");
+                var macros = Path.Combine(directory, "macros");
                 Directory.CreateDirectory(macros);
                 File.Copy(Path.Combine(MacrosFolder(), "AutoRecharge.lua"), Path.Combine(macros, "AutoRecharge.lua"));
 
@@ -404,7 +403,7 @@ namespace Mag_ACClient.Core.Tests
                     settings.Add(("local LOG_WHAT_IS_HEARD = false ", "local LOG_WHAT_IS_HEARD = true "));
 
                 var path = Path.Combine(directory, "loadtest.lua");
-                var source = File.ReadAllText(Path.Combine(MacrosFolder(), "..", "..", "loadtest.lua"));
+                var source = File.ReadAllText(Path.Combine(MacrosFolder(), "..", "loadtest.lua"));
                 File.WriteAllText(path, WithSettings("loadtest.lua", source, settings.ToArray()));
 
                 var log = new NamedLog();
@@ -496,7 +495,7 @@ namespace Mag_ACClient.Core.Tests
         /// <summary>
         /// Starts a script, and gives it the server's messages as whoever runs a script does.
         /// </summary>
-        private static Script Start(GameClient client, NamedLog log, string path, Action<ConfirmationRequest> questionLeft = null)
+        private static Script Start(GameClient client, NamedLog log, string path, Action<GameEventCharacterConfirmationRequest> questionLeft = null)
         {
             var script = new Script(client, path, log.Create("script"));
             script.QuestionLeft = questionLeft;

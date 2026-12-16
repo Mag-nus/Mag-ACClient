@@ -23,7 +23,7 @@ It has no interface to play through. Its screen is log output, and one line of i
 - `acclient.exe`'s chat and slash commands, for scripts to use, and the application's own commands, typed at the command input.
 - Server prompts (character select, yes/no) answered by a script, or by a default. Never from the command input: asking the player is the TUI's job.
 - Scripting, in Lua.
-- Movement, once scripts can ask for it.
+- Movement, when a script asks for it and when the server moves the character. It takes the dat files (`-dats`).
 
 **Deferred until something needs them:** creating and deleting characters. Core can send both (`GameClient.CreateCharacterAsync`, `DeleteCharacterAsync`); the CLI offers neither.
 
@@ -53,7 +53,7 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
   - Tells, fellowship chat and local speech don't use Turbine chat.
 - **Character list:** an allowed-slots value of −1 means 20.
 - **Idle traffic:** a character that stands still sends exactly what a retail client standing still sends. The cadence is in the [ACE.Networking plan](ACE.Networking.md#retail-client-behavior).
-- **Movement** comes with scripting. It will send what the retail client sends when its player moves; Core can't move a character yet.
+- **Movement** sends what the retail client sends when its player moves: see [ACE.Physics.md](ACE.Physics.md). Scripts ask for it ([Scripting.md](Scripting.md#functions)), and the server does when an attack needs the character nearer.
 - **Code comments** cite the retail source, e.g. `// retail: CPlayerSystem 110 s login watchdog`.
 
 ## Command-line arguments
@@ -87,6 +87,7 @@ Not taken from acclient: `user` and `vgpassword` (`character` and `password` say
 | `character` | `c` | yes | Character to enter the world as, by name. |
 | `character-index` | `i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
 | `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
+| `dats` | | yes | The folder of `client_portal.dat` and `client_cell_1.dat`, which moving the character takes. If not given, the program's own folder, or `Dats` inside it. The log says which. `none` does without. One copy serves every session. |
 | `accounts` | | yes | A file of accounts, for many sessions. |
 | `clients` | | yes | How many of that file's accounts to use. |
 | `launch-delay` | | yes | Seconds between starting one session and the next. 2 by default. |
@@ -285,7 +286,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 1. **Done.** Arguments and config. Named loggers. Log in and enter the world as the character named or numbered. The command input, with `/logout` and `/quit`.
 2. **Done.** Many idle sessions from an accounts file, started a set time apart, each logging in again if it is disconnected. Measured with a hundred sessions against an ACE server.
 3. **Done as far as Core goes.** Scripting with Lua-CSharp: events, actions and prompt handlers; `/script` and `/scripts`; exit codes. What a script can't do yet is in [Scripting.md](Scripting.md#mag-tools-commands): use, give, cast, missile attacks, trade.
-4. Movement, for scripts.
+4. Movement, for scripts. **Done**, but not tried against a server.
 5. Remaining slash commands, then trade and vendors.
 
 **Checked in milestones 1 and 2:**

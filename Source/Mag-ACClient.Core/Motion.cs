@@ -1,0 +1,130 @@
+using System;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using Mag_ACClient.Core.Movement;
+
+namespace Mag_ACClient.Core
+{
+    /// <summary>
+    /// Moves the character about, as the retail client's movement keys do.
+    /// It takes the dat files (<see cref="GameClientOptions.Physics"/>). Without them the character stands where the server puts it, and everything here
+    /// that asks for a movement returns false.<para />
+    /// It can be used from any thread.
+    /// </summary>
+    public sealed class Motion
+    {
+        private readonly CharacterWorld world;
+
+        internal Motion(CharacterWorld world)
+        {
+            this.world = world;
+        }
+
+        /// <summary>
+        /// Whether the client can move its character at all.
+        /// </summary>
+        public bool IsAvailable => world != null;
+
+        /// <summary>
+        /// Where the character is, or null before its object has arrived.
+        /// </summary>
+        public WorldPosition? Position => world?.Read(body => (WorldPosition?)body.Position);
+
+        /// <summary>
+        /// Whether the character stands on something it can walk on.
+        /// </summary>
+        public bool IsOnGround => world != null && world.Read(CharacterWorld.IsOnGround);
+
+        /// <summary>
+        /// Whether the character is doing anything but standing, whoever has it do so.
+        /// </summary>
+        public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill());
+
+        /// <summary>
+        /// Presses the key of a movement, which goes on until it is let go.
+        /// </summary>
+        /// <param name="command">
+        /// Walking forward or backward, turning right or left, or stepping right or left.
+        /// Whether it runs or walks is for the character's own option to say, and for <see cref="Run"/>.
+        /// </param>
+        /// <returns>Whether there is a character to move.</returns>
+        public bool Start(MotionCommand command)
+        {
+            CheckIsMovement(command);
+            return world != null && world.Do(commands => HandleKey(commands, command, start: true));
+        }
+
+        /// <summary>
+        /// Lets go of the key of a movement.
+        /// </summary>
+        public bool Stop(MotionCommand command)
+        {
+            CheckIsMovement(command);
+            return world != null && world.Do(commands => HandleKey(commands, command, start: false));
+        }
+
+        /// <summary>
+        /// Lets go of every key, and stops the character.
+        /// retail: CommandInterpreter::StopCompletely
+        /// </summary>
+        public bool StopAll()
+        {
+            return world != null && world.Do(commands => commands.StopCompletely());
+        }
+
+        /// <summary>
+        /// Sets whether the character runs or walks when it goes forward, steps aside or turns.
+        /// It holds the run key or lets go of it, which of the two depending on the character's option to run by itself.
+        /// </summary>
+        public bool Run(bool runs)
+        {
+            return world != null && world.Do(commands => HandleKey(commands, MotionCommand.HoldRun, runs != commands.RunsByItself));
+        }
+
+        /// <summary>
+        /// Turns the character to a heading, and returns at once.
+        /// retail: CommandInterpreter::TurnToHeading, which is there for plugins
+        /// </summary>
+        /// <param name="heading">In degrees clockwise from north.</param>
+        public bool TurnTo(float heading)
+        {
+            if (!float.IsFinite(heading))
+                throw new ArgumentOutOfRangeException(nameof(heading));
+
+            var normal = heading % 360f;
+            if (normal < 0)
+                normal += 360f;
+
+            return world != null && world.Do(commands => commands.TurnToHeading(normal, run: true));
+        }
+
+        /// <summary>
+        /// Jumps. The character first gathers the power for it, which takes up to a second, and this returns before that.
+        /// </summary>
+        /// <param name="power">How high, from 0 to 1.</param>
+        /// <returns>Whether the character began. It doesn't in the air, lying or sitting down, or with too much of a load.</returns>
+        public bool Jump(float power = 1f)
+        {
+            if (!(power >= 0 && power <= 1))
+                throw new ArgumentOutOfRangeException(nameof(power));
+
+            return world != null && world.Jump(power);
+        }
+
+        private static bool HandleKey(CharacterCommands commands, MotionCommand command, bool start)
+        {
+            commands.HandleKeyboardCommand((uint)command, start);
+            return true;
+        }
+
+        private static void CheckIsMovement(MotionCommand command)
+        {
+            if (command is not (MotionCommand.WalkForward or MotionCommand.WalkBackwards or MotionCommand.TurnRight or MotionCommand.TurnLeft or
+                MotionCommand.SideStepRight or MotionCommand.SideStepLeft))
+            {
+                throw new ArgumentOutOfRangeException(nameof(command));
+            }
+        }
+    }
+}
