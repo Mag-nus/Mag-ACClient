@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using Silk.NET.OpenGL;
+
+using Mag_ACClient.Assets;
+
+namespace Mag_ACClient.Render
+{
+    /// <summary>
+    /// Draws the static objects of the landblocks (placed objects and buildings): one vertex buffer per surface and landblock, lit per vertex like the ground
+    /// and fogged the same way, opaque surfaces first and then the translucent ones.
+    /// </summary>
+    public sealed unsafe class ObjectLayer : IDisposable
+    {
+        private const string VertexShader = @"#version 330 core
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aUv;
+uniform mat4 uViewProj;
+uniform vec3 uEye;
+uniform vec3 uSunVector;
+uniform vec3 uSunColor;
+uniform vec3 uAmbient;
+uniform vec2 uFogRange;
+out float vFog;
+out vec3 vLight;
+out vec2 vUv;
+void main()
+{
+    vLight = min(uSunColor * max(dot(normalize(aNormal), uSunVector), 0.0) + uAmbient, vec3(1.0));
+    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(aPosition - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
+    vUv = aUv;
+    gl_Position = uViewProj * vec4(aPosition, 1.0);
+}";
+
+        private const string FragmentShader = @"#version 330 core
+in float vFog;
+in vec3 vLight;
+in vec2 vUv;
+uniform sampler2D uTexture;
+uniform vec3 uFogColor;
+uniform float uAlpha;
+uniform bool uClip;
+uniform bool uLuminous;
+out vec4 oColor;
+void main()
+{
+    vec4 texel = texture(uTexture, vUv);
+    if (uClip && texel.a < 0.5)
+        discard;
+    vec3 light = uLuminous ? vec3(1.0) : vLight;
+    oColor = vec4(mix(uFogColor, texel.rgb * light, vFog), uAlpha * (uClip ? 1.0 : texel.a));
+}";
+
+        private sealed class Draw
+        {
+            public uint Vao;
+            public uint Vbo;
+            public int Count;
+            public ObjectSurface Surface;
+            public uint Texture;
+        }
+
+        private readonly GL gl;
+        private readonly bool trilinear;
+        private readonly uint program;
+        private readonly List<Draw> draws = new List<Draw>();
+        private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
+
+        public int DrawCount => draws.Count;
+        public int TextureCount => textures.Count;
+
+        public ObjectLayer(GL gl, bool trilinear)
+        {
+            this.gl = gl;
+            this.trilinear = trilinear;
+            var vertex = Compile(ShaderType.VertexShader, VertexShader);
+            var fragment = Compile(ShaderType.FragmentShader, FragmentShader);
+            program = gl.CreateProgram();
+            gl.AttachShader(program, vertex);
+            gl.AttachShader(program, fragment);
+            gl.LinkProgram(program);
+            gl.GetProgram(program, ProgramPropertyARB.LinkStatus, out var linked);
+            if (linked == 0)
+                throw new InvalidOperationException("Object shader link failed: " + gl.GetProgramInfoLog(program));
+
+            gl.DeleteShader(vertex);
+            gl.DeleteShader(fragment);
+        }
+
+        public void Add(ObjectDraw draw)
+        {
+            if (draw.VertexCount == 0)
+                return;
+
+            var vao = gl.GenVertexArray();
+            var vbo = gl.GenBuffer();
+            gl.BindVertexArray(vao);
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+            fixed (float* p = draw.Vertices)
+                gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(draw.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
+
+            var stride = (uint)(ObjectDraw.FloatsPerVertex * sizeof(float));
+            Attribute(0, 3, 0, stride);
+            Attribute(1, 3, 3, stride);
+            Attribute(2, 2, 6, stride);
+
+            if (!textures.TryGetValue(draw.Surface, out var texture))
+                textures[draw.Surface] = texture = Upload(draw.Surface);
+
+            draws.Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture });
+        }
+
+        public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky)
+        {
+            if (draws.Count == 0)
+                return;
+
+            var ambient = sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
+            gl.UseProgram(program);
+            gl.UniformMatrix4(Location("uViewProj"), 1, false, (float*)&viewProjection);
+            gl.Uniform3(Location("uEye"), eye.X, eye.Y, eye.Z);
+            gl.Uniform3(Location("uSunVector"), sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
+            gl.Uniform3(Location("uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
+            gl.Uniform3(Location("uAmbient"), ambient.X, ambient.Y, ambient.Z);
+            gl.Uniform2(Location("uFogRange"), sky.FogStart, sky.FogEnd);
+            gl.Uniform3(Location("uFogColor"), sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
+            gl.Uniform1(Location("uTexture"), 0);
+            gl.ActiveTexture(TextureUnit.Texture0);
+
+            gl.Disable(EnableCap.CullFace);
+            DrawAll(false);
+
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            DrawAll(true);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+        }
+
+        private void DrawAll(bool translucent)
+        {
+            foreach (var draw in draws)
+            {
+                var surface = draw.Surface;
+                var blended = surface.Alpha < 1f || surface.Additive;
+                if (blended != translucent)
+                    continue;
+
+                if (translucent)
+                    gl.BlendFunc(BlendingFactor.SrcAlpha, surface.Additive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha);
+
+                gl.Uniform1(Location("uAlpha"), surface.Alpha);
+                gl.Uniform1(Location("uClip"), surface.Clip ? 1 : 0);
+                gl.Uniform1(Location("uLuminous"), surface.Luminous ? 1 : 0);
+                gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
+                gl.BindVertexArray(draw.Vao);
+                gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
+            }
+        }
+
+        private readonly Dictionary<string, int> locations = new Dictionary<string, int>();
+
+        private int Location(string name)
+        {
+            if (!locations.TryGetValue(name, out var location))
+                locations[name] = location = gl.GetUniformLocation(program, name);
+            return location;
+        }
+
+        private uint Upload(ObjectSurface surface)
+        {
+            var id = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, id);
+            fixed (byte* p = surface.Rgba)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)surface.Width, (uint)surface.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+
+            gl.GenerateMipmap(TextureTarget.Texture2D);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            return id;
+        }
+
+        private void Attribute(uint index, int components, int floatOffset, uint stride)
+        {
+            gl.VertexAttribPointer(index, components, VertexAttribPointerType.Float, false, stride, (void*)(floatOffset * sizeof(float)));
+            gl.EnableVertexAttribArray(index);
+        }
+
+        private uint Compile(ShaderType type, string source)
+        {
+            var id = gl.CreateShader(type);
+            gl.ShaderSource(id, source);
+            gl.CompileShader(id);
+            gl.GetShader(id, ShaderParameterName.CompileStatus, out var compiled);
+            if (compiled == 0)
+                throw new InvalidOperationException($"Object {type} compile failed: " + gl.GetShaderInfoLog(id));
+            return id;
+        }
+
+        public void Dispose()
+        {
+            foreach (var draw in draws)
+            {
+                gl.DeleteVertexArray(draw.Vao);
+                gl.DeleteBuffer(draw.Vbo);
+            }
+
+            foreach (var texture in textures.Values)
+                gl.DeleteTexture(texture);
+
+            gl.DeleteProgram(program);
+        }
+    }
+}

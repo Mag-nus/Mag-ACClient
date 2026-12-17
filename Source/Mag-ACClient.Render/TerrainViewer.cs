@@ -53,6 +53,12 @@ namespace Mag_ACClient.Render
         public bool Lod = true;
 
         /// <summary>
+        /// Draws the static objects and buildings of the landblocks within <see cref="ObjectRadius"/> blocks of the camera's.
+        /// </summary>
+        public bool Objects = true;
+        public int ObjectRadius = 2;
+
+        /// <summary>
         /// The most GPU memory the merged ground textures of each size may take, in MB; the retail client's Medium texture setting uses a similar fixed pool.
         /// </summary>
         public int TextureBudgetMb = 512;
@@ -139,6 +145,7 @@ void main()
         private IInputContext input;
         private uint program;
         private TerrainBuilder builder;
+        private ObjectLayer objectLayer;
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
         private bool reported;
@@ -238,6 +245,19 @@ void main()
             UploadTextures(textures);
             foreach (var block in terrain)
                 UploadBlock(block);
+            if (options.Objects)
+            {
+                var objectBuilder = new ObjectBuilder();
+                objectLayer = new ObjectLayer(gl, options.Trilinear);
+                for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
+                    for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)
+                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                            foreach (var draw in objectBuilder.Build(x, y))
+                                objectLayer.Add(draw);
+
+                if (options.Verbose)
+                    Console.WriteLine($"{objectLayer.DrawCount} object draws, {objectLayer.TextureCount} object textures, objects built in {clock.ElapsedMilliseconds - loaded} ms");
+            }
             if (options.Verbose)
                 Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {builder.FullSurfaceCount} full and {builder.CoarseSurfaceCount} coarse surfaces, {fullCache.Capacity} and {coarseCache.Capacity} texture layers of {textures.MergedSize} and {textures.MergedLodSize} px reserved");
 
@@ -264,6 +284,7 @@ void main()
                 gl.DeleteVertexArray(block.Vao);
                 gl.DeleteBuffer(block.Vbo);
             }
+            objectLayer?.Dispose();
             fullCache.Dispose();
             coarseCache.Dispose();
             gl.DeleteTexture(detailTexture);
@@ -362,6 +383,8 @@ void main()
                 gl.BindVertexArray(block.Vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
             }
+
+            objectLayer?.Render(viewProjection, position, options.Sky);
 
             if (options.Verbose && !reported)
             {

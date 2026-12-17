@@ -671,7 +671,7 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// A surface texture lists the same image at several resolutions; the high-resolution dat has priority, as in the retail client.
         /// </summary>
-        private static Texture ReadTexture(uint id)
+        public static Texture ReadTexture(uint id)
         {
             if (id >> 24 != 0x05)
                 return DatManager.PortalDat.ReadFromDat<Texture>(id);

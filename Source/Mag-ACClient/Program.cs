@@ -85,7 +85,10 @@ string lightFrom = null;
                     case "--tex-detail":
                         options.TextureDetail = int.Parse(value);
                         break;
-                    case "--light-from":
+                    case "--objects":
+                options.Objects = value == "on";
+                break;
+            case "--light-from":
                 lightFrom = value;
                 break;
             case "--sky-group":

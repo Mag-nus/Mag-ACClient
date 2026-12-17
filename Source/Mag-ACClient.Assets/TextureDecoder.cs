@@ -11,7 +11,7 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public static class TextureDecoder
     {
-        public static byte[] ToRgba(Texture texture)
+        public static byte[] ToRgba(Texture texture, uint? paletteId = null)
         {
             var width = texture.Width;
             var height = texture.Height;
@@ -58,7 +58,7 @@ namespace Mag_ACClient.Assets
                     break;
                 case SurfacePixelFormat.PFID_INDEX16:
                 case SurfacePixelFormat.PFID_P8:
-                    var palette = DatManager.PortalDat.ReadFromDat<Palette>(texture.DefaultPaletteId.Value);
+                    var palette = DatManager.PortalDat.ReadFromDat<Palette>(paletteId ?? texture.DefaultPaletteId.Value);
                     var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
                     for (var i = 0; i < width * height; i++)
                     {
