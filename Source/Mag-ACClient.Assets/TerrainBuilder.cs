@@ -35,13 +35,11 @@ namespace Mag_ACClient.Assets
     public sealed class TerrainTextures
     {
         public int MergedSize;
-        public byte[][] Merged;
 
         /// <summary>
-        /// The surfaces of the coarse blocks, a quarter of the size on a side.
+        /// The surfaces of the coarse blocks are a quarter of the size on a side.
         /// </summary>
         public int MergedLodSize;
-        public byte[][] MergedLod;
 
         /// <summary>
         /// The landscape detail texture (RGBA, null if the region has none) and how many times it repeats across a cell.
@@ -102,6 +100,8 @@ namespace Mag_ACClient.Assets
         private readonly List<(byte[] rgba, int width, int height, float tiling)> colors = new List<(byte[], int, int, float)>();
         private readonly Dictionary<uint, int> alphaLayers = new Dictionary<uint, int>();
         private readonly List<(byte[] rgba, int width, int height)> alphas = new List<(byte[], int, int)>();
+        private readonly List<CellSurface> fullSurfaces = new List<CellSurface>();
+        private readonly List<CellSurface> coarseSurfaces = new List<CellSurface>();
         private readonly Dictionary<uint, CellSurface> surfaces = new Dictionary<uint, CellSurface>();
 
         public TerrainBuilder()
@@ -112,24 +112,16 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Merges the surface of every cell built so far into its texture, as the retail client does when a surface is first needed.
+        /// The merged texture sizes and the landscape detail texture; the cell surfaces are merged one at a time with <see cref="MergeSurface"/>, as the retail client does when a surface is first drawn.
         /// </summary>
         public TerrainTextures GetTextures()
         {
             var size = MergeSize;
-            var coarseSize = Math.Max(8, size / 4);
             var textures = new TerrainTextures
             {
                 MergedSize = size,
-                Merged = new byte[surfaces.Values.Count(s => !s.Coarse)][],
-                MergedLodSize = coarseSize,
-                MergedLod = new byte[surfaces.Values.Count(s => s.Coarse)][]
+                MergedLodSize = Math.Max(8, size / 4)
             };
-            foreach (var surface in surfaces.Values)
-                if (surface.Coarse)
-                    textures.MergedLod[surface.Index] = Merge(surface, coarseSize);
-                else
-                    textures.Merged[surface.Index] = Merge(surface, size);
             // The retail client takes the landscape's detail texture and tiling from the first terrain description.
             var detail = texMerge.TerrainDesc[0].TerrainTex;
             if (detail.DetailTexGID != 0)
@@ -143,6 +135,17 @@ namespace Mag_ACClient.Assets
 
             return textures;
         }
+
+        /// <summary>
+        /// How many distinct full-detail and coarse cell surfaces the blocks built so far use.
+        /// </summary>
+        public int FullSurfaceCount => fullSurfaces.Count;
+        public int CoarseSurfaceCount => coarseSurfaces.Count;
+
+        /// <summary>
+        /// The RGBA texels of one cell surface, by its index in the vertices' layer attribute.
+        /// </summary>
+        public byte[] MergeSurface(bool coarse, int index) => coarse ? Merge(coarseSurfaces[index], Math.Max(8, MergeSize / 4)) : Merge(fullSurfaces[index], MergeSize);
 
         /// <summary>
         /// The texels of a merged cell texture: the region's base size shifted down by the landscape texture detail setting, at least 8.
@@ -434,7 +437,9 @@ namespace Mag_ACClient.Assets
             {
                 surface = BuildSurface(pcode);
                 surface.Coarse = coarse;
-                surface.Index = surfaces.Values.Count(s => s.Coarse == coarse);
+                var list = coarse ? coarseSurfaces : fullSurfaces;
+                surface.Index = list.Count;
+                list.Add(surface);
                 surfaces[pcode] = surface;
             }
             return surface;

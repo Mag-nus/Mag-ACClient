@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using Silk.NET.Input;
@@ -50,6 +51,11 @@ namespace Mag_ACClient.Render
         /// Draws the landblocks away from the camera with fewer cells and smaller textures, as the retail client does.
         /// </summary>
         public bool Lod = true;
+
+        /// <summary>
+        /// The most GPU memory the merged ground textures of each size may take, in MB; the retail client's Medium texture setting uses a similar fixed pool.
+        /// </summary>
+        public int TextureBudgetMb = 512;
 
         /// <summary>
         /// The client's texture filtering preference: Bilinear picks a mip level by distance without blending between levels, Trilinear blends them.
@@ -106,6 +112,7 @@ in vec3 vLight;
 in vec2 vUv;
 flat in float vLayer;
 uniform sampler2DArray uMerged;
+uniform sampler1D uSlotMap;
 uniform sampler2D uDetail;
 uniform float uDetailTiling;
 uniform bool uDetailEnabled;
@@ -114,7 +121,7 @@ out vec4 oColor;
 
 void main()
 {
-    vec3 color = texture(uMerged, vec3(vUv, vLayer)).rgb;
+    vec3 color = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r)).rgb;
 
     // The detail texture is alpha blended over the ground and fades out between 10 m and 50 m from the camera.
     if (uDetailEnabled)
@@ -131,13 +138,26 @@ void main()
         private GL gl;
         private IInputContext input;
         private uint program;
-        private uint mergedTextures;
-        private uint mergedLodTextures;
+        private TerrainBuilder builder;
+        private SurfaceCache fullCache;
+        private SurfaceCache coarseCache;
+        private bool reported;
         private uint detailTexture;
         private int viewProjLocation;
         private int eyeLocation;
         private int forwardLocation;
-        private readonly List<(uint vao, uint vbo, int count, bool coarse)> blocks = new List<(uint, uint, int, bool)>();
+        private readonly List<DrawBlock> blocks = new List<DrawBlock>();
+
+        private sealed class DrawBlock
+        {
+            public uint Vao;
+            public uint Vbo;
+            public int Count;
+            public bool Coarse;
+            public int[] Surfaces;
+            public Vector3 Min;
+            public Vector3 Max;
+        }
 
         private Vector3 position;
         private float yaw;
@@ -185,24 +205,23 @@ void main()
             forwardLocation = gl.GetUniformLocation(program, "uForward");
 
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            var builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
+            builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
             var terrain = new List<TerrainBlock>();
             for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
                 for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
                     if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                        {
+                    {
                         var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
                         terrain.Add(builder.Build(x, y, lodDiv, stitch));
                     }
 
             var loaded = clock.ElapsedMilliseconds;
             var textures = builder.GetTextures();
-            var merged = clock.ElapsedMilliseconds;
             UploadTextures(textures);
             foreach (var block in terrain)
                 UploadBlock(block);
             if (options.Verbose)
-                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {textures.Merged.Length} full and {textures.MergedLod.Length} coarse surfaces of {textures.MergedSize} and {textures.MergedLodSize} px merged in {merged - loaded} ms, uploaded in {clock.ElapsedMilliseconds - merged} ms, {(textures.Merged.Length * (long)textures.MergedSize * textures.MergedSize + textures.MergedLod.Length * (long)textures.MergedLodSize * textures.MergedLodSize) * 4 / 1048576} MB");
+                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {builder.FullSurfaceCount} full and {builder.CoarseSurfaceCount} coarse surfaces, {fullCache.Capacity} and {coarseCache.Capacity} texture layers of {textures.MergedSize} and {textures.MergedLodSize} px reserved");
 
             position = options.CameraPosition ?? new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f);
             yaw = options.Yaw;
@@ -222,13 +241,13 @@ void main()
 
         private void OnClosing()
         {
-            foreach (var (vao, vbo, _, _) in blocks)
+            foreach (var block in blocks)
             {
-                gl.DeleteVertexArray(vao);
-                gl.DeleteBuffer(vbo);
+                gl.DeleteVertexArray(block.Vao);
+                gl.DeleteBuffer(block.Vbo);
             }
-            gl.DeleteTexture(mergedTextures);
-            gl.DeleteTexture(mergedLodTextures);
+            fullCache.Dispose();
+            coarseCache.Dispose();
             gl.DeleteTexture(detailTexture);
             gl.DeleteProgram(program);
         }
@@ -291,13 +310,46 @@ void main()
             SetSkyUniforms();
             gl.ActiveTexture(TextureUnit.Texture1);
             gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+
+            // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
+            var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
+            fullCache.BeginFrame();
+            coarseCache.BeginFrame();
+            var planes = GetFrustumPlanes(viewProjection);
+            var visible = new List<DrawBlock>();
+            var culled = 0;
+            var waiting = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            foreach (var block in blocks)
+            {
+                if (!InFrustum(planes, block))
+                    culled++;
+                else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
+                    waiting++;
+                else
+                    visible.Add(block);
+            }
+
+            fullCache.Flush();
+            coarseCache.Flush();
             gl.ActiveTexture(TextureUnit.Texture0);
 
-            foreach (var (vao, _, count, coarse) in blocks)
+            foreach (var block in visible)
             {
-                gl.BindTexture(TextureTarget.Texture2DArray, coarse ? mergedLodTextures : mergedTextures);
-                gl.BindVertexArray(vao);
-                gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
+                var cache = block.Coarse ? coarseCache : fullCache;
+                gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
+                gl.ActiveTexture(TextureUnit.Texture2);
+                gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                gl.ActiveTexture(TextureUnit.Texture0);
+                gl.BindVertexArray(block.Vao);
+                gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+            }
+
+            if (options.Verbose && !reported)
+            {
+                reported = true;
+                gl.Finish();
+                Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
             }
 
             if (options.ScreenshotPath != null && !screenshotTaken)
@@ -306,6 +358,31 @@ void main()
                 SaveScreenshot(size.X, size.Y);
                 window.Close();
             }
+        }
+
+        private const int MergesPerFrame = 4;
+
+        // Left, right, bottom and top planes of the view frustum (a, b, c, d with the normal pointing in), from the row-vector view projection.
+        private static Vector4[] GetFrustumPlanes(Matrix4x4 m)
+        {
+            var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
+            var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
+            var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
+            return new[] { w + x, w - x, w + y, w - y };
+        }
+
+        private static bool InFrustum(Vector4[] planes, DrawBlock block)
+        {
+            foreach (var plane in planes)
+            {
+                var x = plane.X >= 0 ? block.Max.X : block.Min.X;
+                var y = plane.Y >= 0 ? block.Max.Y : block.Min.Y;
+                var z = plane.Z >= 0 ? block.Max.Z : block.Min.Z;
+                if (plane.X * x + plane.Y * y + plane.Z * z + plane.W < 0)
+                    return false;
+            }
+
+            return true;
         }
 
         private void SetSkyUniforms()
@@ -366,12 +443,15 @@ void main()
 
         private void UploadTextures(TerrainTextures textures)
         {
-            mergedTextures = UploadArray(textures.MergedSize, textures.Merged, TextureWrapMode.ClampToEdge);
-            mergedLodTextures = UploadArray(textures.MergedLodSize, textures.MergedLod, TextureWrapMode.ClampToEdge);
+            var capacity = (int)Math.Max(1, options.TextureBudgetMb * 1048576L / ((long)textures.MergedSize * textures.MergedSize * 4));
+            var coarseCapacity = (int)Math.Max(1, options.TextureBudgetMb * 1048576L / ((long)textures.MergedLodSize * textures.MergedLodSize * 4));
+            fullCache = new SurfaceCache(gl, textures.MergedSize, builder.FullSurfaceCount, capacity, i => builder.MergeSurface(false, i), options.Trilinear);
+            coarseCache = new SurfaceCache(gl, textures.MergedLodSize, builder.CoarseSurfaceCount, coarseCapacity, i => builder.MergeSurface(true, i), options.Trilinear);
 
             gl.UseProgram(program);
             gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
+            gl.Uniform1(gl.GetUniformLocation(program, "uSlotMap"), 2);
 
             var detailEnabled = options.LandscapeDetail && textures.Detail != null;
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailEnabled"), detailEnabled ? 1 : 0);
@@ -394,24 +474,6 @@ void main()
             return id;
         }
 
-        private uint UploadArray(int size, byte[][] layers, TextureWrapMode wrap)
-        {
-            var id = gl.GenTexture();
-            gl.BindTexture(TextureTarget.Texture2DArray, id);
-            gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.Rgba8, (uint)size, (uint)size, (uint)Math.Max(layers.Length, 1), 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
-
-            for (var i = 0; i < layers.Length; i++)
-                fixed (byte* p = layers[i])
-                    gl.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, i, (uint)size, (uint)size, 1, PixelFormat.Rgba, PixelType.UnsignedByte, p);
-
-            gl.GenerateMipmap(TextureTarget.Texture2DArray);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)(options.Trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)wrap);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)wrap);
-            return id;
-        }
-
         private void UploadBlock(TerrainBlock block)
         {
             var vao = gl.GenVertexArray();
@@ -427,7 +489,18 @@ void main()
             Attribute(2, 2, 6, stride);
             Attribute(3, 1, 8, stride);
 
-            blocks.Add((vao, vbo, block.VertexCount, block.LodDiv > 1));
+            var min = new Vector3(float.MaxValue);
+            var max = new Vector3(float.MinValue);
+            var surfaces = new HashSet<int>();
+            for (var i = 0; i < block.Vertices.Length; i += TerrainBlock.FloatsPerVertex)
+            {
+                var point = new Vector3(block.Vertices[i], block.Vertices[i + 1], block.Vertices[i + 2]);
+                min = Vector3.Min(min, point);
+                max = Vector3.Max(max, point);
+                surfaces.Add((int)block.Vertices[i + 8]);
+            }
+
+            blocks.Add(new DrawBlock { Vao = vao, Vbo = vbo, Count = block.VertexCount, Coarse = block.LodDiv > 1, Surfaces = surfaces.ToArray(), Min = min, Max = max });
         }
 
         private void Attribute(uint index, int components, int floatOffset, uint stride)

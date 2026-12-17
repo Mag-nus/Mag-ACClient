@@ -110,3 +110,7 @@ What this means for us: the "texture grain" difference left in the numeric diff 
 
 The viewer draws landblocks in the retail rings (full detail within one block of the camera, then 4, 2 and 1 cells a side, with stitched edges and 1/4-size merged textures) unless run with `--lod off`. At radius 5 this takes the merged textures from 303 surfaces and 1212 MB to 137 full plus 154 coarse surfaces and 586 MB, and the merge and upload from 5.9 s and 7.1 s to 2.7 s and 2.9 s. The EoR comparison medians are unchanged (blurred 1-3, raw 8-14).
 
+
+### Lazy texture creation
+
+Surfaces are merged and uploaded when a block in the view first needs them (`SurfaceCache`: a fixed pool of array layers, least recently used evicted, `TextureBudgetMb` 512 a size, a slot map texture turns the vertex surface index into a layer; interactive runs merge 4 surfaces a frame, a screenshot all at once) and blocks outside the view are not drawn. Radius 5, 1024 px, camera in the middle of a block: first frame 40 of 121 blocks drawn, 104 to 127 full and 58 to 87 coarse surfaces merged (430 to 529 MB resident, 3.3 to 4.3 s with the mip levels built for every upload), against 586 MB and 5.5 s merging everything. The EoR comparison medians are unchanged.
