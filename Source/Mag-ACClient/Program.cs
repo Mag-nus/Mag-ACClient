@@ -1,7 +1,9 @@
 using System;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
 using System.Text;
+using System.Text.Json;
 
 using ACE.DatLoader;
 
@@ -13,7 +15,7 @@ namespace Mag_ACClient
     internal class Program
     {
         /// <summary>
-        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png]
+        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png]
         /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
         static void Main(string[] args)
@@ -24,12 +26,13 @@ namespace Mag_ACClient
             Vector3? origin = null;
             Vector3? heightAt = null;
             int? skyGroup = null;
+string lightFrom = null;
             var skyTime = 0.5f;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -82,7 +85,10 @@ namespace Mag_ACClient
                     case "--tex-detail":
                         options.TextureDetail = int.Parse(value);
                         break;
-                    case "--sky-group":
+                    case "--light-from":
+                lightFrom = value;
+                break;
+            case "--sky-group":
                         skyGroup = int.Parse(value);
                         break;
                     case "--sky-time":
@@ -120,7 +126,9 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
-            if (skyGroup != null)
+            if (lightFrom != null)
+                options.Sky = ReadMeasuredSky(lightFrom);
+            else if (skyGroup != null)
                 options.Sky = SkyState.Get(DatManager.PortalDat.RegionDesc, skyGroup.Value, skyTime);
 
             if (heightAt != null)
@@ -136,6 +144,27 @@ namespace Mag_ACClient
         {
             var xyz = value.Split(',');
             return new Vector3(float.Parse(xyz[0], CultureInfo.InvariantCulture), float.Parse(xyz[1], CultureInfo.InvariantCulture), float.Parse(xyz[2], CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>
+        /// The lighting and fog the plugin recorded in a camera file, which is what the retail client drew with.
+        /// </summary>
+        private static SkyState ReadMeasuredSky(string path)
+        {
+            var root = JsonDocument.Parse(File.ReadAllText(path)).RootElement;
+            var light = root.GetProperty("lighting");
+            var fog = root.GetProperty("fog");
+            var sun = light.GetProperty("sunVector");
+            var fogColor = fog.GetProperty("color");
+            var fogEnabled = fog.GetProperty("enabled").GetBoolean();
+            return SkyState.FromMeasured(
+                light.GetProperty("ambientLevel").GetSingle(),
+                Convert.ToUInt32(light.GetProperty("ambientColor").GetString(), 16),
+                new Vector3(sun[0].GetSingle(), sun[1].GetSingle(), sun[2].GetSingle()),
+                Convert.ToUInt32(light.GetProperty("sunColor").GetString(), 16),
+                fog.GetProperty("start").GetSingle(),
+                fogEnabled ? fog.GetProperty("end").GetSingle() : 0f,
+                new Vector3(fogColor[0].GetSingle(), fogColor[1].GetSingle(), fogColor[2].GetSingle()));
         }
     }
 }

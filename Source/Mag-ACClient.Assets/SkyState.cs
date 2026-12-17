@@ -69,6 +69,23 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// The state the retail client held, as the Decal plugin read it: colours as 0xAARRGGBB.
+        /// </summary>
+        public static SkyState FromMeasured(float ambientLevel, uint ambientColor, Vector3 sunVector, uint sunColor, float fogStart, float fogEnd, Vector3 fogColor)
+        {
+            return new SkyState
+            {
+                AmbientLevel = ambientLevel,
+                AmbientColor = LerpColor(ambientColor, ambientColor, 0),
+                SunVector = sunVector,
+                SunColor = LerpColor(sunColor, sunColor, 0),
+                FogStart = fogStart,
+                FogEnd = fogEnd,
+                FogColor = fogColor
+            };
+        }
+
+        /// <summary>
         /// Per channel, truncated to a byte as the client stores it.
         /// </summary>
         private static Vector3 LerpColor(uint a, uint b, float f)

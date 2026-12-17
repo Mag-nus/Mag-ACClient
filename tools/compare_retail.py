@@ -29,6 +29,8 @@ parser.add_argument("--tex-detail", default="0", help="the landscape texture det
 parser.add_argument("--filter", default="trilinear", choices=["bilinear", "trilinear"], help="the retail client's texture filtering preference")
 parser.add_argument("--sky", action="store_true", help="use the day group the plugin recorded in the camera file, with --sky-time (the time of day the camera file records is not the one the client lit with after a jump of the sky time)")
 parser.add_argument("--lod", default="on", choices=["on", "off"], help="draw far landblocks with fewer cells and smaller textures, as the retail client does")
+parser.add_argument("--inset-top", type=int, default=11, help="rows at the top of the client area the retail 3D view does not cover (measured against the screenshots)")
+parser.add_argument("--measured-light", action="store_true", help="use the lighting and fog the plugin read from the retail client (the camera file's lighting and fog)")
 parser.add_argument("--detail", action="store_true", help="draw the landscape detail texture, for a retail client with Landscape Detail Textures on")
 parser.add_argument("--scale", type=int, default=2, help="the retail picture is divided by this before it is compared")
 args = parser.parse_args()
@@ -40,18 +42,18 @@ for json_path in sorted(glob.glob(os.path.join(args.folder, args.prefix + "*.cam
 
     camera = json.load(open(json_path))
     width = camera["clientWidth"] // args.scale
-    height = camera["clientHeight"] // args.scale
-    fov = math.degrees(camera["gameFov"] / (camera["clientWidth"] / camera["clientHeight"] - 0.1))
+    height = (camera["clientHeight"] - args.inset_top) // args.scale
+    fov = math.degrees(camera["gameFov"] / (camera["clientWidth"] / (camera["clientHeight"] - args.inset_top) - 0.1))
 
     ours = stem + "-ours.png"
     subprocess.run([
         args.exe, "--dats", args.dats, "--cell", camera["cell"],
         "--origin", ",".join(repr(v) for v in camera["origin"]),
         "--quat", ",".join(repr(v) for v in camera["quaternionWXYZ"]),
-        "--fov", repr(fov), "--size", "%dx%d" % (width, height), "--radius", args.radius, "--detail", "on" if args.detail else "off", "--filter", args.filter, "--lod", args.lod, "--tex-detail", args.tex_detail, "--screenshot", ours] + (["--sky-group", str(camera["dayGroup"]), "--sky-time", args.sky_time] if args.sky and camera.get("dayGroup", -1) >= 0 else ["--sky-group", args.sky_group, "--sky-time", args.sky_time] if args.sky_group is not None else []), check=True)
+        "--fov", repr(fov), "--size", "%dx%d" % (width, height), "--radius", args.radius, "--detail", "on" if args.detail else "off", "--filter", args.filter, "--lod", args.lod, "--tex-detail", args.tex_detail, "--screenshot", ours] + (["--light-from", json_path] if args.measured_light and camera.get("lighting") else ["--sky-group", str(camera["dayGroup"]), "--sky-time", args.sky_time] if args.sky and camera.get("dayGroup", -1) >= 0 else ["--sky-group", args.sky_group, "--sky-time", args.sky_time] if args.sky_group is not None else []), check=True)
 
-    x, y = camera["clientX"], camera["clientY"]
-    retail = Image.open(stem + ".png").convert("RGB").crop((x, y, x + camera["clientWidth"], y + camera["clientHeight"])).resize((width, height))
+    x, y = camera["clientX"], camera["clientY"] + args.inset_top
+    retail = Image.open(stem + ".png").convert("RGB").crop((x, y, x + camera["clientWidth"], y + camera["clientHeight"] - args.inset_top)).resize((width, height))
     mine = Image.open(ours).convert("RGB").resize((width, height))
 
     both = Image.new("RGB", (width, height * 2))

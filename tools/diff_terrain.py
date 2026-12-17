@@ -23,6 +23,7 @@ from PIL import Image, ImageFilter
 parser = argparse.ArgumentParser()
 parser.add_argument("folder")
 parser.add_argument("prefix")
+parser.add_argument("--inset-top", type=int, default=11, help="rows at the top of the client area the retail 3D view does not cover")
 parser.add_argument("--scale", type=int, default=2)
 parser.add_argument("--tolerance", type=int, default=24)
 args = parser.parse_args()
@@ -40,12 +41,13 @@ for json_path in sorted(glob.glob(os.path.join(args.folder, args.prefix + "*.cam
 
     camera = json.load(open(json_path))
     width = camera["clientWidth"] // args.scale
-    height = camera["clientHeight"] // args.scale
-    x, y = camera["clientX"], camera["clientY"]
-    retail = Image.open(stem + ".png").convert("RGB").crop((x, y, x + camera["clientWidth"], y + camera["clientHeight"])).resize((width, height))
+    height = (camera["clientHeight"] - args.inset_top) // args.scale
+    x, y = camera["clientX"], camera["clientY"] + args.inset_top
+    retail = Image.open(stem + ".png").convert("RGB").crop((x, y, x + camera["clientWidth"], y + camera["clientHeight"] - args.inset_top)).resize((width, height))
     ours = Image.open(ours_path).convert("RGB").resize((width, height))
 
     mask = np.abs(np.asarray(ours).astype(int) - SKY).sum(axis=2) > 30
+    mask &= np.asarray(retail).sum(axis=2) > 0  # rows below the screen edge are black in the screenshot
     for x0, y0, x1, y1 in UI_RECTS:
         mask[int(y0 * height):int(y1 * height), int(x0 * width):int(x1 * width)] = False
 

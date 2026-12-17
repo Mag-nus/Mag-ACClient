@@ -142,6 +142,7 @@ void main()
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
         private bool reported;
+        private uint screenshotBuffer;
         private uint detailTexture;
         private int viewProjLocation;
         private int eyeLocation;
@@ -198,6 +199,23 @@ void main()
             gl = window.CreateOpenGL();
             gl.Enable(EnableCap.DepthTest);
             gl.ClearColor(0.45f, 0.62f, 0.85f, 1f);
+
+            // A screenshot is drawn into a buffer of exactly the size asked for: a window is clamped to the screen and its decorations.
+            if (options.ScreenshotPath != null)
+            {
+                screenshotBuffer = gl.GenFramebuffer();
+                gl.BindFramebuffer(FramebufferTarget.Framebuffer, screenshotBuffer);
+                var color = gl.GenRenderbuffer();
+                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, color);
+                gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.Rgba8, (uint)options.Width, (uint)options.Height);
+                gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, color);
+                var depth = gl.GenRenderbuffer();
+                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, depth);
+                gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.DepthComponent24, (uint)options.Width, (uint)options.Height);
+                gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, RenderbufferTarget.Renderbuffer, depth);
+                if (gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
+                    throw new InvalidOperationException("The screenshot buffer is incomplete.");
+            }
 
             program = CreateProgram();
             viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
@@ -294,7 +312,7 @@ void main()
 
         private void OnRender(double deltaTime)
         {
-            var size = window.FramebufferSize;
+            var size = options.ScreenshotPath != null ? new Silk.NET.Maths.Vector2D<int>(options.Width, options.Height) : window.FramebufferSize;
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
