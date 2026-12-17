@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using Silk.NET.OpenGL;
 
@@ -18,6 +19,7 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
 uniform mat4 uViewProj;
+uniform mat4 uModel;
 uniform vec3 uEye;
 uniform vec3 uSunVector;
 uniform vec3 uSunColor;
@@ -28,10 +30,11 @@ out vec3 vLight;
 out vec2 vUv;
 void main()
 {
+    vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
     vLight = min(uSunColor * max(dot(normalize(aNormal), uSunVector), 0.0) + uAmbient, vec3(1.0));
-    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(aPosition - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
+    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv;
-    gl_Position = uViewProj * vec4(aPosition, 1.0);
+    gl_Position = uViewProj * vec4(world, 1.0);
 }";
 
         private const string FragmentShader = @"#version 330 core
@@ -60,12 +63,14 @@ void main()
             public int Count;
             public ObjectSurface Surface;
             public uint Texture;
+            public SkyPiece Piece;
         }
 
         private readonly GL gl;
         private readonly bool trilinear;
         private readonly uint program;
         private readonly List<Draw> draws = new List<Draw>();
+        private readonly List<Draw> skyDraws = new List<Draw>();
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
 
         public int DrawCount => draws.Count;
@@ -89,7 +94,14 @@ void main()
             gl.DeleteShader(fragment);
         }
 
-        public void Add(ObjectDraw draw)
+        public void Add(ObjectDraw draw) => Add(draw, null);
+
+        /// <summary>
+        /// A model of the sky: drawn around the camera, turned by the piece's rotation, self-lit and without fog.
+        /// </summary>
+        public void AddSky(ObjectDraw draw, SkyPiece piece) => Add(draw, piece);
+
+        private void Add(ObjectDraw draw, SkyPiece piece)
         {
             if (draw.VertexCount == 0)
                 return;
@@ -109,7 +121,23 @@ void main()
             if (!textures.TryGetValue(draw.Surface, out var texture))
                 textures[draw.Surface] = texture = Upload(draw.Surface);
 
-            draws.Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture });
+            (piece == null ? draws : skyDraws).Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece });
+        }
+
+        /// <summary>
+        /// The sky objects, drawn before the landscape without depth, in the order the day group lists them.
+        /// </summary>
+        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky)
+        {
+            if (skyDraws.Count == 0)
+                return;
+
+            Begin(viewProjection, eye, sky, true);
+            gl.Disable(EnableCap.DepthTest);
+            gl.Enable(EnableCap.Blend);
+            DrawList(skyDraws, null);
+            gl.Disable(EnableCap.Blend);
+            gl.Enable(EnableCap.DepthTest);
         }
 
         public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky)
@@ -117,6 +145,19 @@ void main()
             if (draws.Count == 0)
                 return;
 
+            Begin(viewProjection, eye, sky, false);
+            gl.Disable(EnableCap.CullFace);
+            DrawList(draws, false);
+
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            DrawList(draws, true);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+        }
+
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass)
+        {
             var ambient = sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
             gl.UseProgram(program);
             gl.UniformMatrix4(Location("uViewProj"), 1, false, (float*)&viewProjection);
@@ -124,36 +165,46 @@ void main()
             gl.Uniform3(Location("uSunVector"), sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
             gl.Uniform3(Location("uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(Location("uAmbient"), ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(Location("uFogRange"), sky.FogStart, sky.FogEnd);
+            gl.Uniform2(Location("uFogRange"), sky.FogStart, skyPass ? 0f : sky.FogEnd);
             gl.Uniform3(Location("uFogColor"), sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
             gl.Uniform1(Location("uTexture"), 0);
             gl.ActiveTexture(TextureUnit.Texture0);
-
-            gl.Disable(EnableCap.CullFace);
-            DrawAll(false);
-
-            gl.Enable(EnableCap.Blend);
-            gl.DepthMask(false);
-            DrawAll(true);
-            gl.DepthMask(true);
-            gl.Disable(EnableCap.Blend);
+            skyMode = skyPass;
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            this.eye = eye;
         }
 
-        private void DrawAll(bool translucent)
+        private bool skyMode;
+        private Vector3 eye;
+
+        // translucent: null draws everything (blending on), false the opaque surfaces, true the translucent ones.
+        private void DrawList(List<Draw> list, bool? translucent)
         {
-            foreach (var draw in draws)
+            foreach (var draw in list)
             {
                 var surface = draw.Surface;
-                var blended = surface.Alpha < 1f || surface.Additive;
-                if (blended != translucent)
+                var piece = draw.Piece;
+                var alpha = surface.Alpha;
+                if (piece != null && piece.Transparent >= 0f)
+                    alpha *= 1f - piece.Transparent * 0.01f;
+
+                var blended = alpha < 1f || surface.Additive;
+                if (translucent != null && blended != translucent)
                     continue;
 
-                if (translucent)
+                if (translucent != false)
                     gl.BlendFunc(BlendingFactor.SrcAlpha, surface.Additive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha);
 
-                gl.Uniform1(Location("uAlpha"), surface.Alpha);
+                if (piece != null)
+                {
+                    var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(eye);
+                    gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                }
+
+                gl.Uniform1(Location("uAlpha"), alpha);
                 gl.Uniform1(Location("uClip"), surface.Clip ? 1 : 0);
-                gl.Uniform1(Location("uLuminous"), surface.Luminous ? 1 : 0);
+                gl.Uniform1(Location("uLuminous"), surface.Luminous || skyMode ? 1 : 0);
                 gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
                 gl.BindVertexArray(draw.Vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
@@ -203,7 +254,7 @@ void main()
 
         public void Dispose()
         {
-            foreach (var draw in draws)
+            foreach (var draw in draws.Concat(skyDraws))
             {
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);

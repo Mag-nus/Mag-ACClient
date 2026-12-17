@@ -27,6 +27,7 @@ namespace Mag_ACClient
             Vector3? heightAt = null;
             int? skyGroup = null;
 string lightFrom = null;
+string dumpTexture = null;
             var skyTime = 0.5f;
             var options = new TerrainViewerOptions();
 
@@ -85,7 +86,13 @@ string lightFrom = null;
                     case "--tex-detail":
                         options.TextureDetail = int.Parse(value);
                         break;
-                    case "--objects":
+                    case "--sky-objects":
+                options.SkyObjects = value == "on";
+                break;
+            case "--dump-texture":
+                dumpTexture = value;
+                break;
+            case "--objects":
                 options.Objects = value == "on";
                 break;
             case "--light-from":
@@ -130,9 +137,28 @@ string lightFrom = null;
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
             if (lightFrom != null)
+            {
                 options.Sky = ReadMeasuredSky(lightFrom);
+                var camera = JsonDocument.Parse(File.ReadAllText(lightFrom)).RootElement;
+                options.SkyGroup = camera.GetProperty("dayGroup").GetInt32();
+                options.SkyTime = camera.GetProperty("timeOfDay").GetSingle();
+            }
             else if (skyGroup != null)
+            {
+                options.SkyGroup = skyGroup;
+                options.SkyTime = skyTime;
+            }
+
+            if (lightFrom == null && skyGroup != null)
                 options.Sky = SkyState.Get(DatManager.PortalDat.RegionDesc, skyGroup.Value, skyTime);
+
+            if (dumpTexture != null)
+            {
+                var parts = dumpTexture.Split(',');
+                var texture = TerrainBuilder.ReadTexture(Convert.ToUInt32(parts[0], 16));
+                PngWriter.Save(parts[1], texture.Width, texture.Height, TextureDecoder.ToRgba(texture));
+                return;
+            }
 
             if (heightAt != null)
             {

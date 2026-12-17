@@ -31,6 +31,7 @@ namespace Mag_ACClient.Assets
         public bool Clip;
         public bool Additive;
         public bool Luminous;
+        public string Description;
     }
 
     /// <summary>
@@ -59,6 +60,19 @@ namespace Mag_ACClient.Assets
         private readonly TerrainBuilder terrain;
         private readonly Dictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new Dictionary<uint, Dictionary<uint, List<float>>>();
         private readonly Dictionary<uint, ObjectSurface> surfaces = new Dictionary<uint, ObjectSurface>();
+
+        /// <summary>
+        /// The triangles of a model in its own space, grouped by surface (for the sky objects, which are placed by the sky code).
+        /// </summary>
+        public List<ObjectDraw> BuildModel(uint modelId)
+        {
+            var groups = new Dictionary<uint, List<float>>();
+            AddObject(groups, modelId, new Frame(Vector3.Zero, Quaternion.Identity), Vector3.Zero, 1f);
+            var draws = new List<ObjectDraw>();
+            foreach (var (surfaceId, vertices) in groups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
+            return draws;
+        }
 
         public ObjectBuilder(TerrainBuilder terrain)
         {
@@ -380,6 +394,7 @@ namespace Mag_ACClient.Assets
                 result.Width = result.Height = 1;
             }
 
+            result.Description = $"{surfaceId:X8} type {surface.Type} tex {surface.OrigTextureId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
             result.Additive = surface.Type.HasFlag(SurfaceType.Additive);
             result.Luminous = surface.Type.HasFlag(SurfaceType.Luminous);
             surfaces[surfaceId] = result;

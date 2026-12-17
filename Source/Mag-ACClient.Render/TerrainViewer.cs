@@ -59,6 +59,17 @@ namespace Mag_ACClient.Render
         public int ObjectRadius = 2;
 
         /// <summary>
+        /// The day group and time of day whose sky objects are drawn; none when the group is not set.
+        /// </summary>
+        public int? SkyGroup;
+
+        /// <summary>
+        /// Draws the sky objects (work in progress: their colours do not match the retail client yet) and clears to the fog colour.
+        /// </summary>
+        public bool SkyObjects;
+        public float SkyTime = 0.5f;
+
+        /// <summary>
         /// The most GPU memory the merged ground textures of each size may take, in MB; the retail client's Medium texture setting uses a similar fixed pool.
         /// </summary>
         public int TextureBudgetMb = 512;
@@ -205,7 +216,8 @@ void main()
         {
             gl = window.CreateOpenGL();
             gl.Enable(EnableCap.DepthTest);
-            gl.ClearColor(0.45f, 0.62f, 0.85f, 1f);
+            var fog = options.SkyObjects && options.Sky.FogEnd > 0f ? options.Sky.FogColor : new Vector3(0.45f, 0.62f, 0.85f);
+            gl.ClearColor(fog.X, fog.Y, fog.Z, 1f);
 
             // A screenshot is drawn into a buffer of exactly the size asked for: a window is clamped to the screen and its decorations.
             if (options.ScreenshotPath != null)
@@ -254,6 +266,21 @@ void main()
                         if (x >= 0 && x < 255 && y >= 0 && y < 255)
                             foreach (var draw in objectBuilder.Build(x, y))
                                 objectLayer.Add(draw);
+
+                if (options.SkyGroup != null && options.SkyObjects)
+                {
+                    foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, options.SkyGroup.Value, options.SkyTime))
+                    {
+                        if (options.Verbose)
+                            Console.WriteLine($"sky piece {piece.ModelId:X8} rot {piece.Rotation} transparent {piece.Transparent} luminosity {piece.Luminosity} maxbright {piece.MaxBright} after {piece.After} tex {piece.TexVelocity}");
+                        foreach (var draw in objectBuilder.BuildModel(piece.ModelId))
+                        {
+                            if (options.Verbose)
+                                Console.WriteLine("    " + draw.Surface.Description + " verts " + draw.VertexCount);
+                            objectLayer.AddSky(draw, piece);
+                        }
+                    }
+                }
 
                 if (options.Verbose)
                     Console.WriteLine($"{objectLayer.DrawCount} object draws, {objectLayer.TextureCount} object textures, objects built in {clock.ElapsedMilliseconds - loaded} ms");
@@ -340,6 +367,8 @@ void main()
             var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
             var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
             var viewProjection = view * projection;
+
+            objectLayer?.RenderSky(viewProjection, position, options.Sky);
 
             gl.UseProgram(program);
             gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
