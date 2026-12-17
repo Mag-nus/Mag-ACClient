@@ -36,6 +36,35 @@ What the retail client does (IDA, acclient_CustomDM.exe, same code as EoR):
 
 Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over the ground in the shader with the same fade. Against the CustomDM client's picture the near ground gains the same kind of fine grain; the exact brightness is not matched yet (the blend and the texture-stage operations have not been traced to the last detail).
 
+## Lighting and fog (2026-12-17)
+
+The retail client lights the ground per vertex and fogs it per vertex; the formulas are in Dereth's notes (`world-render/src/sky.rs`, `terrain/src/land/lighting.rs`) and are ported in `SkyState` and the terrain shader:
+
+- The sky's day group gives a list of times of day; the two around the present time are blended. The sun is a vector whose length is its brightness; each ground vertex is `min(1, sunColor * max(0, n . sun) + ambientColor * ambientLevel)`, and the vertex normal is the normalized sum of the plane normals of the polygons around it in the same landblock (so a vertex on a landblock border is lit from one side only).
+- Fog is linear between the day group's min and max world fog distance, over the distance to the eye, with the day group's fog colour (when both bracketing times have fog).
+- The day group is read by the plugin (`dayGroup` in the camera file; the EoR run read 19, and the offline sweep over all 20 groups had picked 18 or 19, which have the same lighting). The time of day the plugin reads from the client (`timeOfDay`) is not the one the scene was lit with after a `sky time` jump (it read 0.80 while the sweep over the time of day picked 0.50 sharply, the value the scenario set), so the comparison takes `--sky-time` (default 0.5) and the recorded group: `compare_retail.py --sky`.
+
+## Numeric diff (2026-12-17)
+
+`tools/diff_terrain.py` compares the pictures over the pixels that are terrain in ours (not sky), outside the retail interface and the character (fixed rectangles for the default layout). Buildings and other objects are not masked, so the medians are the figures to read. Median absolute difference per colour channel (0 to 255), blurred = after a Gaussian blur that drops the texture grain and keeps colour and blend shapes:
+
+| Set | Ours | Median, raw | Median, blurred | Within 24 of 255 (blurred) |
+|---|---|---|---|---|
+| CustomDM client and dats | fixed sun, no fog | 6 to 13 | 3 to 11 | 60 to 87 % |
+| EoR client and dats | fixed sun, no fog | 11 to 19 | 5 to 14 | 53 to 86 % |
+| EoR client and dats | day group 19, time 0.5, retail lighting and fog | 8 to 14 | 1 to 3 | 74 to 95 % |
+
+With the retail lighting and fog the low-frequency difference on EoR falls to 1 to 3 of 255: the colour, shading and distance haze match. What is left is texture grain (the client merges the cell textures in software at its own size, ours samples them directly), the objects and the sky. The difference images show the ground and the far hills as dark; only the buildings, the character and the horizon line stand out.
+## Landscape detail textures (2026-12-17)
+
+What the retail client does (IDA, acclient_CustomDM.exe, same code as EoR):
+
+- `LScape::SetDetailTexturing` (0x5075A0) takes the detail texture and its tiling for the landscape from the **first** terrain description of the region (`TexMerge.TerrainDesc[0].TerrainTex.DetailTexGID` and `DetailTexTiling`); entries 1, 2 and 3 are the building, environment and object details.
+- `RenderDeviceD3D::DrawBlock` (0x5A28D0) attaches it only to full-detail landblocks (8x8 cells); `D3DPolyRender::DrawPolyInternal` (0x59E8D0) then draws each ground polygon a second time (or in the second texture stage when the device can) with the detail texture, alpha blended (source alpha, inverse source alpha). Its UVs are the cell's UVs times the tiling, and each vertex's alpha fades with the distance from the camera: opaque up to 10 m, linear to 0 at 50 m (`ACRender::get_alpha_for_z`, 0x6B7170, scale 1 / 40).
+- In stock EoR the option is never on for the landscape (the flag passed is always 0); the CustomDM exe turns it on through the Landscape Detail Textures preference (`LandscapeDetailTextures` in `UserPreferences.ini`). EoR: detail 256x256 A8R8G8B8, tiling 4, terrain textures tiled 2 on a 1024 base. CustomDM: detail 256x256 A4R4G4B4, tiling 8, terrain textures tiled 1 on a 128 base (the lower resolution of the pre-ToD look).
+
+Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over the ground in the shader with the same fade. Against the CustomDM client's picture the near ground gains the same kind of fine grain; the exact brightness is not matched yet (the blend and the texture-stage operations have not been traced to the last detail).
+
 ## Numeric diff (2026-12-17)
 
 `tools/diff_terrain.py` compares the pictures over the pixels that are terrain in ours (not sky), outside the retail interface and the character (fixed rectangles for the default layout). Buildings and other objects are not masked, so the medians are the figures to read. Median absolute difference per colour channel (0 to 255), ours without detail textures:
@@ -48,6 +77,6 @@ Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over th
 The difference images show the ground as dark (close), and the remaining differences in two places: the buildings and other objects, and the distant hills, where the retail picture has distance fog or haze and a sky-coloured tint that ours does not draw yet. The EoR figures are higher partly because its lighting (sun, ambient, warmer tint) is not ported: ours uses a fixed sun. Fog, lighting and the sky are the next terrain-side items.
 ## Next
 
-1. Mask the objects too (hide the ones the client can hide, or take a second retail picture without them), and add distance fog.
+1. Mask the objects too (hide the ones the client can hide, or take a second retail picture without them), and match the texture grain (the software merge size).
 2. More positions: landblock borders, steep slopes, water, roads in different directions, the same spots at other times of day.
 3. Sky, lighting, fog and objects (milestone 2) have the same harness: the pose and the screenshots carry over.

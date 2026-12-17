@@ -13,7 +13,7 @@ namespace Mag_ACClient
     internal class Program
     {
         /// <summary>
-        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--detail on] [--screenshot file.png]
+        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--sky-group n --sky-time 0..1] [--detail on] [--sky-group n --sky-time 0..1] [--screenshot file.png]
         /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
         static void Main(string[] args)
@@ -23,11 +23,13 @@ namespace Mag_ACClient
             uint? cell = null;
             Vector3? origin = null;
             Vector3? heightAt = null;
+            int? skyGroup = null;
+            var skyTime = 0.5f;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--detail on] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--sky-group n --sky-time 0..1] [--detail on] [--sky-group n --sky-time 0..1] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -71,6 +73,12 @@ namespace Mag_ACClient
                         var wxyz = value.Split(',');
                         options.Orientation = Quaternion.Normalize(new Quaternion(float.Parse(wxyz[1], CultureInfo.InvariantCulture), float.Parse(wxyz[2], CultureInfo.InvariantCulture), float.Parse(wxyz[3], CultureInfo.InvariantCulture), float.Parse(wxyz[0], CultureInfo.InvariantCulture)));
                         break;
+                    case "--sky-group":
+                        skyGroup = int.Parse(value);
+                        break;
+                    case "--sky-time":
+                        skyTime = float.Parse(value, CultureInfo.InvariantCulture);
+                        break;
                     case "--detail":
                         options.LandscapeDetail = value == "on";
                         break;
@@ -100,6 +108,9 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
+            if (skyGroup != null)
+                options.Sky = SkyState.Get(DatManager.PortalDat.RegionDesc, skyGroup.Value, skyTime);
+
             if (heightAt != null)
             {
                 Console.WriteLine(new TerrainBuilder().GetGroundHeight(options.BlockX, options.BlockY, heightAt.Value.X, heightAt.Value.Y).ToString("F3", CultureInfo.InvariantCulture));

@@ -36,6 +36,11 @@ namespace Mag_ACClient.Render
         /// </summary>
         public bool LandscapeDetail;
 
+        /// <summary>
+        /// The light and fog of the moment drawn; the client's own default lighting without fog when not set.
+        /// </summary>
+        public SkyState Sky = SkyState.Default;
+
         public float FovDegrees = 60f;
         public int Width = 1280;
         public int Height = 720;
@@ -63,15 +68,22 @@ layout(location = 10) in vec2 aLayers2;
 uniform mat4 uViewProj;
 uniform vec3 uEye;
 uniform vec3 uForward;
+uniform vec3 uSunVector;
+uniform vec3 uSunColor;
+uniform vec3 uAmbient;
+uniform vec2 uFogRange;
 out float vDepth;
-out vec3 vNormal;
+out float vFog;
+out vec3 vLight;
 out vec2 vUv[6];
 flat out vec4 vLayers0;
 flat out vec4 vLayers1;
 flat out vec2 vLayers2;
 void main()
 {
-    vNormal = aNormal;
+    // Retail lights the ground per vertex (the sun vector's length is its brightness) and fogs it per vertex, linearly over the distance to the eye.
+    vLight = min(uSunColor * max(dot(aNormal, uSunVector), 0.0) + uAmbient, vec3(1.0));
+    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(aPosition - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vDepth = dot(aPosition - uEye, uForward);
     vUv[0] = aUv;
     vUv[1] = aUvOverlay0;
@@ -87,7 +99,8 @@ void main()
 
         private const string FragmentShader = @"#version 330 core
 in float vDepth;
-in vec3 vNormal;
+in float vFog;
+in vec3 vLight;
 in vec2 vUv[6];
 flat in vec4 vLayers0;
 flat in vec4 vLayers1;
@@ -98,6 +111,7 @@ uniform float uTiling[64];
 uniform sampler2D uDetail;
 uniform float uDetailTiling;
 uniform bool uDetailEnabled;
+uniform vec3 uFogColor;
 out vec4 oColor;
 
 vec3 tile(vec2 uv, float layer)
@@ -134,9 +148,7 @@ void main()
         color = mix(color, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0));
     }
 
-    vec3 sun = normalize(vec3(-0.4, -0.3, 0.85));
-    float light = 0.35 + 0.65 * max(dot(normalize(vNormal), sun), 0.0);
-    oColor = vec4(color * light, 1.0);
+    oColor = vec4(mix(uFogColor, color * vLight, vFog), 1.0);
 }";
         private readonly TerrainViewerOptions options;
 
@@ -292,6 +304,7 @@ void main()
             gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
             var forward = Forward;
             gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
+            SetSkyUniforms();
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2DArray, colorTextures);
             gl.ActiveTexture(TextureUnit.Texture1);
@@ -311,6 +324,17 @@ void main()
                 SaveScreenshot(size.X, size.Y);
                 window.Close();
             }
+        }
+
+        private void SetSkyUniforms()
+        {
+            var sky = options.Sky;
+            var ambient = sky.AmbientColor * sky.AmbientLevel;
+            gl.Uniform3(gl.GetUniformLocation(program, "uSunVector"), sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
+            gl.Uniform3(gl.GetUniformLocation(program, "uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
+            gl.Uniform3(gl.GetUniformLocation(program, "uAmbient"), ambient.X, ambient.Y, ambient.Z);
+            gl.Uniform2(gl.GetUniformLocation(program, "uFogRange"), sky.FogStart, sky.FogEnd);
+            gl.Uniform3(gl.GetUniformLocation(program, "uFogColor"), sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
         }
 
         private void SaveScreenshot(int width, int height)

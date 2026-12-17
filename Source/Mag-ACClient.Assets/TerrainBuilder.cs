@@ -144,41 +144,46 @@ namespace Mag_ACClient.Assets
             var heights = region.LandDefs.LandHeightTable;
 
             var positions = new Vector3[VertexDim * VertexDim];
-            var normals = new Vector3[positions.Length];
             for (var x = 0; x < VertexDim; x++)
                 for (var y = 0; y < VertexDim; y++)
-                {
-                    var globalX = blockX * BlockSide + x;
-                    var globalY = blockY * BlockSide + y;
                     positions[x * VertexDim + y] = new Vector3(blockX * BlockLength + x * CellLength, blockY * BlockLength + y * CellLength, heights[landblock.Height[x * VertexDim + y]]);
 
-                    // Read through the neighbouring landblocks, so that the lighting has no seam at a block border.
-                    var slopeX = (GetHeight(globalX + 1, globalY) - GetHeight(globalX - 1, globalY)) / (2 * CellLength);
-                    var slopeY = (GetHeight(globalX, globalY + 1) - GetHeight(globalX, globalY - 1)) / (2 * CellLength);
-                    normals[x * VertexDim + y] = Vector3.Normalize(new Vector3(-slopeX, -slopeY, 1f));
+            // The two triangles of every cell, as corners (SW 0, SE 1, NE 2, NW 3) of the cell.
+            var cells = new (int[] corners, int[][] triangles)[BlockSide * BlockSide];
+            for (var x = 0; x < BlockSide; x++)
+                for (var y = 0; y < BlockSide; y++)
+                {
+                    var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
+                    var triangles = IsSwToNeCut(blockX * BlockSide + x, blockY * BlockSide + y)
+                        ? new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 3 } }
+                        : new[] { new[] { 0, 1, 3 }, new[] { 2, 3, 1 } };
+                    cells[x * BlockSide + y] = (corners, triangles);
                 }
+
+            // The retail vertex normal: the sum of the plane normals of the polygons around it, normalized, so every polygon counts the same.
+            // Only this landblock's polygons are counted, so a vertex on the border is lit from one side.
+            var normals = new Vector3[positions.Length];
+            foreach (var (corners, triangles) in cells)
+                foreach (var triangle in triangles)
+                {
+                    var p0 = positions[corners[triangle[0]]];
+                    var normal = Vector3.Normalize(Vector3.Cross(positions[corners[triangle[1]]] - p0, positions[corners[triangle[2]]] - p0));
+                    foreach (var corner in triangle)
+                        normals[corners[corner]] += normal;
+                }
+            for (var i = 0; i < normals.Length; i++)
+                normals[i] = normals[i].Length() < 0.0002f ? Vector3.UnitZ : Vector3.Normalize(normals[i]);
 
             var vertices = new List<float>(BlockSide * BlockSide * 6 * TerrainBlock.FloatsPerVertex);
 
             for (var x = 0; x < BlockSide; x++)
                 for (var y = 0; y < BlockSide; y++)
                 {
-                    // corners: SW, SE, NE, NW
-                    var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
+                    var (corners, triangles) = cells[x * BlockSide + y];
                     var surface = GetSurface(landblock, corners);
-
-                    if (IsSwToNeCut(blockX * BlockSide + x, blockY * BlockSide + y))
-                    {
-                        AddTriangle(vertices, positions, normals, corners, surface, 0, 1, 2);
-                        AddTriangle(vertices, positions, normals, corners, surface, 0, 2, 3);
-                    }
-                    else
-                    {
-                        AddTriangle(vertices, positions, normals, corners, surface, 0, 1, 3);
-                        AddTriangle(vertices, positions, normals, corners, surface, 2, 3, 1);
-                    }
+                    foreach (var triangle in triangles)
+                        AddTriangle(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2]);
                 }
-
             return new TerrainBlock { BlockX = blockX, BlockY = blockY, Vertices = vertices.ToArray() };
         }
 
