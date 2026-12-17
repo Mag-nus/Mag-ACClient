@@ -26,6 +26,20 @@ The harness works end to end, on both dat sets. `scenarios/terrain-compare.txt` 
 - The retail picture is not terrain only (buildings, the character, the sky, the interface), so the check is by eye; a masked numeric diff is still to do.
 - The terrain textures are filtered by the GPU in ours, and merged in software by the client; close to the camera both are equally blurred.
 
+## Software merge and CustomDM results (2026-12-17)
+
+The ground is now built the way the retail client builds it: every distinct cell surface (the terrain types and roads of its four corners) is composited on the CPU into one texture (`TerrainBuilder.GetTextures`): the base texture tiled by integer stride, then each overlay through its alpha map at its rotation with the integer blend (alpha 0 shows the overlay, `a > 128` adds 1, `>> 8`). The size is the region's `BaseTexSize` shifted down by the landscape texture detail setting (`--tex-detail 0..3`: Full, 1/2, 1/4, 1/16; at least 8 texels), 1024 for EoR and 128 for the CustomDM dats at Full. The shader then samples one texel per pixel, lights and fogs it, and optionally adds the detail texture; `--filter bilinear|trilinear` picks the mip filtering.
+
+- At Full on EoR the merged textures give the same picture as the earlier shader blend (the textures repeat exactly, the blend arithmetic is the same to a rounding), so the numbers did not move; neither did bilinear against trilinear, nor 1/2 against Full, at the half-size pictures the diff compares. The metric cannot see texture grain at that scale; it would take full-size crops of the ground.
+- A 1024 px texture per surface is heavy: a radius-5 view (121 landblocks) takes about 30 seconds to build and hundreds of MB of GPU memory. The retail client builds them on demand with a cache; ours will need the same before the interactive viewer draws more than a few landblocks (it will also need the level of detail the client uses for far blocks, `pal_lod` 4: a quarter of the size).
+- **CustomDM client and dats, day group 7 (read from the client), time of day 0.5, with the landscape detail texture on:** median difference 1 of 255 per channel after blurring, 3 to 6 raw, 74 to 94 % of pixels within 24, in all five views. Without the detail texture the blurred difference is 3 to 9 per channel (blue is the worst), so the detail blend, its tiling (8) and its distance fade match the client.
+
+| Set | Ours | Median, blurred | Median, raw | Within 24 (blurred) |
+|---|---|---|---|---|
+| EoR | day group 19, 0.5 | 1 to 3 | 8 to 14 | 74 to 95 % |
+| CustomDM | day group 7, 0.5, no detail | 3 to 9 | 5 to 8 | 77 to 94 % |
+| CustomDM | day group 7, 0.5, detail on | 1 | 3 to 6 | 74 to 94 % |
+
 ## Landscape detail textures (2026-12-17)
 
 What the retail client does (IDA, acclient_CustomDM.exe, same code as EoR):

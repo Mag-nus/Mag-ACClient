@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading.Tasks;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
@@ -9,19 +10,11 @@ using ACE.DatLoader.FileTypes;
 namespace Mag_ACClient.Assets
 {
     /// <summary>
-    /// Terrain of one landblock as triangles. Every vertex carries the texture layers of its cell: the base terrain,
-    /// up to three terrain overlays blended in by alpha maps, and a road overlay with up to two alpha maps.
+    /// Terrain of one landblock as triangles: x y z, normal, cell uv and the merged texture layer of the cell (9 floats per vertex).
     /// </summary>
     public sealed class TerrainBlock
     {
-        public const int Overlays = 3;
-        public const int RoadAlphas = 2;
-
-        /// <summary>
-        /// x y z, normal, base uv, an uv for each overlay and each road alpha, then the layers:
-        /// base, overlays, overlay alphas, road, road alphas (-1 for none).
-        /// </summary>
-        public const int FloatsPerVertex = 8 + (Overlays + RoadAlphas) * 2 + 1 + Overlays * 2 + 1 + RoadAlphas;
+        public const int FloatsPerVertex = 9;
 
         public int BlockX;
         public int BlockY;
@@ -30,20 +23,13 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
-    /// The terrain and alpha-map textures used by the blocks built so far, each set resampled to one size.
+    /// The ground textures of the blocks built so far: one merged texture per cell surface, all the same size, as the retail client
+    /// composites them in software, and the landscape detail texture.
     /// </summary>
     public sealed class TerrainTextures
     {
-        public int ColorSize;
-        public byte[][] Colors;
-
-        /// <summary>
-        /// How many times each color layer repeats across a cell.
-        /// </summary>
-        public float[] Tiling;
-
-        public int AlphaSize;
-        public byte[][] Alphas;
+        public int MergedSize;
+        public byte[][] Merged;
 
         /// <summary>
         /// The landscape detail texture (RGBA, null if the region has none) and how many times it repeats across a cell.
@@ -53,7 +39,6 @@ namespace Mag_ACClient.Assets
         public int DetailHeight;
         public float DetailTiling;
     }
-
     /// <summary>
     /// Builds landblock terrain from client_cell_1.dat and the terrain textures of client_portal.dat.
     /// The cell surface selection ports ACE's client-side terrain code (LandblockStruct, TexMerge), checked against Dereth's merge.rs.
@@ -66,12 +51,15 @@ namespace Mag_ACClient.Assets
         public const float CellLength = 24f;
 
         private const uint RoadType = 0x20;
+        private const int Overlays = 3;
+        private const int RoadAlphas = 2;
 
         // Corner uvs, SW SE NE NW, with v increasing to the south as in the retail client.
         private static readonly Vector2[] CornerUvs = { new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 0) };
 
         private sealed class CellSurface
         {
+            public int Index;
             public int Base;
             public int[] Overlays = { -1, -1, -1 };
             public int[] OverlayAlphas = { -1, -1, -1 };
@@ -97,32 +85,15 @@ namespace Mag_ACClient.Assets
                 terrainTextures.TryAdd(desc.TerrainType, desc.TerrainTex);
         }
 
+        /// <summary>
+        /// Merges the surface of every cell built so far into its texture, as the retail client does when a surface is first needed.
+        /// </summary>
         public TerrainTextures GetTextures()
         {
-            var colorSize = 1;
-            foreach (var (_, width, height, _) in colors)
-                colorSize = Math.Max(colorSize, Math.Max(width, height));
-
-            var alphaSize = 1;
-            foreach (var (_, width, height) in alphas)
-                alphaSize = Math.Max(alphaSize, Math.Max(width, height));
-
-            var textures = new TerrainTextures
-            {
-                ColorSize = colorSize,
-                Colors = new byte[colors.Count][],
-                Tiling = new float[colors.Count],
-                AlphaSize = alphaSize,
-                Alphas = new byte[alphas.Count][]
-            };
-
-            for (var i = 0; i < colors.Count; i++)
-            {
-                textures.Colors[i] = Resample(colors[i].rgba, colors[i].width, colors[i].height, colorSize);
-                textures.Tiling[i] = colors[i].tiling;
-            }
-            for (var i = 0; i < alphas.Count; i++)
-                textures.Alphas[i] = Resample(alphas[i].rgba, alphas[i].width, alphas[i].height, alphaSize);
+            var size = MergeSize;
+            var textures = new TerrainTextures { MergedSize = size, Merged = new byte[surfaces.Count][] };
+            foreach (var surface in surfaces.Values)
+                textures.Merged[surface.Index] = Merge(surface, size);
 
             // The retail client takes the landscape's detail texture and tiling from the first terrain description.
             var detail = texMerge.TerrainDesc[0].TerrainTex;
@@ -138,6 +109,87 @@ namespace Mag_ACClient.Assets
             return textures;
         }
 
+        /// <summary>
+        /// The texels of a merged cell texture: the region's base size shifted down by the landscape texture detail setting, at least 8.
+        /// </summary>
+        public int MergeSize => Math.Max(8, (int)texMerge.BaseTexSize >> TextureShifts[Math.Min(TextureDetail, TextureShifts.Length - 1)]);
+
+        /// <summary>
+        /// The landscape texture detail setting as an index into the retail shift table 0, 1, 2, 4 (Full, 1/2, 1/4, 1/16).
+        /// </summary>
+        public int TextureDetail;
+
+        private static readonly int[] TextureShifts = { 0, 1, 2, 4 };
+
+        private byte[] Merge(CellSurface surface, int size)
+        {
+            var merged = new byte[size * size * 4];
+            var (baseRgba, baseWidth, baseHeight, baseTiling) = colors[surface.Base];
+            Tile(merged, size, baseRgba, baseWidth, baseHeight, (int)baseTiling);
+
+            for (var i = 0; i < surface.Overlays.Length; i++)
+                if (surface.Overlays[i] >= 0)
+                    MergeOverlay(merged, size, alphas[surface.OverlayAlphas[i]], surface.OverlayRotations[i], colors[surface.Overlays[i]]);
+
+            if (surface.Road >= 0)
+                for (var i = 0; i < surface.RoadAlphas.Length; i++)
+                    if (surface.RoadAlphas[i] >= 0)
+                        MergeOverlay(merged, size, alphas[surface.RoadAlphas[i]], surface.RoadRotations[i], colors[surface.Road]);
+
+            return merged;
+        }
+
+        /// <summary>
+        /// The texture repeated tiling times across the cell, sampled by integer stride without filtering (the 2005 tile sampling,
+        /// which at the full merge size is the same as the stock client's).
+        /// </summary>
+        private static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling)
+        {
+            tiling = Math.Max(tiling, 1);
+            Parallel.For(0, size, y =>
+            {
+                var sourceY = y * tiling * height / size % height;
+                for (var x = 0; x < size; x++)
+                    Buffer.BlockCopy(rgba, (sourceY * width + x * tiling * width / size % width) * 4, merged, (y * size + x) * 4, 4);
+            });
+        }
+
+        /// <summary>
+        /// Blends the overlay (tiled like the base) into the merged texture through the alpha map walked at the rotation: with integer
+        /// arithmetic, an alpha of 255 leaves the texel and an alpha of 0 shows the overlay (Dereth's merge.rs, from the client's code).
+        /// </summary>
+        private static void MergeOverlay(byte[] merged, int size, (byte[] rgba, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay)
+        {
+            var tiling = Math.Max((int)overlay.tiling, 1);
+            Parallel.For(0, size, y =>
+            {
+                var alphaY = y * alpha.height / size;
+                var sourceY = y * tiling * overlay.height / size % overlay.height;
+                for (var x = 0; x < size; x++)
+                {
+                    var a = alpha.rgba[RotatedOffset(rotation, alpha.width, alpha.height, x * alpha.width / size, alphaY) * 4 + 3];
+                    if (a == 255)
+                        continue;
+
+                    var weight = a > 128 ? a + 1 : a;
+                    var source = (sourceY * overlay.width + x * tiling * overlay.width / size % overlay.width) * 4;
+                    var target = (y * size + x) * 4;
+                    for (var c = 0; c < 3; c++)
+                        merged[target + c] = (byte)((overlay.rgba[source + c] * (256 - weight) + merged[target + c] * weight) >> 8);
+                }
+            });
+        }
+
+        /// <summary>
+        /// Where the alpha map's texel for column and row of the merged texture is, for each rotation of its walk.
+        /// </summary>
+        private static int RotatedOffset(int rotation, int width, int height, int column, int row) => rotation switch
+        {
+            0 => column + row * width,
+            1 => width - 1 + column * width - row,
+            2 => width * height - 1 - column - row * width,
+            _ => (height - 1) * width - column * width + row
+        };
         public TerrainBlock Build(int blockX, int blockY)
         {
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
@@ -250,7 +302,11 @@ namespace Mag_ACClient.Assets
 
             var pcode = 1u << 28 | roadBits | terrainBits;
             if (!surfaces.TryGetValue(pcode, out var surface))
-                surfaces[pcode] = surface = BuildSurface(pcode);
+            {
+                surface = BuildSurface(pcode);
+                surface.Index = surfaces.Count;
+                surfaces[pcode] = surface;
+            }
             return surface;
         }
 
@@ -272,7 +328,7 @@ namespace Mag_ACClient.Assets
 
             surface.Base = GetColorLayer(terrain[0]);
 
-            for (var i = 0; i < TerrainBlock.Overlays && tcodes[i] != 0; i++)
+            for (var i = 0; i < Overlays && tcodes[i] != 0; i++)
             {
                 var alpha = FindTerrainAlpha(pcode, tcodes[i], out var rotation);
                 if (alpha == null)
@@ -283,7 +339,7 @@ namespace Mag_ACClient.Assets
                 surface.OverlayRotations[i] = rotation;
             }
 
-            for (var i = 0; i < TerrainBlock.RoadAlphas && rcodes[i] != 0; i++)
+            for (var i = 0; i < RoadAlphas && rcodes[i] != 0; i++)
             {
                 var alpha = FindRoadAlpha(pcode, rcodes[i], out var rotation);
                 if (alpha == null)
@@ -509,41 +565,6 @@ namespace Mag_ACClient.Assets
             var n = normals[corners[corner]];
             var uv = CornerUvs[corner];
 
-            vertices.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y]);
-
-            // An alpha map rotated by r puts the uv of the corner r steps back on this corner.
-            foreach (var rotation in surface.OverlayRotations)
-                AddUv(vertices, corner, rotation);
-            foreach (var rotation in surface.RoadRotations)
-                AddUv(vertices, corner, rotation);
-
-            vertices.Add(surface.Base);
-            vertices.AddRange(Array.ConvertAll(surface.Overlays, layer => (float)layer));
-            vertices.AddRange(Array.ConvertAll(surface.OverlayAlphas, layer => (float)layer));
-            vertices.Add(surface.Road);
-            vertices.AddRange(Array.ConvertAll(surface.RoadAlphas, layer => (float)layer));
-        }
-
-        private static void AddUv(List<float> vertices, int corner, int rotation)
-        {
-            var uv = CornerUvs[(corner + 4 - rotation) % 4];
-            vertices.Add(uv.X);
-            vertices.Add(uv.Y);
-        }
-
-        /// <summary>
-        /// Nearest-neighbour, as the retail client resamples terrain textures; a texture that is not square is stretched to a square.
-        /// </summary>
-        private static byte[] Resample(byte[] rgba, int width, int height, int size)
-        {
-            if (width == size && height == size)
-                return rgba;
-
-            var result = new byte[size * size * 4];
-            for (var y = 0; y < size; y++)
-                for (var x = 0; x < size; x++)
-                    Array.Copy(rgba, ((y * height / size) * width + x * width / size) * 4, result, (y * size + x) * 4, 4);
-            return result;
-        }
-    }
+            vertices.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y, surface.Index]);
+        }    }
 }

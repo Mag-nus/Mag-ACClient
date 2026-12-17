@@ -37,6 +37,16 @@ namespace Mag_ACClient.Render
         public bool LandscapeDetail;
 
         /// <summary>
+        /// The landscape texture detail setting: 0 Full, 1 half, 2 quarter, 3 sixteenth of the region's merge size.
+        /// </summary>
+        public int TextureDetail;
+
+        /// <summary>
+        /// The client's texture filtering preference: Bilinear picks a mip level by distance without blending between levels, Trilinear blends them.
+        /// </summary>
+        public bool Trilinear = true;
+
+        /// <summary>
         /// The light and fog of the moment drawn; the client's own default lighting without fog when not set.
         /// </summary>
         public SkyState Sky = SkyState.Default;
@@ -51,20 +61,11 @@ namespace Mag_ACClient.Render
     /// </summary>
     public sealed unsafe class TerrainViewer
     {
-        private const int MaxColorLayers = 64;
-
         private const string VertexShader = @"#version 330 core
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
-layout(location = 3) in vec2 aUvOverlay0;
-layout(location = 4) in vec2 aUvOverlay1;
-layout(location = 5) in vec2 aUvOverlay2;
-layout(location = 6) in vec2 aUvRoad0;
-layout(location = 7) in vec2 aUvRoad1;
-layout(location = 8) in vec4 aLayers0;
-layout(location = 9) in vec4 aLayers1;
-layout(location = 10) in vec2 aLayers2;
+layout(location = 3) in float aLayer;
 uniform mat4 uViewProj;
 uniform vec3 uEye;
 uniform vec3 uForward;
@@ -75,25 +76,16 @@ uniform vec2 uFogRange;
 out float vDepth;
 out float vFog;
 out vec3 vLight;
-out vec2 vUv[6];
-flat out vec4 vLayers0;
-flat out vec4 vLayers1;
-flat out vec2 vLayers2;
+out vec2 vUv;
+flat out float vLayer;
 void main()
 {
     // Retail lights the ground per vertex (the sun vector's length is its brightness) and fogs it per vertex, linearly over the distance to the eye.
     vLight = min(uSunColor * max(dot(aNormal, uSunVector), 0.0) + uAmbient, vec3(1.0));
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(aPosition - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vDepth = dot(aPosition - uEye, uForward);
-    vUv[0] = aUv;
-    vUv[1] = aUvOverlay0;
-    vUv[2] = aUvOverlay1;
-    vUv[3] = aUvOverlay2;
-    vUv[4] = aUvRoad0;
-    vUv[5] = aUvRoad1;
-    vLayers0 = aLayers0;
-    vLayers1 = aLayers1;
-    vLayers2 = aLayers2;
+    vUv = aUv;
+    vLayer = aLayer;
     gl_Position = uViewProj * vec4(aPosition, 1.0);
 }";
 
@@ -101,50 +93,23 @@ void main()
 in float vDepth;
 in float vFog;
 in vec3 vLight;
-in vec2 vUv[6];
-flat in vec4 vLayers0;
-flat in vec4 vLayers1;
-flat in vec2 vLayers2;
-uniform sampler2DArray uColors;
-uniform sampler2DArray uAlphas;
-uniform float uTiling[64];
+in vec2 vUv;
+flat in float vLayer;
+uniform sampler2DArray uMerged;
 uniform sampler2D uDetail;
 uniform float uDetailTiling;
 uniform bool uDetailEnabled;
 uniform vec3 uFogColor;
 out vec4 oColor;
 
-vec3 tile(vec2 uv, float layer)
-{
-    return texture(uColors, vec3(uv * uTiling[int(layer)], layer)).rgb;
-}
-
-// The overlay is tiled with the cell's own uv and only its alpha map is rotated; an alpha of 0 shows the overlay and 255 the colour below.
-// An unused overlay samples layer 0 and has no effect, so that every texture call runs for every pixel.
-vec3 blend(vec3 color, bool used, float colorLayer, float alphaLayer, vec2 alphaUv)
-{
-    vec3 overlay = tile(vUv[0], max(colorLayer, 0.0));
-    float alpha = texture(uAlphas, vec3(alphaUv, max(alphaLayer, 0.0))).a;
-    return mix(overlay, color, used ? alpha : 1.0);
-}
-
 void main()
 {
-    vec3 color = tile(vUv[0], vLayers0.x);
-
-    float overlays[3] = float[3](vLayers0.y, vLayers0.z, vLayers0.w);
-    float alphas[3] = float[3](vLayers1.x, vLayers1.y, vLayers1.z);
-    for (int i = 0; i < 3; i++)
-        color = blend(color, overlays[i] >= 0.0, overlays[i], alphas[i], vUv[1 + i]);
-
-    float roadAlphas[2] = float[2](vLayers2.x, vLayers2.y);
-    for (int i = 0; i < 2; i++)
-        color = blend(color, vLayers1.w >= 0.0 && roadAlphas[i] >= 0.0, vLayers1.w, roadAlphas[i], vUv[4 + i]);
+    vec3 color = texture(uMerged, vec3(vUv, vLayer)).rgb;
 
     // The detail texture is alpha blended over the ground and fades out between 10 m and 50 m from the camera.
     if (uDetailEnabled)
     {
-        vec4 detail = texture(uDetail, vUv[0] * uDetailTiling);
+        vec4 detail = texture(uDetail, vUv * uDetailTiling);
         color = mix(color, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0));
     }
 
@@ -156,8 +121,7 @@ void main()
         private GL gl;
         private IInputContext input;
         private uint program;
-        private uint colorTextures;
-        private uint alphaTextures;
+        private uint mergedTextures;
         private uint detailTexture;
         private int viewProjLocation;
         private int eyeLocation;
@@ -209,7 +173,7 @@ void main()
             eyeLocation = gl.GetUniformLocation(program, "uEye");
             forwardLocation = gl.GetUniformLocation(program, "uForward");
 
-            var builder = new TerrainBuilder();
+            var builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
             var terrain = new List<TerrainBlock>();
             for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
                 for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
@@ -243,8 +207,7 @@ void main()
                 gl.DeleteVertexArray(vao);
                 gl.DeleteBuffer(vbo);
             }
-            gl.DeleteTexture(colorTextures);
-            gl.DeleteTexture(alphaTextures);
+            gl.DeleteTexture(mergedTextures);
             gl.DeleteTexture(detailTexture);
             gl.DeleteProgram(program);
         }
@@ -306,10 +269,8 @@ void main()
             gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
             SetSkyUniforms();
             gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindTexture(TextureTarget.Texture2DArray, colorTextures);
+            gl.BindTexture(TextureTarget.Texture2DArray, mergedTextures);
             gl.ActiveTexture(TextureUnit.Texture1);
-            gl.BindTexture(TextureTarget.Texture2DArray, alphaTextures);
-            gl.ActiveTexture(TextureUnit.Texture2);
             gl.BindTexture(TextureTarget.Texture2D, detailTexture);
 
             foreach (var (vao, _, count) in blocks)
@@ -384,29 +345,18 @@ void main()
 
         private void UploadTextures(TerrainTextures textures)
         {
-            if (textures.Colors.Length > MaxColorLayers)
-                throw new InvalidOperationException($"{textures.Colors.Length} terrain textures exceed the shader's {MaxColorLayers}.");
-
-            colorTextures = UploadArray(textures.ColorSize, textures.Colors, TextureWrapMode.Repeat);
-            alphaTextures = UploadArray(textures.AlphaSize, textures.Alphas, TextureWrapMode.ClampToEdge);
-
-            var tiling = new float[MaxColorLayers];
-            textures.Tiling.CopyTo(tiling, 0);
+            mergedTextures = UploadArray(textures.MergedSize, textures.Merged, TextureWrapMode.ClampToEdge);
 
             gl.UseProgram(program);
-            gl.Uniform1(gl.GetUniformLocation(program, "uColors"), 0);
-            gl.Uniform1(gl.GetUniformLocation(program, "uAlphas"), 1);
-            gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 2);
+            gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);
+            gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
 
             var detailEnabled = options.LandscapeDetail && textures.Detail != null;
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailEnabled"), detailEnabled ? 1 : 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailTiling"), textures.DetailTiling);
             if (textures.Detail != null)
                 detailTexture = UploadTexture(textures.DetailWidth, textures.DetailHeight, textures.Detail);
-            fixed (float* p = tiling)
-                gl.Uniform1(gl.GetUniformLocation(program, "uTiling"), (uint)tiling.Length, p);
         }
-
         private uint UploadTexture(int width, int height, byte[] rgba)
         {
             var id = gl.GenTexture();
@@ -433,7 +383,7 @@ void main()
                     gl.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, i, (uint)size, (uint)size, 1, PixelFormat.Rgba, PixelType.UnsignedByte, p);
 
             gl.GenerateMipmap(TextureTarget.Texture2DArray);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
+            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)(options.Trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)wrap);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)wrap);
@@ -453,11 +403,7 @@ void main()
             Attribute(0, 3, 0, stride);
             Attribute(1, 3, 3, stride);
             Attribute(2, 2, 6, stride);
-            for (uint i = 0; i < 5; i++)
-                Attribute(3 + i, 2, 8 + (int)i * 2, stride);
-            Attribute(8, 4, 18, stride);
-            Attribute(9, 4, 22, stride);
-            Attribute(10, 2, 26, stride);
+            Attribute(3, 1, 8, stride);
 
             blocks.Add((vao, vbo, block.VertexCount));
         }
