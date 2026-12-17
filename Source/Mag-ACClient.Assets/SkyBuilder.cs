@@ -27,6 +27,12 @@ namespace Mag_ACClient.Assets
         /// Drawn after the landscape rather than before it.
         /// </summary>
         public bool After;
+
+        /// <summary>
+        /// Bit 4 marks the weather objects (rain, snow, storm layers), which the client only creates when its weather effects are on.
+        /// </summary>
+        public uint Properties;
+        public bool IsWeather => (Properties & 4) != 0;
     }
 
     public static class SkyBuilder
@@ -102,7 +108,8 @@ namespace Mag_ACClient.Assets
                     Transparent = transparent[i],
                     Luminosity = luminosity[i],
                     MaxBright = maxBright[i],
-                    After = (o.Properties & 1) != 0
+                    After = (o.Properties & 1) != 0,
+                    Properties = o.Properties
                 });
             }
 

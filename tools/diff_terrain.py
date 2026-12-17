@@ -23,6 +23,7 @@ from PIL import Image, ImageFilter
 parser = argparse.ArgumentParser()
 parser.add_argument("folder")
 parser.add_argument("prefix")
+parser.add_argument("--full-ui", action="store_true", help="mask the places of the whole retail interface (captures taken without ui hide)")
 parser.add_argument("--inset-top", type=int, default=11, help="rows at the top of the client area the retail 3D view does not cover")
 parser.add_argument("--scale", type=int, default=2)
 parser.add_argument("--tolerance", type=int, default=24)
@@ -30,6 +31,8 @@ args = parser.parse_args()
 
 # x0, y0, x1, y1 as fractions of the client area: plugin window, chat and radar, vitals, shortcut bar, character, title text.
 UI_RECTS = [(0.0, 0.0, 0.2, 0.46), (0.0, 0.76, 0.46, 1.0), (0.46, 0.76, 0.6, 1.0), (0.74, 0.84, 1.0, 1.0), (0.43, 0.20, 0.57, 0.80), (0.4, 0.0, 0.6, 0.04)]
+# With the interface hidden (the plugin's ui hide step) only the character and a row of shortcut icons are left of it.
+HIDDEN_UI_RECTS = [(0.43, 0.20, 0.57, 0.88), (0.14, 0.77, 0.30, 0.81)]
 SKY = np.array([115, 158, 217])  # our clear colour, 0.45 0.62 0.85
 BLUR = 6
 
@@ -48,7 +51,7 @@ for json_path in sorted(glob.glob(os.path.join(args.folder, args.prefix + "*.cam
 
     mask = np.abs(np.asarray(ours).astype(int) - SKY).sum(axis=2) > 30
     mask &= np.asarray(retail).sum(axis=2) > 0  # rows below the screen edge are black in the screenshot
-    for x0, y0, x1, y1 in UI_RECTS:
+    for x0, y0, x1, y1 in UI_RECTS if args.full_ui else HIDDEN_UI_RECTS:
         mask[int(y0 * height):int(y1 * height), int(x0 * width):int(x1 * width)] = False
 
     def stats(a, b):

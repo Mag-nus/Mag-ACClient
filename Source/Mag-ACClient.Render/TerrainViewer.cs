@@ -64,9 +64,19 @@ namespace Mag_ACClient.Render
         public int? SkyGroup;
 
         /// <summary>
-        /// Draws the sky objects (work in progress: their colours do not match the retail client yet) and clears to the fog colour.
+        /// Draws the sky objects (when a day group is known) and clears to the fog colour. The texture scrolling of the cloud layers is not applied yet.
         /// </summary>
-        public bool SkyObjects;
+        public bool SkyObjects = true;
+
+        /// <summary>
+        /// The client's weather effects option (off when the character has Disable Most Weather Effects): the sky's weather objects are only drawn when it is on.
+        /// </summary>
+        public bool Weather;
+
+        /// <summary>
+        /// Debugging: draws only the sky pieces with these indexes (of those that pass the weather test).
+        /// </summary>
+        public HashSet<int> SkyOnly;
         public float SkyTime = 0.5f;
 
         /// <summary>
@@ -216,6 +226,8 @@ void main()
         {
             gl = window.CreateOpenGL();
             gl.Enable(EnableCap.DepthTest);
+            if (options.Verbose)
+                Console.WriteLine($"sky state: ambient {options.Sky.AmbientLevel} {options.Sky.AmbientColor}, sun {options.Sky.SunVector} {options.Sky.SunColor}, fog {options.Sky.FogStart}-{options.Sky.FogEnd} {options.Sky.FogColor}");
             var fog = options.SkyObjects && options.Sky.FogEnd > 0f ? options.Sky.FogColor : new Vector3(0.45f, 0.62f, 0.85f);
             gl.ClearColor(fog.X, fog.Y, fog.Z, 1f);
 
@@ -269,8 +281,16 @@ void main()
 
                 if (options.SkyGroup != null && options.SkyObjects)
                 {
+                    var pieceIndex = -1;
                     foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, options.SkyGroup.Value, options.SkyTime))
                     {
+                        if (piece.IsWeather && !options.Weather)
+                            continue;
+
+                        pieceIndex++;
+                        if (options.SkyOnly != null && !options.SkyOnly.Contains(pieceIndex))
+                            continue;
+
                         if (options.Verbose)
                             Console.WriteLine($"sky piece {piece.ModelId:X8} rot {piece.Rotation} transparent {piece.Transparent} luminosity {piece.Luminosity} maxbright {piece.MaxBright} after {piece.After} tex {piece.TexVelocity}");
                         foreach (var draw in objectBuilder.BuildModel(piece.ModelId))

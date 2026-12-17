@@ -31,6 +31,17 @@ namespace Mag_ACClient.Assets
         public bool Clip;
         public bool Additive;
         public bool Luminous;
+
+        /// <summary>
+        /// An alpha-blended surface whose texture has no alpha of its own (all texels opaque): black stands for the transparent part, as in the star layer of the sky.
+        /// </summary>
+        public bool BlackKey;
+
+        /// <summary>
+        /// The material's emissive and diffuse factors (the retail surface's luminosity and diffuse values).
+        /// </summary>
+        public float Emissive;
+        public float Diffuse = 1f;
         public string Description;
     }
 
@@ -395,8 +406,23 @@ namespace Mag_ACClient.Assets
             }
 
             result.Description = $"{surfaceId:X8} type {surface.Type} tex {surface.OrigTextureId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
+            if (surface.Type.HasFlag(SurfaceType.Alpha) && !result.Clip && result.Width > 1)
+            {
+                result.BlackKey = true;
+                for (var i = 3; i < result.Rgba.Length; i += 4)
+                {
+                    if (result.Rgba[i] != 255)
+                    {
+                        result.BlackKey = false;
+                        break;
+                    }
+                }
+            }
+
             result.Additive = surface.Type.HasFlag(SurfaceType.Additive);
             result.Luminous = surface.Type.HasFlag(SurfaceType.Luminous);
+            result.Emissive = surface.Luminosity;
+            result.Diffuse = surface.Diffuse;
             surfaces[surfaceId] = result;
             return result;
         }

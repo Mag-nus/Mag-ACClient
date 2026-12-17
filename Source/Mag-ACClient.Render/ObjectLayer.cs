@@ -26,12 +26,14 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform vec2 uFogRange;
 out float vFog;
-out vec3 vLight;
+out vec3 vSun;
+out vec3 vAmbient;
 out vec2 vUv;
 void main()
 {
     vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
-    vLight = min(uSunColor * max(dot(normalize(aNormal), uSunVector), 0.0) + uAmbient, vec3(1.0));
+    vSun = uSunColor * max(dot(normalize(aNormal), uSunVector), 0.0);
+    vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv;
     gl_Position = uViewProj * vec4(world, 1.0);
@@ -39,20 +41,27 @@ void main()
 
         private const string FragmentShader = @"#version 330 core
 in float vFog;
-in vec3 vLight;
+in vec3 vSun;
+in vec3 vAmbient;
 in vec2 vUv;
 uniform sampler2D uTexture;
 uniform vec3 uFogColor;
 uniform float uAlpha;
 uniform bool uClip;
 uniform bool uLuminous;
+uniform bool uBlackKey;
+uniform float uEmissive;
+uniform float uDiffuse;
 out vec4 oColor;
 void main()
 {
     vec4 texel = texture(uTexture, vUv);
+    if (uBlackKey)
+        texel.a = max(texel.r, max(texel.g, texel.b));
     if (uClip && texel.a < 0.5)
         discard;
-    vec3 light = uLuminous ? vec3(1.0) : vLight;
+    // The fixed-function material (ambient 1): emissive + ambient light + diffuse factor times the sun's share.
+    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vAmbient + uDiffuse * vSun, 0.0, 1.0);
     oColor = vec4(mix(uFogColor, texel.rgb * light, vFog), uAlpha * (uClip ? 1.0 : texel.a));
 }";
 
@@ -189,12 +198,14 @@ void main()
                 if (piece != null && piece.Transparent >= 0f)
                     alpha *= 1f - piece.Transparent * 0.01f;
 
-                var blended = alpha < 1f || surface.Additive;
+                // The sky's layers blend normally: the additive flag of the cloud layer made it too bright against retail.
+                var additive = surface.Additive && piece == null;
+                var blended = alpha < 1f || additive;
                 if (translucent != null && blended != translucent)
                     continue;
 
                 if (translucent != false)
-                    gl.BlendFunc(BlendingFactor.SrcAlpha, surface.Additive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha);
+                    gl.BlendFunc(BlendingFactor.SrcAlpha, additive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha);
 
                 if (piece != null)
                 {
@@ -202,9 +213,12 @@ void main()
                     gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
                 }
 
+                gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
                 gl.Uniform1(Location("uAlpha"), alpha);
                 gl.Uniform1(Location("uClip"), surface.Clip ? 1 : 0);
-                gl.Uniform1(Location("uLuminous"), surface.Luminous || skyMode ? 1 : 0);
+                gl.Uniform1(Location("uLuminous"), surface.Luminous ? 1 : 0);
+                gl.Uniform1(Location("uEmissive"), piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive);
+                gl.Uniform1(Location("uDiffuse"), piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse);
                 gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
                 gl.BindVertexArray(draw.Vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);

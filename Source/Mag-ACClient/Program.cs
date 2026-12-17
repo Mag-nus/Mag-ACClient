@@ -86,7 +86,13 @@ string dumpTexture = null;
                     case "--tex-detail":
                         options.TextureDetail = int.Parse(value);
                         break;
-                    case "--sky-objects":
+                    case "--sky-only":
+                options.SkyOnly = new System.Collections.Generic.HashSet<int>(Array.ConvertAll(value.Split(','), int.Parse));
+                break;
+            case "--weather":
+                options.Weather = value == "on";
+                break;
+            case "--sky-objects":
                 options.SkyObjects = value == "on";
                 break;
             case "--dump-texture":
