@@ -25,6 +25,15 @@ namespace Mag_ACClient.Render
         public Vector3? CameraPosition;
         public float Yaw;
         public float Pitch = -0.5f;
+
+        /// <summary>
+        /// Rotates the client's local axes (x right, y forward, z up) to the world's, as the retail camera frame does; it replaces yaw and pitch.
+        /// </summary>
+        public Quaternion? Orientation;
+
+        public float FovDegrees = 60f;
+        public int Width = 1280;
+        public int Height = 720;
     }
 
     /// <summary>
@@ -136,7 +145,7 @@ void main()
         {
             var windowOptions = WindowOptions.Default with
             {
-                Size = new Vector2D<int>(1280, 720),
+                Size = new Vector2D<int>(options.Width, options.Height),
                 Title = "Mag-ACClient",
                 API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, ContextFlags.ForwardCompatible, new APIVersion(3, 3)),
                 PreferredDepthBufferBits = 24,
@@ -212,7 +221,9 @@ void main()
             lastMouse = point;
         }
 
-        private Vector3 Forward => new Vector3(MathF.Cos(pitch) * -MathF.Sin(yaw), MathF.Cos(pitch) * MathF.Cos(yaw), MathF.Sin(pitch));
+        private Vector3 Forward => options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitY, orientation) : new Vector3(MathF.Cos(pitch) * -MathF.Sin(yaw), MathF.Cos(pitch) * MathF.Cos(yaw), MathF.Sin(pitch));
+
+        private Vector3 Up => options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitZ, orientation) : Vector3.UnitZ;
 
         private void OnUpdate(double deltaTime)
         {
@@ -246,8 +257,8 @@ void main()
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-            var view = Matrix4x4.CreateLookAt(position, position + Forward, Vector3.UnitZ);
-            var projection = Matrix4x4.CreatePerspectiveFieldOfView(1.05f, size.X / (float)size.Y, 0.5f, 6000f);
+            var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
+            var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
             var viewProjection = view * projection;
 
             gl.UseProgram(program);

@@ -12,17 +12,20 @@ namespace Mag_ACClient
     internal class Program
     {
         /// <summary>
-        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--screenshot file.png]
+        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--screenshot file.png]
+        /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
         static void Main(string[] args)
         {
             var dats = "Dats";
             var block = 0xA9B4;
+            uint? cell = null;
+            Vector3? origin = null;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--screenshot file.png]");
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -41,8 +44,7 @@ namespace Mag_ACClient
                         options.Radius = int.Parse(value);
                         break;
                     case "--pos":
-                        var xyz = value.Split(',');
-                        options.CameraPosition = new Vector3(float.Parse(xyz[0], CultureInfo.InvariantCulture), float.Parse(xyz[1], CultureInfo.InvariantCulture), float.Parse(xyz[2], CultureInfo.InvariantCulture));
+                        options.CameraPosition = ParseVector(value);
                         break;
                     case "--yaw":
                         options.Yaw = float.Parse(value, CultureInfo.InvariantCulture);
@@ -53,6 +55,24 @@ namespace Mag_ACClient
                     case "--screenshot":
                         options.ScreenshotPath = value;
                         break;
+                    case "--cell":
+                        cell = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
+                    case "--origin":
+                        origin = ParseVector(value);
+                        break;
+                    case "--quat":
+                        var wxyz = value.Split(',');
+                        options.Orientation = Quaternion.Normalize(new Quaternion(float.Parse(wxyz[1], CultureInfo.InvariantCulture), float.Parse(wxyz[2], CultureInfo.InvariantCulture), float.Parse(wxyz[3], CultureInfo.InvariantCulture), float.Parse(wxyz[0], CultureInfo.InvariantCulture)));
+                        break;
+                    case "--fov":
+                        options.FovDegrees = float.Parse(value, CultureInfo.InvariantCulture);
+                        break;
+                    case "--size":
+                        var size = value.Split('x');
+                        options.Width = int.Parse(size[0]);
+                        options.Height = int.Parse(size[1]);
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -61,9 +81,23 @@ namespace Mag_ACClient
             options.BlockX = block >> 8;
             options.BlockY = block & 0xFF;
 
+            if (cell != null)
+            {
+                options.BlockX = (int)(cell >> 24);
+                options.BlockY = (int)(cell >> 16 & 0xFF);
+                var local = origin ?? Vector3.Zero;
+                options.CameraPosition = new Vector3(options.BlockX * 192f + local.X, options.BlockY * 192f + local.Y, local.Z);
+            }
+
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
             new TerrainViewer(options).Run();
+        }
+
+        private static Vector3 ParseVector(string value)
+        {
+            var xyz = value.Split(',');
+            return new Vector3(float.Parse(xyz[0], CultureInfo.InvariantCulture), float.Parse(xyz[1], CultureInfo.InvariantCulture), float.Parse(xyz[2], CultureInfo.InvariantCulture));
         }
     }
 }
