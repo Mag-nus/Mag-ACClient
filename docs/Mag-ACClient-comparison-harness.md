@@ -17,14 +17,14 @@ Every later milestone is measured against the retail client, so this comes first
 
 ## Results (2026-12-17)
 
-The harness works end to end, **against the CustomDM client and dats, not the end-of-retail (EoR) client**: it shows that our terrain code reproduces what that client draws from those dats, and says nothing yet about EoR parity. `scenarios/terrain-compare.txt` of the ClassicACE Tester plugin teleports the character to five spots of landblock 0xA9B4 with the sky frozen at noon and takes a screenshot at each; with every screenshot the plugin now writes `<name>.camera.json` (`CameraReader.cs`). `tools/compare_retail.py` renders our terrain from that pose and writes retail-over-ours images. A run takes about 2 minutes, the server and client included.
+The harness works end to end, on both dat sets. `scenarios/terrain-compare.txt` of the ClassicACE Tester plugin teleports the character to five spots of landblock 0xA9B4 with the sky frozen at noon and takes a screenshot at each; with every screenshot the plugin writes `<name>.camera.json` (`CameraReader.cs`). `tools/compare_retail.py` renders our terrain from that pose and writes retail-over-ours images. A run takes about 2 minutes, the server and client included.
 
+- **EoR (the goal).** The stock EoR `acclient.exe` on the EoR dats, against the server in EoR mode: our terrain matches the retail EoR client by eye in all five views (horizon, hills, shore line, road, the muted EoR textures). Setup is in the ac-live-test skill (`retail-client-plugin.md`, "Running the retail client on the EoR dats").
+- **CustomDM.** The CustomDM client on the CustomDM dats gave the same layout with the 2005-style textures; also a match by eye. This is the nearest thing to the pre-ToD look, which is the second target and is not compared against a real pre-ToD client yet.
 - The camera offsets were confirmed in the IDA database (same build as Mattekar's notes: the function prologues at `set_viewer` 0x452C80 and `update_viewer` 0x453D80 match) and live: the cell, origin and quaternion read from `SmartBox.viewer` match where the character stood.
-- The vertical field of view is `gameFov / (aspect - 0.1)`: `gameFov` reads 2.7925 (160 degrees in radians) and the window is 2560x1080, which gives 70.47 degrees. Rendering with it makes our horizon, hill silhouettes, shore line, road and cobbles land where the retail picture has them, in all five views.
-- The retail picture is not terrain only (buildings, the character, the sky, the interface), so the first check is by eye; a masked numeric diff is still to do.
-- The client runs the CustomDM dats from the game folder, so the comparison uses those (`--dats "D:\Games\Asheron's Call"`); the textures are the 2005-style ones. The terrain pipeline is the same code for the end-of-retail dats, but EoR parity, which is the goal, is not shown: it needs the same client (`acclient_CustomDM.exe` is the same size as the EoR `acclient.exe`, so it is a patched copy) started on the EoR dats (`ACEmulator\Dats\EoR`), from a separate copy of the game folder so that the user's own dats stay untouched, with the plugin working there.
+- The vertical field of view is `gameFov / (aspect - 0.1)`: `gameFov` reads 2.7925 (160 degrees in radians); at 2560x1080 that is 70.47 degrees, at the EoR window's 2560x1071 it is 69.86. Rendering with it lands our horizon, silhouettes, shore line and road where the retail picture has them.
+- The retail picture is not terrain only (buildings, the character, the sky, the interface), so the check is by eye; a masked numeric diff is still to do.
 - The terrain textures are filtered by the GPU in ours, and merged in software by the client; close to the camera both are equally blurred.
-
 ## Next
 
 1. A numeric diff over terrain-only pixels (mask the interface from the screenshot's layout, the sky above the horizon and, for now, the objects by colour or by hiding the ones the client can hide).

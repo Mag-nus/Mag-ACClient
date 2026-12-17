@@ -2,6 +2,8 @@
 
 Plan for `Mag-ACClient`, the graphical client: a faithful replica of the retail client in C#, cross-platform, with no 3D engine, built on Silk.NET. Customizations that differ from retail (CustomDM and others) are added later as toggles, off by default.
 
+Two looks are targets: the end-of-retail (EoR) client, and as an option the pre-Throne-of-Destiny client (palette-shifted land surfaces and the older dat layout), which is the look CustomDM tries to replicate and gets close to; there may be room to improve on it. Each needs its own retail reference to compare with.
+
 This file lives in the fork (`bDekaru/Mag-ACClient`). Upstream (`Mag-nus/Mag-ACClient`) tracks the cli and tui clients; keep changes to its files small so merges stay cheap.
 
 ## Principles
