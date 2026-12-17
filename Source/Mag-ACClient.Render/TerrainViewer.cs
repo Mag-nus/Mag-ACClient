@@ -42,6 +42,11 @@ namespace Mag_ACClient.Render
         public int TextureDetail;
 
         /// <summary>
+        /// Prints how long loading the blocks and merging the textures took.
+        /// </summary>
+        public bool Verbose;
+
+        /// <summary>
         /// The client's texture filtering preference: Bilinear picks a mip level by distance without blending between levels, Trilinear blends them.
         /// </summary>
         public bool Trilinear = true;
@@ -173,6 +178,7 @@ void main()
             eyeLocation = gl.GetUniformLocation(program, "uEye");
             forwardLocation = gl.GetUniformLocation(program, "uForward");
 
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             var builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
             var terrain = new List<TerrainBlock>();
             for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
@@ -180,9 +186,14 @@ void main()
                     if (x >= 0 && x < 255 && y >= 0 && y < 255)
                         terrain.Add(builder.Build(x, y));
 
-            UploadTextures(builder.GetTextures());
+            var loaded = clock.ElapsedMilliseconds;
+            var textures = builder.GetTextures();
+            var merged = clock.ElapsedMilliseconds;
+            UploadTextures(textures);
             foreach (var block in terrain)
                 UploadBlock(block);
+            if (options.Verbose)
+                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {textures.Merged.Length} surfaces of {textures.MergedSize} px merged in {merged - loaded} ms, uploaded in {clock.ElapsedMilliseconds - merged} ms, {textures.Merged.Length * (long)textures.MergedSize * textures.MergedSize * 4 / 1048576} MB");
 
             position = options.CameraPosition ?? new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f);
             yaw = options.Yaw;
