@@ -32,34 +32,82 @@ namespace Mag_ACClient.Render
     /// </summary>
     public sealed unsafe class TerrainViewer
     {
+        private const int MaxColorLayers = 64;
+
         private const string VertexShader = @"#version 330 core
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
-layout(location = 3) in float aLayer;
+layout(location = 3) in vec2 aUvOverlay0;
+layout(location = 4) in vec2 aUvOverlay1;
+layout(location = 5) in vec2 aUvOverlay2;
+layout(location = 6) in vec2 aUvRoad0;
+layout(location = 7) in vec2 aUvRoad1;
+layout(location = 8) in vec4 aLayers0;
+layout(location = 9) in vec4 aLayers1;
+layout(location = 10) in vec2 aLayers2;
 uniform mat4 uViewProj;
 out vec3 vNormal;
-out vec2 vUv;
-flat out float vLayer;
+out vec2 vUv[6];
+flat out vec4 vLayers0;
+flat out vec4 vLayers1;
+flat out vec2 vLayers2;
 void main()
 {
     vNormal = aNormal;
-    vUv = aUv;
-    vLayer = aLayer;
+    vUv[0] = aUv;
+    vUv[1] = aUvOverlay0;
+    vUv[2] = aUvOverlay1;
+    vUv[3] = aUvOverlay2;
+    vUv[4] = aUvRoad0;
+    vUv[5] = aUvRoad1;
+    vLayers0 = aLayers0;
+    vLayers1 = aLayers1;
+    vLayers2 = aLayers2;
     gl_Position = uViewProj * vec4(aPosition, 1.0);
 }";
 
         private const string FragmentShader = @"#version 330 core
 in vec3 vNormal;
-in vec2 vUv;
-flat in float vLayer;
-uniform sampler2DArray uTextures;
+in vec2 vUv[6];
+flat in vec4 vLayers0;
+flat in vec4 vLayers1;
+flat in vec2 vLayers2;
+uniform sampler2DArray uColors;
+uniform sampler2DArray uAlphas;
+uniform float uTiling[64];
 out vec4 oColor;
+
+vec3 tile(vec2 uv, float layer)
+{
+    return texture(uColors, vec3(uv * uTiling[int(layer)], layer)).rgb;
+}
+
 void main()
 {
+    vec3 color = tile(vUv[0], vLayers0.x);
+
+    float overlays[3] = float[3](vLayers0.y, vLayers0.z, vLayers0.w);
+    float alphas[3] = float[3](vLayers1.x, vLayers1.y, vLayers1.z);
+    for (int i = 0; i < 3; i++)
+    {
+        if (overlays[i] >= 0.0)
+            color = mix(color, tile(vUv[1 + i], overlays[i]), texture(uAlphas, vec3(vUv[1 + i], alphas[i])).a);
+    }
+
+    float roadAlphas[2] = float[2](vLayers2.x, vLayers2.y);
+    if (vLayers1.w >= 0.0)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            if (roadAlphas[i] >= 0.0)
+                color = mix(color, tile(vUv[4 + i], vLayers1.w), texture(uAlphas, vec3(vUv[4 + i], roadAlphas[i])).a);
+        }
+    }
+
     vec3 sun = normalize(vec3(-0.4, -0.3, 0.85));
     float light = 0.35 + 0.65 * max(dot(normalize(vNormal), sun), 0.0);
-    oColor = vec4(texture(uTextures, vec3(vUv.x, 1.0 - vUv.y, vLayer)).rgb * light, 1.0);
+    oColor = vec4(color * light, 1.0);
 }";
 
         private readonly TerrainViewerOptions options;
@@ -68,7 +116,8 @@ void main()
         private GL gl;
         private IInputContext input;
         private uint program;
-        private uint textures;
+        private uint colorTextures;
+        private uint alphaTextures;
         private int viewProjLocation;
         private readonly List<(uint vao, uint vbo, int count)> blocks = new List<(uint, uint, int)>();
 
@@ -123,8 +172,7 @@ void main()
                 }
             }
 
-            var (size, layers) = builder.GetTextureLayers();
-            UploadTextures(size, layers);
+            UploadTextures(builder.GetTextures());
             foreach (var block in terrain)
                 UploadBlock(block);
 
@@ -194,7 +242,10 @@ void main()
 
             gl.UseProgram(program);
             gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
-            gl.BindTexture(TextureTarget.Texture2DArray, textures);
+            gl.ActiveTexture(TextureUnit.Texture0);
+            gl.BindTexture(TextureTarget.Texture2DArray, colorTextures);
+            gl.ActiveTexture(TextureUnit.Texture1);
+            gl.BindTexture(TextureTarget.Texture2DArray, alphaTextures);
 
             foreach (var (vao, _, count) in blocks)
             {
@@ -252,11 +303,29 @@ void main()
             return id;
         }
 
-        private void UploadTextures(int size, byte[][] layers)
+        private void UploadTextures(TerrainTextures textures)
         {
-            textures = gl.GenTexture();
-            gl.BindTexture(TextureTarget.Texture2DArray, textures);
-            gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.Rgba8, (uint)size, (uint)size, (uint)layers.Length, 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
+            if (textures.Colors.Length > MaxColorLayers)
+                throw new InvalidOperationException($"{textures.Colors.Length} terrain textures exceed the shader's {MaxColorLayers}.");
+
+            colorTextures = UploadArray(textures.ColorSize, textures.Colors, TextureWrapMode.Repeat);
+            alphaTextures = UploadArray(textures.AlphaSize, textures.Alphas, TextureWrapMode.ClampToEdge);
+
+            var tiling = new float[MaxColorLayers];
+            textures.Tiling.CopyTo(tiling, 0);
+
+            gl.UseProgram(program);
+            gl.Uniform1(gl.GetUniformLocation(program, "uColors"), 0);
+            gl.Uniform1(gl.GetUniformLocation(program, "uAlphas"), 1);
+            fixed (float* p = tiling)
+                gl.Uniform1(gl.GetUniformLocation(program, "uTiling"), (uint)tiling.Length, p);
+        }
+
+        private uint UploadArray(int size, byte[][] layers, TextureWrapMode wrap)
+        {
+            var id = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2DArray, id);
+            gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.Rgba8, (uint)size, (uint)size, (uint)Math.Max(layers.Length, 1), 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
 
             for (var i = 0; i < layers.Length; i++)
             {
@@ -267,8 +336,9 @@ void main()
             gl.GenerateMipmap(TextureTarget.Texture2DArray);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
-            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)wrap);
+            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)wrap);
+            return id;
         }
 
         private void UploadBlock(TerrainBlock block)
@@ -281,14 +351,22 @@ void main()
                 gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(block.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
 
             var stride = (uint)(TerrainBlock.FloatsPerVertex * sizeof(float));
-            gl.VertexAttribPointer(0, 3, VertexAttribPointerType.Float, false, stride, (void*)0);
-            gl.VertexAttribPointer(1, 3, VertexAttribPointerType.Float, false, stride, (void*)(3 * sizeof(float)));
-            gl.VertexAttribPointer(2, 2, VertexAttribPointerType.Float, false, stride, (void*)(6 * sizeof(float)));
-            gl.VertexAttribPointer(3, 1, VertexAttribPointerType.Float, false, stride, (void*)(8 * sizeof(float)));
-            for (uint i = 0; i < 4; i++)
-                gl.EnableVertexAttribArray(i);
+            Attribute(0, 3, 0, stride);
+            Attribute(1, 3, 3, stride);
+            Attribute(2, 2, 6, stride);
+            for (uint i = 0; i < 5; i++)
+                Attribute(3 + i, 2, 8 + (int)i * 2, stride);
+            Attribute(8, 4, 18, stride);
+            Attribute(9, 4, 22, stride);
+            Attribute(10, 2, 26, stride);
 
             blocks.Add((vao, vbo, block.VertexCount));
+        }
+
+        private void Attribute(uint index, int components, int floatOffset, uint stride)
+        {
+            gl.VertexAttribPointer(index, components, VertexAttribPointerType.Float, false, stride, (void*)(floatOffset * sizeof(float)));
+            gl.EnableVertexAttribArray(index);
         }
     }
 }

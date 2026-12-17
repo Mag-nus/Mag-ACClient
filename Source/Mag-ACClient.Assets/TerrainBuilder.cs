@@ -3,21 +3,47 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using ACE.DatLoader;
+using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 
 namespace Mag_ACClient.Assets
 {
     /// <summary>
-    /// Terrain of one landblock as triangles: x y z, normal, u v, texture layer (9 floats per vertex).
+    /// Terrain of one landblock as triangles. Every vertex carries the texture layers of its cell: the base terrain,
+    /// up to three terrain overlays blended in by alpha maps, and a road overlay with up to two alpha maps.
     /// </summary>
     public sealed class TerrainBlock
     {
-        public const int FloatsPerVertex = 9;
+        public const int Overlays = 3;
+        public const int RoadAlphas = 2;
+
+        /// <summary>
+        /// x y z, normal, base uv, an uv for each overlay and each road alpha, then the layers:
+        /// base, overlays, overlay alphas, road, road alphas (-1 for none).
+        /// </summary>
+        public const int FloatsPerVertex = 8 + (Overlays + RoadAlphas) * 2 + 1 + Overlays * 2 + 1 + RoadAlphas;
 
         public int BlockX;
         public int BlockY;
         public float[] Vertices;
         public int VertexCount => Vertices.Length / FloatsPerVertex;
+    }
+
+    /// <summary>
+    /// The terrain and alpha-map textures used by the blocks built so far, each set resampled to one size.
+    /// </summary>
+    public sealed class TerrainTextures
+    {
+        public int ColorSize;
+        public byte[][] Colors;
+
+        /// <summary>
+        /// How many times each color layer repeats across a cell.
+        /// </summary>
+        public float[] Tiling;
+
+        public int AlphaSize;
+        public byte[][] Alphas;
     }
 
     /// <summary>
@@ -32,32 +58,64 @@ namespace Mag_ACClient.Assets
 
         private const uint RoadType = 0x20;
 
+        // Corner uvs, SW SE NE NW, with v increasing to the south as in the retail client.
+        private static readonly Vector2[] CornerUvs = { new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 0) };
+
+        private sealed class CellSurface
+        {
+            public int Base;
+            public int[] Overlays = { -1, -1, -1 };
+            public int[] OverlayAlphas = { -1, -1, -1 };
+            public int[] OverlayRotations = new int[3];
+            public int Road = -1;
+            public int[] RoadAlphas = { -1, -1 };
+            public int[] RoadRotations = new int[2];
+        }
+
         private readonly RegionDesc region = DatManager.PortalDat.RegionDesc;
-        private readonly Dictionary<uint, uint> terrainTextures = new Dictionary<uint, uint>();
-        private readonly Dictionary<uint, int> layerByTexture = new Dictionary<uint, int>();
-        private readonly List<byte[]> layers = new List<byte[]>();
-        private readonly List<(int width, int height)> layerSizes = new List<(int, int)>();
+        private readonly TexMerge texMerge;
+        private readonly Dictionary<uint, TerrainTex> terrainTextures = new Dictionary<uint, TerrainTex>();
+        private readonly Dictionary<uint, int> colorLayers = new Dictionary<uint, int>();
+        private readonly List<(byte[] rgba, int width, int height, float tiling)> colors = new List<(byte[], int, int, float)>();
+        private readonly Dictionary<uint, int> alphaLayers = new Dictionary<uint, int>();
+        private readonly List<(byte[] rgba, int width, int height)> alphas = new List<(byte[], int, int)>();
+        private readonly Dictionary<uint, CellSurface> surfaces = new Dictionary<uint, CellSurface>();
 
         public TerrainBuilder()
         {
-            foreach (var desc in region.TerrainInfo.LandSurfaces.TexMerge.TerrainDesc)
-                terrainTextures[desc.TerrainType] = desc.TerrainTex.TexGID;
+            texMerge = region.TerrainInfo.LandSurfaces.TexMerge;
+            foreach (var desc in texMerge.TerrainDesc)
+                terrainTextures[desc.TerrainType] = desc.TerrainTex;
         }
 
-        /// <summary>
-        /// The terrain texture layers used so far, all resampled to the largest size.
-        /// </summary>
-        public (int size, byte[][] layers) GetTextureLayers()
+        public TerrainTextures GetTextures()
         {
-            var size = 1;
-            foreach (var (width, height) in layerSizes)
-                size = Math.Max(size, Math.Max(width, height));
+            var colorSize = 1;
+            foreach (var (_, width, height, _) in colors)
+                colorSize = Math.Max(colorSize, Math.Max(width, height));
 
-            var resampled = new byte[layers.Count][];
-            for (var i = 0; i < layers.Count; i++)
-                resampled[i] = Resample(layers[i], layerSizes[i].width, layerSizes[i].height, size);
+            var alphaSize = 1;
+            foreach (var (_, width, height) in alphas)
+                alphaSize = Math.Max(alphaSize, Math.Max(width, height));
 
-            return (size, resampled);
+            var textures = new TerrainTextures
+            {
+                ColorSize = colorSize,
+                Colors = new byte[colors.Count][],
+                Tiling = new float[colors.Count],
+                AlphaSize = alphaSize,
+                Alphas = new byte[alphas.Count][]
+            };
+
+            for (var i = 0; i < colors.Count; i++)
+            {
+                textures.Colors[i] = Resample(colors[i].rgba, colors[i].width, colors[i].height, colorSize);
+                textures.Tiling[i] = colors[i].tiling;
+            }
+            for (var i = 0; i < alphas.Count; i++)
+                textures.Alphas[i] = Resample(alphas[i].rgba, alphas[i].width, alphas[i].height, alphaSize);
+
+            return textures;
         }
 
         public TerrainBlock Build(int blockX, int blockY)
@@ -91,20 +149,20 @@ namespace Mag_ACClient.Assets
             {
                 for (var y = 0; y < BlockSide; y++)
                 {
-                    var layer = GetCellLayer(landblock, x, y);
+                    var surface = GetSurface(landblock, x, y);
 
                     // corners: SW, SE, NE, NW
-                    int sw = x * VertexDim + y, se = (x + 1) * VertexDim + y, ne = (x + 1) * VertexDim + y + 1, nw = x * VertexDim + y + 1;
+                    var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
 
                     if (IsSwToNeCut(blockX * BlockSide + x, blockY * BlockSide + y))
                     {
-                        AddTriangle(vertices, positions, normals, layer, (sw, 0, 0), (se, 1, 0), (ne, 1, 1));
-                        AddTriangle(vertices, positions, normals, layer, (sw, 0, 0), (ne, 1, 1), (nw, 0, 1));
+                        AddTriangle(vertices, positions, normals, corners, surface, 0, 1, 2);
+                        AddTriangle(vertices, positions, normals, corners, surface, 0, 2, 3);
                     }
                     else
                     {
-                        AddTriangle(vertices, positions, normals, layer, (sw, 0, 0), (se, 1, 0), (nw, 0, 1));
-                        AddTriangle(vertices, positions, normals, layer, (ne, 1, 1), (nw, 0, 1), (se, 1, 0));
+                        AddTriangle(vertices, positions, normals, corners, surface, 0, 1, 3);
+                        AddTriangle(vertices, positions, normals, corners, surface, 2, 3, 1);
                     }
                 }
             }
@@ -126,44 +184,307 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private int GetCellLayer(CellLandblock landblock, int x, int y)
+        /// <summary>
+        /// A cell's surface depends only on the terrain types and roads of its four corners, packed as the retail client's "palette code".
+        /// </summary>
+        private CellSurface GetSurface(CellLandblock landblock, int x, int y)
         {
-            var terrain = landblock.Terrain[x * VertexDim + y];
-            var corners = new[] { terrain, landblock.Terrain[(x + 1) * VertexDim + y], landblock.Terrain[(x + 1) * VertexDim + y + 1], landblock.Terrain[x * VertexDim + y + 1] };
+            var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
 
-            var allRoad = true;
-            foreach (var corner in corners)
-                allRoad &= CellLandblock.GetRoad(corner) != 0;
+            uint terrainBits = 0;
+            uint roadBits = 0;
+            for (var i = 0; i < 4; i++)
+            {
+                var terrain = landblock.Terrain[corners[i]];
+                terrainBits |= (uint)CellLandblock.GetType(terrain) << (15 - 5 * i);
+                roadBits |= (uint)CellLandblock.GetRoad(terrain) << (26 - 2 * i);
+            }
 
-            var type = allRoad ? RoadType : CellLandblock.GetType(terrain);
-            return GetLayer(terrainTextures.TryGetValue(type, out var textureId) ? textureId : terrainTextures[0]);
+            var pcode = 1u << 28 | roadBits | terrainBits;
+            if (!surfaces.TryGetValue(pcode, out var surface))
+                surfaces[pcode] = surface = BuildSurface(pcode);
+            return surface;
         }
 
-        private int GetLayer(uint textureId)
+        private CellSurface BuildSurface(uint pcode)
         {
-            if (layerByTexture.TryGetValue(textureId, out var layer))
+            var surface = new CellSurface();
+
+            var terrain = GetTerrainTextures(pcode, out var tcodes);
+
+            var allRoad = false;
+            var rcodes = GetRoadCodes(pcode, ref allRoad);
+            var roadTexture = GetTerrainTex(RoadType);
+
+            if (allRoad)
+            {
+                surface.Base = GetColorLayer(roadTexture);
+                return surface;
+            }
+
+            surface.Base = GetColorLayer(terrain[0]);
+
+            for (var i = 0; i < TerrainBlock.Overlays && tcodes[i] != 0; i++)
+            {
+                var alpha = FindTerrainAlpha(pcode, tcodes[i], out var rotation);
+                if (alpha == null)
+                    continue;
+
+                surface.Overlays[i] = GetColorLayer(terrain[i + 1]);
+                surface.OverlayAlphas[i] = GetAlphaLayer(alpha.TexGID);
+                surface.OverlayRotations[i] = rotation;
+            }
+
+            for (var i = 0; i < TerrainBlock.RoadAlphas && rcodes[i] != 0; i++)
+            {
+                var alpha = FindRoadAlpha(pcode, rcodes[i], out var rotation);
+                if (alpha == null)
+                    continue;
+
+                surface.Road = GetColorLayer(roadTexture);
+                surface.RoadAlphas[i] = GetAlphaLayer(alpha.RoadTexGID);
+                surface.RoadRotations[i] = rotation;
+            }
+
+            return surface;
+        }
+
+        private TerrainTex GetTerrainTex(uint type) => terrainTextures.TryGetValue(type, out var texture) ? texture : texMerge.TerrainDesc[0].TerrainTex;
+
+        /// <summary>
+        /// The textures for the four corner types of a cell, SW SE NE NW, with the corners each overlay covers as a bit mask (SW 1, SE 2, NE 4, NW 8).
+        /// </summary>
+        private TerrainTex[] GetTerrainTextures(uint pcode, out uint[] tcodes)
+        {
+            tcodes = new uint[3];
+            var types = new uint[] { pcode >> 15 & 0x1F, pcode >> 10 & 0x1F, pcode >> 5 & 0x1F, pcode & 0x1F };
+
+            for (var i = 0; i < 4; i++)
+            {
+                for (var j = i + 1; j < 4; j++)
+                {
+                    if (types[i] == types[j])
+                        return GetSharedTerrainTextures(types, tcodes, i);
+                }
+            }
+
+            // Four different types: each of the other three corners is an overlay.
+            for (var i = 0; i < 3; i++)
+                tcodes[i] = 1u << (i + 1);
+            return new[] { GetTerrainTex(types[0]), GetTerrainTex(types[1]), GetTerrainTex(types[2]), GetTerrainTex(types[3]) };
+        }
+
+        private TerrainTex[] GetSharedTerrainTextures(uint[] types, uint[] tcodes, int first)
+        {
+            var result = new TerrainTex[3];
+            var baseType = types[first];
+            uint secondType = 0;
+
+            result[0] = GetTerrainTex(baseType);
+
+            for (var k = 0; k < 4; k++)
+            {
+                if (types[k] == baseType)
+                    continue;
+
+                if (tcodes[0] == 0)
+                {
+                    tcodes[0] = 1u << k;
+                    secondType = types[k];
+                    result[1] = GetTerrainTex(secondType);
+                }
+                else
+                {
+                    if (secondType == types[k] && tcodes[0] == 1u << (k - 1))
+                        tcodes[0] += 1u << k;
+                    else
+                    {
+                        result[2] = GetTerrainTex(types[k]);
+                        tcodes[1] = 1u << k;
+                    }
+                    break;
+                }
+            }
+            return result;
+        }
+
+        private static uint[] GetRoadCodes(uint pcode, ref bool allRoad)
+        {
+            var rcodes = new uint[2];
+
+            uint mask = 0;
+            if ((pcode & 0xC000000) != 0)
+                mask = 1;
+            if ((pcode & 0x3000000) != 0)
+                mask |= 2;
+            if ((pcode & 0xC00000) != 0)
+                mask |= 4;
+            if ((pcode & 0x300000) != 0)
+                mask |= 8;
+
+            switch (mask)
+            {
+                case 0xF:
+                    allRoad = true;
+                    break;
+                case 0xE:
+                    rcodes[0] = 6;
+                    rcodes[1] = 12;
+                    break;
+                case 0xD:
+                    rcodes[0] = 9;
+                    rcodes[1] = 12;
+                    break;
+                case 0xB:
+                    rcodes[0] = 9;
+                    rcodes[1] = 3;
+                    break;
+                case 0x7:
+                    rcodes[0] = 3;
+                    rcodes[1] = 6;
+                    break;
+                case 0x0:
+                    break;
+                default:
+                    rcodes[0] = mask;
+                    break;
+            }
+            return rcodes;
+        }
+
+        /// <summary>
+        /// The retail client picks one of the alpha maps with a hash of the cell's palette code.
+        /// </summary>
+        private static int PickVariant(uint pcode, int count)
+        {
+            unchecked
+            {
+                var variant = (int)Math.Floor((uint)(1379576222u * pcode - 1372186442u) * 2.3283064e-10 * count);
+                return variant >= count ? 0 : variant;
+            }
+        }
+
+        private TerrainAlphaMap FindTerrainAlpha(uint pcode, uint tcode, out int rotation)
+        {
+            // Overlays on a single corner use the corner maps, on two corners the side maps.
+            var maps = tcode == 1 || tcode == 2 || tcode == 4 || tcode == 8 ? texMerge.CornerTerrainMaps : texMerge.SideTerrainMaps;
+            var alpha = maps[PickVariant(pcode, maps.Count)];
+
+            rotation = 0;
+            var code = alpha.TCode;
+            while (code != tcode)
+            {
+                code *= 2;
+                if (code >= 16)
+                    code -= 15;
+                if (++rotation >= 4)
+                    return null;
+            }
+            return alpha;
+        }
+
+        private RoadAlphaMap FindRoadAlpha(uint pcode, uint rcode, out int rotation)
+        {
+            rotation = 0;
+            var count = texMerge.RoadMaps.Count;
+            if (count == 0)
+                return null;
+
+            var start = PickVariant(pcode, count);
+            for (var i = 0; i < count; i++)
+            {
+                var alpha = texMerge.RoadMaps[(i + start) % count];
+                var code = alpha.RCode;
+                for (var j = 0; j < 4; j++)
+                {
+                    if (code == rcode)
+                    {
+                        rotation = j;
+                        return alpha;
+                    }
+                    code *= 2;
+                    if (code >= 16)
+                        code -= 15;
+                }
+            }
+            return null;
+        }
+
+        private int GetColorLayer(TerrainTex tex)
+        {
+            if (colorLayers.TryGetValue(tex.TexGID, out var layer))
                 return layer;
 
-            var id = textureId;
-            if (id >> 24 == 0x05)
-                id = DatManager.PortalDat.ReadFromDat<SurfaceTexture>(id).Textures[0];
-
-            var texture = DatManager.PortalDat.ReadFromDat<Texture>(id);
-            layer = layers.Count;
-            layers.Add(TextureDecoder.ToRgba(texture));
-            layerSizes.Add((texture.Width, texture.Height));
-            layerByTexture[textureId] = layer;
+            var texture = ReadTexture(tex.TexGID);
+            layer = colors.Count;
+            colors.Add((TextureDecoder.ToRgba(texture), texture.Width, texture.Height, tex.TexTiling));
+            colorLayers[tex.TexGID] = layer;
             return layer;
         }
 
-        private static void AddTriangle(List<float> vertices, Vector3[] positions, Vector3[] normals, int layer, (int index, float u, float v) a, (int index, float u, float v) b, (int index, float u, float v) c)
+        private int GetAlphaLayer(uint textureId)
         {
-            foreach (var (index, u, v) in new[] { a, b, c })
+            if (alphaLayers.TryGetValue(textureId, out var layer))
+                return layer;
+
+            var texture = ReadTexture(textureId);
+            layer = alphas.Count;
+            alphas.Add((TextureDecoder.ToRgba(texture), texture.Width, texture.Height));
+            alphaLayers[textureId] = layer;
+            return layer;
+        }
+
+        /// <summary>
+        /// A surface texture lists the same image at several resolutions; the high-resolution dat has priority, as in the retail client.
+        /// </summary>
+        private static Texture ReadTexture(uint id)
+        {
+            if (id >> 24 != 0x05)
+                return DatManager.PortalDat.ReadFromDat<Texture>(id);
+
+            foreach (var textureId in DatManager.PortalDat.ReadFromDat<SurfaceTexture>(id).Textures)
             {
+                if (DatManager.HighResDat != null && DatManager.HighResDat.AllFiles.ContainsKey(textureId))
+                    return DatManager.HighResDat.ReadFromDat<Texture>(textureId);
+                if (DatManager.PortalDat.AllFiles.ContainsKey(textureId))
+                    return DatManager.PortalDat.ReadFromDat<Texture>(textureId);
+            }
+            throw new InvalidOperationException($"Surface texture {id:X8} has no texture in the dats.");
+        }
+
+        private static void AddTriangle(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int a, int b, int c)
+        {
+            foreach (var corner in new[] { a, b, c })
+            {
+                var index = corners[corner];
                 var p = positions[index];
                 var n = normals[index];
-                vertices.AddRange(new[] { p.X, p.Y, p.Z, n.X, n.Y, n.Z, u, v, layer });
+                var uv = CornerUvs[corner];
+
+                vertices.AddRange(new[] { p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y });
+
+                // An overlay rotated by r puts the uv of the corner r steps back on this corner.
+                foreach (var rotation in surface.OverlayRotations)
+                    AddUv(vertices, corner, rotation);
+                foreach (var rotation in surface.RoadRotations)
+                    AddUv(vertices, corner, rotation);
+
+                vertices.Add(surface.Base);
+                foreach (var layer in surface.Overlays)
+                    vertices.Add(layer);
+                foreach (var layer in surface.OverlayAlphas)
+                    vertices.Add(layer);
+                vertices.Add(surface.Road);
+                foreach (var layer in surface.RoadAlphas)
+                    vertices.Add(layer);
             }
+        }
+
+        private static void AddUv(List<float> vertices, int corner, int rotation)
+        {
+            var uv = CornerUvs[(corner + 4 - rotation) % 4];
+            vertices.Add(uv.X);
+            vertices.Add(uv.Y);
         }
 
         private static byte[] Resample(byte[] rgba, int width, int height, int size)
