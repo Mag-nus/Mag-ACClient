@@ -1,0 +1,170 @@
+using System;
+
+using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.Assets
+{
+    /// <summary>
+    /// Decodes a dat <see cref="Texture"/> to raw RGBA pixels, top row first, without System.Drawing.
+    /// </summary>
+    public static class TextureDecoder
+    {
+        public static byte[] ToRgba(Texture texture)
+        {
+            var width = texture.Width;
+            var height = texture.Height;
+            var src = texture.SourceData;
+            var rgba = new byte[width * height * 4];
+
+            switch (texture.Format)
+            {
+                case SurfacePixelFormat.PFID_DXT1:
+                case SurfacePixelFormat.PFID_DXT3:
+                case SurfacePixelFormat.PFID_DXT5:
+                    DecodeBlocks(texture.Format, src, width, height, rgba);
+                    break;
+                case SurfacePixelFormat.PFID_R8G8B8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 3)
+                        SetPixel(rgba, i, src[p + 2], src[p + 1], src[p], 255);
+                    break;
+                case SurfacePixelFormat.PFID_CUSTOM_LSCAPE_R8G8B8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 3)
+                        SetPixel(rgba, i, src[p], src[p + 1], src[p + 2], 255);
+                    break;
+                case SurfacePixelFormat.PFID_A8R8G8B8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                        SetPixel(rgba, i, src[p + 2], src[p + 1], src[p], src[p + 3]);
+                    break;
+                case SurfacePixelFormat.PFID_A8:
+                case SurfacePixelFormat.PFID_CUSTOM_LSCAPE_ALPHA:
+                    for (var i = 0; i < width * height; i++)
+                        SetPixel(rgba, i, src[i], src[i], src[i], src[i]);
+                    break;
+                case SurfacePixelFormat.PFID_R5G6B5:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 2)
+                    {
+                        var (r, g, b) = Unpack565((ushort)(src[p] | src[p + 1] << 8));
+                        SetPixel(rgba, i, r, g, b, 255);
+                    }
+                    break;
+                case SurfacePixelFormat.PFID_A4R4G4B4:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 2)
+                    {
+                        var v = src[p] | src[p + 1] << 8;
+                        SetPixel(rgba, i, (byte)((v >> 8 & 0xF) * 17), (byte)((v >> 4 & 0xF) * 17), (byte)((v & 0xF) * 17), (byte)((v >> 12 & 0xF) * 17));
+                    }
+                    break;
+                case SurfacePixelFormat.PFID_INDEX16:
+                case SurfacePixelFormat.PFID_P8:
+                    var palette = DatManager.PortalDat.ReadFromDat<Palette>(texture.DefaultPaletteId.Value);
+                    var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
+                    for (var i = 0; i < width * height; i++)
+                    {
+                        var color = palette.Colors[wide ? src[i * 2] | src[i * 2 + 1] << 8 : src[i]];
+                        SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, (byte)(color >> 24));
+                    }
+                    break;
+                default:
+                    throw new NotSupportedException($"Texture {texture.Id:X8} has the unsupported pixel format {texture.Format}.");
+            }
+
+            return rgba;
+        }
+
+        private static void SetPixel(byte[] rgba, int index, byte r, byte g, byte b, byte a)
+        {
+            var p = index * 4;
+            rgba[p] = r;
+            rgba[p + 1] = g;
+            rgba[p + 2] = b;
+            rgba[p + 3] = a;
+        }
+
+        private static (byte, byte, byte) Unpack565(ushort value)
+        {
+            var r = value >> 11;
+            var g = value >> 5 & 0x3F;
+            var b = value & 0x1F;
+            return ((byte)(r << 3 | r >> 2), (byte)(g << 2 | g >> 4), (byte)(b << 3 | b >> 2));
+        }
+
+        private static void DecodeBlocks(SurfacePixelFormat format, byte[] src, int width, int height, byte[] rgba)
+        {
+            var blockSize = format == SurfacePixelFormat.PFID_DXT1 ? 8 : 16;
+            var blocksX = (width + 3) / 4;
+            var blocksY = (height + 3) / 4;
+            var colors = new (byte r, byte g, byte b, byte a)[4];
+            var alphas = new byte[16];
+
+            for (var by = 0; by < blocksY; by++)
+            {
+                for (var bx = 0; bx < blocksX; bx++)
+                {
+                    var block = (by * blocksX + bx) * blockSize;
+                    var color = format == SurfacePixelFormat.PFID_DXT1 ? block : block + 8;
+
+                    var c0 = (ushort)(src[color] | src[color + 1] << 8);
+                    var c1 = (ushort)(src[color + 2] | src[color + 3] << 8);
+                    var (r0, g0, b0) = Unpack565(c0);
+                    var (r1, g1, b1) = Unpack565(c1);
+                    colors[0] = (r0, g0, b0, 255);
+                    colors[1] = (r1, g1, b1, 255);
+
+                    // Only DXT1 has the three-color mode with transparency; DXT3 and DXT5 always interpolate four colors.
+                    if (c0 > c1 || format != SurfacePixelFormat.PFID_DXT1)
+                    {
+                        colors[2] = ((byte)((2 * r0 + r1) / 3), (byte)((2 * g0 + g1) / 3), (byte)((2 * b0 + b1) / 3), 255);
+                        colors[3] = ((byte)((r0 + 2 * r1) / 3), (byte)((g0 + 2 * g1) / 3), (byte)((b0 + 2 * b1) / 3), 255);
+                    }
+                    else
+                    {
+                        colors[2] = ((byte)((r0 + r1) / 2), (byte)((g0 + g1) / 2), (byte)((b0 + b1) / 2), 255);
+                        colors[3] = (0, 0, 0, 0);
+                    }
+
+                    if (format == SurfacePixelFormat.PFID_DXT3)
+                    {
+                        for (var i = 0; i < 16; i++)
+                            alphas[i] = (byte)((src[block + i / 2] >> (i % 2 * 4) & 0xF) * 17);
+                    }
+                    else if (format == SurfacePixelFormat.PFID_DXT5)
+                    {
+                        var a0 = src[block];
+                        var a1 = src[block + 1];
+                        long bits = 0;
+                        for (var i = 0; i < 6; i++)
+                            bits |= (long)src[block + 2 + i] << (8 * i);
+
+                        for (var i = 0; i < 16; i++)
+                        {
+                            var code = (int)(bits >> (3 * i) & 7);
+                            alphas[i] = code switch
+                            {
+                                0 => a0,
+                                1 => a1,
+                                _ when a0 > a1 => (byte)(((8 - code) * a0 + (code - 1) * a1) / 7),
+                                6 => 0,
+                                7 => 255,
+                                _ => (byte)(((6 - code) * a0 + (code - 1) * a1) / 5)
+                            };
+                        }
+                    }
+
+                    var indices = (uint)(src[color + 4] | src[color + 5] << 8 | src[color + 6] << 16 | src[color + 7] << 24);
+                    for (var i = 0; i < 16; i++)
+                    {
+                        var x = bx * 4 + i % 4;
+                        var y = by * 4 + i / 4;
+                        if (x >= width || y >= height)
+                            continue;
+
+                        var c = colors[(indices >> (2 * i)) & 3];
+                        SetPixel(rgba, y * width + x, c.r, c.g, c.b, format == SurfacePixelFormat.PFID_DXT1 ? c.a : alphas[i]);
+                    }
+                }
+            }
+        }
+    }
+}

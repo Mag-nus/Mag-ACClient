@@ -13,6 +13,15 @@ This file lives in the fork (`bDekaru/Mag-ACClient`). Upstream (`Mag-nus/Mag-ACC
 - Toggles: every non-retail behavior sits behind one named option with retail as the default.
 - Code style matches the ClassicACE server (same formatting and comment rules), so server and client code read alike.
 
+## Rendering stack decision (2026-12-17)
+
+Checked against NuGet and GitHub: Silk.NET 2.23.0 (2026-01-23) is stable but releases rarely (14 months between 2.22 and 2.23) and its 3.0 rewrite has no preview yet; OpenTK 4.9.4 is stable with 5.0 in pre-release; `ppy.SDL3-CS` is actively maintained by the osu! team; Veldrid is dormant; Vortice is Windows-only. Retail is a D3D7/9-era, mostly fixed-function renderer, so OpenGL 3.3 core is enough and SDL_GPU or WebGPU would add shader cross-compilation for no gain.
+
+- Windowing, input, the GL context, audio and rendering sit behind our own small interfaces, so the library can change cheaply.
+- Silk.NET 2.23: `OpenGL` and `OpenAL`. Windowing for milestone 0: Silk.NET windowing (GLFW).
+- The spike also tries `ppy.SDL3-CS` as an alternative window and input backend and checks that `Silk.NET.OpenGL` runs on a context created by SDL3. SDL3 is preferred if it behaves better (IME, controllers, high DPI, Linux/Wayland).
+- Not used: Veldrid, Vortice. SDL_GPU and WebGPU are revisited only if a concrete need appears.
+
 ## Project layout (proposed)
 
 | Project | Contents | Depends on |
