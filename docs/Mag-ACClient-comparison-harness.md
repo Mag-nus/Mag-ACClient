@@ -75,6 +75,18 @@ Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over th
 | EoR client and dats | 5 | 11 to 19 | 47 to 70 % (53 to 86 % blurred) |
 
 The difference images show the ground as dark (close), and the remaining differences in two places: the buildings and other objects, and the distant hills, where the retail picture has distance fog or haze and a sky-coloured tint that ours does not draw yet. The EoR figures are higher partly because its lighting (sun, ambient, warmer tint) is not ported: ours uses a fixed sun. Fog, lighting and the sky are the next terrain-side items.
+
+## How the CustomDM client's terrain differs from EoR
+
+The list of what the CustomDM client changes is `ACE.ClientPatcher/ClientPatches.md` in the ClassicACE repository (the patches are in `Patches/Data/*.json`; the terrain ones are `09-detail-textures.json`, section "Texture detail options"). Together with the dats (the CustomDM ground dat has `BaseTexSize` 128 and terrain tiling 1, EoR 1024 and 2), these are the terrain differences to reproduce as the second look, each as an option:
+
+- **The merge size and the detail menu.** The retail client merges each cell's textures in software into a buffer of `BaseTexSize >> shift / size` texels (the landscape and environment texture detail setting, `LandTextureScale`); the CustomDM client's menu is Full, 1/2, 1/4, 1/8 (shifts 0 to 4, table 0,1,2,4; the "1/8" entry is really 1/16, 8 px of the 128 px merge, as in the 2005 client), where stock EoR has five levels and a restart notice.
+- **The 2005 tile sampling** (`ImgTex::TileCSI`): when the merge buffer is smaller than tiling times the texture width it samples every n-th texel (nearest, no filtering), when larger it repeats the texture; stock EoR clips the ground at lower detail instead.
+- **The overlay terrain image** (`ImgTex::MergeTexture`) is sampled across the whole texture at lower detail (stock crops it to its top-left corner).
+- **Landscape detail textures** have their own checkbox, on by default (stock EoR never turns them on for the landscape); the detail texture and its tiling differ in the dats (see above).
+- The environment setting also coarsens detail textures in stock EoR (`RenderTexture::DropUnwantedLevels`, 0x44C550, drops 1 to 4 top mip levels).
+
+What this means for us: the "texture grain" difference left in the numeric diff is this software merge. The next step on the terrain is to build the merged cell textures the way the client does (per surface: tile the base texture with the above sampling, merge each overlay through its alpha map with the integer blend; Dereth's `core/terrain/src/land/merge.rs` has the algorithm, with its notes on what is still unverified), then let the GPU filter them, with the detail level, the merge size and the sampling rule as options for EoR and for the CustomDM look.
 ## Next
 
 1. Mask the objects too (hide the ones the client can hide, or take a second retail picture without them), and match the texture grain (the software merge size).
