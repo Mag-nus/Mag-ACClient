@@ -291,7 +291,7 @@ void main()
                 objectLayer = new ObjectLayer(gl, options.Trilinear);
                 if (indoorDraws != null)
                     foreach (var draw in indoorDraws)
-                        objectLayer.Add(draw);
+                        objectLayer.AddViewerIndoor(draw);
 
                 if (!indoorOnly)
                     for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
@@ -300,6 +300,8 @@ void main()
                                 foreach (var draw in objectBuilder.Build(x, y, !(isIndoor && x == options.BlockX && y == options.BlockY)))
                                     objectLayer.Add(draw);
 
+                objectLayer.AddDynamicObjects(objectBuilder.DynamicObjects, objectBuilder.BuildGfxDraws);
+                objectLayer.AddDynamicObjects(objectBuilder.ViewerIndoorDynamicObjects, objectBuilder.BuildGfxDraws, viewerIndoor: true);
                 objectLayer.SetPointLights(objectBuilder.Lights);
 
                 if (!indoorOnly && options.SkyGroup != null && options.SkyObjects)
@@ -473,6 +475,11 @@ void main()
             objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
             if (!indoorOnly)
                 objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
+
+            // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before drawing the viewer's own rooms so terrain never covers basements.
+            if (!indoorOnly && (options.CameraCell & 0xFFFF) >= 0x0100)
+                gl.Clear(ClearBufferMask.DepthBufferBit);
+            objectLayer?.RenderViewerIndoor(viewProjection, position, options.Sky, indoorOnly);
 
             if (options.ScreenshotPath != null && !screenshotTaken)
             {

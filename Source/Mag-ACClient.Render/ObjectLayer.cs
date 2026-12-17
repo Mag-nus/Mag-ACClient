@@ -113,7 +113,11 @@ void main()
         private readonly bool trilinear;
         private readonly uint program;
         private readonly List<Draw> draws = new List<Draw>();
+        private readonly List<Draw> viewerIndoorDraws = new List<Draw>();
         private readonly List<Draw> skyDraws = new List<Draw>();
+        private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
+        private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
+        private readonly List<DynamicObject> viewerIndoorDynamicObjects = new List<DynamicObject>();
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
@@ -123,6 +127,42 @@ void main()
         {
             pointLights.Clear();
             pointLights.AddRange(lights);
+        }
+
+        /// <summary>
+        /// Registers a viewer-cell indoor draw (drawn after a Z-buffer clear when standing inside a SeenOutside building, so terrain cannot cover basements).
+        /// </summary>
+        public void AddViewerIndoor(ObjectDraw draw)
+        {
+            var created = CreateDraw(draw, null);
+            if (created != null)
+                viewerIndoorDraws.Add(created);
+        }
+
+        /// <summary>
+        /// Registers dynamic DIDDegrade / billboarded objects and uploads their shared GfxObj meshes once.
+        /// </summary>
+        public void AddDynamicObjects(IEnumerable<DynamicObject> objects, Func<uint, List<ObjectDraw>> buildGfx, bool viewerIndoor = false)
+        {
+            var listTarget = viewerIndoor ? viewerIndoorDynamicObjects : dynamicObjects;
+            foreach (var obj in objects)
+            {
+                listTarget.Add(obj);
+                foreach (var band in obj.Bands)
+                {
+                    if (band.GfxId == 0 || sharedGfxDraws.ContainsKey(band.GfxId))
+                        continue;
+
+                    var list = new List<Draw>();
+                    foreach (var d in buildGfx(band.GfxId))
+                    {
+                        var created = CreateDraw(d, null);
+                        if (created != null)
+                            list.Add(created);
+                    }
+                    sharedGfxDraws[band.GfxId] = list;
+                }
+            }
         }
 
         public int DrawCount => draws.Count;
@@ -155,8 +195,22 @@ void main()
 
         private void Add(ObjectDraw draw, SkyPiece piece)
         {
-            if (draw.VertexCount == 0)
+            var created = CreateDraw(draw, piece);
+            if (created == null)
                 return;
+
+            (piece == null ? draws : skyDraws).Add(created);
+            if (piece != null && piece.TexVelocity != Vector2.Zero)
+            {
+                texTotals.TryAdd(piece.ModelId, Vector2.Zero);
+                texVelocities[piece.ModelId] = piece.TexVelocity;
+            }
+        }
+
+        private Draw CreateDraw(ObjectDraw draw, SkyPiece piece)
+        {
+            if (draw.VertexCount == 0)
+                return null;
 
             var vao = gl.GenVertexArray();
             var vbo = gl.GenBuffer();
@@ -173,12 +227,7 @@ void main()
             if (!textures.TryGetValue(draw.Surface, out var texture))
                 textures[draw.Surface] = texture = Upload(draw.Surface);
 
-            (piece == null ? draws : skyDraws).Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece, Indoor = draw.Indoor });
-            if (piece != null && piece.TexVelocity != Vector2.Zero)
-            {
-                texTotals.TryAdd(piece.ModelId, Vector2.Zero);
-                texVelocities[piece.ModelId] = piece.TexVelocity;
-            }
+            return new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece, Indoor = draw.Indoor };
         }
 
         /// <summary>
@@ -218,20 +267,154 @@ void main()
 
         public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false)
         {
-            if (draws.Count == 0)
+            if (draws.Count == 0 && dynamicObjects.Count == 0)
                 return;
 
             Begin(viewProjection, eye, sky, false, indoorOnly);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             DrawList(draws, false, null);
+            DrawDynamic(dynamicObjects, false, eye);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
             DrawList(draws, true, null);
+            DrawDynamic(dynamicObjects, true, eye);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
+        }
+
+        /// <summary>
+        /// Draws the viewer's own indoor EnvCells after clearing the depth buffer (retail PView::DrawCells Clear(4) for SeenOutside buildings).
+        /// </summary>
+        public void RenderViewerIndoor(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly)
+        {
+            if (viewerIndoorDraws.Count == 0 && viewerIndoorDynamicObjects.Count == 0)
+                return;
+
+            Begin(viewProjection, eye, sky, false, indoorOnly);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            DrawList(viewerIndoorDraws, false, null);
+            DrawDynamic(viewerIndoorDynamicObjects, false, eye);
+
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            DrawList(viewerIndoorDraws, true, null);
+            DrawDynamic(viewerIndoorDynamicObjects, true, eye);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+            gl.Disable(EnableCap.CullFace);
+        }
+
+        // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
+        private void DrawDynamic(List<DynamicObject> objects, bool translucent, Vector3 eye)
+        {
+            if (objects.Count == 0)
+                return;
+
+            const float degradeDistance = 50f;
+            const float bias = 1f;
+            foreach (var obj in objects)
+            {
+                // Retail viewer_heading points away from the viewer (obj - eye) so billboard front faces (-Y) face the camera.
+                var fromEye = obj.WorldOrigin - eye;
+                var rawDist = fromEye.Length();
+                var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
+                if (!obj.Indoor)
+                {
+                    // Outdoors past 50 m, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
+                    var dx = MathF.Floor(obj.WorldOrigin.X / 24f) * 24f + 12f - eye.X;
+                    var dy = MathF.Floor(obj.WorldOrigin.Y / 24f) * 24f + 12f - eye.Y;
+                    var d2d = MathF.Sqrt(dx * dx + dy * dy);
+                    if (d2d > degradeDistance)
+                    {
+                        rawDist = d2d;
+                        target = new Vector3(dx / d2d, dy / d2d, 0f);
+                    }
+                }
+
+                var scaledDist = obj.Scale.Z > 0.001f ? rawDist / obj.Scale.Z : rawDist;
+                var d = MathF.Abs(scaledDist) - degradeDistance;
+                if (d < 0f)
+                    d = 0f;
+
+                var band = obj.Bands[obj.Bands.Length - 1];
+                for (var i = 0; i < obj.Bands.Length; i++)
+                {
+                    var b = obj.Bands[i];
+                    var threshold = bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * bias : b.IdealDist - (b.IdealDist - b.MaxDist) * bias;
+                    if (d < threshold)
+                    {
+                        band = b;
+                        break;
+                    }
+                }
+
+                if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
+                    continue;
+
+                var model = BuildBillboardMatrix(obj.WorldOrigin, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                foreach (var draw in meshDraws)
+                {
+                    draw.Indoor = obj.Indoor;
+                    DrawOne(draw, translucent, null);
+                }
+            }
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+        }
+
+        private static Matrix4x4 BuildBillboardMatrix(Vector3 origin, Quaternion orientation, Vector3 scale, int mode, Vector3 target)
+        {
+            var rot = Matrix4x4.CreateFromQuaternion(orientation);
+            if (mode == 2)
+            {
+                // Full billboard: align local +Y away from viewer so front faces (-Y) face the camera, keeping +Z upright.
+                var y = target;
+                var x = Vector3.Cross(y, Vector3.UnitZ);
+                if (x.LengthSquared() < 1e-6f)
+                    x = Vector3.UnitX;
+                else
+                    x = Vector3.Normalize(x);
+                var z = Vector3.Cross(x, y);
+                rot = new Matrix4x4(x.X, x.Y, x.Z, 0, y.X, y.Y, y.Z, 0, z.X, z.Y, z.Z, 0, 0, 0, 0, 1);
+            }
+            else if (mode >= 3 && mode <= 5)
+            {
+                // Retail rotate_around_axis_to_vector (axis 0=X, 1=Y, 2=Z; mode 5 = upright foliage card).
+                var axis = mode - 3;
+                var rows = new[]
+                {
+                    new Vector3(rot.M11, rot.M12, rot.M13),
+                    new Vector3(rot.M21, rot.M22, rot.M23),
+                    new Vector3(rot.M31, rot.M32, rot.M33)
+                };
+                int[] next = { 2, 0, 1 };
+                var a = rows[axis];
+                var p = target - a * Vector3.Dot(a, target);
+                if (p.LengthSquared() > 1e-8f)
+                {
+                    p = Vector3.Normalize(p);
+                    if (MathF.Abs(Vector3.Dot(p, a)) <= 0.001f)
+                    {
+                        var n1 = next[axis];
+                        var n2 = next[n1];
+                        rows[n1] = p;
+                        rows[n2] = Vector3.Cross(p, a);
+                        rot = new Matrix4x4(
+                            rows[0].X, rows[0].Y, rows[0].Z, 0,
+                            rows[1].X, rows[1].Y, rows[1].Z, 0,
+                            rows[2].X, rows[2].Y, rows[2].Z, 0,
+                            0, 0, 0, 1);
+                    }
+                }
+            }
+
+            return Matrix4x4.CreateScale(scale) * rot * Matrix4x4.CreateTranslation(origin);
         }
 
         private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false)
@@ -278,11 +461,15 @@ void main()
         private void DrawList(List<Draw> list, bool? translucent, bool? skyAfter)
         {
             foreach (var draw in list)
-            {
-                var surface = draw.Surface;
-                var piece = draw.Piece;
-                if (skyAfter != null && piece != null && piece.After != skyAfter.Value)
-                    continue;
+                DrawOne(draw, translucent, skyAfter);
+        }
+
+        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter)
+        {
+            var surface = draw.Surface;
+            var piece = draw.Piece;
+            if (skyAfter != null && piece != null && piece.After != skyAfter.Value)
+                return;
                 var flags = surface.Flags;
                 var alpha = surface.Alpha;
                 var materialAlpha = piece != null && piece.Transparent >= 0f;
@@ -348,7 +535,7 @@ void main()
 
                 var depthWrite = alphaTest || !blend;
                 if (translucent != null && depthWrite == translucent.Value)
-                    continue;
+                    return;
 
                 if (blend)
                 {
@@ -383,7 +570,6 @@ void main()
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)wrap);
                 gl.BindVertexArray(draw.Vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
-            }
         }
 
         private readonly Dictionary<string, int> locations = new Dictionary<string, int>();
@@ -429,7 +615,7 @@ void main()
 
         public void Dispose()
         {
-            foreach (var draw in draws.Concat(skyDraws))
+            foreach (var draw in draws.Concat(viewerIndoorDraws).Concat(skyDraws).Concat(sharedGfxDraws.Values.SelectMany(l => l)))
             {
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);

@@ -60,6 +60,30 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
+    /// One level of a retail GfxObjDegradeInfo chain: distance thresholds, billboarding mode (1..5), and the GfxObj id (0 = draw nothing).
+    /// </summary>
+    public readonly struct DegradeBand
+    {
+        public uint GfxId { get; init; }
+        public int Mode { get; init; }
+        public float MinDist { get; init; }
+        public float IdealDist { get; init; }
+        public float MaxDist { get; init; }
+    }
+
+    /// <summary>
+    /// A placed part whose GfxObj has a multi-level DIDDegrade chain or billboard mode (2..5), evaluated per frame against the camera.
+    /// </summary>
+    public sealed class DynamicObject
+    {
+        public Vector3 WorldOrigin;
+        public Quaternion WorldOrientation;
+        public Vector3 Scale;
+        public bool Indoor;
+        public DegradeBand[] Bands;
+    }
+
+    /// <summary>
     /// The triangles of one surface in a landblock's static objects, in world space: x y z, normal, uv (8 floats per vertex).
     /// </summary>
     public sealed class ObjectDraw
@@ -89,14 +113,35 @@ namespace Mag_ACClient.Assets
 
         private readonly TerrainBuilder terrain;
         private readonly Dictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new Dictionary<uint, Dictionary<uint, List<float>>>();
-        private readonly Dictionary<uint, uint> degradeCache = new Dictionary<uint, uint>();
+        private readonly Dictionary<uint, DegradeBand[]> degradeBands = new Dictionary<uint, DegradeBand[]>();
         private readonly Dictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new Dictionary<uint, ACE.DatLoader.FileTypes.Environment>();
         private readonly Dictionary<uint, ObjectSurface> surfaces = new Dictionary<uint, ObjectSurface>();
 
         /// <summary>
-        /// Point lights collected from the SetupModels placed by <see cref="Build"/> and <see cref="BuildIndoor"/>.
+        /// Point lights collected from the SetupModels placed in EnvCells.
         /// </summary>
         public List<PointLight> Lights { get; } = new List<PointLight>();
+
+        /// <summary>
+        /// Placed parts with multi-level DIDDegrade chains or billboard modes (2..5), resolved per frame by <see cref="ObjectLayer"/>.
+        /// </summary>
+        public List<DynamicObject> DynamicObjects { get; } = new List<DynamicObject>();
+
+        /// <summary>
+        /// Dynamic parts belonging to the viewer's own indoor EnvCells (drawn after the SeenOutside depth clear).
+        /// </summary>
+        public List<DynamicObject> ViewerIndoorDynamicObjects { get; } = new List<DynamicObject>();
+
+        /// <summary>
+        /// Local-space triangles of a single GfxObj grouped by surface, used by the renderer to upload shared meshes for <see cref="DynamicObjects"/>.
+        /// </summary>
+        public List<ObjectDraw> BuildGfxDraws(uint gfxId)
+        {
+            var draws = new List<ObjectDraw>();
+            foreach (var (surfaceId, vertices) in GetGfxMesh(gfxId))
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
+            return draws;
+        }
 
         /// <summary>
         /// The triangles of a model in its own space, grouped by surface (for the sky objects, which are placed by the sky code).
@@ -131,11 +176,11 @@ namespace Mag_ACClient.Assets
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false, DynamicObjects);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false);
+                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false, DynamicObjects);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -197,7 +242,7 @@ namespace Mag_ACClient.Assets
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
                 AddEnvCellGeometry(groups, cell, blockOrigin);
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, ViewerIndoorDynamicObjects);
             }
 
             foreach (var (surfaceId, vertices) in groups)
@@ -261,7 +306,7 @@ namespace Mag_ACClient.Assets
 
                 // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects);
             }
         }
 
@@ -310,31 +355,66 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale, bool collectLights)
+        private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale, bool collectLights, List<DynamicObject> dynamicTarget = null)
         {
             var parts = GetParts(modelId, frame, blockOrigin, collectLights);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
-                var resolved = ResolveDegrade(gfxId);
-                if (resolved == 0)
-                    continue;
-
-                foreach (var (surfaceId, local) in GetGfxMesh(resolved))
+                var bands = GetDegradeBands(gfxId);
+                if (bands != null)
                 {
-                    if (!groups.TryGetValue(surfaceId, out var list))
-                        groups[surfaceId] = list = new List<float>();
+                    // Skip objects whose bands all resolve to 0 (collision-only markers).
+                    var firstId = 0u;
+                    foreach (var b in bands)
+                        if (b.GfxId != 0)
+                        {
+                            firstId = b.GfxId;
+                            break;
+                        }
+                    if (firstId == 0)
+                        continue;
 
-                    for (var i = 0; i < local.Count; i += ObjectDraw.FloatsPerVertex)
+                    // Multi-level degrade chains or billboarded parts (modes 2..5) are evaluated per frame against the camera.
+                    if (dynamicTarget != null && (bands.Length > 1 || bands[0].Mode != 1))
                     {
-                        var p = new Vector3(local[i], local[i + 1], local[i + 2]) * scale;
-                        var n = new Vector3(local[i + 3], local[i + 4], local[i + 5]);
-                        p = (Vector3.Transform(p, partOrientation) + partOrigin) * objectScale;
-                        n = Vector3.Transform(n, partOrientation);
-                        p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
-                        n = Vector3.Transform(n, frame.Orientation);
-                        list.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, local[i + 6], local[i + 7]]);
+                        var worldOrigin = Vector3.Transform(partOrigin * objectScale, frame.Orientation) + frame.Origin + blockOrigin;
+                        var worldOrientation = Quaternion.Concatenate(partOrientation, frame.Orientation);
+                        dynamicTarget.Add(new DynamicObject
+                        {
+                            WorldOrigin = worldOrigin,
+                            WorldOrientation = worldOrientation,
+                            Scale = scale * objectScale,
+                            Indoor = collectLights,
+                            Bands = bands
+                        });
+                        continue;
                     }
+
+                    // Single-level non-billboarded degrade (or sky model): bake directly into the static batch.
+                    foreach (var (surfaceId, local) in GetGfxMesh(firstId))
+                        EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                    continue;
                 }
+
+                foreach (var (surfaceId, local) in GetGfxMesh(gfxId))
+                    EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+            }
+        }
+
+        private static void EmitTransformed(Dictionary<uint, List<float>> groups, uint surfaceId, List<float> local, Vector3 scale, Vector3 partOrigin, Quaternion partOrientation, float objectScale, Frame frame, Vector3 blockOrigin)
+        {
+            if (!groups.TryGetValue(surfaceId, out var list))
+                groups[surfaceId] = list = new List<float>();
+
+            for (var i = 0; i < local.Count; i += ObjectDraw.FloatsPerVertex)
+            {
+                var p = new Vector3(local[i], local[i + 1], local[i + 2]) * scale;
+                var n = new Vector3(local[i + 3], local[i + 4], local[i + 5]);
+                p = (Vector3.Transform(p, partOrientation) + partOrigin) * objectScale;
+                n = Vector3.Transform(n, partOrientation);
+                p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
+                n = Vector3.Transform(n, frame.Orientation);
+                list.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, local[i + 6], local[i + 7]]);
             }
         }
 
@@ -402,7 +482,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects);
                 }
             }
         }
@@ -588,15 +668,14 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Close-range drawable GfxObj from retail's DIDDegrade chain (CPhysicsPart::LoadGfxObjArray / get_degrade):
-        /// returns the first band with positive MaxDist (or the final band), or 0 for collision-only markers that draw nothing.
+        /// Reads the retail DIDDegrade band table for a GfxObj, or null if the GfxObj has no degrade chain.
         /// </summary>
-        private uint ResolveDegrade(uint gfxId)
+        private DegradeBand[] GetDegradeBands(uint gfxId)
         {
-            if (degradeCache.TryGetValue(gfxId, out var resolved))
-                return resolved;
+            if (degradeBands.TryGetValue(gfxId, out var cached))
+                return cached;
 
-            resolved = gfxId;
+            DegradeBand[] result = null;
             if (DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
             {
                 var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
@@ -605,21 +684,25 @@ namespace Mag_ACClient.Assets
                     var info = DatManager.PortalDat.ReadFromDat<GfxObjDegradeInfo>(gfx.DIDDegrade);
                     if (info.Degrades.Count > 0)
                     {
-                        resolved = info.Degrades[info.Degrades.Count - 1].Id;
-                        foreach (var band in info.Degrades)
+                        result = new DegradeBand[info.Degrades.Count];
+                        for (var i = 0; i < info.Degrades.Count; i++)
                         {
-                            if (0f < band.MaxDist)
+                            var d = info.Degrades[i];
+                            result[i] = new DegradeBand
                             {
-                                resolved = band.Id;
-                                break;
-                            }
+                                GfxId = d.Id,
+                                Mode = (int)d.DegradeMode,
+                                MinDist = d.MinDist,
+                                IdealDist = d.IdealDist,
+                                MaxDist = d.MaxDist
+                            };
                         }
                     }
                 }
             }
 
-            degradeCache[gfxId] = resolved;
-            return resolved;
+            degradeBands[gfxId] = result;
+            return result;
         }
 
         /// <summary>
