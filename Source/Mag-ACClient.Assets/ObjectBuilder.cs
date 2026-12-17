@@ -73,6 +73,7 @@ namespace Mag_ACClient.Assets
 
         private readonly TerrainBuilder terrain;
         private readonly Dictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new Dictionary<uint, Dictionary<uint, List<float>>>();
+        private readonly Dictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new Dictionary<uint, ACE.DatLoader.FileTypes.Environment>();
         private readonly Dictionary<uint, ObjectSurface> surfaces = new Dictionary<uint, ObjectSurface>();
 
         /// <summary>
@@ -117,6 +118,8 @@ namespace Mag_ACClient.Assets
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
                         buildingCells.Add((cx, cy));
                 }
+
+                AddEnvCells(groups, blockX, blockY, info, origin);
             }
 
             AddScenery(groups, blockX, blockY, origin, buildingCells);
@@ -125,6 +128,105 @@ namespace Mag_ACClient.Assets
                 draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
 
             return draws;
+        }
+
+        private void AddEnvCells(Dictionary<uint, List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin)
+        {
+            if (info.NumCells == 0)
+                return;
+
+            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
+            var cutoff = 0x0100u + info.NumCells;
+
+            // Collect real EnvCells visible from outdoors: SeenOutside cells, cells linked by building portals, and their VisibleCells.
+            var visible = new HashSet<uint>();
+            foreach (var building in info.Buildings)
+            {
+                foreach (var portal in building.Portals)
+                {
+                    if (portal.OtherCellId >= 0x0100 && portal.OtherCellId < cutoff)
+                        visible.Add(portal.OtherCellId);
+                    foreach (var stabCell in portal.StabList)
+                        if (stabCell >= 0x0100 && stabCell < cutoff)
+                            visible.Add(stabCell);
+                }
+            }
+
+            var cells = new Dictionary<uint, EnvCell>();
+            for (var cellIndex = 0x0100u; cellIndex < cutoff; cellIndex++)
+            {
+                var cellId = blockPrefix | cellIndex;
+                if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
+                    continue;
+
+                var cell = DatManager.CellDat.ReadFromDat<EnvCell>(cellId);
+                cells[cellIndex] = cell;
+                if (cell.SeenOutside)
+                    visible.Add(cellIndex);
+            }
+
+            var queue = new Queue<uint>(visible);
+            while (queue.Count > 0)
+            {
+                if (!cells.TryGetValue(queue.Dequeue(), out var cell))
+                    continue;
+
+                foreach (var other in cell.VisibleCells)
+                    if (other >= 0x0100 && other < cutoff && visible.Add(other))
+                        queue.Enqueue(other);
+            }
+
+            foreach (var cellIndex in visible)
+            {
+                if (!cells.TryGetValue(cellIndex, out var cell))
+                    continue;
+
+                AddEnvCellGeometry(groups, cell, blockOrigin);
+
+                // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
+                foreach (var stab in cell.StaticObjects)
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f);
+            }
+        }
+
+        private void AddEnvCellGeometry(Dictionary<uint, List<float>> groups, EnvCell cell, Vector3 blockOrigin)
+        {
+            if (!environments.TryGetValue(cell.EnvironmentId, out var env))
+            {
+                env = DatManager.PortalDat.AllFiles.ContainsKey(cell.EnvironmentId)
+                    ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Environment>(cell.EnvironmentId)
+                    : null;
+                environments[cell.EnvironmentId] = env;
+            }
+
+            if (env == null || !env.Cells.TryGetValue(cell.CellStructure, out var cellStruct))
+                return;
+
+            var portalPolys = cellStruct.Portals.Count > 0 ? new HashSet<ushort>(cellStruct.Portals) : null;
+            var localMesh = new Dictionary<uint, List<float>>();
+            foreach (var (polyId, polygon) in cellStruct.Polygons)
+            {
+                if (portalPolys != null && portalPolys.Contains(polyId))
+                    continue;
+
+                AddPolygonSides(localMesh, cellStruct.VertexArray, cell.Surfaces, polygon);
+            }
+
+            var frame = cell.Position;
+            foreach (var (surfaceId, local) in localMesh)
+            {
+                if (!groups.TryGetValue(surfaceId, out var list))
+                    groups[surfaceId] = list = new List<float>();
+
+                for (var i = 0; i < local.Count; i += ObjectDraw.FloatsPerVertex)
+                {
+                    var p = new Vector3(local[i], local[i + 1], local[i + 2]);
+                    var n = new Vector3(local[i + 3], local[i + 4], local[i + 5]);
+                    p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
+                    n = Vector3.Transform(n, frame.Orientation);
+                    list.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, local[i + 6], local[i + 7]]);
+                }
+            }
         }
 
         private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale)
@@ -399,27 +501,32 @@ namespace Mag_ACClient.Assets
                 if (portalPolys != null && portalPolys.Contains(polyId))
                     continue;
 
-                switch (polygon.SidesType)
-                {
-                    case CullMode.None:
-                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
-                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
-                        break;
-                    case CullMode.Clockwise:
-                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
-                        if (polygon.NegSurface >= 0)
-                            AddPolygon(mesh, gfx, polygon, polygon.NegSurface, polygon.NegUVIndices, true);
-                        break;
-                    case CullMode.CounterClockwise:
-                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
-                        break;
-                    default:
-                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
-                        break;
-                }
+                AddPolygonSides(mesh, gfx.VertexArray, gfx.Surfaces, polygon);
             }
 
             return mesh;
+        }
+
+        private static void AddPolygonSides(Dictionary<uint, List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon)
+        {
+            switch (polygon.SidesType)
+            {
+                case CullMode.None:
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                    break;
+                case CullMode.Clockwise:
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                    if (polygon.NegSurface >= 0)
+                        AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.NegSurface, polygon.NegUVIndices, true);
+                    break;
+                case CullMode.CounterClockwise:
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                    break;
+                default:
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                    break;
+            }
         }
 
         private static HashSet<ushort> CollectPortalPolys(BSPNode node, HashSet<ushort> result = null)
@@ -439,18 +546,18 @@ namespace Mag_ACClient.Assets
             return result;
         }
 
-        private static void AddPolygon(Dictionary<uint, List<float>> mesh, GfxObj gfx, Polygon polygon, short surfaceIndex, List<byte> uvIndices, bool back)
+        private static void AddPolygon(Dictionary<uint, List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon, short surfaceIndex, List<byte> uvIndices, bool back)
         {
-            if (surfaceIndex < 0 || surfaceIndex >= gfx.Surfaces.Count || polygon.VertexIds.Count < 3)
+            if (surfaceIndex < 0 || surfaceIndex >= surfaceIds.Count || polygon.VertexIds.Count < 3)
                 return;
 
-            var surfaceId = gfx.Surfaces[surfaceIndex];
+            var surfaceId = surfaceIds[surfaceIndex];
             if (!mesh.TryGetValue(surfaceId, out var list))
                 mesh[surfaceId] = list = new List<float>();
 
             void Add(int corner)
             {
-                var vertex = gfx.VertexArray.Vertices[(ushort)polygon.VertexIds[corner]];
+                var vertex = vertexArray.Vertices[(ushort)polygon.VertexIds[corner]];
                 var uv = vertex.UVs.Count > 0 ? vertex.UVs[Math.Min(corner < uvIndices.Count ? uvIndices[corner] : 0, vertex.UVs.Count - 1)] : null;
                 var normal = back ? -vertex.Normal : vertex.Normal;
                 list.AddRange([vertex.Origin.X, vertex.Origin.Y, vertex.Origin.Z, normal.X, normal.Y, normal.Z, uv?.U ?? 0f, uv?.V ?? 0f]);

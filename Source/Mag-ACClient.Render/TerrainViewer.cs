@@ -356,6 +356,7 @@ void main()
 
         private void OnUpdate(double deltaTime)
         {
+            objectLayer?.Update((float)deltaTime);
             if (input == null)
                 return;
 

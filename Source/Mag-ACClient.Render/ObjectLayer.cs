@@ -26,6 +26,7 @@ uniform vec3 uSunVector;
 uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform vec2 uFogRange;
+uniform vec2 uUvOffset;
 out float vFog;
 out vec3 vSun;
 out vec3 vAmbient;
@@ -37,7 +38,7 @@ void main()
     vSun = uSunColor * max(dot(normal, uSunVector), 0.0);
     vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
-    vUv = aUv;
+    vUv = aUv + uUvOffset;
     gl_Position = uViewProj * vec4(world, 1.0);
 }";
 
@@ -86,6 +87,8 @@ void main()
         private readonly List<Draw> draws = new List<Draw>();
         private readonly List<Draw> skyDraws = new List<Draw>();
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
+        private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
+        private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
 
         public int DrawCount => draws.Count;
         public int TextureCount => textures.Count;
@@ -136,6 +139,29 @@ void main()
                 textures[draw.Surface] = texture = Upload(draw.Surface);
 
             (piece == null ? draws : skyDraws).Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece });
+            if (piece != null && piece.TexVelocity != Vector2.Zero)
+            {
+                texTotals.TryAdd(piece.ModelId, Vector2.Zero);
+                texVelocities[piece.ModelId] = piece.TexVelocity;
+            }
+        }
+
+        /// <summary>
+        /// Advances per-model sky texture UV scrolling using retail's wrap rule (subtract 1.0 from the step once total >= 1.0).
+        /// </summary>
+        public void Update(float deltaTime)
+        {
+            foreach (var (modelId, velocity) in texVelocities)
+            {
+                var total = texTotals[modelId];
+                var du = deltaTime * velocity.X;
+                var dv = deltaTime * velocity.Y;
+                if (total.X >= 1f)
+                    du -= 1f;
+                if (total.Y >= 1f)
+                    dv -= 1f;
+                texTotals[modelId] = new Vector2(total.X + du, total.Y + dv);
+            }
         }
 
         /// <summary>
@@ -189,6 +215,7 @@ void main()
             skyMode = skyPass;
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.Uniform2(Location("uUvOffset"), 0f, 0f);
             this.eye = eye;
         }
 
@@ -284,6 +311,8 @@ void main()
                     var origin = piece.DropWeather ? new Vector3(eye.X, eye.Y, eye.Z - 120f) : eye;
                     var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(origin);
                     gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                    var uvOffset = piece.TexVelocity != Vector2.Zero && texTotals.TryGetValue(piece.ModelId, out var t) ? t : Vector2.Zero;
+                    gl.Uniform2(Location("uUvOffset"), uvOffset.X, uvOffset.Y);
                 }
 
                 gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
