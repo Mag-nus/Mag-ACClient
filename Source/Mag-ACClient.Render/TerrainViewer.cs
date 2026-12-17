@@ -247,7 +247,7 @@ void main()
                 UploadBlock(block);
             if (options.Objects)
             {
-                var objectBuilder = new ObjectBuilder();
+                var objectBuilder = new ObjectBuilder(builder);
                 objectLayer = new ObjectLayer(gl, options.Trilinear);
                 for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
                     for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)

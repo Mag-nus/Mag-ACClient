@@ -374,6 +374,14 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public float GetGroundHeight(int blockX, int blockY, float x, float y)
         {
+            return GetGround(blockX, blockY, x, y, out _);
+        }
+
+        /// <summary>
+        /// The ground height at a point of a landblock and the unit normal (pointing up) of the triangle the point is in.
+        /// </summary>
+        public float GetGround(int blockX, int blockY, float x, float y, out Vector3 normal)
+        {
             var cellX = Math.Min((int)(x / CellLength), BlockSide - 1);
             var cellY = Math.Min((int)(y / CellLength), BlockSide - 1);
             var u = x / CellLength - cellX;
@@ -383,9 +391,37 @@ namespace Mag_ACClient.Assets
             var globalY = blockY * BlockSide + cellY;
             float sw = GetHeight(globalX, globalY), se = GetHeight(globalX + 1, globalY), ne = GetHeight(globalX + 1, globalY + 1), nw = GetHeight(globalX, globalY + 1);
 
+            var cell = CellLength;
+            Vector3 a, b, c;
+            float height;
             if (IsSwToNeCut(globalX, globalY))
-                return u >= v ? sw + u * (se - sw) + v * (ne - se) : sw + u * (ne - nw) + v * (nw - sw);
-            return u + v <= 1 ? sw + u * (se - sw) + v * (nw - sw) : ne + (1 - u) * (nw - ne) + (1 - v) * (se - ne);
+            {
+                if (u >= v)
+                {
+                    (a, b, c) = (new Vector3(0, 0, sw), new Vector3(cell, 0, se), new Vector3(cell, cell, ne));
+                    height = sw + u * (se - sw) + v * (ne - se);
+                }
+                else
+                {
+                    (a, b, c) = (new Vector3(0, 0, sw), new Vector3(cell, cell, ne), new Vector3(0, cell, nw));
+                    height = sw + u * (ne - nw) + v * (nw - sw);
+                }
+            }
+            else if (u + v <= 1)
+            {
+                (a, b, c) = (new Vector3(0, 0, sw), new Vector3(cell, 0, se), new Vector3(0, cell, nw));
+                height = sw + u * (se - sw) + v * (nw - sw);
+            }
+            else
+            {
+                (a, b, c) = (new Vector3(cell, cell, ne), new Vector3(0, cell, nw), new Vector3(cell, 0, se));
+                height = ne + (1 - u) * (nw - ne) + (1 - v) * (se - ne);
+            }
+
+            normal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+            if (normal.Z < 0)
+                normal = -normal;
+            return height;
         }
 
         /// <summary>
