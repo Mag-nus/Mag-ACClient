@@ -25,6 +25,16 @@ The harness works end to end, on both dat sets. `scenarios/terrain-compare.txt` 
 - The vertical field of view is `gameFov / (aspect - 0.1)`: `gameFov` reads 2.7925 (160 degrees in radians); at 2560x1080 that is 70.47 degrees, at the EoR window's 2560x1071 it is 69.86. Rendering with it lands our horizon, silhouettes, shore line and road where the retail picture has them.
 - The retail picture is not terrain only (buildings, the character, the sky, the interface), so the check is by eye; a masked numeric diff is still to do.
 - The terrain textures are filtered by the GPU in ours, and merged in software by the client; close to the camera both are equally blurred.
+
+## Landscape detail textures (2026-12-17)
+
+What the retail client does (IDA, acclient_CustomDM.exe, same code as EoR):
+
+- `LScape::SetDetailTexturing` (0x5075A0) takes the detail texture and its tiling for the landscape from the **first** terrain description of the region (`TexMerge.TerrainDesc[0].TerrainTex.DetailTexGID` and `DetailTexTiling`); entries 1, 2 and 3 are the building, environment and object details.
+- `RenderDeviceD3D::DrawBlock` (0x5A28D0) attaches it only to full-detail landblocks (8x8 cells); `D3DPolyRender::DrawPolyInternal` (0x59E8D0) then draws each ground polygon a second time (or in the second texture stage when the device can) with the detail texture, alpha blended (source alpha, inverse source alpha). Its UVs are the cell's UVs times the tiling, and each vertex's alpha fades with the distance from the camera: opaque up to 10 m, linear to 0 at 50 m (`ACRender::get_alpha_for_z`, 0x6B7170, scale 1 / 40).
+- In stock EoR the option is never on for the landscape (the flag passed is always 0); the CustomDM exe turns it on through the Landscape Detail Textures preference (`LandscapeDetailTextures` in `UserPreferences.ini`). EoR: detail 256x256 A8R8G8B8, tiling 4, terrain textures tiled 2 on a 1024 base. CustomDM: detail 256x256 A4R4G4B4, tiling 8, terrain textures tiled 1 on a 128 base (the lower resolution of the pre-ToD look).
+
+Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over the ground in the shader with the same fade. Against the CustomDM client's picture the near ground gains the same kind of fine grain; the exact brightness is not matched yet (the blend and the texture-stage operations have not been traced to the last detail).
 ## Next
 
 1. A numeric diff over terrain-only pixels (mask the interface from the screenshot's layout, the sky above the horizon and, for now, the objects by colour or by hiding the ones the client can hide).

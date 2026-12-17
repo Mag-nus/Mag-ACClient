@@ -31,6 +31,11 @@ namespace Mag_ACClient.Render
         /// </summary>
         public Quaternion? Orientation;
 
+        /// <summary>
+        /// Draws the landscape detail texture over the ground near the camera, as the retail client does when its Landscape Detail Textures option is on.
+        /// </summary>
+        public bool LandscapeDetail;
+
         public float FovDegrees = 60f;
         public int Width = 1280;
         public int Height = 720;
@@ -56,6 +61,9 @@ layout(location = 8) in vec4 aLayers0;
 layout(location = 9) in vec4 aLayers1;
 layout(location = 10) in vec2 aLayers2;
 uniform mat4 uViewProj;
+uniform vec3 uEye;
+uniform vec3 uForward;
+out float vDepth;
 out vec3 vNormal;
 out vec2 vUv[6];
 flat out vec4 vLayers0;
@@ -64,6 +72,7 @@ flat out vec2 vLayers2;
 void main()
 {
     vNormal = aNormal;
+    vDepth = dot(aPosition - uEye, uForward);
     vUv[0] = aUv;
     vUv[1] = aUvOverlay0;
     vUv[2] = aUvOverlay1;
@@ -77,6 +86,7 @@ void main()
 }";
 
         private const string FragmentShader = @"#version 330 core
+in float vDepth;
 in vec3 vNormal;
 in vec2 vUv[6];
 flat in vec4 vLayers0;
@@ -85,6 +95,9 @@ flat in vec2 vLayers2;
 uniform sampler2DArray uColors;
 uniform sampler2DArray uAlphas;
 uniform float uTiling[64];
+uniform sampler2D uDetail;
+uniform float uDetailTiling;
+uniform bool uDetailEnabled;
 out vec4 oColor;
 
 vec3 tile(vec2 uv, float layer)
@@ -114,6 +127,13 @@ void main()
     for (int i = 0; i < 2; i++)
         color = blend(color, vLayers1.w >= 0.0 && roadAlphas[i] >= 0.0, vLayers1.w, roadAlphas[i], vUv[4 + i]);
 
+    // The detail texture is alpha blended over the ground and fades out between 10 m and 50 m from the camera.
+    if (uDetailEnabled)
+    {
+        vec4 detail = texture(uDetail, vUv[0] * uDetailTiling);
+        color = mix(color, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0));
+    }
+
     vec3 sun = normalize(vec3(-0.4, -0.3, 0.85));
     float light = 0.35 + 0.65 * max(dot(normalize(vNormal), sun), 0.0);
     oColor = vec4(color * light, 1.0);
@@ -126,7 +146,10 @@ void main()
         private uint program;
         private uint colorTextures;
         private uint alphaTextures;
+        private uint detailTexture;
         private int viewProjLocation;
+        private int eyeLocation;
+        private int forwardLocation;
         private readonly List<(uint vao, uint vbo, int count)> blocks = new List<(uint, uint, int)>();
 
         private Vector3 position;
@@ -171,6 +194,8 @@ void main()
 
             program = CreateProgram();
             viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
+            eyeLocation = gl.GetUniformLocation(program, "uEye");
+            forwardLocation = gl.GetUniformLocation(program, "uForward");
 
             var builder = new TerrainBuilder();
             var terrain = new List<TerrainBlock>();
@@ -208,6 +233,7 @@ void main()
             }
             gl.DeleteTexture(colorTextures);
             gl.DeleteTexture(alphaTextures);
+            gl.DeleteTexture(detailTexture);
             gl.DeleteProgram(program);
         }
 
@@ -263,10 +289,15 @@ void main()
 
             gl.UseProgram(program);
             gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
+            gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
+            var forward = Forward;
+            gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindTexture(TextureTarget.Texture2DArray, colorTextures);
             gl.ActiveTexture(TextureUnit.Texture1);
             gl.BindTexture(TextureTarget.Texture2DArray, alphaTextures);
+            gl.ActiveTexture(TextureUnit.Texture2);
+            gl.BindTexture(TextureTarget.Texture2D, detailTexture);
 
             foreach (var (vao, _, count) in blocks)
             {
@@ -341,8 +372,30 @@ void main()
             gl.UseProgram(program);
             gl.Uniform1(gl.GetUniformLocation(program, "uColors"), 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uAlphas"), 1);
+            gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 2);
+
+            var detailEnabled = options.LandscapeDetail && textures.Detail != null;
+            gl.Uniform1(gl.GetUniformLocation(program, "uDetailEnabled"), detailEnabled ? 1 : 0);
+            gl.Uniform1(gl.GetUniformLocation(program, "uDetailTiling"), textures.DetailTiling);
+            if (textures.Detail != null)
+                detailTexture = UploadTexture(textures.DetailWidth, textures.DetailHeight, textures.Detail);
             fixed (float* p = tiling)
                 gl.Uniform1(gl.GetUniformLocation(program, "uTiling"), (uint)tiling.Length, p);
+        }
+
+        private uint UploadTexture(int width, int height, byte[] rgba)
+        {
+            var id = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, id);
+            fixed (byte* p = rgba)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+
+            gl.GenerateMipmap(TextureTarget.Texture2D);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            return id;
         }
 
         private uint UploadArray(int size, byte[][] layers, TextureWrapMode wrap)

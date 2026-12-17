@@ -44,6 +44,14 @@ namespace Mag_ACClient.Assets
 
         public int AlphaSize;
         public byte[][] Alphas;
+
+        /// <summary>
+        /// The landscape detail texture (RGBA, null if the region has none) and how many times it repeats across a cell.
+        /// </summary>
+        public byte[] Detail;
+        public int DetailWidth;
+        public int DetailHeight;
+        public float DetailTiling;
     }
 
     /// <summary>
@@ -115,6 +123,17 @@ namespace Mag_ACClient.Assets
             }
             for (var i = 0; i < alphas.Count; i++)
                 textures.Alphas[i] = Resample(alphas[i].rgba, alphas[i].width, alphas[i].height, alphaSize);
+
+            // The retail client takes the landscape's detail texture and tiling from the first terrain description.
+            var detail = texMerge.TerrainDesc[0].TerrainTex;
+            if (detail.DetailTexGID != 0)
+            {
+                var texture = ReadTexture(detail.DetailTexGID);
+                textures.Detail = TextureDecoder.ToRgba(texture);
+                textures.DetailWidth = texture.Width;
+                textures.DetailHeight = texture.Height;
+                textures.DetailTiling = detail.DetailTexTiling;
+            }
 
             return textures;
         }

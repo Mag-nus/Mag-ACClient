@@ -13,7 +13,7 @@ namespace Mag_ACClient
     internal class Program
     {
         /// <summary>
-        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--screenshot file.png]
+        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--detail on] [--screenshot file.png]
         /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
         static void Main(string[] args)
@@ -27,7 +27,7 @@ namespace Mag_ACClient
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--detail on] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -70,6 +70,9 @@ namespace Mag_ACClient
                     case "--quat":
                         var wxyz = value.Split(',');
                         options.Orientation = Quaternion.Normalize(new Quaternion(float.Parse(wxyz[1], CultureInfo.InvariantCulture), float.Parse(wxyz[2], CultureInfo.InvariantCulture), float.Parse(wxyz[3], CultureInfo.InvariantCulture), float.Parse(wxyz[0], CultureInfo.InvariantCulture)));
+                        break;
+                    case "--detail":
+                        options.LandscapeDetail = value == "on";
                         break;
                     case "--fov":
                         options.FovDegrees = float.Parse(value, CultureInfo.InvariantCulture);
