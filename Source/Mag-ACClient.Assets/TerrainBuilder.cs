@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -18,6 +19,11 @@ namespace Mag_ACClient.Assets
 
         public int BlockX;
         public int BlockY;
+
+        /// <summary>
+        /// 1 for the full 8x8 cells, 2, 4 or 8 for the coarser levels (4x4, 2x2 and 1 cell); a coarse block uses the smaller merged textures.
+        /// </summary>
+        public int LodDiv = 1;
         public float[] Vertices;
         public int VertexCount => Vertices.Length / FloatsPerVertex;
     }
@@ -32,6 +38,12 @@ namespace Mag_ACClient.Assets
         public byte[][] Merged;
 
         /// <summary>
+        /// The surfaces of the coarse blocks, a quarter of the size on a side.
+        /// </summary>
+        public int MergedLodSize;
+        public byte[][] MergedLod;
+
+        /// <summary>
         /// The landscape detail texture (RGBA, null if the region has none) and how many times it repeats across a cell.
         /// </summary>
         public byte[] Detail;
@@ -39,6 +51,19 @@ namespace Mag_ACClient.Assets
         public int DetailHeight;
         public float DetailTiling;
     }
+    /// <summary>
+    /// The sides of a block that face a block of finer detail, which the block's edge is stitched to.
+    /// </summary>
+    [Flags]
+    public enum BlockSides
+    {
+        None = 0,
+        North = 1,
+        South = 2,
+        East = 4,
+        West = 8
+    }
+
     /// <summary>
     /// Builds landblock terrain from client_cell_1.dat and the terrain textures of client_portal.dat.
     /// The cell surface selection ports ACE's client-side terrain code (LandblockStruct, TexMerge), checked against Dereth's merge.rs.
@@ -60,6 +85,7 @@ namespace Mag_ACClient.Assets
         private sealed class CellSurface
         {
             public int Index;
+            public bool Coarse;
             public int Base;
             public int[] Overlays = { -1, -1, -1 };
             public int[] OverlayAlphas = { -1, -1, -1 };
@@ -91,10 +117,19 @@ namespace Mag_ACClient.Assets
         public TerrainTextures GetTextures()
         {
             var size = MergeSize;
-            var textures = new TerrainTextures { MergedSize = size, Merged = new byte[surfaces.Count][] };
+            var coarseSize = Math.Max(8, size / 4);
+            var textures = new TerrainTextures
+            {
+                MergedSize = size,
+                Merged = new byte[surfaces.Values.Count(s => !s.Coarse)][],
+                MergedLodSize = coarseSize,
+                MergedLod = new byte[surfaces.Values.Count(s => s.Coarse)][]
+            };
             foreach (var surface in surfaces.Values)
-                textures.Merged[surface.Index] = Merge(surface, size);
-
+                if (surface.Coarse)
+                    textures.MergedLod[surface.Index] = Merge(surface, coarseSize);
+                else
+                    textures.Merged[surface.Index] = Merge(surface, size);
             // The retail client takes the landscape's detail texture and tiling from the first terrain description.
             var detail = texMerge.TerrainDesc[0].TerrainTex;
             if (detail.DetailTexGID != 0)
@@ -190,32 +225,74 @@ namespace Mag_ACClient.Assets
             2 => width * height - 1 - column - row * width,
             _ => (height - 1) * width - column * width + row
         };
-        public TerrainBlock Build(int blockX, int blockY)
+        /// <summary>
+        /// The block lies <paramref name="dx"/> and <paramref name="dy"/> blocks from the viewer's: its level of detail by the ring it is in
+        /// (the viewer's block and its neighbours full, then 4x4, 2x2 and one cell) and the sides where its edge stitches to a finer block.
+        /// </summary>
+        public static (int lodDiv, BlockSides stitch) GetLod(int dx, int dy)
+        {
+            var ring = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            int lodDiv, band;
+            if (ring <= 1)
+                (lodDiv, band) = (1, 1);
+            else if (ring == 2)
+                (lodDiv, band) = (2, 2);
+            else if (ring <= 4)
+                (lodDiv, band) = (4, 4);
+            else
+                return (8, BlockSides.None);
+
+            // The band is the one ring where the detail halves, so rings 3 and 5 and beyond never stitch.
+            var stitch = BlockSides.None;
+            if (dx == band)
+                stitch |= BlockSides.East;
+            else if (dx == -band)
+                stitch |= BlockSides.West;
+            if (dy == band)
+                stitch |= BlockSides.North;
+            else if (dy == -band)
+                stitch |= BlockSides.South;
+            return (lodDiv, stitch);
+        }
+
+        /// <summary>
+        /// The terrain of a landblock, at 8, 4, 2 or 1 cells a side for a <paramref name="lodDiv"/> of 1, 2, 4 or 8, sampling the 9x9 terrain
+        /// grid at every lodDiv-th vertex as the retail client does.
+        /// </summary>
+        public TerrainBlock Build(int blockX, int blockY, int lodDiv = 1, BlockSides stitch = BlockSides.None)
         {
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
             var heights = region.LandDefs.LandHeightTable;
 
-            var positions = new Vector3[VertexDim * VertexDim];
-            for (var x = 0; x < VertexDim; x++)
-                for (var y = 0; y < VertexDim; y++)
-                    positions[x * VertexDim + y] = new Vector3(blockX * BlockLength + x * CellLength, blockY * BlockLength + y * CellLength, heights[landblock.Height[x * VertexDim + y]]);
+            var side = BlockSide / lodDiv;
+            var vertexSide = side + 1;
+            var cellLength = BlockLength / side;
 
-            // The two triangles of every cell, as corners (SW 0, SE 1, NE 2, NW 3) of the cell.
-            var cells = new (int[] corners, int[][] triangles)[BlockSide * BlockSide];
-            for (var x = 0; x < BlockSide; x++)
-                for (var y = 0; y < BlockSide; y++)
+            var positions = new Vector3[vertexSide * vertexSide];
+            for (var x = 0; x < vertexSide; x++)
+                for (var y = 0; y < vertexSide; y++)
+                    positions[x * vertexSide + y] = new Vector3(blockX * BlockLength + x * cellLength, blockY * BlockLength + y * cellLength, heights[landblock.Height[(x * VertexDim + y) * lodDiv]]);
+
+            if (stitch != BlockSides.None && side > 1 && side < BlockSide)
+                Stitch(positions, landblock, side, stitch);
+
+            // The two triangles of every cell, as corners (SW 0, SE 1, NE 2, NW 3) of the cell, and where the corners are in the 9x9 terrain grid.
+            var cells = new (int[] corners, int[] words, int[][] triangles)[side * side];
+            for (var x = 0; x < side; x++)
+                for (var y = 0; y < side; y++)
                 {
-                    var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
+                    var corners = new[] { x * vertexSide + y, (x + 1) * vertexSide + y, (x + 1) * vertexSide + y + 1, x * vertexSide + y + 1 };
+                    var words = new[] { (x * VertexDim + y) * lodDiv, ((x + 1) * VertexDim + y) * lodDiv, ((x + 1) * VertexDim + y + 1) * lodDiv, (x * VertexDim + y + 1) * lodDiv };
                     var triangles = IsSwToNeCut(blockX * BlockSide + x, blockY * BlockSide + y)
                         ? new[] { new[] { 0, 1, 2 }, new[] { 0, 2, 3 } }
                         : new[] { new[] { 0, 1, 3 }, new[] { 2, 3, 1 } };
-                    cells[x * BlockSide + y] = (corners, triangles);
+                    cells[x * side + y] = (corners, words, triangles);
                 }
 
             // The retail vertex normal: the sum of the plane normals of the polygons around it, normalized, so every polygon counts the same.
             // Only this landblock's polygons are counted, so a vertex on the border is lit from one side.
             var normals = new Vector3[positions.Length];
-            foreach (var (corners, triangles) in cells)
+            foreach (var (corners, _, triangles) in cells)
                 foreach (var triangle in triangles)
                 {
                     var p0 = positions[corners[triangle[0]]];
@@ -226,19 +303,69 @@ namespace Mag_ACClient.Assets
             for (var i = 0; i < normals.Length; i++)
                 normals[i] = normals[i].Length() < 0.0002f ? Vector3.UnitZ : Vector3.Normalize(normals[i]);
 
-            var vertices = new List<float>(BlockSide * BlockSide * 6 * TerrainBlock.FloatsPerVertex);
+            var vertices = new List<float>(side * side * 6 * TerrainBlock.FloatsPerVertex);
 
-            for (var x = 0; x < BlockSide; x++)
-                for (var y = 0; y < BlockSide; y++)
-                {
-                    var (corners, triangles) = cells[x * BlockSide + y];
-                    var surface = GetSurface(landblock, corners);
-                    foreach (var triangle in triangles)
-                        AddTriangle(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2]);
-                }
-            return new TerrainBlock { BlockX = blockX, BlockY = blockY, Vertices = vertices.ToArray() };
+            foreach (var (corners, words, triangles) in cells)
+            {
+                var surface = GetSurface(landblock, words, lodDiv);
+                foreach (var triangle in triangles)
+                    AddTriangle(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2]);
+            }
+            return new TerrainBlock { BlockX = blockX, BlockY = blockY, LodDiv = lodDiv, Vertices = vertices.ToArray() };
         }
 
+        /// <summary>
+        /// The retail transition adjustment of a coarse block, so that its edges meet its neighbours': an edge toward a coarser block runs
+        /// straight between every other vertex, and for a block of 4x4 cells the edge toward the viewer's full-detail ring is pulled down
+        /// to hide the crack behind the nearer block (Dereth's stitch.rs, from the client's code).
+        /// </summary>
+        private void Stitch(Vector3[] positions, CellLandblock landblock, int side, BlockSides stitch)
+        {
+            var vertexSide = side + 1;
+            var heights = region.LandDefs.LandHeightTable;
+
+            for (var n = 1; n < side; n += 2)
+            {
+                if (stitch.HasFlag(BlockSides.North))
+                    positions[n * vertexSide + side].Z = (positions[(n - 1) * vertexSide + side].Z + positions[(n + 1) * vertexSide + side].Z) / 2;
+                if (stitch.HasFlag(BlockSides.South))
+                    positions[n * vertexSide].Z = (positions[(n - 1) * vertexSide].Z + positions[(n + 1) * vertexSide].Z) / 2;
+                if (stitch.HasFlag(BlockSides.West))
+                    positions[n].Z = (positions[n - 1].Z + positions[n + 1].Z) / 2;
+                if (stitch.HasFlag(BlockSides.East))
+                    positions[side * vertexSide + n].Z = (positions[side * vertexSide + n - 1].Z + positions[side * vertexSide + n + 1].Z) / 2;
+            }
+
+            if (side != 4 || stitch != BlockSides.North && stitch != BlockSides.South && stitch != BlockSides.East && stitch != BlockSides.West)
+                return;
+
+            float Height(int a, int b) => heights[landblock.Height[a * VertexDim + b]];
+
+            foreach (var n in new[] { 1, 3 })
+            {
+                var g = 2 * n;
+                int vertex;
+                Func<int, float> sample;
+                switch (stitch)
+                {
+                    case BlockSides.North:
+                        (vertex, sample) = (n * vertexSide, k => Height(k, 0));
+                        break;
+                    case BlockSides.South:
+                        (vertex, sample) = (n * vertexSide + 4, k => Height(k, 8));
+                        break;
+                    case BlockSides.East:
+                        (vertex, sample) = (n, k => Height(0, k));
+                        break;
+                    default:
+                        (vertex, sample) = (4 * vertexSide + n, k => Height(8, k));
+                        break;
+                }
+                var low = 2 * sample(g - 1) - sample(g - 2);
+                var high = 2 * sample(g + 1) - sample(g + 2);
+                positions[vertex].Z = Math.Min(positions[vertex].Z, Math.Min(low, high));
+            }
+        }
         /// <summary>
         /// The height of the ground at a point of a landblock (x and y in metres from its south-west corner), on the triangle the point is in.
         /// </summary>
@@ -289,27 +416,29 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// A cell's surface depends only on the terrain types and roads of its four corners, packed as the retail client's "palette code".
         /// </summary>
-        private CellSurface GetSurface(CellLandblock landblock, int[] corners)
+        private CellSurface GetSurface(CellLandblock landblock, int[] words, int lodDiv)
         {
             uint terrainBits = 0;
             uint roadBits = 0;
             for (var i = 0; i < 4; i++)
             {
-                var terrain = landblock.Terrain[corners[i]];
+                var terrain = landblock.Terrain[words[i]];
                 terrainBits |= (uint)CellLandblock.GetType(terrain) << (15 - 5 * i);
                 roadBits |= (uint)CellLandblock.GetRoad(terrain) << (26 - 2 * i);
             }
 
-            var pcode = 1u << 28 | roadBits | terrainBits;
+            // The client's palette code carries the texture level of detail: 1 for the full cells, 4 for every coarser block.
+            var coarse = lodDiv > 1;
+            var pcode = (coarse ? 4u : 1u) << 28 | roadBits | terrainBits;
             if (!surfaces.TryGetValue(pcode, out var surface))
             {
                 surface = BuildSurface(pcode);
-                surface.Index = surfaces.Count;
+                surface.Coarse = coarse;
+                surface.Index = surfaces.Values.Count(s => s.Coarse == coarse);
                 surfaces[pcode] = surface;
             }
             return surface;
         }
-
         private CellSurface BuildSurface(uint pcode)
         {
             var surface = new CellSurface();

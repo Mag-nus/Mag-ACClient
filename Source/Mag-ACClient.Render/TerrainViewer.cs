@@ -47,6 +47,11 @@ namespace Mag_ACClient.Render
         public bool Verbose;
 
         /// <summary>
+        /// Draws the landblocks away from the camera with fewer cells and smaller textures, as the retail client does.
+        /// </summary>
+        public bool Lod = true;
+
+        /// <summary>
         /// The client's texture filtering preference: Bilinear picks a mip level by distance without blending between levels, Trilinear blends them.
         /// </summary>
         public bool Trilinear = true;
@@ -127,11 +132,12 @@ void main()
         private IInputContext input;
         private uint program;
         private uint mergedTextures;
+        private uint mergedLodTextures;
         private uint detailTexture;
         private int viewProjLocation;
         private int eyeLocation;
         private int forwardLocation;
-        private readonly List<(uint vao, uint vbo, int count)> blocks = new List<(uint, uint, int)>();
+        private readonly List<(uint vao, uint vbo, int count, bool coarse)> blocks = new List<(uint, uint, int, bool)>();
 
         private Vector3 position;
         private float yaw;
@@ -184,7 +190,10 @@ void main()
             for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
                 for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
                     if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                        terrain.Add(builder.Build(x, y));
+                        {
+                        var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
+                        terrain.Add(builder.Build(x, y, lodDiv, stitch));
+                    }
 
             var loaded = clock.ElapsedMilliseconds;
             var textures = builder.GetTextures();
@@ -193,7 +202,7 @@ void main()
             foreach (var block in terrain)
                 UploadBlock(block);
             if (options.Verbose)
-                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {textures.Merged.Length} surfaces of {textures.MergedSize} px merged in {merged - loaded} ms, uploaded in {clock.ElapsedMilliseconds - merged} ms, {textures.Merged.Length * (long)textures.MergedSize * textures.MergedSize * 4 / 1048576} MB");
+                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {textures.Merged.Length} full and {textures.MergedLod.Length} coarse surfaces of {textures.MergedSize} and {textures.MergedLodSize} px merged in {merged - loaded} ms, uploaded in {clock.ElapsedMilliseconds - merged} ms, {(textures.Merged.Length * (long)textures.MergedSize * textures.MergedSize + textures.MergedLod.Length * (long)textures.MergedLodSize * textures.MergedLodSize) * 4 / 1048576} MB");
 
             position = options.CameraPosition ?? new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f);
             yaw = options.Yaw;
@@ -213,12 +222,13 @@ void main()
 
         private void OnClosing()
         {
-            foreach (var (vao, vbo, _) in blocks)
+            foreach (var (vao, vbo, _, _) in blocks)
             {
                 gl.DeleteVertexArray(vao);
                 gl.DeleteBuffer(vbo);
             }
             gl.DeleteTexture(mergedTextures);
+            gl.DeleteTexture(mergedLodTextures);
             gl.DeleteTexture(detailTexture);
             gl.DeleteProgram(program);
         }
@@ -279,13 +289,13 @@ void main()
             var forward = Forward;
             gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
             SetSkyUniforms();
-            gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindTexture(TextureTarget.Texture2DArray, mergedTextures);
             gl.ActiveTexture(TextureUnit.Texture1);
             gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+            gl.ActiveTexture(TextureUnit.Texture0);
 
-            foreach (var (vao, _, count) in blocks)
+            foreach (var (vao, _, count, coarse) in blocks)
             {
+                gl.BindTexture(TextureTarget.Texture2DArray, coarse ? mergedLodTextures : mergedTextures);
                 gl.BindVertexArray(vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
             }
@@ -357,6 +367,7 @@ void main()
         private void UploadTextures(TerrainTextures textures)
         {
             mergedTextures = UploadArray(textures.MergedSize, textures.Merged, TextureWrapMode.ClampToEdge);
+            mergedLodTextures = UploadArray(textures.MergedLodSize, textures.MergedLod, TextureWrapMode.ClampToEdge);
 
             gl.UseProgram(program);
             gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);
@@ -416,7 +427,7 @@ void main()
             Attribute(2, 2, 6, stride);
             Attribute(3, 1, 8, stride);
 
-            blocks.Add((vao, vbo, block.VertexCount));
+            blocks.Add((vao, vbo, block.VertexCount, block.LodDiv > 1));
         }
 
         private void Attribute(uint index, int components, int floatOffset, uint stride)

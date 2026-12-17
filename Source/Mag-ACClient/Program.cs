@@ -13,7 +13,7 @@ namespace Mag_ACClient
     internal class Program
     {
         /// <summary>
-        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png]
+        /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png]
         /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
         static void Main(string[] args)
@@ -29,7 +29,7 @@ namespace Mag_ACClient
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -88,7 +88,10 @@ namespace Mag_ACClient
                     case "--sky-time":
                         skyTime = float.Parse(value, CultureInfo.InvariantCulture);
                         break;
-                    case "--detail":
+                    case "--lod":
+                options.Lod = value == "on";
+                break;
+            case "--detail":
                         options.LandscapeDetail = value == "on";
                         break;
                     case "--fov":
