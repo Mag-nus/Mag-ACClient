@@ -22,6 +22,16 @@ Checked against NuGet and GitHub: Silk.NET 2.23.0 (2026-01-23) is stable but rel
 - The spike also tries `ppy.SDL3-CS` as an alternative window and input backend and checks that `Silk.NET.OpenGL` runs on a context created by SDL3. SDL3 is preferred if it behaves better (IME, controllers, high DPI, Linux/Wayland).
 - Not used: Veldrid, Vortice. SDL_GPU and WebGPU are revisited only if a concrete need appears.
 
+## Milestone 0 results (2026-12-17)
+
+Done on a GTX 750 Ti (OpenGL 3.3 core), headless screenshot mode; the free-fly window mode compiles but was not tried by hand.
+
+- Landblock terrain draws from the dats: heights, the retail triangle split of each cell, and the retail surface selection (base type, up to three terrain overlays, road overlays, rotated alpha maps) blended in a shader. 9 landblocks load and draw in under 2 s including opening the dats; 169 blocks take about the same.
+- Texture decoding to raw RGBA without System.Drawing covers DXT1/3/5 and the uncompressed and palette formats; JPEG textures are not decoded yet.
+- `Silk.NET.OpenGL` runs on a context created by SDL3 (`ppy.SDL3-CS`): GL 3.3 core, clear and read-back verified. The window backend therefore stays swappable; Silk.NET's GLFW windowing is used for now. IME, controllers, high DPI and Linux/Wayland were not tested, so the choice between them is open.
+- Findings: alpha-map textures are only in `client_highres.dat` (a surface texture lists one image per resolution, the high-res dat has priority); opening dats needs the code-page encoding provider; the CustomDM dats make `DatManager.Initialize` throw, so the client runs on the end-of-retail dats.
+- Not verified against retail yet: the road extent and overlay choice are from the ported algorithm only; the retail comparison harness (milestone 1) will check them. The alpha-map variant hash uses 32-bit wraparound (as the retail integer code does), where ACE's C# port promotes to 64-bit.
+
 ## Project layout (proposed)
 
 | Project | Contents | Depends on |
