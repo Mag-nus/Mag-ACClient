@@ -26,11 +26,9 @@ namespace Mag_ACClient.Assets
         public float Alpha = 1f;
 
         /// <summary>
-        /// The texture's own alpha cuts out the shape (the retail clip map surfaces).
+        /// The retail surface flags (used to choose alpha test and blend factors as D3DPolyRender::SetSurface does).
         /// </summary>
-        public bool Clip;
-        public bool Additive;
-        public bool Luminous;
+        public SurfaceType Flags;
 
         /// <summary>
         /// An alpha-blended surface whose texture has no alpha of its own (all texels opaque): black stands for the transparent part, as in the star layer of the sky.
@@ -389,14 +387,13 @@ namespace Mag_ACClient.Assets
                 return result;
 
             var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
-            result = new ObjectSurface { Id = surfaceId, Alpha = 1f - Math.Clamp(surface.Translucency, 0f, 1f) };
+            result = new ObjectSurface { Id = surfaceId, Flags = surface.Type, Alpha = surface.Type.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
             if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
             {
                 var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
                 result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null);
                 result.Width = texture.Width;
                 result.Height = texture.Height;
-                result.Clip = surface.Type.HasFlag(SurfaceType.Base1ClipMap);
             }
             else
             {
@@ -406,7 +403,7 @@ namespace Mag_ACClient.Assets
             }
 
             result.Description = $"{surfaceId:X8} type {surface.Type} tex {surface.OrigTextureId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
-            if (surface.Type.HasFlag(SurfaceType.Alpha) && !result.Clip && result.Width > 1)
+            if (surface.Type.HasFlag(SurfaceType.Alpha) && !surface.Type.HasFlag(SurfaceType.Base1ClipMap) && result.Width > 1)
             {
                 result.BlackKey = true;
                 for (var i = 3; i < result.Rgba.Length; i += 4)
@@ -419,8 +416,6 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            result.Additive = surface.Type.HasFlag(SurfaceType.Additive);
-            result.Luminous = surface.Type.HasFlag(SurfaceType.Luminous);
             result.Emissive = surface.Luminosity;
             result.Diffuse = surface.Diffuse;
             surfaces[surfaceId] = result;

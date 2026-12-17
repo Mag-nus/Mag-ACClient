@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using Silk.NET.OpenGL;
 
+using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.Render
@@ -32,7 +33,8 @@ out vec2 vUv;
 void main()
 {
     vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
-    vSun = uSunColor * max(dot(normalize(aNormal), uSunVector), 0.0);
+    vec3 normal = normalize(mat3(uModel) * aNormal);
+    vSun = uSunColor * max(dot(normal, uSunVector), 0.0);
     vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv;
@@ -58,11 +60,11 @@ void main()
     vec4 texel = texture(uTexture, vUv);
     if (uBlackKey)
         texel.a = max(texel.r, max(texel.g, texel.b));
-    if (uClip && texel.a < 0.5)
+    if (uClip && texel.a < 0.78)
         discard;
     // The fixed-function material (ambient 1): emissive + ambient light + diffuse factor times the sun's share.
     vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vAmbient + uDiffuse * vSun, 0.0, 1.0);
-    oColor = vec4(mix(uFogColor, texel.rgb * light, vFog), uAlpha * (uClip ? 1.0 : texel.a));
+    oColor = vec4(mix(uFogColor, texel.rgb * light, vFog), uAlpha * texel.a);
 }";
 
         private sealed class Draw
@@ -187,25 +189,87 @@ void main()
         private bool skyMode;
         private Vector3 eye;
 
-        // translucent: null draws everything (blending on), false the opaque surfaces, true the translucent ones.
+        // translucent: null draws everything (sky pass), false the depth-writing surfaces, true the translucent ones.
         private void DrawList(List<Draw> list, bool? translucent)
         {
             foreach (var draw in list)
             {
                 var surface = draw.Surface;
                 var piece = draw.Piece;
+                var flags = surface.Flags;
                 var alpha = surface.Alpha;
-                if (piece != null && piece.Transparent >= 0f)
+                var materialAlpha = piece != null && piece.Transparent >= 0f;
+                if (materialAlpha)
                     alpha *= 1f - piece.Transparent * 0.01f;
 
-                // The sky's layers blend normally: the additive flag of the cloud layer made it too bright against retail.
-                var additive = surface.Additive && piece == null;
-                var blended = alpha < 1f || additive;
-                if (translucent != null && blended != translucent)
+                // Blend factors and alpha test follow D3DPolyRender::SetSurface (0x59d520) in order.
+                var hasAdditive = flags.HasFlag(SurfaceType.Additive);
+                BlendingFactor src, dst;
+                bool blend;
+                var alphaTest = false;
+                if (flags.HasFlag(SurfaceType.Alpha))
+                {
+                    src = BlendingFactor.SrcAlpha;
+                    dst = hasAdditive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha;
+                    blend = true;
+                }
+                else if (flags.HasFlag(SurfaceType.InvAlpha))
+                {
+                    src = BlendingFactor.OneMinusSrcAlpha;
+                    dst = hasAdditive ? BlendingFactor.One : BlendingFactor.SrcAlpha;
+                    blend = true;
+                }
+                else if (hasAdditive)
+                {
+                    src = BlendingFactor.One;
+                    dst = BlendingFactor.One;
+                    blend = true;
+                }
+                else
+                {
+                    src = BlendingFactor.One;
+                    dst = BlendingFactor.Zero;
+                    blend = false;
+                }
+
+                if (flags.HasFlag(SurfaceType.Base1ClipMap))
+                {
+                    if (!blend)
+                    {
+                        src = BlendingFactor.SrcAlpha;
+                        dst = BlendingFactor.OneMinusSrcAlpha;
+                    }
+                    blend = true;
+                    alphaTest = true;
+                }
+
+                if (flags.HasFlag(SurfaceType.Translucent) && (!blend || alphaTest))
+                {
+                    src = BlendingFactor.SrcAlpha;
+                    dst = BlendingFactor.OneMinusSrcAlpha;
+                    blend = true;
+                    alphaTest = false;
+                }
+
+                if (materialAlpha && (!blend || alphaTest))
+                {
+                    src = BlendingFactor.SrcAlpha;
+                    dst = BlendingFactor.OneMinusSrcAlpha;
+                    blend = true;
+                    alphaTest = false;
+                }
+
+                var depthWrite = alphaTest || !blend;
+                if (translucent != null && depthWrite == translucent.Value)
                     continue;
 
-                if (translucent != false)
-                    gl.BlendFunc(BlendingFactor.SrcAlpha, additive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha);
+                if (blend)
+                {
+                    gl.Enable(EnableCap.Blend);
+                    gl.BlendFunc(src, dst);
+                }
+                else
+                    gl.Disable(EnableCap.Blend);
 
                 if (piece != null)
                 {
@@ -215,11 +279,14 @@ void main()
 
                 gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
                 gl.Uniform1(Location("uAlpha"), alpha);
-                gl.Uniform1(Location("uClip"), surface.Clip ? 1 : 0);
-                gl.Uniform1(Location("uLuminous"), surface.Luminous ? 1 : 0);
+                gl.Uniform1(Location("uClip"), alphaTest ? 1 : 0);
+                gl.Uniform1(Location("uLuminous"), flags.HasFlag(SurfaceType.Luminous) ? 1 : 0);
                 gl.Uniform1(Location("uEmissive"), piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive);
                 gl.Uniform1(Location("uDiffuse"), piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse);
                 gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
+                var wrap = piece != null && piece.TexVelocity == Vector2.Zero ? TextureWrapMode.ClampToEdge : TextureWrapMode.Repeat;
+                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)wrap);
+                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)wrap);
                 gl.BindVertexArray(draw.Vao);
                 gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
             }

@@ -53,10 +53,10 @@ namespace Mag_ACClient.Render
         public bool Lod = true;
 
         /// <summary>
-        /// Draws the static objects and buildings of the landblocks within <see cref="ObjectRadius"/> blocks of the camera's.
+        /// Draws the static objects, buildings and scenery of the full-detail landblocks within <see cref="ObjectRadius"/> blocks of the camera's (retail uses 1: the 3x3 ring).
         /// </summary>
         public bool Objects = true;
-        public int ObjectRadius = 2;
+        public int ObjectRadius = 1;
 
         /// <summary>
         /// The day group and time of day whose sky objects are drawn; none when the group is not set.
