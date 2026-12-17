@@ -11,7 +11,7 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public static class TextureDecoder
     {
-        public static byte[] ToRgba(Texture texture, uint? paletteId = null)
+        public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false)
         {
             var width = texture.Width;
             var height = texture.Height;
@@ -21,9 +21,11 @@ namespace Mag_ACClient.Assets
             switch (texture.Format)
             {
                 case SurfacePixelFormat.PFID_DXT1:
+                case SurfacePixelFormat.PFID_DXT2:
                 case SurfacePixelFormat.PFID_DXT3:
+                case SurfacePixelFormat.PFID_DXT4:
                 case SurfacePixelFormat.PFID_DXT5:
-                    DecodeBlocks(texture.Format, src, width, height, rgba);
+                    DecodeBlocks(texture.Format == SurfacePixelFormat.PFID_DXT2 ? SurfacePixelFormat.PFID_DXT3 : texture.Format == SurfacePixelFormat.PFID_DXT4 ? SurfacePixelFormat.PFID_DXT5 : texture.Format, src, width, height, rgba);
                     break;
                 case SurfacePixelFormat.PFID_R8G8B8:
                     for (int i = 0, p = 0; i < width * height; i++, p += 3)
@@ -37,7 +39,18 @@ namespace Mag_ACClient.Assets
                     for (int i = 0, p = 0; i < width * height; i++, p += 4)
                         SetPixel(rgba, i, src[p + 2], src[p + 1], src[p], src[p + 3]);
                     break;
+                case SurfacePixelFormat.PFID_X8R8G8B8:
+                    for (int i = 0, p = 0; i < width * height; i++, p += 4)
+                        SetPixel(rgba, i, src[p + 2], src[p + 1], src[p], 255);
+                    break;
                 case SurfacePixelFormat.PFID_A8:
+                    for (var i = 0; i < width * height; i++)
+                        SetPixel(rgba, i, 255, 255, 255, src[i]);
+                    break;
+                case SurfacePixelFormat.PFID_L8:
+                    for (var i = 0; i < width * height; i++)
+                        SetPixel(rgba, i, src[i], src[i], src[i], 255);
+                    break;
                 case SurfacePixelFormat.PFID_CUSTOM_LSCAPE_ALPHA:
                     for (var i = 0; i < width * height; i++)
                         SetPixel(rgba, i, src[i], src[i], src[i], src[i]);
@@ -47,6 +60,19 @@ namespace Mag_ACClient.Assets
                     {
                         var (r, g, b) = Unpack565((ushort)(src[p] | src[p + 1] << 8));
                         SetPixel(rgba, i, r, g, b, 255);
+                    }
+                    break;
+                case SurfacePixelFormat.PFID_A1R5G5B5:
+                case SurfacePixelFormat.PFID_X1R5G5B5:
+                    var hasAlpha = texture.Format == SurfacePixelFormat.PFID_A1R5G5B5;
+                    for (int i = 0, p = 0; i < width * height; i++, p += 2)
+                    {
+                        var v = src[p] | src[p + 1] << 8;
+                        var r = (byte)(((v >> 10) & 0x1F) * 255 / 31);
+                        var g = (byte)(((v >> 5) & 0x1F) * 255 / 31);
+                        var b = (byte)((v & 0x1F) * 255 / 31);
+                        var a = (byte)(hasAlpha && (v & 0x8000) == 0 ? 0 : 255);
+                        SetPixel(rgba, i, r, g, b, a);
                     }
                     break;
                 case SurfacePixelFormat.PFID_A4R4G4B4:
@@ -60,10 +86,14 @@ namespace Mag_ACClient.Assets
                 case SurfacePixelFormat.PFID_P8:
                     var palette = DatManager.PortalDat.ReadFromDat<Palette>(paletteId ?? texture.DefaultPaletteId.Value);
                     var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
+                    var count = palette.Colors.Count;
                     for (var i = 0; i < width * height; i++)
                     {
-                        var color = palette.Colors[wide ? src[i * 2] | src[i * 2 + 1] << 8 : src[i]];
-                        SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, (byte)(color >> 24));
+                        var index = wide ? src[i * 2] | src[i * 2 + 1] << 8 : src[i];
+                        var color = palette.Colors[index % count];
+                        // Retail zeros palette entries 0..7 on Base1ClipMap textures as the color-key cutout.
+                        var a = clipMap && index < 8 ? (byte)0 : (byte)(color >> 24);
+                        SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, a);
                     }
                     break;
                 default:

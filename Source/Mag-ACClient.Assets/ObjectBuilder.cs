@@ -36,6 +36,11 @@ namespace Mag_ACClient.Assets
         public bool BlackKey;
 
         /// <summary>
+        /// True for paletted textures (P8/INDEX16), which retail alpha-tests at 100/255 instead of 200/255.
+        /// </summary>
+        public bool Paletted;
+
+        /// <summary>
         /// The material's emissive and diffuse factors (the retail surface's luminosity and diffuse values).
         /// </summary>
         public float Emissive;
@@ -107,7 +112,10 @@ namespace Mag_ACClient.Assets
                 foreach (var building in info.Buildings)
                 {
                     AddObject(groups, building.ModelId, building.Frame, origin, 1f);
-                    buildingCells.Add(((int)(building.Frame.Origin.X / TileLength), (int)(building.Frame.Origin.Y / TileLength)));
+                    var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
+                    var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
+                    if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
+                        buildingCells.Add((cx, cy));
                 }
             }
 
@@ -199,20 +207,69 @@ namespace Mag_ACClient.Assets
                     if (normal.Z < obj.MinSlope || normal.Z > obj.MaxSlope)
                         continue;
 
-                    var origin = new Vector3(lx, ly, z + obj.BaseLoc.Origin.Z);
-                    var orientation = obj.Align != 0 ? Heading(obj.BaseLoc.Orientation, (450f - MathF.Atan2(-normal.Y, -normal.X) * 180f / MathF.PI) % 360f)
+                    var origin = new Vector3(lx, ly, z);
+                    var orientation = obj.Align != 0 ? Heading(obj.BaseLoc.Orientation, SlopeHeading(normal))
                         : obj.MaxRotation > 0f ? Heading(obj.BaseLoc.Orientation, (float)((1813693831 * globalCellY - (j + 63127) * (1360117743 * globalCellY * globalCellX + 1888038839) - 1109124029 * globalCellX) * 2.3283064e-10 * obj.MaxRotation))
                         : obj.BaseLoc.Orientation;
+                    if (!WithinBlock(obj.ObjId, origin, orientation))
+                        continue;
+
                     var frame = new Frame(origin, orientation);
                     AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j));
                 }
             }
         }
 
-        // The orientation a heading in degrees (clockwise from north) gives to an object whose base orientation is given.
+        private static float SlopeHeading(Vector3 normal)
+        {
+            if (normal.X * normal.X + normal.Y * normal.Y < 0.0002f * 0.0002f)
+                return 0f;
+
+            return (450f - MathF.Atan2(-normal.Y, -normal.X) * 180f / MathF.PI) % 360f;
+        }
+
+        // Replaces yaw (clockwise from north) while preserving only baseOrientation's forward pitch, matching retail Frame::set_heading.
         private static Quaternion Heading(Quaternion baseOrientation, float degrees)
         {
-            return Quaternion.Concatenate(baseOrientation, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -degrees * MathF.PI / 180f));
+            var forward = Vector3.Transform(Vector3.UnitY, baseOrientation);
+            var pitch = MathF.Atan(forward.Z);
+            var yaw = -degrees * MathF.PI / 180f;
+            return Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitch), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw));
+        }
+
+        // Retail obj_within_block: rejects unscaled scenery whose sorting sphere or collision cylinders extend outside [0, 192).
+        private static bool WithinBlock(uint modelId, Vector3 origin, Quaternion orientation)
+        {
+            if (modelId >> 24 != 0x02 || !DatManager.PortalDat.AllFiles.ContainsKey(modelId))
+                return true;
+
+            var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
+            if (setup.CylSpheres.Count > 0)
+            {
+                foreach (var cyl in setup.CylSpheres)
+                {
+                    var center = origin + Vector3.Transform(cyl.Origin, orientation);
+                    if (center.X - cyl.Radius < 0f || center.X + cyl.Radius >= TerrainBuilder.BlockLength || center.Y - cyl.Radius < 0f || center.Y + cyl.Radius >= TerrainBuilder.BlockLength)
+                        return false;
+                }
+            }
+            else if (setup.Spheres.Count > 0)
+            {
+                foreach (var sphere in setup.Spheres)
+                {
+                    var center = origin + Vector3.Transform(sphere.Origin, orientation);
+                    if (center.X - sphere.Radius < 0f || center.X + sphere.Radius >= TerrainBuilder.BlockLength || center.Y - sphere.Radius < 0f || center.Y + sphere.Radius >= TerrainBuilder.BlockLength)
+                        return false;
+                }
+            }
+            else if (setup.SortingSphere != null && setup.SortingSphere.Radius > 0f)
+            {
+                var center = origin + Vector3.Transform(setup.SortingSphere.Origin, orientation);
+                if (center.X - setup.SortingSphere.Radius < 0f || center.X + setup.SortingSphere.Radius >= TerrainBuilder.BlockLength || center.Y - setup.SortingSphere.Radius < 0f || center.Y + setup.SortingSphere.Radius >= TerrainBuilder.BlockLength)
+                    return false;
+            }
+
+            return true;
         }
 
         private static Vector3 Displace(ObjectDesc obj, uint ix, uint iy, uint iq)
@@ -310,7 +367,8 @@ namespace Mag_ACClient.Assets
                 return parts;
 
             var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
-            setup.PlacementFrames.TryGetValue((int)DefaultPlacement, out var placement);
+            if (!setup.PlacementFrames.TryGetValue((int)DefaultPlacement, out var placement))
+                setup.PlacementFrames.TryGetValue(0, out placement);
             for (var i = 0; i < setup.Parts.Count; i++)
             {
                 var frame = placement != null && i < placement.AnimFrame.Frames.Count ? placement.AnimFrame.Frames[i] : null;
@@ -335,14 +393,50 @@ namespace Mag_ACClient.Assets
                 return mesh;
 
             var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
-            foreach (var polygon in gfx.Polygons.Values)
+            var portalPolys = CollectPortalPolys(gfx.DrawingBSP?.RootNode);
+            foreach (var (polyId, polygon) in gfx.Polygons)
             {
-                AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
-                if (polygon.NegSurface >= 0 && polygon.SidesType != CullMode.None)
-                    AddPolygon(mesh, gfx, polygon, polygon.NegSurface, polygon.NegUVIndices, true);
+                if (portalPolys != null && portalPolys.Contains(polyId))
+                    continue;
+
+                switch (polygon.SidesType)
+                {
+                    case CullMode.None:
+                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                        break;
+                    case CullMode.Clockwise:
+                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                        if (polygon.NegSurface >= 0)
+                            AddPolygon(mesh, gfx, polygon, polygon.NegSurface, polygon.NegUVIndices, true);
+                        break;
+                    case CullMode.CounterClockwise:
+                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                        break;
+                    default:
+                        AddPolygon(mesh, gfx, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                        break;
+                }
             }
 
             return mesh;
+        }
+
+        private static HashSet<ushort> CollectPortalPolys(BSPNode node, HashSet<ushort> result = null)
+        {
+            if (node == null)
+                return result;
+
+            if (node is BSPPortal portal && portal.InPortals.Count > 0)
+            {
+                result ??= new HashSet<ushort>();
+                foreach (var p in portal.InPortals)
+                    result.Add((ushort)p.PolygonId);
+            }
+
+            result = CollectPortalPolys(node.PosNode, result);
+            result = CollectPortalPolys(node.NegNode, result);
+            return result;
         }
 
         private static void AddPolygon(Dictionary<uint, List<float>> mesh, GfxObj gfx, Polygon polygon, short surfaceIndex, List<byte> uvIndices, bool back)
@@ -362,21 +456,21 @@ namespace Mag_ACClient.Assets
                 list.AddRange([vertex.Origin.X, vertex.Origin.Y, vertex.Origin.Z, normal.X, normal.Y, normal.Z, uv?.U ?? 0f, uv?.V ?? 0f]);
             }
 
-            // The retail polygons run clockwise seen from the front, the opposite of the right-handed world: the fan is reversed for the front side.
+            // Retail polygons wind counter-clockwise seen from the front; reverse for the back face.
             var count = polygon.VertexIds.Count;
             for (var i = 1; i < count - 1; i++)
             {
                 if (back)
                 {
                     Add(0);
-                    Add(i);
                     Add(i + 1);
+                    Add(i);
                 }
                 else
                 {
                     Add(0);
-                    Add(i + 1);
                     Add(i);
+                    Add(i + 1);
                 }
             }
         }
@@ -391,9 +485,11 @@ namespace Mag_ACClient.Assets
             if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
             {
                 var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
-                result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null);
+                var clipMap = surface.Type.HasFlag(SurfaceType.Base1ClipMap);
+                result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, clipMap);
                 result.Width = texture.Width;
                 result.Height = texture.Height;
+                result.Paletted = texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16;
             }
             else
             {

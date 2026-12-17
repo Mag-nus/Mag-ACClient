@@ -735,6 +735,7 @@ namespace Mag_ACClient.Assets
             var n = normals[corners[corner]];
             var uv = CornerUvs[corner];
 
-            vertices.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y, surface.Index]);
+            // Retail lowers drawn terrain vertices by 0.01 m (keeping true Z for placement/physics) to prevent z-fighting with ground objects.
+            vertices.AddRange([p.X, p.Y, p.Z - 0.01f, n.X, n.Y, n.Z, uv.X, uv.Y, surface.Index]);
         }    }
 }

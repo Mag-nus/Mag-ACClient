@@ -33,6 +33,11 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public uint Properties;
         public bool IsWeather => (Properties & 4) != 0;
+
+        /// <summary>
+        /// Weather layers without bit 3 sit at z = -120 relative to the eye so rain curtains reach below the horizon.
+        /// </summary>
+        public bool DropWeather => IsWeather && (Properties & 8) == 0;
     }
 
     public static class SkyBuilder
@@ -78,18 +83,18 @@ namespace Mag_ACClient.Assets
                     if (rb == null)
                         continue;
 
-                    if (r.Transparent > 0 && rb.Transparent > 0)
+                    if (r.Transparent >= 0 && rb.Transparent >= 0)
                         transparent[index] = (rb.Transparent - r.Transparent) * f + r.Transparent;
                     if (r.Luminosity > 0 && rb.Luminosity > 0)
                         luminosity[index] = (rb.Luminosity - r.Luminosity) * f + r.Luminosity;
-                    if (r.MaxBright >= 0 && rb.MaxBright >= 0)
+                    if (r.MaxBright > 0 && rb.MaxBright > 0)
                         maxBright[index] = (rb.MaxBright - r.MaxBright) * f + r.MaxBright;
                 }
             }
 
             for (var i = 0; i < group.SkyObjects.Count; i++)
             {
-                if (models[i] == 0)
+                if (models[i] == 0 || transparent[i] >= 100f)
                     continue;
 
                 var o = group.SkyObjects[i];

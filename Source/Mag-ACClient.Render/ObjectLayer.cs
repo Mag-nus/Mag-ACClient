@@ -50,8 +50,10 @@ uniform sampler2D uTexture;
 uniform vec3 uFogColor;
 uniform float uAlpha;
 uniform bool uClip;
+uniform float uAlphaTestRef;
 uniform bool uLuminous;
 uniform bool uBlackKey;
+uniform bool uFogEnabled;
 uniform float uEmissive;
 uniform float uDiffuse;
 out vec4 oColor;
@@ -60,11 +62,12 @@ void main()
     vec4 texel = texture(uTexture, vUv);
     if (uBlackKey)
         texel.a = max(texel.r, max(texel.g, texel.b));
-    if (uClip && texel.a < 0.78)
+    if (uClip && texel.a < uAlphaTestRef)
         discard;
     // The fixed-function material (ambient 1): emissive + ambient light + diffuse factor times the sun's share.
     vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vAmbient + uDiffuse * vSun, 0.0, 1.0);
-    oColor = vec4(mix(uFogColor, texel.rgb * light, vFog), uAlpha * texel.a);
+    vec3 color = uFogEnabled ? mix(uFogColor, texel.rgb * light, vFog) : texel.rgb * light;
+    oColor = vec4(color, uAlpha * texel.a);
 }";
 
         private sealed class Draw
@@ -136,17 +139,18 @@ void main()
         }
 
         /// <summary>
-        /// The sky objects, drawn before the landscape without depth, in the order the day group lists them.
+        /// The sky objects drawn either before (<paramref name="after"/> = false) or after (<paramref name="after"/> = true) the landscape, without depth.
         /// </summary>
-        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky)
+        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after)
         {
             if (skyDraws.Count == 0)
                 return;
 
             Begin(viewProjection, eye, sky, true);
             gl.Disable(EnableCap.DepthTest);
+            gl.Disable(EnableCap.CullFace);
             gl.Enable(EnableCap.Blend);
-            DrawList(skyDraws, null);
+            DrawList(skyDraws, null, after);
             gl.Disable(EnableCap.Blend);
             gl.Enable(EnableCap.DepthTest);
         }
@@ -157,14 +161,16 @@ void main()
                 return;
 
             Begin(viewProjection, eye, sky, false);
-            gl.Disable(EnableCap.CullFace);
-            DrawList(draws, false);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            DrawList(draws, false, null);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
-            DrawList(draws, true);
+            DrawList(draws, true, null);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
+            gl.Disable(EnableCap.CullFace);
         }
 
         private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass)
@@ -190,12 +196,14 @@ void main()
         private Vector3 eye;
 
         // translucent: null draws everything (sky pass), false the depth-writing surfaces, true the translucent ones.
-        private void DrawList(List<Draw> list, bool? translucent)
+        private void DrawList(List<Draw> list, bool? translucent, bool? skyAfter)
         {
             foreach (var draw in list)
             {
                 var surface = draw.Surface;
                 var piece = draw.Piece;
+                if (skyAfter != null && piece != null && piece.After != skyAfter.Value)
+                    continue;
                 var flags = surface.Flags;
                 var alpha = surface.Alpha;
                 var materialAlpha = piece != null && piece.Transparent >= 0f;
@@ -273,13 +281,16 @@ void main()
 
                 if (piece != null)
                 {
-                    var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(eye);
+                    var origin = piece.DropWeather ? new Vector3(eye.X, eye.Y, eye.Z - 120f) : eye;
+                    var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(origin);
                     gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
                 }
 
                 gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
                 gl.Uniform1(Location("uAlpha"), alpha);
                 gl.Uniform1(Location("uClip"), alphaTest ? 1 : 0);
+                gl.Uniform1(Location("uAlphaTestRef"), surface.Paletted ? 100f / 255f : 200f / 255f);
+                gl.Uniform1(Location("uFogEnabled"), !skyMode && !hasAdditive ? 1 : 0);
                 gl.Uniform1(Location("uLuminous"), flags.HasFlag(SurfaceType.Luminous) ? 1 : 0);
                 gl.Uniform1(Location("uEmissive"), piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive);
                 gl.Uniform1(Location("uDiffuse"), piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse);

@@ -38,7 +38,11 @@ namespace Mag_ACClient.Assets
             var times = region.SkyInfo.DayGroups[dayGroup].SkyTime;
             var state = new SkyState();
             if (times.Count == 0)
+            {
+                state.AmbientLevel = 0.3f;
+                state.SunVector = new Vector3(0.5f, 0f, 0.8f);
                 return state;
+            }
 
             // The last entry wraps to the first, with 1.0 as its end.
             var i = 0;
@@ -56,7 +60,7 @@ namespace Mag_ACClient.Assets
             var heading = Lerp(a.DirHeading, b.DirHeading) * Math.PI / 180;
             state.SunVector = new Vector3(bright * (float)(Math.Sin(heading) * Math.Cos(pitch)), bright * (float)(Math.Cos(heading) * Math.Cos(pitch)), bright * (float)Math.Sin(pitch));
             state.SunColor = LerpColor(a.DirColor, b.DirColor, f);
-            state.AmbientLevel = Lerp(a.AmbBright, b.AmbBright);
+            state.AmbientLevel = Math.Max(Lerp(a.AmbBright, b.AmbBright), 0.2f);
             state.AmbientColor = LerpColor(a.AmbColor, b.AmbColor, f);
 
             if (a.WorldFog != 0 && b.WorldFog != 0)

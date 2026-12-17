@@ -175,6 +175,8 @@ void main()
         private int viewProjLocation;
         private int eyeLocation;
         private int forwardLocation;
+        private int detailEnabledLocation;
+        private bool hasDetail;
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
 
         private sealed class DrawBlock
@@ -387,8 +389,10 @@ void main()
             var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
             var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
             var viewProjection = view * projection;
+            // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~20 km) are not clipped.
+            var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 24000f);
 
-            objectLayer?.RenderSky(viewProjection, position, options.Sky);
+            objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
 
             gl.UseProgram(program);
             gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
@@ -425,6 +429,7 @@ void main()
             foreach (var block in visible)
             {
                 var cache = block.Coarse ? coarseCache : fullCache;
+                gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
                 gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
                 gl.ActiveTexture(TextureUnit.Texture2);
                 gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
@@ -434,6 +439,7 @@ void main()
             }
 
             objectLayer?.Render(viewProjection, position, options.Sky);
+            objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
 
             if (options.Verbose && !reported)
             {
@@ -543,8 +549,9 @@ void main()
             gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
             gl.Uniform1(gl.GetUniformLocation(program, "uSlotMap"), 2);
 
-            var detailEnabled = options.LandscapeDetail && textures.Detail != null;
-            gl.Uniform1(gl.GetUniformLocation(program, "uDetailEnabled"), detailEnabled ? 1 : 0);
+            hasDetail = options.LandscapeDetail && textures.Detail != null;
+            detailEnabledLocation = gl.GetUniformLocation(program, "uDetailEnabled");
+            gl.Uniform1(detailEnabledLocation, hasDetail ? 1 : 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailTiling"), textures.DetailTiling);
             if (textures.Detail != null)
                 detailTexture = UploadTexture(textures.DetailWidth, textures.DetailHeight, textures.Detail);
