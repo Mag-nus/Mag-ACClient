@@ -1,0 +1,54 @@
+"""Renders Mag-ACClient's terrain from the camera of each retail screenshot and writes retail-over-ours comparison images.
+
+Input: the screenshots of the ClassicACE Tester plugin's scenario (for example scenarios/terrain-compare.txt), each with a
+<name>.camera.json next to it: the cell, the landblock-local origin and the quaternion of the client's viewer, the game field of view and
+the client area of the window. The retail vertical field of view is gameFov / (aspect - 0.1) (SmartBox::RenderNormalMode).
+
+Usage: py compare_retail.py <results folder> <file prefix> [--dats folder] [--exe Mag-ACClient.exe] [--radius 5] [--scale 2]
+Needs Python 3 with Pillow. The dats must be the ones the retail client ran with.
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import subprocess
+import sys
+
+from PIL import Image
+
+parser = argparse.ArgumentParser()
+parser.add_argument("folder")
+parser.add_argument("prefix")
+parser.add_argument("--dats", default="Dats")
+parser.add_argument("--exe", default=os.path.join(os.path.dirname(__file__), "..", "Source", "Mag-ACClient", "bin", "x64", "Debug", "net10.0", "Mag-ACClient.exe"))
+parser.add_argument("--radius", default="5")
+parser.add_argument("--scale", type=int, default=2, help="the retail picture is divided by this before it is compared")
+args = parser.parse_args()
+
+for json_path in sorted(glob.glob(os.path.join(args.folder, args.prefix + "*.camera.json"))):
+    stem = json_path[:-len(".camera.json")]
+    if not os.path.exists(stem + ".png"):
+        continue
+
+    camera = json.load(open(json_path))
+    width = camera["clientWidth"] // args.scale
+    height = camera["clientHeight"] // args.scale
+    fov = math.degrees(camera["gameFov"] / (camera["clientWidth"] / camera["clientHeight"] - 0.1))
+
+    ours = stem + "-ours.png"
+    subprocess.run([
+        args.exe, "--dats", args.dats, "--cell", camera["cell"],
+        "--origin", ",".join(repr(v) for v in camera["origin"]),
+        "--quat", ",".join(repr(v) for v in camera["quaternionWXYZ"]),
+        "--fov", repr(fov), "--size", "%dx%d" % (width, height), "--radius", args.radius, "--screenshot", ours], check=True)
+
+    x, y = camera["clientX"], camera["clientY"]
+    retail = Image.open(stem + ".png").convert("RGB").crop((x, y, x + camera["clientWidth"], y + camera["clientHeight"])).resize((width, height))
+    mine = Image.open(ours).convert("RGB").resize((width, height))
+
+    both = Image.new("RGB", (width, height * 2))
+    both.paste(retail, (0, 0))
+    both.paste(mine, (0, height))
+    both.save(stem + "-compare.png")
+    print(os.path.basename(stem), "fov %.2f" % fov, "->", stem + "-compare.png")

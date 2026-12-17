@@ -15,14 +15,18 @@ Every later milestone is measured against the retail client, so this comes first
 - **Objects, water animation, user interface.** Masked, or hidden if the client allows it.
 - **Texture filtering.** Retail merges each cell's textures in software at a texture size set by the client's detail option, then the driver filters; ours blends in a shader. Small differences at cell edges are expected; whole-cell differences are bugs.
 
-## Steps
+## Results (2026-12-17)
 
-1. Done: pose input and window size on the viewer.
-2. Confirm the camera offsets in IDA and in a live client (read-only).
-3. Plugin: a `camerapose` step (new file, no change to the shared scenario runner beyond registering the step).
-4. Diff tool, with a mask for the interface.
-5. Capture a first set of positions (open ground, a road, a shore, a slope, a landblock border) and fix what the diff shows.
+The harness works end to end. `scenarios/terrain-compare.txt` of the ClassicACE Tester plugin teleports the character to five spots of landblock 0xA9B4 with the sky frozen at noon and takes a screenshot at each; with every screenshot the plugin now writes `<name>.camera.json` (`CameraReader.cs`). `tools/compare_retail.py` renders our terrain from that pose and writes retail-over-ours images. A run takes about 2 minutes, the server and client included.
 
-## Needs the user's say
+- The camera offsets were confirmed in the IDA database (same build as Mattekar's notes: the function prologues at `set_viewer` 0x452C80 and `update_viewer` 0x453D80 match) and live: the cell, origin and quaternion read from `SmartBox.viewer` match where the character stood.
+- The vertical field of view is `gameFov / (aspect - 0.1)`: `gameFov` reads 2.7925 (160 degrees in radians) and the window is 2560x1080, which gives 70.47 degrees. Rendering with it makes our horizon, hill silhouettes, shore line, road and cobbles land where the retail picture has them, in all five views.
+- The retail picture is not terrain only (buildings, the character, the sky, the interface), so the first check is by eye; a masked numeric diff is still to do.
+- The client runs the CustomDM dats from the game folder, so the comparison uses those (`--dats "D:\Games\Asheron's Call"`); the textures are the 2005-style ones. The terrain pipeline is the same for the end-of-retail dats, which are not yet compared against a retail client: that needs the retail client started on those dats.
+- The terrain textures are filtered by the GPU in ours, and merged in software by the client; close to the camera both are equally blurred.
 
-- Starting the ClassicACE test server and the retail client touches the shared server claim and the plugin repository; the plugin repository currently has another session's uncommitted edits (`PluginCore.cs`, `ScenarioRunner.cs`, `ScenarioRunner.Live.cs`, `mainView.xml`), so a new step goes into new files and the runner's step registration is added only after that work is committed or the user agrees.
+## Next
+
+1. A numeric diff over terrain-only pixels (mask the interface from the screenshot's layout, the sky above the horizon and, for now, the objects by colour or by hiding the ones the client can hide).
+2. More positions: landblock borders, steep slopes, water, roads in different directions, the same spots at other times of day.
+3. Sky, lighting and objects (milestone 2) have the same harness: the pose and the screenshots carry over.

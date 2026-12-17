@@ -164,6 +164,25 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// The height of the ground at a point of a landblock (x and y in metres from its south-west corner), on the triangle the point is in.
+        /// </summary>
+        public float GetGroundHeight(int blockX, int blockY, float x, float y)
+        {
+            var cellX = Math.Min((int)(x / CellLength), BlockSide - 1);
+            var cellY = Math.Min((int)(y / CellLength), BlockSide - 1);
+            var u = x / CellLength - cellX;
+            var v = y / CellLength - cellY;
+
+            var globalX = blockX * BlockSide + cellX;
+            var globalY = blockY * BlockSide + cellY;
+            float sw = GetHeight(globalX, globalY), se = GetHeight(globalX + 1, globalY), ne = GetHeight(globalX + 1, globalY + 1), nw = GetHeight(globalX, globalY + 1);
+
+            if (IsSwToNeCut(globalX, globalY))
+                return u >= v ? sw + u * (se - sw) + v * (ne - se) : sw + u * (ne - nw) + v * (nw - sw);
+            return u + v <= 1 ? sw + u * (se - sw) + v * (nw - sw) : ne + (1 - u) * (nw - ne) + (1 - v) * (se - ne);
+        }
+
+        /// <summary>
         /// The height of a vertex by its coordinates in the whole world grid, which has 8 vertices per landblock and one more at the far edge.
         /// </summary>
         private float GetHeight(int globalX, int globalY)

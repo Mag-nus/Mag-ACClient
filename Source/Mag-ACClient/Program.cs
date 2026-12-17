@@ -5,6 +5,7 @@ using System.Text;
 
 using ACE.DatLoader;
 
+using Mag_ACClient.Assets;
 using Mag_ACClient.Render;
 
 namespace Mag_ACClient
@@ -21,6 +22,7 @@ namespace Mag_ACClient
             var block = 0xA9B4;
             uint? cell = null;
             Vector3? origin = null;
+            Vector3? heightAt = null;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
@@ -54,6 +56,10 @@ namespace Mag_ACClient
                         break;
                     case "--screenshot":
                         options.ScreenshotPath = value;
+                        break;
+                    case "--height":
+                        // Prints the ground height at landblock-local x,y of --block and exits, for placing a test character.
+                        heightAt = ParseVector(value + ",0");
                         break;
                     case "--cell":
                         cell = uint.Parse(value, NumberStyles.HexNumber);
@@ -91,6 +97,12 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
+            if (heightAt != null)
+            {
+                Console.WriteLine(new TerrainBuilder().GetGroundHeight(options.BlockX, options.BlockY, heightAt.Value.X, heightAt.Value.Y).ToString("F3", CultureInfo.InvariantCulture));
+                return;
+            }
+
             new TerrainViewer(options).Run();
         }
 
