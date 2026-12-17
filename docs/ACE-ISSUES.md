@@ -11,7 +11,7 @@ Open discrepancies from retail and bugs in ACE's code, found while building the 
    - ACE (the `Mag-nus/ACE` fork), from a session working in `../ACE`: one branch per fix, based on `origin/master`. Sessions in this repo treat `../ACE` as read-only.
 4. **Delete** the entry once the fix is merged. Analysis that turned out clean stays under [Checked, no issue](#checked-no-issue).
 
-The entries were last read against ACE's `origin/master` at `63424128a`, on 2026-12-15, and against this repo's copies of its rewritten libraries: `ACE.Networking` (ACE PR #4608) and `ACE.Physics` (#4607). ACE.Server doesn't run on those two yet. An entry's number is kept when others are deleted, because other docs cite it.
+The entries were last read against ACE's `origin/master` at `63424128a`, on 2026-12-15, and against its rewritten libraries on 2026-12-16: `ACE.Networking` (PR #4608, `db8301a3e`) and `ACE.Physics` (#4607, `bd8d47de3`). ACE.Server doesn't run on those two yet. An entry's number is kept when others are deleted, because other docs cite it.
 
 **Status** is Confirmed (read in both codebases, or seen in a capture), Candidate (needs a capture or a test) or Latent (wrong, but nothing retail does triggers it). **Ease** is a judgment; dependents were checked only where stated.
 
@@ -82,16 +82,18 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **ACE:** `CharacterGenerationResult` ends with the sentinel flag.
 - **Retail:** `ACCharGenResult::CG_Pack` (acclient.c:498309) writes one more number: the sum of the heritage, the gender, the appearance's indexes, the template and the six attributes. `CG_UnPack` refuses a request whose sum is wrong.
 - **Impact:** none on ACE's server. A request that the library writes is 4 bytes shorter than a retail client's.
-- **Fix and ease:** done in this repo's copy, `Common/Messages/Structures/CharacterGenerationResult.cs`: easy. All 10 creation requests in 150 captures are then written byte for byte.
+- **Fix and ease:** done in this repo's copy, `Common/Messages/Structures/CharacterGenerationResult.cs`: easy. All 10 creation requests in 150 captures are then written byte for byte. `ClientSessionWorldTests.ACharacter_IsCreated_AndJoinsTheList` fails without it.
 
-## 19. Turning and sidestepping at once overflows the stack, on three motion tables
+## 19. Two turning or sidestepping motions overflow the stack, on four motion tables
 
-- **Status:** Confirmed by running the new library's copy. This is the open item about `re_modify` in ACE's physics PR.
-- **ACE:** `MotionTable.ReModify` starts an object's modifiers again, through `GetObjectSequence`. In motion tables `090001A9`, `0900020F` and `09000230`, turning right and sidestepping right are each both a cycle and a modifier. Started as one, each puts the other back on the list, and the two calls go on without end. `re_modify` in ACE.Server is the same loop, but wasn't run.
+- **Status:** Confirmed by running the new library. ACE's physics PR has it under "Retail's own quirks, kept", because no path of a server gives a creature such a pair. A client is given one by the server's messages.
+- **ACE:** `MotionTable.ReModify` starts an object's modifiers again, through `GetObjectSequence`. In these tables two motions are each both a cycle and a modifier. Each puts the other back on the list when it is started, and the calls go on without end:
+  - `090001A9`, `0900020F` and `09000230`: turning right and sidestepping right;
+  - `090001FE`: turning right and turning left.
 - **Retail:** `CMotionTable::re_modify` has no guard either.
-- **Impact:** a stack overflow ends the process, and can't be caught. In a client, one motion message about such a creature would do it, for every session. With every motion table in the portal file given that pair of commands, only those three fail. The fourth that ACE's item names, `090001FE`, doesn't with that pair; others weren't tried.
+- **Impact:** a stack overflow ends the process, and can't be caught. In a client, one or two motion messages about such a creature do it, for every session. Seen in a test without the fix, out of combat: turning and sidestepping right for `090001A9`, in one message or in two, and turning right and then left for `090001FE`. Whether ACE.Server ever sends those wasn't traced.
 - **Fix:** done in this repo's copy (`MotionTable.cs`, `MotionState.cs`): past 32 levels the chain is given up at every level. A limit on the depth alone isn't enough, because each level also loops.
-- **Ease:** easy. `CharacterWorldTests.ACreatureThatTurnsAndSidestepsAtOnce_DoesntEndTheProcess` runs the three tables.
+- **Ease:** easy. `MotionTableTests` takes all 436 tables through every order of two and three of these motions, and then stops them. It overflows without the fix.
 
 ## Checked, no issue
 

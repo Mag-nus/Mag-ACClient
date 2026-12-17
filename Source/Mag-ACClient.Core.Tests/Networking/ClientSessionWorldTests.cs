@@ -222,6 +222,10 @@ namespace Mag_ACClient.Core.Tests.Networking
                 Assert.AreEqual(100u, asked.Character.Strength);
                 Assert.HasCount(55, asked.Character.Skills);
 
+                // The request ends with the sum of the choices and the attributes (docs/ACE-ISSUES.md #18).
+                // retail: ACCharGenResult::CG_Pack
+                Assert.AreEqual(110u, BitConverter.ToUInt32(request.Data, request.Data.Length - sizeof(uint)));
+
                 await server.SendAsync(TestMessages.CharacterCreateResponse(1, 0x50000003, "Newcomer"));
 
                 var created = await creating.WaitAsync(timeout);

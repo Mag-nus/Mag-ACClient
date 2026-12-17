@@ -36,7 +36,15 @@ namespace ACE.Networking.Common.Messages.Structures
         // The only layout that the client and the server know
         private const uint Layout = 1;
 
-        public static int MinSize => 172;
+        public static int MinSize => 176;
+
+        /// <summary>
+        /// The last field: the sum of most of the numbers before it. The colours, the shades, the slot, the class and the start area are not in it.<para />
+        /// retail: ACCharGenResult::CG_Pack. The retail client's reader refuses a character whose sum is another.
+        /// </summary>
+        private uint Sum => (uint)Heritage + Gender + Appearance.Eyes + Appearance.Nose + Appearance.Mouth + Appearance.HairColor + Appearance.EyeColor +
+            Appearance.HairStyle + Appearance.HeadgearStyle + Appearance.ShirtStyle + Appearance.TrousersStyle + Appearance.FootwearStyle +
+            (uint)Template + Strength + Endurance + Coordination + Quickness + Focus + Self;
 
         public void Write(ref MessageWriter writer)
         {
@@ -65,6 +73,7 @@ namespace ACE.Networking.Common.Messages.Structures
             writer.WriteUInt32(StartArea);
             writer.WriteUInt32(IsAdmin ? 1u : 0u);
             writer.WriteUInt32(IsEnvoy ? 1u : 0u);
+            writer.WriteUInt32(Sum);
         }
 
         public static CharacterGenerationResult Read(ref MessageReader reader)
@@ -94,6 +103,9 @@ namespace ACE.Networking.Common.Messages.Structures
             var startArea = reader.ReadUInt32();
             var isAdmin = reader.ReadUInt32() != 0;
             var isEnvoy = reader.ReadUInt32() != 0;
+
+            // The sum, which isn't checked
+            reader.ReadUInt32();
 
             return new CharacterGenerationResult(
                 heritage, gender, appearance, template, strength, endurance, coordination, quickness, focus, self, slot, classId, skills, name, startArea, isAdmin, isEnvoy);

@@ -21,19 +21,19 @@ In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as 
 
 `RetailMovementTests` plays a retail capture to the client: the server's messages at their times, and the keys that the retail client's reports say were held. Each report then says where the retail client had the character.
 
-Over 120 captures of `02-01-2017` (2026-12-15), the distance between ours and retail's:
+Over 120 captures of `02-01-2017` (2026-12-16), the distance between ours and retail's:
 
 | | Places | Median | 9 of 10 within | 99 of 100 within |
 |---|---|---|---|---|
-| Standing | 69,672 | 0.000 m | 0.029 m | 0.554 m |
-| Moving | 314,671 | 0.133 m | 0.499 m | 1.566 m |
-| In the air | 2,520 | 0.211 m | 2.541 m | 28.791 m |
+| Standing | 69,680 | 0.000 m | 0.027 m | 0.444 m |
+| Moving | 314,673 | 0.133 m | 0.494 m | 1.451 m |
+| In the air | 2,510 | 0.209 m | 2.343 m | 28.181 m |
 
-- All 773 jumps are as fast as the retail client's.
+- All 774 jumps are as fast as the retail client's.
 - Of 2,145 movement states sent on arriving, 1,393 are rebuilt byte for byte, 468 but for the rounding of a coordinate, and 196 with other keys held. The other 88 aren't explained.
 - No fault in the physics.
 
-Few steps are far off: in 40 captures, 293 of 48,377 moving steps end more than 3 m apart. In 110 of them the retail client stood still with a key held and ours went on, and in 21 it was the other way round. Why isn't traced.
+Few steps are far off: in 40 captures, on 2026-12-15, 293 of 48,377 moving steps end more than 3 m apart. In 110 of them the retail client stood still with a key held and ours went on, and in 21 it was the other way round. Why isn't traced.
 
 **Cost** (Release build on the VM, 2026-12-15, the world alone, without the connection or a running timer):
 
