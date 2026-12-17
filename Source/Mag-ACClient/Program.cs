@@ -134,10 +134,11 @@ string dumpTexture = null;
 
             if (cell != null)
             {
+                options.CameraCell = cell.Value;
                 options.BlockX = (int)(cell >> 24);
                 options.BlockY = (int)(cell >> 16 & 0xFF);
-                var local = origin ?? Vector3.Zero;
-                options.CameraPosition = new Vector3(options.BlockX * 192f + local.X, options.BlockY * 192f + local.Y, local.Z);
+                if (origin != null)
+                    options.CameraPosition = new Vector3(options.BlockX * 192f + origin.Value.X, options.BlockY * 192f + origin.Value.Y, origin.Value.Z);
             }
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

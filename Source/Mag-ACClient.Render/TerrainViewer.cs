@@ -16,6 +16,7 @@ namespace Mag_ACClient.Render
     {
         public int BlockX;
         public int BlockY;
+        public uint CameraCell;
         public int Radius = 1;
 
         /// <summary>
@@ -177,6 +178,7 @@ void main()
         private int forwardLocation;
         private int detailEnabledLocation;
         private bool hasDetail;
+        private bool indoorOnly;
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
 
         private sealed class DrawBlock
@@ -257,14 +259,27 @@ void main()
 
             var clock = System.Diagnostics.Stopwatch.StartNew();
             builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
+            var isIndoor = (options.CameraCell & 0xFFFF) >= 0x0100;
+            var objectBuilder = new ObjectBuilder(builder);
+            Vector3? indoorOrigin = null;
+            List<ObjectDraw> indoorDraws = null;
+            if (isIndoor)
+            {
+                indoorDraws = objectBuilder.BuildIndoor(options.CameraCell, out var seenOutside, out indoorOrigin);
+                indoorOnly = !seenOutside;
+                if (indoorOnly)
+                    gl.ClearColor(0f, 0f, 0f, 1f);
+            }
+
             var terrain = new List<TerrainBlock>();
-            for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
-                for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
-                    if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                    {
-                        var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
-                        terrain.Add(builder.Build(x, y, lodDiv, stitch));
-                    }
+            if (!indoorOnly)
+                for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
+                    for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
+                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                        {
+                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
+                            terrain.Add(builder.Build(x, y, lodDiv, stitch));
+                        }
 
             var loaded = clock.ElapsedMilliseconds;
             var textures = builder.GetTextures();
@@ -273,15 +288,21 @@ void main()
                 UploadBlock(block);
             if (options.Objects)
             {
-                var objectBuilder = new ObjectBuilder(builder);
                 objectLayer = new ObjectLayer(gl, options.Trilinear);
-                for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
-                    for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)
-                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                            foreach (var draw in objectBuilder.Build(x, y))
-                                objectLayer.Add(draw);
+                if (indoorDraws != null)
+                    foreach (var draw in indoorDraws)
+                        objectLayer.Add(draw);
 
-                if (options.SkyGroup != null && options.SkyObjects)
+                if (!indoorOnly)
+                    for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
+                        for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)
+                            if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                                foreach (var draw in objectBuilder.Build(x, y, !(isIndoor && x == options.BlockX && y == options.BlockY)))
+                                    objectLayer.Add(draw);
+
+                objectLayer.SetPointLights(objectBuilder.Lights);
+
+                if (!indoorOnly && options.SkyGroup != null && options.SkyObjects)
                 {
                     var pieceIndex = -1;
                     foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, options.SkyGroup.Value, options.SkyTime))
@@ -310,7 +331,7 @@ void main()
             if (options.Verbose)
                 Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {builder.FullSurfaceCount} full and {builder.CoarseSurfaceCount} coarse surfaces, {fullCache.Capacity} and {coarseCache.Capacity} texture layers of {textures.MergedSize} and {textures.MergedLodSize} px reserved");
 
-            position = options.CameraPosition ?? new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f);
+            position = options.CameraPosition ?? (indoorOrigin is Vector3 io ? io + new Vector3(0f, 0f, 1.5f) : new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f));
             yaw = options.Yaw;
             pitch = options.Pitch;
 
@@ -393,61 +414,65 @@ void main()
             // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~20 km) are not clipped.
             var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 24000f);
 
-            objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
-
-            gl.UseProgram(program);
-            gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
-            gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
-            var forward = Forward;
-            gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
-            SetSkyUniforms();
-            gl.ActiveTexture(TextureUnit.Texture1);
-            gl.BindTexture(TextureTarget.Texture2D, detailTexture);
-
-            // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
-            var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
-            fullCache.BeginFrame();
-            coarseCache.BeginFrame();
-            var planes = GetFrustumPlanes(viewProjection);
-            var visible = new List<DrawBlock>();
-            var culled = 0;
-            var waiting = 0;
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            foreach (var block in blocks)
+            if (!indoorOnly)
             {
-                if (!InFrustum(planes, block))
-                    culled++;
-                else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
-                    waiting++;
-                else
-                    visible.Add(block);
-            }
+                objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
 
-            fullCache.Flush();
-            coarseCache.Flush();
-            gl.ActiveTexture(TextureUnit.Texture0);
+                gl.UseProgram(program);
+                gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
+                gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
+                var forward = Forward;
+                gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
+                SetSkyUniforms();
+                gl.ActiveTexture(TextureUnit.Texture1);
+                gl.BindTexture(TextureTarget.Texture2D, detailTexture);
 
-            foreach (var block in visible)
-            {
-                var cache = block.Coarse ? coarseCache : fullCache;
-                gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
-                gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
-                gl.ActiveTexture(TextureUnit.Texture2);
-                gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
+                var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
+                fullCache.BeginFrame();
+                coarseCache.BeginFrame();
+                var planes = GetFrustumPlanes(viewProjection);
+                var visible = new List<DrawBlock>();
+                var culled = 0;
+                var waiting = 0;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var block in blocks)
+                {
+                    if (!InFrustum(planes, block))
+                        culled++;
+                    else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
+                        waiting++;
+                    else
+                        visible.Add(block);
+                }
+
+                fullCache.Flush();
+                coarseCache.Flush();
                 gl.ActiveTexture(TextureUnit.Texture0);
-                gl.BindVertexArray(block.Vao);
-                gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+
+                foreach (var block in visible)
+                {
+                    var cache = block.Coarse ? coarseCache : fullCache;
+                    gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
+                    gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
+                    gl.ActiveTexture(TextureUnit.Texture2);
+                    gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                    gl.ActiveTexture(TextureUnit.Texture0);
+                    gl.BindVertexArray(block.Vao);
+                    gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+                }
+
+                if (options.Verbose && !reported)
+                {
+                    reported = true;
+                    gl.Finish();
+                    Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
+                }
             }
 
-            objectLayer?.Render(viewProjection, position, options.Sky);
-            objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
-
-            if (options.Verbose && !reported)
-            {
-                reported = true;
-                gl.Finish();
-                Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
-            }
+            objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
+            if (!indoorOnly)
+                objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
 
             if (options.ScreenshotPath != null && !screenshotTaken)
             {

@@ -27,15 +27,41 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform vec2 uFogRange;
 uniform vec2 uUvOffset;
+uniform bool uUseSun;
+uniform int uLightCount;
+uniform vec3 uLightPos[32];
+uniform vec3 uLightColor[32];
+uniform float uLightIntensity[32];
+uniform float uLightFalloff[32];
 out float vFog;
 out vec3 vSun;
+out vec3 vEmissiveLight;
 out vec3 vAmbient;
 out vec2 vUv;
 void main()
 {
     vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
     vec3 normal = normalize(mat3(uModel) * aNormal);
-    vSun = uSunColor * max(dot(normal, uSunVector), 0.0);
+    vSun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
+    // Retail calc_point_light for EnvCells: range = falloff * 1.3, wrapped normal (N.L + 0.5) / 1.5, 1/d^2 past 1 m, per-channel cap at light color, applied as emissive.
+    vEmissiveLight = vec3(0.0);
+    for (int i = 0; i < uLightCount; i++)
+    {
+        vec3 delta = uLightPos[i] - world;
+        float dist = length(delta);
+        float range = uLightFalloff[i] * 1.3;
+        if (dist < range)
+        {
+            float ndotl = dist > 0.001 ? dot(normal, delta / dist) : 1.0;
+            float wrap = (ndotl + 0.5) / 1.5;
+            if (wrap > 0.0)
+            {
+                float invD2 = dist > 1.0 ? 1.0 / (dist * dist) : 1.0;
+                float s = (1.0 - dist / range) * uLightIntensity[i] * wrap * invD2;
+                vEmissiveLight += min(uLightColor[i] * s, uLightColor[i]);
+            }
+        }
+    }
     vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
@@ -45,6 +71,7 @@ void main()
         private const string FragmentShader = @"#version 330 core
 in float vFog;
 in vec3 vSun;
+in vec3 vEmissiveLight;
 in vec3 vAmbient;
 in vec2 vUv;
 uniform sampler2D uTexture;
@@ -65,8 +92,8 @@ void main()
         texel.a = max(texel.r, max(texel.g, texel.b));
     if (uClip && texel.a < uAlphaTestRef)
         discard;
-    // The fixed-function material (ambient 1): emissive + ambient light + diffuse factor times the sun's share.
-    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vAmbient + uDiffuse * vSun, 0.0, 1.0);
+    // The fixed-function material (ambient 1): emissive + point-light emissive + ambient + diffuse * sun.
+    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vEmissiveLight + vAmbient + uDiffuse * vSun, 0.0, 1.0);
     vec3 color = uFogEnabled ? mix(uFogColor, texel.rgb * light, vFog) : texel.rgb * light;
     oColor = vec4(color, uAlpha * texel.a);
 }";
@@ -79,6 +106,7 @@ void main()
             public ObjectSurface Surface;
             public uint Texture;
             public SkyPiece Piece;
+            public bool Indoor;
         }
 
         private readonly GL gl;
@@ -89,6 +117,13 @@ void main()
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
+        private readonly List<PointLight> pointLights = new List<PointLight>();
+
+        public void SetPointLights(IEnumerable<PointLight> lights)
+        {
+            pointLights.Clear();
+            pointLights.AddRange(lights);
+        }
 
         public int DrawCount => draws.Count;
         public int TextureCount => textures.Count;
@@ -138,7 +173,7 @@ void main()
             if (!textures.TryGetValue(draw.Surface, out var texture))
                 textures[draw.Surface] = texture = Upload(draw.Surface);
 
-            (piece == null ? draws : skyDraws).Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece });
+            (piece == null ? draws : skyDraws).Add(new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece, Indoor = draw.Indoor });
             if (piece != null && piece.TexVelocity != Vector2.Zero)
             {
                 texTotals.TryAdd(piece.ModelId, Vector2.Zero);
@@ -181,12 +216,12 @@ void main()
             gl.Enable(EnableCap.DepthTest);
         }
 
-        public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky)
+        public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false)
         {
             if (draws.Count == 0)
                 return;
 
-            Begin(viewProjection, eye, sky, false);
+            Begin(viewProjection, eye, sky, false, indoorOnly);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             DrawList(draws, false, null);
@@ -199,13 +234,13 @@ void main()
             gl.Disable(EnableCap.CullFace);
         }
 
-        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass)
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false)
         {
-            var ambient = sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
+            var ambient = indoorOnly ? new Vector3(0.2f) : sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
             gl.UseProgram(program);
             gl.UniformMatrix4(Location("uViewProj"), 1, false, (float*)&viewProjection);
             gl.Uniform3(Location("uEye"), eye.X, eye.Y, eye.Z);
-            gl.Uniform3(Location("uSunVector"), sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
+            gl.Uniform3(Location("uSunVector"), indoorOnly ? 0f : sky.SunVector.X, indoorOnly ? 0f : sky.SunVector.Y, indoorOnly ? 0f : sky.SunVector.Z);
             gl.Uniform3(Location("uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(Location("uAmbient"), ambient.X, ambient.Y, ambient.Z);
             gl.Uniform2(Location("uFogRange"), sky.FogStart, skyPass ? 0f : sky.FogEnd);
@@ -216,10 +251,27 @@ void main()
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            activeLightCount = 0;
+            if (!skyPass)
+            {
+                var lights = new List<PointLight>();
+                if (indoorOnly)
+                    lights.Add(new PointLight { Position = eye + new Vector3(0f, 0f, 2f), Color = Vector3.One, Intensity = 2.25f, Falloff = 10f });
+                lights.AddRange(pointLights.OrderBy(l => Vector3.DistanceSquared(l.Position, eye)).Take(32 - lights.Count));
+                activeLightCount = lights.Count;
+                for (var i = 0; i < lights.Count; i++)
+                {
+                    gl.Uniform3(Location($"uLightPos[{i}]"), lights[i].Position.X, lights[i].Position.Y, lights[i].Position.Z);
+                    gl.Uniform3(Location($"uLightColor[{i}]"), lights[i].Color.X, lights[i].Color.Y, lights[i].Color.Z);
+                    gl.Uniform1(Location($"uLightIntensity[{i}]"), lights[i].Intensity);
+                    gl.Uniform1(Location($"uLightFalloff[{i}]"), lights[i].Falloff);
+                }
+            }
             this.eye = eye;
         }
 
         private bool skyMode;
+        private int activeLightCount;
         private Vector3 eye;
 
         // translucent: null draws everything (sky pass), false the depth-writing surfaces, true the translucent ones.
@@ -315,6 +367,8 @@ void main()
                     gl.Uniform2(Location("uUvOffset"), uvOffset.X, uvOffset.Y);
                 }
 
+                gl.Uniform1(Location("uUseSun"), draw.Indoor ? 0 : 1);
+                gl.Uniform1(Location("uLightCount"), draw.Indoor ? activeLightCount : 0);
                 gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
                 gl.Uniform1(Location("uAlpha"), alpha);
                 gl.Uniform1(Location("uClip"), alphaTest ? 1 : 0);

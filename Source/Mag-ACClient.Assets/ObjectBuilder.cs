@@ -49,6 +49,17 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
+    /// A static point light attached to a placed SetupModel (e.g. a torch, brazier, or wall sconce).
+    /// </summary>
+    public readonly struct PointLight
+    {
+        public Vector3 Position { get; init; }
+        public Vector3 Color { get; init; }
+        public float Intensity { get; init; }
+        public float Falloff { get; init; }
+    }
+
+    /// <summary>
     /// The triangles of one surface in a landblock's static objects, in world space: x y z, normal, uv (8 floats per vertex).
     /// </summary>
     public sealed class ObjectDraw
@@ -57,6 +68,11 @@ namespace Mag_ACClient.Assets
 
         public ObjectSurface Surface;
         public float[] Vertices;
+
+        /// <summary>
+        /// True for EnvCell geometry and static objects inside EnvCells, which retail lights with point lights and no sun (useSunlightSet(0)).
+        /// </summary>
+        public bool Indoor;
         public int VertexCount => Vertices.Length / FloatsPerVertex;
     }
 
@@ -73,8 +89,14 @@ namespace Mag_ACClient.Assets
 
         private readonly TerrainBuilder terrain;
         private readonly Dictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new Dictionary<uint, Dictionary<uint, List<float>>>();
+        private readonly Dictionary<uint, uint> degradeCache = new Dictionary<uint, uint>();
         private readonly Dictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new Dictionary<uint, ACE.DatLoader.FileTypes.Environment>();
         private readonly Dictionary<uint, ObjectSurface> surfaces = new Dictionary<uint, ObjectSurface>();
+
+        /// <summary>
+        /// Point lights collected from the SetupModels placed by <see cref="Build"/> and <see cref="BuildIndoor"/>.
+        /// </summary>
+        public List<PointLight> Lights { get; } = new List<PointLight>();
 
         /// <summary>
         /// The triangles of a model in its own space, grouped by surface (for the sky objects, which are placed by the sky code).
@@ -82,7 +104,7 @@ namespace Mag_ACClient.Assets
         public List<ObjectDraw> BuildModel(uint modelId)
         {
             var groups = new Dictionary<uint, List<float>>();
-            AddObject(groups, modelId, new Frame(Vector3.Zero, Quaternion.Identity), Vector3.Zero, 1f);
+            AddObject(groups, modelId, new Frame(Vector3.Zero, Quaternion.Identity), Vector3.Zero, 1f, false);
             var draws = new List<ObjectDraw>();
             foreach (var (surfaceId, vertices) in groups)
                 draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
@@ -95,37 +117,91 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// The objects, buildings and generated scenery of a landblock.
+        /// The objects, buildings, outdoor-visible EnvCells and generated scenery of a landblock.
         /// </summary>
-        public List<ObjectDraw> Build(int blockX, int blockY)
+        public List<ObjectDraw> Build(int blockX, int blockY, bool includeEnvCells = true)
         {
             var infoId = (uint)(blockX << 24 | blockY << 16 | 0xFFFE);
             var draws = new List<ObjectDraw>();
-            var groups = new Dictionary<uint, List<float>>();
+            var outdoorGroups = new Dictionary<uint, List<float>>();
+            var indoorGroups = new Dictionary<uint, List<float>>();
             var origin = new Vector3(blockX * 192f, blockY * 192f, 0f);
             var buildingCells = new HashSet<(int, int)>();
             if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(groups, stab.Id, stab.Frame, origin, 1f);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(groups, building.ModelId, building.Frame, origin, 1f);
+                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
                         buildingCells.Add((cx, cy));
                 }
 
-                AddEnvCells(groups, blockX, blockY, info, origin);
+                if (includeEnvCells)
+                    AddEnvCells(indoorGroups, blockX, blockY, info, origin);
             }
 
-            AddScenery(groups, blockX, blockY, origin, buildingCells);
+            AddScenery(outdoorGroups, blockX, blockY, origin, buildingCells);
+
+            foreach (var (surfaceId, vertices) in outdoorGroups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
+            foreach (var (surfaceId, vertices) in indoorGroups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true });
+
+            return draws;
+        }
+
+        /// <summary>
+        /// Builds the interior EnvCells visible from an indoor <paramref name="cellId"/> (such as a dungeon or building room),
+        /// returning whether that cell is marked <see cref="EnvCell.SeenOutside"/>.
+        /// </summary>
+        public List<ObjectDraw> BuildIndoor(uint cellId, out bool seenOutside, out Vector3? cellOrigin)
+        {
+            seenOutside = false;
+            cellOrigin = null;
+            var draws = new List<ObjectDraw>();
+            if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
+                return draws;
+
+            var blockX = (int)(cellId >> 24);
+            var blockY = (int)(cellId >> 16 & 0xFF);
+            var blockPrefix = cellId & 0xFFFF0000u;
+            var blockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var infoId = blockPrefix | 0xFFFEu;
+            var cutoff = DatManager.CellDat.AllFiles.ContainsKey(infoId) ? 0x0100u + DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId).NumCells : 0xFFFEu;
+
+            var startCell = DatManager.CellDat.ReadFromDat<EnvCell>(cellId);
+            seenOutside = startCell.SeenOutside;
+            cellOrigin = blockOrigin + startCell.Position.Origin;
+
+            var visible = new HashSet<uint> { cellId & 0xFFFFu };
+            foreach (var other in startCell.VisibleCells)
+                if (other >= 0x0100 && other < cutoff)
+                    visible.Add(other);
+            foreach (var portal in startCell.CellPortals)
+                if (portal.OtherCellId >= 0x0100 && portal.OtherCellId < cutoff)
+                    visible.Add(portal.OtherCellId);
+
+            var groups = new Dictionary<uint, List<float>>();
+            foreach (var index in visible)
+            {
+                var id = blockPrefix | index;
+                if (!DatManager.CellDat.AllFiles.ContainsKey(id))
+                    continue;
+
+                var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
+                AddEnvCellGeometry(groups, cell, blockOrigin);
+                foreach (var stab in cell.StaticObjects)
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true);
+            }
 
             foreach (var (surfaceId, vertices) in groups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true });
 
             return draws;
         }
@@ -185,7 +261,7 @@ namespace Mag_ACClient.Assets
 
                 // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true);
             }
         }
 
@@ -215,6 +291,11 @@ namespace Mag_ACClient.Assets
             var frame = cell.Position;
             foreach (var (surfaceId, local) in localMesh)
             {
+                // Retail DrawEnvCell skips untextured surfaces ((type & 6) == 0), removing untextured filler slabs.
+                var surf = GetSurface(surfaceId);
+                if (!surf.Flags.HasFlag(SurfaceType.Base1Image) && !surf.Flags.HasFlag(SurfaceType.Base1ClipMap))
+                    continue;
+
                 if (!groups.TryGetValue(surfaceId, out var list))
                     groups[surfaceId] = list = new List<float>();
 
@@ -229,12 +310,16 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale)
+        private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale, bool collectLights)
         {
-            var parts = GetParts(modelId);
+            var parts = GetParts(modelId, frame, blockOrigin, collectLights);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
-                foreach (var (surfaceId, local) in GetGfxMesh(gfxId))
+                var resolved = ResolveDegrade(gfxId);
+                if (resolved == 0)
+                    continue;
+
+                foreach (var (surfaceId, local) in GetGfxMesh(resolved))
                 {
                     if (!groups.TryGetValue(surfaceId, out var list))
                         groups[surfaceId] = list = new List<float>();
@@ -317,7 +402,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j));
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false);
                 }
             }
         }
@@ -455,8 +540,9 @@ namespace Mag_ACClient.Assets
 
         /// <summary>
         /// The parts of a model with their pose: a setup (0x02) lists its parts in the default placement, a bare graphics object (0x01) is its own part.
+        /// Also collects any static <see cref="LightInfo"/> attached to the setup.
         /// </summary>
-        private static List<(uint gfx, Vector3 origin, Quaternion orientation, Vector3 scale)> GetParts(uint modelId)
+        private List<(uint gfx, Vector3 origin, Quaternion orientation, Vector3 scale)> GetParts(uint modelId, Frame frame, Vector3 blockOrigin, bool collectLights)
         {
             var parts = new List<(uint, Vector3, Quaternion, Vector3)>();
             if (modelId >> 24 == 0x01)
@@ -465,7 +551,7 @@ namespace Mag_ACClient.Assets
                 return parts;
             }
 
-            if (modelId >> 24 != 0x02)
+            if (modelId >> 24 != 0x02 || !DatManager.PortalDat.AllFiles.ContainsKey(modelId))
                 return parts;
 
             var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
@@ -473,12 +559,67 @@ namespace Mag_ACClient.Assets
                 setup.PlacementFrames.TryGetValue(0, out placement);
             for (var i = 0; i < setup.Parts.Count; i++)
             {
-                var frame = placement != null && i < placement.AnimFrame.Frames.Count ? placement.AnimFrame.Frames[i] : null;
+                var partFrame = placement != null && i < placement.AnimFrame.Frames.Count ? placement.AnimFrame.Frames[i] : null;
                 var scale = i < setup.DefaultScale.Count ? setup.DefaultScale[i] : Vector3.One;
-                parts.Add((setup.Parts[i], frame?.Origin ?? Vector3.Zero, frame?.Orientation ?? Quaternion.Identity, scale));
+                parts.Add((setup.Parts[i], partFrame?.Origin ?? Vector3.Zero, partFrame?.Orientation ?? Quaternion.Identity, scale));
+            }
+
+            if (collectLights)
+            {
+                foreach (var light in setup.Lights.Values)
+                {
+                    if (light.Falloff <= 0f || light.Intensity <= 0f)
+                        continue;
+
+                    var c = light.Color;
+                    // Retail transforms LightInfo.offset.Origin by the object frame without multiplying by objectScale.
+                    var pos = Vector3.Transform(light.ViewerSpaceLocation.Origin, frame.Orientation) + frame.Origin + blockOrigin;
+                    Lights.Add(new PointLight
+                    {
+                        Position = pos,
+                        Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
+                        Intensity = light.Intensity,
+                        Falloff = light.Falloff
+                    });
+                }
             }
 
             return parts;
+        }
+
+        /// <summary>
+        /// Close-range drawable GfxObj from retail's DIDDegrade chain (CPhysicsPart::LoadGfxObjArray / get_degrade):
+        /// returns the first band with positive MaxDist (or the final band), or 0 for collision-only markers that draw nothing.
+        /// </summary>
+        private uint ResolveDegrade(uint gfxId)
+        {
+            if (degradeCache.TryGetValue(gfxId, out var resolved))
+                return resolved;
+
+            resolved = gfxId;
+            if (DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
+            {
+                var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
+                if (gfx.DIDDegrade != 0 && DatManager.PortalDat.AllFiles.ContainsKey(gfx.DIDDegrade))
+                {
+                    var info = DatManager.PortalDat.ReadFromDat<GfxObjDegradeInfo>(gfx.DIDDegrade);
+                    if (info.Degrades.Count > 0)
+                    {
+                        resolved = info.Degrades[info.Degrades.Count - 1].Id;
+                        foreach (var band in info.Degrades)
+                        {
+                            if (0f < band.MaxDist)
+                            {
+                                resolved = band.Id;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+
+            degradeCache[gfxId] = resolved;
+            return resolved;
         }
 
         /// <summary>
