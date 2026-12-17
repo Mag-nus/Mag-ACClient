@@ -35,8 +35,19 @@ What the retail client does (IDA, acclient_CustomDM.exe, same code as EoR):
 - In stock EoR the option is never on for the landscape (the flag passed is always 0); the CustomDM exe turns it on through the Landscape Detail Textures preference (`LandscapeDetailTextures` in `UserPreferences.ini`). EoR: detail 256x256 A8R8G8B8, tiling 4, terrain textures tiled 2 on a 1024 base. CustomDM: detail 256x256 A4R4G4B4, tiling 8, terrain textures tiled 1 on a 128 base (the lower resolution of the pre-ToD look).
 
 Ours: `--detail on` (and `compare_retail.py --detail`) blends the detail over the ground in the shader with the same fade. Against the CustomDM client's picture the near ground gains the same kind of fine grain; the exact brightness is not matched yet (the blend and the texture-stage operations have not been traced to the last detail).
+
+## Numeric diff (2026-12-17)
+
+`tools/diff_terrain.py` compares the pictures over the pixels that are terrain in ours (not sky), outside the retail interface and the character (fixed rectangles for the default layout). Buildings and other objects are not masked, so the medians are the figures to read. Median absolute difference per colour channel (0 to 255), ours without detail textures:
+
+| Set | Views | Median difference, raw | Within 24 of 255 |
+|---|---|---|---|
+| CustomDM client and dats | 5 | 6 to 13 | 64 to 85 % |
+| EoR client and dats | 5 | 11 to 19 | 47 to 70 % (53 to 86 % blurred) |
+
+The difference images show the ground as dark (close), and the remaining differences in two places: the buildings and other objects, and the distant hills, where the retail picture has distance fog or haze and a sky-coloured tint that ours does not draw yet. The EoR figures are higher partly because its lighting (sun, ambient, warmer tint) is not ported: ours uses a fixed sun. Fog, lighting and the sky are the next terrain-side items.
 ## Next
 
-1. A numeric diff over terrain-only pixels (mask the interface from the screenshot's layout, the sky above the horizon and, for now, the objects by colour or by hiding the ones the client can hide).
+1. Mask the objects too (hide the ones the client can hide, or take a second retail picture without them), and add distance fog.
 2. More positions: landblock borders, steep slopes, water, roads in different directions, the same spots at other times of day.
-3. Sky, lighting and objects (milestone 2) have the same harness: the pose and the screenshots carry over.
+3. Sky, lighting, fog and objects (milestone 2) have the same harness: the pose and the screenshots carry over.
