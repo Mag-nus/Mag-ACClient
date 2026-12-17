@@ -83,6 +83,15 @@ vec3 tile(vec2 uv, float layer)
     return texture(uColors, vec3(uv * uTiling[int(layer)], layer)).rgb;
 }
 
+// The overlay is tiled with the cell's own uv and only its alpha map is rotated; an alpha of 0 shows the overlay and 255 the colour below.
+// An unused overlay samples layer 0 and has no effect, so that every texture call runs for every pixel.
+vec3 blend(vec3 color, bool used, float colorLayer, float alphaLayer, vec2 alphaUv)
+{
+    vec3 overlay = tile(vUv[0], max(colorLayer, 0.0));
+    float alpha = texture(uAlphas, vec3(alphaUv, max(alphaLayer, 0.0))).a;
+    return mix(overlay, color, used ? alpha : 1.0);
+}
+
 void main()
 {
     vec3 color = tile(vUv[0], vLayers0.x);
@@ -90,26 +99,16 @@ void main()
     float overlays[3] = float[3](vLayers0.y, vLayers0.z, vLayers0.w);
     float alphas[3] = float[3](vLayers1.x, vLayers1.y, vLayers1.z);
     for (int i = 0; i < 3; i++)
-    {
-        if (overlays[i] >= 0.0)
-            color = mix(color, tile(vUv[1 + i], overlays[i]), texture(uAlphas, vec3(vUv[1 + i], alphas[i])).a);
-    }
+        color = blend(color, overlays[i] >= 0.0, overlays[i], alphas[i], vUv[1 + i]);
 
     float roadAlphas[2] = float[2](vLayers2.x, vLayers2.y);
-    if (vLayers1.w >= 0.0)
-    {
-        for (int i = 0; i < 2; i++)
-        {
-            if (roadAlphas[i] >= 0.0)
-                color = mix(color, tile(vUv[4 + i], vLayers1.w), texture(uAlphas, vec3(vUv[4 + i], roadAlphas[i])).a);
-        }
-    }
+    for (int i = 0; i < 2; i++)
+        color = blend(color, vLayers1.w >= 0.0 && roadAlphas[i] >= 0.0, vLayers1.w, roadAlphas[i], vUv[4 + i]);
 
     vec3 sun = normalize(vec3(-0.4, -0.3, 0.85));
     float light = 0.35 + 0.65 * max(dot(normalize(vNormal), sun), 0.0);
     oColor = vec4(color * light, 1.0);
 }";
-
         private readonly TerrainViewerOptions options;
 
         private IWindow window;
@@ -149,7 +148,10 @@ void main()
             window.Load += OnLoad;
             window.Update += OnUpdate;
             window.Render += OnRender;
+            window.Closing += OnClosing;
             window.Run();
+            input?.Dispose();
+            window.Dispose();
         }
 
         private void OnLoad()
@@ -164,13 +166,9 @@ void main()
             var builder = new TerrainBuilder();
             var terrain = new List<TerrainBlock>();
             for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
-            {
                 for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
-                {
                     if (x >= 0 && x < 255 && y >= 0 && y < 255)
                         terrain.Add(builder.Build(x, y));
-                }
-            }
 
             UploadTextures(builder.GetTextures());
             foreach (var block in terrain)
@@ -190,6 +188,18 @@ void main()
                     mouse.MouseMove += OnMouseMove;
                 }
             }
+        }
+
+        private void OnClosing()
+        {
+            foreach (var (vao, vbo, _) in blocks)
+            {
+                gl.DeleteVertexArray(vao);
+                gl.DeleteBuffer(vbo);
+            }
+            gl.DeleteTexture(colorTextures);
+            gl.DeleteTexture(alphaTextures);
+            gl.DeleteProgram(program);
         }
 
         private void OnMouseMove(IMouse mouse, Vector2 point)
@@ -263,6 +273,9 @@ void main()
 
         private void SaveScreenshot(int width, int height)
         {
+            if (width == 0 || height == 0)
+                throw new InvalidOperationException("The framebuffer is empty, so there is no screenshot to take.");
+
             var pixels = new byte[width * height * 4];
             fixed (byte* p = pixels)
                 gl.ReadPixels(0, 0, (uint)width, (uint)height, PixelFormat.Rgba, PixelType.UnsignedByte, p);
@@ -328,10 +341,8 @@ void main()
             gl.TexImage3D(TextureTarget.Texture2DArray, 0, (int)InternalFormat.Rgba8, (uint)size, (uint)size, (uint)Math.Max(layers.Length, 1), 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
 
             for (var i = 0; i < layers.Length; i++)
-            {
                 fixed (byte* p = layers[i])
                     gl.TexSubImage3D(TextureTarget.Texture2DArray, 0, 0, 0, i, (uint)size, (uint)size, 1, PixelFormat.Rgba, PixelType.UnsignedByte, p);
-            }
 
             gl.GenerateMipmap(TextureTarget.Texture2DArray);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.LinearMipmapLinear);

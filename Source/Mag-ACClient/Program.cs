@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -20,7 +20,13 @@ namespace Mag_ACClient
             var block = 0xA9B4;
             var options = new TerrainViewerOptions();
 
-            for (var i = 0; i + 1 < args.Length; i += 2)
+            if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
+            {
+                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--screenshot file.png]");
+                return;
+            }
+
+            for (var i = 0; i < args.Length; i += 2)
             {
                 var value = args[i + 1];
                 switch (args[i])

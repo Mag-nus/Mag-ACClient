@@ -48,6 +48,7 @@ namespace Mag_ACClient.Assets
 
     /// <summary>
     /// Builds landblock terrain from client_cell_1.dat and the terrain textures of client_portal.dat.
+    /// The cell surface selection ports ACE's client-side terrain code (LandblockStruct, TexMerge), checked against Dereth's merge.rs.
     /// </summary>
     public sealed class TerrainBuilder
     {
@@ -85,7 +86,7 @@ namespace Mag_ACClient.Assets
         {
             texMerge = region.TerrainInfo.LandSurfaces.TexMerge;
             foreach (var desc in texMerge.TerrainDesc)
-                terrainTextures[desc.TerrainType] = desc.TerrainTex;
+                terrainTextures.TryAdd(desc.TerrainType, desc.TerrainTex);
         }
 
         public TerrainTextures GetTextures()
@@ -124,35 +125,28 @@ namespace Mag_ACClient.Assets
             var heights = region.LandDefs.LandHeightTable;
 
             var positions = new Vector3[VertexDim * VertexDim];
-            for (var x = 0; x < VertexDim; x++)
-            {
-                for (var y = 0; y < VertexDim; y++)
-                    positions[x * VertexDim + y] = new Vector3(blockX * BlockLength + x * CellLength, blockY * BlockLength + y * CellLength, heights[landblock.Height[x * VertexDim + y]]);
-            }
-
             var normals = new Vector3[positions.Length];
             for (var x = 0; x < VertexDim; x++)
-            {
                 for (var y = 0; y < VertexDim; y++)
                 {
-                    var dx = positions[Math.Min(x + 1, VertexDim - 1) * VertexDim + y].Z - positions[Math.Max(x - 1, 0) * VertexDim + y].Z;
-                    var dy = positions[x * VertexDim + Math.Min(y + 1, VertexDim - 1)].Z - positions[x * VertexDim + Math.Max(y - 1, 0)].Z;
-                    var spanX = (Math.Min(x + 1, VertexDim - 1) - Math.Max(x - 1, 0)) * CellLength;
-                    var spanY = (Math.Min(y + 1, VertexDim - 1) - Math.Max(y - 1, 0)) * CellLength;
-                    normals[x * VertexDim + y] = Vector3.Normalize(new Vector3(-dx / spanX, -dy / spanY, 1f));
+                    var globalX = blockX * BlockSide + x;
+                    var globalY = blockY * BlockSide + y;
+                    positions[x * VertexDim + y] = new Vector3(blockX * BlockLength + x * CellLength, blockY * BlockLength + y * CellLength, heights[landblock.Height[x * VertexDim + y]]);
+
+                    // Read through the neighbouring landblocks, so that the lighting has no seam at a block border.
+                    var slopeX = (GetHeight(globalX + 1, globalY) - GetHeight(globalX - 1, globalY)) / (2 * CellLength);
+                    var slopeY = (GetHeight(globalX, globalY + 1) - GetHeight(globalX, globalY - 1)) / (2 * CellLength);
+                    normals[x * VertexDim + y] = Vector3.Normalize(new Vector3(-slopeX, -slopeY, 1f));
                 }
-            }
 
             var vertices = new List<float>(BlockSide * BlockSide * 6 * TerrainBlock.FloatsPerVertex);
 
             for (var x = 0; x < BlockSide; x++)
-            {
                 for (var y = 0; y < BlockSide; y++)
                 {
-                    var surface = GetSurface(landblock, x, y);
-
                     // corners: SW, SE, NE, NW
                     var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
+                    var surface = GetSurface(landblock, corners);
 
                     if (IsSwToNeCut(blockX * BlockSide + x, blockY * BlockSide + y))
                     {
@@ -165,9 +159,22 @@ namespace Mag_ACClient.Assets
                         AddTriangle(vertices, positions, normals, corners, surface, 2, 3, 1);
                     }
                 }
-            }
 
             return new TerrainBlock { BlockX = blockX, BlockY = blockY, Vertices = vertices.ToArray() };
+        }
+
+        /// <summary>
+        /// The height of a vertex by its coordinates in the whole world grid, which has 8 vertices per landblock and one more at the far edge.
+        /// </summary>
+        private float GetHeight(int globalX, int globalY)
+        {
+            globalX = Math.Clamp(globalX, 0, 255 * BlockSide);
+            globalY = Math.Clamp(globalY, 0, 255 * BlockSide);
+
+            var blockX = Math.Min(globalX / BlockSide, 254);
+            var blockY = Math.Min(globalY / BlockSide, 254);
+            var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
+            return region.LandDefs.LandHeightTable[landblock.Height[(globalX - blockX * BlockSide) * VertexDim + globalY - blockY * BlockSide]];
         }
 
         /// <summary>
@@ -187,10 +194,8 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// A cell's surface depends only on the terrain types and roads of its four corners, packed as the retail client's "palette code".
         /// </summary>
-        private CellSurface GetSurface(CellLandblock landblock, int x, int y)
+        private CellSurface GetSurface(CellLandblock landblock, int[] corners)
         {
-            var corners = new[] { x * VertexDim + y, (x + 1) * VertexDim + y, (x + 1) * VertexDim + y + 1, x * VertexDim + y + 1 };
-
             uint terrainBits = 0;
             uint roadBits = 0;
             for (var i = 0; i < 4; i++)
@@ -260,13 +265,9 @@ namespace Mag_ACClient.Assets
             var types = new uint[] { pcode >> 15 & 0x1F, pcode >> 10 & 0x1F, pcode >> 5 & 0x1F, pcode & 0x1F };
 
             for (var i = 0; i < 4; i++)
-            {
                 for (var j = i + 1; j < 4; j++)
-                {
                     if (types[i] == types[j])
                         return GetSharedTerrainTextures(types, tcodes, i);
-                }
-            }
 
             // Four different types: each of the other three corners is an overlay.
             for (var i = 0; i < 3; i++)
@@ -454,30 +455,30 @@ namespace Mag_ACClient.Assets
 
         private static void AddTriangle(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int a, int b, int c)
         {
-            foreach (var corner in new[] { a, b, c })
-            {
-                var index = corners[corner];
-                var p = positions[index];
-                var n = normals[index];
-                var uv = CornerUvs[corner];
+            AddVertex(vertices, positions, normals, corners, surface, a);
+            AddVertex(vertices, positions, normals, corners, surface, b);
+            AddVertex(vertices, positions, normals, corners, surface, c);
+        }
 
-                vertices.AddRange(new[] { p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y });
+        private static void AddVertex(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int corner)
+        {
+            var p = positions[corners[corner]];
+            var n = normals[corners[corner]];
+            var uv = CornerUvs[corner];
 
-                // An overlay rotated by r puts the uv of the corner r steps back on this corner.
-                foreach (var rotation in surface.OverlayRotations)
-                    AddUv(vertices, corner, rotation);
-                foreach (var rotation in surface.RoadRotations)
-                    AddUv(vertices, corner, rotation);
+            vertices.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, uv.X, uv.Y]);
 
-                vertices.Add(surface.Base);
-                foreach (var layer in surface.Overlays)
-                    vertices.Add(layer);
-                foreach (var layer in surface.OverlayAlphas)
-                    vertices.Add(layer);
-                vertices.Add(surface.Road);
-                foreach (var layer in surface.RoadAlphas)
-                    vertices.Add(layer);
-            }
+            // An alpha map rotated by r puts the uv of the corner r steps back on this corner.
+            foreach (var rotation in surface.OverlayRotations)
+                AddUv(vertices, corner, rotation);
+            foreach (var rotation in surface.RoadRotations)
+                AddUv(vertices, corner, rotation);
+
+            vertices.Add(surface.Base);
+            vertices.AddRange(Array.ConvertAll(surface.Overlays, layer => (float)layer));
+            vertices.AddRange(Array.ConvertAll(surface.OverlayAlphas, layer => (float)layer));
+            vertices.Add(surface.Road);
+            vertices.AddRange(Array.ConvertAll(surface.RoadAlphas, layer => (float)layer));
         }
 
         private static void AddUv(List<float> vertices, int corner, int rotation)
@@ -487,6 +488,9 @@ namespace Mag_ACClient.Assets
             vertices.Add(uv.Y);
         }
 
+        /// <summary>
+        /// Nearest-neighbour, as the retail client resamples terrain textures; a texture that is not square is stretched to a square.
+        /// </summary>
         private static byte[] Resample(byte[] rgba, int width, int height, int size)
         {
             if (width == size && height == size)
@@ -494,10 +498,8 @@ namespace Mag_ACClient.Assets
 
             var result = new byte[size * size * 4];
             for (var y = 0; y < size; y++)
-            {
                 for (var x = 0; x < size; x++)
                     Array.Copy(rgba, ((y * height / size) * width + x * width / size) * 4, result, (y * size + x) * 4, 4);
-            }
             return result;
         }
     }

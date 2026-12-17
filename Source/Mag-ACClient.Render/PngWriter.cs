@@ -25,13 +25,11 @@ namespace Mag_ACClient.Render
 
             using var compressed = new MemoryStream();
             using (var zlib = new ZLibStream(compressed, CompressionLevel.Fastest, true))
-            {
                 for (var y = 0; y < height; y++)
                 {
                     zlib.WriteByte(0);
                     zlib.Write(rgba, y * width * 4, width * 4);
                 }
-            }
             WriteChunk(file, "IDAT", compressed.ToArray());
             WriteChunk(file, "IEND", Array.Empty<byte>());
         }
