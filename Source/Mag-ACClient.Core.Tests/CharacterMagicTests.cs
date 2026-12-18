@@ -6,10 +6,10 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -74,7 +74,7 @@ namespace Mag_ACClient.Core.Tests
             CollectionAssert.AreEqual(new uint[] { 0x00010064, 0x000100C8, 0x00018001 }, Ids());
             Assert.AreEqual(25f, character.GetEnchantments()[0].StatModValue);
 
-            // Another layer of it, and two more at once.
+            // Another layer of it, in its place too, and two more at once.
             Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 100, 2, Multiplicative | Beneficial));
             Send(GameEventType.MagicUpdateMultipleEnchantments, writer =>
             {
@@ -83,13 +83,18 @@ namespace Mag_ACClient.Core.Tests
                 TestMessages.WriteEnchantment(writer, 0x8002, 1, Cooldown);
             });
 
-            // Those that scale a value, those that add to one, then the cooldowns.
-            CollectionAssert.AreEqual(new uint[] { 0x00010064, 0x00020064, 0x000100C8, 0x0001012C, 0x00018001, 0x00018002 }, Ids());
+            // Those that scale a value, those that add to one, then the cooldowns, of each kind the newest first.
+            CollectionAssert.AreEqual(new uint[] { 0x00020064, 0x0001012C, 0x000100C8, 0x00018002, 0x00018001 }, Ids());
+
+            // Those without an end, which worn items give, stay side by side.
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 100, 3, Multiplicative | Beneficial, duration: -1));
+            Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 100, 4, Multiplicative | Beneficial, duration: -1));
+            CollectionAssert.AreEqual(new uint[] { 0x00040064, 0x00030064, 0x00020064 }, Ids().Take(3).ToArray());
 
             // One that is neither kind, and one that is both, are dropped, as the retail client drops them.
             Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 400, 1, Beneficial));
             Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 401, 1, Multiplicative | Additive));
-            Assert.AreEqual(6, character.GetEnchantments().Length);
+            Assert.AreEqual(7, character.GetEnchantments().Length);
         }
 
         [TestMethod]
@@ -98,11 +103,11 @@ namespace Mag_ACClient.Core.Tests
             Describe();
 
             Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 666, 0, Multiplicative | Vitae, duration: -1, value: 0.95f));
-            Assert.AreEqual(0.95f, character.Vitae.StatModValue);
+            Assert.AreEqual(0.95f, character.Vitae.Value.StatModValue);
             Assert.AreEqual(4, character.GetEnchantments().Length);
 
             Send(GameEventType.MagicUpdateEnchantment, writer => TestMessages.WriteEnchantment(writer, 666, 0, Multiplicative | Vitae, duration: -1, value: 0.90f));
-            Assert.AreEqual(0.90f, character.Vitae.StatModValue);
+            Assert.AreEqual(0.90f, character.Vitae.Value.StatModValue);
             Assert.AreEqual(4, character.GetEnchantments().Length);
 
             // A purge leaves it, and its removal takes it.
@@ -149,7 +154,7 @@ namespace Mag_ACClient.Core.Tests
 
             // Only the harmful ones that end: the description's second, and the last of these.
             Send(GameEventType.MagicPurgeBadEnchantments);
-            CollectionAssert.AreEqual(new uint[] { 0x00010064, 0x000101F4, 0x000101F5, 0x00018001 }, Ids());
+            CollectionAssert.AreEqual(new uint[] { 0x00010064, 0x000101F5, 0x000101F4, 0x00018001 }, Ids());
 
             // Everything that ends, but for the cooldowns.
             Send(GameEventType.MagicPurgeEnchantments);

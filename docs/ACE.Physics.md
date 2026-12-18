@@ -1,57 +1,53 @@
-# ACE.Physics plan
+# ACE.Physics: how the clients move
 
-**Status:** not started. ACE's master has the empty `ACE.Physics` and `ACE.Physics.Tests` projects, and the code is still in `ACE.Server/Physics`. The steps are in [ACE.Physics-migration.md](ACE.Physics-migration.md).
+ACE's physics library, `Source/ACE.Physics`, is a port of the retail client's, for a server and a client alike. It was written in ACE (PR #4607) and is copied here. Its design and open items are in `../ACE/PR-physics-rewrite.md`. This doc has the retail client's behavior that a client has to follow, and what Mag-ACClient does with the library.
 
-ACE's physics code is a port of the retail client's, changed to suit a server. The plan moves it out of `ACE.Server` into a library that the server and a game client both use. Mag-ACClient copies it in, as it copies `ACE.Common`, `ACE.Entity`, `ACE.DatLoader` and `ACE.Networking`.
+## What Mag-ACClient does
 
-Read against ACE `origin/master` at `c5a9ad07e` and the 2013-09 decompilation, on 2026-12-06. Line numbers are that commit's and will drift: find code by its text.
+In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as the public side:
 
-## Decisions
+- **`ClientPhysics`** reads `client_portal.dat` and `client_cell_1.dat`, once for the process. `-dats <folder>` names their folder, and otherwise they are looked for in the program's own folder and in `Dats` inside it, and nowhere else. Without the files a character stands where the server puts it (`StandingCharacter`).
+- **`CharacterWorld`** is one character's world: a `PhysicsWorld` in the client role, with the objects the server describes and the land around the character. It runs a frame every 34 ms.
+  - Each session has its own, because each is told of other objects at other times. Sessions share only the dat files.
+  - It keeps at most 49 landblocks and drops the farthest ones. An object out of view for 25 s is forgotten, as in retail.
+  - A fault in the physics is logged (`SessionLog` 116 and 117), and the simulation goes on.
+- **`CharacterCommands`** is the library's `CommandInterpreter`: keys in, and `MoveToState`, `AutonomousPosition` and `Jump` out.
+- **`CharacterAbilities`** works out the run and jump skills as `CACQualities::InqRunRate` and `InqJumpVelocity` do: attributes, ranks, augmentations, enchantments, vitae, burden and stamina.
+- **The object table** takes the character's own place from here, and everything else's from the server.
 
-- **One library, two roles.** `PhysicsEngine.Instance.Server` chooses, as it does now. The server's paths stay, under their names.
-- **The game object behind a physics object is reached through `WeenieObject`,** as in the retail client, where `CWeenieObject` is an abstract class. The library holds the base class and the host supplies the subclass: the server's wraps a `WorldObject`, a client's wraps what it knows of an object.
-- **The host owns the clock.** It sets `PhysicsTimer.CurrentTime`: the server from its world tick, a client from its own loop.
-- **The library knows no network types.** It references neither `ACE.Server`'s network structures nor `ACE.Networking`. The host reads and writes the messages.
-- **Process-wide state stays as it is.** `PhysicsEngine.Instance`, `LScape.Landblocks`, `ServerObjectManager.ServerObjects`, `AdjustCell.AdjustCells` and the dat caches are static, which is right for one world per process. No per-instance contexts.
-- **The server pays nothing for the split:** no new allocation, no second resolve of a weak reference, and flags that are read in loops stay data.
-- **Client code is written here first,** in Mag-ACClient's copy of the library and against the retail client, then carried into ACE.
+**Not done:** going to a place by itself; the poses; a moving object's place in the object table, which stays what the server last said.
 
-## What the server flag chooses
+## How well it matches
 
-`PhysicsEngine.Instance.Server` is read in 9 places. Nothing in the folder sets it; the server does, at `WorldManager.cs:54`.
+`RetailMovementTests` plays a retail capture to the client: the server's messages at their times, and the keys that the retail client's reports say were held. Each report then says where the retail client had the character.
 
-| Where | With the flag set | Without it | It decides |
-|---|---|---|---|
-| `PhysicsObj.cs:155` | allocates `RequestPos` | leaves it null | the server's bookkeeping |
-| `PhysicsObj.cs:2158` | `change_cell_server`, which tracks who sees what | `leave_cell`, `enter_cell` | the server's bookkeeping |
-| `Common/LScape.cs:58` | takes the landblock from the server's `LandblockManager` | loads it from the dat and keeps it in `Landblocks` | who owns the landblocks |
-| `Common/LScape.cs:107` | removes only the `AdjustCell` entry | also removes the landblock | who owns the landblocks |
-| `Common/GfxObj.cs:45`, `54`, `65` | skips the polygon tables and the sort center | builds them | render data |
-| `Common/LandblockStruct.cs:403` | skips `ConstructUVs` | builds the terrain's texture coordinates | render data |
-| `PhysicsObj.cs:3661` | sets part frames only for objects with a physics BSP | sets them for every object | probably render data; unchecked |
+Over 120 captures of `02-01-2017` (2026-12-16), the distance between ours and retail's:
 
-A client without a renderer wants the second column in the first two groups and the first column in the third. Phase 2 gives the third its own flag.
+| | Places | Median | 9 of 10 within | 99 of 100 within |
+|---|---|---|---|---|
+| Standing | 69,680 | 0.000 m | 0.027 m | 0.444 m |
+| Moving | 314,673 | 0.133 m | 0.494 m | 1.451 m |
+| In the air | 2,510 | 0.209 m | 2.343 m | 28.181 m |
 
-## Where the port stands for a client
+- All 774 jumps are as fast as the retail client's.
+- Of 2,145 movement states sent on arriving, 1,393 are rebuilt byte for byte, 468 but for the rounding of a coordinate, and 196 with other keys held. The other 88 aren't explained.
+- No fault in the physics.
 
-The server calls none of `ConstrainTo`, `InterpolateTo`, `MoveOrTeleport`, `set_state`, `unpack_movement` and `MotionInterp.jump`, so those paths have never run. This is what a client's own character needs, and what ACE has of it:
+Few steps are far off: in 40 captures, on 2026-12-15, 293 of 48,377 moving steps end more than 3 m apart. In 110 of them the retail client stood still with a key held and ours went on, and in 21 it was the other way round. Why isn't traced.
 
-| Retail | ACE's port |
-|---|---|
-| `CPhysics::UseTime` | `PhysicsEngine.UseTime` walks a list that nothing fills. The server calls `update_object` on each object itself, and a client can too. |
-| `CPhysicsObj::update_object` | Present, with the server's steps: nothing until 1/30 s has passed, then steps of at most 0.1 s. Retail's are below. |
-| `CPhysicsObj::SetPositionInternal` | Fails for an object without a `WorldObject`. |
-| `MovementManager::unpack_movement` | Empty. |
-| `MoveToManager` | Present, with three changes for the server: it snaps the heading when it stops turning, it counts a move as arrived once it has passed within 1 m, and `CleanUpAndCallWeenie` calls `OnMoveComplete`. |
-| `ConstraintManager` | Present. `adjust_offset` sets the distance moved where retail adds to it ([ACE-ISSUES.md](ACE-ISSUES.md) #16). |
-| `CPhysicsObj::MoveOrTeleport` | Always snaps: the distance to the player that it tests is never computed. |
-| `InterpolationManager` | Throws on first use (#16). |
-| `CPhysicsObj::set_state` | Doesn't store the new state (#16). |
-| `CWeenieObject`'s jump and run answers | `JumpStaminaCost` returns 0, which `jump_is_allowed` takes as a refusal. `InqJumpVelocity` and `InqRunRate` read the server's `Player` and `Creature`. |
-| `CommandInterpreter`, `ACCmdInterp` | `Command/`: 6 files, 1,180 lines, used by nothing. `SendMovementEvent` and `SendPositionEvent` are empty, and `ShouldSendPositionEvent` returns true. |
-| `SmartBox`'s handling of position and movement events | Absent. `Common/SmartBox.cs` is fields and one callback. |
+**Cost** (Release build on the VM, 2026-12-15, the world alone, without the connection or a running timer):
 
-Drawing, lighting, sound and physics scripts are stubs ("gfx omitted from server"). They matter only to a graphical client and are not listed.
+| | CPU for each second | Memory |
+|---|---|---|
+| Standing, nobody around | 0.03 ms | 0.6 MB |
+| Running in a circle in Holtburg, 40 creatures standing around | 0.12 ms | 0.9 MB |
+| Running across the land for 20 minutes | 0.1 to 0.5 ms | 2.9 to 4.7 MB |
+
+In the 20-minute run, five characters averaged 2.9 MB after 200 s and 4.7 MB at the end, and it was still rising. Some had stopped against something on the way.
+
+Not measured: many moving creatures, dungeons, and the whole client.
+
+**Not tried:** anything against a live server.
 
 ## Retail client behavior: its own character
 
@@ -82,7 +78,7 @@ The autonomy level is 2 (`CommandInterpreter`'s constructor), so `UsePositionFro
   - It doesn't ask who controls the character: the reports go on while the server moves it.
 - **`Jump`,** from `ClientCombatSystem::DoJump` when `CMotionInterp::jump` succeeds: the extent, the velocity, the position and the timestamps.
 
-Mag-ACClient already writes `MoveToState` and `AutonomousPosition` (`MovementMessages`), and sends them on entering the world and after a teleport.
+On arriving, the first `MoveToState` depends on whether the retail client has the land there loaded. It reads land in the background, so for land it doesn't have yet it sends the place the server gave and whether the character stood on the ground *before* (no, for one that enters the world). Found in captures; see [How well it matches](#how-well-it-matches).
 
 ### When the server moves the character
 
@@ -104,8 +100,3 @@ Mag-ACClient already writes `MoveToState` and `AutonomousPosition` (`MovementMes
 For any other object it is `MoveOrTeleport`.
 
 The leash is `ConstraintManager::adjust_offset`. It adds up the distance moved since the server's last position. Between a start and a maximum distance it scales each step down, and past the maximum it stops the character. It applies only while the object touches something.
-
-## What Mag-ACClient does itself
-
-- **Many sessions in one process.** The library's static state is one world, and the headless client runs many characters. Nothing in `ACE.Physics` changes for that. The design isn't chosen yet; one candidate is a single world shared by all the sessions on one server, since they see the same objects under the same IDs.
-- **The client's side of the seams:** its weenie, the messages, and the loop that sets the clock.

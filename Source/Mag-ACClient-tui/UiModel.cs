@@ -1,7 +1,8 @@
 using System;
 using System.Collections.Generic;
 
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
 
 namespace Mag_ACClient.Tui
 {
@@ -65,7 +66,7 @@ namespace Mag_ACClient.Tui
 
         public string SelectedName { get; set; }
 
-        public Appraisal Appraisal { get; set; }
+        public GameEventIdentifyObjectResponse? Appraisal { get; set; }
 
         /// <summary>
         /// What the context window says in place of an appraisal: that one is on its way, or why there is none.

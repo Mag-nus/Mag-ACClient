@@ -9,12 +9,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
 
@@ -222,7 +222,7 @@ namespace Mag_ACClient.Tui.Tests
                 var terminal = new MemoryTerminal();
                 var app = new TuiApp(new TuiOptions
                 {
-                    Account = Harness.Account,
+                    Account = ScriptedServer.Account,
                     Host = "127.0.0.1",
                     CharacterIndex = 1,
                     CreateClientOptions = () => ClientOptions(servers[logins++]),
@@ -363,7 +363,7 @@ namespace Mag_ACClient.Tui.Tests
         {
             return new TuiApp(new TuiOptions
             {
-                Account = Harness.Account,
+                Account = ScriptedServer.Account,
                 Host = "127.0.0.1",
                 Character = characterName,
                 CharacterIndex = characterIndex,
@@ -378,7 +378,7 @@ namespace Mag_ACClient.Tui.Tests
             {
                 Session = new ClientSessionOptions
                 {
-                    Connection = new ClientConnectionOptions { Host = "127.0.0.1", Port = server.Port, Account = Harness.Account, Password = Harness.Password },
+                    Connection = new ClientConnectionOptions { Host = "127.0.0.1", Port = server.Port, Account = ScriptedServer.Account, Password = ScriptedServer.Password },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },
             };

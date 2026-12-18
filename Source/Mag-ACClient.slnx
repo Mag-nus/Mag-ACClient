@@ -9,6 +9,10 @@
   <Project Path="ACE.Networking.Tests/ACE.Networking.Tests.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="ACE.Physics/ACE.Physics.csproj" />
+  <Project Path="ACE.Physics.Tests/ACE.Physics.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Mag-ACClient.Assets/Mag-ACClient.Assets.csproj" />
   <Project Path="Mag-ACClient.Audio/Mag-ACClient.Audio.csproj" />
   <Project Path="Mag-ACClient.Audio.Tests/Mag-ACClient.Audio.Tests.csproj">

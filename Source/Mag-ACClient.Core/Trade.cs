@@ -1,14 +1,11 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -102,7 +99,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public bool Accept()
         {
-            byte[] arguments;
+            TradeState trade;
 
             lock (gate)
             {
@@ -111,23 +108,23 @@ namespace Mag_ACClient.Core
 
                 // The client takes itself to have accepted before the server says so.
                 accepted = true;
-                arguments = TradeMessages.Accept(partnerId, stamp, RegisteredStatus, isInitiator, accepted, partnerAccepted, ownItems, partnerItems);
+                
+                // What the library calls the initiator's ID is whether the character is the initiator.
+                // Whether an item is a container is left at 0.
+                // retail: CM_Trade::Event_AcceptTrade, Trade::Pack, ContentProfile::ContentProfile
+                trade = new TradeState(partnerId, stamp, RegisteredStatus, isInitiator ? 1u : 0u, accepted, partnerAccepted, ToProfiles(ownItems), ToProfiles(partnerItems));
             }
 
-            session.SendGameAction(GameActionType.AcceptTrade, arguments);
+            session.SendAction(new GameActionAcceptTrade(trade));
             return true;
         }
 
         /// <summary>
         /// Takes the server's word on the trade.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
-            // The opcode, the character, the event's number, then which event it is.
-            var data = message.Data.Span;
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16 ||
-                !TradeUpdate.IsTradeUpdate((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12))) ||
-                !TradeUpdate.TryParse(data, out var update))
+            if (!TradeUpdate.TryRead(message, out var update))
                 return;
 
             var playerId = session.CharacterId;
@@ -233,6 +230,16 @@ namespace Mag_ACClient.Core
             partnerItems.Clear();
             accepted = false;
             partnerAccepted = false;
+        }
+
+        private static ContentProfile[] ToProfiles(List<uint> items)
+        {
+            var profiles = new ContentProfile[items.Count];
+
+            for (var i = 0; i < profiles.Length; i++)
+                profiles[i] = new ContentProfile(items[i], ContainerType.NonContainer);
+
+            return profiles;
         }
 
         /// <summary>

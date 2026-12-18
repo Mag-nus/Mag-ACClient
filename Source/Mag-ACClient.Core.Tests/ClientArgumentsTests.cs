@@ -185,8 +185,9 @@ namespace Mag_ACClient.Core.Tests
         [TestMethod]
         public void AClientForOneCharacter_DoesntKnowTheArgumentsForMany()
         {
-            Assert.IsTrue(ClientArguments.TryParse(new[] { "-host", "a", "-script", "bot.lua" }, false, out var arguments, out _));
+            Assert.IsTrue(ClientArguments.TryParse(new[] { "-host", "a", "-script", "bot.lua", "-dats", "/games/ac" }, false, out var arguments, out _));
             Assert.AreEqual("bot.lua", arguments.Script);
+            Assert.AreEqual("/games/ac", arguments.DatsFolder);
 
             foreach (var argument in new[] { "-accounts", "-clients", "-launch-delay" })
             {

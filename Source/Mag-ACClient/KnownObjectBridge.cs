@@ -2,8 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
-using ACE.Networking.Client.Messages;
+using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
@@ -20,7 +21,7 @@ namespace Mag_ACClient
             public AnimatedObject Visual;
             public EntityInterpolator Interpolator;
             public ObjectAppearance LastAppearance;
-            public MotionData LastMotion;
+            public MovementData? LastMotion;
             public ushort? LastActionStamp;
             public uint ParentId;
             public ParentLocation ParentLocation;
@@ -61,24 +62,27 @@ namespace Mag_ACClient
 
         public static AppearanceSpec ToAppearanceSpec(ObjectAppearance appearance)
         {
-            if (appearance == null)
+            var subCount = appearance.SubPalettes?.Count ?? 0;
+            var texCount = appearance.TextureChanges?.Count ?? 0;
+            var partCount = appearance.AnimPartChanges?.Count ?? 0;
+            if (appearance.PaletteId == 0 && subCount == 0 && texCount == 0 && partCount == 0)
                 return AppearanceSpec.Empty;
 
-            var subPalettes = new SubPaletteSpec[appearance.SubPalettes.Count];
+            var subPalettes = new SubPaletteSpec[subCount];
             for (var i = 0; i < subPalettes.Length; i++)
             {
                 var sp = appearance.SubPalettes[i];
                 subPalettes[i] = new SubPaletteSpec(sp.PaletteId, sp.Offset, sp.Length);
             }
 
-            var texSwaps = new TextureSwapSpec[appearance.TextureChanges.Count];
+            var texSwaps = new TextureSwapSpec[texCount];
             for (var i = 0; i < texSwaps.Length; i++)
             {
                 var tc = appearance.TextureChanges[i];
                 texSwaps[i] = new TextureSwapSpec(tc.PartIndex, tc.OldTextureId, tc.NewTextureId);
             }
 
-            var partSwaps = new PartSwapSpec[appearance.AnimPartChanges.Count];
+            var partSwaps = new PartSwapSpec[partCount];
             for (var i = 0; i < partSwaps.Length; i++)
             {
                 var pc = appearance.AnimPartChanges[i];
@@ -98,7 +102,8 @@ namespace Mag_ACClient
         {
             var blockX = (int)(position.Cell >> 24);
             var blockY = (int)(position.Cell >> 16 & 0xFF);
-            return new Vector3(blockX * TerrainBuilder.BlockLength + position.Origin.X, blockY * TerrainBuilder.BlockLength + position.Origin.Y, position.Origin.Z);
+            var origin = position.Frame.Origin;
+            return new Vector3(blockX * TerrainBuilder.BlockLength + origin.X, blockY * TerrainBuilder.BlockLength + origin.Y, origin.Z);
         }
 
         /// <summary>
@@ -109,7 +114,7 @@ namespace Mag_ACClient
             var seen = new HashSet<uint>();
             foreach (var obj in objects)
             {
-                if (obj.Physics == null || obj.Physics.SetupId == 0)
+                if (obj.Physics.SetupId is not uint setupId || setupId == 0)
                     continue;
                 if (!obj.Position.IsInWorld && obj.ParentId == 0)
                     continue;
@@ -117,7 +122,7 @@ namespace Mag_ACClient
                 seen.Add(obj.Id);
                 if (!tracked.TryGetValue(obj.Id, out var entry))
                 {
-                    var visual = new AnimatedObject(obj.Physics.SetupId, obj.Physics.MotionTableId, ToAppearanceSpec(obj.Appearance));
+                    var visual = new AnimatedObject(setupId, obj.Physics.MotionTableId ?? 0, ToAppearanceSpec(obj.Appearance));
                     entry = new Tracked
                     {
                         Visual = visual,
@@ -130,20 +135,20 @@ namespace Mag_ACClient
                 }
                 else
                 {
-                    if (!ReferenceEquals(entry.LastAppearance, obj.Appearance))
+                    if (!entry.LastAppearance.Equals(obj.Appearance))
                     {
                         entry.LastAppearance = obj.Appearance;
                         entry.Visual.SetAppearance(ToAppearanceSpec(obj.Appearance));
                     }
-                    if (!ReferenceEquals(entry.LastMotion, obj.Motion))
+                    if (!Nullable.Equals(entry.LastMotion, obj.Motion))
                     {
                         entry.LastMotion = obj.Motion;
                         ApplyMotion(entry, obj.Motion);
                     }
                 }
 
-                entry.Visual.Scale = obj.Physics.Scale > 0f ? obj.Physics.Scale : 1f;
-                entry.Visual.Translucency = obj.Physics.Translucency;
+                entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
+                entry.Visual.Translucency = obj.Physics.Translucency ?? 0f;
                 entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.Hidden);
                 entry.ParentId = obj.ParentId;
                 entry.ParentLocation = obj.ParentLocation;
@@ -151,11 +156,11 @@ namespace Mag_ACClient
                 if (obj.Position.IsInWorld)
                 {
                     entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
-                    entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Orientation, obj.PositionSequence, obj.TeleportSequence);
+                    entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
                     entry.Interpolator.Velocity = entry.Visual.Motion != null
-                        ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Orientation)
-                        : obj.Physics.Velocity;
-                    entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? obj.Physics.AngularVelocity;
+                        ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Frame.Orientation)
+                        : (obj.Physics.Velocity ?? Vector3.Zero);
+                    entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? (obj.Physics.AngularVelocity ?? Vector3.Zero);
                 }
             }
 
@@ -203,33 +208,34 @@ namespace Mag_ACClient
                 }
         }
 
-        private static void ApplyMotion(Tracked entry, MotionData motion)
+        private static void ApplyMotion(Tracked entry, MovementData? motionData)
         {
-            if (entry.Visual.Motion == null || motion == null || motion.Type != MovementType.Invalid)
+            if (entry.Visual.Motion == null || motionData is not MovementData motion || motion.Type != MovementType.Invalid)
                 return;
 
+            var state = motion.State;
             List<(MotionCommand, float)> actions = null;
-            if (motion.Actions.Count > 0)
+            if (state.Commands != null && state.Commands.Count > 0)
             {
-                foreach (var a in motion.Actions)
+                foreach (var a in state.Commands)
                 {
-                    if (entry.LastActionStamp.HasValue && (short)(a.Stamp - entry.LastActionStamp.Value) <= 0)
+                    if (entry.LastActionStamp.HasValue && (short)(a.Sequence - entry.LastActionStamp.Value) <= 0)
                         continue;
 
                     actions ??= new List<(MotionCommand, float)>();
                     actions.Add((a.Command, a.Speed));
-                    entry.LastActionStamp = a.Stamp;
+                    entry.LastActionStamp = a.Sequence;
                 }
             }
 
             entry.Visual.Motion.ApplyInterpretedState(
-                motion.Stance,
-                motion.ForwardCommand,
-                motion.ForwardSpeed,
-                motion.SidestepCommand,
-                motion.SidestepSpeed,
-                motion.TurnCommand,
-                motion.TurnSpeed,
+                state.CurrentStyle ?? MotionStance.NonCombat,
+                state.ForwardCommand ?? MotionCommand.Ready,
+                state.ForwardSpeed ?? 1f,
+                state.SidestepCommand ?? MotionCommand.Invalid,
+                state.SidestepSpeed ?? 1f,
+                state.TurnCommand ?? MotionCommand.Invalid,
+                state.TurnSpeed ?? 1f,
                 actions);
         }
     }

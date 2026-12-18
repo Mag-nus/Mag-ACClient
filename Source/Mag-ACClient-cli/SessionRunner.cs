@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Threading;
 using System.Threading.Tasks;
@@ -7,11 +6,10 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Scripting;
 
 namespace Mag_ACClient.Cli
@@ -170,8 +168,9 @@ namespace Mag_ACClient.Cli
             status = (int)SessionStatus.LoggingIn;
 
             var options = createOptions(Settings);
-            var client = new GameClient(options, timeProvider, logger);
-            _ = ReadMessagesAsync(client);
+
+            GameClient client = null;
+            client = new GameClient(options, timeProvider, logger, message => OnMessage(client, message));
 
             try
             {
@@ -237,38 +236,28 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Reads the server's messages: each goes to the script, and a question that the script doesn't answer is answered no.
-        /// The client keeps each message for whoever reads them: unread, they pile up for as long as the session lasts.
+        /// Takes each of the server's messages: it goes to the script, and a question that the script doesn't answer is answered no.
         /// </summary>
-        private async Task ReadMessagesAsync(GameClient client)
+        private void OnMessage(GameClient client, ArrivedMessage message)
         {
-            await foreach (var message in client.Messages.ReadAllAsync().ConfigureAwait(false))
-            {
-                var current = Script;
-                if (current != null && current.OnMessage(message))
-                    continue;
+            var current = Script;
+            if (current != null && current.OnMessage(message))
+                return;
 
-                // The opcode, the character, the event's number, then which event it is.
-                var data = message.Data.Span;
-                if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16 ||
-                    (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != GameEventType.CharacterConfirmationRequest ||
-                    !ConfirmationRequest.TryParse(data, out var request))
-                    continue;
-
+            if (message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
                 AnswerNo(client, request);
-            }
         }
 
         /// <summary>
         /// Answers no to a question from the server that no script answered.
         /// Nobody is here to ask, and a question left open keeps the server waiting.
         /// </summary>
-        private void AnswerNo(GameClient client, ConfirmationRequest request)
+        private void AnswerNo(GameClient client, in GameEventCharacterConfirmationRequest request)
         {
             if (client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            client.Session.SendGameAction(GameActionType.ConfirmationResponse, ConfirmationMessages.Response(request.Type, request.ContextId, false));
+            client.Session.SendAction(new GameActionConfirmationResponse(request.Type, request.ContextId, Accepted: false));
             logger.LogInformation("Answered no to the server's question ({Type}): {Text}", request.Type, request.Text);
         }
 

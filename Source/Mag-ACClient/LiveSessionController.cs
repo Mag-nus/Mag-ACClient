@@ -8,17 +8,20 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.DatLoader;
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -70,15 +73,18 @@ namespace Mag_ACClient
         private PregameController pregame;
         private HudController hud;
 
-        private Task<CharacterList> loginTask;
+        private Task<GameMessageCharacterList> loginTask;
         private Task enterTask;
-        private Task<CharacterList> deleteTask;
-        private Task<Appraisal> appraisalTask;
+        private Task<GameMessageCharacterList> deleteTask;
+        private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
         private ushort lastPlayerForceSeq;
+        private WorldPosition ownPosition;
+        private WorldPosition forcedPosition;
+        private ObjectSequences ownSequences;
         private AnimatedObject attachedPlayerVisual;
         private uint selectedTargetId;
         private uint lastQueriedHealthTargetId;
@@ -198,7 +204,7 @@ namespace Mag_ACClient
             EnterCharacterSelect(ctx, task.Result);
         }
 
-        private void EnterCharacterSelect(TerrainViewerContext ctx, CharacterList list)
+        private void EnterCharacterSelect(TerrainViewerContext ctx, GameMessageCharacterList list)
         {
             phase = Phase.CharacterSelect;
             var worldName = client.Session.Server?.Name;
@@ -257,10 +263,7 @@ namespace Mag_ACClient
             if (client == null || client.Session.State != ClientSessionState.CharacterSelect)
                 return;
 
-            Span<byte> buf = stackalloc byte[8];
-            BinaryPrimitives.WriteUInt32LittleEndian(buf, (uint)GameMessageOpcode.CharacterRestore);
-            BinaryPrimitives.WriteUInt32LittleEndian(buf.Slice(4), slot.CharacterId);
-            client.Session.Connection.Send(buf, ACE.Networking.Common.GameMessageGroup.LoginQueue);
+            client.Session.Send(new GameMessageCharacterRestore(slot.CharacterId, string.Empty, string.Empty));
         }
 
         private void BeginDeleteCharacter(CharacterSlotInfo slot)
@@ -278,6 +281,9 @@ namespace Mag_ACClient
 
             phase = Phase.EnteringWorld;
             playerBodyInitialized = false;
+            ownPosition = default;
+            forcedPosition = default;
+            ownSequences = default;
             attachedPlayerVisual = null;
             selectedTargetId = 0;
             lastCharacterVersion = -1;
@@ -335,12 +341,16 @@ namespace Mag_ACClient
 
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
             ctx.UpdateSky(0, 0.5f);
+            DrainInboundMessages(ctx);
 
-            var (ownPos, _, ownTeleportSeq, ownForceSeq) = client.Session.GetOwnPositionState();
-            if (ownPos.IsInWorld)
-                SnapPlayerBody(ctx, ownPos, ownTeleportSeq, ownForceSeq);
+            if (ownPosition.IsInWorld)
+                SnapPlayerBody(ctx, ownPosition, ownSequences.Teleport, ownSequences.ForcePosition);
             else if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
-                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, ownForceSeq);
+            {
+                ownPosition = player.Position;
+                ownSequences = player.Physics.Sequences;
+                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, ownSequences.ForcePosition);
+            }
 
             if (options.Verbose)
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
@@ -363,18 +373,19 @@ namespace Mag_ACClient
 
             var allObjects = client.Objects.ToArray();
             var player = client.Objects.Player;
-            var (ownPos, forcedPos, ownTeleportSeq, ownForceSeq) = client.Session.GetOwnPositionState();
-            if (ownPos.IsInWorld)
+            if (ownPosition.IsInWorld)
             {
-                if (!playerBodyInitialized || ownTeleportSeq != lastPlayerTeleportSeq)
-                    SnapPlayerBody(ctx, ownPos, ownTeleportSeq, ownForceSeq);
-                else if (ownForceSeq != lastPlayerForceSeq && forcedPos.IsInWorld)
-                    ApplyForcedPlayerPosition(ctx, forcedPos, ownForceSeq);
+                if (!playerBodyInitialized || ownSequences.Teleport != lastPlayerTeleportSeq)
+                    SnapPlayerBody(ctx, ownPosition, ownSequences.Teleport, ownSequences.ForcePosition);
+                else if (ownSequences.ForcePosition != lastPlayerForceSeq && forcedPosition.IsInWorld)
+                    ApplyForcedPlayerPosition(ctx, forcedPosition, ownSequences.ForcePosition);
             }
             else if (player != null && player.Position.IsInWorld)
             {
+                ownPosition = player.Position;
+                ownSequences = player.Physics.Sequences;
                 if (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq)
-                    SnapPlayerBody(ctx, player.Position, player.TeleportSequence, lastPlayerForceSeq);
+                    SnapPlayerBody(ctx, player.Position, player.TeleportSequence, ownSequences.ForcePosition);
             }
 
             if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _))
@@ -406,7 +417,7 @@ namespace Mag_ACClient
             playerBodyInitialized = true;
             lastPlayerTeleportSeq = teleportSeq;
             lastPlayerForceSeq = forceSeq;
-            playerBody.Teleport(pos.Cell, pos.Origin, pos.Orientation, grounded: true);
+            playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded: true);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             bridge.TryGetVisual(client.Objects.PlayerId, out var visual);
             attachedPlayerVisual = visual;
@@ -419,7 +430,7 @@ namespace Mag_ACClient
             var prevWorld = playerBody.WorldOrigin;
             var wasIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
             lastPlayerForceSeq = forceSeq;
-            playerBody.ApplyForcedPosition(pos.Cell, pos.Origin);
+            playerBody.ApplyForcedPosition(pos.Cell, pos.Frame.Origin);
             ctx.SyncPlayerPosition(playerBody);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
@@ -429,17 +440,63 @@ namespace Mag_ACClient
         {
             while (client.Messages.TryRead(out var msg))
             {
-                if (ChatMessage.TryRead(msg, out var chat))
+                ArrivedMessage arrived = msg;
+                if (ChatMessage.TryRead(arrived, out var chat))
                 {
                     var (line, color) = FormatChatMessage(chat);
                     if (!string.IsNullOrEmpty(line))
-                        hud.AddChatMessage(line, color);
+                        hud?.AddChatMessage(line, color);
                     continue;
                 }
 
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
                 {
+                    case GameMessageOpcode.ObjectCreate:
+                        if (msg.TryRead(out GameMessageObjectCreate created) && created.ObjectId == client.Session.CharacterId && created.Physics.Position is WorldPosition startPos)
+                        {
+                            ownPosition = startPos;
+                            ownSequences = created.Physics.Sequences;
+                        }
+                        break;
+
+                    case GameMessageOpcode.UpdatePosition:
+                        if (msg.TryRead(out GameMessageUpdatePosition posUpdate) && posUpdate.ObjectId == client.Session.CharacterId && posUpdate.InstanceSequence == ownSequences.Instance)
+                        {
+                            var forced = ObjectSequences.IsNewer(ownSequences.ForcePosition, posUpdate.ForcePositionSequence);
+                            if (forced)
+                                ownSequences = ownSequences with { ForcePosition = posUpdate.ForcePositionSequence };
+                            var teleportOlder = ObjectSequences.IsNewer(posUpdate.TeleportSequence, ownSequences.Teleport);
+                            if (forced && !teleportOlder)
+                            {
+                                ownPosition = new WorldPosition(posUpdate.Position.Cell, posUpdate.Position.Frame.Origin, ownPosition.Frame.Orientation);
+                                forcedPosition = ownPosition;
+                                ownSequences = ownSequences with { Position = posUpdate.PositionSequence };
+                            }
+                            else if (!teleportOlder && ObjectSequences.IsNewer(ownSequences.Position, posUpdate.PositionSequence))
+                            {
+                                ownSequences = ownSequences with { Position = posUpdate.PositionSequence };
+                                if (ObjectSequences.IsNewer(ownSequences.Teleport, posUpdate.TeleportSequence))
+                                {
+                                    ownPosition = posUpdate.Position;
+                                    ownSequences = ownSequences with { Teleport = posUpdate.TeleportSequence };
+                                }
+                            }
+                        }
+                        break;
+
+                    case GameMessageOpcode.Motion:
+                        if (msg.TryRead(out GameMessageMovementEvent movEvent) && movEvent.ObjectId == client.Session.CharacterId && movEvent.InstanceSequence == ownSequences.Instance)
+                        {
+                            if (ObjectSequences.IsNewer(ownSequences.Movement, movEvent.MovementSequence))
+                            {
+                                ownSequences = ownSequences with { Movement = movEvent.MovementSequence };
+                                if (!ObjectSequences.IsNewer(movEvent.ServerControlSequence, ownSequences.ServerControl))
+                                    ownSequences = ownSequences with { ServerControl = movEvent.ServerControlSequence };
+                            }
+                        }
+                        break;
+
                     case GameMessageOpcode.Sound:
                         if (data.Length >= 16)
                         {
@@ -469,17 +526,13 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.GameEvent:
-                        if (data.Length >= 16)
+                        if (msg.EventType() == GameEventType.UpdateHealth && msg.TryReadEvent(out GameEventUpdateHealth hp))
                         {
-                            var eventType = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
-                            if (eventType == (uint)GameEventType.UpdateHealth && HealthUpdate.TryParse(data, out var hp))
-                            {
-                                if (hp.ObjectId == selectedTargetId)
-                                    hud.TargetHealthFraction = hp.Health;
-                            }
-                            else if (eventType == TreasureMapState.GameEventId && data.Length > 16)
-                                hud.ApplyTreasureMapEvent(data.Slice(16));
+                            if (hp.ObjectId == selectedTargetId && hud != null)
+                                hud.TargetHealthFraction = hp.Health;
                         }
+                        else if (data.Length > 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == TreasureMapState.GameEventId)
+                            hud?.ApplyTreasureMapEvent(data.Slice(16));
                         break;
                 }
             }
@@ -491,8 +544,8 @@ namespace Mag_ACClient
             Vector3? pos = null;
             if (client.Objects.TryGet(objectId, out var obj))
             {
-                if (obj.Physics?.SoundTableId > 0)
-                    tableId = obj.Physics.SoundTableId;
+                if (obj.Physics.SoundTableId is uint stId && stId > 0)
+                    tableId = stId;
                 if (objectId != client.Objects.PlayerId && obj.Position.IsInWorld)
                     pos = KnownObjectBridge.ToWorldOrigin(obj.Position);
             }
@@ -501,11 +554,11 @@ namespace Mag_ACClient
 
         private void HandlePlayEffectMessage(TerrainViewerContext ctx, uint objectId, PlayScript scriptType, float mod)
         {
-            if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics == null || obj.Physics.PhysicsScriptTableId == 0)
+            if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics.PhysicsScriptTableId is not uint tableId || tableId == 0)
                 return;
 
             var (getOrigin, getRot, indoor) = GetScriptAnchor(objectId, obj);
-            ctx.SpawnScriptFromTable(obj.Physics.PhysicsScriptTableId, scriptType, mod, getOrigin, getRot, indoor);
+            ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor);
         }
 
         private void HandlePlayScriptIdMessage(TerrainViewerContext ctx, uint objectId, uint scriptId)
@@ -520,7 +573,7 @@ namespace Mag_ACClient
         private (Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor) GetScriptAnchor(uint objectId, KnownObject fallback)
         {
             var fallbackPos = fallback.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(fallback.Position) : playerBody.WorldOrigin;
-            var fallbackRot = fallback.Position.IsInWorld ? fallback.Position.Orientation : Quaternion.Identity;
+            var fallbackRot = fallback.Position.IsInWorld ? fallback.Position.Frame.Orientation : Quaternion.Identity;
             var indoor = fallback.Position.IsInWorld && (fallback.Position.Cell & 0xFFFF) >= 0x0100;
 
             return (
@@ -549,9 +602,9 @@ namespace Mag_ACClient
             var blips = new List<RadarBlip>();
             foreach (var obj in allObjects)
             {
-                if (obj.Id == client.Objects.PlayerId || !obj.Position.IsInWorld || obj.Weenie == null)
+                if (obj.Id == client.Objects.PlayerId || !obj.Position.IsInWorld)
                     continue;
-                if (obj.Weenie.RadarBehavior == RadarBehavior.Undefined || obj.Weenie.RadarBehavior == RadarBehavior.ShowNever)
+                if (obj.Weenie.RadarBehavior is not RadarBehavior rb || rb == RadarBehavior.Undefined || rb == RadarBehavior.ShowNever)
                     continue;
 
                 var objOrigin = KnownObjectBridge.ToWorldOrigin(obj.Position);
@@ -560,12 +613,16 @@ namespace Mag_ACClient
                 if (dx * dx + dy * dy > 100f * 100f)
                     continue;
 
-                blips.Add(new RadarBlip(dx, dy, RadarColorToUi(obj.Weenie.RadarColor)));
+                blips.Add(new RadarBlip(dx, dy, RadarColorToUi(obj.Weenie.RadarColor ?? RadarColor.Default)));
             }
             hud.SetRadarBlips(blips);
 
             var charVer = client.Character.Version;
-            var stance = player?.Motion?.Stance is MotionStance ms && ms != MotionStance.Invalid ? ms : MotionStance.NonCombat;
+            var stance = player?.Motion?.State.CurrentStyle is MotionStance ms && ms != MotionStance.Invalid
+                ? ms
+                : player?.Motion?.CurrentStyle is MotionStance outerMs && outerMs != MotionStance.Invalid
+                    ? outerMs
+                    : MotionStance.NonCombat;
             if (charVer != lastCharacterVersion || stance != lastPushedStance || vitals.Stamina != lastPushedStamina)
             {
                 lastPushedStance = stance;
@@ -655,23 +712,44 @@ namespace Mag_ACClient
             if (sync.SendJump)
             {
                 var jumpWp = new WorldPosition(sync.JumpCellId, sync.JumpOrigin, sync.JumpOrientation);
-                client.Session.SendJump(sync.JumpExtent, sync.JumpLocalVelocity, jumpWp);
+                client.Session.SendAction(new GameActionJump(
+                    sync.JumpExtent,
+                    sync.JumpLocalVelocity,
+                    jumpWp,
+                    ownSequences.Instance,
+                    ownSequences.ServerControl,
+                    ownSequences.Teleport,
+                    ownSequences.ForcePosition));
             }
             if (sync.SendMoveToState)
-                client.Session.SendMoveToState(
-                    sync.RawHoldKey,
-                    sync.Stance,
-                    sync.RawForwardCommand,
-                    1.0f,
-                    sync.RawSidestepCommand,
-                    1.0f,
-                    sync.RawTurnCommand,
-                    sync.RawTurnSpeed,
+            {
+                var raw = new RawMotionState
+                {
+                    CurrentHoldKey = sync.RawHoldKey != HoldKey.None ? sync.RawHoldKey : null,
+                    CurrentStyle = sync.Stance != MotionStance.NonCombat ? sync.Stance : null,
+                    ForwardCommand = sync.RawForwardCommand != MotionCommand.Ready && sync.RawForwardCommand != MotionCommand.Invalid ? sync.RawForwardCommand : null,
+                    SidestepCommand = sync.RawSidestepCommand != MotionCommand.Invalid ? sync.RawSidestepCommand : null,
+                    TurnCommand = sync.RawTurnCommand != MotionCommand.Invalid ? sync.RawTurnCommand : null,
+                    TurnSpeed = sync.RawTurnCommand != MotionCommand.Invalid && MathF.Abs(sync.RawTurnSpeed - 1.0f) > 1e-5f ? sync.RawTurnSpeed : null
+                };
+                client.Session.SendAction(new GameActionMoveToState(
+                    raw,
                     wp,
+                    ownSequences.Instance,
+                    ownSequences.ServerControl,
+                    ownSequences.Teleport,
+                    ownSequences.ForcePosition,
                     grounded,
-                    sync.IsLongJump);
+                    sync.IsLongJump));
+            }
             if (sync.SendPositionReport)
-                client.Session.SendAutonomousPosition(wp, grounded);
+                client.Session.SendAction(new GameActionAutonomousPosition(
+                    wp,
+                    ownSequences.Instance,
+                    ownSequences.ServerControl,
+                    ownSequences.Teleport,
+                    ownSequences.ForcePosition,
+                    grounded));
         }
 
         private void OnWorldClick(Vector3 rayOrigin, Vector3 rayDir, WorldClickKind kind)
@@ -696,7 +774,7 @@ namespace Mag_ACClient
         {
             if (lastQueriedHealthTargetId != 0 && lastQueriedHealthTargetId != objectId)
             {
-                client.Session.SendGameAction(GameActionType.QueryHealth, BitConverter.GetBytes(0u));
+                client.Session.SendAction(new GameActionQueryHealth(0));
                 lastQueriedHealthTargetId = 0;
             }
 
@@ -704,13 +782,14 @@ namespace Mag_ACClient
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
 
             var isHealthTarget = objectId == client.Objects.PlayerId
-                || (known.Weenie != null && (known.Weenie.Type == ItemType.Creature || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable)));
+                || known.Weenie.Type == ItemType.Creature
+                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable);
             if (isHealthTarget)
             {
                 if (lastQueriedHealthTargetId != objectId)
                 {
                     lastQueriedHealthTargetId = objectId;
-                    client.Session.SendGameAction(GameActionType.QueryHealth, BitConverter.GetBytes(objectId));
+                    client.Session.SendAction(new GameActionQueryHealth(objectId));
                 }
             }
             else
@@ -720,7 +799,7 @@ namespace Mag_ACClient
         private void ClearSelection()
         {
             if (lastQueriedHealthTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
-                client.Session.SendGameAction(GameActionType.QueryHealth, BitConverter.GetBytes(0u));
+                client.Session.SendAction(new GameActionQueryHealth(0));
             lastQueriedHealthTargetId = 0;
             selectedTargetId = 0;
             if (hud != null)
@@ -760,8 +839,8 @@ namespace Mag_ACClient
 
             client.Objects.TryGet(targetId, out var known);
             hud.CurrentExamine = ToAppraisalData(task.Result, known);
-            hud.CurrentExamineIcon = known?.Weenie != null
-                ? new ItemIconSpec(known.Weenie.IconId, known.Weenie.IconUnderlayId, known.Weenie.IconOverlayId, known.Weenie.Type, known.Weenie.UiEffects)
+            hud.CurrentExamineIcon = known != null
+                ? new ItemIconSpec(known.Weenie.IconId, known.Weenie.IconUnderlayId ?? 0, known.Weenie.IconOverlayId ?? 0, known.Weenie.Type, known.Weenie.UiEffects ?? UiEffects.Undef)
                 : default;
             hud.ShowExaminePanel = true;
         }
@@ -882,8 +961,8 @@ namespace Mag_ACClient
                 baseVal += RoundHalfUp((GetEffectiveAttribute(character, PropertyAttribute.Strength, 10) + GetEffectiveAttribute(character, PropertyAttribute.Coordination, 10)) / 2.0);
 
             var (mult, add) = SumDueledEnchantments(character.GetEnchantments(), EnchantmentTypeFlags.Skill, (uint)skill);
-            if (character.Vitae != null && character.Vitae.StatModValue > 0f && character.Vitae.StatModValue < 1f)
-                mult *= character.Vitae.StatModValue;
+            if (character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
+                mult *= vitae.StatModValue;
 
             return (uint)Math.Max(0, RoundHalfUp(baseVal * mult + add));
         }
@@ -901,13 +980,13 @@ namespace Mag_ACClient
 
                 if (ench.StatModType.HasFlag(EnchantmentTypeFlags.Multiplicative))
                 {
-                    if (!topMult.TryGetValue(ench.Category, out var prev) || ench.PowerLevel >= prev.PowerLevel)
-                        topMult[ench.Category] = ench;
+                    if (!topMult.TryGetValue(ench.SpellCategory, out var prev) || ench.PowerLevel >= prev.PowerLevel)
+                        topMult[ench.SpellCategory] = ench;
                 }
                 else if (ench.StatModType.HasFlag(EnchantmentTypeFlags.Additive))
                 {
-                    if (!topAdd.TryGetValue(ench.Category, out var prev) || ench.PowerLevel >= prev.PowerLevel)
-                        topAdd[ench.Category] = ench;
+                    if (!topAdd.TryGetValue(ench.SpellCategory, out var prev) || ench.PowerLevel >= prev.PowerLevel)
+                        topAdd[ench.SpellCategory] = ench;
                 }
             }
 
@@ -971,34 +1050,40 @@ namespace Mag_ACClient
             return t >= 0f ? t : -1f;
         }
 
-        public static AppraisalData ToAppraisalData(Appraisal appraisal, KnownObject known)
+        public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known)
         {
-            if (appraisal == null)
-                return null;
+            var ints = new Dictionary<PropertyInt, int>();
+            if (appraisal.Ints != null)
+                foreach (var entry in appraisal.Ints)
+                    ints[entry.Property] = entry.Value;
 
-            var ints = appraisal.Ints;
-            var bools = appraisal.Bools;
-            var strings = appraisal.Strings;
-            var weenie = known?.Weenie;
+            var strings = new Dictionary<PropertyString, string>();
+            if (appraisal.Strings != null)
+                foreach (var entry in appraisal.Strings)
+                    strings[entry.Property] = entry.Value;
+
+            var hasWeenie = known != null;
+            var weenie = hasWeenie ? known.Weenie : default;
+            var validLocs = weenie.ValidLocations ?? EquipMask.None;
 
             var data = new AppraisalData
             {
-                Name = weenie?.Name ?? strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}",
-                Value = ints.TryGetValue(PropertyInt.Value, out var val) ? val : (weenie != null && weenie.Value > 0 ? (int)weenie.Value : null),
-                Burden = ints.TryGetValue(PropertyInt.EncumbranceVal, out var burden) ? burden : (weenie != null && weenie.Burden > 0 ? weenie.Burden : null),
+                Name = (hasWeenie ? weenie.Name : null) ?? strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}",
+                Value = ints.TryGetValue(PropertyInt.Value, out var val) ? val : (hasWeenie && weenie.Value is uint wVal && wVal > 0 ? (int)wVal : null),
+                Burden = ints.TryGetValue(PropertyInt.EncumbranceVal, out var burden) ? burden : (hasWeenie && weenie.Burden is ushort wBurden && wBurden > 0 ? wBurden : null),
                 ArmorLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var al) ? al : null,
-                IsShield = weenie != null && weenie.ValidLocations.HasFlag(EquipMask.Shield),
-                ShieldLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var sl) && weenie != null && weenie.ValidLocations.HasFlag(EquipMask.Shield) ? sl : null,
+                IsShield = validLocs.HasFlag(EquipMask.Shield),
+                ShieldLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var sl) && validLocs.HasFlag(EquipMask.Shield) ? sl : null,
                 ImbuedEffect = ints.TryGetValue(PropertyInt.ImbuedEffect, out var imbue) ? (ImbuedEffectType)imbue : ImbuedEffectType.Undef,
                 ResistanceCleaving = ints.TryGetValue(PropertyInt.ResistanceModifierType, out var rc) ? (DamageType)rc : DamageType.Undef,
                 RequiredSkillId = ints.TryGetValue(PropertyInt.WieldSkillType, out var reqSkill) ? reqSkill : null,
                 RequiredSkillLevel = ints.TryGetValue(PropertyInt.WieldDifficulty, out var reqLvl) ? reqLvl : null,
-                IsCreature = appraisal.Creature.HasValue || (weenie != null && weenie.Type == ItemType.Creature),
+                IsCreature = appraisal.Creature.HasValue || (hasWeenie && weenie.Type == ItemType.Creature),
                 Description = strings.GetValueOrDefault(PropertyString.LongDesc) ?? strings.GetValueOrDefault(PropertyString.ShortDesc),
                 ShowUnenchantableLegend = ints.TryGetValue(PropertyInt.ResistMagic, out var resMagic) && resMagic >= 9999
             };
 
-            if (appraisal.Weapon is AppraisedWeapon w)
+            if (appraisal.Weapon is WeaponProfile w)
             {
                 data.MaxDamage = (int)w.Damage;
                 data.DamageVariance = w.DamageVariance;
@@ -1006,7 +1091,7 @@ namespace Mag_ACClient
                 data.WeaponTime = (int)w.Time;
             }
 
-            if (appraisal.Spells.Count > 0 && DatManager.PortalDat?.SpellTable != null)
+            if (appraisal.Spells != null && appraisal.Spells.Count > 0 && DatManager.PortalDat?.SpellTable != null)
             {
                 foreach (var rawSpell in appraisal.Spells)
                 {
@@ -1025,10 +1110,10 @@ namespace Mag_ACClient
             return new HudItemEntry
             {
                 ObjectId = item.Id,
-                Name = w?.Name ?? $"Item 0x{item.Id:X8}",
-                Icon = w != null ? new ItemIconSpec(w.IconId, w.IconUnderlayId, w.IconOverlayId, w.Type, w.UiEffects) : default,
+                Name = w.Name ?? $"Item 0x{item.Id:X8}",
+                Icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                 StackCount = Math.Max(1, (int)item.StackSize),
-                Burden = w?.Burden ?? 0,
+                Burden = w.Burden ?? 0,
                 Value = (int)item.Value,
                 EquipSlot = item.WieldLocation,
                 Selected = selected

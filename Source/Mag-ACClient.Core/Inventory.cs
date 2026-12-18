@@ -1,15 +1,14 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -67,7 +66,7 @@ namespace Mag_ACClient.Core
         /// <param name="slot">Where in the container, counting from 0.</param>
         public Task<InventoryResult> PutInContainerAsync(uint itemId, uint containerId, uint slot = 0)
         {
-            return RequestAsync(itemId, GameActionType.PutItemInContainer, InventoryMessages.PutItemInContainer(itemId, containerId, slot));
+            return RequestAsync(itemId, new GameActionPutItemInContainer(itemId, containerId, (int)slot));
         }
 
         /// <summary>
@@ -85,7 +84,7 @@ namespace Mag_ACClient.Core
         /// <param name="location">Where on the character.</param>
         public Task<InventoryResult> WieldAsync(uint itemId, EquipMask location)
         {
-            return RequestAsync(itemId, GameActionType.GetAndWieldItem, InventoryMessages.GetAndWieldItem(itemId, location));
+            return RequestAsync(itemId, new GameActionGetAndWieldItem(itemId, location));
         }
 
         /// <summary>
@@ -108,11 +107,11 @@ namespace Mag_ACClient.Core
                 if (item.WielderId == playerId)
                     return EquipResult.Declined($"The {item.Name} is already being worn");
 
-                var valid = item.Weenie.ValidLocations;
+                var valid = item.Weenie.ValidLocations ?? EquipMask.None;
                 var wielded = objects.GetWielded(playerId);
 
                 // retail: anything with a use in combat, a caster, or an item marked to be wielded when used goes to the hand.
-                var isForTheHand = item.Weenie.CombatUse != CombatUse.None || (item.Weenie.Type & ItemType.Caster) != 0 ||
+                var isForTheHand = (item.Weenie.CombatUse ?? CombatUse.None) != CombatUse.None || (item.Weenie.Type & ItemType.Caster) != 0 ||
                     (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
 
                 if (!isForTheHand)
@@ -123,7 +122,7 @@ namespace Mag_ACClient.Core
                     // retail: nothing may be worn over the same layer of the same part of the body.
                     foreach (var worn in wielded)
                     {
-                        if ((worn.WieldLocation & WornInLayers) != 0 && (worn.Weenie.Priority & item.Weenie.Priority) != 0)
+                        if ((worn.WieldLocation & WornInLayers) != 0 && ((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0)
                             return EquipResult.Declined($"You must remove your {worn.Name} to wear that");
                     }
 
@@ -183,14 +182,16 @@ namespace Mag_ACClient.Core
                     ammunition = worn;
             }
 
+            var ammoType = weapon.Weenie.AmmoType ?? AmmoType.None;
+
             // A launcher that takes ammunition, a two-handed weapon and a caster leave no hand for a shield.
-            var needsBothHands = weapon.Weenie.CombatUse == CombatUse.Missile && weapon.Weenie.AmmoType != 0 || weapon.Weenie.CombatUse == CombatUse.TwoHanded ||
+            var needsBothHands = weapon.Weenie.CombatUse == CombatUse.Missile && ammoType != AmmoType.None || weapon.Weenie.CombatUse == CombatUse.TwoHanded ||
                 (weapon.Weenie.Type & ItemType.Caster) != 0;
 
             if (shield != null && needsBothHands)
                 return shield;
 
-            if (ammunition != null && weapon.Weenie.AmmoType != 0 && ammunition.Weenie.AmmoType != weapon.Weenie.AmmoType)
+            if (ammunition != null && ammoType != AmmoType.None && (ammunition.Weenie.AmmoType ?? AmmoType.None) != ammoType)
                 return ammunition;
 
             return null;
@@ -213,45 +214,36 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> DropAsync(uint itemId)
         {
-            return RequestAsync(itemId, GameActionType.DropItem, InventoryMessages.DropItem(itemId));
+            return RequestAsync(itemId, new GameActionDropItem(itemId));
         }
 
         /// <summary>
         /// Takes the server's answers.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
-            var data = message.Data.Span;
-            if (data.Length < 8)
-                return;
-
             switch ((GameMessageOpcode)message.Opcode)
             {
                 // retail: ACCWeenieObject::Remove
                 case GameMessageOpcode.InventoryRemoveObject:
-                    Complete(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)), new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
+                    if (message.TryRead(out GameMessageInventoryRemoveObject removed))
+                        Complete(removed.ObjectId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
+
                     break;
 
                 // An item put on a stack of its kind isn't moved: the server changes the stacks' sizes.
                 // retail: ACCWeenieObject::ServerSaysSetStackSize
                 case GameMessageOpcode.SetStackSize:
-                    if (StackSizeUpdate.TryParse(data, out var stack))
-                        Complete(stack.ItemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
+                    if (message.TryRead(out GameMessageSetStackSize stack))
+                        Complete(stack.ObjectId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
 
                     break;
 
+                // retail: ACCWeenieObject::ServerSaysMoveItem ends the request if it was for this item.
                 case GameMessageOpcode.GameEvent:
-                    if (data.Length < 20)
-                        return;
-
-                    // The opcode, the character, the event's number, which event it is, then the item.
-                    var type = (GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
-                    var itemId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16));
-
-                    // retail: ACCWeenieObject::ServerSaysMoveItem ends the request if it was for this item.
-                    if (ItemMove.IsItemMove(type))
-                        Complete(itemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
-                    else if (type == GameEventType.InventoryServerSaveFailed && ItemMoveFailed.TryParse(data, out var failed))
+                    if (ItemMove.TryRead(message, out var move))
+                        Complete(move.ItemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
+                    else if (message.TryReadEvent(out GameEventInventoryServerSaveFailed failed))
                         Fail(failed.Error);
 
                     break;
@@ -292,7 +284,7 @@ namespace Mag_ACClient.Core
             abandoned?.TrySetCanceled();
         }
 
-        private Task<InventoryResult> RequestAsync(uint itemId, GameActionType action, byte[] arguments)
+        private Task<InventoryResult> RequestAsync<T>(uint itemId, in T action) where T : IGameAction<T>
         {
             TaskCompletionSource<InventoryResult> request;
 
@@ -307,7 +299,7 @@ namespace Mag_ACClient.Core
 
             try
             {
-                session.SendGameAction(action, arguments);
+                session.SendAction(action);
             }
             catch
             {

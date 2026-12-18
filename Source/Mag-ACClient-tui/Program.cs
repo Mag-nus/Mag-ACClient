@@ -8,6 +8,8 @@ using Microsoft.Extensions.Logging;
 using ACE.Common.Logging;
 using ACE.Networking.Client;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Tui.Layout;
 using Mag_ACClient.Tui.Terminal;
 
@@ -30,6 +32,7 @@ namespace Mag_ACClient.Tui
   -character, -c <name>      The character to enter the world as, by name. Without one, the client asks.
   -character-index, -i <n>   Or by its place in the retail client's list, from 0.
   -script <file>             A Lua script the character runs once it is in the world. docs/Scripting.md has what one can do.
+  -dats <folder>             The game's dat files, which moving the character takes. If not given, the program's own folder or Dats inside it. none does without.
   -outport, -q <port>        The local UDP port.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
   -log-level <level>         What the log tab shows: trace, debug, information, warning, error, critical or none.
@@ -64,6 +67,10 @@ In the world, /script <file> runs a script in place of the one that is running, 
                 // What the client and ACE's libraries log goes to the log tab.
                 LogManager.Factory.AddProvider(new ScreenLoggerProvider(app.PostLog, arguments.LogLevel ?? LogLevel.Information));
 
+                app.PostLog(LogLevel.Information, "tui", options.DatsFolder == null
+                    ? "No dat files: the character stands where the server puts it. -dats names their folder"
+                    : "Dat files: " + options.DatsFolder);
+
                 if (settingsProblem != null)
                     app.PostLog(LogLevel.Warning, "tui", settingsProblem);
 
@@ -91,8 +98,11 @@ In the world, /script <file> runs a script in place of the one that is running, 
                 return false;
 
             UserPreferences preferences;
+            ClientPhysics physics;
             try
             {
+                physics = ClientPhysics.LoadFor(arguments.DatsFolder, AppContext.BaseDirectory);
+
                 // retail: the preferences file is the one -prefs names, and otherwise the one beside the client.
                 var path = arguments.PreferencesPath ?? Path.Combine(AppContext.BaseDirectory, UserPreferences.FileName);
                 preferences = arguments.PreferencesPath != null || File.Exists(path) ? UserPreferences.Load(path) : UserPreferences.Empty;
@@ -119,8 +129,10 @@ In the world, /script <file> runs a script in place of the one that is running, 
                 Character = arguments.Character,
                 CharacterIndex = arguments.CharacterIndex,
                 Script = arguments.Script,
+                DatsFolder = physics?.Folder,
                 CreateClientOptions = () => new GameClientOptions
                 {
+                    Physics = physics,
                     Session = new ClientSessionOptions
                     {
                         Connection = new ClientConnectionOptions { Host = host, Port = port, Account = account, Password = password, LocalPort = localPort, LocalAddress = localAddress },

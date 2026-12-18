@@ -1,13 +1,13 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 
+using ACE.Entity;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -24,12 +24,6 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class ObjectTable
     {
-        /// <summary>
-        /// How long a message waits for the object it is about to be created.
-        /// retail: CObjectMaint::AddObjectToBeDestroyed
-        /// </summary>
-        private const double WaitForObject = 25.0;
-
         private const double SweepInterval = 5.0;
 
         /// <summary>
@@ -45,22 +39,18 @@ namespace Mag_ACClient.Core
         /// </summary>
         private const float OutOfViewDistance = 384f;
 
-        private struct WaitingMessage
-        {
-            public InboundMessage Message;
-            public double Since;
-        }
-
         private readonly Lock gate = new Lock();
         private readonly Dictionary<uint, KnownObject> objects = new Dictionary<uint, KnownObject>();
-        private readonly Dictionary<uint, List<WaitingMessage>> waiting = new Dictionary<uint, List<WaitingMessage>>();
+        private readonly WaitingMessages waiting = new WaitingMessages();
         private readonly ObjectTracking tracking;
 
         // When each object that is out of view was first found to be.
         private readonly Dictionary<uint, double> outOfViewSince = new Dictionary<uint, double>();
 
         private uint playerId;
-        private double lastSweep;
+
+        // Where the client's own movement has the character, or null when the client goes by the server's word.
+        private WorldPosition? ownPlace;
         private double lastViewSweep;
 
         internal ObjectTable(ObjectTracking tracking)
@@ -117,11 +107,7 @@ namespace Mag_ACClient.Core
             {
                 lock (gate)
                 {
-                    var count = 0;
-                    foreach (var messages in waiting.Values)
-                        count += messages.Count;
-
-                    return count;
+                    return waiting.Count;
                 }
             }
         }
@@ -209,6 +195,23 @@ namespace Mag_ACClient.Core
                 waiting.Clear();
                 outOfViewSince.Clear();
                 playerId = characterId;
+                ownPlace = null;
+            }
+        }
+
+        /// <summary>
+        /// The client has moved its character, and from now on is the one that says where it is.
+        /// The server's word on it counts only once the client has taken it, when it comes through here.
+        /// retail: CPhysicsObj::m_position, which for the player's own object the client works out
+        /// </summary>
+        internal void SetOwnPlace(WorldPosition place)
+        {
+            lock (gate)
+            {
+                ownPlace = place;
+
+                if (objects.TryGetValue(playerId, out var player) && player.Position != place)
+                    objects[playerId] = player.At(place);
             }
         }
 
@@ -216,7 +219,7 @@ namespace Mag_ACClient.Core
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
         /// <param name="now">Seconds, on any clock that only moves forward.</param>
-        internal void Process(InboundMessage message, double now)
+        internal void Process(ArrivedMessage message, double now)
         {
             if (tracking == ObjectTracking.None || message.Data.Length < 8)
                 return;
@@ -237,9 +240,8 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.ParentEvent:
                     break;
 
-                // The opcode, the character, the event's number, then which event it is.
                 case GameMessageOpcode.GameEvent:
-                    if (message.Data.Length < 20 || !ItemMove.IsItemMove((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(message.Data.Span.Slice(12))))
+                    if (message.EventType() is not (GameEventType.InventoryPutObjInContainer or GameEventType.WieldObject or GameEventType.InventoryPutObjectIn3D))
                         return;
 
                     break;
@@ -252,8 +254,7 @@ namespace Mag_ACClient.Core
             {
                 Dispatch(message, now);
 
-                if (waiting.Count > 0 && now - lastSweep >= SweepInterval)
-                    DropOldWaitingMessages(now);
+                waiting.DropOld(now);
 
                 if (now - lastViewSweep >= SweepInterval)
                     ForgetWhatIsOutOfView(now);
@@ -337,10 +338,9 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private void Dispatch(InboundMessage message, double now)
+        private void Dispatch(ArrivedMessage message, double now)
         {
-            var data = message.Data.Span;
-            var objectId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+            var objectId = message.FirstField();
             var opcode = (GameMessageOpcode)message.Opcode;
 
             if (opcode == GameMessageOpcode.PlayerCreate)
@@ -352,7 +352,7 @@ namespace Mag_ACClient.Core
             // A game event's first number is the character it is for, and the item comes later.
             if (opcode == GameMessageOpcode.GameEvent)
             {
-                if (tracking == ObjectTracking.All && ItemMove.TryParse(data, out var move))
+                if (tracking == ObjectTracking.All && ItemMove.TryRead(message, out var move))
                     OnItemMoved(move);
 
                 return;
@@ -361,7 +361,7 @@ namespace Mag_ACClient.Core
             // A property update's object comes after its one-byte sequence.
             if (opcode == GameMessageOpcode.PublicUpdateInstanceId)
             {
-                if (tracking == ObjectTracking.All && PropertyUpdate.TryParse(data, out var property))
+                if (tracking == ObjectTracking.All && PropertyUpdate.TryRead(message, out var property))
                     OnHolderChanged(property);
 
                 return;
@@ -369,7 +369,7 @@ namespace Mag_ACClient.Core
 
             if (opcode == GameMessageOpcode.SetStackSize)
             {
-                if (tracking == ObjectTracking.All && StackSizeUpdate.TryParse(data, out var stack))
+                if (tracking == ObjectTracking.All && message.TryRead(out GameMessageSetStackSize stack))
                     OnStackChanged(stack);
 
                 return;
@@ -378,7 +378,7 @@ namespace Mag_ACClient.Core
             // A parent update names the parent first, and is about the child.
             if (opcode == GameMessageOpcode.ParentEvent)
             {
-                if (tracking == ObjectTracking.All && ParentUpdate.TryParse(data, out var parent))
+                if (tracking == ObjectTracking.All && message.TryRead(out GameMessageParentEvent parent))
                     OnAttached(parent, message, now);
 
                 return;
@@ -390,22 +390,22 @@ namespace Mag_ACClient.Core
             switch (opcode)
             {
                 case GameMessageOpcode.Motion:
-                    if (MotionUpdate.TryParse(data, out var motion))
+                    if (message.TryRead(out GameMessageMovementEvent motion))
                         OnMotion(motion, message, now);
                     break;
 
                 case GameMessageOpcode.SetState:
-                    if (StateUpdate.TryParse(data, out var state))
+                    if (message.TryRead(out GameMessageSetState state))
                         OnStateChanged(state, message, now);
                     break;
 
                 case GameMessageOpcode.ObjDescEvent:
-                    if (AppearanceUpdate.TryParse(data, out var appearance))
+                    if (message.TryRead(out GameMessageObjDescEvent appearance))
                         OnAppearanceChanged(appearance, message, now);
                     break;
 
                 case GameMessageOpcode.PickupEvent:
-                    if (ObjectPickup.TryParse(data, out var pickup))
+                    if (message.TryRead(out GameMessagePickupEvent pickup))
                         OnPickedUp(pickup, message, now);
                     break;
 
@@ -416,17 +416,17 @@ namespace Mag_ACClient.Core
                     break;
 
                 case GameMessageOpcode.ObjectCreate:
-                    if (ObjectCreate.TryParse(data, out var created))
+                    if (message.TryRead(out GameMessageObjectCreate created))
                         OnCreated(created, message, now);
                     break;
 
                 case GameMessageOpcode.ObjectDelete:
-                    if (ObjectDelete.TryParse(data, out var deleted))
+                    if (message.TryRead(out GameMessageObjectDelete deleted))
                         OnDeleted(deleted, message, now);
                     break;
 
                 case GameMessageOpcode.UpdatePosition:
-                    if (PositionUpdate.TryParse(data, out var update))
+                    if (message.TryRead(out GameMessageUpdatePosition update))
                         OnMoved(update, message, now);
                     break;
             }
@@ -435,10 +435,10 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private void OnCreated(ObjectCreate created, InboundMessage message, double now)
+        private void OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
         {
             // An object that is attached to another waits for it.
-            var parentId = created.Physics.ParentId;
+            var parentId = created.Physics.ParentId ?? 0;
             if (parentId != 0 && !objects.ContainsKey(parentId))
             {
                 Wait(parentId, message, now);
@@ -451,16 +451,19 @@ namespace Mag_ACClient.Core
             {
                 // The same creation described again, or an older creation than the one already known.
                 if (existing.InstanceSequence == instance)
-                    objects[created.ObjectId] = existing.DescribedAgain(created, created.ObjectId == playerId);
+                {
+                    objects[created.ObjectId] = InItsPlace(existing.DescribedAgain(created, created.ObjectId == playerId));
+                    outOfViewSince.Remove(created.ObjectId);
+                }
 
                 return;
             }
 
-            objects[created.ObjectId] = KnownObject.From(created);
+            objects[created.ObjectId] = InItsPlace(KnownObject.From(created));
 
             // What arrived for the object before it did.
             // retail: SmartBox::ProcessObjectNetBlobs
-            if (waiting.Remove(created.ObjectId, out var messages))
+            if (waiting.Take(created.ObjectId, out var messages))
             {
                 foreach (var held in messages)
                     Dispatch(held.Message, held.Since);
@@ -470,7 +473,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleDeleteObject
         /// </summary>
-        private void OnDeleted(ObjectDelete deleted, InboundMessage message, double now)
+        private void OnDeleted(in GameMessageObjectDelete deleted, ArrivedMessage message, double now)
         {
             // retail: a delete of the player's own object is never acted on.
             if (deleted.ObjectId == playerId)
@@ -490,7 +493,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::UnpackPositionEvent, SmartBox::HandleReceivedPosition, CPhysicsObj::MoveOrTeleport
         /// </summary>
-        private void OnMoved(PositionUpdate update, InboundMessage message, double now)
+        private void OnMoved(in GameMessageUpdatePosition update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -505,14 +508,17 @@ namespace Mag_ACClient.Core
             if (!ObjectSequences.IsNewer(existing.PositionSequence, update.PositionSequence) || ObjectSequences.IsNewer(update.TeleportSequence, existing.TeleportSequence))
                 return;
 
-            objects[update.ObjectId] = existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence);
+            objects[update.ObjectId] = InItsPlace(existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence));
+
+            // The server still counts the object as one the character sees.
+            outOfViewSince.Remove(update.ObjectId);
         }
 
         /// <summary>
         /// The object leaves the world, and stays known.
         /// retail: SmartBox::HandlePickupEvent, SmartBox::DoPickupEvent
         /// </summary>
-        private void OnPickedUp(ObjectPickup pickup, InboundMessage message, double now)
+        private void OnPickedUp(in GameMessagePickupEvent pickup, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(pickup.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, pickup.InstanceSequence))
             {
@@ -529,7 +535,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: the motion update's case in the physics dispatch, CPhysics::SetObjectMovement
         /// </summary>
-        private void OnMotion(MotionUpdate update, InboundMessage message, double now)
+        private void OnMotion(in GameMessageMovementEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -542,13 +548,13 @@ namespace Mag_ACClient.Core
 
             // What the player's own character does of itself is the client's to say: the server's word of it sets the numbers and nothing else.
             var isOwnDoing = update.IsAutonomous && update.ObjectId == playerId;
-            objects[update.ObjectId] = existing.AfterMotion(update.Motion, update.MovementSequence, update.ServerControlSequence, isOwnDoing);
+            objects[update.ObjectId] = existing.AfterMotion(update.Movement, update.MovementSequence, update.ServerControlSequence, isOwnDoing);
         }
 
         /// <summary>
         /// retail: SmartBox::HandleSetState, SmartBox::DoSetState
         /// </summary>
-        private void OnStateChanged(StateUpdate update, InboundMessage message, double now)
+        private void OnStateChanged(in GameMessageSetState update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -563,7 +569,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleObjDescEvent, SmartBox::UpdateVisualDesc
         /// </summary>
-        private void OnAppearanceChanged(AppearanceUpdate update, InboundMessage message, double now)
+        private void OnAppearanceChanged(in GameMessageObjDescEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -580,7 +586,7 @@ namespace Mag_ACClient.Core
         /// The update waits for the parent, and then for the child.
         /// retail: SmartBox::HandleParentEvent, SmartBox::DoParentEvent
         /// </summary>
-        private void OnAttached(ParentUpdate update, InboundMessage message, double now)
+        private void OnAttached(in GameMessageParentEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ParentId, out var parent) || ObjectSequences.IsNewer(parent.InstanceSequence, update.ParentInstanceSequence))
             {
@@ -673,55 +679,30 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: ClientObjMaintSystem::UpdateStackSize
         /// </summary>
-        private void OnStackChanged(StackSizeUpdate update)
+        private void OnStackChanged(in GameMessageSetStackSize update)
         {
-            if (update.ItemId == 0 || !objects.TryGetValue(update.ItemId, out var existing))
+            if (update.ObjectId == 0 || !objects.TryGetValue(update.ObjectId, out var existing))
                 return;
 
             if (existing.StackSequence.HasValue && PropertyUpdate.IsStale(existing.StackSequence.Value, update.Sequence))
                 return;
 
             // retail: a size over what the stack can hold is noted and not applied.
-            var fits = update.Amount <= existing.Weenie.MaxStackSize;
-            objects[update.ItemId] = existing.WithStack(update.Sequence, fits ? update.Amount : null, update.Value);
+            var fits = update.StackSize <= (existing.Weenie.MaxStackSize ?? 0);
+            objects[update.ObjectId] = existing.WithStack(update.Sequence, fits ? update.StackSize : null, update.Value);
         }
 
         /// <summary>
-        /// Keeps a message for an object that doesn't exist yet, or not in the creation the message is for.
-        /// retail: CObjectMaint::QueueBlobForObject
+        /// The object, where the client has it if it is the character the client moves.
         /// </summary>
-        private void Wait(uint objectId, InboundMessage message, double now)
+        private KnownObject InItsPlace(KnownObject known)
         {
-            if (!waiting.TryGetValue(objectId, out var messages))
-            {
-                messages = new List<WaitingMessage>();
-                waiting.Add(objectId, messages);
-            }
-
-            messages.Add(new WaitingMessage { Message = message, Since = now });
+            return known.Id == playerId && ownPlace is WorldPosition place ? known.At(place) : known;
         }
 
-        private void DropOldWaitingMessages(double now)
+        private void Wait(uint objectId, ArrivedMessage message, double now)
         {
-            lastSweep = now;
-
-            List<uint> emptied = null;
-            foreach (var entry in waiting)
-            {
-                entry.Value.RemoveAll(held => now - held.Since > WaitForObject);
-
-                if (entry.Value.Count == 0)
-                {
-                    emptied = emptied ?? new List<uint>();
-                    emptied.Add(entry.Key);
-                }
-            }
-
-            if (emptied == null)
-                return;
-
-            foreach (var objectId in emptied)
-                waiting.Remove(objectId);
+            waiting.Add(objectId, message, now);
         }
     }
 }

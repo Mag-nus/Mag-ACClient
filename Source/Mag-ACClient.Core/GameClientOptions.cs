@@ -1,6 +1,7 @@
 using System;
 
-using ACE.Networking.Client;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -19,5 +20,11 @@ namespace Mag_ACClient.Core
         /// A client that only needs to be in the world, as in a load test, can keep less.
         /// </summary>
         public ObjectTracking ObjectTracking { get; init; } = ObjectTracking.All;
+
+        /// <summary>
+        /// The dat files that moving the character takes, or null for a character that stands where the server puts it.
+        /// Clients share one.
+        /// </summary>
+        public ClientPhysics Physics { get; init; }
     }
 }

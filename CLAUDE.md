@@ -26,7 +26,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 ## Code from ACE
 
-- Keep it close to ACE, so fixes move easily between the two: ACE's file and member names, four-space indentation. Planned renames are listed in `docs/ACE.Networking.md`.
+- Keep it close to ACE, so fixes move easily between the two: ACE's file and member names, four-space indentation.
 
 ## C#
 
@@ -36,14 +36,15 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - `using` groups: `System*`, then third-party and `Microsoft*`, then every `ACE.*` namespace together, whichever library it comes from.
 - Every file has `using System;`, whether or not it needs it yet.
 - Comments: one sentence per line, wrapped at 150 columns.
-- New client networking code goes in `Source/ACE.Networking/Client/`. Leave `Common/` as ACE has it.
-- Client logic that isn't the protocol, such as the state of the world, goes in `Source/Mag-ACClient.Core/` (namespace `Mag_ACClient.Core`). It must not be needed by anything in `ACE.Networking`, which is to be carried into ACE.
+- `Source/ACE.Networking` and `Source/ACE.Physics` are written in ACE, for both a server and a client, and copied here whole. Change them only to fix something logged in `docs/ACE-ISSUES.md`. A new copy overwrites those fixes too: put back each one that ACE doesn't have yet, and run `Mag-ACClient.Core.Tests`, which fails without them.
+- The server's messages are handled on the thread that receives them, with the connection locked. Send only through `ClientSession`, and never wait in a handler: `docs/ACE.Networking.md`, under "Client code", says why.
+- Client code goes in `Source/Mag-ACClient.Core/` (namespace `Mag_ACClient.Core`): the session in `Networking/`, what moves the character in `Movement/`.
 
 ## Docs
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
-- Plans: `docs/ACE.Networking.md`, `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
+- Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
 - Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one.
 - `../aclogview/aclogview/PacketHeaders.cs` has the layout of every optional packet header.
@@ -54,12 +55,12 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
-`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests` and `Source/Mag-ACClient-tui.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it.
+`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests` and `Source/Mag-ACClient-tui.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 
-To run the message readers, the object table or the trades over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table or the trade.
+To run the message readers, the object table, the trades or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
 
-`Mag-ACClient.Core.Tests`, `Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference the `ACE.Networking.Tests` project for its helpers. Keep a helper that more than one of them uses in a file of its own there.
+`Mag-ACClient-cli.Tests` and `Mag-ACClient-tui.Tests` reference `Mag-ACClient.Core.Tests` for its helpers. Keep a helper that more than one of them uses in a file of its own in its `Helpers` folder.
 
 If `dotnet test` aborts on the VM with a `NullReferenceException` in `GetTestHostPath`, Visual Studio on the host has built the test project into the same `bin` folder. Delete the `*.runtimeconfig.dev.json` files under that project's `bin` and run it again.

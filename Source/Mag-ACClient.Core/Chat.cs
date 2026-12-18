@@ -3,12 +3,11 @@ using System.Threading;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -36,7 +35,7 @@ namespace Mag_ACClient.Core
         private readonly long startTimestamp;
         private readonly Lock gate = new Lock();
 
-        private ChatRoomList rooms;
+        private GameEventSetTurbineChatChannels rooms;
         private uint roomRequests;
 
         // Who last sent the character a tell, and whom the character last sent one by name.
@@ -59,7 +58,7 @@ namespace Mag_ACClient.Core
         /// The chat rooms the server has given the character.
         /// Every room is 0 until it has.
         /// </summary>
-        public ChatRoomList Rooms
+        public GameEventSetTurbineChatChannels Rooms
         {
             get
             {
@@ -119,17 +118,17 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Say(string text)
         {
-            session.SendGameAction(GameActionType.Talk, ChatMessages.Text(text));
+            session.SendAction(new GameActionTalk(text));
         }
 
         public void Emote(string text)
         {
-            session.SendGameAction(GameActionType.Emote, ChatMessages.Text(text));
+            session.SendAction(new GameActionEmote(text));
         }
 
         public void SoulEmote(string text)
         {
-            session.SendGameAction(GameActionType.SoulEmote, ChatMessages.Text(text));
+            session.SendAction(new GameActionSoulEmote(text));
         }
 
         /// <summary>
@@ -137,7 +136,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(string targetName, string text)
         {
-            session.SendGameAction(GameActionType.Tell, ChatMessages.Tell(text, targetName));
+            session.SendAction(new GameActionTell(text, targetName));
         }
 
         /// <summary>
@@ -145,7 +144,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(uint targetId, string text)
         {
-            session.SendGameAction(GameActionType.TalkDirect, ChatMessages.TalkDirect(text, targetId));
+            session.SendAction(new GameActionTalkDirect(text, targetId));
         }
 
         /// <summary>
@@ -153,7 +152,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void SendToChannel(Channel channel, string text)
         {
-            session.SendGameAction(GameActionType.ChatChannel, ChatMessages.ChatChannel(channel, text));
+            session.SendAction(new GameActionChatChannel(channel, text));
         }
 
         /// <summary>
@@ -167,7 +166,7 @@ namespace Mag_ACClient.Core
 
             lock (gate)
             {
-                roomId = rooms.GetRoom(room);
+                roomId = GetRoom(rooms, room);
                 if (roomId == 0)
                     return false;
 
@@ -175,27 +174,28 @@ namespace Mag_ACClient.Core
                 contextId = ++roomRequests;
             }
 
-            session.Connection.Send(TurbineChat.WriteRequest(contextId, roomId, text, session.CharacterId, room), GameMessageGroup.LoginQueue);
+            session.Send(new GameMessageTurbineChatRequest
+            {
+                TargetType = 1,
+                ContextId = contextId,
+                RoomId = roomId,
+                Text = text,
+                SenderId = session.CharacterId,
+                ChatType = room,
+            });
+
             return true;
         }
 
         /// <summary>
         /// Takes the list of rooms when the server sends it, and notes who sends the character a tell.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent)
-                return;
-
-            // The opcode, the character, the event's number, then which event it is.
-            var data = message.Data.Span;
-            if (data.Length < 16)
-                return;
-
-            switch ((GameEventType)BitConverter.ToUInt32(data.Slice(12)))
+            switch (message.EventType())
             {
                 case GameEventType.SetTurbineChatChannels:
-                    if (ChatRoomList.TryParse(data, out var list))
+                    if (message.TryReadEvent(out GameEventSetTurbineChatChannels list))
                     {
                         lock (gate)
                             rooms = list;
@@ -205,7 +205,7 @@ namespace Mag_ACClient.Core
 
                 // retail: ClientCommunicationSystem::Handle_Communication__HearDirectSpeech keeps the sender if it is a player.
                 case GameEventType.Tell:
-                    if (HeardTell.TryParse(data, out var tell) && tell.TargetId == session.CharacterId
+                    if (message.TryReadEvent(out GameEventTell tell) && tell.TargetId == session.CharacterId
                         && tell.SenderId >= FirstPlayerId && tell.SenderId <= LastPlayerId)
                     {
                         lock (gate)
@@ -242,7 +242,7 @@ namespace Mag_ACClient.Core
             var word = words[0].Substring(1).TrimEnd(',');
             var arguments = words.AsSpan(1);
 
-            var usesRooms = session.Characters != null && session.Characters.UseTurbineChat;
+            var usesRooms = session.Characters is { UseTurbineChat: true };
 
             if (usesRooms && ChatCommandTable.TryGetRoom(word, out var room))
                 return SayInRoom(room, arguments);
@@ -329,33 +329,33 @@ namespace Mag_ACClient.Core
 
                 // retail: CM_Character::Event_QueryAge and Event_QueryBirth, about the character itself
                 case ChatCommand.Age:
-                    session.SendGameAction(GameActionType.QueryAge, stackalloc byte[4]);
+                    session.SendAction(new GameActionQueryAge(0));
                     return ChatInputResult.Sent;
 
                 case ChatCommand.Birth:
-                    session.SendGameAction(GameActionType.QueryBirth, stackalloc byte[4]);
+                    session.SendAction(new GameActionQueryBirth(0));
                     return ChatInputResult.Sent;
 
                 case ChatCommand.Lifestone:
-                    return Recall(GameActionType.TeleToLifestone, arguments, "Please see @help lifestone for more information on how to use this command.");
+                    return Recall(new GameActionTeleToLifestone(), arguments, "Please see @help lifestone for more information on how to use this command.");
 
                 case ChatCommand.Marketplace:
-                    return Recall(GameActionType.TeleToMarketPlace, arguments, "Please see @help marketplace for more information on how to use this command.");
+                    return Recall(new GameActionTeleToMarketPlace(), arguments, "Please see @help marketplace for more information on how to use this command.");
 
                 case ChatCommand.HouseRecall:
-                    return Recall(GameActionType.TeleToHouse, arguments, "Please see @help House for more information on how to use this command");
+                    return Recall(new GameActionTeleToHouse(), arguments, "Please see @help House for more information on how to use this command");
 
                 case ChatCommand.MansionRecall:
-                    return Recall(GameActionType.TeleToMansion, arguments, "Please see @help House for more information on how to use this command");
+                    return Recall(new GameActionTeleToMansion(), arguments, "Please see @help House for more information on how to use this command");
 
                 case ChatCommand.PkArena:
-                    return Recall(GameActionType.TeleToPkArena, arguments, "Please see @help pkarena for more information on how to use this command.");
+                    return Recall(new GameActionTeleToPkArena(), arguments, "Please see @help pkarena for more information on how to use this command.");
 
                 case ChatCommand.PkLiteArena:
-                    return Recall(GameActionType.TeleToPklArena, arguments, "Please see @help pklarena for more information on how to use this command.");
+                    return Recall(new GameActionTeleToPklArena(), arguments, "Please see @help pklarena for more information on how to use this command.");
 
                 case ChatCommand.AllegianceHometown:
-                    return Recall(GameActionType.RecallAllegianceHometown, arguments, "This command takes no arguments!");
+                    return Recall(new GameActionRecallAllegianceHometown(), arguments, "This command takes no arguments!");
 
                 default:
                     return new ChatInputResult(ChatInputOutcome.NotSupported, $"This client doesn't do the retail client's \"{word}\" command yet.");
@@ -425,7 +425,7 @@ namespace Mag_ACClient.Core
             if (arguments.Length == 0)
                 return ChatInputResult.NotValid;
 
-            if (Rooms.GetRoom(room) == 0)
+            if (GetRoom(Rooms, room) == 0)
                 return ChatInputResult.Refused("Turbine chat is not available.");
 
             // Only an Olthoi character listens to the Olthoi room.
@@ -478,7 +478,7 @@ namespace Mag_ACClient.Core
                 if (isAfk)
                     return ChatInputResult.Nothing;
 
-                session.SendGameAction(GameActionType.SetAfkMode, BitConverter.GetBytes(1u));
+                session.SendAction(new GameActionSetAfkMode(true));
                 return ChatInputResult.Sent;
             }
 
@@ -487,7 +487,7 @@ namespace Mag_ACClient.Core
                 if (!isAfk)
                     return ChatInputResult.Nothing;
 
-                session.SendGameAction(GameActionType.SetAfkMode, BitConverter.GetBytes(0u));
+                session.SendAction(new GameActionSetAfkMode(false));
                 return ChatInputResult.Sent;
             }
 
@@ -504,20 +504,41 @@ namespace Mag_ACClient.Core
                         text += "\n";
                 }
 
-                session.SendGameAction(GameActionType.SetAfkMessage, ChatMessages.Text(text));
+                session.SendAction(new GameActionSetAfkMessage(text));
                 return ChatInputResult.Sent;
             }
 
             return ChatInputResult.NotValid;
         }
 
-        private ChatInputResult Recall(GameActionType action, ReadOnlySpan<string> arguments, string help)
+        private ChatInputResult Recall<T>(in T action, ReadOnlySpan<string> arguments, string help) where T : IGameAction<T>
         {
             if (arguments.Length != 0)
                 return ChatInputResult.Refused(help);
 
-            session.SendGameAction(action);
+            session.SendAction(action);
             return ChatInputResult.Sent;
+        }
+
+        /// <summary>
+        /// The ID of the room of one kind, or 0.
+        /// </summary>
+        private static uint GetRoom(in GameEventSetTurbineChatChannels rooms, ChatType type)
+        {
+            switch (type)
+            {
+                case ChatType.Allegiance: return rooms.Allegiance;
+                case ChatType.General: return rooms.General;
+                case ChatType.Trade: return rooms.Trade;
+                case ChatType.LFG: return rooms.Lfg;
+                case ChatType.Roleplay: return rooms.Roleplay;
+                case ChatType.Olthoi: return rooms.Olthoi;
+                case ChatType.Society: return rooms.Society;
+                case ChatType.SocietyCelHan: return rooms.SocietyCelestialHand;
+                case ChatType.SocietyEldWeb: return rooms.SocietyEldrytchWeb;
+                case ChatType.SocietyRadBlo: return rooms.SocietyRadiantBlood;
+                default: return 0;
+            }
         }
 
         private bool IsOlthoi()

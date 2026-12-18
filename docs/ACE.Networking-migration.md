@@ -1,5 +1,7 @@
 # ACE.Networking migration plan
 
+**Superseded, 2026-12-15.** ACE rewrote its networking as a library instead, with the client role from this repo (PR #4608, `../ACE/PR-networking-rewrite.md`). Nothing below is to be done.
+
 For an agent working in `../ACE` (the `Mag-nus/ACE` fork). Three PRs, one per phase. Each PR gets its own branch based on `origin/master`. Follow `../CLAUDE.md`: git rules, line endings, no worktrees on the share. The user pushes and opens the PRs.
 
 **Goal:** a network library, `Source/ACE.Networking`, in ACE. ACE.Server uses it, and later it also supports the client role for Mag-ACClient. The library's design and the retail client's wire behavior are in [ACE.Networking.md](ACE.Networking.md).
@@ -79,7 +81,7 @@ ACE.Server's behavior and its bytes on the wire stay the same. Start by adding c
 They must pass unchanged at the end.
 
 1. **Namespaces:** done in phase 1 (`ACE.Networking.Common.*`). Logger names changed with them, so server admins' own log configs that name `ACE.Server.Network` need updating. Say so in the PR.
-2. **Role-neutral names**, from the Adapt table in [ACE.Networking.md](ACE.Networking.md#adapt):
+2. **Role-neutral names**, from the Adapt table in [ACE.Networking.md](ACE.Networking.md):
    - `ClientPacket` → `InboundPacket` and `ServerPacket` → `OutboundPacket`, with their fragments; `ClientMessage` → `InboundMessage`.
    - `SessionConnectionData` → `ConnectionData`, with the ciphers named by direction: `CryptoClient` verifies inbound packets and `IssacServer` signs outbound ones.
    - The handshake packets drop `Inbound`/`Outbound` from their names, e.g. `PacketInboundLoginRequest` → `PacketLoginRequest`.

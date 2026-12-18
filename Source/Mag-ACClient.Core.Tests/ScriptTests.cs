@@ -9,13 +9,12 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Scripting;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -206,7 +205,7 @@ namespace Mag_ACClient.Core.Tests
                 await TestWorld.EnterAsync(server, client);
 
                 var log = new NamedLog();
-                var left = new ConcurrentQueue<ConfirmationRequest>();
+                var left = new ConcurrentQueue<GameEventCharacterConfirmationRequest>();
                 var script = Start(client, log, "leave.lua", @"
                     on('confirmation', function(q)
                         if q.kind == 'CraftInteraction' then return true end
@@ -224,7 +223,7 @@ namespace Mag_ACClient.Core.Tests
 
                 Assert.AreEqual("05000000" + "08000000" + "01000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
                 Assert.AreEqual("07000000" + "09000000" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.ConfirmationResponse).WaitAsync(timeout)));
-                CollectionAssert.AreEqual(new[] { new ConfirmationRequest(ConfirmationType.Fellowship, 7, "Asheron") }, left.ToArray());
+                CollectionAssert.AreEqual(new[] { new GameEventCharacterConfirmationRequest(ConfirmationType.Fellowship, 7, "Asheron") }, left.ToArray());
 
                 // With nobody to leave it to, the answer is no.
                 script.QuestionLeft = null;

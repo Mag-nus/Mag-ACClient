@@ -1,0 +1,864 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Threading;
+
+using Microsoft.Extensions.Logging;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using ACE.Physics.Common;
+using Mag_ACClient.Core.Networking;
+
+namespace Mag_ACClient.Core.Movement
+{
+    /// <summary>
+    /// The world around the character, with the retail client's physics: the land, the buildings, and the objects the server has described, each moving
+    /// as the server last said.
+    /// The character moves in it as it is told to, and the server hears of it when the retail client would say so.<para />
+    /// The frame runs on a timer, and the server's messages come from the session.
+    /// One lock keeps them apart, and what a frame queues to send goes out after the lock is let go.<para />
+    /// retail: SmartBox, CPhysics, CObjectMaint
+    /// </summary>
+    internal sealed class CharacterWorld : ICharacterMovement
+    {
+        // retail: CPhysics::UseTime moves the objects on once a thirtieth of a second has passed. A timer counts in whole milliseconds.
+        private static readonly TimeSpan framePeriod = TimeSpan.FromMilliseconds(34);
+
+        private const double SweepInterval = 5.0;
+
+        private const TransientStateFlags OnGround = TransientStateFlags.Contact | TransientStateFlags.OnWalkable;
+
+        // How long something out of view is kept, and from how many landblocks away it is out of view.
+        // The same as in ObjectTable, which says where they come from.
+        private const double KeepOutOfView = 25.0;
+        private const int LandblocksInView = 2;
+
+        // How many landblocks are kept before those out of view are dropped.
+        // Scenery at the edge of a landblock reaches into the next, and is lost there when that one is dropped and read again, so they aren't dropped eagerly.
+        private const int MostLandblocks = 49;
+
+        private readonly IActionQueue session;
+        private readonly ClientPhysics physics;
+        private readonly CharacterState character;
+        private readonly ObjectTable table;
+        private readonly TimeProvider timeProvider;
+        private readonly long startTimestamp;
+        private readonly Lock gate = new Lock();
+
+        private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
+        private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
+        private readonly WaitingMessages waiting = new WaitingMessages();
+
+        private PhysicsWorld world;
+        private CharacterAbilities abilities;
+        private CharacterCommands commands;
+        private ITimer frames;
+
+        private uint characterId;
+        private PhysicsObj player;
+        private WorldPosition lastPlace;
+        private bool runsByItself;
+        private double? jumpAt;
+        private double lastSweep;
+        private bool hasFailed;
+
+        public CharacterWorld(IActionQueue session, ClientPhysics physics, CharacterState character, ObjectTable table, TimeProvider timeProvider)
+        {
+            this.session = session;
+            this.physics = physics;
+            this.character = character;
+            this.table = table;
+            this.timeProvider = timeProvider;
+            startTimestamp = timeProvider.GetTimestamp();
+        }
+
+        /// <summary>
+        /// An object the server has described.
+        /// </summary>
+        private sealed class WorldObject
+        {
+            public PhysicsObj Body;
+            public DescribedWeenie Weenie;
+
+            // Who carries, wears or wields it, or 0. It goes when its holder goes.
+            public uint HolderId;
+
+            // When it was first found to be out of view, or null while it isn't.
+            public double? OutOfViewSince;
+
+            public ushort Instance => (ushort)Body.UpdateTimes[(int)PhysicsTimeStamp.Instance];
+        }
+
+        /// <summary>
+        /// The character's attack, which ends when the character sets off by itself.
+        /// </summary>
+        public Combat Combat { get; set; }
+
+        /// <summary>
+        /// How many objects the world holds, the character among them.
+        /// </summary>
+        public int ObjectCount
+        {
+            get
+            {
+                lock (gate)
+                    return objects.Count;
+            }
+        }
+
+        private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+        public void EnterWorld(uint newCharacterId)
+        {
+            lock (gate)
+            {
+                Clear();
+
+                characterId = newCharacterId;
+                world = new PhysicsWorld(physics.Data, PhysicsRole.Client) { CurrentTime = Now, LandblockSource = GetLandblock };
+                abilities = new CharacterAbilities(character, physics.Skills);
+                commands = new CharacterCommands(world, session, character, Combat);
+            }
+        }
+
+        /// <summary>
+        /// Nothing changes: the retail client's physics runs from the moment the character's object arrives, behind its portal animation.
+        /// </summary>
+        public void CompleteEntry()
+        {
+        }
+
+        public void LeaveWorld()
+        {
+            lock (gate)
+                Clear();
+        }
+
+        public void Dispose()
+        {
+            LeaveWorld();
+        }
+
+        public bool Process(ArrivedMessage message)
+        {
+            if (message.Data.Length < 8)
+                return false;
+
+            lock (gate)
+            {
+                if (world == null)
+                    return false;
+
+                try
+                {
+                    var teleported = Dispatch(message, Now);
+
+                    waiting.DropOld(Now);
+                    return teleported;
+                }
+                catch (Exception e)
+                {
+                    Failed(e);
+                    return false;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Has the character do something, if it is in the world.
+        /// </summary>
+        /// <returns>What <paramref name="action"/> returns, or false without a character.</returns>
+        public bool Do(Func<CharacterCommands, bool> action)
+        {
+            bool done;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return false;
+
+                done = action(commands);
+            }
+
+            FlushUnlessClosed();
+            return done;
+        }
+
+        /// <summary>
+        /// Reads something of the character's object, if it is in the world.
+        /// </summary>
+        public T Read<T>(Func<PhysicsObj, T> read)
+        {
+            lock (gate)
+                return player == null ? default : read(player);
+        }
+
+        /// <summary>
+        /// Where an object is as it moves here, or null if it isn't known.
+        /// </summary>
+        public WorldPosition? PositionOf(uint objectId)
+        {
+            lock (gate)
+                return objects.TryGetValue(objectId, out var known) ? known.Body.Position : null;
+        }
+
+        /// <summary>
+        /// Gathers power for a jump, and jumps when there is enough.
+        /// </summary>
+        public bool Jump(float power)
+        {
+            return Do(jumper =>
+            {
+                if (!jumper.CommenceJump(power))
+                    return false;
+
+                jumpAt = world.CurrentTime + jumper.GetJumpChargeTime(power);
+                return true;
+            });
+        }
+
+        /// <summary>
+        /// One frame: the objects move on, and then the server is told of it if it is time to.
+        /// retail: SmartBox::UseTime
+        /// </summary>
+        private void OnFrame(object state)
+        {
+            // A frame that takes longer than its time is not followed by another at once.
+            if (!gate.TryEnter())
+                return;
+
+            try
+            {
+                if (player == null)
+                    return;
+
+                var now = Now;
+                world.CurrentTime = now;
+                world.UpdateObjects();
+
+                if (jumpAt is double jumpTime && now >= jumpTime)
+                {
+                    jumpAt = null;
+                    commands.DoJump();
+                }
+
+                // retail: ACCmdInterp::RecvNotice_PlayerOptionChanged
+                var runs = commands.RunsByItself;
+                if (runs != runsByItself)
+                {
+                    runsByItself = runs;
+                    commands.SetHoldRun(commands.HoldRun);
+                }
+
+                commands.UseTime();
+                ReportPlace();
+
+                if (now - lastSweep >= SweepInterval)
+                    ForgetWhatIsOutOfView(now);
+            }
+            catch (Exception e)
+            {
+                Failed(e);
+            }
+            finally
+            {
+                gate.Exit();
+            }
+
+            FlushUnlessClosed();
+        }
+
+        private void FlushUnlessClosed()
+        {
+            try
+            {
+                session.FlushQueued();
+            }
+            catch (InvalidOperationException)
+            {
+                // The connection has closed. The session ends the character's stay in the world.
+            }
+        }
+
+        /// <summary>
+        /// One object's trouble is not to end the session.
+        /// </summary>
+        private void Failed(Exception e)
+        {
+            if (hasFailed)
+                SessionLog.PhysicsFailedAgain(session.Logger, e);
+            else
+                SessionLog.PhysicsFailed(session.Logger, e);
+
+            hasFailed = true;
+        }
+
+        private void Clear()
+        {
+            frames?.Dispose();
+            frames = null;
+            world = null;
+            abilities = null;
+            commands = null;
+            player = null;
+            characterId = 0;
+            jumpAt = null;
+            lastPlace = default;
+            hasFailed = false;
+            objects.Clear();
+            landblocks.Clear();
+            waiting.Clear();
+        }
+
+        /// <summary>
+        /// Tells the table of known objects where the character is, whenever that has changed.
+        /// </summary>
+        private void ReportPlace()
+        {
+            if (player.Position == lastPlace)
+                return;
+
+            lastPlace = player.Position;
+            table.SetOwnPlace(lastPlace);
+        }
+
+        private bool Dispatch(ArrivedMessage message, double now)
+        {
+            switch ((GameMessageOpcode)message.Opcode)
+            {
+                case GameMessageOpcode.ObjectCreate:
+                    if (message.TryRead(out GameMessageObjectCreate created))
+                        return OnCreated(created, message, now);
+                    break;
+
+                case GameMessageOpcode.ObjectDelete:
+                    if (message.TryRead(out GameMessageObjectDelete deleted))
+                        OnDeleted(deleted, message, now);
+                    break;
+
+                // retail: the object is taken out of its container at once, and destroyed some seconds later.
+                case GameMessageOpcode.InventoryRemoveObject:
+                    if (message.FirstField() != characterId)
+                        Destroy(message.FirstField());
+                    break;
+
+                case GameMessageOpcode.UpdatePosition:
+                    if (message.TryRead(out GameMessageUpdatePosition update) && TryFind(update.ObjectId, update.InstanceSequence, message, now, out var moved))
+                        return OnPosition(moved, update);
+                    break;
+
+                case GameMessageOpcode.Motion:
+                    if (message.TryRead(out GameMessageMovementEvent motion) && TryFind(motion.ObjectId, motion.InstanceSequence, message, now, out var mover))
+                        OnMotion(mover, motion.MovementSequence, motion.ServerControlSequence, motion.IsAutonomous, motion.Movement);
+                    break;
+
+                case GameMessageOpcode.SetState:
+                    if (message.TryRead(out GameMessageSetState change) && TryFind(change.ObjectId, change.InstanceSequence, message, now, out var changed))
+                        OnState(changed, change.State, change.StateSequence);
+                    break;
+
+                case GameMessageOpcode.VectorUpdate:
+                    if (message.TryRead(out GameMessageVectorUpdate vector) && TryFind(vector.ObjectId, vector.InstanceSequence, message, now, out var thrown))
+                        OnVector(thrown, vector.Velocity, vector.Omega, vector.VectorSequence);
+                    break;
+
+                case GameMessageOpcode.PickupEvent:
+                    if (message.TryRead(out GameMessagePickupEvent pickup) && TryFind(pickup.ObjectId, pickup.InstanceSequence, message, now, out var picked))
+                        OnTakenUp(picked, pickup.PositionSequence, holderId: 0);
+                    break;
+
+                // It waits for the parent in the parent's creation, and then for the child.
+                case GameMessageOpcode.ParentEvent:
+                    if (message.TryRead(out GameMessageParentEvent attached) && TryFind(attached.ParentId, attached.ParentInstanceSequence, message, now, out _))
+                    {
+                        if (objects.TryGetValue(attached.ChildId, out var child))
+                            OnTakenUp(child, attached.ChildPositionSequence, attached.ParentId);
+                        else
+                            waiting.Add(attached.ChildId, message, now);
+                    }
+                    break;
+
+                // Who holds what decides what goes with whom.
+                case GameMessageOpcode.GameEvent:
+                    if (ItemMove.TryRead(message, out var move) && objects.TryGetValue(move.ItemId, out var item))
+                        item.HolderId = move.IsWielded ? characterId : move.ContainerId;
+                    break;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Finds an object in the creation a message is for.
+        /// A message for a creation that hasn't come waits for it, and one for an earlier creation is dropped.
+        /// </summary>
+        private bool TryFind(uint objectId, ushort instance, ArrivedMessage message, double now, out WorldObject found)
+        {
+            if (!objects.TryGetValue(objectId, out found) || ObjectSequences.IsNewer(found.Instance, instance))
+            {
+                waiting.Add(objectId, message, now);
+                return false;
+            }
+
+            return found.Instance == instance;
+        }
+
+        /// <summary>
+        /// retail: SmartBox::HandleCreateObject
+        /// </summary>
+        private bool OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
+        {
+            // An object that is attached to another waits for it.
+            var parentId = created.Physics.ParentId ?? 0;
+            if (parentId != 0 && !objects.ContainsKey(parentId))
+            {
+                waiting.Add(parentId, message, now);
+                return false;
+            }
+
+            var instance = created.Physics.Sequences.Instance;
+
+            if (objects.TryGetValue(created.ObjectId, out var existing))
+            {
+                if (existing.Instance == instance)
+                    return DescribeAgain(existing, created);
+
+                if (!ObjectSequences.IsNewer(existing.Instance, instance))
+                    return false;
+
+                Remove(existing);
+            }
+
+            var made = Make(created);
+            if (made == null)
+                return false;
+
+            objects[created.ObjectId] = made;
+
+            if (created.ObjectId == characterId)
+                OnOwnObject(made.Body, created.Physics);
+            else if (parentId == 0 && created.Physics.Position is WorldPosition place && place.IsInWorld)
+                made.Body.EnterWorld(place);
+
+            // What arrived for the object before it did.
+            // retail: SmartBox::ProcessObjectNetBlobs
+            var teleported = false;
+            if (waiting.Take(created.ObjectId, out var messages))
+            {
+                foreach (var held in messages)
+                    teleported |= Dispatch(held.Message, held.Since);
+            }
+
+            return teleported;
+        }
+
+        /// <summary>
+        /// Makes an object as the server describes it. It isn't in the world yet.
+        /// An object that is held by another isn't attached to it here: a held object collides with nothing, and nothing is drawn.
+        /// retail: ACCObjectMaint::CreateObject, CPhysicsObj::set_description
+        /// </summary>
+        private WorldObject Make(in GameMessageObjectCreate created)
+        {
+            var description = created.Physics;
+
+            // Without a model there is nothing to move and nothing to run into.
+            if (description.SetupId is not uint setupId || setupId == 0)
+                return null;
+
+            var body = PhysicsObj.MakeObject(world, setupId, created.ObjectId, dynamic: true);
+            if (body.PartArray == null)
+                return null;
+
+            var weenie = created.ObjectId == characterId
+                ? new CharacterWeenie(created.ObjectId, created.Weenie, abilities)
+                : new DescribedWeenie(created.ObjectId, created.Weenie);
+
+            body.SetObjectId(created.ObjectId);
+            body.SetWeenieObj(weenie);
+            body.SetMotionTableId(description.MotionTableId ?? 0);
+
+            if (description.Movement is MovementData movement)
+            {
+                body.LastMoveWasAutonomous = description.IsMovementAutonomous;
+                MotionConversion.Apply(body, movement);
+            }
+            else
+            {
+                body.SetPlacementFrame((int)(description.Placement ?? Placement.Default));
+            }
+
+            body.SetState(description.State, sendEvent: true);
+            body.SetScaleStatic(description.Scale ?? 1.0f);
+
+            if (description.Friction is float friction && friction >= 0.0f && friction <= 1.0f)
+                body.Friction = friction;
+
+            if (description.Elasticity is float elasticity)
+                body.SetElasticity(elasticity);
+
+            body.SetVelocity(description.Velocity ?? Vector3.Zero, sendEvent: true);
+            body.SetOmega(description.AngularVelocity ?? Vector3.Zero);
+
+            var sequences = description.Sequences;
+            var times = body.UpdateTimes;
+            times[(int)PhysicsTimeStamp.Position] = sequences.Position;
+            times[(int)PhysicsTimeStamp.Movement] = sequences.Movement;
+            times[(int)PhysicsTimeStamp.State] = sequences.State;
+            times[(int)PhysicsTimeStamp.Vector] = sequences.Vector;
+            times[(int)PhysicsTimeStamp.Teleport] = sequences.Teleport;
+            times[(int)PhysicsTimeStamp.ServerControlledMove] = sequences.ServerControl;
+            times[(int)PhysicsTimeStamp.ForcePosition] = sequences.ForcePosition;
+            times[(int)PhysicsTimeStamp.ObjDesc] = sequences.Appearance;
+            times[(int)PhysicsTimeStamp.Instance] = sequences.Instance;
+
+            return new WorldObject { Body = body, Weenie = weenie, HolderId = HolderOf(created) };
+        }
+
+        private static uint HolderOf(in GameMessageObjectCreate created)
+        {
+            var wielderId = created.Weenie.WielderId ?? 0;
+            var containerId = created.Weenie.ContainerId ?? 0;
+
+            return wielderId != 0 ? wielderId : containerId != 0 ? containerId : created.Physics.ParentId ?? 0;
+        }
+
+        /// <summary>
+        /// The character's own object has come. From here on it moves, and the server is told what it does at once, and where it is once it stands.
+        /// retail: SmartBox::init_player, SmartBox::PlayerPositionUpdated
+        /// </summary>
+        private void OnOwnObject(PhysicsObj body, in PhysicsDescription description)
+        {
+            player = body;
+            world.PlayerObject = body;
+            runsByItself = commands.RunsByItself;
+
+            commands.NewPlayer(body, description.IsMovementAutonomous);
+
+            var place = description.Position ?? default;
+            var isNewLand = !HasLand(place.Cell);
+
+            if (place.IsInWorld)
+                body.EnterWorld(place);
+
+            body.TeleportHook();
+            commands.PlayerArrived(place, isNewLand, stood: false);
+            ReportPlace();
+
+            frames ??= timeProvider.CreateTimer(OnFrame, null, framePeriod, framePeriod);
+        }
+
+        /// <summary>
+        /// The same creation of an object, described again: each part counts as its own update would.
+        /// retail: SmartBox::HandleCreateObject
+        /// </summary>
+        private bool DescribeAgain(WorldObject existing, in GameMessageObjectCreate created)
+        {
+            var description = created.Physics;
+            var sequences = description.Sequences;
+            var teleported = false;
+
+            existing.Weenie.Update(created.Weenie);
+            existing.HolderId = HolderOf(created);
+
+            if (description.ParentId is uint parentId && parentId != 0)
+            {
+                OnTakenUp(existing, sequences.Position, parentId);
+            }
+            else if (description.Position is WorldPosition place && place.IsInWorld)
+            {
+                teleported = OnPosition(existing, new GameMessageUpdatePosition(created.ObjectId, place, null, description.Placement, IsGrounded: true, sequences.Instance,
+                    sequences.Position, sequences.Teleport, sequences.ForcePosition));
+            }
+            else
+            {
+                OnTakenUp(existing, sequences.Position, existing.HolderId);
+            }
+
+            if (description.Movement is MovementData movement)
+                OnMotion(existing, sequences.Movement, sequences.ServerControl, description.IsMovementAutonomous, movement);
+
+            OnState(existing, description.State, sequences.State);
+            OnVector(existing, description.Velocity ?? Vector3.Zero, description.AngularVelocity ?? Vector3.Zero, sequences.Vector);
+
+            return teleported;
+        }
+
+        /// <summary>
+        /// retail: SmartBox::HandleReceivedPosition
+        /// </summary>
+        /// <returns>Whether it teleported the character.</returns>
+        private bool OnPosition(WorldObject moved, in GameMessageUpdatePosition update)
+        {
+            var body = moved.Body;
+
+            if (ReferenceEquals(body, player))
+                return OnOwnPosition(update);
+
+            if (ObjectSequences.IsNewer(update.TeleportSequence, (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.Teleport]))
+                return false;
+
+            if (!body.NewerEvent(PhysicsTimeStamp.Position, update.PositionSequence))
+                return false;
+
+            // In a place of its own, it is held by nobody.
+            moved.HolderId = 0;
+            moved.OutOfViewSince = null;
+
+            if (!body.PartArray.HasAnims())
+                body.SetPlacementFrame((int)(update.Placement ?? Placement.Default));
+
+            if (body.MoveOrTeleport(update.Position, update.TeleportSequence, update.IsGrounded))
+                Constrain(body, body.Position);
+
+            return false;
+        }
+
+        /// <summary>
+        /// The client says where its character is, and the server's word counts only when it forces a place or teleports it.
+        /// Otherwise it only keeps the character from getting too far from where the server has it.
+        /// retail: SmartBox::HandleReceivedPosition, SmartBox::BlipPlayer, SmartBox::TeleportPlayer
+        /// </summary>
+        private bool OnOwnPosition(in GameMessageUpdatePosition update)
+        {
+            var times = player.UpdateTimes;
+            var place = player.Position;
+            var before = new ObjectSequences
+            {
+                Position = (ushort)times[(int)PhysicsTimeStamp.Position],
+                Teleport = (ushort)times[(int)PhysicsTimeStamp.Teleport],
+                ForcePosition = (ushort)times[(int)PhysicsTimeStamp.ForcePosition],
+            };
+
+            var after = before;
+            var change = OwnPositionRules.Apply(ref place, ref after, update);
+
+            times[(int)PhysicsTimeStamp.Position] = after.Position;
+            times[(int)PhysicsTimeStamp.Teleport] = after.Teleport;
+            times[(int)PhysicsTimeStamp.ForcePosition] = after.ForcePosition;
+
+            switch (change)
+            {
+                case OwnPositionChange.Forced:
+                    player.SetPositionSimple(place, sliding: true);
+                    commands.SendPositionEvent();
+                    ReportPlace();
+                    return false;
+
+                case OwnPositionChange.Teleported:
+                    var isNewLand = !HasLand(place.Cell);
+                    var stood = IsOnGround(player);
+
+                    jumpAt = null;
+                    player.SetPositionSimple(place, sliding: true);
+                    player.TeleportHook();
+                    commands.PlayerArrived(place, isNewLand, stood);
+                    Constrain(player, update.Position);
+                    player.SetVelocity(Vector3.Zero, sendEvent: true);
+                    ReportPlace();
+                    return true;
+
+                default:
+                    if (after.Position != before.Position)
+                        Constrain(player, update.Position);
+
+                    return false;
+            }
+        }
+
+        public static bool IsOnGround(PhysicsObj body)
+        {
+            return (body.TransientState & OnGround) == OnGround;
+        }
+
+        private static void Constrain(PhysicsObj body, in WorldPosition place)
+        {
+            body.ConstrainTo(place, (float)body.GetStartConstraintDistance(), (float)body.GetMaxConstraintDistance());
+        }
+
+        /// <summary>
+        /// retail: CPhysics::SetObjectMovement, and the motion update's case in SmartBox's dispatch
+        /// </summary>
+        private void OnMotion(WorldObject mover, ushort movementSequence, ushort serverControlSequence, bool isAutonomous, in MovementData movement)
+        {
+            if (!mover.Body.AcceptMovement(movementSequence, serverControlSequence, isAutonomous))
+                return;
+
+            MotionConversion.Apply(mover.Body, movement);
+
+            if (ReferenceEquals(mover.Body, player))
+                commands.LoseControlToServer();
+        }
+
+        /// <summary>
+        /// retail: SmartBox::DoSetState
+        /// </summary>
+        private static void OnState(WorldObject changed, PhysicsState state, ushort sequence)
+        {
+            if (changed.Body.NewerEvent(PhysicsTimeStamp.State, sequence))
+                changed.Body.SetState(state, sendEvent: true);
+        }
+
+        /// <summary>
+        /// The character's own speed is the client's to say.
+        /// retail: SmartBox::DoVectorUpdate
+        /// </summary>
+        private void OnVector(WorldObject thrown, Vector3 velocity, Vector3 omega, ushort sequence)
+        {
+            if (!thrown.Body.NewerEvent(PhysicsTimeStamp.Vector, sequence) || ReferenceEquals(thrown.Body, player))
+                return;
+
+            thrown.Body.SetVelocity(velocity, sendEvent: true);
+            thrown.Body.SetOmega(omega);
+        }
+
+        /// <summary>
+        /// An object is picked up or taken in hand, and has no place of its own any more.
+        /// retail: SmartBox::DoPickupEvent, SmartBox::DoParentEvent
+        /// </summary>
+        private void OnTakenUp(WorldObject taken, ushort positionSequence, uint holderId)
+        {
+            if (!taken.Body.NewerEvent(PhysicsTimeStamp.Position, positionSequence))
+                return;
+
+            taken.HolderId = holderId;
+
+            if (!ReferenceEquals(taken.Body, player))
+                taken.Body.LeaveWorld();
+        }
+
+        /// <summary>
+        /// retail: SmartBox::HandleDeleteObject
+        /// </summary>
+        private void OnDeleted(in GameMessageObjectDelete deleted, ArrivedMessage message, double now)
+        {
+            // retail: a delete of the player's own object is never acted on.
+            if (deleted.ObjectId != characterId && TryFind(deleted.ObjectId, deleted.InstanceSequence, message, now, out var gone))
+                Remove(gone);
+        }
+
+        private void Destroy(uint objectId)
+        {
+            if (objects.TryGetValue(objectId, out var gone))
+                Remove(gone);
+        }
+
+        private void Remove(WorldObject gone)
+        {
+            objects.Remove(gone.Weenie.ObjectId);
+            gone.Body.DestroyObject();
+        }
+
+        /// <summary>
+        /// Forgets the objects and the land that the character has left behind.
+        /// retail: CObjectMaint::AddObjectToBeDestroyed, for what is in none of the cells the client has loaded
+        /// </summary>
+        private void ForgetWhatIsOutOfView(double now)
+        {
+            lastSweep = now;
+
+            List<WorldObject> gone = null;
+
+            foreach (var known in objects.Values)
+            {
+                if (ReferenceEquals(known.Body, player) || !IsOutOfView(known))
+                {
+                    known.OutOfViewSince = null;
+                }
+                else if (known.OutOfViewSince is not double since)
+                {
+                    known.OutOfViewSince = now;
+                }
+                else if (now - since >= KeepOutOfView)
+                {
+                    gone ??= new List<WorldObject>();
+                    gone.Add(known);
+                }
+            }
+
+            if (gone != null)
+            {
+                foreach (var known in gone)
+                    Remove(known);
+            }
+
+            if (landblocks.Count > MostLandblocks)
+                ForgetLand();
+        }
+
+        /// <summary>
+        /// Whether an object is too far off to be seen, or is held by nobody the client knows.
+        /// What somebody else holds goes after its holder does.
+        /// </summary>
+        private bool IsOutOfView(WorldObject known)
+        {
+            if (known.HolderId != 0)
+                return known.HolderId != characterId && !objects.ContainsKey(known.HolderId);
+
+            return known.Body.CurCell == null || !IsInView(known.Body.Position.Cell);
+        }
+
+        private bool IsInView(uint cell)
+        {
+            var here = player.Position.Cell;
+
+            return Math.Abs((int)(cell >> 24) - (int)(here >> 24)) <= LandblocksInView &&
+                Math.Abs((int)((cell >> 16) & 0xFF) - (int)((here >> 16) & 0xFF)) <= LandblocksInView;
+        }
+
+        private void ForgetLand()
+        {
+            var kept = new HashSet<uint>();
+
+            // An object keeps the landblock it is in.
+            foreach (var known in objects.Values)
+            {
+                if (known.Body.CurCell != null)
+                    kept.Add(known.Body.Position.Cell | 0xFFFF);
+            }
+
+            List<uint> gone = null;
+
+            foreach (var landblockId in landblocks.Keys)
+            {
+                if (kept.Contains(landblockId) || IsInView(landblockId))
+                    continue;
+
+                gone ??= new List<uint>();
+                gone.Add(landblockId);
+            }
+
+            if (gone == null)
+                return;
+
+            foreach (var landblockId in gone)
+                landblocks.Remove(landblockId);
+        }
+
+        private bool HasLand(uint cell)
+        {
+            return landblocks.ContainsKey(cell | 0xFFFF);
+        }
+
+        /// <summary>
+        /// The landblocks of this world, each read when something first needs it. Null for one the cell dat doesn't have.
+        /// </summary>
+        private Landblock GetLandblock(uint landblockId)
+        {
+            if (landblocks.TryGetValue(landblockId, out var landblock))
+                return landblock;
+
+            if (!physics.Data.CellDat.AllFiles.ContainsKey(landblockId))
+                return null;
+
+            landblock = world.CreateLandblock(landblockId);
+            landblocks.Add(landblockId, landblock);
+            landblock.PostInit();
+
+            return landblock;
+        }
+    }
+}

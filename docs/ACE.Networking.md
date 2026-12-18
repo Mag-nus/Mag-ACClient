@@ -1,42 +1,8 @@
-# ACE.Networking plan
+# ACE.Networking
 
-A network protocol library for Asheron's Call, built in ACE (`../ACE/Source/ACE.Networking`) out of ACE.Server's `Network/` folder, in three PRs: see the [migration plan](ACE.Networking-migration.md). ACE.Server and this client both use it.
+The network protocol library for Asheron's Call, `Source/ACE.Networking`, for a server and a client alike. It was written in ACE (PR #4608), with the client role carried over from this repo, and is copied here. Its design, its open items and what differs from ACE.Server are in `../ACE/PR-networking-rewrite.md`.
 
-**Status:** phase 1 done (the transport files moved, on ACE branch `ace.networking-phase-1`, not yet merged), and copied into this repo. The [client code](#client-code) is being written here, and has passed a soak test in the world on a live ACE server.
-
-## Decisions
-
-- **Both directions.** Every type can be used by a client or a server. Names that assume the server's side are made neutral (see [Adapt](#adapt)).
-- **Retail defines client behavior.** What the client role sends, when, how often and in what format comes from the retail client ([Retail client behavior](#retail-client-behavior)), not from ACE's server code. ACE's code is the implementation. Code comments cite the retail function a behavior comes from, e.g. `// retail: ClientNet::LogonUseTime`.
-- **First pass is transport only:** packets, fragments, checksums, sequences, the reliable connection, enums and base message types. Individual messages are added as the client needs them, starting with login and the character list.
-- **Project:** `Source/ACE.Networking` in ACE, net10.0, LangVersion 14 (like the other ACE libraries), references `ACE.Common` and `ACE.Entity`. Shared code is in `Common/`, namespace `ACE.Networking.Common`. This repo copies it in like the other ACE libraries.
-- **Fix ACE too.** A discrepancy or bug found in ACE's code is logged in [ACE-ISSUES.md](ACE-ISSUES.md) and fixed here and in ACE. The ACE fix is made from a session in `../ACE`. Most of them are in code this library takes from ACE (`PacketHeaderOptional`, `NetworkSession`).
-- **Stay diffable against ACE:** keep ACE's file and member names unless a rename is listed here.
-
-## From ACE.Server
-
-### Move
-
-Phase 1 of the [migration plan](ACE.Networking-migration.md#phase-1-create-the-library-and-move-files) lists the 39 files that move unchanged.
-
-### Adapt
-
-| ACE | ACE.Networking | Change |
-|---|---|---|
-| `ClientPacket` | `InboundPacket` | None beyond the rename. |
-| `ClientPacketFragment` | `InboundPacketFragment` | None beyond the rename. |
-| `ServerPacket` | `OutboundPacket` | None beyond the rename. |
-| `ServerPacketFragment` | `OutboundPacketFragment` | None beyond the rename. |
-| `ClientMessage` | `InboundMessage` | None beyond the rename. |
-| `PacketHeaderOptional` | same | Read and write every field in the [table below](#optional-header-fields). ACE only reads fields clients send and only writes Ack and Flow. |
-| `MessageBuffer`, `MessageFragment`, `NetworkBundle` | same | Use the renamed fragment types. |
-| `Packets/*` | same, minus `Inbound`/`Outbound` in names | Each handshake packet gets both a reader and a writer. |
-| `SessionConnectionData` | `ConnectionData` | Server role generates the seeds and cookie; client role takes them from ConnectRequest. |
-| `NetworkSession` | `NetworkConnection` | Keep the reliability core: ordering, NAKs, the resend cache, ack and time sync timers, reassembly, bundling. Replace server calls with events (message received, disconnected) and an injected clock in place of `Timers.PortalYearTicks`. The client role uses retail timings, which differ from ACE's server values. |
-
-### Stays in ACE.Server
-
-`Session`, `ConnectionListener`, `SocketManager`, `Managers/*`, `Handlers/*`, `GameMessageAttribute`, `GameActionAttribute`, `GameEventMessage`, `ChatPacket`, `Motion/*`, `Structure/*`, and all individual messages, events and actions. The speed-hack check in `NetworkSession.VerifyEcho` is server-role only. The client role gets its own small UDP transport.
+This doc has the [retail client's behavior](#retail-client-behavior), which the client role follows, and [what this repo adds](#client-code): the session on top of a connection. Code comments cite the retail function a behavior comes from, e.g. `// retail: ClientNet::LogonUseTime`.
 
 ## Optional header fields
 
@@ -171,7 +137,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - **Motion:** it applies if its movement number is newer. One whose server-control number is older leaves its movement number behind and nothing else.
   - For the player's own character, a motion marked as the character's own doing sets the numbers only. That is the client's movement state coming back from the server.
 - **What a motion says** is either the object's whole state (stance; what it does going forward, sideways and turning, each with a speed; one-off actions such as an attack) or a move to an object or a place, or a turn to an object or a heading. The layout is in `Messages/MotionData.cs`. Commands are sent as their low 16 bits.
-  - A whole state has the stance twice: ahead of the state, and in it unless it is the peaceful one. The client ends up with the state's (`CMotionInterp::move_to_interpreted_state`). Retail servers always sent the same in both: all 2,251,807 whole states in 181 captures. ACE doesn't ([ACE-ISSUES.md](ACE-ISSUES.md) #13).
+  - A whole state has the stance twice: ahead of the state, and in it unless it is the peaceful one. The client ends up with the state's (`CMotionInterp::move_to_interpreted_state`). Retail servers always sent the same in both: all 2,251,807 whole states in 181 captures.
 - An object described again under a number that isn't newer keeps what it had. Followed through 165 captures, the description's state was the followed one in 85,966 of 87,336, a newer one in 850, and another under no newer number in 520, among them doors described open and spell projectiles. Its parent was the followed one in 85,398, a newer one in 1,769, and another in 169.
 
 
@@ -324,20 +290,22 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 
 ## Client code
 
-In `Source/ACE.Networking/Client/`. It is written in this repo and will be carried into ACE as phase 3. `Common/` is unchanged; the only edit outside `Client/` is an `InternalsVisibleTo` for the tests in `ACE.Networking.csproj`.
+**In the library:** `ClientConnection` (one UDP socket, a receive loop and a timer around `ClientProtocol`, with `ConnectAsync`, `Send`, `LogOff`, `GetStatistics`, and a handler or a channel for the server's messages), `SendQueue` (the retail client's heap, so that messages queued together leave in retail's order), and a definition for each message, read and written by the same type.
 
-- **`ClientConnection`** (public): one UDP socket, a receive loop and a timer around the protocol. It offers `ConnectAsync`, `Send`, `Messages` (a channel of whole messages), `LogOff`, `Completion` and `GetStatistics`.
-- **Logging:** through `ILogger`. The messages don't name the account, so each session has a logger of its own: the one its host gives it, or by default one named after the account, from ACE's `LogManager`.
-  - Information: state changes and why a connection closed (a warning if it wasn't a logoff).
-  - Debug: each dropped datagram with the reason, retransmit requests and resends.
-  - Trace: every datagram and message.
-- **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
+**In `Source/Mag-ACClient.Core/Networking/`:**
+
+- **Logging:** through `ILogger`, one logger for each session: the one its host gives it, or by default one named after the account. `SessionLog` has the messages and their numbers.
+- **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendAction` wraps and numbers an action. Every server message also goes to the handler it is given.
+- **Messages are handled where they arrive:** on the thread that received the packet, read from the connection's own buffer, through `ClientConnectionOptions.MessageHandler`. From there the session acts on a message, then `GameClient` updates the client's state, then the CLI gives it to the script.
+  - An `ArrivedMessage` is a view of that buffer, and the compiler won't let one be stored. What is kept is copied, with `Keep`: a message that waits for its object or its turn, and those in `GameClient.Messages`, which the TUI reads because its one loop is on another thread.
+  - The connection is locked meanwhile. So a handler mustn't wait for long, and no thread may call the connection with a lock held that handling a message takes: the two would wait for each other.
+  - **Everything is sent through the session**, whose `Outbox` (internal) sees to that. A thread adds what it has to send, which waits for nothing, and flushes with no lock held. One thread at a time sends, and another that flushes meanwhile leaves its messages to it. `Connection.Send` is safe only where no lock is held.
 - **World-entry sends** (in the session): the allegiance request after enter world, the movement state when the character's object arrives, and the house query and second allegiance request when its description does. What one arriving message sets off is sent together, as one retail frame is.
   - The position report follows the movement state after `PositionReportDelay` (2 s), and says where the server has put the character by then.
 - **In the world** (in the session): a teleport is answered with the movement state, the position report and, `TeleportCompleteDelay` (6.7 s) after it began, login complete. `IsTeleporting` says one is under way. `OwnPositionRules` (internal) has the rules above for the character's own position.
 - **Out of the world** (in the session): `LeaveWorldAsync` returns to character selection and the session can enter again. `CreateCharacterAsync` and `DeleteCharacterAsync` work from there. An enter-world the server refuses can be tried again.
-- **The state of the world isn't here.** It is in `Source/Mag-ACClient.Core`, which reads the session's messages:
-  - `GameClient` wraps a session and keeps the client's state from its messages. Read the server's messages from it, not from the session.
+- **The state of the world isn't here.** It is in `Source/Mag-ACClient.Core`, which is handed the session's messages:
+  - `GameClient` wraps a session and keeps the client's state from its messages. Give it a handler for the server's messages, or read them from its `Messages`.
   - `ObjectTable` (`GameClient.Objects`) holds the objects the server has told the client about, kept up to date by the retail rules above from creates, deletes, position updates, pickups, item moves, stack sizes, and motion, state, parent and appearance updates. A `KnownObject` read from it is a snapshot that never changes, so it can be read from any thread. `GetContents` and `GetWielded` list what a container or a character holds.
   - `CharacterState` (`GameClient.Character`) holds the player's own properties, attributes, vitals and skills, the spells it knows and the enchantments on it: the description's, then each update's. `Version` goes up with every change.
   - `Chat` (`GameClient.Chat`) says things: aloud, to one character, on a channel or in a chat room. `ChatMessage.TryRead` turns any message that is text for the player into one shape.
@@ -348,24 +316,10 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - **`PhysicsMessageGate`** (internal, used by the session): sets the physics queue's messages aside until the player-create message, by the retail rule above.
 - **`CarriedObjectTracker`** (internal, used by the session): holds login complete until everything the character carries has arrived, by the retail rule above. Its lists follow items that are moved or removed. It only runs from entering the world to login complete.
 - **`GameEventOrderer`** (internal, used by the session): puts game events back in the server's order, by the retail rules above. It waits for the player's object only, since that is the only object servers address events to.
-- **`Messages/`**:
-  - Login: readers for the character list and server name, and writers for the dat check's answer, enter world and game actions.
-  - World entry: `PlayerCreate`, `ObjectCreate` (appearance, physics and weenie description), `ObjectDelete`, `PositionUpdate` and `PlayerDescription` (properties, attributes, skills, spells, enchantments, options, and what the character carries and wears). Each has a `TryParse` that takes a whole message. `ContainerContents` reads a pack's list. The session uses the description and the lists for login complete, and Core the rest.
-  - Chat: readers `HeardSpeech`, `HeardEmote`, `HeardTell`, `ChannelBroadcast`, `ServerText`, `TransientText`, `PopupText`, `ErrorNotice`, `ChatRoomList` and `TurbineChat`; writers `ChatMessages` (the game actions' arguments) and `TurbineChat.WriteRequest`.
-  - State: `PropertyUpdate` reads all 46 property messages; `ItemMove`, `ItemRemoved`, `ObjectPickup` and `StackSizeUpdate` read the inventory ones; `MagicUpdate` reads the ten spell and enchantment events.
-  - Objects: `MotionUpdate` and `MotionData`, `StateUpdate`, `ParentUpdate` and `AppearanceUpdate`. `MotionData` also reads the movement bytes of an object's creation.
-  - Items and appraisal: `InventoryMessages` writes the three item actions' arguments, `ItemMoveFailed` reads the refusal, and `Appraisal` the appraisal with its armor, creature, weapon and hook parts.
-  - Questions: `ConfirmationRequest` and `ConfirmationDone` read the server's, and `ConfirmationMessages` writes the answer.
-  - Fighting: `CombatMessages` writes the mode change, the melee attack and the health query; `AttackDone` and `HealthUpdate` read the server's answers.
-  - Text is read and written as Windows-1252 (`WireText`), with a faster path for ASCII.
-  - A message that is cut short, or has a count it can't hold, is refused.
-- **`LocalPort` and `LocalAddress`** (options): where the socket is bound. `LocalInterface` picks the address as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
-- **`SimulatedPacketLoss`** (an option, for testing): drops that share of datagrams in each direction, to exercise recovery against a real server.
-- **`Protocol/ClientProtocol`** (internal): the protocol with no socket and no clock. It does the login, the handshake, checksum keys, acks, NAKs and resends, fragments, and the retail timings above. Tests drive it with a clock they control.
-- **`Protocol/SendQueue`** (internal): the retail client's heap, copied step for step, so that messages queued together leave in retail's order. `ClientConnection.Send` sends one message at once; the session queues several and flushes.
-- The client has its own span-based packet reader and writer. From `Common/` it uses the enums; from `ACE.Common`, the checksum and ISAAC.
+- **`PropertyUpdate`** and **`ItemMove`** (internal): one shape for all the property messages, and for the three item events, over the library's definitions.
+- **`LocalInterface`**: picks the address to bind as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
 
-**Tests** (`Source/ACE.Networking.Tests`, MSTest like ACE's):
+**Tests.** The library's are in `Source/ACE.Networking.Tests`, and the session's in `Source/Mag-ACClient.Core.Tests/Networking`, with the capture reader and the scripted server in its `Helpers`. The results below were had before the move to the rewritten library, unless a date says otherwise. The sweeps over 120 captures of `02-01-2017` were run again after it, last on 2026-12-17 with messages handled as they arrive, and passed: the object table, trades, item messages, property updates, the session, and [movement](ACE.Physics.md#how-well-it-matches).
 
 - **Retail packets as fixed vectors:** the writer reproduces the retail client's packets byte for byte.
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.
@@ -424,7 +378,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
     - The character's state had its level, three vitals and 38 skills. ACE sent its age three times: the first came before the character's object and was dropped, as retail drops it, and the next two were applied.
     - The table had the 55 objects in the main pack and the 2 worn, the same as the description lists, 19 of them stacks.
     - Said aloud, an emote and a tell to the character's own name each came back from ACE and read as the right kind. The server's welcome text, its four notices and its list of chat rooms read too.
-    - `café ok`, said aloud, came back as `caf? ok` ([ACE-ISSUES.md](ACE-ISSUES.md) #10).
+    - `café ok`, said aloud, came back as `caf? ok`. ACE has fixed that since.
     - ACE took the position report without complaint. It sent nothing back for it, so whether ACE then has the character on the ground wasn't seen.
     - An earlier attempt the same day got no answer to the login request.
   - 2026-11-30, after teleports, leaving the world and the commands went in: one login, 33 s, in the world twice.
@@ -440,7 +394,7 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - Patching dat files when the server offers to (`DDD_BeginDDD`). The session logs a warning and carries on.
 - Login complete follows retail's rule for carried objects, but the wait before it is a set time after the character's description, 4 s by default, where retail's is its portal animation.
 - **Teleports, and creating and deleting characters, haven't been run against ACE.** They are checked against retail captures and a scripted server. Trying them changes things on the server: a recall moves a character, and a create adds one. Of the commands, only age, birth and one of ACE's own have run.
-- **Not yet run against ACE**, and checked against retail captures only: chat rooms in either direction, where ACE's messages differ from retail's ([ACE-ISSUES.md](ACE-ISSUES.md) #11); the channels; item requests, moves, pickups and stack sizes; appraisal; the spell and enchantment events; parent and appearance updates; and every property update but an integer of the character's own. The live character stood idle.
+- **Not yet run against ACE**, and checked against retail captures only: chat rooms in either direction; the channels; item requests, moves, pickups and stack sizes; appraisal; the spell and enchantment events; parent and appearance updates; and every property update but an integer of the character's own. The live character stood idle.
 - Parts of the world-entry messages that the one live login didn't contain, so that ACE's writers for them are untried: position updates, deletes, enchantments, shortcuts, gameplay options, and a side pack with something in it. They are covered by retail captures only.
 - Chat: the poses the retail client takes out of speech (`*wave*`), which need the dat files' pose table. 52 of its command words do nothing here yet: friends, squelch, the house and allegiance commands, consent and permit, `die`, the channel lists, and those that only touch its own interface. The chat box's choice of whom plain text goes to isn't here: plain text is said aloud. Whether the player listens to a chat room is taken as yes. The answer to a chat room request is read but nothing is done with it. Which text type the retail client gives a channel broadcast isn't traced.
 - Teleports: the delay before login complete is a set time, where retail's is its animation. What retail sends after a server's second position for one teleport isn't explained, so the session answers it as it does the first.
@@ -452,24 +406,10 @@ In `Source/ACE.Networking/Client/`. It is written in this repo and will be carri
 - A run on Windows.
 - Retail's send throttle (`ClientFlowQueue::WireRoomLeft`), and its frames. Retail sends once a frame, so everything queued in a frame shares packets. The client sends each message as it is given, except for what one arriving message sets off in the session.
 - The first allegiance request goes out at once after enter world, where retail's follows 0.4 to 2.4 s later. ACE drops a game action that arrives before it has loaded the character (`InboundMessageManager.HandleGameAction`). In the live run it answered only the second.
-- The object table doesn't drop objects that are out of view, as retail does after 25 s, since it doesn't know which cells are in view. It grows as a character travels: up to 18,341 objects over one long capture.
 - The object table doesn't follow an object's velocity (`0xF74E`) or the properties other clients are told of. A `KnownObject`'s motion is the last one the server sent: nothing plays it, so the table doesn't know how far along a move is. It doesn't keep the order of a container's slots, and it drops a removed item at once, where retail does some seconds later.
-- The object table treats the player's own object like any other, so `Objects.Player` follows every position update. The session keeps the character's own position by retail's rules, and that is what it reports.
 - The carried-object tracker doesn't use the object table, since it has to work when nothing is tracked. So the same item moves are followed in two places.
-- The position report goes out a set time after the movement state, where retail's waits for its physics to find the ground. No later movement message is sent: the character stands where the server put it.
+- Without the dat files, the position report goes out a set time after the movement state, where retail's waits for its physics to find the ground, and the character stands where the server put it. With them the character moves: see [ACE.Physics.md](ACE.Physics.md).
 - Retail's filter for out-of-date ephemeral fragments (`Indicator::FragIsObsoleteEmphemeral`). ACE never reuses a sequence ID, so the filter would drop nothing.
 - Retail's report of its own clock running fast (`ClientNet::HandleTimeSynch`).
 
 **Out of scope:** moving between servers (Referral, ServerSwitch, LogonServerAddr). ACE runs as one server and never sends them. They are parsed and ignored.
-
-## Steps
-
-Three PRs in ACE, in the [migration plan](ACE.Networking-migration.md):
-
-1. Create the library and move the files, unchanged.
-2. Renames, and decouple `NetworkSession` from the server.
-3. Add the client role: the [client code](#client-code) from this repo. **Milestone:** log in to a local ACE server and receive the character list.
-
-Then copy the library into this repo.
-
-Next comes `Mag-ACClient-cli` (see [TODO](TODO.md)).

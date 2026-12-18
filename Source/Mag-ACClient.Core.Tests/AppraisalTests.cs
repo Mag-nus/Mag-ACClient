@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -6,9 +7,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -46,10 +47,10 @@ namespace Mag_ACClient.Core.Tests
                 await server.SendAsync(Answer(4, Drudge, level: 12, health: 55));
 
                 var appraisal = await first.WaitAsync(timeout);
-                Assert.AreSame(appraisal, await second.WaitAsync(timeout));
+                Assert.AreEqual(appraisal, await second.WaitAsync(timeout));
                 Assert.AreEqual(Drudge, appraisal.ObjectId);
-                Assert.IsTrue(appraisal.Succeeded);
-                Assert.AreEqual(12, appraisal.Ints[PropertyInt.Level]);
+                Assert.IsTrue(appraisal.Success);
+                Assert.AreEqual(12, LevelOf(appraisal));
                 Assert.AreEqual(55u, appraisal.Creature.Value.Health);
                 Assert.AreEqual(Chest, (await chest.WaitAsync(timeout)).ObjectId);
 
@@ -57,7 +58,7 @@ namespace Mag_ACClient.Core.Tests
                 var again = client.AppraiseAsync(Drudge);
                 Assert.AreEqual("40000080", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.IdentifyObject)));
                 await server.SendAsync(Answer(5, Drudge, level: 13, health: 60));
-                Assert.AreEqual(13, (await again.WaitAsync(timeout)).Ints[PropertyInt.Level]);
+                Assert.AreEqual(13, LevelOf(await again.WaitAsync(timeout)));
 
                 await client.DisposeAsync();
             }
@@ -96,6 +97,11 @@ namespace Mag_ACClient.Core.Tests
             catch (OperationCanceledException)
             {
             }
+        }
+
+        private static int LevelOf(GameEventIdentifyObjectResponse appraisal)
+        {
+            return appraisal.Ints.Single(one => one.Property == PropertyInt.Level).Value;
         }
 
         /// <summary>

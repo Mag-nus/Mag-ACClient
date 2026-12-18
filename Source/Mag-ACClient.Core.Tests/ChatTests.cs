@@ -6,11 +6,12 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -169,10 +170,10 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("DEF70000" + "4F000000" + "03000000" + "02000000" + "01000000" + "00000000" + "00000000" + "00000000" + "00000000" +
                     "2F000000" + "01000000" + "02000000" + "02000000" + "BD300000" + "076F006800200073006E0061007000" +
                     "0C000000" + "01000050" + "00000000" + "02000000", Convert.ToHexString(first.Data));
-                Assert.AreEqual((ushort)GameMessageGroup.LoginQueue, first.Header.Queue);
+                Assert.AreEqual(GameMessageGroup.LoginQueue, first.Queue);
 
                 var second = await ReceiveRoomRequestAsync(server);
-                Assert.IsTrue(TurbineChat.TryParse(second.Data, out var request));
+                Assert.IsTrue(WholeMessage.TryRead(second.Data, out GameMessageTurbineChatRequest request));
                 Assert.AreEqual(2u, request.ContextId);
                 Assert.AreEqual(0x30BEu, request.RoomId);
                 Assert.AreEqual("wts", request.Text);
@@ -182,7 +183,7 @@ namespace Mag_ACClient.Core.Tests
             }
         }
 
-        private static async Task<ClientPacketFragment> ReceiveRoomRequestAsync(ScriptedServer server)
+        private static async Task<ReceivedMessage> ReceiveRoomRequestAsync(ScriptedServer server)
         {
             while (true)
             {
@@ -195,7 +196,7 @@ namespace Mag_ACClient.Core.Tests
         /// <summary>
         /// What follows a game action's opcode, sequence and action.
         /// </summary>
-        private static string Arguments(ClientPacketFragment action)
+        private static string Arguments(ReceivedMessage action)
         {
             return Convert.ToHexString(action.Data.AsSpan(12));
         }
@@ -216,8 +217,8 @@ namespace Mag_ACClient.Core.Tests
                     {
                         Host = "127.0.0.1",
                         Port = server.Port,
-                        Account = Harness.Account,
-                        Password = Harness.Password,
+                        Account = ScriptedServer.Account,
+                        Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },

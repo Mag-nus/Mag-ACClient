@@ -40,7 +40,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 - **Letters where Holtburger has emoji.** A nearby object's kind is a letter in brackets, and the network window's state a letter. An emoji is two cells wide on some terminals and one on others.
 - **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open: Core can't do those yet.
 - **No mouse.**
-- **Movement.** Holtburger can approach and follow. This client stands still until Core can move a character.
+- **Movement.** Holtburger can approach and follow. This client's character moves when a script or the server has it move; it has no keys for it yet.
 - **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([Scripting.md](Scripting.md)).
 
 ## What it shows

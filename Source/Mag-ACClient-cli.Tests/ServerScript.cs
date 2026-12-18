@@ -1,8 +1,9 @@
 using System;
 
 using ACE.Networking.Client;
-using ACE.Networking.Tests;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Cli.Tests
 {
@@ -24,8 +25,8 @@ namespace Mag_ACClient.Cli.Tests
                     {
                         Host = "127.0.0.1",
                         Port = server.Port,
-                        Account = Harness.Account,
-                        Password = Harness.Password,
+                        Account = ScriptedServer.Account,
+                        Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },

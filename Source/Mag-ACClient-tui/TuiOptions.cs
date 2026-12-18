@@ -32,6 +32,11 @@ namespace Mag_ACClient.Tui
         public string Script { get; init; }
 
         /// <summary>
+        /// The folder the dat files were read from, which moving the character takes, or null without them.
+        /// </summary>
+        public string DatsFolder { get; init; }
+
+        /// <summary>
         /// Makes the options of the session's client, each time it logs in.
         /// </summary>
         public Func<GameClientOptions> CreateClientOptions { get; init; }

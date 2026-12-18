@@ -7,11 +7,10 @@ using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -195,12 +194,12 @@ namespace Mag_ACClient.Core.Tests
 
                 if (type == GameEventType.VictimNotification)
                 {
-                    Assert.IsTrue(VictimNotification.TryParse(data, out var death) && death.Text.Length > 0, where);
+                    Assert.IsTrue(WholeMessage.TryReadEvent(data, out GameEventVictimNotification death) && death.Text.Length > 0, where);
                     totals.Deaths++;
                 }
-                else if (TradeUpdate.IsTradeUpdate(type))
+                else if (IsTradeUpdate(type))
                 {
-                    Assert.IsTrue(TradeUpdate.TryParse(data, out var update), where);
+                    Assert.IsTrue(TradeUpdate.TryRead(message.ToInbound(), out var update), where);
                     Assert.AreEqual(LengthOf(update.Kind), data.Length, where);
                     totals.Events[(int)update.Kind]++;
                     kept.Add(message);
@@ -212,7 +211,7 @@ namespace Mag_ACClient.Core.Tests
                     }
                     else if (update.Kind == TradeUpdateKind.Closed)
                     {
-                        var close = $"0x{update.Reason:X} {(playerClosed ? "after the player closed" : "unasked")}";
+                        var close = $"0x{(uint)update.Reason:X} {(playerClosed ? "after the player closed" : "unasked")}";
                         totals.Closes[close] = totals.Closes.GetValueOrDefault(close) + 1;
                     }
 
@@ -224,6 +223,26 @@ namespace Mag_ACClient.Core.Tests
             }
 
             return kept;
+        }
+
+        private static bool IsTradeUpdate(GameEventType type)
+        {
+            switch (type)
+            {
+                case GameEventType.RegisterTrade:
+                case GameEventType.CloseTrade:
+                case GameEventType.AddToTrade:
+                case GameEventType.RemoveFromTrade:
+                case GameEventType.AcceptTrade:
+                case GameEventType.DeclineTrade:
+                case GameEventType.ResetTrade:
+                case GameEventType.TradeFailure:
+                case GameEventType.ClearTradeAcceptance:
+                    return true;
+
+                default:
+                    return false;
+            }
         }
 
         /// <summary>

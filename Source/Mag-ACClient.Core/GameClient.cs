@@ -1,5 +1,4 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Channels;
@@ -8,10 +7,13 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 
 using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -19,20 +21,19 @@ namespace Mag_ACClient.Core
     /// A client in the game: a session with a server, and what the client knows of the world from it.
     /// It is the part the three clients share.<para />
     /// The session does what the protocol asks: logging in, entering the world, and what a client must send and when.
-    /// This follows the session's messages and keeps the state of the world from them.
+    /// This follows the session's messages and keeps the state of the world from them, on the thread that receives them.
     /// </summary>
     public sealed class GameClient : IAsyncDisposable
     {
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
+        private readonly ArrivedMessageHandler handler;
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly Task ending;
 
         // The appraisals asked for and not yet answered, by the object examined.
         private readonly Lock appraisalGate = new Lock();
-        private readonly Dictionary<uint, TaskCompletionSource<Appraisal>> appraisals = new Dictionary<uint, TaskCompletionSource<Appraisal>>();
-
-        private Task pump = Task.CompletedTask;
-        private int started;
+        private readonly Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>> appraisals = new Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>>();
 
         /// <param name="timeProvider">
         /// The clock, which tests replace.
@@ -42,26 +43,41 @@ namespace Mag_ACClient.Core
         /// Where the session and its connection log.
         /// By default, a logger named after the account, from ACE's <c>LogManager</c>.
         /// </param>
-        public GameClient(GameClientOptions options, TimeProvider timeProvider = null, ILogger logger = null)
+        /// <param name="handler">
+        /// Given each message in place of <see cref="Messages"/>, after the client's state has taken it in.
+        /// That saves a copy of each message, and the hop to the thread that reads them.
+        /// <see cref="ArrivedMessageHandler"/> says what it mustn't do.
+        /// </param>
+        public GameClient(GameClientOptions options, TimeProvider timeProvider = null, ILogger logger = null, ArrivedMessageHandler handler = null)
         {
             ArgumentNullException.ThrowIfNull(options);
 
             this.timeProvider = timeProvider ?? TimeProvider.System;
             startTimestamp = this.timeProvider.GetTimestamp();
+            this.handler = handler;
 
-            Session = new ClientSession(options.Session, this.timeProvider, logger);
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
+
+            CharacterWorld world = null;
+            Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
+                options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider));
+
             Chat = new Chat(Session, Character, this.timeProvider);
             Inventory = new Inventory(Session, Objects);
             Combat = new Combat(Session, Objects, Character);
+            Motion = new Motion(world);
+
+            if (world != null)
+                world.Combat = Combat;
+
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
             Trade = new Trade(Session);
+            ending = EndWithSessionAsync();
         }
 
         /// <summary>
         /// The session with the server.
-        /// Read the server's messages from <see cref="Messages"/> here, not from the session.
         /// </summary>
         public ClientSession Session { get; }
 
@@ -92,6 +108,11 @@ namespace Mag_ACClient.Core
         public Combat Combat { get; }
 
         /// <summary>
+        /// Moves the character about.
+        /// </summary>
+        public Motion Motion { get; }
+
+        /// <summary>
         /// Uses items and things in the world.
         /// </summary>
         public ItemUse ItemUse { get; }
@@ -105,22 +126,14 @@ namespace Mag_ACClient.Core
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
         /// It ends when the connection closes.
         /// Nothing limits how many can wait here, so keep reading.
+        /// None come here when the client was made with a handler.
         /// </summary>
         public ChannelReader<InboundMessage> Messages => messages.Reader;
 
         /// <summary>
         /// Connects, logs in, and returns the account's characters.
         /// </summary>
-        public Task<CharacterList> LogInAsync(CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Exchange(ref started, 1) != 0)
-                throw new InvalidOperationException("The client has already been started.");
-
-            pump = PumpAsync();
-            return LogInSessionAsync(cancellationToken);
-        }
-
-        private async Task<CharacterList> LogInSessionAsync(CancellationToken cancellationToken)
+        public async Task<GameMessageCharacterList> LogInAsync(CancellationToken cancellationToken = default)
         {
             var characters = await Session.LogInAsync(cancellationToken).ConfigureAwait(false);
 
@@ -146,13 +159,13 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Examines an object, and returns what the server tells about it.
-        /// How much that is depends on how well the character's appraisal goes; <see cref="Appraisal.Succeeded"/> says whether it did.
+        /// How much that is depends on how well the character's appraisal goes; <see cref="GameEventIdentifyObjectResponse.Success"/> says whether it did.
         /// A server may not answer for an object it doesn't know, so pass a way to give up.
         /// retail: CM_Item::Event_Appraise
         /// </summary>
-        public async Task<Appraisal> AppraiseAsync(uint objectId, CancellationToken cancellationToken = default)
+        public async Task<GameEventIdentifyObjectResponse> AppraiseAsync(uint objectId, CancellationToken cancellationToken = default)
         {
-            TaskCompletionSource<Appraisal> request;
+            TaskCompletionSource<GameEventIdentifyObjectResponse> request;
             bool isNew;
 
             lock (appraisalGate)
@@ -160,14 +173,14 @@ namespace Mag_ACClient.Core
                 isNew = !appraisals.TryGetValue(objectId, out request);
                 if (isNew)
                 {
-                    request = new TaskCompletionSource<Appraisal>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    request = new TaskCompletionSource<GameEventIdentifyObjectResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
                     appraisals.Add(objectId, request);
                 }
             }
 
             // One request serves everyone who asks about the object while it is out.
             if (isNew)
-                Session.SendGameAction(GameActionType.IdentifyObject, BitConverter.GetBytes(objectId));
+                Session.SendAction(new GameActionIdentifyObject(objectId));
 
             try
             {
@@ -189,7 +202,7 @@ namespace Mag_ACClient.Core
         /// Takes the character out of the world and returns the account's characters.
         /// The connection stays up, and the client can enter the world again, as the same character or another.
         /// </summary>
-        public async Task<CharacterList> LeaveWorldAsync(CancellationToken cancellationToken = default)
+        public async Task<GameMessageCharacterList> LeaveWorldAsync(CancellationToken cancellationToken = default)
         {
             // The retail client asks to leave only once the server has answered its request to move an item.
             // retail: CPlayerSystem::LogOffCharacter
@@ -212,15 +225,15 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Creates a character on the account, from character selection, and returns it.
         /// </summary>
-        public Task<CharacterIdentity> CreateCharacterAsync(CharacterCreation creation, CancellationToken cancellationToken = default)
+        public Task<CharacterIdentity> CreateCharacterAsync(CharacterGenerationResult character, CancellationToken cancellationToken = default)
         {
-            return Session.CreateCharacterAsync(creation, cancellationToken);
+            return Session.CreateCharacterAsync(character, cancellationToken);
         }
 
         /// <summary>
         /// Marks one of the account's characters for deletion, from character selection, and returns the account's characters.
         /// </summary>
-        public Task<CharacterList> DeleteCharacterAsync(uint characterId, CancellationToken cancellationToken = default)
+        public Task<GameMessageCharacterList> DeleteCharacterAsync(uint characterId, CancellationToken cancellationToken = default)
         {
             return Session.DeleteCharacterAsync(characterId, cancellationToken);
         }
@@ -231,26 +244,32 @@ namespace Mag_ACClient.Core
         public async ValueTask DisposeAsync()
         {
             await Session.DisposeAsync().ConfigureAwait(false);
-            await pump.ConfigureAwait(false);
+            await ending.ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Reads the session's messages until it closes, and keeps the client's state up to date from them.
+        /// Keeps the client's state up to date from a message, and hands it on.
         /// </summary>
-        private async Task PumpAsync()
+        private void OnMessage(ArrivedMessage message)
         {
-            await foreach (var message in Session.Messages.ReadAllAsync().ConfigureAwait(false))
-            {
-                Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
-                Character.Process(message);
-                Chat.Process(message);
-                Inventory.Process(message);
-                Combat.Process(message);
-                ItemUse.Process(message);
-                Trade.Process(message);
-                TakeAppraisal(message);
-                messages.Writer.TryWrite(message);
-            }
+            Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+            Character.Process(message);
+            Chat.Process(message);
+            Inventory.Process(message);
+            Combat.Process(message);
+            ItemUse.Process(message);
+            Trade.Process(message);
+            TakeAppraisal(message);
+
+            if (handler != null)
+                handler(message);
+            else
+                messages.Writer.TryWrite(message.Keep());
+        }
+
+        private async Task EndWithSessionAsync()
+        {
+            await Session.Completion.ConfigureAwait(false);
 
             ForgetRequests();
             messages.Writer.TryComplete();
@@ -259,23 +278,24 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Gives an appraisal to whoever asked for it.
         /// </summary>
-        private void TakeAppraisal(InboundMessage message)
+        private void TakeAppraisal(ArrivedMessage message)
         {
-            // The opcode, the character, the event's number, which event it is, then the object.
-            var data = message.Data.Span;
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 20
-                || BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) != (uint)GameEventType.IdentifyObjectResponse)
+            if (message.EventType() != GameEventType.IdentifyObjectResponse)
                 return;
 
-            TaskCompletionSource<Appraisal> request;
+            TaskCompletionSource<GameEventIdentifyObjectResponse> request;
+            var isRead = message.TryReadEvent(out GameEventIdentifyObjectResponse appraisal);
+
+            // The object is the event's first field.
+            var objectId = isRead ? appraisal.ObjectId : message.FirstEventField();
 
             lock (appraisalGate)
             {
-                if (!appraisals.Remove(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16)), out request))
+                if (!appraisals.Remove(objectId, out request))
                     return;
             }
 
-            if (Appraisal.TryParse(data, out var appraisal))
+            if (isRead)
                 request.TrySetResult(appraisal);
             else
                 request.TrySetException(new FormatException("The server's appraisal couldn't be read."));

@@ -2,7 +2,7 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, open a trade or offer items in one, or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `loadtest.lua` in the repo root is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, open a trade or offer items in one, or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
@@ -189,6 +189,24 @@ end
   - Where a double-click wears, wields, takes off or picks up the item, `use` returns `false` and says so: that is `inventory.equip`, `dequip` and `pick_up`.
 - Where the retail client asks its player first, such as before a mana stone destroys an item, `use` doesn't ask: the script has decided.
 
+**Moving**
+
+| Function | Does |
+|---|---|
+| `movement.available()` | Whether the character can be moved. It takes the dat files: see `-dats` |
+| `movement.start(direction)` | Sets the character off, until `movement.stop`: `"forward"`, `"backward"`, `"turn_left"`, `"turn_right"`, `"step_left"` or `"step_right"` |
+| `movement.stop(direction)` | Ends that movement, or with no direction all of them |
+| `movement.run(true)` | Has the character run; `false` has it walk. A new character runs |
+| `movement.turn_to(degrees)` | Turns the character to a heading, in degrees from north. It returns at once: `while movement.moving() do sleep(0.05) end` waits for the turn to end |
+| `movement.jump(power)` | Jumps, with a power from 0 to 1; 1 if not given. It leaves the ground after up to a second, as with the key held that long |
+| `movement.moving()` | Whether it walks, runs, turns or steps aside |
+| `movement.on_ground()` | `false` in the air |
+
+- Those that move the character return `true`, or `false` and why.
+- A forward run and a turn or step to the side go together. `"forward"` and `"backward"` don't.
+- **There is no "go to".** A script sets a heading, starts, watches `character.position()` and stops. Nothing finds a way around what is in between.
+- **A character that ran straight into something** stays where it is until it steps aside or turns, even when that thing is gone. The retail client's physics does the same.
+
 **Fighting**
 
 | Function | Does |
@@ -204,7 +222,7 @@ end
 - **One attack is usually one creature.** A character set to repeat its attacks (`character.option("AutoRepeatAttack")`), as a new one is, is kept attacking by the server until the creature is dead or out of reach: 1 to 31 blows in the runs below. ACE ends every attack with the error `ActionCancelled`, so that word alone doesn't mean it failed.
 - **A dead creature** has `combat.health()` at 0 when the attack ends. Its body stays a while and still looks like a creature, and an attack on it ends at once with no blow.
 - **`combat.kills()` can be more than the attacks made:** a weapon that sweeps kills creatures beside its target.
-- **The character can't walk.** Within 4 m the server strikes without it having to (ACE's `StickyDistance`). For a creature further off, the server waits for the character to come to it and says nothing more: at the timeout the script tells the server to stop and gets `false, "timed out"`.
+- **Reach.** Within 4 m the server strikes without the character having to walk (ACE's `StickyDistance`). For a creature further off, the server has the character run to it. With the dat files it does, which hasn't been tried against a server. Without them the server waits: at the timeout the script tells it to stop and gets `false, "timed out"`.
 - A character not set to repeat strikes one blow, and the attack is over when the server says so.
 - Attack only once the character has had time to draw its weapon after `combat.mode("melee")`: the server refuses an attack made at once. The load test waits 2 s.
 - Missile and magic attacks aren't done.
@@ -234,7 +252,7 @@ end
 - A session runs one script. To run several macros, run a script that loads them: from a file in `scripts/`, `require("macros.AutoRecharge")`, and from one in `scripts/macros/`, `require("AutoRecharge")`.
 - A script has one handler for each event. The four macros each handle a different one, so they load together.
 - A script that handles `chat` itself keeps what `require` gives back for `AutoRecharge`, and passes each message on from its own handler: `recharger.heard(message)`.
-- `loadtest.lua` loads `AutoRecharge.lua` that way, as `require("scripts.macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
+- `loadtest.lua` loads `AutoRecharge.lua` that way, as `require("macros.AutoRecharge")`, and no longer uses the mana charge itself. It still gives a character without one the infinite stone at the start.
 
 **`scripts/testing/`** has scripts for trying a server or a build: `look-around.lua` logs what a character sees and logs out, and `stay-in-world.lua` keeps a character in the world for a load test.
 
@@ -255,8 +273,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
-| `/mt face`, `/mt jump`, `/mt movement` | | Not yet: Core can't move a character |
-| `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does once movement is in |
+| `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop` | Done. Not tried against a server |
+| `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does with `inventory.move` |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
 
 ## How it is built
@@ -276,10 +294,11 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 - **Over sockets, against the network tests' scripted server:** scripts that print and wait, talk, hear speech in a handler and with `wait_for`, answer the server's questions or leave them, hear of a trade and accept it, hear of a death, find and move things, fail with the right file and line, and stop wherever they are.
 - **Trading against retail captures:** `RetailTradeTests` sends a client every trade event of a capture, and has it accept wherever the capture's player did. Over 89 captures, 30 of them with a trade: all 5,794 events read, each as long as its kind is, and all 57 acceptances are byte for byte what the retail client sent. Three more are the retail trade window's notice that its lists are out of step with the trade, which this client never sends. No capture has an item taken back out of a trade (`RemoveFromTrade`): that one is read as the decompilation has it. The low-mana and mana-stone lines are server text in the captures, and the craft question is worded as `AutoPercentConfirmation.lua` expects.
-- **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
+- **The macros, against the scripted server:** `MacroScriptTests` runs each file in `scripts/macros/` as it is, with shorter waits written over the file's own. The craft question answered only at 100 percent; the logout on death; a trade accepted after a listed player, and not after a second acceptance at once, the character's own, an unlisted player's or an unknown one's; a recharge that examines the stones, uses the one with mana, later uses a charge, uses an infinite stone before anything else, and gives up; and the four loaded together by `require`. It also runs `scripts/loadtest.lua` as it is, with shorter waits: setting up uses nothing, and the stone is used when the server warns, with `LOG_WHAT_IS_HEARD` on and off.
 - **Not run against a server:** trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
+- **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, and a client without them says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; a question nobody answers, or that a script leaves, is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, one the script leaves put to the player, and `/script` typed.
 - **`loadtest.lua` against an ACE server, 2026-12-01**, one account, runs of four to seven minutes:
@@ -293,7 +312,8 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 
 **Not done:**
 
-- **Movement.** ACE moves an attacker to a target more than 4 m off and expects the client to walk there and report its position. Until the client does, a character fights only what comes to it, and the load test teleports to find more.
+- **A try of movement against a server**, and then fights further off than 4 m in the load test.
+- Going to a place or an object, and around what is in the way.
 - The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - More than one handler for an event, so that scripts loaded together can each hear `chat`.

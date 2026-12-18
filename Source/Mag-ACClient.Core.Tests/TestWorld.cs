@@ -5,9 +5,10 @@ using System.Threading.Tasks;
 
 using ACE.Networking.Client;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameMessages;
-using ACE.Networking.Tests;
+using ACE.Networking.Common.Messages;
+using Mag_ACClient.Core.Movement;
+using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Core.Tests.Helpers;
 
 namespace Mag_ACClient.Core.Tests
 {
@@ -21,18 +22,20 @@ namespace Mag_ACClient.Core.Tests
 
         public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
-        public static GameClient NewClient(ScriptedServer server)
+        /// <param name="physics">The dat files, for a character that can move, or null for one that can't.</param>
+        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null)
         {
             return new GameClient(new GameClientOptions
             {
+                Physics = physics,
                 Session = new ClientSessionOptions
                 {
                     Connection = new ClientConnectionOptions
                     {
                         Host = "127.0.0.1",
                         Port = server.Port,
-                        Account = Harness.Account,
-                        Password = Harness.Password,
+                        Account = ScriptedServer.Account,
+                        Password = ScriptedServer.Password,
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },
@@ -79,7 +82,7 @@ namespace Mag_ACClient.Core.Tests
         /// <summary>
         /// What follows a game action's opcode, sequence and action.
         /// </summary>
-        public static string Arguments(ClientPacketFragment action)
+        public static string Arguments(ReceivedMessage action)
         {
             return Convert.ToHexString(action.Data.AsSpan(12));
         }

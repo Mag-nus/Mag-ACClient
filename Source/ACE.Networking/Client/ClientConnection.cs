@@ -10,21 +10,21 @@ using Microsoft.Extensions.Logging;
 using ACE.Common.Logging;
 using ACE.Networking.Client.Protocol;
 using ACE.Networking.Common;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Packets;
 
 namespace ACE.Networking.Client
 {
     /// <summary>
-    /// A client's connection to a server: one UDP socket that logs in, then sends and receives whole messages.
-    /// On the wire it behaves as the retail client does.<para />
-    /// Thread-safe.
-    /// Each connection uses one socket, one pending receive and one timer, and wakes only when a packet arrives or something is due.
+    /// A client's connection to a server: one UDP socket that logs in, and then sends and receives whole messages.
+    /// On the wire it behaves as the retail client does (<see cref="ClientProtocol"/>).<para />
+    /// Thread-safe. Each connection has one socket, one pending receive and one timer, and no thread of its own:
+    /// it wakes only when a packet arrives or something is due, so one process can hold a thousand of them.
     /// </summary>
-    public sealed class ClientConnection : IClientProtocolHost, IAsyncDisposable
+    public sealed class ClientConnection : IClientProtocolHost, IMessageSender, IAsyncDisposable
     {
         /// <summary>
-        /// Server packets are at most 484 bytes.
-        /// This leaves room to see that a longer one is longer, and drop it.
+        /// A server's packets are at most 484 bytes. This leaves room to see that a longer one is longer, and to drop it.
         /// </summary>
         private const int ReceiveBufferSize = 1024;
 
@@ -33,21 +33,23 @@ namespace ACE.Networking.Client
         private readonly ILogger logger;
         private readonly ClientProtocol protocol;
 
-        // One generator for each direction, because the two are used on different threads.
+        // One generator for each direction, because the two are used on different threads
         private readonly Random sendLoss = new Random();
         private readonly Random receiveLoss = new Random();
         private long simulatedLosses;
 
         /// <summary>
-        /// Guards <see cref="protocol"/> and the timer.
+        /// Guards <see cref="protocol"/> and the timer
         /// </summary>
         private readonly Lock gate = new Lock();
 
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+
         /// <summary>
-        /// True once connected, or false if the connection closed first.
+        /// True once connected, or false when the connection closed first
         /// </summary>
         private readonly TaskCompletionSource<bool> connected = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource<ConnectionClosed> closed = new TaskCompletionSource<ConnectionClosed>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
 
@@ -63,37 +65,38 @@ namespace ACE.Networking.Client
 
         /// <summary>
         /// Set, under the lock, when the protocol closes.
-        /// The socket and timer are released after the lock is, by whoever made the call that closed it.
+        /// The socket and the timer are released after the lock is, by whoever made the call that closed it.
         /// </summary>
         private bool closePending;
 
-        /// <param name="logger">
-        /// Where to log.
-        /// The messages don't name the account, so each connection wants a logger of its own.
-        /// By default, one named after the account, from ACE's process-wide <see cref="LogManager"/>.
-        /// </param>
+        /// <param name="timeProvider">The clock and the timers, for tests. By default, the system's.</param>
+        /// <param name="logger">Where to log. The messages don't name the account, so a process with many connections wants a logger for each.</param>
         public ClientConnection(ClientConnectionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
         {
-            this.options = options ?? throw new ArgumentNullException(nameof(options));
-            this.timeProvider = timeProvider ?? TimeProvider.System;
-            this.logger = logger ?? LogManager.GetLogger(options.Account);
+            ArgumentNullException.ThrowIfNull(options);
 
             if (string.IsNullOrEmpty(options.Host))
                 throw new ArgumentException("A host is required.", nameof(options));
+
             if (options.Port < 1 || options.Port >= IPEndPoint.MaxPort)
                 throw new ArgumentOutOfRangeException(nameof(options), "The port, and the port after it, must be valid.");
+
             if (!(options.SimulatedPacketLoss >= 0 && options.SimulatedPacketLoss <= 1))
                 throw new ArgumentOutOfRangeException(nameof(options), "The simulated packet loss must be from 0 to 1.");
 
-            protocol = new ClientProtocol(this, options.Account, options.Password, this.logger, options.ClientVersion);
+            this.options = options;
+            this.timeProvider = timeProvider ?? TimeProvider.System;
+            this.logger = logger ?? LogManager.GetLogger(typeof(ClientConnection));
+
+            protocol = new ClientProtocol(this, options.Account, options.Password, options.ClientVersion);
         }
 
         public ClientConnectionState State { get; private set; }
 
         /// <summary>
-        /// Whole messages from the server, in the order they were completed.
-        /// It ends when the connection closes.
+        /// Whole messages from the server, in the order in which they became whole. It ends when the connection closes.<para />
         /// Nothing limits how many can wait here, so keep reading.
+        /// None come here when the options have a <see cref="ClientConnectionOptions.MessageHandler"/>.
         /// </summary>
         public ChannelReader<InboundMessage> Messages => messages.Reader;
 
@@ -133,10 +136,12 @@ namespace ACE.Networking.Client
             var address = await ResolveAsync(options.Host, cancellationToken).ConfigureAwait(false);
 
             socket = new Socket(address.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
+
             var anyAddress = address.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any;
+
             socket.Bind(new IPEndPoint(options.LocalAddress ?? anyAddress, options.LocalPort));
 
-            // Without this, Windows turns an ICMP "port unreachable" into an error on the next receive.
+            // Without this, Windows turns an ICMP "port unreachable" into an error on the next receive
             if (OperatingSystem.IsWindows())
                 socket.IOControl(unchecked((int)0x9800000C), new byte[] { 0 }, null);
 
@@ -149,6 +154,7 @@ namespace ACE.Networking.Client
             lock (gate)
             {
                 protocol.Start(Now, (uint)timeProvider.GetUtcNow().ToUnixTimeSeconds());
+
                 ScheduleTimer();
             }
 
@@ -163,6 +169,7 @@ namespace ACE.Networking.Client
             catch (OperationCanceledException)
             {
                 LogOff();
+
                 throw;
             }
 
@@ -171,37 +178,36 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
-        /// Sends a message.
-        /// A long one is split into fragments.
+        /// Sends a message. A long one is split into fragments.
         /// </summary>
         /// <exception cref="InvalidOperationException">The connection isn't established.</exception>
-        public void Send(ReadOnlySpan<byte> message, GameMessageGroup queue)
+        public void Send(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
-            Queue(message, queue);
+            Queue(queue, message);
             Flush();
         }
 
         /// <summary>
-        /// Queues a message without sending it yet.
-        /// Messages queued before a <see cref="Flush"/> go out together, as the messages the retail client queues within one frame do.
-        /// They share packets, and leave in the retail client's order, which isn't the order they were queued in.
+        /// Queues a message without sending it yet.<para />
+        /// The messages queued before a <see cref="Flush"/> go out together, as those that the retail client queues within one frame do.
+        /// They share packets, and leave in the retail client's order, which isn't the order in which they were queued.
         /// </summary>
         /// <exception cref="InvalidOperationException">The connection isn't established.</exception>
-        internal void Queue(ReadOnlySpan<byte> message, GameMessageGroup queue)
+        public void Queue(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
             lock (gate)
             {
                 if (protocol.State != ClientConnectionState.Connected)
                     throw new InvalidOperationException("The connection isn't established.");
 
-                protocol.Send(message, queue);
+                protocol.Send(queue, message);
             }
         }
 
         /// <summary>
         /// Sends what has been queued.
         /// </summary>
-        internal void Flush()
+        public void Flush()
         {
             bool close;
 
@@ -211,6 +217,7 @@ namespace ACE.Networking.Client
                     return;
 
                 protocol.Update(Now);
+
                 close = AfterProtocolCall();
             }
 
@@ -218,23 +225,13 @@ namespace ACE.Networking.Client
                 ShutDown();
         }
 
-        /// <inheritdoc cref="Send(ReadOnlySpan{byte}, GameMessageGroup)"/>
-        public void Send(GameMessage message)
-        {
-            ArgumentNullException.ThrowIfNull(message);
-
-            Send(message.Data.GetBuffer().AsSpan(0, (int)message.Data.Length), message.Group);
-        }
-
         /// <summary>
-        /// Tells the server this client is leaving, and closes the connection.
+        /// Tells the server that this client is leaving, and closes the connection.
         /// </summary>
         public void LogOff()
         {
             lock (gate)
-            {
                 protocol.LogOff();
-            }
 
             ShutDown();
         }
@@ -244,6 +241,7 @@ namespace ACE.Networking.Client
             LogOff();
 
             await receiveLoop.ConfigureAwait(false);
+
             shutdown.Dispose();
         }
 
@@ -254,26 +252,57 @@ namespace ACE.Networking.Client
 
             try
             {
-                socket.SendTo(datagram, SocketFlags.None, port == ServerPort.Primary ? primaryAddress : secondaryAddress);
+                var address = port == ServerPort.Primary ? primaryAddress : secondaryAddress;
+
+                if (PacketLog.IsEnabled)
+                    PacketLog.Sent(datagram, socket.LocalEndPoint, address);
+
+                socket.SendTo(datagram, SocketFlags.None, address);
             }
-            catch (SocketException e)
+            catch (SocketException exception)
             {
-                // A datagram that can't be sent is a lost datagram, which the protocol already recovers from.
-                ProtocolLog.SendFailed(logger, e.SocketErrorCode);
+                // A datagram that can't be sent is a lost datagram, which the protocol recovers from
+                if (logger.IsEnabled(LogLevel.Debug))
+                    logger.LogDebug("Sending a datagram failed: {Error}", exception.SocketErrorCode);
             }
             catch (ObjectDisposedException)
             {
             }
         }
 
-        void IClientProtocolHost.OnMessage(GameMessageGroup queue, ReadOnlyMemory<byte> message)
+        void IClientProtocolHost.OnMessage(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
-            messages.Writer.TryWrite(new InboundMessage(queue, message));
+            var handler = options.MessageHandler;
+
+            if (handler == null)
+            {
+                // The span is the protocol's own buffer, and the reader is on another thread
+                messages.Writer.TryWrite(new InboundMessage(queue, message.ToArray()));
+
+                return;
+            }
+
+            try
+            {
+                handler(queue, message);
+            }
+            catch (Exception exception)
+            {
+                // One message that the application fails on must not end the receive loop
+                MessageHeader.TryReadOpcode(message, out var opcode);
+
+                logger.LogError(exception, "A message was not handled: queue {Queue}, opcode {Opcode:X}, {Length} bytes", queue, (uint)opcode, message.Length);
+            }
         }
 
         void IClientProtocolHost.OnStateChanged(ClientConnectionState state, ConnectionClosed closedWith)
         {
             State = state;
+
+            if (state == ClientConnectionState.Closed)
+                logger.LogInformation("Connection closed, {Reason}", closedWith.Reason);
+            else
+                logger.LogInformation("Connection state {State}", state);
 
             if (state == ClientConnectionState.Connected)
                 connected.TrySetResult(true);
@@ -282,6 +311,7 @@ namespace ACE.Networking.Client
                 return;
 
             closePending = true;
+
             closed.TrySetResult(closedWith);
             connected.TrySetResult(false);
             messages.Writer.TryComplete();
@@ -312,6 +342,7 @@ namespace ACE.Networking.Client
         {
             var buffer = GC.AllocateUninitializedArray<byte>(ReceiveBufferSize);
             var from = new SocketAddress(socket.AddressFamily);
+            var local = socket.LocalEndPoint;
 
             while (!cancellationToken.IsCancellationRequested)
             {
@@ -329,28 +360,33 @@ namespace ACE.Networking.Client
                 {
                     break;
                 }
-                catch (SocketException e) when (e.SocketErrorCode == SocketError.ConnectionReset || e.SocketErrorCode == SocketError.MessageSize)
+                catch (SocketException exception) when (exception.SocketErrorCode == SocketError.ConnectionReset || exception.SocketErrorCode == SocketError.MessageSize)
                 {
-                    // Neither is about this socket: an ICMP error for something sent earlier, or a datagram too long to be one of ours.
+                    // Neither is about this socket: an ICMP error for something sent earlier, or a datagram too long to be a server's
                     continue;
                 }
-                catch (SocketException e)
+                catch (SocketException exception)
                 {
-                    ProtocolLog.SocketFailed(logger, e.SocketErrorCode);
+                    logger.LogWarning("Receiving failed: {Error}", exception.SocketErrorCode);
+
                     break;
                 }
 
-                if (!IsSameEndpoint(from, primaryAddress) && !IsSameEndpoint(from, secondaryAddress))
+                if (!IsSameEndPoint(from, primaryAddress) && !IsSameEndPoint(from, secondaryAddress))
                     continue;
 
                 if (IsLostForTesting(receiveLoss))
                     continue;
+
+                if (PacketLog.IsEnabled)
+                    PacketLog.Received(buffer.AsSpan(0, length), from, local);
 
                 bool close;
 
                 lock (gate)
                 {
                     protocol.OnDatagram(buffer.AsSpan(0, length), Now);
+
                     close = AfterProtocolCall();
                 }
 
@@ -358,31 +394,29 @@ namespace ACE.Networking.Client
                     ShutDown();
             }
 
-            // The loop only ends with the connection still open if the socket failed.
+            // The loop ends with the connection still open only when the socket failed
             lock (gate)
-            {
                 protocol.Abort(DisconnectReason.SocketError);
-            }
 
             ShutDown();
         }
 
         /// <summary>
         /// Compares port and IP address.
-        /// Their offsets in a socket address are the same on every platform, which the leading family field's layout is not.
+        /// Their offsets in a socket address are the same on every system, which the layout of the family before them is not.
         /// </summary>
-        private static bool IsSameEndpoint(SocketAddress a, SocketAddress b)
+        private static bool IsSameEndPoint(SocketAddress a, SocketAddress b)
         {
             if (a.Family != b.Family || a.Size != b.Size)
                 return false;
 
-            var x = a.Buffer.Span;
-            var y = b.Buffer.Span;
+            var first = a.Buffer.Span;
+            var second = b.Buffer.Span;
 
             if (a.Family == AddressFamily.InterNetworkV6)
-                return x.Slice(2, 2).SequenceEqual(y.Slice(2, 2)) && x.Slice(8, 16).SequenceEqual(y.Slice(8, 16));
+                return first.Slice(2, 2).SequenceEqual(second.Slice(2, 2)) && first.Slice(8, 16).SequenceEqual(second.Slice(8, 16));
 
-            return x.Slice(2, 6).SequenceEqual(y.Slice(2, 6));
+            return first.Slice(2, 6).SequenceEqual(second.Slice(2, 6));
         }
 
         private bool IsLostForTesting(Random random)
@@ -391,6 +425,7 @@ namespace ACE.Networking.Client
                 return false;
 
             Interlocked.Increment(ref simulatedLosses);
+
             return true;
         }
 
@@ -401,6 +436,7 @@ namespace ACE.Networking.Client
             lock (gate)
             {
                 protocol.Update(Now);
+
                 close = AfterProtocolCall();
             }
 
@@ -410,7 +446,7 @@ namespace ACE.Networking.Client
 
         /// <summary>
         /// Call with the lock held, after anything that may have changed what the protocol needs next.
-        /// Returns true if the caller must call <see cref="ShutDown"/> once it has released the lock.
+        /// Returns true when the caller must call <see cref="ShutDown"/> once it has released the lock.
         /// </summary>
         private bool AfterProtocolCall()
         {
@@ -418,6 +454,7 @@ namespace ACE.Networking.Client
                 return true;
 
             ScheduleTimer();
+
             return false;
         }
 
@@ -428,11 +465,13 @@ namespace ACE.Networking.Client
             if (double.IsPositiveInfinity(next))
             {
                 timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
                 return;
             }
 
-            // Timers can fire a little early, and some of the protocol's tests are "more than", so aim just past the mark.
+            // Timers can fire a little early, and some of the protocol's tests are "more than", so aim just past the mark
             var delay = Math.Max(0, next - Now) + 0.001;
+
             timer.Change(TimeSpan.FromSeconds(delay), Timeout.InfiniteTimeSpan);
         }
 
@@ -445,7 +484,7 @@ namespace ACE.Networking.Client
             timer?.Dispose();
             socket?.Dispose();
 
-            // For a connection that was never started.
+            // For a connection that was never started
             closed.TrySetResult(new ConnectionClosed(DisconnectReason.LoggedOff));
             connected.TrySetResult(false);
             messages.Writer.TryComplete();

@@ -8,19 +8,17 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
-- [ ] Load the `.dat` files from `Dats/` (or a configured path) at startup using `DatManager`. Register `CodePagesEncodingProvider` first; the portal dat needs code page 1252.
+- [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `-dats` names (`ClientPhysics`).
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
-- [ ] ACE.Networking `Common/`: two Native AOT warnings, to fix in ACE. `MessageFragment` gets its logger through `MethodBase.GetCurrentMethod()`, and `PacketHeaderFlagsUtil` calls `Enum.GetValues(Type)`. ACE.Common, ACE.DatLoader and ACE.Entity build without any.
+- [ ] Delete the two superseded plans, [ACE.Networking-migration.md](ACE.Networking-migration.md) and [ACE.Physics-migration.md](ACE.Physics-migration.md), if nobody needs them.
 
 ## Next
 
-1. `ACE.Networking` library, built in ACE in three PRs. Plan: [ACE.Networking.md](ACE.Networking.md); PR sequence: [ACE.Networking-migration.md](ACE.Networking-migration.md).
+1. Try movement against an ACE server: walking, jumping, portals, and fights that the character has to walk to.
 2. Headless client `Mag-ACClient-cli`, for load tests and scripted characters. Plan: [Mag-ACClient-cli.md](Mag-ACClient-cli.md).
 3. Terminal client `Mag-ACClient-tui`, for one character. Plan: [Mag-ACClient-tui.md](Mag-ACClient-tui.md).
 
 ## ACE.Networking: connect and log in
-
-ACE.Server's network code is written from the server's side: `PacketHeaderOptional` only parses client-sent fields, and `NetworkSession` mixes acks and resends with server session logic.
 
 - [x] Document how often an idle retail client sends EchoRequest, TimeSync and Flow (in the ACE.Networking plan).
 - [x] Packet and flag definitions: `PacketHeaderFlags`, `GameMessageOpcode`, `GameEventType` and friends (in `ACE.Networking/Common`).
@@ -30,8 +28,10 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [x] Sequence numbers, acks, resending lost packets, time sync and echo.
 - [x] Clean disconnect and timeout handling.
 - [x] Milestone: log in to an ACE server and read the character list. A throwaway runner did it; the app itself doesn't yet.
-- [ ] The gaps listed under "Not done yet" in the [ACE.Networking plan](ACE.Networking.md#client-code).
-- [ ] Carry `Source/ACE.Networking/Client/` and `Source/ACE.Networking.Tests/` into ACE as phase 3.
+- [x] Carry the client side into ACE, and move the clients onto the library written there (2026-12-15).
+- [x] Handle the server's messages where they arrive, through the library's handler rather than its channel (2026-12-17).
+- [ ] Run the clients on the rewritten library against an ACE server. Only tests, captures and a replay server have run on it.
+- [ ] The gaps listed under "Not done yet" in [ACE.Networking.md](ACE.Networking.md#client-code).
 
 ## Headless client: Mag-ACClient-cli
 
@@ -42,17 +42,19 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
-- [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `loadtest.lua` in the repo root.
-- [ ] Movement, starting with what the server asks of a client when it moves an attacker to its target. Until then a character attacks only what is within 4 m, and the load test teleports to find more. It needs ACE's physics as a library: [ACE.Physics-migration.md](ACE.Physics-migration.md).
+- [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
+- [x] Movement, for scripts and when the server moves the character to its target, on ACE's physics library: [ACE.Physics.md](ACE.Physics.md).
+- [ ] Let the load test attack further off than 4 m, once the server's moves have been tried.
+- [ ] Scripts: going to a place or an object, and around what is in the way.
 - [x] Scripts: `use`, alone or on a target.
-- [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `loadtest.lua` loads `AutoRecharge.lua` for its mana.
+- [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
 - [ ] Scripts: `give`, then casting, missile attacks, fellowship, the rest of trading (opening a trade, offering, declining) and vendors, each from the retail client.
 - [ ] Show the lines for a death and a kill as chat, as the retail client does (`VictimNotification`, `KillerNotification`).
 - [x] Read the character's options from its description, for the repeat-attacks option among others.
 - [ ] Scripts: events for objects appearing and leaving; values that scripts share.
 - [ ] Publish with Native AOT and run a script in it. The VM has no `clang`, which the publish needs.
-- [ ] Milestones 4–5 in the plan: movement, the remaining commands.
+- [ ] Milestone 5 in the plan: the remaining commands.
 
 ## Terminal client: Mag-ACClient-tui
 
@@ -86,15 +88,16 @@ ACE.Server's network code is written from the server's side: `PacketHeaderOption
 - [ ] Object model: velocity and other property changes.
 - [x] Player state: properties, attributes, skills and vitals, kept up to date (`CharacterState`).
 - [x] Player state: spells and enchantments, kept up to date.
-- [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats).
-- [ ] Position and movement updates.
+- [ ] Player state: the most each vital can be, and values with enchantments applied (both need the dats). The run and jump skills have them (`CharacterAbilities`).
+- [x] Position and movement updates, when there are dat files (`CharacterWorld`).
 - [x] Chat: read and write every chat message (`ChatMessage`, `Chat`).
 - [x] Chat: the retail client's command words, and the commands that send something (`Chat.Submit`).
 - [ ] Chat: the other 52 command words, and the poses the retail client takes out of speech (they need the dats).
 
 ## Client actions
 
-- [ ] Movement: send position and motion updates.
+- [x] Movement: send position and motion updates, and jumps (`GameClient.Motion`).
+- [ ] Movement: keys for it in the terminal client.
 - [x] Items: put in a pack, pick up, wield and drop, one request at a time (`GameClient.Inventory`).
 - [x] Appraise an object (`GameClient.AppraiseAsync`).
 - [x] Items: use, alone or on a target (`GameClient.ItemUse`).

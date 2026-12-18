@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\ACE.Networking\ACE.Networking.csproj" />
+    <ProjectReference Include="..\ACE.Physics\ACE.Physics.csproj" />
   </ItemGroup>
 
 </Project>

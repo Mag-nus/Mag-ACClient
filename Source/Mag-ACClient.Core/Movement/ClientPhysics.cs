@@ -1,0 +1,108 @@
+using System;
+using System.IO;
+using System.Text;
+
+using ACE.DatLoader;
+using ACE.DatLoader.FileTypes;
+using ACE.Physics.Common;
+
+namespace Mag_ACClient.Core.Movement
+{
+    /// <summary>
+    /// What a client needs from the dat files to move its character: the land, the buildings, the models and the skill formulas.
+    /// Nothing in it changes once it is read, so one serves every client in the process, from any thread.
+    /// </summary>
+    public sealed class ClientPhysics
+    {
+        public const string PortalFileName = "client_portal.dat";
+        public const string CellFileName = "client_cell_1.dat";
+
+        /// <summary>
+        /// The folder inside the program's own that the files can be in.
+        /// </summary>
+        private const string UsualFolder = "Dats";
+
+        /// <summary>
+        /// What the command line says in a folder's place to do without the files.
+        /// </summary>
+        public const string NoFolder = "none";
+
+        private ClientPhysics(string folder, PhysicsData data)
+        {
+            Folder = folder;
+            Data = data;
+        }
+
+        /// <summary>
+        /// The folder the files were read from.
+        /// </summary>
+        public string Folder { get; }
+
+        internal PhysicsData Data { get; }
+
+        internal SkillTable Skills => Data.PortalDat.SkillTable;
+
+        /// <summary>
+        /// Whether the folder has the two dat files that <see cref="Load"/> opens.
+        /// </summary>
+        public static bool IsIn(string folder)
+        {
+            return File.Exists(Path.Combine(folder, PortalFileName)) && File.Exists(Path.Combine(folder, CellFileName));
+        }
+
+        /// <summary>
+        /// Looks for the files in the program's folder, and then in a folder Dats inside it.
+        /// </summary>
+        /// <returns>The folder they are in, or null.</returns>
+        public static string Find(string programFolder)
+        {
+            if (IsIn(programFolder))
+                return programFolder;
+
+            var folder = Path.Combine(programFolder, UsualFolder);
+            return IsIn(folder) ? folder : null;
+        }
+
+        /// <summary>
+        /// Reads the dat files a client is to use.
+        /// </summary>
+        /// <param name="given">
+        /// The folder the command line names, or <see cref="NoFolder"/>, or null.
+        /// With null it is the one that <see cref="Find"/> finds, if any.
+        /// </param>
+        /// <returns>Null if the client is to do without them.</returns>
+        /// <exception cref="IOException">The folder that was named doesn't have the files, or they can't be read.</exception>
+        public static ClientPhysics LoadFor(string given, string programFolder)
+        {
+            if (string.Equals(given, NoFolder, StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            if (given != null)
+            {
+                if (!IsIn(given))
+                    throw new FileNotFoundException($"-dats: '{given}' doesn't have {PortalFileName} and {CellFileName}.");
+
+                return Load(given);
+            }
+
+            var folder = Find(programFolder);
+            return folder == null ? null : Load(folder);
+        }
+
+        /// <summary>
+        /// Opens the retail client's dat files, which stay open for as long as the process runs.
+        /// They are read and never written.
+        /// </summary>
+        /// <exception cref="IOException">A file is missing or can't be read.</exception>
+        public static ClientPhysics Load(string folder)
+        {
+            // The dat files' text is in Windows' western code page, which .NET has only once it is asked for.
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
+            var portal = new PortalDatDatabase(Path.Combine(folder, PortalFileName), keepOpen: true);
+            var cell = new CellDatDatabase(Path.Combine(folder, CellFileName), keepOpen: true);
+
+            return new ClientPhysics(folder, new PhysicsData(portal, cell));
+        }
+    }
+}

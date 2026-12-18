@@ -1,15 +1,14 @@
 using System;
-using System.Buffers.Binary;
 using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
-using ACE.Networking.Client.Messages;
-using ACE.Networking.Common.GameAction;
-using ACE.Networking.Common.GameEvent;
-using ACE.Networking.Common.GameMessages;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.GameEvents;
+using ACE.Networking.Common.Messages.GameMessages;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -156,7 +155,7 @@ namespace Mag_ACClient.Core
                 selectedHealth = null;
             }
 
-            session.SendGameAction(GameActionType.QueryHealth, CombatMessages.QueryHealth(objectId));
+            session.SendAction(new GameActionQueryHealth(objectId));
         }
 
         /// <summary>
@@ -210,7 +209,7 @@ namespace Mag_ACClient.Core
                 mode = newMode;
             }
 
-            session.SendGameAction(GameActionType.ChangeCombatMode, CombatMessages.ChangeCombatMode(newMode));
+            session.SendAction(new GameActionChangeCombatMode(newMode));
             return null;
         }
 
@@ -250,7 +249,7 @@ namespace Mag_ACClient.Core
                 evaded = 0;
             }
 
-            session.SendGameAction(GameActionType.TargetedMeleeAttack, CombatMessages.TargetedMeleeAttack(targetId, height, power));
+            session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
             return request.Task;
         }
 
@@ -269,7 +268,17 @@ namespace Mag_ACClient.Core
                 repeating = false;
             }
 
-            session.SendGameAction(GameActionType.CancelAttack);
+            session.SendAction(new GameActionCancelAttack());
+        }
+
+        /// <summary>
+        /// The character jumps, which ends an attack that repeats.
+        /// The caller tells the server.
+        /// </summary>
+        internal void StopRepeating()
+        {
+            lock (gate)
+                repeating = false;
         }
 
         /// <summary>
@@ -297,16 +306,14 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes the server's word on attacks and on the character's mode.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
-            var data = message.Data.Span;
-
             // retail: ClientCombatSystem::OnQualityChanged takes the server's mode without sending anything back.
             if (message.Opcode == (uint)GameMessageOpcode.PrivateUpdatePropertyInt)
             {
-                if (PropertyUpdate.TryParse(data, out var update) && !update.IsRemoval && update.Property == (uint)PropertyInt.CombatMode)
+                if (message.TryRead(out GameMessagePrivateUpdatePropertyInt update) && update.Property == PropertyInt.CombatMode)
                 {
-                    var told = (CombatMode)update.Integer;
+                    var told = (CombatMode)update.Value;
 
                     lock (gate)
                     {
@@ -318,10 +325,7 @@ namespace Mag_ACClient.Core
                 return;
             }
 
-            if (message.Opcode != (uint)GameMessageOpcode.GameEvent || data.Length < 16)
-                return;
-
-            switch ((GameEventType)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)))
+            switch (message.EventType())
             {
                 // Each blow of the character's is reported as one of these two. They are counted, and not read: the text is for the player.
                 // The server's word that a blow begins isn't a count of blows: ACE sends it only for the blows after the first.
@@ -349,13 +353,13 @@ namespace Mag_ACClient.Core
                     break;
 
                 case GameEventType.AttackDone:
-                    if (AttackDone.TryParse(data, out var done))
+                    if (message.TryReadEvent(out GameEventAttackDone done))
                         OnAttackDone(done.Error);
 
                     break;
 
                 case GameEventType.UpdateHealth:
-                    if (HealthUpdate.TryParse(data, out var health))
+                    if (message.TryReadEvent(out GameEventUpdateHealth health))
                     {
                         lock (gate)
                         {
@@ -422,7 +426,7 @@ namespace Mag_ACClient.Core
             }
 
             if (cancel)
-                session.SendGameAction(GameActionType.CancelAttack);
+                session.SendAction(new GameActionCancelAttack());
 
             request?.TrySetResult(new AttackResult(AttackOutcome.Done, error, landed + missed, landed, null));
         }
@@ -433,18 +437,9 @@ namespace Mag_ACClient.Core
         public void CastSpell(uint spellId, uint targetId = 0)
         {
             if (targetId != 0)
-            {
-                Span<byte> payload = stackalloc byte[8];
-                BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(0, 4), targetId);
-                BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(4, 4), spellId);
-                session.SendGameAction(GameActionType.CastTargetedSpell, payload);
-            }
+                session.SendAction(new GameActionCastTargetedSpell(targetId, spellId));
             else
-            {
-                Span<byte> payload = stackalloc byte[4];
-                BinaryPrimitives.WriteUInt32LittleEndian(payload, spellId);
-                session.SendGameAction(GameActionType.CastUntargetedSpell, payload);
-            }
+                session.SendAction(new GameActionCastUntargetedSpell(spellId));
         }
 
         /// <summary>
@@ -452,11 +447,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void FireMissile(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 1.0f)
         {
-            Span<byte> payload = stackalloc byte[12];
-            BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(0, 4), targetId);
-            BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(4, 4), (uint)height);
-            BinaryPrimitives.WriteSingleLittleEndian(payload.Slice(8, 4), Math.Clamp(accuracyLevel, 0f, 1f));
-            session.SendGameAction(GameActionType.TargetedMissileAttack, payload);
+            session.SendAction(new GameActionTargetedMissileAttack(targetId, height, Math.Clamp(accuracyLevel, 0f, 1f)));
         }
 
         /// <summary>

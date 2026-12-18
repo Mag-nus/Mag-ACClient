@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 
+using ACE.Networking.Common.Messages.GameEvents;
 using Mag_ACClient.Tui.Drawing;
 using Mag_ACClient.Tui.Layout;
 
@@ -47,9 +48,9 @@ namespace Mag_ACClient.Tui.Views
         {
             var source = new List<ChatLine>();
 
-            if (model.Appraisal != null)
+            if (model.Appraisal is GameEventIdentifyObjectResponse appraisal)
             {
-                source.AddRange(AppraisalText.Build(model.Appraisal, model.SelectedName));
+                source.AddRange(AppraisalText.Build(appraisal, model.SelectedName));
             }
             else if (model.AppraisalNote != null)
             {

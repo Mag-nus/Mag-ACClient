@@ -1,10 +1,5 @@
-using System;
-
 namespace ACE.Networking.Client
 {
-    /// <summary>
-    /// Where a connection is in its life.
-    /// </summary>
     public enum ClientConnectionState
     {
         /// <summary>
@@ -13,12 +8,12 @@ namespace ACE.Networking.Client
         NotStarted,
 
         /// <summary>
-        /// The login request is out, and is resent every 2 seconds until the server's connect request arrives.
+        /// The login request is out, and is sent again every 2 seconds until the server's connect request arrives.
         /// </summary>
         LoggingIn,
 
         /// <summary>
-        /// The connect response is out, and is resent 3 times a second until the server sends anything else.
+        /// The connect response is out, and is sent again 3 times a second until the server sends anything else.
         /// </summary>
         Connecting,
 
@@ -28,9 +23,8 @@ namespace ACE.Networking.Client
         Connected,
 
         /// <summary>
-        /// The connection is over.
-        /// <see cref="ConnectionClosed"/> says why.
+        /// The connection is over. <see cref="ConnectionClosed"/> says why.
         /// </summary>
-        Closed,
+        Closed
     }
 }
