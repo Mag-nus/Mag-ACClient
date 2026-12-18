@@ -738,6 +738,8 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Reads the retail DIDDegrade band table for a GfxObj, or null if the GfxObj has no degrade chain.
         /// </summary>
+        public DegradeBand[] GetDegradeBandsPublic(uint gfxId) => GetDegradeBands(gfxId);
+
         private DegradeBand[] GetDegradeBands(uint gfxId)
         {
             if (degradeBands.TryGetValue(gfxId, out var cached))

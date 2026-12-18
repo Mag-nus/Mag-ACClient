@@ -156,6 +156,53 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(new Vector3(100, 200, 0), interp.CurrentOrigin);
         }
 
+        [TestMethod]
+        public void ParticleEmitter_EvolvesParabolicScaleTransparencyAndLifespan()
+        {
+            var info = MakeEmitterInfo(EmitterType.BirthratePerSec, ParticleType.ParabolicLVGA, initial: 1, max: 4, total: 1, lifespan: 1.0, a: new Vector3(0, 2, 4), b: new Vector3(0, 0, -2), startScale: 1f, finalScale: 3f, startTrans: 0f, finalTrans: 1f);
+            var emitter = new ParticleEmitter(info, nextRandom: () => 0.5);
+
+            emitter.Update(0.5, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, emitter.Particles.Count);
+            var p = emitter.Particles[0];
+            // p(0.5) = a*0.5 + 0.5*b*0.25 = (0, 1, 2) + (0, 0, -0.25) = (0, 1, 1.75).
+            Assert.AreEqual(1.0f, p.WorldOrigin.Y, 1e-4f);
+            Assert.AreEqual(1.75f, p.WorldOrigin.Z, 1e-4f);
+            Assert.AreEqual(2.0f, p.CurrentScale, 1e-4f);
+            Assert.AreEqual(0.5f, p.CurrentTrans, 1e-4f);
+
+            emitter.Update(0.6, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(0, emitter.Particles.Count);
+            Assert.IsTrue(emitter.IsFinished);
+        }
+
+        private static ParticleEmitterInfo MakeEmitterInfo(EmitterType emitterType, ParticleType particleType, int initial, int max, int total, double lifespan, Vector3 a, Vector3 b, float startScale, float finalScale, float startTrans, float finalTrans)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x32000001u); w.Write(0u);
+                w.Write((int)emitterType); w.Write((int)particleType);
+                w.Write(0x01000001u); w.Write(0x01000001u);
+                w.Write(0.1); // Birthrate
+                w.Write(max); w.Write(initial); w.Write(total);
+                w.Write(0.0); // TotalSeconds
+                w.Write(lifespan); w.Write(0.0);
+                w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f); // OffsetDir, Min/MaxOffset
+                w.Write(a.X); w.Write(a.Y); w.Write(a.Z); w.Write(1f); w.Write(1f);
+                w.Write(b.X); w.Write(b.Y); w.Write(b.Z); w.Write(1f); w.Write(1f);
+                w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(1f);
+                w.Write(startScale); w.Write(finalScale); w.Write(0f);
+                w.Write(startTrans); w.Write(finalTrans); w.Write(0f);
+                w.Write(0); // IsParentLocal
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var info = new ParticleEmitterInfo();
+            info.Unpack(r);
+            return info;
+        }
+
         private static List<AnimationFrame> MakeFrames(int count)
         {
             var list = new List<AnimationFrame>(count);

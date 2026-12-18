@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.Entity.AnimationHooks;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.Assets
+{
+    /// <summary>
+    /// Executes retail <see cref="PhysicsScript"/> (0x33) timelines: spawns/stops/destroys <see cref="ParticleEmitter"/>s, triggers visual hooks, and emits audio events.
+    /// </summary>
+    public sealed class PhysicsScriptRunner
+    {
+        private sealed class QueuedScript
+        {
+            public List<PhysicsScriptData> Events;
+            public int NextIndex;
+            public double StartTime;
+        }
+
+        private readonly List<QueuedScript> scripts = new List<QueuedScript>();
+        private readonly List<ParticleEmitter> emitters = new List<ParticleEmitter>();
+        private readonly Func<uint, PhysicsScript> loadScript;
+        private readonly Func<uint, ParticleEmitterInfo> loadEmitterInfo;
+        private double now;
+
+        public VisualHookState Hooks { get; } = new VisualHookState();
+        public IReadOnlyList<ParticleEmitter> Emitters => emitters;
+        public Action<uint, float> SoundTriggered { get; set; }
+        public Action<Sound> SoundTableTriggered { get; set; }
+
+        public PhysicsScriptRunner(Func<uint, PhysicsScript> loadScript = null, Func<uint, ParticleEmitterInfo> loadEmitterInfo = null)
+        {
+            this.loadScript = loadScript ?? LoadDatScript;
+            this.loadEmitterInfo = loadEmitterInfo ?? LoadDatEmitterInfo;
+        }
+
+        /// <summary>
+        /// Selects a script from a <see cref="PhysicsScriptTable"/> (0x34) by picking the first row with <paramref name="modIntensity"/> &lt;= entry.Mod (retail order).
+        /// </summary>
+        public static uint ResolveFromTable(PhysicsScriptTable table, PlayScript scriptType, float modIntensity = 0f)
+        {
+            if (table == null || !table.ScriptTable.TryGetValue((uint)scriptType, out var data) || data.Scripts.Count == 0)
+                return 0;
+
+            foreach (var entry in data.Scripts)
+                if (modIntensity <= entry.Mod)
+                    return entry.ScriptId;
+
+            return 0;
+        }
+
+        public bool QueueFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity = 0f)
+        {
+            if (scriptTableId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(scriptTableId))
+                return false;
+
+            var table = DatManager.PortalDat.ReadFromDat<PhysicsScriptTable>(scriptTableId);
+            var scriptId = ResolveFromTable(table, scriptType, modIntensity);
+            return scriptId != 0 && QueueScript(scriptId);
+        }
+
+        public bool QueueScript(uint scriptId, double delay = 0.0)
+        {
+            var script = loadScript(scriptId);
+            if (script == null || script.ScriptData.Count == 0)
+                return false;
+
+            var ordered = script.ScriptData.OrderBy(d => d.StartTime).ToList();
+            var startTime = now + Math.Max(0.0, delay);
+            if (delay <= 0.0 && scripts.Count > 0)
+            {
+                var last = scripts[scripts.Count - 1];
+                var lastEnd = last.StartTime + (last.Events.Count > 0 ? last.Events[last.Events.Count - 1].StartTime : 0.0);
+                if (lastEnd > startTime)
+                    startTime = lastEnd;
+            }
+            scripts.Add(new QueuedScript { Events = ordered, NextIndex = 0, StartTime = startTime });
+            return true;
+        }
+
+        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool indoor = false)
+        {
+            if (dt > 0.0)
+            {
+                now += dt;
+                Hooks.Advance((float)dt);
+            }
+
+            for (var i = scripts.Count - 1; i >= 0; i--)
+            {
+                var q = scripts[i];
+                while (q.NextIndex < q.Events.Count && q.StartTime + q.Events[q.NextIndex].StartTime <= now + 1e-6)
+                {
+                    FireHook(q.Events[q.NextIndex].Hook, indoor);
+                    q.NextIndex++;
+                }
+
+                if (q.NextIndex >= q.Events.Count)
+                    scripts.RemoveAt(i);
+            }
+
+            for (var i = emitters.Count - 1; i >= 0; i--)
+            {
+                var emitter = emitters[i];
+                emitter.Indoor = indoor;
+                emitter.Update(dt, parentOrigin, parentOrientation);
+                if (emitter.IsFinished)
+                    emitters.RemoveAt(i);
+            }
+        }
+
+        private void FireHook(AnimationHook hook, bool indoor)
+        {
+            switch (hook)
+            {
+                case CreateParticleHook cp:
+                    SpawnEmitter(cp.EmitterInfoId, cp.EmitterId, (int)cp.PartIndex, cp.Offset.Origin, cp.Offset.Orientation, blocking: hook is CreateBlockingParticle, indoor);
+                    break;
+                case DestroyParticleHook dp:
+                    if (dp.EmitterId != 0)
+                        emitters.RemoveAll(e => e.EmitterId == dp.EmitterId);
+                    break;
+                case StopParticleHook sp:
+                    if (sp.EmitterId != 0)
+                        foreach (var e in emitters)
+                            if (e.EmitterId == sp.EmitterId)
+                                e.Stop();
+                    break;
+                case SoundHook s:
+                    SoundTriggered?.Invoke(s.Id, 1f);
+                    break;
+                case SoundTweakedHook st:
+                    // ACE.DatLoader unpacks Priority before Probability, while retail stores Probability first.
+                    var prob = st.Priority > 0f && st.Priority <= 1f ? st.Priority : st.Probability;
+                    if (prob <= 0f || Random.Shared.NextDouble() < prob)
+                        SoundTriggered?.Invoke(st.SoundID, st.Volume);
+                    break;
+                case SoundTableHook stb:
+                    SoundTableTriggered?.Invoke((Sound)stb.SoundType);
+                    break;
+                case CallPESHook pes:
+                    if (pes.PES != 0)
+                        QueueScript(pes.PES, pes.Pause >= 0.0002f ? Random.Shared.NextDouble() * pes.Pause : 0.0);
+                    break;
+                default:
+                    Hooks.Apply(hook);
+                    break;
+            }
+        }
+
+        private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, Quaternion rot, bool blocking, bool indoor)
+        {
+            if (emitterId != 0)
+            {
+                var existing = emitters.FindIndex(e => e.EmitterId == emitterId);
+                if (existing >= 0)
+                {
+                    if (blocking)
+                        return;
+                    emitters.RemoveAt(existing);
+                }
+            }
+
+            var info = loadEmitterInfo(emitterInfoId);
+            if (info == null)
+                return;
+
+            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot) { Indoor = indoor });
+        }
+
+        private static PhysicsScript LoadDatScript(uint id) =>
+            id != 0 && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(id)
+                ? DatManager.PortalDat.ReadFromDat<PhysicsScript>(id)
+                : null;
+
+        private static ParticleEmitterInfo LoadDatEmitterInfo(uint id) =>
+            id != 0 && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(id)
+                ? DatManager.PortalDat.ReadFromDat<ParticleEmitterInfo>(id)
+                : null;
+    }
+}

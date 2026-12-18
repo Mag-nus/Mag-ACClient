@@ -428,6 +428,38 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Sends a CastTargetedSpell (0x004A) or CastUntargetedSpell (0x0048) game action.
+        /// </summary>
+        public void CastSpell(uint spellId, uint targetId = 0)
+        {
+            if (targetId != 0)
+            {
+                Span<byte> payload = stackalloc byte[8];
+                BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(0, 4), targetId);
+                BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(4, 4), spellId);
+                session.SendGameAction(GameActionType.CastTargetedSpell, payload);
+            }
+            else
+            {
+                Span<byte> payload = stackalloc byte[4];
+                BinaryPrimitives.WriteUInt32LittleEndian(payload, spellId);
+                session.SendGameAction(GameActionType.CastUntargetedSpell, payload);
+            }
+        }
+
+        /// <summary>
+        /// Sends a TargetedMissileAttack (0x000A) game action with attack height and accuracy bar level (0..1).
+        /// </summary>
+        public void FireMissile(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 1.0f)
+        {
+            Span<byte> payload = stackalloc byte[12];
+            BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(0, 4), targetId);
+            BinaryPrimitives.WriteUInt32LittleEndian(payload.Slice(4, 4), (uint)height);
+            BinaryPrimitives.WriteSingleLittleEndian(payload.Slice(8, 4), Math.Clamp(accuracyLevel, 0f, 1f));
+            session.SendGameAction(GameActionType.TargetedMissileAttack, payload);
+        }
+
+        /// <summary>
         /// Whether the retail client lets its player into a mode with what the character wields.
         /// retail: ClientCombatSystem::CompatibleCombatMode
         /// </summary>

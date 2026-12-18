@@ -116,6 +116,11 @@ namespace Mag_ACClient.Render
         /// Optional retail HUD controller drawn over the 3D scene via <see cref="UiLayer"/>.
         /// </summary>
         public HudController Hud;
+
+        /// <summary>
+        /// Active PhysicsScript runners (particles, visual hooks, sound triggers) attached to world positions.
+        /// </summary>
+        public List<(PhysicsScriptRunner Runner, Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor)> ScriptRunners { get; } = new List<(PhysicsScriptRunner, Func<Vector3>, Func<Quaternion>, bool)>();
     }
 
     /// <summary>
@@ -327,6 +332,7 @@ void main()
 
                 objectLayer.AddDynamicObjects(objectBuilder.DynamicObjects, objectBuilder.BuildGfxDraws);
                 objectLayer.AddDynamicObjects(objectBuilder.ViewerIndoorDynamicObjects, objectBuilder.BuildGfxDraws, viewerIndoor: true);
+                objectLayer.SetObjectBuilder(objectBuilder);
                 if (options.AnimatedObjects.Count > 0)
                     objectLayer.AddAnimatedObjects(options.AnimatedObjects, objectBuilder);
                 objectLayer.SetPointLights(objectBuilder.Lights);
@@ -468,6 +474,8 @@ void main()
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
+            foreach (var (runner, getOrigin, getRot, indoor) in options.ScriptRunners)
+                runner.Update(deltaTime, getOrigin(), getRot(), indoor);
             if (input == null)
                 return;
 
@@ -594,6 +602,8 @@ void main()
             }
 
             objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
+            if (options.ScriptRunners.Count > 0)
+                objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, indoorOnly);
             if (!indoorOnly)
                 objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
 

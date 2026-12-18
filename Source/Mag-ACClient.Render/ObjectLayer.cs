@@ -126,6 +126,7 @@ void main()
         private readonly List<DynamicObject> viewerIndoorDynamicObjects = new List<DynamicObject>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
+        private readonly Dictionary<uint, int> particleModes = new Dictionary<uint, int>();
         private ObjectBuilder animatedBuilder;
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
@@ -145,6 +146,100 @@ void main()
         {
             animatedBuilder = builder;
             animatedObjects.AddRange(objects);
+        }
+
+        public void SetObjectBuilder(ObjectBuilder builder)
+        {
+            animatedBuilder = builder;
+        }
+
+        /// <summary>
+        /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with billboard alignment and per-particle transparency.
+        /// </summary>
+        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false)
+        {
+            if (animatedBuilder == null || emitters == null)
+                return;
+
+            var batch = new List<(uint GfxId, int Mode, bool Indoor, ParticleInstance Particle, float DistSq)>();
+            foreach (var emitter in emitters)
+            {
+                var gfxId = emitter.GfxObjId;
+                if (gfxId == 0 || emitter.Particles.Count == 0)
+                    continue;
+
+                var (resolvedId, mode) = EnsureParticleGfx(gfxId);
+                if (resolvedId == 0)
+                    continue;
+
+                foreach (var p in emitter.Particles)
+                {
+                    if (p.CurrentTrans >= 1f)
+                        continue;
+                    batch.Add((resolvedId, mode, emitter.Indoor, p, Vector3.DistanceSquared(p.WorldOrigin, eye)));
+                }
+            }
+
+            if (batch.Count == 0)
+                return;
+
+            batch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+            Begin(viewProjection, eye, sky, false, indoorOnly);
+            gl.Disable(EnableCap.CullFace);
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+
+            foreach (var (gfxId, mode, indoor, p, _) in batch)
+            {
+                if (!sharedGfxDraws.TryGetValue(gfxId, out var meshDraws) || meshDraws.Count == 0)
+                    continue;
+
+                var fromEye = p.WorldOrigin - eye;
+                var dist = fromEye.Length();
+                var target = dist > 0.0002f ? fromEye / dist : Vector3.UnitZ;
+                var model = BuildBillboardMatrix(p.WorldOrigin, p.WorldOrientation, new Vector3(p.CurrentScale), mode, target);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                var alpha = Math.Clamp(1f - p.CurrentTrans, 0f, 1f);
+                foreach (var draw in meshDraws)
+                {
+                    draw.Indoor = indoor;
+                    DrawOne(draw, null, null, alpha);
+                }
+            }
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+        }
+
+        private (uint ResolvedId, int Mode) EnsureParticleGfx(uint gfxId)
+        {
+            if (particleModes.TryGetValue(gfxId, out var cachedMode))
+            {
+                var res = animatedBuilder.ResolveDegradeLevel0(gfxId);
+                return (res, cachedMode);
+            }
+
+            var resolved = animatedBuilder.ResolveDegradeLevel0(gfxId);
+            var mode = 2; // Default full billboard if degrade info doesn't specify one.
+            var bands = animatedBuilder.GetDegradeBandsPublic(gfxId);
+            if (bands != null && bands.Length > 0)
+                mode = bands[0].Mode;
+            particleModes[gfxId] = mode;
+
+            if (resolved != 0 && !sharedGfxDraws.ContainsKey(resolved))
+            {
+                var list = new List<Draw>();
+                foreach (var d in animatedBuilder.BuildGfxDraws(resolved))
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        list.Add(created);
+                }
+                sharedGfxDraws[resolved] = list;
+            }
+            return (resolved, mode);
         }
 
         /// <summary>

@@ -10,6 +10,10 @@
     <Platform Project="x64" />
   </Project>
   <Project Path="Mag-ACClient.Assets/Mag-ACClient.Assets.csproj" />
+  <Project Path="Mag-ACClient.Audio/Mag-ACClient.Audio.csproj" />
+  <Project Path="Mag-ACClient.Audio.Tests/Mag-ACClient.Audio.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Mag-ACClient.Assets.Tests/Mag-ACClient.Assets.Tests.csproj">
     <Platform Project="x64" />
   </Project>

@@ -41,6 +41,7 @@ namespace Mag_ACClient
             string spawnMotion = null;
             string spawnClothing = null;
             uint? spawnWeapon = null;
+            uint? spawnScript = null;
             float spawnTime = 0f;
             var playMode = false;
             var uiMode = false;
@@ -166,6 +167,9 @@ namespace Mag_ACClient
                     case "--spawn-weapon":
                         spawnWeapon = uint.Parse(value, NumberStyles.HexNumber);
                         break;
+                    case "--spawn-script":
+                        spawnScript = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
                     case "--spawn-time":
                         spawnTime = float.Parse(value, CultureInfo.InvariantCulture);
                         break;
@@ -273,6 +277,15 @@ namespace Mag_ACClient
                     character.Update(spawnTime);
 
                 options.AnimatedObjects.Add(character);
+                if (spawnScript != null)
+                {
+                    var runner = new PhysicsScriptRunner();
+                    runner.QueueScript(spawnScript.Value);
+                    var scriptTime = spawnTime > 0f ? spawnTime : 0.35f;
+                    for (var t = 0f; t < scriptTime; t += 0.05f)
+                        runner.Update(0.05, character.WorldOrigin, character.WorldOrientation, character.Indoor);
+                    options.ScriptRunners.Add((runner, () => character.WorldOrigin, () => character.WorldOrientation, character.Indoor));
+                }
                 if (playMode)
                 {
                     var localOrigin = new Vector3(character.WorldOrigin.X - options.BlockX * TerrainBuilder.BlockLength, character.WorldOrigin.Y - options.BlockY * TerrainBuilder.BlockLength, character.WorldOrigin.Z);
