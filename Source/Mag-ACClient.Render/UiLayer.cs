@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using Silk.NET.OpenGL;
+
+using Mag_ACClient.Assets;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.Render
+{
+    /// <summary>
+    /// 2D OpenGL 3.3 quad renderer for <see cref="UiDrawList"/>: orthographic pixel coordinates, scissor clipping, and lazy DAT texture upload.
+    /// </summary>
+    public sealed unsafe class UiLayer : IDisposable
+    {
+        private const string VertexShader = @"#version 330 core
+layout(location = 0) in vec2 aPos;
+layout(location = 1) in vec2 aUv;
+layout(location = 2) in vec4 aColor;
+uniform vec2 uViewport;
+out vec2 vUv;
+out vec4 vColor;
+void main()
+{
+    vec2 ndc = vec2(aPos.x / uViewport.x * 2.0 - 1.0, 1.0 - aPos.y / uViewport.y * 2.0);
+    vUv = aUv;
+    vColor = aColor;
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}";
+
+        private const string FragmentShader = @"#version 330 core
+in vec2 vUv;
+in vec4 vColor;
+uniform sampler2D uTexture;
+out vec4 oColor;
+void main()
+{
+    oColor = texture(uTexture, vUv) * vColor;
+}";
+
+        private readonly GL gl;
+        private readonly uint program;
+        private readonly uint vao;
+        private readonly uint vbo;
+        private readonly uint whiteTexture;
+        private readonly int viewportLocation;
+        private readonly int textureLocation;
+        private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
+        private readonly float[] quadVerts = new float[6 * 8];
+
+        public UiLayer(GL gl)
+        {
+            this.gl = gl;
+            var vs = Compile(ShaderType.VertexShader, VertexShader);
+            var fs = Compile(ShaderType.FragmentShader, FragmentShader);
+            program = gl.CreateProgram();
+            gl.AttachShader(program, vs);
+            gl.AttachShader(program, fs);
+            gl.LinkProgram(program);
+            gl.GetProgram(program, ProgramPropertyARB.LinkStatus, out var linked);
+            if (linked == 0)
+                throw new InvalidOperationException("UI shader link failed: " + gl.GetProgramInfoLog(program));
+            gl.DeleteShader(vs);
+            gl.DeleteShader(fs);
+
+            viewportLocation = gl.GetUniformLocation(program, "uViewport");
+            textureLocation = gl.GetUniformLocation(program, "uTexture");
+
+            vao = gl.GenVertexArray();
+            vbo = gl.GenBuffer();
+            gl.BindVertexArray(vao);
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+            gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(quadVerts.Length * sizeof(float)), null, BufferUsageARB.DynamicDraw);
+
+            const uint stride = 8 * sizeof(float);
+            gl.VertexAttribPointer(0, 2, VertexAttribPointerType.Float, false, stride, (void*)0);
+            gl.EnableVertexAttribArray(0);
+            gl.VertexAttribPointer(1, 2, VertexAttribPointerType.Float, false, stride, (void*)(2 * sizeof(float)));
+            gl.EnableVertexAttribArray(1);
+            gl.VertexAttribPointer(2, 4, VertexAttribPointerType.Float, false, stride, (void*)(4 * sizeof(float)));
+            gl.EnableVertexAttribArray(2);
+
+            whiteTexture = UploadRgba(1, 1, new byte[] { 255, 255, 255, 255 });
+        }
+
+        public (int Width, int Height) GetTextureSize(uint textureId)
+        {
+            var entry = EnsureTexture(textureId);
+            return (entry.Width, entry.Height);
+        }
+
+        public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight)
+        {
+            if (drawList == null || drawList.Quads.Count == 0 || viewportWidth <= 0 || viewportHeight <= 0)
+                return;
+
+            gl.Disable(EnableCap.DepthTest);
+            gl.Disable(EnableCap.CullFace);
+            gl.Enable(EnableCap.Blend);
+            gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            gl.Enable(EnableCap.ScissorTest);
+
+            gl.UseProgram(program);
+            gl.Uniform2(viewportLocation, (float)viewportWidth, (float)viewportHeight);
+            gl.Uniform1(textureLocation, 0);
+            gl.ActiveTexture(TextureUnit.Texture0);
+            gl.BindVertexArray(vao);
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+
+            var viewportRect = new UiRect(0, 0, viewportWidth, viewportHeight);
+            foreach (var q in drawList.Quads)
+            {
+                var texHandle = q.TextureId == 0 ? whiteTexture : EnsureTexture(q.TextureId).Handle;
+                if (texHandle == 0)
+                    continue;
+
+                var clamped = q.Clip.Intersect(viewportRect);
+                if (clamped.IsEmpty)
+                    continue;
+
+                var scissorY = viewportHeight - clamped.Bottom;
+                gl.Scissor(clamped.X, scissorY, (uint)clamped.Width, (uint)clamped.Height);
+                gl.BindTexture(TextureTarget.Texture2D, texHandle);
+
+                var c = q.Color.ToVector4();
+                float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
+                float u0 = q.Uv.X, v0 = q.Uv.Y, u1 = q.Uv.Z, v1 = q.Uv.W;
+
+                WriteVert(0, x0, y0, u0, v0, c);
+                WriteVert(1, x0, y1, u0, v1, c);
+                WriteVert(2, x1, y1, u1, v1, c);
+                WriteVert(3, x0, y0, u0, v0, c);
+                WriteVert(4, x1, y1, u1, v1, c);
+                WriteVert(5, x1, y0, u1, v0, c);
+
+                fixed (float* p = quadVerts)
+                    gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0, (nuint)(quadVerts.Length * sizeof(float)), p);
+                gl.DrawArrays(PrimitiveType.Triangles, 0, 6);
+            }
+
+            gl.Disable(EnableCap.ScissorTest);
+            gl.Disable(EnableCap.Blend);
+            gl.Enable(EnableCap.DepthTest);
+        }
+
+        private void WriteVert(int index, float x, float y, float u, float v, Vector4 c)
+        {
+            var o = index * 8;
+            quadVerts[o] = x;
+            quadVerts[o + 1] = y;
+            quadVerts[o + 2] = u;
+            quadVerts[o + 3] = v;
+            quadVerts[o + 4] = c.X;
+            quadVerts[o + 5] = c.Y;
+            quadVerts[o + 6] = c.Z;
+            quadVerts[o + 7] = c.W;
+        }
+
+        private (uint Handle, int Width, int Height) EnsureTexture(uint textureId)
+        {
+            if (textures.TryGetValue(textureId, out var cached))
+                return cached;
+
+            var tex = TerrainBuilder.ReadTexture(textureId);
+            if (tex == null || tex.Width <= 0 || tex.Height <= 0 || tex.SourceData == null)
+            {
+                textures[textureId] = (0, 0, 0);
+                return (0, 0, 0);
+            }
+
+            var rgba = TextureDecoder.ToRgba(tex);
+            var handle = UploadRgba(tex.Width, tex.Height, rgba);
+            var entry = (handle, tex.Width, tex.Height);
+            textures[textureId] = entry;
+            return entry;
+        }
+
+        private uint UploadRgba(int width, int height, byte[] rgba)
+        {
+            var id = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, id);
+            fixed (byte* p = rgba)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            return id;
+        }
+
+        private uint Compile(ShaderType type, string source)
+        {
+            var id = gl.CreateShader(type);
+            gl.ShaderSource(id, source);
+            gl.CompileShader(id);
+            gl.GetShader(id, ShaderParameterName.CompileStatus, out var ok);
+            if (ok == 0)
+                throw new InvalidOperationException($"UI {type} compile failed: " + gl.GetShaderInfoLog(id));
+            return id;
+        }
+
+        public void Dispose()
+        {
+            gl.DeleteVertexArray(vao);
+            gl.DeleteBuffer(vbo);
+            gl.DeleteTexture(whiteTexture);
+            foreach (var entry in textures.Values)
+                if (entry.Handle != 0)
+                    gl.DeleteTexture(entry.Handle);
+            gl.DeleteProgram(program);
+        }
+    }
+}

@@ -11,6 +11,7 @@ using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
+using Mag_ACClient.UI;
 
 namespace Mag_ACClient
 {
@@ -42,6 +43,7 @@ namespace Mag_ACClient
             uint? spawnWeapon = null;
             float spawnTime = 0f;
             var playMode = false;
+            var uiMode = false;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
@@ -170,6 +172,9 @@ namespace Mag_ACClient
                     case "--play":
                         playMode = value == "on";
                         break;
+                    case "--ui":
+                        uiMode = value == "on";
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -277,6 +282,26 @@ namespace Mag_ACClient
                     options.PlayerBody = body;
                     options.PlayerVisual = character;
                 }
+            }
+
+            if (uiMode)
+            {
+                var hud = new HudController(loadRetailLayouts: true)
+                {
+                    Vitals = new HudVitals(245, 280, 310, 340, 190, 220),
+                    TargetName = "Holtburg Guard",
+                    TargetHealthFraction = 0.82f
+                };
+                hud.AddChatMessage("Welcome to Dereth!", new UiColor(235, 210, 120, 255));
+                hud.AddChatMessage("You are in Holtburg.", UiColor.White);
+                hud.SetRadarBlips(new[]
+                {
+                    new RadarBlip(18f, 24f, new UiColor(220, 60, 60, 255)),
+                    new RadarBlip(-30f, 12f, new UiColor(80, 220, 80, 255)),
+                    new RadarBlip(5f, -40f, new UiColor(160, 110, 255, 255))
+                });
+                hud.SetPanelRows(new[] { "Olthoi Helm", "Green Tunic", "Navy Pants", "Health Kit (42)", "Pyreals (12,450)" });
+                options.Hud = hud;
             }
 
             new TerrainViewer(options).Run();

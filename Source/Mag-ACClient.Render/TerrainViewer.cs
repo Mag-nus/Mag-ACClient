@@ -10,6 +10,7 @@ using Silk.NET.Windowing;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Physics;
+using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
 {
@@ -110,6 +111,11 @@ namespace Mag_ACClient.Render
         /// </summary>
         public AnimatedObject PlayerVisual;
         public PhysicsBody PlayerBody;
+
+        /// <summary>
+        /// Optional retail HUD controller drawn over the 3D scene via <see cref="UiLayer"/>.
+        /// </summary>
+        public HudController Hud;
     }
 
     /// <summary>
@@ -180,6 +186,8 @@ void main()
         private uint program;
         private TerrainBuilder builder;
         private ObjectLayer objectLayer;
+        private UiLayer uiLayer;
+        private readonly UiDrawList uiDrawList = new UiDrawList();
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
         private bool reported;
@@ -365,15 +373,47 @@ void main()
                 position = followCamera.Position;
             }
 
+            if (options.Hud != null)
+                uiLayer = new UiLayer(gl);
+
             if (options.ScreenshotPath == null)
             {
                 input = window.CreateInput();
                 foreach (var mouse in input.Mice)
                 {
-                    mouse.MouseDown += (_, button) => looking |= button == MouseButton.Right;
-                    mouse.MouseUp += (_, button) => looking &= button != MouseButton.Right;
+                    mouse.MouseDown += (m, button) =>
+                    {
+                        if (button == MouseButton.Left && options.Hud != null && options.Hud.HandleMouseDown((int)m.Position.X, (int)m.Position.Y))
+                            return;
+                        looking |= button == MouseButton.Right;
+                    };
+                    mouse.MouseUp += (_, button) =>
+                    {
+                        if (button == MouseButton.Left)
+                            options.Hud?.HandleMouseUp();
+                        looking &= button != MouseButton.Right;
+                    };
                     mouse.MouseMove += OnMouseMove;
-                    mouse.Scroll += (_, scroll) => followCamera?.Zoom(-scroll.Y * 0.5f);
+                    mouse.Scroll += (m, scroll) =>
+                    {
+                        if (options.Hud != null && options.Hud.HandleScroll((int)m.Position.X, (int)m.Position.Y, (int)MathF.Sign(scroll.Y)))
+                            return;
+                        followCamera?.Zoom(-scroll.Y * 0.5f);
+                    };
+                }
+                foreach (var kb in input.Keyboards)
+                {
+                    kb.KeyChar += (_, c) => options.Hud?.HandleChar(c);
+                    kb.KeyDown += (_, key, _) =>
+                    {
+                        if (options.Hud != null && options.Hud.ChatFocused)
+                        {
+                            if (key == Key.Enter)
+                                options.Hud.HandleChar('\r');
+                            else if (key == Key.Backspace)
+                                options.Hud.HandleChar('\b');
+                        }
+                    };
                 }
             }
         }
@@ -386,6 +426,7 @@ void main()
                 gl.DeleteBuffer(block.Vbo);
             }
             objectLayer?.Dispose();
+            uiLayer?.Dispose();
             fullCache.Dispose();
             coarseCache.Dispose();
             gl.DeleteTexture(detailTexture);
@@ -394,6 +435,7 @@ void main()
 
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
+            options.Hud?.HandleMouseMove((int)point.X, (int)point.Y);
             if (looking)
             {
                 var dx = point.X - lastMouse.X;
@@ -559,6 +601,13 @@ void main()
             if (!indoorOnly && (options.CameraCell & 0xFFFF) >= 0x0100)
                 gl.Clear(ClearBufferMask.DepthBufferBit);
             objectLayer?.RenderViewerIndoor(viewProjection, position, options.Sky, indoorOnly);
+
+            if (options.Hud != null && uiLayer != null)
+            {
+                options.Hud.Layout(size.X, size.Y);
+                options.Hud.BuildDrawList(uiDrawList, uiLayer.GetTextureSize);
+                uiLayer.Render(uiDrawList, size.X, size.Y);
+            }
 
             if (options.ScreenshotPath != null && !screenshotTaken)
             {

@@ -22,6 +22,10 @@
     <Platform Project="x64" />
   </Project>
   <Project Path="Mag-ACClient.Render/Mag-ACClient.Render.csproj" />
+  <Project Path="Mag-ACClient.UI/Mag-ACClient.UI.csproj" />
+  <Project Path="Mag-ACClient.UI.Tests/Mag-ACClient.UI.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Mag-ACClient/Mag-ACClient.csproj">
     <Platform Project="x64" />
   </Project>

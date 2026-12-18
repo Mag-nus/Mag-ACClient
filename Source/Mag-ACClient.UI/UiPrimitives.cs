@@ -1,0 +1,152 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace Mag_ACClient.UI
+{
+    public readonly record struct UiRect(int X, int Y, int Width, int Height)
+    {
+        public int Right => X + Width;
+        public int Bottom => Y + Height;
+        public bool IsEmpty => Width <= 0 || Height <= 0;
+
+        public bool Contains(int px, int py) => px >= X && px < Right && py >= Y && py < Bottom;
+
+        public UiRect Intersect(UiRect other)
+        {
+            var x0 = Math.Max(X, other.X);
+            var y0 = Math.Max(Y, other.Y);
+            var x1 = Math.Min(Right, other.Right);
+            var y1 = Math.Min(Bottom, other.Bottom);
+            return new UiRect(x0, y0, Math.Max(0, x1 - x0), Math.Max(0, y1 - y0));
+        }
+    }
+
+    public readonly record struct UiColor(byte R, byte G, byte B, byte A = 255)
+    {
+        public static UiColor White => new UiColor(255, 255, 255, 255);
+        public static UiColor Black => new UiColor(0, 0, 0, 255);
+        public static UiColor Transparent => new UiColor(0, 0, 0, 0);
+
+        public Vector4 ToVector4() => new Vector4(R / 255f, G / 255f, B / 255f, A / 255f);
+
+        public UiColor WithAlpha(float alpha) => new UiColor(R, G, B, (byte)Math.Clamp((int)MathF.Round(A * alpha), 0, 255));
+    }
+
+    /// <summary>
+    /// Retail edge-anchor resolution (UIElement::UpdateForParentSizeChange @ 0x00462640).
+    /// </summary>
+    public static class UiAnchor
+    {
+        public static UiRect Resolve(
+            int x,
+            int y,
+            int w,
+            int h,
+            uint leftEdge,
+            uint topEdge,
+            uint rightEdge,
+            uint bottomEdge,
+            int origParentW,
+            int origParentH,
+            int newParentW,
+            int newParentH)
+        {
+            var (x0, x1) = ResolveAxis(x, w, leftEdge, rightEdge, origParentW, newParentW);
+            var (y0, y1) = ResolveAxis(y, h, topEdge, bottomEdge, origParentH, newParentH);
+            return new UiRect(x0, y0, Math.Max(0, x1 - x0 + 1), Math.Max(0, y1 - y0 + 1));
+        }
+
+        private static (int Start, int End) ResolveAxis(int pos, int size, uint nearEdge, uint farEdge, int origParent, int newParent)
+        {
+            if (origParent <= 0)
+                return (pos, pos + size - 1);
+
+            var origEnd = pos + size - 1;
+            var delta = newParent - origParent;
+
+            var start = nearEdge switch
+            {
+                2 => pos + delta,
+                3 => newParent / 2 - size / 2,
+                4 => (int)(pos * (float)newParent / origParent),
+                _ => pos
+            };
+
+            var end = farEdge switch
+            {
+                1 => origEnd + delta,
+                3 => newParent / 2 - 1 + size / 2,
+                4 => (int)(origEnd * (float)newParent / origParent),
+                _ => origEnd
+            };
+
+            return (start, end);
+        }
+    }
+
+    /// <summary>
+    /// One 2D textured or solid quad emitted by the UI tree for the GPU renderer.
+    /// </summary>
+    public readonly struct UiQuad
+    {
+        /// <summary>
+        /// Portal/highres texture DataID (0x06xxxxxx), or 0 for a solid-color quad.
+        /// </summary>
+        public uint TextureId { get; init; }
+        public UiRect Dest { get; init; }
+        public Vector4 Uv { get; init; } // u0, v0, u1, v1
+        public UiColor Color { get; init; }
+        public UiRect Clip { get; init; }
+    }
+
+    public sealed class UiDrawList
+    {
+        public List<UiQuad> Quads { get; } = new List<UiQuad>();
+
+        public void Clear() => Quads.Clear();
+
+        public void AddSolid(UiRect dest, UiColor color, UiRect clip)
+        {
+            if (dest.IsEmpty || color.A == 0 || clip.IsEmpty)
+                return;
+
+            Quads.Add(new UiQuad { TextureId = 0, Dest = dest, Uv = new Vector4(0f, 0f, 1f, 1f), Color = color, Clip = clip });
+        }
+
+        public void AddImage(uint textureId, UiRect dest, Vector4 uv, UiColor color, UiRect clip)
+        {
+            if (textureId == 0 || dest.IsEmpty || color.A == 0 || clip.IsEmpty)
+                return;
+
+            Quads.Add(new UiQuad { TextureId = textureId, Dest = dest, Uv = uv, Color = color, Clip = clip });
+        }
+
+        /// <summary>
+        /// Draws a native 1:1 image clipped to <paramref name="dest"/>, tiling when the image is smaller than <paramref name="dest"/> (retail UIRegion::DrawSelf).
+        /// </summary>
+        public void AddNativeTiled(uint textureId, int texWidth, int texHeight, UiRect dest, UiColor color, UiRect clip)
+        {
+            if (textureId == 0 || texWidth <= 0 || texHeight <= 0 || dest.IsEmpty || color.A == 0 || clip.IsEmpty)
+                return;
+
+            var clipped = dest.Intersect(clip);
+            if (clipped.IsEmpty)
+                return;
+
+            for (var y = dest.Y; y < dest.Bottom; y += texHeight)
+            {
+                var tileH = Math.Min(texHeight, dest.Bottom - y);
+                var v1 = tileH / (float)texHeight;
+                for (var x = dest.X; x < dest.Right; x += texWidth)
+                {
+                    var tileW = Math.Min(texWidth, dest.Right - x);
+                    var u1 = tileW / (float)texWidth;
+                    var tileRect = new UiRect(x, y, tileW, tileH);
+                    if (!tileRect.Intersect(clipped).IsEmpty)
+                        Quads.Add(new UiQuad { TextureId = textureId, Dest = tileRect, Uv = new Vector4(0f, 0f, u1, v1), Color = color, Clip = clipped });
+                }
+            }
+        }
+    }
+}
