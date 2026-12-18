@@ -1,5 +1,7 @@
 using System;
+using System.Numerics;
 
+using ACE.Entity.Enum;
 using ACE.Networking.Common.GameAction;
 using ACE.Networking.Common.GameMessages;
 
@@ -16,7 +18,11 @@ namespace ACE.Networking.Client.Messages
         /// </summary>
         public const int MoveToStateLength = 60;
 
+        public const int MaxMoveToStateLength = 104;
+
         public const int PositionReportLength = 56;
+
+        public const int JumpLength = 68;
 
         /// <summary>
         /// Reports the movement state and position of a character that is standing still and doing nothing.
@@ -59,6 +65,119 @@ namespace ACE.Networking.Client.Messages
             writer.WriteByte((byte)(isGrounded ? 1 : 0));
             writer.Align();
 
+            return writer.Length;
+        }
+
+        /// <summary>
+        /// Writes a full MoveToState (0xF61C) with RawMotionState flags, stance, directional commands, and speeds.
+        /// retail: CommandInterpreter::SendMovementEvent, MoveToStatePack::Pack, RawMotionState::Pack
+        /// </summary>
+        public static int WriteMoveToState(
+            Span<byte> destination,
+            uint sequence,
+            HoldKey holdKey,
+            MotionStance stance,
+            MotionCommand forwardCommand,
+            float forwardSpeed,
+            MotionCommand sidestepCommand,
+            float sidestepSpeed,
+            MotionCommand turnCommand,
+            float turnSpeed,
+            WorldPosition position,
+            ObjectSequences sequences,
+            bool isGrounded,
+            bool isLongJump = false)
+        {
+            var writer = new MessageWriter(destination);
+            writer.WriteUInt32((uint)GameMessageOpcode.GameAction);
+            writer.WriteUInt32(sequence);
+            writer.WriteUInt32((uint)GameActionType.MoveToState);
+
+            uint flags = 0;
+            if (holdKey != HoldKey.None && holdKey != HoldKey.Invalid)
+                flags |= 0x001;
+            if (stance != MotionStance.Invalid && stance != MotionStance.NonCombat)
+                flags |= 0x002;
+            var hasForward = forwardCommand != MotionCommand.Invalid && forwardCommand != MotionCommand.Ready;
+            if (hasForward)
+                flags |= 0x004;
+            if (hasForward && MathF.Abs(forwardSpeed - 1f) > 1e-4f)
+                flags |= 0x010;
+            if (sidestepCommand != MotionCommand.Invalid)
+                flags |= 0x020;
+            if (sidestepCommand != MotionCommand.Invalid && MathF.Abs(sidestepSpeed - 1f) > 1e-4f)
+                flags |= 0x080;
+            if (turnCommand != MotionCommand.Invalid)
+                flags |= 0x100;
+            if (turnCommand != MotionCommand.Invalid && MathF.Abs(turnSpeed - 1f) > 1e-4f)
+                flags |= 0x400;
+
+            writer.WriteUInt32(flags);
+            if ((flags & 0x001) != 0)
+                writer.WriteUInt32((uint)holdKey);
+            if ((flags & 0x002) != 0)
+                writer.WriteUInt32((uint)stance);
+            if ((flags & 0x004) != 0)
+                writer.WriteUInt32((uint)forwardCommand);
+            if ((flags & 0x010) != 0)
+                writer.WriteSingle(forwardSpeed);
+            if ((flags & 0x020) != 0)
+                writer.WriteUInt32((uint)sidestepCommand);
+            if ((flags & 0x080) != 0)
+                writer.WriteSingle(sidestepSpeed);
+            if ((flags & 0x100) != 0)
+                writer.WriteUInt32((uint)turnCommand);
+            if ((flags & 0x400) != 0)
+                writer.WriteSingle(turnSpeed);
+
+            writer.WriteUInt32(position.Cell);
+            writer.WriteSingle(position.Origin.X);
+            writer.WriteSingle(position.Origin.Y);
+            writer.WriteSingle(position.Origin.Z);
+            writer.WriteSingle(position.Orientation.W);
+            writer.WriteSingle(position.Orientation.X);
+            writer.WriteSingle(position.Orientation.Y);
+            writer.WriteSingle(position.Orientation.Z);
+
+            writer.WriteUInt16(sequences.Instance);
+            writer.WriteUInt16(sequences.ServerControlledMove);
+            writer.WriteUInt16(sequences.Teleport);
+            writer.WriteUInt16(sequences.ForcePosition);
+
+            writer.WriteByte((byte)((isGrounded ? 1 : 0) | (isLongJump ? 2 : 0)));
+            writer.Align();
+            return writer.Length;
+        }
+
+        /// <summary>
+        /// Writes a Jump (0xF61B) game action packet matching retail JumpPack::Pack.
+        /// </summary>
+        public static int WriteJump(Span<byte> destination, uint sequence, float extent, Vector3 velocity, WorldPosition position, ObjectSequences sequences)
+        {
+            var writer = new MessageWriter(destination);
+            writer.WriteUInt32((uint)GameMessageOpcode.GameAction);
+            writer.WriteUInt32(sequence);
+            writer.WriteUInt32((uint)GameActionType.Jump);
+
+            writer.WriteSingle(extent);
+            writer.WriteSingle(velocity.X);
+            writer.WriteSingle(velocity.Y);
+            writer.WriteSingle(velocity.Z);
+
+            writer.WriteUInt32(position.Cell);
+            writer.WriteSingle(position.Origin.X);
+            writer.WriteSingle(position.Origin.Y);
+            writer.WriteSingle(position.Origin.Z);
+            writer.WriteSingle(position.Orientation.W);
+            writer.WriteSingle(position.Orientation.X);
+            writer.WriteSingle(position.Orientation.Y);
+            writer.WriteSingle(position.Orientation.Z);
+
+            writer.WriteUInt16(sequences.Instance);
+            writer.WriteUInt16(sequences.ServerControlledMove);
+            writer.WriteUInt16(sequences.Teleport);
+            writer.WriteUInt16(sequences.ForcePosition);
+            writer.Align();
             return writer.Length;
         }
 

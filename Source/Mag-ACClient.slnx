@@ -14,6 +14,10 @@
     <Platform Project="x64" />
   </Project>
   <Project Path="Mag-ACClient.Core/Mag-ACClient.Core.csproj" />
+  <Project Path="Mag-ACClient.Physics/Mag-ACClient.Physics.csproj" />
+  <Project Path="Mag-ACClient.Physics.Tests/Mag-ACClient.Physics.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Mag-ACClient.Core.Tests/Mag-ACClient.Core.Tests.csproj">
     <Platform Project="x64" />
   </Project>

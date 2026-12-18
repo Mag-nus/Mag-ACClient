@@ -814,6 +814,91 @@ namespace ACE.Networking.Client
         }
 
         /// <summary>
+        /// Sends a MoveToState (0xF61C) game action from the graphical client's physics controller.
+        /// </summary>
+        public void SendMoveToState(
+            ACE.Entity.Enum.HoldKey holdKey,
+            ACE.Entity.Enum.MotionStance stance,
+            ACE.Entity.Enum.MotionCommand forwardCommand,
+            float forwardSpeed,
+            ACE.Entity.Enum.MotionCommand sidestepCommand,
+            float sidestepSpeed,
+            ACE.Entity.Enum.MotionCommand turnCommand,
+            float turnSpeed,
+            WorldPosition position,
+            bool grounded,
+            bool isLongJump = false)
+        {
+            ObjectSequences sequences;
+            lock (ownGate)
+            {
+                ownPosition = position;
+                reportedPosition = position;
+                isGrounded = grounded;
+                sequences = ownSequences;
+            }
+
+            Span<byte> message = stackalloc byte[MovementMessages.MaxMoveToStateLength];
+            var sequence = Interlocked.Increment(ref gameActionSequence);
+            var length = MovementMessages.WriteMoveToState(
+                message,
+                sequence,
+                holdKey,
+                stance,
+                forwardCommand,
+                forwardSpeed,
+                sidestepCommand,
+                sidestepSpeed,
+                turnCommand,
+                turnSpeed,
+                position,
+                sequences,
+                grounded,
+                isLongJump);
+            Connection.Send(message.Slice(0, length), GameMessageGroup.WeenieQueue);
+        }
+
+        /// <summary>
+        /// Sends an AutonomousPosition (0xF753) game action from the graphical client's physics controller.
+        /// </summary>
+        public void SendAutonomousPosition(WorldPosition position, bool grounded)
+        {
+            ObjectSequences sequences;
+            lock (ownGate)
+            {
+                ownPosition = position;
+                reportedPosition = position;
+                isGrounded = grounded;
+                sequences = ownSequences;
+            }
+
+            Span<byte> message = stackalloc byte[MovementMessages.PositionReportLength];
+            var sequence = Interlocked.Increment(ref gameActionSequence);
+            var length = MovementMessages.WritePositionReport(message, sequence, position, sequences, grounded);
+            Connection.Send(message.Slice(0, length), GameMessageGroup.WeenieQueue);
+        }
+
+        /// <summary>
+        /// Sends a Jump (0xF61B) game action from the graphical client's physics controller.
+        /// </summary>
+        public void SendJump(float extent, System.Numerics.Vector3 velocity, WorldPosition position)
+        {
+            ObjectSequences sequences;
+            lock (ownGate)
+            {
+                ownPosition = position;
+                reportedPosition = position;
+                isGrounded = false;
+                sequences = ownSequences;
+            }
+
+            Span<byte> message = stackalloc byte[MovementMessages.JumpLength];
+            var sequence = Interlocked.Increment(ref gameActionSequence);
+            var length = MovementMessages.WriteJump(message, sequence, extent, velocity, position, sequences);
+            Connection.Send(message.Slice(0, length), GameMessageGroup.WeenieQueue);
+        }
+
+        /// <summary>
         /// Asks about the character's house and allegiance once its description has arrived, as the retail client's interface does.
         /// retail: CPlayerSystem::InitializePlayer, gmAllegianceUI::RecvNotice_PlayerDescReceived
         /// </summary>

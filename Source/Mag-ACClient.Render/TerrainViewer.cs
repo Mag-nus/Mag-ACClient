@@ -9,6 +9,7 @@ using Silk.NET.OpenGL;
 using Silk.NET.Windowing;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Physics;
 
 namespace Mag_ACClient.Render
 {
@@ -103,6 +104,12 @@ namespace Mag_ACClient.Render
         /// Animated characters or creatures placed in the scene, ticked on every frame.
         /// </summary>
         public List<AnimatedObject> AnimatedObjects { get; } = new List<AnimatedObject>();
+
+        /// <summary>
+        /// Optional playable character controlled with WASD/QE/Shift/Space and followed by <see cref="FollowCamera"/>.
+        /// </summary>
+        public AnimatedObject PlayerVisual;
+        public PhysicsBody PlayerBody;
     }
 
     /// <summary>
@@ -203,6 +210,11 @@ void main()
         private Vector2 lastMouse;
         private bool looking;
         private bool screenshotTaken;
+        private DatWorldCollision worldCollision;
+        private PlayerMovementController playerController;
+        private FollowCamera followCamera;
+        private double elapsedSeconds;
+        private bool wasFirstPersonKey;
 
         public TerrainViewer(TerrainViewerOptions options)
         {
@@ -344,6 +356,15 @@ void main()
             yaw = options.Yaw;
             pitch = options.Pitch;
 
+            if (options.PlayerBody != null)
+            {
+                worldCollision = new DatWorldCollision();
+                playerController = new PlayerMovementController();
+                followCamera = new FollowCamera();
+                followCamera.Update(options.PlayerBody, worldCollision, 0f);
+                position = followCamera.Position;
+            }
+
             if (options.ScreenshotPath == null)
             {
                 input = window.CreateInput();
@@ -352,6 +373,7 @@ void main()
                     mouse.MouseDown += (_, button) => looking |= button == MouseButton.Right;
                     mouse.MouseUp += (_, button) => looking &= button != MouseButton.Right;
                     mouse.MouseMove += OnMouseMove;
+                    mouse.Scroll += (_, scroll) => followCamera?.Zoom(-scroll.Y * 0.5f);
                 }
             }
         }
@@ -374,18 +396,33 @@ void main()
         {
             if (looking)
             {
-                yaw -= (point.X - lastMouse.X) * 0.004f;
-                pitch = Math.Clamp(pitch - (point.Y - lastMouse.Y) * 0.004f, -1.55f, 1.55f);
+                var dx = point.X - lastMouse.X;
+                var dy = point.Y - lastMouse.Y;
+                if (followCamera != null)
+                {
+                    followCamera.YawOffset -= dx * 0.004f;
+                    followCamera.AdjustPitch(-dy * 0.004f);
+                }
+                else
+                {
+                    yaw -= dx * 0.004f;
+                    pitch = Math.Clamp(pitch - dy * 0.004f, -1.55f, 1.55f);
+                }
             }
             lastMouse = point;
         }
 
-        private Vector3 Forward => options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitY, orientation) : new Vector3(MathF.Cos(pitch) * -MathF.Sin(yaw), MathF.Cos(pitch) * MathF.Cos(yaw), MathF.Sin(pitch));
+        private Vector3 Forward => followCamera != null ? followCamera.Forward
+            : options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitY, orientation)
+            : new Vector3(MathF.Cos(pitch) * -MathF.Sin(yaw), MathF.Cos(pitch) * MathF.Cos(yaw), MathF.Sin(pitch));
 
-        private Vector3 Up => options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitZ, orientation) : Vector3.UnitZ;
+        private Vector3 Up => followCamera != null ? followCamera.Up
+            : options.Orientation is Quaternion orientation ? Vector3.Transform(Vector3.UnitZ, orientation)
+            : Vector3.UnitZ;
 
         private void OnUpdate(double deltaTime)
         {
+            elapsedSeconds += deltaTime;
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
@@ -393,6 +430,41 @@ void main()
                 return;
 
             var keyboard = input.Keyboards[0];
+            if (keyboard.IsKeyPressed(Key.Escape))
+                window.Close();
+
+            if (options.PlayerBody != null && playerController != null && followCamera != null)
+            {
+                var vDown = keyboard.IsKeyPressed(Key.V);
+                if (vDown && !wasFirstPersonKey)
+                    followCamera.FirstPerson = !followCamera.FirstPerson;
+                wasFirstPersonKey = vDown;
+
+                var moveInput = new MovementInput
+                {
+                    Forward = (keyboard.IsKeyPressed(Key.W) ? 1 : 0) - (keyboard.IsKeyPressed(Key.S) ? 1 : 0),
+                    Strafe = (keyboard.IsKeyPressed(Key.E) ? 1 : 0) - (keyboard.IsKeyPressed(Key.Q) ? 1 : 0),
+                    Turn = (keyboard.IsKeyPressed(Key.D) ? 1 : 0) - (keyboard.IsKeyPressed(Key.A) ? 1 : 0),
+                    Run = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight),
+                    JumpHeld = keyboard.IsKeyPressed(Key.Space)
+                };
+
+                var sync = playerController.Update(options.PlayerBody, worldCollision, moveInput, (float)deltaTime, elapsedSeconds);
+                if (options.PlayerVisual != null)
+                {
+                    options.PlayerVisual.WorldOrigin = options.PlayerBody.WorldOrigin;
+                    options.PlayerVisual.WorldOrientation = options.PlayerBody.Orientation;
+                    options.PlayerVisual.Indoor = DatWorldCollision.IsIndoor(options.PlayerBody.CellId);
+                    options.PlayerVisual.NoDraw = followCamera.FirstPerson;
+                    if (sync.SendMoveToState && options.PlayerVisual.Motion != null)
+                        options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, sync.ForwardCommand, sync.ForwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
+                }
+
+                followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
+                position = followCamera.Position;
+                return;
+            }
+
             var forward = Forward;
             var right = Vector3.Normalize(Vector3.Cross(forward, Vector3.UnitZ));
             var speed = (keyboard.IsKeyPressed(Key.ShiftLeft) ? 400f : 60f) * (float)deltaTime;
@@ -409,8 +481,6 @@ void main()
                 position += Vector3.UnitZ * speed;
             if (keyboard.IsKeyPressed(Key.Q))
                 position -= Vector3.UnitZ * speed;
-            if (keyboard.IsKeyPressed(Key.Escape))
-                window.Close();
         }
 
         private void OnRender(double deltaTime)

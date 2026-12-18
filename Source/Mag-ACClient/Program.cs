@@ -9,6 +9,7 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 
 namespace Mag_ACClient
@@ -40,6 +41,7 @@ namespace Mag_ACClient
             string spawnClothing = null;
             uint? spawnWeapon = null;
             float spawnTime = 0f;
+            var playMode = false;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
@@ -165,6 +167,9 @@ namespace Mag_ACClient
                     case "--spawn-time":
                         spawnTime = float.Parse(value, CultureInfo.InvariantCulture);
                         break;
+                    case "--play":
+                        playMode = value == "on";
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -263,6 +268,15 @@ namespace Mag_ACClient
                     character.Update(spawnTime);
 
                 options.AnimatedObjects.Add(character);
+                if (playMode)
+                {
+                    var localOrigin = new Vector3(character.WorldOrigin.X - options.BlockX * TerrainBuilder.BlockLength, character.WorldOrigin.Y - options.BlockY * TerrainBuilder.BlockLength, character.WorldOrigin.Z);
+                    var startCell = options.CameraCell != 0 ? options.CameraCell : (uint)(options.BlockX << 24 | options.BlockY << 16 | 1);
+                    var body = new PhysicsBody();
+                    body.Teleport(startCell, localOrigin, character.WorldOrientation, grounded: true);
+                    options.PlayerBody = body;
+                    options.PlayerVisual = character;
+                }
             }
 
             new TerrainViewer(options).Run();
