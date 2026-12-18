@@ -145,5 +145,18 @@ namespace ACE.Networking.Tests
 
             Assert.IsFalse(ServerInfo.TryParse(TestMessages.Interrogation(), out _));
         }
+
+        [TestMethod]
+        public void LoginRequest_WritesCustomClientVersion()
+        {
+            var eor = new byte[256];
+            var eorLen = ACE.Networking.Client.Protocol.LoginRequest.Write(eor, "acct", "pass", 12345u);
+            var custom = new byte[256];
+            var customLen = ACE.Networking.Client.Protocol.LoginRequest.Write(custom, "acct", "pass", 12345u, "c119");
+
+            Assert.AreEqual(eorLen, customLen);
+            Assert.AreEqual("1802", System.Text.Encoding.ASCII.GetString(eor, 2, 4));
+            Assert.AreEqual("c119", System.Text.Encoding.ASCII.GetString(custom, 2, 4));
+        }
     }
 }

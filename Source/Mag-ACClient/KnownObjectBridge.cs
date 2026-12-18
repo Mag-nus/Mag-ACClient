@@ -38,6 +38,27 @@ namespace Mag_ACClient
             }
         }
 
+        public IEnumerable<(uint ObjectId, AnimatedObject Visual)> TrackedRootObjects
+        {
+            get
+            {
+                foreach (var (id, entry) in tracked)
+                    if (entry.ParentId == 0)
+                        yield return (id, entry.Visual);
+            }
+        }
+
+        public bool TryGetVisual(uint objectId, out AnimatedObject visual)
+        {
+            if (tracked.TryGetValue(objectId, out var entry))
+            {
+                visual = entry.Visual;
+                return true;
+            }
+            visual = null;
+            return false;
+        }
+
         public static AppearanceSpec ToAppearanceSpec(ObjectAppearance appearance)
         {
             if (appearance == null)
@@ -165,6 +186,20 @@ namespace Mag_ACClient
                     entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
                     entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                     entry.Visual.Update(dt);
+                }
+        }
+
+        /// <summary>
+        /// Advances position/orientation interpolation for remote root entities without ticking animation (caller ticks <see cref="AnimatedObject.Update"/> once per frame).
+        /// </summary>
+        public void UpdateInterpolators(double dt, uint excludeObjectId = 0)
+        {
+            foreach (var (id, entry) in tracked)
+                if (entry.ParentId == 0 && id != excludeObjectId)
+                {
+                    entry.Interpolator.Update((float)dt);
+                    entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
+                    entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                 }
         }
 

@@ -340,6 +340,17 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("any Magic", ItemAppraisalFormatter.FormatSkillName(43, null, ClientFeatureFlags.CreateCustomDm()));
         }
 
+        [TestMethod]
+        public void HudController_SwitchesAllDockTabsCleanly()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            foreach (var tab in new[] { HudPanelTab.Inventory, HudPanelTab.Paperdoll, HudPanelTab.Spellbook, HudPanelTab.Journal, HudPanelTab.Map, HudPanelTab.Options, HudPanelTab.Social })
+            {
+                hud.SelectTab(tab);
+                Assert.AreEqual(tab, hud.ActiveTab);
+            }
+        }
+
         private static Font MakeTestFont(uint fgTex, uint bgTex, sbyte hBefore, byte width, byte height, sbyte hAfter, sbyte vBefore, uint border)
         {
             using var ms = new MemoryStream();

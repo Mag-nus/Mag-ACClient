@@ -62,6 +62,7 @@ namespace ACE.Networking.Client.Protocol
         private readonly IClientProtocolHost host;
         private readonly string account;
         private readonly string password;
+        private readonly string clientVersion;
         private readonly ILogger logger;
 
         private readonly byte[] sendBuffer = new byte[WireFormat.MaxDatagramSize];
@@ -142,15 +143,16 @@ namespace ACE.Networking.Client.Protocol
         }
 
         /// <exception cref="ArgumentException">The account and password don't fit in a login request.</exception>
-        public ClientProtocol(IClientProtocolHost host, string account, string password, ILogger logger = null)
+        public ClientProtocol(IClientProtocolHost host, string account, string password, ILogger logger = null, string clientVersion = LoginRequest.ClientVersion)
         {
             this.host = host ?? throw new ArgumentNullException(nameof(host));
             this.account = account ?? throw new ArgumentNullException(nameof(account));
             this.password = password ?? throw new ArgumentNullException(nameof(password));
+            this.clientVersion = string.IsNullOrEmpty(clientVersion) ? LoginRequest.ClientVersion : clientVersion;
             this.logger = logger ?? NullLogger.Instance;
 
             // Fails here, not on the first send, if the credentials can't fit.
-            LoginRequest.Write(sendBuffer.AsSpan(WireFormat.HeaderSize), account, password, 0);
+            LoginRequest.Write(sendBuffer.AsSpan(WireFormat.HeaderSize), account, password, 0, this.clientVersion);
         }
 
         public ClientConnectionState State { get; private set; }
@@ -565,7 +567,7 @@ namespace ACE.Networking.Client.Protocol
             // retail: ClientNet::SendLoginRequest.
             // Every header field is zero.
             var writer = new PacketWriter(sendBuffer);
-            writer.WriteLoginRequest(account, password, loginTimestamp);
+            writer.WriteLoginRequest(account, password, loginTimestamp, clientVersion);
             Transmit(writer.Finish(sequence: 0, recipientId: 0, interval: 0, iteration: 0), ServerPort.Primary);
         }
 

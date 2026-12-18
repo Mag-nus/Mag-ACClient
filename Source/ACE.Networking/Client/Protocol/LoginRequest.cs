@@ -30,8 +30,9 @@ namespace ACE.Networking.Client.Protocol
         /// Writes the header and returns its length.
         /// </summary>
         /// <exception cref="ArgumentException">The account and password don't fit in one packet.</exception>
-        public static int Write(Span<byte> destination, string account, string password, uint timestamp)
+        public static int Write(Span<byte> destination, string account, string password, uint timestamp, string clientVersion = ClientVersion)
         {
+            var version = string.IsNullOrEmpty(clientVersion) ? ClientVersion : clientVersion;
             var accountLength = encoding.GetByteCount(account);
             var passwordLength = encoding.GetByteCount(password);
 
@@ -42,14 +43,14 @@ namespace ACE.Networking.Client.Protocol
 
             // Auth type, auth flags, timestamp, account, an empty buffer, then the password buffer.
             var authSize = 12 + String16Size(accountLength) + 4 + 4 + passwordPrefix + passwordLength;
-            var total = String16Size(ClientVersion.Length) + 4 + authSize;
+            var total = String16Size(version.Length) + 4 + authSize;
 
             if (total > destination.Length)
                 throw new ArgumentException("The account and password are too long to fit in a login request.");
 
             destination.Slice(0, total).Clear();
 
-            var offset = WriteString16(destination, ClientVersion);
+            var offset = WriteString16(destination, version);
 
             BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(offset), (uint)authSize);
             BinaryPrimitives.WriteUInt32LittleEndian(destination.Slice(offset + 4), (uint)NetAuthType.AccountPassword);

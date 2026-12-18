@@ -115,15 +115,25 @@ void main()
             public List<Draw>[] Parts;
         }
 
+        private sealed class BlockBucket
+        {
+            public readonly List<Draw> Draws = new List<Draw>();
+            public readonly List<DynamicObject> DynamicObjects = new List<DynamicObject>();
+            public readonly List<PointLight> Lights = new List<PointLight>();
+        }
+
         private readonly GL gl;
         private readonly bool trilinear;
         private readonly uint program;
+        private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
         private readonly List<Draw> viewerIndoorDraws = new List<Draw>();
         private readonly List<Draw> skyDraws = new List<Draw>();
         private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
+        private readonly List<DynamicObject> staticDynamicObjects = new List<DynamicObject>();
         private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
         private readonly List<DynamicObject> viewerIndoorDynamicObjects = new List<DynamicObject>();
+        private readonly Dictionary<(int X, int Y), BlockBucket> blockBuckets = new Dictionary<(int X, int Y), BlockBucket>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
@@ -131,12 +141,15 @@ void main()
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
+        private readonly List<PointLight> staticPointLights = new List<PointLight>();
+        private readonly List<PointLight> viewerIndoorLights = new List<PointLight>();
         private readonly List<PointLight> pointLights = new List<PointLight>();
 
         public void SetPointLights(IEnumerable<PointLight> lights)
         {
-            pointLights.Clear();
-            pointLights.AddRange(lights);
+            staticPointLights.Clear();
+            staticPointLights.AddRange(lights);
+            RebuildBlockLists();
         }
 
         /// <summary>
@@ -146,6 +159,175 @@ void main()
         {
             animatedBuilder = builder;
             animatedObjects.AddRange(objects);
+        }
+
+        /// <summary>
+        /// Replaces the active animated object list and frees GPU buffers for any object (or attached child) no longer live.
+        /// </summary>
+        public void SyncAnimatedObjects(IEnumerable<AnimatedObject> liveObjects)
+        {
+            animatedObjects.Clear();
+            if (liveObjects != null)
+                animatedObjects.AddRange(liveObjects);
+
+            if (animatedCache.Count == 0)
+                return;
+
+            var liveSet = new HashSet<AnimatedObject>();
+            foreach (var obj in animatedObjects)
+                CollectAnimatedTree(obj, liveSet);
+
+            List<AnimatedObject> stale = null;
+            foreach (var cached in animatedCache.Keys)
+                if (!liveSet.Contains(cached))
+                    (stale ??= new List<AnimatedObject>()).Add(cached);
+
+            if (stale != null)
+                foreach (var obj in stale)
+                {
+                    DeleteAnimatedEntry(animatedCache[obj]);
+                    animatedCache.Remove(obj);
+                }
+        }
+
+        private static void CollectAnimatedTree(AnimatedObject obj, HashSet<AnimatedObject> set)
+        {
+            if (obj == null || !set.Add(obj))
+                return;
+
+            foreach (var attached in obj.Children)
+                CollectAnimatedTree(attached.Child, set);
+        }
+
+        /// <summary>
+        /// Uploads and replaces all static draws, dynamic billboard/degrade objects, and point lights belonging to one landblock.
+        /// </summary>
+        public void SetBlockObjects(int blockX, int blockY, IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, IEnumerable<PointLight> lights, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            if (blockBuckets.Remove((blockX, blockY), out var oldBucket))
+                DeleteDraws(oldBucket.Draws);
+
+            var bucket = new BlockBucket();
+            if (objectDraws != null)
+                foreach (var d in objectDraws)
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        bucket.Draws.Add(created);
+                }
+
+            if (dynObjs != null)
+                foreach (var obj in dynObjs)
+                {
+                    bucket.DynamicObjects.Add(obj);
+                    RegisterSharedGfx(obj, buildGfx);
+                }
+
+            if (lights != null)
+                bucket.Lights.AddRange(lights);
+
+            blockBuckets[(blockX, blockY)] = bucket;
+            RebuildBlockLists();
+        }
+
+        /// <summary>
+        /// Frees all GPU buffers and lights owned by a streamed-out landblock.
+        /// </summary>
+        public bool RemoveBlockObjects(int blockX, int blockY)
+        {
+            if (!blockBuckets.Remove((blockX, blockY), out var bucket))
+                return false;
+
+            DeleteDraws(bucket.Draws);
+            RebuildBlockLists();
+            return true;
+        }
+
+        /// <summary>
+        /// Replaces the viewer's current indoor EnvCell draws, dynamic objects, and lights, deleting previous GPU buffers.
+        /// </summary>
+        public void SetViewerIndoor(IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, IEnumerable<PointLight> lights, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            DeleteDraws(viewerIndoorDraws);
+            viewerIndoorDraws.Clear();
+            viewerIndoorDynamicObjects.Clear();
+            viewerIndoorLights.Clear();
+
+            if (objectDraws != null)
+                foreach (var d in objectDraws)
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        viewerIndoorDraws.Add(created);
+                }
+
+            if (dynObjs != null)
+                foreach (var obj in dynObjs)
+                {
+                    viewerIndoorDynamicObjects.Add(obj);
+                    RegisterSharedGfx(obj, buildGfx);
+                }
+
+            if (lights != null)
+                viewerIndoorLights.AddRange(lights);
+
+            RebuildBlockLists();
+        }
+
+        /// <summary>
+        /// Removes all sky draws and scrolling timers before rebuilding sky layers for a new time or day group.
+        /// </summary>
+        public void ClearSky()
+        {
+            DeleteDraws(skyDraws);
+            skyDraws.Clear();
+            texTotals.Clear();
+            texVelocities.Clear();
+        }
+
+        private void RebuildBlockLists()
+        {
+            draws.Clear();
+            draws.AddRange(staticDraws);
+            dynamicObjects.Clear();
+            dynamicObjects.AddRange(staticDynamicObjects);
+            pointLights.Clear();
+            pointLights.AddRange(staticPointLights);
+            pointLights.AddRange(viewerIndoorLights);
+
+            foreach (var bucket in blockBuckets.Values)
+            {
+                draws.AddRange(bucket.Draws);
+                dynamicObjects.AddRange(bucket.DynamicObjects);
+                pointLights.AddRange(bucket.Lights);
+            }
+        }
+
+        private void DeleteDraws(List<Draw> list)
+        {
+            foreach (var draw in list)
+            {
+                gl.DeleteVertexArray(draw.Vao);
+                gl.DeleteBuffer(draw.Vbo);
+            }
+        }
+
+        private void RegisterSharedGfx(DynamicObject obj, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            foreach (var band in obj.Bands)
+            {
+                if (band.GfxId == 0 || sharedGfxDraws.ContainsKey(band.GfxId))
+                    continue;
+
+                var list = new List<Draw>();
+                foreach (var d in buildGfx(band.GfxId))
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        list.Add(created);
+                }
+                sharedGfxDraws[band.GfxId] = list;
+            }
         }
 
         public void SetObjectBuilder(ObjectBuilder builder)
@@ -257,25 +439,14 @@ void main()
         /// </summary>
         public void AddDynamicObjects(IEnumerable<DynamicObject> objects, Func<uint, List<ObjectDraw>> buildGfx, bool viewerIndoor = false)
         {
-            var listTarget = viewerIndoor ? viewerIndoorDynamicObjects : dynamicObjects;
+            var listTarget = viewerIndoor ? viewerIndoorDynamicObjects : staticDynamicObjects;
             foreach (var obj in objects)
             {
                 listTarget.Add(obj);
-                foreach (var band in obj.Bands)
-                {
-                    if (band.GfxId == 0 || sharedGfxDraws.ContainsKey(band.GfxId))
-                        continue;
-
-                    var list = new List<Draw>();
-                    foreach (var d in buildGfx(band.GfxId))
-                    {
-                        var created = CreateDraw(d, null);
-                        if (created != null)
-                            list.Add(created);
-                    }
-                    sharedGfxDraws[band.GfxId] = list;
-                }
+                RegisterSharedGfx(obj, buildGfx);
             }
+            if (!viewerIndoor)
+                RebuildBlockLists();
         }
 
         public int DrawCount => draws.Count;
@@ -312,11 +483,19 @@ void main()
             if (created == null)
                 return;
 
-            (piece == null ? draws : skyDraws).Add(created);
-            if (piece != null && piece.TexVelocity != Vector2.Zero)
+            if (piece == null)
             {
-                texTotals.TryAdd(piece.ModelId, Vector2.Zero);
-                texVelocities[piece.ModelId] = piece.TexVelocity;
+                staticDraws.Add(created);
+                draws.Add(created);
+            }
+            else
+            {
+                skyDraws.Add(created);
+                if (piece.TexVelocity != Vector2.Zero)
+                {
+                    texTotals.TryAdd(piece.ModelId, Vector2.Zero);
+                    texVelocities[piece.ModelId] = piece.TexVelocity;
+                }
             }
         }
 

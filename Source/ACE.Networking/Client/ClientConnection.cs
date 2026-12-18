@@ -85,7 +85,7 @@ namespace ACE.Networking.Client
             if (!(options.SimulatedPacketLoss >= 0 && options.SimulatedPacketLoss <= 1))
                 throw new ArgumentOutOfRangeException(nameof(options), "The simulated packet loss must be from 0 to 1.");
 
-            protocol = new ClientProtocol(this, options.Account, options.Password, this.logger);
+            protocol = new ClientProtocol(this, options.Account, options.Password, this.logger, options.ClientVersion);
         }
 
         public ClientConnectionState State { get; private set; }

@@ -13,7 +13,7 @@ namespace Mag_ACClient.Render
         private readonly GL gl;
         private readonly int size;
         private readonly Func<int, byte[]> merge;
-        private readonly int[] slotOf;
+        private int[] slotOf;
         private readonly int[] owner;
         private readonly long[] lastUse;
         private long frame;
@@ -29,14 +29,18 @@ namespace Mag_ACClient.Render
 
         public int Capacity => owner.Length;
 
-        public SurfaceCache(GL gl, int size, int surfaceCount, int capacity, Func<int, byte[]> merge, bool trilinear)
+        public SurfaceCache(GL gl, int size, int surfaceCount, int capacity, Func<int, byte[]> merge, bool trilinear, bool reserveCapacity = false)
         {
             this.gl = gl;
             this.size = size;
             this.merge = merge;
             slotOf = new int[Math.Max(surfaceCount, 1)];
             System.Array.Fill(slotOf, -1);
-            owner = new int[Math.Max(Math.Min(capacity, surfaceCount), 1)];
+            gl.GetInteger(GetPName.MaxArrayTextureLayers, out var maxArrayLayers);
+            var layerLimit = maxArrayLayers > 0 ? Math.Min(maxArrayLayers, 1024) : 256;
+            var requested = reserveCapacity || surfaceCount <= 0 ? capacity : Math.Min(capacity, surfaceCount);
+            var layers = Math.Clamp(requested, 1, layerLimit);
+            owner = new int[layers];
             System.Array.Fill(owner, -1);
             lastUse = new long[owner.Length];
 
@@ -63,6 +67,9 @@ namespace Mag_ACClient.Render
         /// </summary>
         public bool Ensure(int[] surfaces, ref int budget)
         {
+            foreach (var surface in surfaces)
+                EnsureSlotTable(surface);
+
             foreach (var surface in surfaces)
                 if (slotOf[surface] >= 0)
                     lastUse[slotOf[surface]] = frame;
@@ -113,6 +120,18 @@ namespace Mag_ACClient.Render
             gl.BindTexture(TextureTarget.Texture1D, SlotMap);
             fixed (float* p = map)
                 gl.TexImage1D(TextureTarget.Texture1D, 0, (int)InternalFormat.R32f, (uint)map.Length, 0, PixelFormat.Red, PixelType.Float, p);
+        }
+
+        private void EnsureSlotTable(int surface)
+        {
+            if (surface < slotOf.Length)
+                return;
+
+            var oldLength = slotOf.Length;
+            var newLength = Math.Max(surface + 1, oldLength * 2);
+            System.Array.Resize(ref slotOf, newLength);
+            System.Array.Fill(slotOf, -1, oldLength, newLength - oldLength);
+            dirty = true;
         }
 
         private int FindSlot()

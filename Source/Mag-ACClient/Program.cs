@@ -46,11 +46,23 @@ namespace Mag_ACClient
             var playMode = false;
             var uiMode = false;
             string screenMode = null;
+            string host = null;
+            var port = 9000;
+            string account = null;
+            string password = null;
+            string passwordFile = null;
+            string characterName = null;
+            int? characterIndex = null;
+            double? screenshotAfterSec = null;
+            string screenshotAfterPath = null;
+            var exitAfterScreenshot = false;
+            var radiusSpecified = false;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 2]");
+                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
 
@@ -67,6 +79,7 @@ namespace Mag_ACClient
                         break;
                     case "--radius":
                         options.Radius = int.Parse(value);
+                        radiusSpecified = true;
                         break;
                     case "--pos":
                         options.CameraPosition = ParseVector(value);
@@ -190,6 +203,42 @@ namespace Mag_ACClient
                     case "--screen":
                         screenMode = value.ToLowerInvariant();
                         break;
+                    case "-h":
+                    case "--host":
+                        host = value;
+                        break;
+                    case "-p":
+                    case "--port":
+                        port = int.Parse(value, CultureInfo.InvariantCulture);
+                        break;
+                    case "-a":
+                    case "--account":
+                        account = value;
+                        break;
+                    case "-v":
+                    case "-P":
+                    case "--password":
+                        password = value;
+                        break;
+                    case "--password-file":
+                        passwordFile = value;
+                        break;
+                    case "-c":
+                    case "--character":
+                        characterName = value;
+                        break;
+                    case "-i":
+                    case "--character-index":
+                        characterIndex = int.Parse(value, CultureInfo.InvariantCulture);
+                        break;
+                    case "--screenshot-after":
+                        var sa = value.Split(',', 2);
+                        screenshotAfterSec = double.Parse(sa[0], CultureInfo.InvariantCulture);
+                        screenshotAfterPath = sa[1];
+                        break;
+                    case "--exit-after-screenshot":
+                        exitAfterScreenshot = value == "on";
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -209,6 +258,32 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
+
+            if (!string.IsNullOrEmpty(host) || !string.IsNullOrEmpty(account))
+            {
+                if (string.IsNullOrEmpty(password) && !string.IsNullOrEmpty(passwordFile))
+                    password = File.ReadAllText(passwordFile).Trim();
+                if (!radiusSpecified)
+                    options.Radius = 2;
+
+                var live = new LiveSessionController(new LiveSessionOptions
+                {
+                    Host = string.IsNullOrEmpty(host) ? "127.0.0.1" : host,
+                    Port = port,
+                    Account = account ?? string.Empty,
+                    Password = password ?? string.Empty,
+                    CharacterName = characterName,
+                    CharacterIndex = characterIndex,
+                    Features = options.Features,
+                    ScreenshotAfterSeconds = screenshotAfterSec,
+                    ScreenshotAfterPath = screenshotAfterPath,
+                    ExitAfterScreenshot = exitAfterScreenshot,
+                    Verbose = options.Verbose
+                });
+                live.Attach(options);
+                new TerrainViewer(options).Run();
+                return;
+            }
             if (lightFrom != null)
             {
                 options.Sky = ReadMeasuredSky(lightFrom);

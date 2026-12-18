@@ -31,6 +31,7 @@ namespace Mag_ACClient.Assets
 
         public VisualHookState Hooks { get; } = new VisualHookState();
         public IReadOnlyList<ParticleEmitter> Emitters => emitters;
+        public bool IsActive => scripts.Count > 0 || emitters.Count > 0;
         public Action<uint, float> SoundTriggered { get; set; }
         public Action<Sound> SoundTableTriggered { get; set; }
 

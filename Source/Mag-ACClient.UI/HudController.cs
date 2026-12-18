@@ -14,7 +14,10 @@ namespace Mag_ACClient.UI
         Spellbook = 2,
         Vendor = 3,
         Trade = 4,
-        Map = 5
+        Map = 5,
+        Journal = 6,
+        Options = 7,
+        Social = 8
     }
 
     public readonly record struct HudVitals(
@@ -119,12 +122,22 @@ namespace Mag_ACClient.UI
         private const uint TabSocialId = 0x10000197u;
         private const uint TabMagicId = 0x10000198u;
         private const uint TabCharId = 0x10000199u;
+        private const uint TabJournalId = 0x1000055Au;
         private const uint TabMapId = 0x1000019Au;
+        private const uint TabOptionsId = 0x1000019Bu;
         private const uint TabInventoryId = 0x100001B1u;
+        private const uint ToolbarExamineBtnId = 0x100001A5u;
 
         private const uint PanelsRootId = 0x100005FEu;
         private const uint PanelsBodyId = 0x10000180u;
         private const uint PanelsInventorySlotId = 0x1000018Bu;
+        private const uint PanelsMapSlotId = 0x1000018Cu;
+        private const uint PanelsOptionsSlotId = 0x1000018Du;
+        private const uint PanelsCharSlotId = 0x1000018Eu;
+        private const uint PanelsJournalSlotId = 0x10000559u;
+        private const uint PanelsSocialSlotId = 0x1000018Fu;
+        private const uint PanelsMagicSlotId = 0x10000190u;
+        private const uint SpellbookPageContentId = 0x100002ACu;
         private const uint InventoryTitleId = 0x100001D3u;
         private const uint InventoryContentsTitleId = 0x100001C5u;
         private const uint InventoryItemGridId = 0x100001C6u;
@@ -173,7 +186,9 @@ namespace Mag_ACClient.UI
         private UiElement targetHealthEl;
 
         private UiElement dockPanel;
+        private UiElement panelsBody;
         private UiElement dockContent;
+        private readonly Dictionary<HudPanelTab, UiElement> panelPages = new Dictionary<HudPanelTab, UiElement>();
         private UiElement invTitleEl;
         private UiElement invContentsEl;
         private UiElement invBurdenTextEl;
@@ -218,6 +233,8 @@ namespace Mag_ACClient.UI
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public Action<string> ChatSubmitted { get; set; }
+        public Action ExamineTargetRequested { get; set; }
+        public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLines;
         public string ChatInputText => chatInput.ToString();
@@ -387,8 +404,13 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
                 BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
                 BindTabClick(toolbar, TabMagicId, HudPanelTab.Spellbook);
+                BindTabClick(toolbar, TabJournalId, HudPanelTab.Journal);
                 BindTabClick(toolbar, TabMapId, HudPanelTab.Map);
-                BindTabClick(toolbar, TabSocialId, HudPanelTab.Trade);
+                BindTabClick(toolbar, TabOptionsId, HudPanelTab.Options);
+                BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
+                var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
+                if (examineBtn != null)
+                    examineBtn.Clicked = _ => ExamineTargetRequested?.Invoke();
                 root.AddChild(toolbar);
             }
 
@@ -412,8 +434,21 @@ namespace Mag_ACClient.UI
                 var body = panels.FindById(PanelsBodyId);
                 if (body != null)
                 {
+                    panelsBody = body;
                     foreach (var child in body.Children)
+                    {
                         child.Visible = child.ElementId == PanelsInventorySlotId;
+                        WireDockPageTabsAndClose(child);
+                    }
+
+                    RegisterPanelPage(body, HudPanelTab.Inventory, PanelsInventorySlotId);
+                    RegisterPanelPage(body, HudPanelTab.Paperdoll, PanelsCharSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Spellbook, PanelsMagicSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Journal, PanelsJournalSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Map, PanelsMapSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Options, PanelsOptionsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Social, PanelsSocialSlotId);
+
                     dockContent = body.FindById(PanelsInventorySlotId) ?? body;
                     dockContent.ClipChildren = true;
                     dockContent.PopulateItemListSlots();
@@ -430,6 +465,23 @@ namespace Mag_ACClient.UI
                     invBurdenMeterEl = dockContent.FindById(InventoryBurdenMeterId);
                     invTopContainerEl = dockContent.FindById(InventoryTopContainerId);
                     invItemGridEl = dockContent.FindById(InventoryItemGridId);
+                    if (invItemGridEl != null)
+                    {
+                        for (var i = 0; i < invItemGridEl.Children.Count; i++)
+                        {
+                            var slotIndex = i;
+                            invItemGridEl.Children[i].Clicked = _ => OnInventorySlotClicked(slotIndex);
+                        }
+                    }
+
+                    var spellbookContent = body.FindById(SpellbookPageContentId);
+                    if (spellbookContent != null)
+                    {
+                        spellbookContent.ClipChildren = true;
+                        spellbookContent.PostCustomDraw = DrawSpellbookList;
+                    }
+
+                    mapPanel = body.FindById(PanelsMapSlotId);
                 }
                 root.AddChild(panels);
             }
@@ -507,20 +559,23 @@ namespace Mag_ACClient.UI
                 root.AddChild(trade);
             }
 
-            // Map window 0x21000027 (carries CustomDM Treasure Map tab 0x1000070B/0x1000070C when built into language DAT).
-            var map = UiElement.FromLayoutElement(LayoutMapWindow, MapWindowRootId);
-            if (map != null)
+            // Fallback standalone Map window 0x21000027 if PanelsBody did not provide 0x1000018C.
+            if (mapPanel == null)
             {
-                mapPanel = map;
-                map.AuthoredX = 490;
-                map.AuthoredY = 128;
-                map.LeftEdge = 2;
-                map.TopEdge = 2;
-                map.RightEdge = 1;
-                map.BottomEdge = 1;
-                map.ZLevel = 7;
-                map.Visible = false;
-                root.AddChild(map);
+                var map = UiElement.FromLayoutElement(LayoutMapWindow, MapWindowRootId);
+                if (map != null)
+                {
+                    mapPanel = map;
+                    map.AuthoredX = 490;
+                    map.AuthoredY = 128;
+                    map.LeftEdge = 2;
+                    map.TopEdge = 2;
+                    map.RightEdge = 1;
+                    map.BottomEdge = 1;
+                    map.ZLevel = 7;
+                    map.Visible = false;
+                    root.AddChild(map);
+                }
             }
 
             return true;
@@ -673,9 +728,76 @@ namespace Mag_ACClient.UI
         public void SelectTab(HudPanelTab tab)
         {
             ActiveTab = tab;
+            if (panelsBody != null)
+            {
+                panelPages.TryGetValue(tab, out var target);
+                target ??= dockContent;
+                foreach (var child in panelsBody.Children)
+                    child.Visible = child == target;
+            }
             if (fallbackTabs != null)
                 for (var i = 0; i < fallbackTabs.Length; i++)
                     fallbackTabs[i].BackgroundColor = i == (int)tab ? new UiColor(72, 62, 42, 235) : new UiColor(30, 32, 40, 220);
+        }
+
+        private void RegisterPanelPage(UiElement body, HudPanelTab tab, uint slotElementId)
+        {
+            var page = body.FindById(slotElementId);
+            if (page != null)
+                panelPages[tab] = page;
+        }
+
+        private void WireDockPageTabsAndClose(UiElement page)
+        {
+            // Close button on every retail dock page sits at top-right (~x=276, y=0, type=1).
+            foreach (var child in page.Children)
+                if (child.Type == 1 && child.AuthoredX >= 250 && child.AuthoredY <= 4 && child.AuthoredWidth <= 32)
+                    child.Clicked = _ => ShowPanelsDock = false;
+
+            // Retail tabbed pages (type 0x8) pair top-row tab buttons (type 0xC at y=0) with stacked content sub-pages (y>=20, w>=250).
+            if (page.Type != 0x8u)
+                return;
+
+            var tabButtons = new List<UiElement>();
+            var subPages = new List<UiElement>();
+            foreach (var child in page.Children)
+            {
+                if (child.Type == 0xCu && child.AuthoredY <= 4 && child.AuthoredHeight <= 30)
+                    tabButtons.Add(child);
+                else if (child.AuthoredY >= 20 && child.AuthoredWidth >= 250)
+                    subPages.Add(child);
+            }
+
+            if (tabButtons.Count == 0 || subPages.Count == 0)
+                return;
+
+            tabButtons.Sort((a, b) => a.AuthoredX.CompareTo(b.AuthoredX));
+            subPages.Sort((a, b) => a.UiReadOrder.CompareTo(b.UiReadOrder));
+
+            void ShowSubTab(int activeIdx)
+            {
+                for (var i = 0; i < subPages.Count; i++)
+                    subPages[i].Visible = i == activeIdx;
+            }
+
+            ShowSubTab(0);
+            var pairCount = Math.Min(tabButtons.Count, subPages.Count);
+            for (var i = 0; i < pairCount; i++)
+            {
+                var tabIdx = i;
+                tabButtons[i].Clicked = _ => ShowSubTab(tabIdx);
+            }
+        }
+
+        private void OnInventorySlotClicked(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= inventoryItems.Count)
+                return;
+
+            for (var i = 0; i < inventoryItems.Count; i++)
+                inventoryItems[i].Selected = i == slotIndex;
+
+            InventoryItemClicked?.Invoke(inventoryItems[slotIndex]);
         }
 
         public void AddChatMessage(string text, UiColor? color = null)
@@ -683,9 +805,16 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text))
                 return;
 
-            chatLines.Add((text, color ?? new UiColor(230, 230, 230, 255)));
-            if (chatLines.Count > 200)
-                chatLines.RemoveAt(0);
+            var c = color ?? new UiColor(230, 230, 230, 255);
+            var lines = text.Replace("\r", string.Empty).Split('\n');
+            foreach (var raw in lines)
+            {
+                if (string.IsNullOrWhiteSpace(raw) && lines.Length > 1)
+                    continue;
+                chatLines.Add((raw, c));
+                if (chatLines.Count > 200)
+                    chatLines.RemoveAt(0);
+            }
             chatScroll = 0;
         }
 
@@ -749,12 +878,23 @@ namespace Mag_ACClient.UI
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
-            hit.Clicked?.Invoke(hit);
-            if (hit.Draggable && !LockUi)
+            for (var cur = hit; cur != null; cur = cur.Parent)
+                if (cur.Clicked != null)
+                {
+                    cur.Clicked(cur);
+                    break;
+                }
+
+            if (!LockUi)
             {
-                draggingElement = hit;
-                dragOffsetX = x - hit.Bounds.X;
-                dragOffsetY = y - hit.Bounds.Y;
+                for (var cur = hit; cur != null; cur = cur.Parent)
+                    if (cur.Draggable)
+                    {
+                        draggingElement = cur;
+                        dragOffsetX = x - cur.Bounds.X;
+                        dragOffsetY = y - cur.Bounds.Y;
+                        break;
+                    }
             }
             return true;
         }
@@ -904,12 +1044,13 @@ namespace Mag_ACClient.UI
 
             if (dockPanel != null && RetailLayoutsLoaded)
             {
-                dockPanel.Visible = ShowPanelsDock && ActiveTab != HudPanelTab.Map;
+                dockPanel.Visible = ShowPanelsDock;
                 SyncInventoryElements();
             }
             if (mapPanel != null)
             {
-                mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
+                if (panelsBody == null)
+                    mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
                 SyncTreasureMapElements();
             }
 
@@ -1206,17 +1347,29 @@ namespace Mag_ACClient.UI
                 return;
 
             var lineH = Math.Max(12, font.LineHeight);
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
             var availableH = Math.Max(0, el.Bounds.Height - 4);
-            var maxVisible = Math.Max(1, availableH / lineH);
             var end = Math.Max(0, chatLines.Count - chatScroll);
-            var start = Math.Max(0, end - maxVisible);
 
-            var y = el.Bounds.Y + 2;
-            for (var i = start; i < end; i++)
+            // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
+            var visible = new List<(string Text, UiColor Color, int Height)>();
+            var usedH = 0;
+            for (var i = end - 1; i >= 0; i--)
             {
                 var (text, color) = chatLines[i];
-                font.EmitText(list, text, el.Bounds.X + 4, y, Math.Max(0, el.Bounds.Width - 8), color, null, clip);
-                y += lineH;
+                var h = Math.Max(lineH, font.Measure(text, maxW).Height);
+                if (visible.Count > 0 && usedH + h > availableH)
+                    break;
+                visible.Add((text, color, h));
+                usedH += h;
+            }
+
+            var y = el.Bounds.Y + 2;
+            for (var i = visible.Count - 1; i >= 0; i--)
+            {
+                var (text, color, h) = visible[i];
+                font.EmitText(list, text, el.Bounds.X + 4, y, maxW, color, null, clip);
+                y += h;
             }
         }
 

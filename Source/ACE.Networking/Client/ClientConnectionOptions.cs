@@ -24,6 +24,11 @@ namespace ACE.Networking.Client
         public required string Password { get; init; }
 
         /// <summary>
+        /// The client version sent in the login request ("1802" for retail EoR, "c119" for CustomDM).
+        /// </summary>
+        public string ClientVersion { get; init; } = Protocol.LoginRequest.ClientVersion;
+
+        /// <summary>
         /// The local UDP port to use, or 0 to let the system choose.
         /// </summary>
         public int LocalPort { get; init; }

@@ -66,11 +66,11 @@ namespace ACE.Networking.Client.Protocol
         /// <summary>
         /// The login header takes the rest of the packet, so nothing else can be added.
         /// </summary>
-        public void WriteLoginRequest(string account, string password, uint timestamp)
+        public void WriteLoginRequest(string account, string password, uint timestamp, string clientVersion = LoginRequest.ClientVersion)
         {
             Debug.Assert(Flags == PacketHeaderFlags.None);
 
-            var size = LoginRequest.Write(buffer.Slice(length, WireFormat.MaxPayloadSize), account, password, timestamp);
+            var size = LoginRequest.Write(buffer.Slice(length, WireFormat.MaxPayloadSize), account, password, timestamp, clientVersion);
             End(Begin(PacketHeaderFlags.LoginRequest, size));
         }
 

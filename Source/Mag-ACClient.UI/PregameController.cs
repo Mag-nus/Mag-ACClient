@@ -13,7 +13,7 @@ namespace Mag_ACClient.UI
         Disconnected = 2
     }
 
-    public readonly record struct CharacterSlotInfo(uint CharacterId, string Name, int WireSlot);
+    public readonly record struct CharacterSlotInfo(uint CharacterId, string Name, int WireSlot, uint SecondsGreyedOut = 0);
 
     /// <summary>
     /// Mounts and drives retail pre-game DAT layouts: Login/Splash (0x21000000), Character Select (0x21000004), and Disconnected (0x21000002),
@@ -33,6 +33,10 @@ namespace Mag_ACClient.UI
         private const uint LoginPatchMeterId = 0x1000041Fu;
         private const uint LoginConnectTextId = 0x10000420u;
         private const uint LoginPatchTextId = 0x10000421u;
+
+        private const uint DisconnectedRootId = 0x10000416u;
+        private const uint DisconnectedTextId = 0x10000417u;
+        private const uint DisconnectedQuitBtnId = 0x10000418u;
 
         private const uint CharSelectRootId = 0x1000039Au;
         private const uint CharSelectWorldNameId = 0x1000039Bu;
@@ -56,6 +60,8 @@ namespace Mag_ACClient.UI
         private int designHeight = 600;
         private int viewportWidth = 800;
         private int viewportHeight = 600;
+        private int lastClickedRowIndex = -1;
+        private long lastRowClickTicks;
         private Func<uint, UiFont> currentFontResolver;
 
         private UiElement connectMeterEl;
@@ -86,6 +92,7 @@ namespace Mag_ACClient.UI
         public Action<CharacterSlotInfo> EnterWorldRequested { get; set; }
         public Action CreateCharacterRequested { get; set; }
         public Action<CharacterSlotInfo> DeleteCharacterRequested { get; set; }
+        public Action<CharacterSlotInfo> RestoreCharacterRequested { get; set; }
         public Action ExitRequested { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
 
@@ -96,7 +103,7 @@ namespace Mag_ACClient.UI
             var (layoutId, rootElementId) = mode switch
             {
                 PregameScreenMode.CharacterSelect => (LayoutCharSelect, CharSelectRootId),
-                PregameScreenMode.Disconnected => (LayoutDisconnected, 0u),
+                PregameScreenMode.Disconnected => (LayoutDisconnected, DisconnectedRootId),
                 _ => (LayoutLogin, LoginRootId)
             };
 
@@ -117,7 +124,16 @@ namespace Mag_ACClient.UI
 
         private void BindRetailElements()
         {
-            if (Mode == PregameScreenMode.Login || Mode == PregameScreenMode.Disconnected)
+            if (Mode == PregameScreenMode.Disconnected)
+            {
+                statusTextEl = root.FindById(DisconnectedTextId) ?? root.FindById(LoginConnectTextId);
+                var quitBtn = root.FindById(DisconnectedQuitBtnId) ?? root.FindById(LoginCancelBtnId);
+                if (quitBtn != null)
+                    quitBtn.Clicked = _ => ExitRequested?.Invoke();
+                return;
+            }
+
+            if (Mode == PregameScreenMode.Login)
             {
                 connectMeterEl = root.FindById(LoginConnectMeterId);
                 patchMeterEl = root.FindById(LoginPatchMeterId);
@@ -140,13 +156,20 @@ namespace Mag_ACClient.UI
             // Retail gmCharacterManagementUI::UpdateButtons shows Restore only for characters pending deletion; Delete is active otherwise.
             restoreBtnEl = root.FindById(CharSelectRestoreBtnId);
             if (restoreBtnEl != null)
+            {
                 restoreBtnEl.Visible = false;
+                restoreBtnEl.Clicked = _ =>
+                {
+                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut > 0)
+                        RestoreCharacterRequested?.Invoke(c);
+                };
+            }
 
             deleteBtnEl = root.FindById(CharSelectDeleteBtnId);
             if (deleteBtnEl != null)
                 deleteBtnEl.Clicked = _ =>
                 {
-                    if (SelectedCharacter is CharacterSlotInfo c)
+                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut == 0)
                         DeleteCharacterRequested?.Invoke(c);
                 };
 
@@ -154,7 +177,7 @@ namespace Mag_ACClient.UI
             if (enterBtnEl != null)
                 enterBtnEl.Clicked = _ =>
                 {
-                    if (SelectedCharacter is CharacterSlotInfo c)
+                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut == 0)
                         EnterWorldRequested?.Invoke(c);
                 };
 
@@ -223,6 +246,16 @@ namespace Mag_ACClient.UI
             SelectedRowIndex = sortedCharacters.Count > 0 ? 0 : -1;
         }
 
+        public void MarkCharacterRestored(uint characterId)
+        {
+            for (var i = 0; i < sortedCharacters.Count; i++)
+                if (sortedCharacters[i].CharacterId == characterId)
+                {
+                    sortedCharacters[i] = sortedCharacters[i] with { SecondsGreyedOut = 0 };
+                    break;
+                }
+        }
+
         /// <summary>
         /// Retail gmCharacterManagementUI::RebuildCharacterList row height formula: max(H / max(allowed, count), H / 0x14).
         /// </summary>
@@ -274,6 +307,14 @@ namespace Mag_ACClient.UI
                 patchTextEl.Text = PatchStatusMessage;
             if (worldNameEl != null)
                 worldNameEl.Text = WorldName;
+            if (Mode == PregameScreenMode.CharacterSelect)
+            {
+                var pendingDelete = SelectedCharacter is CharacterSlotInfo sel && sel.SecondsGreyedOut > 0;
+                if (restoreBtnEl != null)
+                    restoreBtnEl.Visible = pendingDelete;
+                if (deleteBtnEl != null)
+                    deleteBtnEl.Visible = !pendingDelete;
+            }
 
             Layout(viewportWidth, viewportHeight);
 
@@ -307,18 +348,40 @@ namespace Mag_ACClient.UI
                 {
                     var idx = (y - charListEl.Bounds.Y) / rowH;
                     if (idx >= 0 && idx < sortedCharacters.Count)
+                    {
+                        var nowTicks = Environment.TickCount64;
+                        var isDoubleClick = idx == lastClickedRowIndex && nowTicks - lastRowClickTicks <= 450;
+                        lastClickedRowIndex = idx;
+                        lastRowClickTicks = nowTicks;
                         SelectedRowIndex = idx;
+                        if (isDoubleClick && sortedCharacters[idx].SecondsGreyedOut == 0)
+                            EnterWorldRequested?.Invoke(sortedCharacters[idx]);
+                    }
                 }
             }
 
-            hit.Clicked?.Invoke(hit);
+            for (var cur = hit; cur != null; cur = cur.Parent)
+                if (cur.Clicked != null)
+                {
+                    cur.Clicked(cur);
+                    break;
+                }
             return hit != root;
         }
 
         public void HandleMouseUp() { }
         public void HandleMouseMove(int x, int y) { }
         public bool HandleScroll(int x, int y, int delta) => false;
-        public bool HandleChar(char c) => false;
+
+        public bool HandleChar(char c)
+        {
+            if (Mode == PregameScreenMode.CharacterSelect && (c == '\r' || c == '\n') && SelectedCharacter is CharacterSlotInfo sel && sel.SecondsGreyedOut == 0)
+            {
+                EnterWorldRequested?.Invoke(sel);
+                return true;
+            }
+            return false;
+        }
 
         private void DrawCharacterRows(UiElement el, UiDrawList list, UiRect clip)
         {
@@ -328,6 +391,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var textColor = new UiColor(235, 235, 225, 255);
+            var deletedColor = new UiColor(150, 140, 130, 255);
             for (var i = 0; i < sortedCharacters.Count; i++)
             {
                 var y = el.Bounds.Y + i * rowH;
@@ -344,7 +408,8 @@ namespace Mag_ACClient.UI
                         list.AddImage(RowSelectedBottomId, new UiRect(el.Bounds.X, y + rowH - 4, el.Bounds.Width, 4), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 }
 
-                font?.EmitText(list, sortedCharacters[i].Name, el.Bounds.X + 4, y + Math.Max(0, (rowH - font.LineHeight) / 2), Math.Max(0, el.Bounds.Width - 8), textColor, null, clip, oneLine: true);
+                var rowColor = sortedCharacters[i].SecondsGreyedOut > 0 ? deletedColor : textColor;
+                font?.EmitText(list, sortedCharacters[i].Name, el.Bounds.X + 4, y + Math.Max(0, (rowH - font.LineHeight) / 2), Math.Max(0, el.Bounds.Width - 8), rowColor, null, clip, oneLine: true);
             }
         }
     }
