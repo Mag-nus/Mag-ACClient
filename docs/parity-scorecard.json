@@ -1,0 +1,434 @@
+{
+  "about": "End-of-Retail (EoR, 11.6096) parity scorecard for Mag-ACClient. Verdict scale: missing | stub | partial | close | match | deliberate-divergence. Seeded 2026-12-18 at commit d5c2ceb.",
+  "baselineCommit": "d5c2ceb",
+  "target": "End-of-Retail (11.6096) on EoR DATs against upstream ACE-EoR (UDP 9010)",
+  "deliberateDivergences": [
+    {
+      "id": "DD-001",
+      "title": "Borderless world window option in core",
+      "reason": "Modern display ergonomics without exclusive fullscreen mode-switching; stock retail fullscreen crashes or alters desktop layout."
+    }
+  ],
+  "items": [
+    {
+      "id": "preworld-loading",
+      "name": "Connecting / DAT patching splash",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "No gmDataPatchUI splash layout (0x21000000) during logon/DDD handshake."
+      ]
+    },
+    {
+      "id": "preworld-login",
+      "name": "Login screen",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "partial",
+      "evidence": "PregameController 0x1000041A",
+      "gaps": [
+        "Needs pixel-verified EoR A/B comparison, error states, and keyboard tab/enter polish."
+      ]
+    },
+    {
+      "id": "preworld-char-select",
+      "name": "Character select & delete/restore",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "partial",
+      "evidence": "PregameController 0x1000039A, live login verified",
+      "gaps": [
+        "Needs EoR A/B comparison, world announcements, delete countdown timer formatting, and clean second-login teardown check."
+      ]
+    },
+    {
+      "id": "preworld-char-create",
+      "name": "Character creation (all pages + 3D preview)",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Character creation screens, heritage/profession/attribute/skill/appearance/start-town flow and 3D figure preview not implemented."
+      ]
+    },
+    {
+      "id": "preworld-portal-space",
+      "name": "Portal space transition & overlay",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "missing",
+      "evidence": "Wave 1 rendering audit (P0 #5)",
+      "gaps": [
+        "No 3D portal tunnel (0x02000306 / 0x030005AC at 40 fps), no EnterPortalMode/ExitPortalMode handling, no audio 0x0A000316, no load gate or portal HUD/spew state."
+      ]
+    },
+    {
+      "id": "world-town-day",
+      "name": "Outdoor world by day (terrain, buildings, scenery, sky, lighting)",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "close",
+      "evidence": "docs/Mag-ACClient-comparison-harness.md EoR Holtburg captures (94-100% within 24)",
+      "gaps": [
+        "Verify water rendering/shorelines, weather layers, dynamic lighting, and building interior visibility from outside."
+      ]
+    },
+    {
+      "id": "world-night",
+      "name": "Outdoor world at night & day/night transitions",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "close",
+      "evidence": "EoR night day-group 16 captures (83.9-93.2% within 24); Wave 1 rendering audit (P0 #6, P1)",
+      "gaps": [
+        "Live sky frozen at Day Group 0, Noon 0.5f (no GameTime sync / calendar day-group hash / continuous cycle).",
+        "Cloud double-blending, rain cloud additive override, UV scroll reset on UpdateSky, missing sky scripts, and dynamic point lights at night."
+      ]
+    },
+    {
+      "id": "world-dungeon",
+      "name": "Dungeon & building interiors (EnvCells, portals, point lights)",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "partial",
+      "evidence": "EoR baseline capture on 00660100; Wave 1 rendering audit (P0 #1-4, P1)",
+      "gaps": [
+        "SeenOutside indoor depth clear runs after animatedObjects/particles, burying entities inside town buildings.",
+        "No portal-clipped indoor/outdoor visibility or portal depth-stamping; player cell used as render root instead of realized viewer cell.",
+        "Outdoor objects/lights leak into enclosed dungeons (objectLayer buckets not cleared on indoorOnly transition).",
+        "Missing viewer light in SeenOutside, cross-room light bleed, dynamic lights, and retained indoor fog."
+      ]
+    },
+    {
+      "id": "world-entities",
+      "name": "Characters, creatures, items, animations & particles",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "partial",
+      "evidence": "M3/M6; Wave 1 rendering & physics audits (P0 #7-10, P1)",
+      "gaps": [
+        "DefaultScripts & DefaultAnimations never run (torches, hearths, portals, flaming weapons static).",
+        "Server PlacementId/AnimationFrame ignored (held items stuck in Resting 0x65); PhysicsState.NoDraw ignored.",
+        "PhysicsScriptRunner.Hooks disconnected (no materialize/fade) & ParticleEmitter.PartIndex ignored (attaches to root).",
+        "Remote MoveTo*/TurnTo* entities frozen in Ready; AnimatedObject locked to degrade level 0; non-cyclic anims snap back instead of holding last frame; PFID_P8 palette indexing & precedence bugs."
+      ]
+    },
+    {
+      "id": "flow-movement",
+      "name": "Movement & physics (walk/run/jump/turn, slopes, collision, rollbacks)",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "partial",
+      "evidence": "Wave 1 physics audit (8 P0, 7 P1, 7 P2); EoR shadow baseline captured",
+      "gaps": [
+        "No outdoor static building/object/scenery/resident collision; indoor uses drawing polygons & vertex AABB instead of PhysicsPolygons/PhysicsBSP/CellBSP + multi-cell doorway straddling.",
+        "Hardcoded RunSkill=200/JumpSkill=200/BurdenLoad=0/Stance in PlayerMovementController instead of reading CharacterState.",
+        "ForcePosition rollbacks ignored; MoveTo/TurnTo, 0xF619, and 0xF74E dropped; teleport placement race.",
+        "Run default inverted (walks by default); Jump/sync wire bugs; no 30 Hz physics gate; remote locomotion lacks retail InterpolationManager/StickyManager/ConstraintManager."
+      ]
+    },
+    {
+      "id": "flow-camera",
+      "name": "Camera & world input (3rd person, in-head, mouse-look, collision, picking)",
+      "tier": 1,
+      "wave": 1,
+      "verdict": "partial",
+      "evidence": "Wave 1 camera & input audit (7 P0, P1s)",
+      "gaps": [
+        "Right-drag orbits YawOffset without turning player body, never locks/hides cursor, ignores middle-look, leaks through HUD.",
+        "World click lacks double-click Use, right-click Examine, self-selection, and mesh/BSP/occluded picking (uses unoccluded 0.85 m sphere).",
+        "Non-retail keys (Q/E strafe collides with Autorun/Examine; no arrows/Z/C/Alt+A/D), sticky ChatFocused on Enter, zero selection keys or Vivid Targeting Indicator.",
+        "FollowCamera stiffness ~3x too stiff, no rotation smoothing, outdoor collision ignores buildings, indoor never crosses portals; no custom DAT cursors/hover; wrong FOV/clip (60 deg fixed)."
+      ]
+    },
+    {
+      "id": "hud-whole-screen",
+      "name": "In-world HUD whole screen (vitals, radar, chat, toolbar, dock)",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "partial",
+      "evidence": "M5/M7 EoR floaty layouts mounted (0x2100006C..74)",
+      "gaps": [
+        "Pixel-verified EoR A/B comparison across resolutions, drag/resize/snap persistence, tooltips, screen notices, and confirmation dialogs."
+      ]
+    },
+    {
+      "id": "panel-chat",
+      "name": "Chat windows, tabs, channels, links & slash commands",
+      "tier": 1,
+      "wave": 2,
+      "verdict": "partial",
+      "evidence": "Single chat window with bottom-up wrapping in HudController",
+      "gaps": [
+        "Multiple chat windows/tabs, full retail channel colors, clickable links/tells, input history, and local slash commands."
+      ]
+    },
+    {
+      "id": "panel-inventory",
+      "name": "Inventory, side packs & paperdoll",
+      "tier": 1,
+      "wave": 3,
+      "verdict": "partial",
+      "evidence": "ItemList slots + ItemIconComposite mounted",
+      "gaps": [
+        "Full drag-and-drop (ground/packs/paperdoll/shortcuts), stack split/merge, equip/unequip rules, busy-state checks, and burden/encumbrance display."
+      ]
+    },
+    {
+      "id": "flow-combat",
+      "name": "Melee & missile combat (bar, stance, targeting, damage text, death)",
+      "tier": 1,
+      "wave": 3,
+      "verdict": "stub",
+      "evidence": "Combat.FireMissile / Core melee actions",
+      "gaps": [
+        "Combat stance toggle, combat bar (height/power charge/auto-repeat), targeting indicator/cycling, damage text, and death/respawn flow."
+      ]
+    },
+    {
+      "id": "flow-magic",
+      "name": "Spellcasting (spellbar, casting, projectiles, buffs/enchantments)",
+      "tier": 1,
+      "wave": 3,
+      "verdict": "stub",
+      "evidence": "Combat.CastSpell wired in Core",
+      "gaps": [
+        "Spellbar tabs I-VII, casting windup/fizzle/cooldowns/gestures, projectiles, active enchantments/buff bar with timers, and endowment casting."
+      ]
+    },
+    {
+      "id": "flow-audio",
+      "name": "Audio (UI, combat, spells, footsteps, ambient & music)",
+      "tier": 1,
+      "wave": 4,
+      "verdict": "partial",
+      "evidence": "M6/M7 OpenAL 16-voice engine, SoundTableResolver, AudioTriggerController",
+      "gaps": [
+        "Verify spatial attenuation, ambient terrain/storm/portal loops, combat/spell/UI triggers, volume sliders, and mute."
+      ]
+    },
+    {
+      "id": "panel-character",
+      "name": "Character panel (attributes, skills, titles, augmentations, XP spend)",
+      "tier": 1,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "Dock page 0x1000018E mounts",
+      "gaps": [
+        "Populate attributes/vitals/skills (base + buffed), XP spending & skill training, titles, augmentations, and stats sub-tabs."
+      ]
+    },
+    {
+      "id": "panel-magic",
+      "name": "Spellbook & components panel",
+      "tier": 2,
+      "wave": 3,
+      "verdict": "partial",
+      "evidence": "Dock page 0x10000190 + SpellbookEntry list",
+      "gaps": [
+        "School/level filtering, component counts & restock, drag-to-spellbar, and spell research."
+      ]
+    },
+    {
+      "id": "flow-examine",
+      "name": "Examine / appraisal panel & tooltips",
+      "tier": 2,
+      "wave": 3,
+      "verdict": "partial",
+      "evidence": "ItemAppraisalFormatter + floaty examine panel",
+      "gaps": [
+        "Verify complete EoR examine lines for weapons, armor, creatures, players, portals, scrolls, books, salvage, and hover tooltips."
+      ]
+    },
+    {
+      "id": "flow-npc-interaction",
+      "name": "NPC use/talk/give, doors, portals & lifestones",
+      "tier": 2,
+      "wave": 3,
+      "verdict": "stub",
+      "evidence": "Core ItemUse exists; world click currently selects/examines",
+      "gaps": [
+        "Double-click use, approach-to-use, drag-to-give, door open/close physics & visuals, portal/lifestone activation."
+      ]
+    },
+    {
+      "id": "flow-containers",
+      "name": "Chests, corpses & ground containers",
+      "tier": 2,
+      "wave": 3,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "External container open/close panel, view contents, take/put/split items, auto-close on move away."
+      ]
+    },
+    {
+      "id": "flow-vendor",
+      "name": "Vendor buy & sell",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "RetailPanels vendor layout stub",
+      "gaps": [
+        "Buy/sell baskets, stock filtering, price display, alternate currency, and transaction updates."
+      ]
+    },
+    {
+      "id": "flow-trade",
+      "name": "Secure player-to-player trade",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "RetailPanels trade layout stub",
+      "gaps": [
+        "Trade invite/window, item offer/clear, accept/unaccept lock-reset, and completion."
+      ]
+    },
+    {
+      "id": "panel-social",
+      "name": "Social panel (fellowship, allegiance, friends, squelch)",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "Dock page 0x1000018F mounts",
+      "gaps": [
+        "Wire fellowship vitals/XP share/recruit, allegiance hierarchy/oath, friends online status, and squelch list."
+      ]
+    },
+    {
+      "id": "panel-options",
+      "name": "Options panels & UserPreferences.ini persistence",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "Dock page 0x1000018D mounts",
+      "gaps": [
+        "Graphics, Sound, Character, Chat, and Keyboard configuration tabs + load/save preferences."
+      ]
+    },
+    {
+      "id": "panel-map",
+      "name": "World map, waypoints & dungeon fog-of-war map",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "Dock page 0x1000018C mounts",
+      "gaps": [
+        "Dereth map pan/zoom, player marker, saved pins/waypoints, and indoor dungeon map."
+      ]
+    },
+    {
+      "id": "flow-death-vitae",
+      "name": "Death, respawn, vitae & corpse recovery",
+      "tier": 2,
+      "wave": 3,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Death notification/animation, lifestone portal respawn, vitae indicator/penalty display, corpse radar/loot."
+      ]
+    },
+    {
+      "id": "flow-advancement",
+      "name": "Character advancement (XP spend, training, level-up, augmentations)",
+      "tier": 2,
+      "wave": 4,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Spend unassigned XP on attributes/vitals/skills, train/specialize skills, level-up effects/notices."
+      ]
+    },
+    {
+      "id": "flow-quests-contracts",
+      "name": "Journal, quests & contracts tracker",
+      "tier": 3,
+      "wave": 4,
+      "verdict": "stub",
+      "evidence": "Dock page 0x10000559 mounts",
+      "gaps": [
+        "Contract list, repeat/completion timers, active contract tracking, and journal notes."
+      ]
+    },
+    {
+      "id": "flow-salvage-tinker",
+      "name": "Salvaging & tinkering",
+      "tier": 3,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Salvage panel (ust), combine/apply salvage, tinkering confirmation & result feedback."
+      ]
+    },
+    {
+      "id": "flow-housing",
+      "name": "Housing & slumlord",
+      "tier": 3,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "House panel permissions/guests/maintenance, slumlord buy/rent UI, and house hooks."
+      ]
+    },
+    {
+      "id": "flow-barber",
+      "name": "Barber (gmBarberUI)",
+      "tier": 3,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Barber appearance editing UI, 3D preview, and FinishBarber submission."
+      ]
+    },
+    {
+      "id": "flow-books-minigames",
+      "name": "Books, inscribing & chess minigame",
+      "tier": 3,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Book reader/editor (gmBookUI), item inscriptions, and chess board UI (gmMiniGameUI)."
+      ]
+    },
+    {
+      "id": "flow-pk",
+      "name": "PK / PKL / PvP indicators & combat",
+      "tier": 3,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "PK/PKL/NPK name colors, radar blips, altars/confirmations, and PvP combat rules."
+      ]
+    },
+    {
+      "id": "flow-remote-network",
+      "name": "Network resilience & long-session soak (loss, jitter, leaks)",
+      "tier": 1,
+      "wave": 5,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Packet loss/jitter testing, reconnect/disconnect recovery, and GPU/RAM leak soak testing."
+      ]
+    },
+    {
+      "id": "flow-first-hour",
+      "name": "End-to-end First Hour playthrough (EoR)",
+      "tier": 1,
+      "wave": 4,
+      "verdict": "missing",
+      "evidence": "",
+      "gaps": [
+        "Full unassisted playthrough from character creation through combat, magic, looting, vendor, death, and relog."
+      ]
+    }
+  ]
+}
