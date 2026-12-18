@@ -157,52 +157,60 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public int TextureDetail;
 
+        /// <summary>
+        /// When true (CustomDM 2005 TileCSI/MergeTexture patch), lower landscape detail rescales base and overlay textures across the tile instead of stock EoR's top-left crop.
+        /// </summary>
+        public bool Use2005TextureRescaling;
+
         private static readonly int[] TextureShifts = { 0, 1, 2, 4 };
 
         private byte[] Merge(CellSurface surface, int size)
         {
             var merged = new byte[size * size * 4];
             var (baseRgba, baseWidth, baseHeight, baseTiling) = colors[surface.Base];
-            Tile(merged, size, baseRgba, baseWidth, baseHeight, (int)baseTiling);
+            Tile(merged, size, baseRgba, baseWidth, baseHeight, (int)baseTiling, Use2005TextureRescaling);
 
             for (var i = 0; i < surface.Overlays.Length; i++)
                 if (surface.Overlays[i] >= 0)
-                    MergeOverlay(merged, size, alphas[surface.OverlayAlphas[i]], surface.OverlayRotations[i], colors[surface.Overlays[i]]);
+                    MergeOverlay(merged, size, alphas[surface.OverlayAlphas[i]], surface.OverlayRotations[i], colors[surface.Overlays[i]], Use2005TextureRescaling);
 
             if (surface.Road >= 0)
                 for (var i = 0; i < surface.RoadAlphas.Length; i++)
                     if (surface.RoadAlphas[i] >= 0)
-                        MergeOverlay(merged, size, alphas[surface.RoadAlphas[i]], surface.RoadRotations[i], colors[surface.Road]);
+                        MergeOverlay(merged, size, alphas[surface.RoadAlphas[i]], surface.RoadRotations[i], colors[surface.Road], Use2005TextureRescaling);
 
             return merged;
         }
 
         /// <summary>
-        /// The texture repeated tiling times across the cell, sampled by integer stride without filtering (the 2005 tile sampling,
-        /// which at the full merge size is the same as the stock client's).
+        /// Tiles the base terrain texture into the merged buffer. At full merge size stock EoR and 2005 sampling match;
+        /// at lower detail, <paramref name="rescale2005"/> strides across the whole texture instead of cropping the top-left corner.
         /// </summary>
-        private static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling)
+        internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling, bool rescale2005 = false)
         {
             tiling = Math.Max(tiling, 1);
+            var stepX = rescale2005 ? Math.Max(1, tiling * width / size) : 1;
+            var stepY = rescale2005 ? Math.Max(1, tiling * height / size) : 1;
             Parallel.For(0, size, y =>
             {
-                var sourceY = y * tiling * height / size % height;
+                var sourceY = (y * stepY) % height;
                 for (var x = 0; x < size; x++)
-                    Buffer.BlockCopy(rgba, (sourceY * width + x * tiling * width / size % width) * 4, merged, (y * size + x) * 4, 4);
+                    Buffer.BlockCopy(rgba, (sourceY * width + (x * stepX) % width) * 4, merged, (y * size + x) * 4, 4);
             });
         }
 
         /// <summary>
-        /// Blends the overlay (tiled like the base) into the merged texture through the alpha map walked at the rotation: with integer
-        /// arithmetic, an alpha of 255 leaves the texel and an alpha of 0 shows the overlay (Dereth's merge.rs, from the client's code).
+        /// Blends the overlay into the merged texture through the rotated alpha map (alpha 255 leaves base, 0 shows overlay).
         /// </summary>
-        private static void MergeOverlay(byte[] merged, int size, (byte[] rgba, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay)
+        internal static void MergeOverlay(byte[] merged, int size, (byte[] rgba, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay, bool rescale2005 = false)
         {
             var tiling = Math.Max((int)overlay.tiling, 1);
+            var stepX = rescale2005 ? Math.Max(1, tiling * overlay.width / size) : 1;
+            var stepY = rescale2005 ? Math.Max(1, tiling * overlay.height / size) : 1;
             Parallel.For(0, size, y =>
             {
                 var alphaY = y * alpha.height / size;
-                var sourceY = y * tiling * overlay.height / size % overlay.height;
+                var sourceY = (y * stepY) % overlay.height;
                 for (var x = 0; x < size; x++)
                 {
                     var a = alpha.rgba[RotatedOffset(rotation, alpha.width, alpha.height, x * alpha.width / size, alphaY) * 4 + 3];
@@ -210,7 +218,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var weight = a > 128 ? a + 1 : a;
-                    var source = (sourceY * overlay.width + x * tiling * overlay.width / size % overlay.width) * 4;
+                    var source = (sourceY * overlay.width + (x * stepX) % overlay.width) * 4;
                     var target = (y * size + x) * 4;
                     for (var c = 0; c < 3; c++)
                         merged[target + c] = (byte)((overlay.rgba[source + c] * (256 - weight) + merged[target + c] * weight) >> 8);

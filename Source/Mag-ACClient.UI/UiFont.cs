@@ -57,12 +57,12 @@ namespace Mag_ACClient.UI
             return new UiFont(font, fgW, fgH, bgW, bgH);
         }
 
-        public (int Width, int Height) Measure(string text, int maxWidth = 0)
+        public (int Width, int Height) Measure(string text, int maxWidth = 0, bool oneLine = false)
         {
             if (string.IsNullOrEmpty(text))
                 return (0, LineHeight);
 
-            var lines = WrapLines(text, maxWidth);
+            var lines = oneLine ? new List<string> { text.Replace("\r", string.Empty).Replace("\n", " ") } : WrapLines(text, maxWidth);
             var maxW = 0;
             foreach (var line in lines)
                 maxW = Math.Max(maxW, MeasureLine(line));
@@ -71,19 +71,43 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Emits background outline quads (if <paramref name="outlineColor"/> is set) and foreground glyph quads into <paramref name="list"/>.
+        /// When <paramref name="horizontalJustification"/> is 1 (center) or 3/5 (right), each wrapped line is aligned inside <paramref name="maxWidth"/>.
         /// </summary>
-        public void EmitText(UiDrawList list, string text, int x, int y, int maxWidth, UiColor color, UiColor? outlineColor, UiRect clip)
+        public void EmitText(
+            UiDrawList list,
+            string text,
+            int x,
+            int y,
+            int maxWidth,
+            UiColor color,
+            UiColor? outlineColor,
+            UiRect clip,
+            uint horizontalJustification = 0,
+            bool oneLine = false)
         {
             if (string.IsNullOrEmpty(text) || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
 
             var hasBg = outlineColor.HasValue && BackgroundTextureId != 0 && BackgroundWidth > 0 && BackgroundHeight > 0;
-            var lines = WrapLines(text, maxWidth);
+            var lines = oneLine ? new List<string> { text.Replace("\r", string.Empty).Replace("\n", " ") } : WrapLines(text, maxWidth);
             var lineY = y;
 
             foreach (var line in lines)
             {
-                var cursorX = x;
+                var lineOffsetX = 0;
+                if (horizontalJustification != 0 && maxWidth > 0)
+                {
+                    var lineW = MeasureLine(line);
+                    var span = Math.Max(maxWidth, lineW);
+                    lineOffsetX = horizontalJustification switch
+                    {
+                        1u => (span >> 1) - (lineW >> 1),
+                        3u or 5u => span - lineW,
+                        _ => 0
+                    };
+                }
+
+                var cursorX = x + lineOffsetX;
                 foreach (var c in line)
                 {
                     if (!TryGetGlyph(c, out var g))
@@ -151,12 +175,15 @@ namespace Mag_ACClient.UI
                 {
                     var curW = 0;
                     var lastSpace = -1;
+                    var lastSlash = -1;
                     var i = start;
                     for (; i < paragraph.Length; i++)
                     {
                         var adv = CharAdvance(paragraph[i]);
                         if (paragraph[i] == ' ')
                             lastSpace = i;
+                        else if (paragraph[i] == '/')
+                            lastSlash = i;
                         if (i > start && curW + adv > maxWidth)
                             break;
                         curW += adv;
@@ -172,6 +199,11 @@ namespace Mag_ACClient.UI
                     {
                         result.Add(paragraph.Substring(start, lastSpace - start));
                         start = lastSpace + 1;
+                    }
+                    else if (lastSlash > start)
+                    {
+                        result.Add(paragraph.Substring(start, lastSlash - start + 1));
+                        start = lastSlash + 1;
                     }
                     else
                     {

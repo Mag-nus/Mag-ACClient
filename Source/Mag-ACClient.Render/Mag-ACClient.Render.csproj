@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Mag-ACClient.Assets\Mag-ACClient.Assets.csproj" />
+    <ProjectReference Include="..\Mag-ACClient.Audio\Mag-ACClient.Audio.csproj" />
     <ProjectReference Include="..\Mag-ACClient.Physics\Mag-ACClient.Physics.csproj" />
     <ProjectReference Include="..\Mag-ACClient.UI\Mag-ACClient.UI.csproj" />
   </ItemGroup>

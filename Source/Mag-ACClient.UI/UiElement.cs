@@ -14,6 +14,56 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed class UiElement
     {
+        public const uint StateNormal = 1u;
+        public const uint StatePressed = 3u;
+        public const uint StateSelected = 6u;
+        public const uint StateSelectedPressed = 8u;
+        public const uint StateDisabled = 0xDu;
+        public const uint ItemListElementType = 0x10000031u;
+        public const uint LayoutItemSlot = 0x21000037u;
+        public const uint ItemSlotEmptyState = 0x1000001Cu;
+        public const uint ItemSlotOccupiedState = 0x1000001Du;
+        public const uint ItemSlotIconChildId = 0x1000033Bu;
+        public const uint ItemSlotSelectedChildId = 0x10000342u;
+        public const uint ItemSlotCapacityBarId = 0x10000347u;
+        public const uint ItemSlotStructureBarId = 0x10000348u;
+        public const uint ItemSlotOpenContainerId = 0x10000450u;
+
+        // Retail UIElement_Meter fill directions (attribute 0x6F).
+        public const uint MeterDirectionLeft = 1u;
+        public const uint MeterDirectionTop = 2u;
+        public const uint MeterDirectionRight = 3u;
+        public const uint MeterDirectionBottom = 4u;
+
+        private sealed class StateVisual
+        {
+            public bool PassToChildren;
+            public uint? ImageTextureId;
+            public uint? ImageDrawMode;
+            public uint? AlphaMaskTextureId;
+            public bool? Visible;
+            public float? Alpha;
+            public bool? DrawAfterChildren;
+            public float? MeterPosition;
+            public uint? MeterDirection;
+            public uint? ItemSlotTemplateId;
+            public int? ItemListColumns;
+            public int? ItemListSlotCount;
+            public string Text;
+            public uint? FontId;
+            public UiColor? TextColor;
+            public bool? TextOneLine;
+            public bool? TextOutlineEnabled;
+            public UiColor? TextOutlineColor;
+            public uint? HorizontalJustification;
+            public uint? VerticalJustification;
+            public int? MarginLeft;
+            public int? MarginRight;
+            public int? MarginTop;
+            public int? MarginBottom;
+            public List<(uint TableOrWaveId, uint SoundType)> Sounds;
+        }
+
         public uint ElementId { get; set; }
         public uint Type { get; set; }
         public uint UiReadOrder { get; set; }
@@ -31,19 +81,36 @@ namespace Mag_ACClient.UI
         public bool Enabled { get; set; } = true;
         public bool ClipChildren { get; set; }
         public bool Draggable { get; set; }
+        public bool DrawAfterChildren { get; set; }
         public float Alpha { get; set; } = 1f;
         public float FillFraction { get; set; } = 1f;
+        public uint FillDirection { get; set; } = MeterDirectionLeft;
+        public uint ItemSlotTemplateId { get; set; }
+        public int ItemListColumns { get; set; }
+        public int ItemListSlotCount { get; set; }
         public uint StateId { get; set; }
         public uint ImageTextureId { get; set; }
         public uint ImageDrawMode { get; set; }
+        public uint AlphaMaskTextureId { get; set; }
+        public bool HasPressedState { get; set; }
+        public Dictionary<uint, uint> StateImages { get; } = new Dictionary<uint, uint>();
+        public Dictionary<uint, List<(uint TableOrWaveId, uint SoundType)>> StateSounds { get; } = new Dictionary<uint, List<(uint, uint)>>();
         public UiColor BackgroundColor { get; set; } = UiColor.Transparent;
         public UiColor BorderColor { get; set; } = UiColor.Transparent;
         public string Text { get; set; }
         public uint FontId { get; set; } = 0x40000000u;
         public UiColor TextColor { get; set; } = UiColor.White;
+        public bool TextOneLine { get; set; }
+        public bool TextOutlineEnabled { get; set; }
         public UiColor? TextOutlineColor { get; set; } = UiColor.Black;
-        public int TextPaddingX { get; set; } = 2;
-        public int TextPaddingY { get; set; } = 1;
+        public int TextPaddingX { get; set; }
+        public int TextPaddingY { get; set; }
+        public uint HorizontalJustification { get; set; }
+        public uint VerticalJustification { get; set; }
+        public int MarginLeft { get; set; }
+        public int MarginTop { get; set; }
+        public int MarginRight { get; set; }
+        public int MarginBottom { get; set; }
 
         public UiRect Bounds { get; private set; }
         public UiElement Parent { get; private set; }
@@ -52,11 +119,54 @@ namespace Mag_ACClient.UI
         public Action<UiElement> Clicked { get; set; }
         public Action<UiElement, int> Scrolled { get; set; }
         public Action<UiElement, UiDrawList, UiRect> CustomDraw { get; set; }
+        public Action<UiElement, UiDrawList, UiRect> PostCustomDraw { get; set; }
+
+        private readonly StateVisual baseVisual = new StateVisual();
+        private readonly Dictionary<uint, StateVisual> stateVisuals = new Dictionary<uint, StateVisual>();
+
+        private static readonly Dictionary<uint, Dictionary<uint, string>> StringTableCache = new Dictionary<uint, Dictionary<uint, string>>();
 
         public void AddChild(UiElement child)
         {
             child.Parent = this;
             Children.Add(child);
+        }
+
+        public void SetState(uint stateId)
+        {
+            StateId = stateId;
+            if (stateVisuals.TryGetValue(stateId, out var sv))
+            {
+                ApplyVisual(sv);
+                if (sv.PassToChildren)
+                    foreach (var child in Children)
+                        child.SetState(stateId);
+                return;
+            }
+
+            if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
+                ImageTextureId = texId;
+        }
+
+        /// <summary>
+        /// Walks up from this element to the first ancestor with a Pressed state and returns its retail MediaType.Sound entries
+        /// (MediaMachine::Update_Sound @ 0x004658B0). Elements without press sound media stay silent.
+        /// </summary>
+        public IReadOnlyList<(uint TableOrWaveId, uint SoundType)> GetPressSounds()
+        {
+            for (var cur = this; cur != null; cur = cur.Parent)
+            {
+                if (!cur.HasPressedState)
+                    continue;
+                if (!cur.Enabled || cur.StateId == StateDisabled)
+                    return Array.Empty<(uint, uint)>();
+
+                var targetState = cur.StateId >= StateSelected && cur.StateId <= StateSelectedPressed ? StateSelectedPressed : StatePressed;
+                if (cur.StateSounds.TryGetValue(targetState, out var sounds) && sounds.Count > 0)
+                    return sounds;
+                return Array.Empty<(uint, uint)>();
+            }
+            return Array.Empty<(uint, uint)>();
         }
 
         public UiElement FindById(uint elementId)
@@ -75,8 +185,9 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Builds a <see cref="UiElement"/> tree from a retail <see cref="LayoutDesc"/> (0x21xxxxxx) in <see cref="DatManager.LanguageDat"/>.
+        /// When <paramref name="rootElementId"/> is non-zero, instantiates only that top-level element (ignoring sibling row/meter templates).
         /// </summary>
-        public static UiElement FromLayout(uint layoutId, out int designWidth, out int designHeight)
+        public static UiElement FromLayout(uint layoutId, out int designWidth, out int designHeight, uint rootElementId = 0)
         {
             designWidth = 800;
             designHeight = 600;
@@ -95,6 +206,13 @@ namespace Mag_ACClient.UI
                 RightEdge = 1,
                 BottomEdge = 1
             };
+
+            if (rootElementId != 0)
+            {
+                if (layout.Elements.TryGetValue(rootElementId, out var onlyDesc))
+                    root.AddChild(FromElementDesc(onlyDesc, layout, 0));
+                return root;
+            }
 
             foreach (var desc in layout.Elements.Values.OrderBy(e => e.UiReadOrder))
                 root.AddChild(FromElementDesc(desc, layout, 0));
@@ -132,20 +250,30 @@ namespace Mag_ACClient.UI
 
             var isFresh = el == null;
             el ??= new UiElement();
+            IncorporateDesc(el, desc, currentLayout, depth, isFresh);
+            el.InitializeVisualState();
+            return el;
+        }
+
+        // Retail ElementDesc::Incorporate (acclient.c:691494): overlays derived geometry/edges/states/children and re-anchors untouched base children on size change.
+        private static void IncorporateDesc(UiElement el, ElementDesc desc, LayoutDesc currentLayout, int depth, bool isFresh)
+        {
+            var oldW = el.AuthoredWidth;
+            var oldH = el.AuthoredHeight;
             var flags = desc.UiIncorporationFlags;
 
-            el.ElementId = desc.ElementId != 0 ? desc.ElementId : el.ElementId;
+            if (desc.ElementId != 0 || isFresh)
+                el.ElementId = desc.ElementId;
             el.UiReadOrder = desc.UiReadOrder;
-            if (desc.Type != 0 || isFresh)
+            if (isFresh || desc.Type != 0)
                 el.Type = desc.Type;
-            if (desc.DefaultState != 0 || isFresh)
+            if (isFresh || desc.DefaultState != 0)
                 el.StateId = desc.DefaultState;
 
             // Retail auto-hides inherited scrollbars (type 11 with BaseElement != 0) until content overflows.
             if (el.Type == 11 && desc.BaseElement != 0)
-                el.Visible = false;
+                el.baseVisual.Visible = false;
 
-            // Retail ElementDesc coordinates and ZLevel are signed int32 (-1 = frontmost), gated by UiIncorporationFlags.
             if (isFresh || (flags & IncorporationFlags.X) != 0)
                 el.AuthoredX = unchecked((int)desc.X);
             if (isFresh || (flags & IncorporationFlags.Y) != 0)
@@ -157,106 +285,373 @@ namespace Mag_ACClient.UI
             if (isFresh || (flags & IncorporationFlags.ZLevel) != 0)
                 el.ZLevel = unchecked((int)desc.ZLevel);
 
-            if (isFresh || desc.LeftEdge != 0)
-                el.LeftEdge = desc.LeftEdge;
-            if (isFresh || desc.TopEdge != 0)
-                el.TopEdge = desc.TopEdge;
-            if (isFresh || desc.RightEdge != 0)
-                el.RightEdge = desc.RightEdge;
-            if (isFresh || desc.BottomEdge != 0)
-                el.BottomEdge = desc.BottomEdge;
+            // Retail copies all four edge modes unconditionally from derived ElementDesc.
+            el.LeftEdge = desc.LeftEdge;
+            el.TopEdge = desc.TopEdge;
+            el.RightEdge = desc.RightEdge;
+            el.BottomEdge = desc.BottomEdge;
 
-            ApplyStateMediaAndProperties(el, desc);
-            if (el.StateId != 0 && desc.States.TryGetValue(el.StateId, out var defState))
-                ApplyStateMediaAndProperties(el, defState);
-            else if (desc.States.TryGetValue(1u, out var normalState))
-                ApplyStateMediaAndProperties(el, normalState);
+            MergeStateIntoVisual(el.baseVisual, desc);
+            foreach (var (stateKey, st) in desc.States)
+            {
+                if (stateKey == StatePressed || stateKey == StateSelectedPressed)
+                    el.HasPressedState = true;
+                if (!el.stateVisuals.TryGetValue(stateKey, out var sv))
+                    el.stateVisuals[stateKey] = sv = new StateVisual();
+                MergeStateIntoVisual(sv, st);
+                if (sv.ImageTextureId.HasValue && sv.ImageTextureId.Value != 0)
+                    el.StateImages[stateKey] = sv.ImageTextureId.Value;
+                if (sv.Sounds != null && sv.Sounds.Count > 0)
+                    el.StateSounds[stateKey] = sv.Sounds;
+            }
+
+            var touchedChildren = new HashSet<uint>();
+            foreach (var childDesc in desc.Children.Values)
+                if (childDesc.ElementId != 0)
+                    touchedChildren.Add(childDesc.ElementId);
+
+            var untouchedCount = (uint)el.Children.Count(c => !touchedChildren.Contains(c.ElementId));
 
             foreach (var childDesc in desc.Children.Values.OrderBy(c => c.UiReadOrder))
             {
-                var existing = el.Children.FirstOrDefault(c => c.ElementId == childDesc.ElementId && childDesc.ElementId != 0);
+                var existing = childDesc.ElementId != 0
+                    ? el.Children.FirstOrDefault(c => c.ElementId == childDesc.ElementId)
+                    : null;
+
                 if (existing != null)
                 {
-                    var merged = MergeChildDesc(existing, childDesc, currentLayout, depth + 1);
-                    var idx = el.Children.IndexOf(existing);
-                    el.Children[idx] = merged;
+                    if (childDesc.BaseElement != 0 && childDesc.Type == 0)
+                    {
+                        var replaced = FromElementDesc(childDesc, currentLayout, depth + 1);
+                        replaced.Parent = el;
+                        el.Children[el.Children.IndexOf(existing)] = replaced;
+                    }
+                    else
+                    {
+                        IncorporateDesc(existing, childDesc, currentLayout, depth + 1, isFresh: false);
+                        existing.InitializeVisualState();
+                    }
                 }
                 else
-                    el.AddChild(FromElementDesc(childDesc, currentLayout, depth + 1));
+                {
+                    var created = FromElementDesc(childDesc, currentLayout, depth + 1);
+                    created.UiReadOrder += untouchedCount;
+                    el.AddChild(created);
+                }
             }
 
-            return el;
+            if (!isFresh && (oldW != el.AuthoredWidth || oldH != el.AuthoredHeight))
+                foreach (var child in el.Children)
+                    if (!touchedChildren.Contains(child.ElementId))
+                        ReanchorSubtree(child, oldW, oldH, el.AuthoredWidth, el.AuthoredHeight);
         }
 
-        private static UiElement MergeChildDesc(UiElement existing, ElementDesc overrideDesc, LayoutDesc currentLayout, int depth)
+        // Retail ElementDesc::UpdateSizeAndPosition (acclient.c:690586): re-anchors each untouched base child using its own edges against its parent's size delta.
+        private static void ReanchorSubtree(UiElement node, int oldParentW, int oldParentH, int newParentW, int newParentH)
         {
-            if (overrideDesc.BaseElement != 0)
-                return FromElementDesc(overrideDesc, currentLayout, depth);
+            var beforeW = node.AuthoredWidth;
+            var beforeH = node.AuthoredHeight;
+            var resolved = UiAnchor.Resolve(
+                node.AuthoredX, node.AuthoredY, node.AuthoredWidth, node.AuthoredHeight,
+                node.LeftEdge, node.TopEdge, node.RightEdge, node.BottomEdge,
+                oldParentW, oldParentH,
+                newParentW, newParentH);
+            node.AuthoredX = resolved.X;
+            node.AuthoredY = resolved.Y;
+            node.AuthoredWidth = resolved.Width;
+            node.AuthoredHeight = resolved.Height;
 
-            var flags = overrideDesc.UiIncorporationFlags;
-            if ((flags & IncorporationFlags.X) != 0)
-                existing.AuthoredX = unchecked((int)overrideDesc.X);
-            if ((flags & IncorporationFlags.Y) != 0)
-                existing.AuthoredY = unchecked((int)overrideDesc.Y);
-            if ((flags & IncorporationFlags.Width) != 0)
-                existing.AuthoredWidth = unchecked((int)overrideDesc.Width);
-            if ((flags & IncorporationFlags.Height) != 0)
-                existing.AuthoredHeight = unchecked((int)overrideDesc.Height);
-            if ((flags & IncorporationFlags.ZLevel) != 0)
-                existing.ZLevel = unchecked((int)overrideDesc.ZLevel);
-            if (overrideDesc.DefaultState != 0)
-                existing.StateId = overrideDesc.DefaultState;
-
-            ApplyStateMediaAndProperties(existing, overrideDesc);
-            if (existing.StateId != 0 && overrideDesc.States.TryGetValue(existing.StateId, out var st))
-                ApplyStateMediaAndProperties(existing, st);
-            else if (overrideDesc.States.TryGetValue(1u, out var norm))
-                ApplyStateMediaAndProperties(existing, norm);
-
-            return existing;
+            foreach (var child in node.Children)
+                ReanchorSubtree(child, beforeW, beforeH, node.AuthoredWidth, node.AuthoredHeight);
         }
 
-        private static void ApplyStateMediaAndProperties(UiElement el, StateDesc state)
+        /// <summary>
+        /// Resizes this element's authored dimensions and re-anchors all descendant elements using their retail edge rules.
+        /// </summary>
+        public void ResizeAuthored(int newWidth, int newHeight)
         {
+            var oldW = AuthoredWidth;
+            var oldH = AuthoredHeight;
+            if (oldW == newWidth && oldH == newHeight)
+                return;
+
+            AuthoredWidth = newWidth;
+            AuthoredHeight = newHeight;
+            foreach (var child in Children)
+                ReanchorSubtree(child, oldW, oldH, newWidth, newHeight);
+        }
+
+        /// <summary>
+        /// Instantiates retail empty <c>UiItemWidget</c> slot children from layout <c>0x21000037</c> for every
+        /// <c>UIElement_ItemList</c> (<c>0x10000031</c>) in this subtree (toolbar shortcuts, paperdoll slots, pack strips, backpack grid).
+        /// </summary>
+        public void PopulateItemListSlots()
+        {
+            if (Type == ItemListElementType && ItemSlotTemplateId != 0 && Children.Count == 0)
+            {
+                var probe = FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+                if (probe != null && probe.AuthoredWidth > 0 && probe.AuthoredHeight > 0)
+                {
+                    var slotW = probe.AuthoredWidth;
+                    var slotH = probe.AuthoredHeight;
+                    var cols = ItemListColumns > 0 ? ItemListColumns : Math.Max(1, AuthoredWidth / slotW);
+                    var rows = Math.Max(1, AuthoredHeight / slotH);
+                    var maxVisible = cols * rows;
+                    var count = ItemListSlotCount > 0 ? Math.Min(ItemListSlotCount, maxVisible) : maxVisible;
+                    ClipChildren = true;
+
+                    for (var i = 0; i < count; i++)
+                    {
+                        var slot = i == 0 ? probe : FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+                        if (slot == null)
+                            break;
+
+                        slot.AuthoredX = (i % cols) * slotW;
+                        slot.AuthoredY = (i / cols) * slotH;
+                        slot.LeftEdge = 0;
+                        slot.TopEdge = 0;
+                        slot.RightEdge = 0;
+                        slot.BottomEdge = 0;
+                        ResetItemSlotEmpty(slot);
+                        AddChild(slot);
+                    }
+                }
+                return;
+            }
+
+            foreach (var child in Children)
+                child.PopulateItemListSlots();
+        }
+
+        public static void ResetItemSlotEmpty(UiElement slot)
+        {
+            var icon = slot.FindById(ItemSlotIconChildId);
+            if (icon != null)
+            {
+                icon.ImageTextureId = 0;
+                icon.SetState(ItemSlotEmptyState);
+            }
+
+            HideChild(slot, ItemSlotCapacityBarId);
+            HideChild(slot, ItemSlotStructureBarId);
+            HideChild(slot, ItemSlotSelectedChildId);
+            HideChild(slot, ItemSlotOpenContainerId);
+        }
+
+        public static void SetItemSlotContent(UiElement slot, uint iconTextureId, bool selected = false, bool openContainer = false)
+        {
+            var icon = slot.FindById(ItemSlotIconChildId);
+            if (icon != null)
+            {
+                icon.SetState(ItemSlotOccupiedState);
+                icon.ImageTextureId = iconTextureId;
+            }
+
+            HideChild(slot, ItemSlotCapacityBarId);
+            HideChild(slot, ItemSlotStructureBarId);
+            var sel = slot.FindById(ItemSlotSelectedChildId);
+            if (sel != null)
+                sel.Visible = selected;
+            var open = slot.FindById(ItemSlotOpenContainerId);
+            if (open != null)
+                open.Visible = openContainer;
+        }
+
+        private static void HideChild(UiElement parent, uint id)
+        {
+            var el = parent.FindById(id);
+            if (el != null)
+                el.Visible = false;
+        }
+
+        private void InitializeVisualState()
+        {
+            Visible = true;
+            Alpha = 1f;
+            DrawAfterChildren = false;
+            FillFraction = 1f;
+            FillDirection = MeterDirectionLeft;
+            ImageTextureId = 0;
+            ImageDrawMode = 0;
+            AlphaMaskTextureId = 0;
+            Text = null;
+            FontId = 0x40000000u;
+            TextColor = UiColor.White;
+            TextOneLine = false;
+            TextOutlineEnabled = false;
+            TextOutlineColor = UiColor.Black;
+            HorizontalJustification = 0;
+            VerticalJustification = 0;
+            MarginLeft = 0;
+            MarginRight = 0;
+            MarginTop = 0;
+            MarginBottom = 0;
+
+            ApplyVisual(baseVisual);
+
+            var initialState = StateId != 0 && stateVisuals.ContainsKey(StateId)
+                ? StateId
+                : stateVisuals.ContainsKey(StateNormal) ? StateNormal : 0u;
+            if (initialState != 0 && stateVisuals.TryGetValue(initialState, out var sv))
+            {
+                StateId = initialState;
+                ApplyVisual(sv);
+                if (sv.PassToChildren)
+                    foreach (var child in Children)
+                        child.SetState(initialState);
+            }
+        }
+
+        private static void MergeStateIntoVisual(StateVisual target, StateDesc state)
+        {
+            if (state.PassToChildren)
+                target.PassToChildren = true;
+
             foreach (var media in state.Media)
             {
                 if (media.Type == MediaType.Image && media.File != 0)
                 {
-                    el.ImageTextureId = media.File;
-                    el.ImageDrawMode = media.DrawMode;
-                    break;
+                    target.ImageTextureId = media.File;
+                    target.ImageDrawMode = media.DrawMode;
                 }
-                if (media.Type == MediaType.Animation && media.Frames != null && media.Frames.Count > 0 && media.Frames[0] != 0)
+                else if (media.Type == MediaType.Animation && media.Frames != null && media.Frames.Count > 0 && media.Frames[0] != 0)
                 {
-                    el.ImageTextureId = media.Frames[0];
-                    el.ImageDrawMode = media.DrawMode;
-                    break;
+                    target.ImageTextureId = media.Frames[0];
+                    target.ImageDrawMode = media.DrawMode;
+                }
+                else if (media.Type == MediaType.Alpha && media.File != 0)
+                {
+                    // MediaType.Alpha is a mouse hit-test cutout mask only, never drawn.
+                    target.AlphaMaskTextureId = media.File;
+                }
+                else if (media.Type == MediaType.Sound && (media.File != 0 || media.SType != 0))
+                {
+                    target.Sounds ??= new List<(uint, uint)>();
+                    target.Sounds.Add((media.File, media.SType));
                 }
             }
 
-            if (state.Properties.TryGetValue(26u, out var pFont))
+            if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
+                target.Visible = !pHidden.ValueBool;
+
+            if (state.Properties.TryGetValue(0x4Du, out var pAlpha))
+                target.Alpha = Math.Clamp(pAlpha.ValueFloat, 0f, 1f);
+
+            if (state.Properties.TryGetValue(0x53u, out var pDrawAfter))
+                target.DrawAfterChildren = pDrawAfter.ValueBool;
+
+            if (state.Properties.TryGetValue(0x69u, out var pMeterPos))
+                target.MeterPosition = pMeterPos.ValueFloat;
+
+            if (state.Properties.TryGetValue(0x6Fu, out var pMeterDir))
+                target.MeterDirection = pMeterDir.ValueEnum != 0 ? pMeterDir.ValueEnum : (uint)pMeterDir.ValueInt;
+
+            if (state.Properties.TryGetValue(0x1000000Eu, out var pSlotId))
+                target.ItemSlotTemplateId = pSlotId.ValueEnum != 0 ? pSlotId.ValueEnum : (uint)pSlotId.ValueInt;
+
+            if (state.Properties.TryGetValue(0x5Fu, out var pCols))
+                target.ItemListColumns = pCols.ValueInt;
+
+            if (state.Properties.TryGetValue(0x10000015u, out var pFixedSize))
+                target.ItemListSlotCount = pFixedSize.ValueInt;
+
+            if (state.Properties.TryGetValue(0x17u, out var pText) && pText.PropertyType == BasePropertyType.StringInfo && pText.ValueString != null)
+            {
+                var resolved = ResolveStringInfo(pText.ValueString);
+                if (!string.IsNullOrEmpty(resolved))
+                    target.Text = resolved;
+            }
+
+            if (state.Properties.TryGetValue(0x14u, out var pHJust))
+                target.HorizontalJustification = pHJust.ValueEnum != 0 ? pHJust.ValueEnum : (uint)pHJust.ValueInt;
+            if (state.Properties.TryGetValue(0x15u, out var pVJust))
+                target.VerticalJustification = pVJust.ValueEnum != 0 ? pVJust.ValueEnum : (uint)pVJust.ValueInt;
+            if (state.Properties.TryGetValue(0x20u, out var pOneLine))
+                target.TextOneLine = pOneLine.ValueBool;
+
+            // Retail margin attribute order: 0x23 Left, 0x24 Right, 0x25 Top, 0x26 Bottom.
+            if (state.Properties.TryGetValue(0x23u, out var pML))
+                target.MarginLeft = pML.ValueInt;
+            if (state.Properties.TryGetValue(0x24u, out var pMR))
+                target.MarginRight = pMR.ValueInt;
+            if (state.Properties.TryGetValue(0x25u, out var pMT))
+                target.MarginTop = pMT.ValueInt;
+            if (state.Properties.TryGetValue(0x26u, out var pMB))
+                target.MarginBottom = pMB.ValueInt;
+
+            if (state.Properties.TryGetValue(0x1Au, out var pFont))
             {
                 var fontDid = pFont.PropertyType == BasePropertyType.Array && pFont.ValueArray?.Count > 0
                     ? pFont.ValueArray[0].ValueDataFile
                     : pFont.ValueDataFile;
                 if (fontDid != 0)
-                    el.FontId = fontDid;
+                    target.FontId = fontDid;
             }
 
-            if (state.Properties.TryGetValue(27u, out var pColor))
+            if (state.Properties.TryGetValue(0x1Bu, out var pColor))
             {
                 var argb = pColor.PropertyType == BasePropertyType.Array && pColor.ValueArray?.Count > 0
                     ? pColor.ValueArray[0].ValueColor
                     : pColor.ValueColor;
                 if (argb != 0)
-                    el.TextColor = FromArgb(argb);
+                    target.TextColor = FromArgb(argb);
             }
 
-            if (state.Properties.TryGetValue(33u, out var pOutline))
-                el.TextOutlineColor = pOutline.ValueBool ? (el.TextOutlineColor ?? UiColor.Black) : null;
+            if (state.Properties.TryGetValue(0x21u, out var pOutline))
+                target.TextOutlineEnabled = pOutline.ValueBool;
 
-            if (state.Properties.TryGetValue(34u, out var pOutlineColor) && pOutlineColor.ValueColor != 0 && el.TextOutlineColor.HasValue)
-                el.TextOutlineColor = FromArgb(pOutlineColor.ValueColor);
+            if (state.Properties.TryGetValue(0x22u, out var pOutlineColor) && pOutlineColor.ValueColor != 0)
+                target.TextOutlineColor = FromArgb(pOutlineColor.ValueColor);
+        }
+
+        private void ApplyVisual(StateVisual sv)
+        {
+            if (sv.ImageTextureId.HasValue)
+                ImageTextureId = sv.ImageTextureId.Value;
+            if (sv.ImageDrawMode.HasValue)
+                ImageDrawMode = sv.ImageDrawMode.Value;
+            if (sv.AlphaMaskTextureId.HasValue)
+                AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
+            if (sv.Visible.HasValue)
+                Visible = sv.Visible.Value;
+            if (sv.Alpha.HasValue)
+                Alpha = sv.Alpha.Value;
+            if (sv.DrawAfterChildren.HasValue)
+                DrawAfterChildren = sv.DrawAfterChildren.Value;
+            if (sv.MeterPosition.HasValue)
+                FillFraction = sv.MeterPosition.Value;
+            if (sv.MeterDirection.HasValue && sv.MeterDirection.Value != 0)
+                FillDirection = sv.MeterDirection.Value;
+            if (sv.ItemSlotTemplateId.HasValue)
+                ItemSlotTemplateId = sv.ItemSlotTemplateId.Value;
+            if (sv.ItemListColumns.HasValue)
+                ItemListColumns = sv.ItemListColumns.Value;
+            if (sv.ItemListSlotCount.HasValue)
+                ItemListSlotCount = sv.ItemListSlotCount.Value;
+            if (sv.Text != null)
+                Text = sv.Text;
+            if (sv.FontId.HasValue)
+                FontId = sv.FontId.Value;
+            if (sv.TextColor.HasValue)
+                TextColor = sv.TextColor.Value;
+            if (sv.TextOneLine.HasValue)
+                TextOneLine = sv.TextOneLine.Value;
+            if (sv.TextOutlineEnabled.HasValue)
+                TextOutlineEnabled = sv.TextOutlineEnabled.Value;
+            if (sv.TextOutlineColor.HasValue)
+                TextOutlineColor = sv.TextOutlineColor.Value;
+            if (sv.HorizontalJustification.HasValue)
+                HorizontalJustification = sv.HorizontalJustification.Value;
+            if (sv.VerticalJustification.HasValue)
+                VerticalJustification = sv.VerticalJustification.Value;
+            if (sv.MarginLeft.HasValue)
+                MarginLeft = sv.MarginLeft.Value;
+            if (sv.MarginRight.HasValue)
+                MarginRight = sv.MarginRight.Value;
+            if (sv.MarginTop.HasValue)
+                MarginTop = sv.MarginTop.Value;
+            if (sv.MarginBottom.HasValue)
+                MarginBottom = sv.MarginBottom.Value;
         }
 
         /// <summary>
@@ -271,6 +666,39 @@ namespace Mag_ACClient.UI
 
             foreach (var child in Children)
                 child.ApplyFloatyLockState(locked);
+        }
+
+        // Retail UIElement_Text::CalcJustification @ 0x00467260: 1 = center, 3/5 = far edge, else near edge (never negative on overflow).
+        private static int CalcJustification(int boxAvail, int contentSize, uint justification)
+        {
+            var span = Math.Max(boxAvail, contentSize);
+            return justification switch
+            {
+                1u => (span >> 1) - (contentSize >> 1),
+                3u or 5u => span - contentSize,
+                _ => 0
+            };
+        }
+
+        private static string ResolveStringInfo(StringInfo info)
+        {
+            if (info == null || info.TableId == 0 || info.StringId == 0 || DatManager.LanguageDat == null)
+                return null;
+
+            if (!StringTableCache.TryGetValue(info.TableId, out var map))
+            {
+                map = new Dictionary<uint, string>();
+                if (DatManager.LanguageDat.AllFiles.ContainsKey(info.TableId))
+                {
+                    var table = DatManager.LanguageDat.ReadFromDat<StringTable>(info.TableId);
+                    foreach (var entry in table.StringTableData)
+                        if (entry.Strings.Count > 0)
+                            map[entry.Id] = string.Concat(entry.Strings).Replace("\\n", "\n");
+                }
+                StringTableCache[info.TableId] = map;
+            }
+
+            return map.TryGetValue(info.StringId, out var text) ? text : null;
         }
 
         private static UiColor FromArgb(uint argb)
@@ -311,7 +739,7 @@ namespace Mag_ACClient.UI
                 return null;
 
             // Hit-test in exact reverse of draw order so later equal-ZLevel siblings (drawn on top) receive clicks first.
-            var drawOrder = Children.OrderByDescending(c => c.ZLevel).ToList();
+            var drawOrder = Children.OrderByDescending(c => c.ZLevel).ThenBy(c => c.UiReadOrder).ToList();
             for (var i = drawOrder.Count - 1; i >= 0; i--)
             {
                 var hit = drawOrder[i].HitTest(x, y);
@@ -331,18 +759,36 @@ namespace Mag_ACClient.UI
             if (effectiveClip.IsEmpty)
                 return;
 
+            if (DrawAfterChildren)
+            {
+                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+                EmitSelf(list, getTextureSize, getFont, effectiveClip);
+            }
+            else
+            {
+                EmitSelf(list, getTextureSize, getFont, effectiveClip);
+                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+            }
+
+            PostCustomDraw?.Invoke(this, list, effectiveClip);
+        }
+
+        private void EmitSelf(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
+        {
             if (BackgroundColor.A > 0)
                 list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
 
-            if (ImageTextureId != 0 && FillFraction > 0f)
+            var hasMeterChild = Children.Any(c => c.ElementId == 2u);
+            if (ImageTextureId != 0 && (hasMeterChild || FillFraction > 0f))
             {
                 var (tw, th) = getTextureSize(ImageTextureId);
                 if (tw > 0 && th > 0)
                 {
-                    var drawBounds = FillFraction < 1f
-                        ? new UiRect(Bounds.X, Bounds.Y, (int)MathF.Round(Bounds.Width * Math.Clamp(FillFraction, 0f, 1f)), Bounds.Height)
-                        : Bounds;
-                    list.AddNativeTiled(ImageTextureId, tw, th, drawBounds, UiColor.White.WithAlpha(Alpha), effectiveClip);
+                    var drawClip = effectiveClip;
+                    if (!hasMeterChild && FillFraction < 1f)
+                        drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
+                    if (!drawClip.IsEmpty)
+                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, UiColor.White.WithAlpha(Alpha), drawClip);
                 }
             }
 
@@ -360,12 +806,51 @@ namespace Mag_ACClient.UI
             if (!string.IsNullOrEmpty(Text))
             {
                 var font = getFont(FontId);
-                font?.EmitText(list, Text, Bounds.X + TextPaddingX, Bounds.Y + TextPaddingY, Math.Max(0, Bounds.Width - TextPaddingX * 2), TextColor.WithAlpha(Alpha), TextOutlineColor?.WithAlpha(Alpha), effectiveClip);
+                if (font != null)
+                {
+                    var ml = MarginLeft > 0 ? MarginLeft : TextPaddingX;
+                    var mt = MarginTop > 0 ? MarginTop : TextPaddingY;
+                    var mr = MarginRight > 0 ? MarginRight : TextPaddingX;
+                    var mb = MarginBottom > 0 ? MarginBottom : TextPaddingY;
+                    var availW = Math.Max(0, Bounds.Width - ml - mr);
+                    var availH = Math.Max(0, Bounds.Height - mt - mb);
+                    var (_, th) = font.Measure(Text, availW, TextOneLine);
+                    var oy = CalcJustification(availH, th, VerticalJustification);
+                    var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value.WithAlpha(Alpha) : (UiColor?)null;
+                    font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor.WithAlpha(Alpha), outline, effectiveClip, HorizontalJustification, TextOneLine);
+                }
             }
+        }
 
-            // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top).
-            foreach (var child in Children.OrderByDescending(c => c.ZLevel))
-                child.EmitDraws(list, getTextureSize, getFont, effectiveClip);
+        private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
+        {
+            // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break by UiReadOrder.
+            foreach (var child in Children.OrderByDescending(c => c.ZLevel).ThenBy(c => c.UiReadOrder))
+            {
+                var childClip = effectiveClip;
+                if (child.ElementId == 2u && FillFraction < 1f)
+                    childClip = effectiveClip.Intersect(ComputeMeterClip(child.Bounds, FillFraction, FillDirection));
+                if (!childClip.IsEmpty)
+                    child.EmitDraws(list, getTextureSize, getFont, childClip);
+            }
+        }
+
+        // Retail UIElement_Meter::DrawChildren (acclient.c:172694): clips fill rect in direction 1=L, 2=T, 3=R, 4=B.
+        private static UiRect ComputeMeterClip(UiRect rect, float fraction, uint direction)
+        {
+            var l = Math.Clamp(fraction, 0f, 1f);
+            if (l <= 0f)
+                return new UiRect(rect.X, rect.Y, 0, 0);
+            if (l >= 1f)
+                return rect;
+
+            return direction switch
+            {
+                MeterDirectionTop => new UiRect(rect.X, rect.Y, rect.Width, (int)(rect.Height * l)),
+                MeterDirectionRight => new UiRect(rect.X + (int)(rect.Width * (1f - l)), rect.Y, (int)(rect.Width * l), rect.Height),
+                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(rect.Height * (1f - l)), rect.Width, (int)(rect.Height * l)),
+                _ => new UiRect(rect.X, rect.Y, (int)(rect.Width * l), rect.Height)
+            };
         }
     }
 }

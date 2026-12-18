@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using StbImageSharp;
 
 namespace Mag_ACClient.Assets
 {
@@ -13,13 +14,28 @@ namespace Mag_ACClient.Assets
     public static class TextureDecoder
     {
         public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false) =>
-            ToRgba(texture, paletteId, null, clipMap);
+            ToRgba(texture, out _, out _, paletteId, null, clipMap);
 
-        public static byte[] ToRgba(Texture texture, uint? paletteId, IReadOnlyList<uint> paletteOverride, bool clipMap = false)
+        public static byte[] ToRgba(Texture texture, uint? paletteId, IReadOnlyList<uint> paletteOverride, bool clipMap = false) =>
+            ToRgba(texture, out _, out _, paletteId, paletteOverride, clipMap);
+
+        /// <summary>
+        /// Decodes a dat <see cref="Texture"/> to raw RGBA pixels and returns its decoded pixel dimensions
+        /// (required for <see cref="SurfacePixelFormat.PFID_CUSTOM_RAW_JPEG"/>, where the DAT header stores 0x0).
+        /// </summary>
+        public static byte[] ToRgba(Texture texture, out int width, out int height, uint? paletteId = null, IReadOnlyList<uint> paletteOverride = null, bool clipMap = false)
         {
-            var width = texture.Width;
-            var height = texture.Height;
             var src = texture.SourceData;
+            if (texture.Format == SurfacePixelFormat.PFID_CUSTOM_RAW_JPEG)
+            {
+                var decoded = ImageResult.FromMemory(src, ColorComponents.RedGreenBlueAlpha);
+                width = decoded.Width;
+                height = decoded.Height;
+                return decoded.Data;
+            }
+
+            width = texture.Width;
+            height = texture.Height;
             var rgba = new byte[width * height * 4];
 
             switch (texture.Format)

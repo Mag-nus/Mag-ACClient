@@ -46,6 +46,8 @@ void main()
         private readonly int viewportLocation;
         private readonly int textureLocation;
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
+        private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
+        private uint nextDynamicTextureId = 0x80000001u;
         private readonly float[] quadVerts = new float[6 * 8];
 
         public UiLayer(GL gl)
@@ -89,6 +91,25 @@ void main()
             return (entry.Width, entry.Height);
         }
 
+        /// <summary>
+        /// Composites a 32x32 retail item icon via <see cref="ItemIconComposite"/> and caches its GPU texture under a dynamic texture id.
+        /// </summary>
+        public uint ResolveItemIconTexture(ItemIconSpec spec)
+        {
+            if (spec.IconId == 0 && !spec.IsPlayer)
+                return 0;
+
+            if (compositeIcons.TryGetValue(spec, out var existing))
+                return existing;
+
+            var rendered = ItemIconComposite.RenderFromDat(spec);
+            var handle = UploadRgba(rendered.Icon.Width, rendered.Icon.Height, rendered.Icon.Data);
+            var id = nextDynamicTextureId++;
+            textures[id] = (handle, rendered.Icon.Width, rendered.Icon.Height);
+            compositeIcons[spec] = id;
+            return id;
+        }
+
         public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight)
         {
             if (drawList == null || drawList.Quads.Count == 0 || viewportWidth <= 0 || viewportHeight <= 0)
@@ -97,7 +118,7 @@ void main()
             gl.Disable(EnableCap.DepthTest);
             gl.Disable(EnableCap.CullFace);
             gl.Enable(EnableCap.Blend);
-            gl.BlendFunc(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha);
+            gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
             gl.Enable(EnableCap.ScissorTest);
 
             gl.UseProgram(program);
@@ -160,17 +181,26 @@ void main()
         {
             if (textures.TryGetValue(textureId, out var cached))
                 return cached;
+            if ((textureId & 0x80000000u) != 0)
+                return (0, 0, 0);
 
             var tex = TerrainBuilder.ReadTexture(textureId);
-            if (tex == null || tex.Width <= 0 || tex.Height <= 0 || tex.SourceData == null)
+            var isJpeg = tex != null && tex.Format == ACE.Entity.Enum.SurfacePixelFormat.PFID_CUSTOM_RAW_JPEG;
+            if (tex == null || tex.SourceData == null || (!isJpeg && (tex.Width <= 0 || tex.Height <= 0)))
             {
                 textures[textureId] = (0, 0, 0);
                 return (0, 0, 0);
             }
 
-            var rgba = TextureDecoder.ToRgba(tex);
-            var handle = UploadRgba(tex.Width, tex.Height, rgba);
-            var entry = (handle, tex.Width, tex.Height);
+            var rgba = TextureDecoder.ToRgba(tex, out var width, out var height);
+            if (width <= 0 || height <= 0)
+            {
+                textures[textureId] = (0, 0, 0);
+                return (0, 0, 0);
+            }
+
+            var handle = UploadRgba(width, height, rgba);
+            var entry = (handle, width, height);
             textures[textureId] = entry;
             return entry;
         }

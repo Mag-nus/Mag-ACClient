@@ -51,6 +51,8 @@ namespace Mag_ACClient.Assets
         public Quaternion LocalOrientation { get; }
         public uint GfxObjId => info.HwGfxObjId != 0 ? info.HwGfxObjId : info.GfxObjId;
         public bool Indoor { get; set; }
+        public float DegradeDistance { get; set; }
+        public bool DegradedOut { get; private set; }
         public IReadOnlyList<ParticleInstance> Particles => particles;
         public bool IsFinished => (stopped || IsExhausted()) && particles.Count == 0;
 
@@ -74,16 +76,52 @@ namespace Mag_ACClient.Assets
 
         public void Stop() => stopped = true;
 
-        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation)
+        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool shouldDraw = true)
         {
             var emitterOrigin = Vector3.Transform(LocalOffset, parentOrientation) + parentOrigin;
             var emitterOrientation = Quaternion.Concatenate(LocalOrientation, parentOrientation);
 
+            // Retail ParticleEmitter::UpdateParticles (0x0051D...): when degraded out past DegradeDistance,
+            // finite emitters kill active particles and stop; infinite emitters freeze particle birth times until back in range.
+            if (!shouldDraw)
+            {
+                if (dt > 0.0)
+                    elapsed += dt;
+                DegradedOut = true;
+                var finite = info.TotalParticles > 0 || info.TotalSeconds > 0.0;
+                if (finite)
+                {
+                    particles.Clear();
+                    if (!stopped)
+                    {
+                        if (ShouldRecordEmission(emitterOrigin))
+                        {
+                            lastEmitTime = elapsed;
+                            lastEmitOrigin = emitterOrigin;
+                            totalEmitted++;
+                        }
+                        if (IsExhausted())
+                            stopped = true;
+                    }
+                }
+                else
+                {
+                    for (var i = 0; i < particles.Count; i++)
+                    {
+                        var p = particles[i];
+                        p.BirthTime = elapsed;
+                        particles[i] = p;
+                    }
+                }
+                return;
+            }
+
+            DegradedOut = false;
             if (!initialized)
             {
                 initialized = true;
                 lastEmitOrigin = emitterOrigin;
-                lastEmitTime = 0.0;
+                lastEmitTime = elapsed;
                 for (var i = 0; i < info.InitialParticles; i++)
                     EmitOne(emitterOrigin, emitterOrientation);
             }
@@ -133,6 +171,15 @@ namespace Mag_ACClient.Assets
                 p.CurrentTrans = p.StartTrans + (p.FinalTrans - p.StartTrans) * frac;
                 particles[i] = p;
             }
+        }
+
+        private bool ShouldRecordEmission(Vector3 emitterOrigin)
+        {
+            if (info.EmitterType == EmitterType.BirthratePerSec && info.Birthrate > 0.0)
+                return elapsed - lastEmitTime > info.Birthrate;
+            if (info.EmitterType == EmitterType.BirthratePerMeter && info.Birthrate > 0.0)
+                return Vector3.DistanceSquared(emitterOrigin, lastEmitOrigin) >= info.Birthrate * info.Birthrate;
+            return false;
         }
 
         private bool IsExhausted()

@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
+using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
+
 namespace Mag_ACClient.UI
 {
     public enum HudPanelTab
@@ -10,10 +13,20 @@ namespace Mag_ACClient.UI
         Paperdoll = 1,
         Spellbook = 2,
         Vendor = 3,
-        Trade = 4
+        Trade = 4,
+        Map = 5
     }
 
-    public readonly record struct HudVitals(int Health, int MaxHealth, int Stamina, int MaxStamina, int Mana, int MaxMana);
+    public readonly record struct HudVitals(
+        int Health,
+        int MaxHealth,
+        int Stamina,
+        int MaxStamina,
+        int Mana,
+        int MaxMana,
+        float HealthFoodPool = 0f,
+        float StaminaFoodPool = 0f,
+        float ManaFoodPool = 0f);
 
     public readonly record struct RadarBlip(float DeltaX, float DeltaY, UiColor Color);
 
@@ -21,7 +34,7 @@ namespace Mag_ACClient.UI
     /// Mounts the retail End-of-Retail floaty HUD LayoutDescs (Vitals 0x2100006C, Radar 0x21000074, Chat 0x2100006F, Toolbar 0x21000070, Panels 0x2100006E)
     /// and binds live game state and input to their child elements.
     /// </summary>
-    public sealed class HudController
+    public sealed class HudController : IUiScreen
     {
         public const uint LayoutMainHud = 0x21000005u;
         public const uint LayoutVitals = 0x2100006Cu;
@@ -30,6 +43,13 @@ namespace Mag_ACClient.UI
         public const uint LayoutToolbar = 0x21000070u;
         public const uint LayoutExamine = 0x2100006Bu;
         public const uint LayoutPanels = 0x2100006Eu;
+        public const uint LayoutSecureTrade = 0x2100000Du;
+        public const uint LayoutVendor = 0x21000012u;
+        public const uint LayoutInventory = 0x21000022u;
+        public const uint LayoutPaperdoll = 0x21000024u;
+        public const uint LayoutMapWindow = 0x21000027u;
+        public const uint LayoutSpellbook = 0x21000032u;
+        public const uint LayoutTreasureMapPage = 0x21000077u;
         public const uint DefaultFontId = 0x40000001u;
 
         // Retail child ElementIds inside the EoR floaty layouts.
@@ -39,18 +59,53 @@ namespace Mag_ACClient.UI
         private const uint ManaMeterId = 0x100000EEu;
         private const uint MeterFillId = 0x2u;
         private const uint MeterDepletedId = 0x100000E7u;
+        private const uint HungerTickElementId = 0x10000700u;
         private const uint HpTextId = 0x100000EBu;
         private const uint StamTextId = 0x100000EDu;
         private const uint ManaTextId = 0x100000EFu;
         private const uint VitalsOrnamentId = 0x100004A9u;
 
+        // Retail Examine (0x2100006B), SecureTrade (0x2100000D), and CustomDM TreasureMap (0x21000027 / 0x21000077) ElementIds.
+        private const uint ExamineRootId = 0x100005F2u;
+        private const uint ExamineTitleId = 0x1000012Du;
+        private const uint ExamineCloseBtnId = 0x100005F3u;
+        private const uint ExamineItemPageId = 0x1000012Eu;
+        private const uint ExamineCreaturePageId = 0x10000140u;
+        private const uint ExamineSpellPageId = 0x10000153u;
+        private const uint ExamineIconId = 0x1000013Au;
+        private const uint ExamineBodyTextId = 0x1000013Cu;
+        private const uint ExamineScrollGutterId = 0x100005F8u;
+        private const uint TradeRootId = 0x1000007Au;
+        private const uint TradePartnerNameId = 0x1000007Eu;
+        private const uint TradePartnerIndicatorId = 0x1000007Fu;
+        private const uint TradePartnerTotalId = 0x10000080u;
+        private const uint TradePartnerListId = 0x10000081u;
+        private const uint TradeSelfNameId = 0x10000085u;
+        private const uint TradeAcceptButtonId = 0x10000086u;
+        private const uint TradeSelfTotalId = 0x10000087u;
+        private const uint TradeSelfListId = 0x10000088u;
+        private const uint TradeClearAllId = 0x1000008Au;
+        private const uint TradeCloseId = 0x1000008Bu;
+        private const uint MapWindowRootId = 0x100001F2u;
+        private const uint TreasureTabPageId = 0x1000070Cu;
+        private const uint TreasureParchmentId = 0x100001E9u;
+        private const uint TreasureCaptionId = 0x10000702u;
+        private const uint TreasureEmptyTextId = 0x10000703u;
+        private const uint TreasureFirstTileId = 0x10000706u;
+        private const uint TreasureMarkId = 0x1000070Au;
+        private const uint SelectionBorderTextureId = 0x06000F7Eu;
+
         private const uint RadarRootId = 0x100006D3u;
         private const uint RadarDiscId = 0x1000003Fu;
         private const uint RadarCoordsId = 0x1000003Eu;
+        private const uint RadarLockBtnId = 0x10000619u;
+        private const uint RadarLockStateLocked = 0x10000063u;
+        private const uint RadarLockStateUnlocked = 0x10000064u;
         private const uint RadarDragId = 0x100006A3u;
 
         private const uint ChatRootId = 0x10000600u;
         private const uint ChatLogTextId = 0x10000011u;
+        private const uint ChatScrollbarId = 0x10000012u;
         private const uint ChatEntryId = 0x10000016u;
         private const uint ChatUnreadArrowId = 0x1000048Cu;
 
@@ -64,20 +119,41 @@ namespace Mag_ACClient.UI
         private const uint TabSocialId = 0x10000197u;
         private const uint TabMagicId = 0x10000198u;
         private const uint TabCharId = 0x10000199u;
+        private const uint TabMapId = 0x1000019Au;
         private const uint TabInventoryId = 0x100001B1u;
 
         private const uint PanelsRootId = 0x100005FEu;
         private const uint PanelsBodyId = 0x10000180u;
         private const uint PanelsInventorySlotId = 0x1000018Bu;
+        private const uint InventoryTitleId = 0x100001D3u;
+        private const uint InventoryContentsTitleId = 0x100001C5u;
+        private const uint InventoryItemGridId = 0x100001C6u;
+        private const uint InventoryGridScrollbarId = 0x100001C7u;
+        private const uint InventoryTopContainerId = 0x100001C9u;
+        private const uint InventoryBurdenTextId = 0x100001D8u;
+        private const uint InventoryBurdenMeterId = 0x100001D9u;
+
+        // Retail gmPaperDollUI::PostInit hides the 9 body-armor slot overlays (toggled by the Slots checkbox) and 3 Aetheria sigil slots by default.
+        private static readonly uint[] DefaultHiddenPaperDollSlots =
+        {
+            0x100005ABu, 0x100005ACu, 0x100005ADu, 0x100005AEu, 0x100005AFu, 0x100005B0u, 0x100005B1u, 0x100005B2u, 0x100005B3u,
+            0x10000595u, 0x10000596u, 0x10000597u
+        };
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<(string Text, UiColor Color)> chatLines = new List<(string, UiColor)>();
         private readonly StringBuilder chatInput = new StringBuilder();
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
+        private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
+        private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
+        private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
+        private UiElement hpMeter;
+        private UiElement stamMeter;
+        private UiElement manaMeter;
         private UiElement hpFill;
         private UiElement stamFill;
         private UiElement manaFill;
@@ -87,6 +163,7 @@ namespace Mag_ACClient.UI
 
         private UiElement radarPanel;
         private UiElement radarCoords;
+        private UiElement radarLockBtn;
 
         private UiElement chatPanel;
         private UiElement chatInputBox;
@@ -96,6 +173,19 @@ namespace Mag_ACClient.UI
         private UiElement targetHealthEl;
 
         private UiElement dockPanel;
+        private UiElement dockContent;
+        private UiElement invTitleEl;
+        private UiElement invContentsEl;
+        private UiElement invBurdenTextEl;
+        private UiElement invBurdenMeterEl;
+        private UiElement invTopContainerEl;
+        private UiElement invItemGridEl;
+        private UiElement examinePanel;
+        private UiElement examineTitleEl;
+        private UiElement examineIconEl;
+        private UiElement examineBodyEl;
+        private UiElement tradePanel;
+        private UiElement mapPanel;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;
@@ -105,10 +195,14 @@ namespace Mag_ACClient.UI
         private int viewportWidth = 1280;
         private int viewportHeight = 720;
         private Func<uint, UiFont> currentFontResolver;
+        private Func<ItemIconSpec, uint> currentIconResolver;
 
+        public ClientFeatureFlags Flags { get; }
         public bool RetailLayoutsLoaded { get; }
         public bool LockUi { get; set; } = true;
         public bool ChatFocused { get; set; }
+        public string CharacterName { get; set; } = "Character";
+        public int BurdenPercent { get; set; }
         public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
         public string TargetName { get; set; }
         public float TargetHealthFraction { get; set; } = 1f;
@@ -116,12 +210,24 @@ namespace Mag_ACClient.UI
         public float PlayerHeadingRadians { get; set; }
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
+        public bool ShowExaminePanel { get; set; }
+        public AppraisalData CurrentExamine { get; set; }
+        public ItemIconSpec CurrentExamineIcon { get; set; }
+        public VendorState Vendor { get; } = new VendorState();
+        public SecureTradeState Trade { get; } = new SecureTradeState();
+        public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
+        public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public Action<string> ChatSubmitted { get; set; }
+        public Action<uint, uint> UiSoundTriggered { get; set; }
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLines;
         public string ChatInputText => chatInput.ToString();
+        public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
+        public IReadOnlyDictionary<EquipMask, HudItemEntry> EquippedItems => equippedItems;
+        public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
 
-        public HudController(bool loadRetailLayouts = true)
+        public HudController(bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
         {
+            Flags = flags ?? ClientFeatureFlags.CreateRetail();
             root = new UiElement
             {
                 ElementId = LayoutMainHud,
@@ -163,9 +269,18 @@ namespace Mag_ACClient.UI
                 vitals.ApplyFloatyLockState(LockUi);
 
                 HideById(vitals, VitalsOrnamentId);
+                hpMeter = vitals.FindById(HpMeterId);
+                stamMeter = vitals.FindById(StamMeterId);
+                manaMeter = vitals.FindById(ManaMeterId);
                 hpFill = BindMeter(vitals, HpMeterId);
                 stamFill = BindMeter(vitals, StamMeterId);
                 manaFill = BindMeter(vitals, ManaMeterId);
+                if (hpMeter != null)
+                    hpMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.HealthFoodPool, list, clip);
+                if (stamMeter != null)
+                    stamMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.StaminaFoodPool, list, clip);
+                if (manaMeter != null)
+                    manaMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.ManaFoodPool, list, clip);
                 hpText = vitals.FindById(HpTextId);
                 stamText = vitals.FindById(StamTextId);
                 manaText = vitals.FindById(ManaTextId);
@@ -190,9 +305,23 @@ namespace Mag_ACClient.UI
 
                 if (LockUi)
                     HideById(radar, RadarDragId);
+                radarLockBtn = radar.FindById(RadarLockBtnId);
+                if (radarLockBtn != null)
+                {
+                    radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
+                    radarLockBtn.Clicked = _ =>
+                    {
+                        LockUi = !LockUi;
+                        radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
+                        root.ApplyFloatyLockState(LockUi);
+                        var drag = radar.FindById(RadarDragId);
+                        if (drag != null)
+                            drag.Visible = !LockUi;
+                    };
+                }
                 var disc = radar.FindById(RadarDiscId);
                 if (disc != null)
-                    disc.CustomDraw = DrawRadarBlips;
+                    disc.PostCustomDraw = DrawRadarBlips;
                 radarCoords = radar.FindById(RadarCoordsId);
                 root.AddChild(radar);
             }
@@ -216,6 +345,7 @@ namespace Mag_ACClient.UI
                 chat.Scrolled = (_, delta) => chatScroll = Math.Clamp(chatScroll + delta, 0, Math.Max(0, chatLines.Count - 1));
 
                 HideById(chat, ChatUnreadArrowId);
+                ShowScrollbar(chat, ChatScrollbarId);
                 var logEl = chat.FindById(ChatLogTextId);
                 if (logEl != null)
                 {
@@ -244,6 +374,7 @@ namespace Mag_ACClient.UI
                 toolbar.ZLevel = 10;
                 toolbar.ClipChildren = true;
                 toolbar.ApplyFloatyLockState(LockUi);
+                toolbar.PopulateItemListSlots();
 
                 HideById(toolbar, TargetGlowId);
                 HideById(toolbar, TargetItemManaId);
@@ -256,19 +387,19 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
                 BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
                 BindTabClick(toolbar, TabMagicId, HudPanelTab.Spellbook);
+                BindTabClick(toolbar, TabMapId, HudPanelTab.Map);
                 BindTabClick(toolbar, TabSocialId, HudPanelTab.Trade);
                 root.AddChild(toolbar);
             }
 
-            // Panels dock 0x2100006E (310x372, right-flush above toolbar, bottom: 100).
+            // Panels dock 0x2100006E (310x440, right-flush above toolbar, bottom: 100).
             var panels = UiElement.FromLayoutElement(LayoutPanels, PanelsRootId);
             if (panels != null)
             {
                 dockPanel = panels;
+                panels.ResizeAuthored(310, 440);
                 panels.AuthoredX = 490;
-                panels.AuthoredY = 128;
-                panels.AuthoredWidth = 310;
-                panels.AuthoredHeight = 372;
+                panels.AuthoredY = 60;
                 panels.LeftEdge = 2;
                 panels.TopEdge = 2;
                 panels.RightEdge = 1;
@@ -283,8 +414,113 @@ namespace Mag_ACClient.UI
                 {
                     foreach (var child in body.Children)
                         child.Visible = child.ElementId == PanelsInventorySlotId;
+                    dockContent = body.FindById(PanelsInventorySlotId) ?? body;
+                    dockContent.ClipChildren = true;
+                    dockContent.PopulateItemListSlots();
+                    dockContent.PostCustomDraw = DrawActiveDockPanel;
+
+                    foreach (var hiddenSlot in DefaultHiddenPaperDollSlots)
+                        HideById(dockContent, hiddenSlot);
+
+                    ShowScrollbar(dockContent, InventoryGridScrollbarId);
+
+                    invTitleEl = dockContent.FindById(InventoryTitleId);
+                    invContentsEl = dockContent.FindById(InventoryContentsTitleId);
+                    invBurdenTextEl = dockContent.FindById(InventoryBurdenTextId);
+                    invBurdenMeterEl = dockContent.FindById(InventoryBurdenMeterId);
+                    invTopContainerEl = dockContent.FindById(InventoryTopContainerId);
+                    invItemGridEl = dockContent.FindById(InventoryItemGridId);
                 }
                 root.AddChild(panels);
+            }
+
+            // Floaty Examine panel 0x2100006B (root 0x100005F2, retail 310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
+            var examine = UiElement.FromLayoutElement(LayoutExamine, ExamineRootId);
+            if (examine != null)
+            {
+                examinePanel = examine;
+                examine.AuthoredX = 16;
+                examine.AuthoredY = 96;
+                examine.LeftEdge = 1;
+                examine.TopEdge = 1;
+                examine.RightEdge = 0;
+                examine.BottomEdge = 0;
+                examine.ZLevel = 6;
+                examine.Draggable = true;
+                examine.Visible = ShowExaminePanel;
+                examine.ApplyFloatyLockState(LockUi);
+
+                // Hide only the non-item examine sub-pages so borders, title bar (0x1000012D), and close button (0x100005F3) remain intact.
+                HideById(examine, ExamineCreaturePageId);
+                HideById(examine, ExamineSpellPageId);
+                // 0x100005F8 overlays the same semi-transparent scrim (0x06004CC2) over 0x1000012E via retail Blit_Normal copy; hide to avoid double-blending in alpha pass.
+                HideById(examine, ExamineScrollGutterId);
+
+                examineTitleEl = examine.FindById(ExamineTitleId);
+                var examineCloseBtn = examine.FindById(ExamineCloseBtnId);
+                if (examineCloseBtn != null)
+                    examineCloseBtn.Clicked = _ => ShowExaminePanel = false;
+                examineIconEl = examine.FindById(ExamineIconId);
+                examineBodyEl = examine.FindById(ExamineBodyTextId);
+                if (examineBodyEl != null)
+                {
+                    examineBodyEl.ClipChildren = true;
+                    examineBodyEl.PostCustomDraw = DrawExamineBody;
+                }
+                root.AddChild(examine);
+            }
+
+            // Secure Trade panel 0x2100000D (root 0x1000007A).
+            var trade = UiElement.FromLayoutElement(LayoutSecureTrade, TradeRootId);
+            if (trade != null)
+            {
+                tradePanel = trade;
+                trade.AuthoredX = 180;
+                trade.AuthoredY = 120;
+                trade.LeftEdge = 3;
+                trade.TopEdge = 3;
+                trade.RightEdge = 3;
+                trade.BottomEdge = 3;
+                trade.ZLevel = 5;
+                trade.Draggable = true;
+                trade.Visible = Trade.Visible;
+
+                var partnerList = trade.FindById(TradePartnerListId);
+                if (partnerList != null)
+                    partnerList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
+                var selfList = trade.FindById(TradeSelfListId);
+                if (selfList != null)
+                    selfList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
+                var acceptBtn = trade.FindById(TradeAcceptButtonId);
+                if (acceptBtn != null)
+                    acceptBtn.Clicked = _ =>
+                    {
+                        if (Trade.TradeButtonState != UiElement.StateDisabled)
+                            Trade.SelfAccepted = !Trade.SelfAccepted;
+                    };
+                var clearBtn = trade.FindById(TradeClearAllId);
+                if (clearBtn != null)
+                    clearBtn.Clicked = _ => Trade.Reset();
+                var closeBtn = trade.FindById(TradeCloseId);
+                if (closeBtn != null)
+                    closeBtn.Clicked = _ => Trade.Visible = false;
+                root.AddChild(trade);
+            }
+
+            // Map window 0x21000027 (carries CustomDM Treasure Map tab 0x1000070B/0x1000070C when built into language DAT).
+            var map = UiElement.FromLayoutElement(LayoutMapWindow, MapWindowRootId);
+            if (map != null)
+            {
+                mapPanel = map;
+                map.AuthoredX = 490;
+                map.AuthoredY = 128;
+                map.LeftEdge = 2;
+                map.TopEdge = 2;
+                map.RightEdge = 1;
+                map.BottomEdge = 1;
+                map.ZLevel = 7;
+                map.Visible = false;
+                root.AddChild(map);
             }
 
             return true;
@@ -418,6 +654,22 @@ namespace Mag_ACClient.UI
                 el.Visible = false;
         }
 
+        private static void ShowScrollbar(UiElement parent, uint scrollbarId)
+        {
+            var sb = parent.FindById(scrollbarId);
+            if (sb == null)
+                return;
+
+            sb.Visible = true;
+            var thumb = sb.FindById(1u);
+            if (thumb != null)
+            {
+                var trackH = Math.Max(16, sb.AuthoredHeight - 32);
+                thumb.AuthoredY = 16;
+                thumb.ResizeAuthored(thumb.AuthoredWidth, Math.Min(trackH, Math.Max(16, trackH / 2)));
+            }
+        }
+
         public void SelectTab(HudPanelTab tab)
         {
             ActiveTab = tab;
@@ -449,6 +701,39 @@ namespace Mag_ACClient.UI
             panelRows.AddRange(rows);
         }
 
+        public void SetInventoryItems(IEnumerable<HudItemEntry> items)
+        {
+            inventoryItems.Clear();
+            inventoryItems.AddRange(items);
+        }
+
+        public void SetEquippedItems(IEnumerable<HudItemEntry> items)
+        {
+            equippedItems.Clear();
+            foreach (var item in items)
+                if (item != null && item.EquipSlot != EquipMask.None)
+                    equippedItems[item.EquipSlot] = item;
+        }
+
+        public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
+        {
+            spellbookEntries.Clear();
+            spellbookEntries.AddRange(spells);
+        }
+
+        /// <summary>
+        /// Applies a CustomDM GameEvent 0x400 treasure map update when <see cref="ClientFeatureFlags.EnableTreasureMapTab"/> is set.
+        /// </summary>
+        public bool ApplyTreasureMapEvent(ReadOnlySpan<byte> payload)
+        {
+            if (!Flags.EnableTreasureMapTab)
+                return false;
+
+            TreasureMap = TreasureMapState.ParseGameEventPayload(payload);
+            SyncTreasureMapElements();
+            return true;
+        }
+
         public bool HandleMouseDown(int x, int y)
         {
             var hit = root.HitTest(x, y);
@@ -460,6 +745,9 @@ namespace Mag_ACClient.UI
 
             if (hit != chatInputBox)
                 ChatFocused = false;
+
+            foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
+                UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
             hit.Clicked?.Invoke(hit);
             if (hit.Draggable && !LockUi)
@@ -551,9 +839,14 @@ namespace Mag_ACClient.UI
             root.Layout(new UiRect(0, 0, viewportWidth, viewportHeight), 800, 600);
         }
 
-        public void BuildDrawList(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver = null)
+        public void BuildDrawList(
+            UiDrawList list,
+            Func<uint, (int Width, int Height)> getTextureSize,
+            Func<uint, UiFont> fontResolver = null,
+            Func<ItemIconSpec, uint> iconResolver = null)
         {
             list.Clear();
+            currentIconResolver = iconResolver;
             SyncLiveElements();
             Layout(viewportWidth, viewportHeight);
 
@@ -571,6 +864,8 @@ namespace Mag_ACClient.UI
             root.EmitDraws(list, getTextureSize, ResolveFont, new UiRect(0, 0, viewportWidth, viewportHeight));
         }
 
+        public UiElement FindElement(uint elementId) => root.FindById(elementId);
+
         private void SyncLiveElements()
         {
             if (hpFill != null)
@@ -579,6 +874,10 @@ namespace Mag_ACClient.UI
                 stamFill.FillFraction = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
             if (manaFill != null)
                 manaFill.FillFraction = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
+
+            SyncHungerTickElement(hpMeter, Vitals.HealthFoodPool);
+            SyncHungerTickElement(stamMeter, Vitals.StaminaFoodPool);
+            SyncHungerTickElement(manaMeter, Vitals.ManaFoodPool);
 
             if (hpText != null)
                 hpText.Text = $"{Vitals.Health}/{Vitals.MaxHealth}";
@@ -604,23 +903,299 @@ namespace Mag_ACClient.UI
             }
 
             if (dockPanel != null && RetailLayoutsLoaded)
-                dockPanel.Visible = ShowPanelsDock;
+            {
+                dockPanel.Visible = ShowPanelsDock && ActiveTab != HudPanelTab.Map;
+                SyncInventoryElements();
+            }
+            if (mapPanel != null)
+            {
+                mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
+                SyncTreasureMapElements();
+            }
+
+            if (examinePanel != null)
+            {
+                examinePanel.Visible = ShowExaminePanel && CurrentExamine != null;
+                if (CurrentExamine != null)
+                {
+                    if (examineTitleEl != null)
+                        examineTitleEl.Text = CurrentExamine.Name ?? string.Empty;
+                    if (examineIconEl != null)
+                        examineIconEl.ImageTextureId = ResolveIcon(CurrentExamineIcon);
+                }
+            }
+
+            if (tradePanel != null)
+            {
+                tradePanel.Visible = Trade.Visible;
+                var partnerName = tradePanel.FindById(TradePartnerNameId);
+                if (partnerName != null)
+                    partnerName.Text = Trade.PartnerName;
+                var partnerTotal = tradePanel.FindById(TradePartnerTotalId);
+                if (partnerTotal != null)
+                    partnerTotal.Text = $"Total Items: {Trade.PartnerItems.Count}";
+                var selfName = tradePanel.FindById(TradeSelfNameId);
+                if (selfName != null)
+                    selfName.Text = "You";
+                var selfTotal = tradePanel.FindById(TradeSelfTotalId);
+                if (selfTotal != null)
+                    selfTotal.Text = $"Total Items: {Trade.SelfItems.Count}";
+                tradePanel.FindById(TradeAcceptButtonId)?.SetState(Trade.TradeButtonState);
+                tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
+            }
+        }
+
+        // CustomDM hunger-ticks patch (0x80AC80): moves element 0x10000700 along each vital meter to clamp(pool/1000) * (meterW - tickW).
+        private void SyncHungerTickElement(UiElement meter, float foodPool)
+        {
+            if (meter == null)
+                return;
+
+            var tick = meter.FindById(HungerTickElementId);
+            if (tick == null)
+                return;
+
+            if (!Flags.ShowHungerTicks || foodPool <= 0f)
+            {
+                tick.Visible = false;
+                return;
+            }
+
+            var frac = Math.Clamp(foodPool / 1000f, 0f, 1f);
+            var span = Math.Max(0, meter.AuthoredWidth - tick.AuthoredWidth);
+            tick.AuthoredX = (int)MathF.Floor(span * frac);
+            tick.AuthoredY = 0;
+            tick.Visible = true;
+        }
+
+        private void DrawFallbackHungerTick(UiElement meter, float foodPool, UiDrawList list, UiRect clip)
+        {
+            if (!Flags.ShowHungerTicks || foodPool <= 0f || meter.FindById(HungerTickElementId) != null)
+                return;
+
+            var frac = Math.Clamp(foodPool / 1000f, 0f, 1f);
+            var x = meter.Bounds.X + (int)MathF.Floor(Math.Max(0, meter.Bounds.Width - 2) * frac);
+            list.AddSolid(new UiRect(x, meter.Bounds.Y, 2, meter.Bounds.Height), new UiColor(255, 225, 110, 235), clip);
+        }
+
+        // CustomDM treasure-map-tab patch (0x80AD80): populates parchment, 4 map tiles, X mark, and caption from GameEvent 0x400.
+        private void SyncTreasureMapElements()
+        {
+            if (mapPanel == null)
+                return;
+
+            var page = mapPanel.FindById(TreasureTabPageId) ?? mapPanel;
+            var parchment = page.FindById(TreasureParchmentId);
+            var emptyText = page.FindById(TreasureEmptyTextId);
+            if (!Flags.EnableTreasureMapTab || !TreasureMap.HasMap)
+            {
+                if (parchment != null)
+                    parchment.Visible = false;
+                if (emptyText != null)
+                    emptyText.Visible = true;
+                return;
+            }
+
+            if (parchment != null)
+                parchment.Visible = true;
+            if (emptyText != null)
+                emptyText.Visible = false;
+
+            for (var i = 0; i < 4; i++)
+            {
+                var tileEl = page.FindById(TreasureFirstTileId + (uint)i);
+                if (tileEl == null || i >= TreasureMap.TileTextureIds.Length)
+                    continue;
+
+                tileEl.ImageTextureId = TreasureMap.TileTextureIds[i];
+                tileEl.AuthoredX = (i & 1) * TreasureMapState.TileSize + TreasureMap.TilesX;
+                tileEl.AuthoredY = (i >> 1) * TreasureMapState.TileSize + TreasureMap.TilesY;
+            }
+
+            var mark = page.FindById(TreasureMarkId);
+            if (mark != null)
+            {
+                mark.AuthoredX = TreasureMap.MarkX;
+                mark.AuthoredY = TreasureMap.MarkY;
+            }
+
+            var caption = page.FindById(TreasureCaptionId);
+            if (caption != null)
+                caption.Text = TreasureMap.Name;
+        }
+
+        private uint ResolveIcon(ItemIconSpec spec) =>
+            currentIconResolver != null ? currentIconResolver(spec) : spec.IconId;
+
+        private void SyncInventoryElements()
+        {
+            if (invTitleEl != null)
+                invTitleEl.Text = $"Inventory of {CharacterName}";
+            if (invContentsEl != null)
+                invContentsEl.Text = "Contents of Back-pack";
+            if (invBurdenTextEl != null)
+                invBurdenTextEl.Text = $"{Math.Clamp(BurdenPercent, 0, 300)}%";
+            if (invBurdenMeterEl != null)
+                invBurdenMeterEl.FillFraction = Math.Clamp(BurdenPercent / 300f, 0f, 1f);
+
+            if (invTopContainerEl != null && invTopContainerEl.Children.Count > 0)
+            {
+                var mainPackIcon = ResolveIcon(new ItemIconSpec(0, IsPlayer: true));
+                UiElement.SetItemSlotContent(invTopContainerEl.Children[0], mainPackIcon, selected: true, openContainer: true);
+            }
+
+            if (invItemGridEl != null && invItemGridEl.Children.Count > 0)
+            {
+                for (var i = 0; i < invItemGridEl.Children.Count; i++)
+                {
+                    var slot = invItemGridEl.Children[i];
+                    if (i < inventoryItems.Count)
+                    {
+                        var item = inventoryItems[i];
+                        UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), item.Selected);
+                    }
+                    else
+                        UiElement.ResetItemSlotEmpty(slot);
+                }
+            }
+        }
+
+        private void DrawActiveDockPanel(UiElement el, UiDrawList list, UiRect clip)
+        {
+            switch (ActiveTab)
+            {
+                case HudPanelTab.Inventory:
+                case HudPanelTab.Paperdoll:
+                    if (invItemGridEl == null || invItemGridEl.Children.Count == 0)
+                        DrawItemGrid(ActiveTab == HudPanelTab.Paperdoll ? equippedItems.Values : inventoryItems, el, list, clip);
+                    break;
+                case HudPanelTab.Spellbook:
+                    DrawSpellbookList(el, list, clip);
+                    break;
+                case HudPanelTab.Vendor:
+                    DrawItemGrid(Vendor.BuyItems, el, list, clip);
+                    break;
+                case HudPanelTab.Trade:
+                    DrawItemStrip(Trade.SelfItems, el, list, clip);
+                    break;
+            }
+        }
+
+        private void DrawItemGrid(IEnumerable<HudItemEntry> items, UiElement el, UiDrawList list, UiRect clip)
+        {
+            const int cell = 36;
+            var cols = Math.Max(1, (el.Bounds.Width - 8) / cell);
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var idx = 0;
+            foreach (var item in items)
+            {
+                var col = idx % cols;
+                var row = idx / cols;
+                var x = el.Bounds.X + 4 + col * cell;
+                var y = el.Bounds.Y + 4 + row * cell;
+                if (y >= el.Bounds.Bottom)
+                    break;
+
+                DrawItemCell(item, x, y, font, list, clip);
+                idx++;
+            }
+        }
+
+        private void DrawItemStrip(IEnumerable<HudItemEntry> items, UiElement el, UiDrawList list, UiRect clip)
+        {
+            const int cell = 34;
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var x = el.Bounds.X + 2;
+            var y = el.Bounds.Y + 2;
+            foreach (var item in items)
+            {
+                if (x + 32 > el.Bounds.Right)
+                    break;
+
+                DrawItemCell(item, x, y, font, list, clip);
+                x += cell;
+            }
+        }
+
+        private void DrawItemCell(HudItemEntry item, int x, int y, UiFont font, UiDrawList list, UiRect clip)
+        {
+            var dest = new UiRect(x, y, ItemIconComposite.IconSize, ItemIconComposite.IconSize);
+            var texId = ResolveIcon(item.Icon);
+            if (texId != 0)
+                list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+            else
+                list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
+
+            if (item.Selected)
+                list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+        }
+
+        private void DrawSpellbookList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null)
+                return;
+
+            var y = el.Bounds.Y + 4;
+            foreach (var spell in spellbookEntries)
+            {
+                if (SpellbookFilter != MagicSchool.None && spell.School != SpellbookFilter)
+                    continue;
+                if (y + 24 > el.Bounds.Bottom)
+                    break;
+
+                if (spell.IconId != 0)
+                    list.AddImage(spell.IconId, new UiRect(el.Bounds.X + 4, y, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                font.EmitText(list, spell.Name, el.Bounds.X + 28, y + 3, Math.Max(0, el.Bounds.Width - 34), UiColor.White, UiColor.Black, clip);
+                y += 24;
+            }
+        }
+
+        private void DrawExamineBody(UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (CurrentExamine == null)
+                return;
+
+            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
+            if (font == null)
+                return;
+
+            var lineH = Math.Max(12, font.LineHeight);
+            var y = el.Bounds.Y + 4;
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
+            if (examineTitleEl == null && !string.IsNullOrEmpty(CurrentExamine.Name))
+            {
+                font.EmitText(list, CurrentExamine.Name, el.Bounds.X + 4, y, maxW, new UiColor(245, 225, 130, 255), null, clip);
+                y += Math.Max(lineH, font.Measure(CurrentExamine.Name, maxW).Height) + 2;
+            }
+
+            foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine, Flags))
+            {
+                if (y >= el.Bounds.Bottom)
+                    break;
+
+                font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
+                y += Math.Max(lineH, font.Measure(line.Text, maxW).Height);
+            }
         }
 
         private void DrawRadarBlips(UiElement el, UiDrawList list, UiRect clip)
         {
             var cx = el.Bounds.X + el.Bounds.Width / 2;
             var cy = el.Bounds.Y + el.Bounds.Height / 2;
-            var radius = Math.Min(el.Bounds.Width, el.Bounds.Height) / 2 - 10;
-            list.AddSolid(new UiRect(cx - 2, cy - 2, 4, 4), UiColor.White, clip);
+            var radius = Math.Min(el.Bounds.Width, el.Bounds.Height) / 2 - 12;
+
+            // Retail radar center dot (1x1 white) + crisp 3x3 cross blips drawn after dial children.
+            list.AddSolid(new UiRect(cx, cy, 1, 1), UiColor.White, clip);
 
             foreach (var blip in radarBlips)
             {
-                var bx = (int)MathF.Round(blip.DeltaX / 100f * radius);
-                var by = (int)MathF.Round(-blip.DeltaY / 100f * radius);
+                var bx = (int)MathF.Truncate(blip.DeltaX / 100f * radius);
+                var by = (int)MathF.Truncate(-blip.DeltaY / 100f * radius);
                 if (bx * bx + by * by > radius * radius)
                     continue;
-                list.AddSolid(new UiRect(cx + bx - 2, cy + by - 2, 4, 4), blip.Color, clip);
+                list.AddSolid(new UiRect(cx + bx - 1, cy + by, 3, 1), blip.Color, clip);
+                list.AddSolid(new UiRect(cx + bx, cy + by - 1, 1, 3), blip.Color, clip);
             }
         }
 
@@ -640,7 +1215,7 @@ namespace Mag_ACClient.UI
             for (var i = start; i < end; i++)
             {
                 var (text, color) = chatLines[i];
-                font.EmitText(list, text, el.Bounds.X + 4, y, Math.Max(0, el.Bounds.Width - 8), color, UiColor.Black, clip);
+                font.EmitText(list, text, el.Bounds.X + 4, y, Math.Max(0, el.Bounds.Width - 8), color, null, clip);
                 y += lineH;
             }
         }

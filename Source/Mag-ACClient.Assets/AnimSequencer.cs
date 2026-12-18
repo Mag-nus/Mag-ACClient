@@ -219,6 +219,7 @@ namespace Mag_ACClient.Assets
         private IReadOnlyList<Frame> placementFrames;
 
         public VisualHookState Hooks { get; } = new VisualHookState();
+        public Action<AnimationHook> HookTriggered { get; set; }
         public int CurrentFrameIndex => currentIndex < nodes.Count ? Math.Clamp((int)Math.Floor(frameNumber), 0, Math.Max(0, nodes[currentIndex].PartFrames.Count - 1)) : 0;
         public double FrameNumber => frameNumber;
         public int QueueCount => nodes.Count;
@@ -253,6 +254,30 @@ namespace Mag_ACClient.Assets
                 frameNumber = 0.0;
             }
             firstCyclicIndex = -1;
+        }
+
+        /// <summary>
+        /// Drops queued non-cyclic link animations and jumps straight to the cyclic node if present (retail CPhysicsObj::RemoveLinkAnimations,
+        /// used by CustomDM AnimationBreak 0x400 and chase-arrival patches).
+        /// </summary>
+        public void RemoveLinkAnimations()
+        {
+            if (nodes.Count == 0)
+                return;
+
+            if (firstCyclicIndex > 0)
+            {
+                nodes.RemoveRange(0, firstCyclicIndex);
+                firstCyclicIndex = 0;
+                currentIndex = 0;
+                frameNumber = nodes[0].StartingFrame();
+            }
+            else if (firstCyclicIndex < 0)
+            {
+                nodes.Clear();
+                currentIndex = 0;
+                frameNumber = 0.0;
+            }
         }
 
         public void Append(AnimSequenceNode node)
@@ -415,7 +440,10 @@ namespace Mag_ACClient.Assets
                 var animFrame = node.PartFrames[f];
                 foreach (var hook in animFrame.Hooks)
                     if (hook.Direction == AnimationHookDir.Both || (int)hook.Direction == stepDir)
+                    {
                         Hooks.Apply(hook);
+                        HookTriggered?.Invoke(hook);
+                    }
 
                 if (f < node.PosFrames.Count)
                     delta += stepDir > 0 ? node.PosFrames[f].Origin : -node.PosFrames[f].Origin;

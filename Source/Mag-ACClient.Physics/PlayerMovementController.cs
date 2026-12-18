@@ -55,15 +55,20 @@ namespace Mag_ACClient.Physics
         private Quaternion lastSentOrientation = Quaternion.Identity;
         private Vector3 lastSentContactNormal = Vector3.UnitZ;
         private bool hasSentInitial;
+        private float lastRunRate = -1f;
 
         public MotionStance Stance { get; set; } = MotionStance.NonCombat;
         public uint RunSkill { get; set; } = 200;
         public uint JumpSkill { get; set; } = 200;
         public float BurdenLoad { get; set; }
+        public float RunRateDivisor { get; set; } = 1.0f;
+        public float JumpHeightDivisor { get; set; } = 1.0f;
+        public bool ImmediateHoldRunMoveToState { get; set; }
+        public bool LiveRunRateReissue { get; set; }
 
         public MovementSyncEvent Update(PhysicsBody body, IWorldCollision world, MovementInput input, float dt, double nowSeconds)
         {
-            var runRate = MovementRules.GetRunRate(BurdenLoad, RunSkill, body.Scale);
+            var runRate = MovementRules.GetRunRate(BurdenLoad, RunSkill, body.Scale, RunRateDivisor);
             var (fwdSpeed, strafeSpeed, yawOmega) = MovementRules.ComputeLocalSpeeds(input.Forward, input.Strafe, input.Turn, input.Run, runRate);
 
             var localVel = new Vector3(strafeSpeed, fwdSpeed, 0f);
@@ -80,7 +85,7 @@ namespace Mag_ACClient.Physics
                 if (body.OnWalkable)
                 {
                     jumpExtent = Math.Clamp(jumpCharge, 0.001f, 1f);
-                    var jumpZ = MovementRules.GetJumpVelocity(BurdenLoad, JumpSkill, jumpExtent, body.Scale);
+                    var jumpZ = MovementRules.GetJumpVelocity(BurdenLoad, JumpSkill, jumpExtent, body.Scale, JumpHeightDivisor);
                     body.ApplyJump(jumpZ);
                     jumpLocalVel = new Vector3(strafeSpeed, fwdSpeed, jumpZ);
                     sendJump = true;
@@ -117,16 +122,19 @@ namespace Mag_ACClient.Physics
             var turnMag = input.Run ? PhysicsConstants.TurnRunMultiplier : 1f;
             var interpTurnSpeed = input.Turn < 0 ? -turnMag : turnMag;
 
-            var inputChanged = input.Forward != lastInput.Forward
+            var moving = input.Forward != 0 || input.Strafe != 0 || input.Turn != 0;
+            var directionOrStanceChanged = input.Forward != lastInput.Forward
                 || input.Strafe != lastInput.Strafe
                 || input.Turn != lastInput.Turn
-                || input.Run != lastInput.Run
                 || Stance != lastStance;
+            var holdRunChanged = ImmediateHoldRunMoveToState && moving && input.Run != lastInput.Run;
+            var rateChanged = LiveRunRateReissue && input.Run && input.Forward > 0 && lastRunRate >= 0f && MathF.Abs(runRate - lastRunRate) > 1e-5f;
 
             lastInput = input;
             lastStance = Stance;
+            lastRunRate = runRate;
 
-            var sendMoveToState = !hasSentInitial || inputChanged;
+            var sendMoveToState = !hasSentInitial || directionOrStanceChanged || holdRunChanged || rateChanged;
             if (sendMoveToState)
             {
                 if (!hasSentInitial)

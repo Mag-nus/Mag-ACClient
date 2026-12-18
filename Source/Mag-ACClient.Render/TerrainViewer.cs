@@ -9,6 +9,7 @@ using Silk.NET.OpenGL;
 using Silk.NET.Windowing;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Audio;
 using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
@@ -118,6 +119,26 @@ namespace Mag_ACClient.Render
         public HudController Hud;
 
         /// <summary>
+        /// Active UI screen (Login, Character Select, or HUD). Falls back to <see cref="Hud"/> when null.
+        /// </summary>
+        public IUiScreen Screen;
+
+        /// <summary>
+        /// Skips 3D terrain/object loading and rendering (used for full-screen pregame layouts such as Login and Character Select).
+        /// </summary>
+        public bool SkipWorldRender;
+
+        /// <summary>
+        /// Named feature flags controlling retail vs CustomDM client patches (retail End-of-Retail by default).
+        /// </summary>
+        public ClientFeatureFlags Features = ClientFeatureFlags.CreateRetail();
+
+        /// <summary>
+        /// Optional audio backend; interactive sessions create an <see cref="OpenAlAudioEngine"/> automatically if unset.
+        /// </summary>
+        public IAudioBackend Audio;
+
+        /// <summary>
         /// Active PhysicsScript runners (particles, visual hooks, sound triggers) attached to world positions.
         /// </summary>
         public List<(PhysicsScriptRunner Runner, Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor)> ScriptRunners { get; } = new List<(PhysicsScriptRunner, Func<Vector3>, Func<Quaternion>, bool)>();
@@ -192,6 +213,9 @@ void main()
         private TerrainBuilder builder;
         private ObjectLayer objectLayer;
         private UiLayer uiLayer;
+        private IAudioBackend audioBackend;
+        private bool ownsAudioBackend;
+        private AudioTriggerController audioTriggers;
         private readonly UiDrawList uiDrawList = new UiDrawList();
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
@@ -229,6 +253,8 @@ void main()
         private double elapsedSeconds;
         private bool wasFirstPersonKey;
 
+        private IUiScreen ActiveScreen => options.Screen ?? options.Hud;
+
         public TerrainViewer(TerrainViewerOptions options)
         {
             this.options = options;
@@ -236,6 +262,7 @@ void main()
 
         public void Run()
         {
+            var borderless = options.Features != null && options.Features.BorderlessWorldWindow && !options.SkipWorldRender && options.ScreenshotPath == null;
             var windowOptions = WindowOptions.Default with
             {
                 Size = new Vector2D<int>(options.Width, options.Height),
@@ -243,6 +270,7 @@ void main()
                 API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, ContextFlags.ForwardCompatible, new APIVersion(3, 3)),
                 PreferredDepthBufferBits = 24,
                 IsVisible = options.ScreenshotPath == null,
+                WindowBorder = borderless ? WindowBorder.Hidden : WindowBorder.Resizable,
                 VSync = true
             };
 
@@ -282,105 +310,145 @@ void main()
                     throw new InvalidOperationException("The screenshot buffer is incomplete.");
             }
 
-            program = CreateProgram();
-            viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
-            eyeLocation = gl.GetUniformLocation(program, "uEye");
-            forwardLocation = gl.GetUniformLocation(program, "uForward");
-
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
-            var isIndoor = (options.CameraCell & 0xFFFF) >= 0x0100;
-            var objectBuilder = new ObjectBuilder(builder);
-            Vector3? indoorOrigin = null;
-            List<ObjectDraw> indoorDraws = null;
-            if (isIndoor)
+            var features = options.Features ?? ClientFeatureFlags.CreateRetail();
+            if (options.Audio != null)
+                audioBackend = options.Audio;
+            else if (options.ScreenshotPath == null)
             {
-                indoorDraws = objectBuilder.BuildIndoor(options.CameraCell, out var seenOutside, out indoorOrigin);
-                indoorOnly = !seenOutside;
-                if (indoorOnly)
-                    gl.ClearColor(0f, 0f, 0f, 1f);
+                audioBackend = new OpenAlAudioEngine();
+                ownsAudioBackend = true;
             }
+            if (audioBackend != null)
+                audioTriggers = new AudioTriggerController(audioBackend);
 
-            var terrain = new List<TerrainBlock>();
-            if (!indoorOnly)
-                for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
-                    for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
-                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                        {
-                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
-                            terrain.Add(builder.Build(x, y, lodDiv, stitch));
-                        }
-
-            var loaded = clock.ElapsedMilliseconds;
-            var textures = builder.GetTextures();
-            UploadTextures(textures);
-            foreach (var block in terrain)
-                UploadBlock(block);
-            if (options.Objects)
+            if (!options.SkipWorldRender)
             {
-                objectLayer = new ObjectLayer(gl, options.Trilinear);
-                if (indoorDraws != null)
-                    foreach (var draw in indoorDraws)
-                        objectLayer.AddViewerIndoor(draw);
+                program = CreateProgram();
+                viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
+                eyeLocation = gl.GetUniformLocation(program, "uEye");
+                forwardLocation = gl.GetUniformLocation(program, "uForward");
 
-                if (!indoorOnly)
-                    for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
-                        for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)
-                            if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                                foreach (var draw in objectBuilder.Build(x, y, !(isIndoor && x == options.BlockX && y == options.BlockY)))
-                                    objectLayer.Add(draw);
-
-                objectLayer.AddDynamicObjects(objectBuilder.DynamicObjects, objectBuilder.BuildGfxDraws);
-                objectLayer.AddDynamicObjects(objectBuilder.ViewerIndoorDynamicObjects, objectBuilder.BuildGfxDraws, viewerIndoor: true);
-                objectLayer.SetObjectBuilder(objectBuilder);
-                if (options.AnimatedObjects.Count > 0)
-                    objectLayer.AddAnimatedObjects(options.AnimatedObjects, objectBuilder);
-                objectLayer.SetPointLights(objectBuilder.Lights);
-
-                if (!indoorOnly && options.SkyGroup != null && options.SkyObjects)
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                builder = new TerrainBuilder { TextureDetail = options.TextureDetail, Use2005TextureRescaling = features.Use2005TextureDetailMenu };
+                var isIndoor = (options.CameraCell & 0xFFFF) >= 0x0100;
+                var objectBuilder = new ObjectBuilder(builder);
+                Vector3? indoorOrigin = null;
+                List<ObjectDraw> indoorDraws = null;
+                if (isIndoor)
                 {
-                    var pieceIndex = -1;
-                    foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, options.SkyGroup.Value, options.SkyTime))
-                    {
-                        if (piece.IsWeather && !options.Weather)
-                            continue;
-
-                        pieceIndex++;
-                        if (options.SkyOnly != null && !options.SkyOnly.Contains(pieceIndex))
-                            continue;
-
-                        if (options.Verbose)
-                            Console.WriteLine($"sky piece {piece.ModelId:X8} rot {piece.Rotation} transparent {piece.Transparent} luminosity {piece.Luminosity} maxbright {piece.MaxBright} after {piece.After} tex {piece.TexVelocity}");
-                        foreach (var draw in objectBuilder.BuildModel(piece.ModelId))
-                        {
-                            if (options.Verbose)
-                                Console.WriteLine("    " + draw.Surface.Description + " verts " + draw.VertexCount);
-                            objectLayer.AddSky(draw, piece);
-                        }
-                    }
+                    indoorDraws = objectBuilder.BuildIndoor(options.CameraCell, out var seenOutside, out indoorOrigin);
+                    indoorOnly = !seenOutside;
+                    if (indoorOnly)
+                        gl.ClearColor(0f, 0f, 0f, 1f);
                 }
 
+                var terrain = new List<TerrainBlock>();
+                if (!indoorOnly)
+                    for (var x = options.BlockX - options.Radius; x <= options.BlockX + options.Radius; x++)
+                        for (var y = options.BlockY - options.Radius; y <= options.BlockY + options.Radius; y++)
+                            if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                            {
+                                var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - options.BlockX, y - options.BlockY) : (1, BlockSides.None);
+                                terrain.Add(builder.Build(x, y, lodDiv, stitch));
+                            }
+
+                var loaded = clock.ElapsedMilliseconds;
+                var textures = builder.GetTextures();
+                UploadTextures(textures);
+                foreach (var block in terrain)
+                    UploadBlock(block);
+                if (options.Objects)
+                {
+                    objectLayer = new ObjectLayer(gl, options.Trilinear);
+                    if (indoorDraws != null)
+                        foreach (var draw in indoorDraws)
+                            objectLayer.AddViewerIndoor(draw);
+
+                    if (!indoorOnly)
+                        for (var x = options.BlockX - options.ObjectRadius; x <= options.BlockX + options.ObjectRadius; x++)
+                            for (var y = options.BlockY - options.ObjectRadius; y <= options.BlockY + options.ObjectRadius; y++)
+                                if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                                    foreach (var draw in objectBuilder.Build(x, y, !(isIndoor && x == options.BlockX && y == options.BlockY)))
+                                        objectLayer.Add(draw);
+
+                    objectLayer.AddDynamicObjects(objectBuilder.DynamicObjects, objectBuilder.BuildGfxDraws);
+                    objectLayer.AddDynamicObjects(objectBuilder.ViewerIndoorDynamicObjects, objectBuilder.BuildGfxDraws, viewerIndoor: true);
+                    objectLayer.SetObjectBuilder(objectBuilder);
+                    if (options.AnimatedObjects.Count > 0)
+                        objectLayer.AddAnimatedObjects(options.AnimatedObjects, objectBuilder);
+                    objectLayer.SetPointLights(objectBuilder.Lights);
+
+                    if (!indoorOnly && options.SkyGroup != null && options.SkyObjects)
+                    {
+                        var pieceIndex = -1;
+                        foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, options.SkyGroup.Value, options.SkyTime))
+                        {
+                            if (piece.IsWeather && !options.Weather)
+                                continue;
+
+                            pieceIndex++;
+                            if (options.SkyOnly != null && !options.SkyOnly.Contains(pieceIndex))
+                                continue;
+
+                            if (options.Verbose)
+                                Console.WriteLine($"sky piece {piece.ModelId:X8} rot {piece.Rotation} transparent {piece.Transparent} luminosity {piece.Luminosity} maxbright {piece.MaxBright} after {piece.After} tex {piece.TexVelocity}");
+                            foreach (var draw in objectBuilder.BuildModel(piece.ModelId))
+                            {
+                                if (options.Verbose)
+                                    Console.WriteLine("    " + draw.Surface.Description + " verts " + draw.VertexCount);
+                                objectLayer.AddSky(draw, piece);
+                            }
+                        }
+                    }
+
+                    if (options.Verbose)
+                        Console.WriteLine($"{objectLayer.DrawCount} object draws, {objectLayer.TextureCount} object textures, objects built in {clock.ElapsedMilliseconds - loaded} ms");
+                }
                 if (options.Verbose)
-                    Console.WriteLine($"{objectLayer.DrawCount} object draws, {objectLayer.TextureCount} object textures, objects built in {clock.ElapsedMilliseconds - loaded} ms");
+                    Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {builder.FullSurfaceCount} full and {builder.CoarseSurfaceCount} coarse surfaces, {fullCache.Capacity} and {coarseCache.Capacity} texture layers of {textures.MergedSize} and {textures.MergedLodSize} px reserved");
+
+                position = options.CameraPosition ?? (indoorOrigin is Vector3 io ? io + new Vector3(0f, 0f, 1.5f) : new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f));
+                yaw = options.Yaw;
+                pitch = options.Pitch;
+
+                if (options.PlayerBody != null)
+                {
+                    worldCollision = new DatWorldCollision();
+                    playerController = new PlayerMovementController
+                    {
+                        RunRateDivisor = features.RunRateDivisor,
+                        JumpHeightDivisor = features.JumpHeightDivisor,
+                        ImmediateHoldRunMoveToState = features.ImmediateHoldRunMoveToState,
+                        LiveRunRateReissue = features.LiveRunRateReissue
+                    };
+                    followCamera = new FollowCamera();
+                    followCamera.Update(options.PlayerBody, worldCollision, 0f);
+                    position = followCamera.Position;
+                }
             }
-            if (options.Verbose)
-                Console.WriteLine($"{terrain.Count} landblocks in {loaded} ms (including the source textures read), {builder.FullSurfaceCount} full and {builder.CoarseSurfaceCount} coarse surfaces, {fullCache.Capacity} and {coarseCache.Capacity} texture layers of {textures.MergedSize} and {textures.MergedLodSize} px reserved");
+            else
+                gl.ClearColor(0f, 0f, 0f, 1f);
 
-            position = options.CameraPosition ?? (indoorOrigin is Vector3 io ? io + new Vector3(0f, 0f, 1.5f) : new Vector3((options.BlockX + 0.5f) * TerrainBuilder.BlockLength, (options.BlockY - 0.2f) * TerrainBuilder.BlockLength, 150f));
-            yaw = options.Yaw;
-            pitch = options.Pitch;
-
-            if (options.PlayerBody != null)
+            if (audioTriggers != null)
             {
-                worldCollision = new DatWorldCollision();
-                playerController = new PlayerMovementController();
-                followCamera = new FollowCamera();
-                followCamera.Update(options.PlayerBody, worldCollision, 0f);
-                position = followCamera.Position;
+                foreach (var anim in options.AnimatedObjects)
+                {
+                    anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
+                    anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
+                }
+                foreach (var (runner, getOrigin, _, _) in options.ScriptRunners)
+                {
+                    runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
+                    runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(AudioTriggerController.EorUiSoundTableId, st, getOrigin());
+                }
             }
 
-            if (options.Hud != null)
+            if (ActiveScreen != null)
+            {
                 uiLayer = new UiLayer(gl);
+                if (audioTriggers != null)
+                    ActiveScreen.UiSoundTriggered = (tableOrWave, st) => audioTriggers.PlayUiMediaSound(tableOrWave, st);
+            }
 
             if (options.ScreenshotPath == null)
             {
@@ -389,27 +457,27 @@ void main()
                 {
                     mouse.MouseDown += (m, button) =>
                     {
-                        if (button == MouseButton.Left && options.Hud != null && options.Hud.HandleMouseDown((int)m.Position.X, (int)m.Position.Y))
+                        if (button == MouseButton.Left && ActiveScreen != null && ActiveScreen.HandleMouseDown((int)m.Position.X, (int)m.Position.Y))
                             return;
                         looking |= button == MouseButton.Right;
                     };
                     mouse.MouseUp += (_, button) =>
                     {
                         if (button == MouseButton.Left)
-                            options.Hud?.HandleMouseUp();
+                            ActiveScreen?.HandleMouseUp();
                         looking &= button != MouseButton.Right;
                     };
                     mouse.MouseMove += OnMouseMove;
                     mouse.Scroll += (m, scroll) =>
                     {
-                        if (options.Hud != null && options.Hud.HandleScroll((int)m.Position.X, (int)m.Position.Y, (int)MathF.Sign(scroll.Y)))
+                        if (ActiveScreen != null && ActiveScreen.HandleScroll((int)m.Position.X, (int)m.Position.Y, (int)MathF.Sign(scroll.Y)))
                             return;
                         followCamera?.Zoom(-scroll.Y * 0.5f);
                     };
                 }
                 foreach (var kb in input.Keyboards)
                 {
-                    kb.KeyChar += (_, c) => options.Hud?.HandleChar(c);
+                    kb.KeyChar += (_, c) => ActiveScreen?.HandleChar(c);
                     kb.KeyDown += (_, key, _) =>
                     {
                         if (options.Hud != null && options.Hud.ChatFocused)
@@ -433,15 +501,19 @@ void main()
             }
             objectLayer?.Dispose();
             uiLayer?.Dispose();
-            fullCache.Dispose();
-            coarseCache.Dispose();
-            gl.DeleteTexture(detailTexture);
-            gl.DeleteProgram(program);
+            if (ownsAudioBackend)
+                audioBackend?.Dispose();
+            fullCache?.Dispose();
+            coarseCache?.Dispose();
+            if (detailTexture != 0)
+                gl.DeleteTexture(detailTexture);
+            if (program != 0)
+                gl.DeleteProgram(program);
         }
 
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
-            options.Hud?.HandleMouseMove((int)point.X, (int)point.Y);
+            ActiveScreen?.HandleMouseMove((int)point.X, (int)point.Y);
             if (looking)
             {
                 var dx = point.X - lastMouse.X;
@@ -471,6 +543,7 @@ void main()
         private void OnUpdate(double deltaTime)
         {
             elapsedSeconds += deltaTime;
+            audioBackend?.SetListener(position, Forward, Up);
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
@@ -539,83 +612,86 @@ void main()
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
 
-            var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
-            var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
-            var viewProjection = view * projection;
-            // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~20 km) are not clipped.
-            var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 24000f);
-
-            if (!indoorOnly)
+            if (!options.SkipWorldRender)
             {
-                objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
+                var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
+                var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
+                var viewProjection = view * projection;
+                // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~20 km) are not clipped.
+                var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 24000f);
 
-                gl.UseProgram(program);
-                gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
-                gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
-                var forward = Forward;
-                gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
-                SetSkyUniforms();
-                gl.ActiveTexture(TextureUnit.Texture1);
-                gl.BindTexture(TextureTarget.Texture2D, detailTexture);
-
-                // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
-                var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
-                fullCache.BeginFrame();
-                coarseCache.BeginFrame();
-                var planes = GetFrustumPlanes(viewProjection);
-                var visible = new List<DrawBlock>();
-                var culled = 0;
-                var waiting = 0;
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                foreach (var block in blocks)
+                if (!indoorOnly)
                 {
-                    if (!InFrustum(planes, block))
-                        culled++;
-                    else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
-                        waiting++;
-                    else
-                        visible.Add(block);
-                }
+                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
 
-                fullCache.Flush();
-                coarseCache.Flush();
-                gl.ActiveTexture(TextureUnit.Texture0);
+                    gl.UseProgram(program);
+                    gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
+                    gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
+                    var forward = Forward;
+                    gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
+                    SetSkyUniforms();
+                    gl.ActiveTexture(TextureUnit.Texture1);
+                    gl.BindTexture(TextureTarget.Texture2D, detailTexture);
 
-                foreach (var block in visible)
-                {
-                    var cache = block.Coarse ? coarseCache : fullCache;
-                    gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
-                    gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
-                    gl.ActiveTexture(TextureUnit.Texture2);
-                    gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                    // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
+                    var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
+                    fullCache.BeginFrame();
+                    coarseCache.BeginFrame();
+                    var planes = GetFrustumPlanes(viewProjection);
+                    var visible = new List<DrawBlock>();
+                    var culled = 0;
+                    var waiting = 0;
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    foreach (var block in blocks)
+                    {
+                        if (!InFrustum(planes, block))
+                            culled++;
+                        else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
+                            waiting++;
+                        else
+                            visible.Add(block);
+                    }
+
+                    fullCache.Flush();
+                    coarseCache.Flush();
                     gl.ActiveTexture(TextureUnit.Texture0);
-                    gl.BindVertexArray(block.Vao);
-                    gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+
+                    foreach (var block in visible)
+                    {
+                        var cache = block.Coarse ? coarseCache : fullCache;
+                        gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
+                        gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
+                        gl.ActiveTexture(TextureUnit.Texture2);
+                        gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                        gl.ActiveTexture(TextureUnit.Texture0);
+                        gl.BindVertexArray(block.Vao);
+                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+                    }
+
+                    if (options.Verbose && !reported)
+                    {
+                        reported = true;
+                        gl.Finish();
+                        Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
+                    }
                 }
 
-                if (options.Verbose && !reported)
-                {
-                    reported = true;
-                    gl.Finish();
-                    Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
-                }
+                objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
+                if (options.ScriptRunners.Count > 0)
+                    objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, indoorOnly);
+                if (!indoorOnly)
+                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
+
+                // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before drawing the viewer's own rooms so terrain never covers basements.
+                if (!indoorOnly && (options.CameraCell & 0xFFFF) >= 0x0100)
+                    gl.Clear(ClearBufferMask.DepthBufferBit);
+                objectLayer?.RenderViewerIndoor(viewProjection, position, options.Sky, indoorOnly);
             }
 
-            objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
-            if (options.ScriptRunners.Count > 0)
-                objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, indoorOnly);
-            if (!indoorOnly)
-                objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
-
-            // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before drawing the viewer's own rooms so terrain never covers basements.
-            if (!indoorOnly && (options.CameraCell & 0xFFFF) >= 0x0100)
-                gl.Clear(ClearBufferMask.DepthBufferBit);
-            objectLayer?.RenderViewerIndoor(viewProjection, position, options.Sky, indoorOnly);
-
-            if (options.Hud != null && uiLayer != null)
+            if (ActiveScreen != null && uiLayer != null)
             {
-                options.Hud.Layout(size.X, size.Y);
-                options.Hud.BuildDrawList(uiDrawList, uiLayer.GetTextureSize);
+                ActiveScreen.Layout(size.X, size.Y);
+                ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
                 uiLayer.Render(uiDrawList, size.X, size.Y);
             }
 
@@ -674,7 +750,13 @@ void main()
 
             var flipped = new byte[pixels.Length];
             for (var y = 0; y < height; y++)
-                Array.Copy(pixels, (height - 1 - y) * width * 4, flipped, y * width * 4, width * 4);
+            {
+                var srcRow = (height - 1 - y) * width * 4;
+                var dstRow = y * width * 4;
+                Array.Copy(pixels, srcRow, flipped, dstRow, width * 4);
+                for (var x = 3; x < width * 4; x += 4)
+                    flipped[dstRow + x] = 255;
+            }
 
             PngWriter.Save(options.ScreenshotPath, width, height, flipped);
         }
@@ -720,7 +802,7 @@ void main()
             gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
             gl.Uniform1(gl.GetUniformLocation(program, "uSlotMap"), 2);
 
-            hasDetail = options.LandscapeDetail && textures.Detail != null;
+            hasDetail = (options.LandscapeDetail || (options.Features != null && options.Features.LandscapeDetailTextures)) && textures.Detail != null;
             detailEnabledLocation = gl.GetUniformLocation(program, "uDetailEnabled");
             gl.Uniform1(detailEnabledLocation, hasDetail ? 1 : 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailTiling"), textures.DetailTiling);

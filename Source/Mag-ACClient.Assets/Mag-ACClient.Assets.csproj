@@ -15,4 +15,8 @@
     <ProjectReference Include="..\ACE.DatLoader\ACE.DatLoader.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+  </ItemGroup>
+
 </Project>

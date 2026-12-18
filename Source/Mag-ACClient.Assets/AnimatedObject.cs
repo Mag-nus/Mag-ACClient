@@ -4,6 +4,7 @@ using System.Numerics;
 
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
@@ -36,8 +37,11 @@ namespace Mag_ACClient.Assets
         private readonly uint bareGfxId;
         private readonly List<ResolvedPart> resolvedParts = new List<ResolvedPart>();
         private uint[] compositePalette;
+        private (Vector3 Origin, Quaternion Orientation)[] crossfadeOldPose;
+        private int crossfadeUpdatesRemaining;
 
         public uint SetupId { get; }
+        public uint SoundTableId { get; set; }
         public AppearanceSpec Appearance { get; private set; } = AppearanceSpec.Empty;
         public int AppearanceVersion { get; private set; }
         public AnimSequencer Sequencer { get; } = new AnimSequencer();
@@ -49,6 +53,9 @@ namespace Mag_ACClient.Assets
         public bool Indoor { get; set; }
         public bool NoDraw { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
+        public Action<uint, float, Vector3> SoundTriggered { get; set; }
+        public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
+        public bool IsCrossfading => crossfadeUpdatesRemaining > 0;
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
         public uint[] CompositePalette => compositePalette;
@@ -63,6 +70,7 @@ namespace Mag_ACClient.Assets
 
             if (setup != null)
             {
+                SoundTableId = setup.DefaultSoundTable;
                 if (!setup.PlacementFrames.TryGetValue(DefaultPlacement, out var placement))
                     setup.PlacementFrames.TryGetValue(0, out placement);
                 if (placement != null)
@@ -79,6 +87,7 @@ namespace Mag_ACClient.Assets
                 }
             }
 
+            Sequencer.HookTriggered = OnAnimationHook;
             SetAppearance(appearance ?? AppearanceSpec.Empty);
         }
 
@@ -146,11 +155,52 @@ namespace Mag_ACClient.Assets
             }
         }
 
+        /// <summary>
+        /// Snapshots the current part pose to blend over 10 updates (CustomDM part_crossfade patch: old pose weight 0.70 down to 0.07).
+        /// </summary>
+        public void BeginPartCrossfade()
+        {
+            var frames = Sequencer.GetCurrentFrames();
+            if (frames == null || frames.Count == 0)
+                return;
+
+            crossfadeOldPose = new (Vector3, Quaternion)[frames.Count];
+            for (var i = 0; i < frames.Count; i++)
+                crossfadeOldPose[i] = (frames[i].Origin, frames[i].Orientation);
+            crossfadeUpdatesRemaining = 10;
+        }
+
         public void Update(double dt)
         {
             Sequencer.Update(dt);
+            if (crossfadeUpdatesRemaining > 0)
+            {
+                crossfadeUpdatesRemaining--;
+                if (crossfadeUpdatesRemaining == 0)
+                    crossfadeOldPose = null;
+            }
             foreach (var child in Children)
                 child.Child.Update(dt);
+        }
+
+        private void OnAnimationHook(AnimationHook hook)
+        {
+            switch (hook)
+            {
+                case SoundHook s:
+                    SoundTriggered?.Invoke(s.Id, 1f, WorldOrigin);
+                    break;
+                case SoundTweakedHook st:
+                    // ACE.DatLoader unpacks Priority before Probability; retail stores Probability first.
+                    var prob = st.Priority > 0f && st.Priority <= 1f ? st.Priority : st.Probability;
+                    if (prob <= 0f || Random.Shared.NextDouble() < prob)
+                        SoundTriggered?.Invoke(st.SoundID, st.Volume, WorldOrigin);
+                    break;
+                case SoundTableHook stb:
+                    if (SoundTableId != 0)
+                        SoundTableTriggered?.Invoke(SoundTableId, (Sound)stb.SoundType, WorldOrigin);
+                    break;
+            }
         }
 
         /// <summary>
@@ -162,8 +212,18 @@ namespace Mag_ACClient.Assets
             var frames = Sequencer.GetCurrentFrames();
             var partFrame = frames != null && partIndex < frames.Count ? frames[partIndex] : null;
             var effectiveScale = rootScale * Sequencer.Hooks.CurrentScale;
-            var localOrigin = partFrame != null ? partFrame.Origin * effectiveScale : Vector3.Zero;
+            var rawOrigin = partFrame != null ? partFrame.Origin : Vector3.Zero;
             var localOrientation = partFrame != null ? partFrame.Orientation : Quaternion.Identity;
+
+            if (crossfadeUpdatesRemaining > 0 && crossfadeOldPose != null && partIndex < crossfadeOldPose.Length)
+            {
+                var oldWeight = 0.07f * crossfadeUpdatesRemaining;
+                var (oldOrigin, oldRot) = crossfadeOldPose[partIndex];
+                rawOrigin = Vector3.Lerp(rawOrigin, oldOrigin, oldWeight);
+                localOrientation = Quaternion.Lerp(localOrientation, oldRot, oldWeight);
+            }
+
+            var localOrigin = rawOrigin * effectiveScale;
 
             var worldPos = Vector3.Transform(localOrigin, rootOrientation) + rootOrigin;
             var worldRot = Quaternion.Concatenate(localOrientation, rootOrientation);

@@ -176,6 +176,149 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsTrue(emitter.IsFinished);
         }
 
+        [TestMethod]
+        public void ClientFeatureFlags_RetailDefaultsOffAndCustomDmPresetEnabled()
+        {
+            var retail = ClientFeatureFlags.CreateRetail();
+            Assert.AreEqual("1802", retail.ClientVersionString);
+            Assert.IsFalse(retail.LandscapeDetailTextures);
+            Assert.IsFalse(retail.Use2005TextureDetailMenu);
+            Assert.IsFalse(retail.EnableSpellFormulaV4);
+            Assert.IsFalse(retail.ShowHungerTicks);
+            Assert.IsFalse(retail.EnableTreasureMapTab);
+            Assert.AreEqual(0, retail.EncumbranceStrengthBonus);
+            Assert.AreEqual(1.0f, retail.RunRateDivisor, 1e-5f);
+
+            var custom = ClientFeatureFlags.CreateCustomDm();
+            Assert.AreEqual("c119", custom.ClientVersionString);
+            Assert.IsTrue(custom.LandscapeDetailTextures);
+            Assert.IsTrue(custom.Use2005TextureDetailMenu);
+            Assert.IsTrue(custom.EnableSpellFormulaV4);
+            Assert.IsTrue(custom.ShowHungerTicks);
+            Assert.IsTrue(custom.EnableTreasureMapTab);
+            Assert.AreEqual(40, custom.EncumbranceStrengthBonus);
+            Assert.AreEqual(1.5f, custom.RunRateDivisor, 1e-5f);
+            Assert.AreEqual(1.5f, custom.JumpHeightDivisor, 1e-5f);
+            Assert.AreEqual("Other", custom.StarterTownSanamarLabel);
+        }
+
+        [TestMethod]
+        public void SpellFormulaResolver_Version4RandomizesTaperSlotsPerAccount()
+        {
+            var baseFormula = new uint[] { 1u, 63u, 63u, 15u, 25u, 63u, 45u };
+            var v4 = SpellFormulaResolver.RandomizeVersion4(baseFormula, "TestAccount");
+            Assert.AreEqual(7, v4.Count);
+            // Non-taper slots (scarab 0, herb 3, powder 4, talisman 6) stay untouched.
+            Assert.AreEqual(1u, v4[0]);
+            Assert.AreEqual(15u, v4[3]);
+            Assert.AreEqual(25u, v4[4]);
+            Assert.AreEqual(45u, v4[6]);
+            // Taper slots 1, 2, 5 match exact ClassicACE RandomizeVersion4 math.
+            var key = SpellTable.ComputeHash("TestAccount");
+            Assert.AreEqual((key % 0x13D573u + 15u + 50u + 45u + 1u) % 12u + 63u, v4[1]);
+            Assert.AreEqual((key % 0x4AEFDu + 30u + 25u + 45u) % 12u + 63u, v4[2]);
+            Assert.AreEqual((key % 0x96A7Fu + 15u * 25u + 2u + 45u) % 12u + 63u, v4[5]);
+        }
+
+        [TestMethod]
+        public void ItemIconComposite_CompositesBackgroundUnderlayIconOverlayAndReplacesWhite()
+        {
+            Assert.AreEqual(-1, ItemIconComposite.LowestSetBit(0));
+            Assert.AreEqual(0, ItemIconComposite.LowestSetBit(1));
+            Assert.AreEqual(9, ItemIconComposite.LowestSetBit((uint)ItemType.Container));
+
+            var ids = ItemIconComposite.ResolveLayerIds(new ItemIconSpec(0x06001234u, ItemType: ItemType.MeleeWeapon, Effects: UiEffects.Magical | UiEffects.Fire));
+            Assert.AreEqual(0x060011CBu, ids.BackgroundId);
+            // Lowest set effect bit wins: Magical (bit 0) -> 0x060011CA.
+            Assert.AreEqual(0x060011CAu, ids.EffectsId);
+
+            var playerIds = ItemIconComposite.ResolveLayerIds(new ItemIconSpec(0x06009999u, ItemType: ItemType.MeleeWeapon, IsPlayer: true));
+            Assert.AreEqual(ItemIconComposite.DefaultPlayerIconId, playerIds.IconId);
+            Assert.AreEqual(0x060011CEu, playerIds.BackgroundId);
+
+            var bg = MakeSolidIcon(10, 20, 30, 255);
+            var icon = MakeSolidIcon(255, 255, 255, 255); // opaque white -> replaced by effects
+            icon.Data[4] = 0; icon.Data[5] = 0; icon.Data[6] = 0; icon.Data[7] = 0; // transparent pixel -> shows bg
+            var fx = MakeSolidIcon(0, 128, 255, 255);
+
+            var rendered = ItemIconComposite.Render(icon, null, null, bg, fx);
+            // Pixel 0 was opaque white on icon -> replaced by fx (0, 128, 255).
+            Assert.AreEqual((byte)0, rendered.Icon.Data[0]);
+            Assert.AreEqual((byte)128, rendered.Icon.Data[1]);
+            Assert.AreEqual((byte)255, rendered.Icon.Data[2]);
+            // Pixel 1 was transparent on icon -> background (10, 20, 30) preserved.
+            Assert.AreEqual((byte)10, rendered.Icon.Data[4]);
+            Assert.AreEqual((byte)20, rendered.Icon.Data[5]);
+            Assert.AreEqual((byte)30, rendered.Icon.Data[6]);
+
+            var keyed = ItemIconComposite.KeyBlackTransparent(MakeSolidIcon(0, 0, 0, 255));
+            Assert.AreEqual((byte)0, keyed.Data[3]);
+        }
+
+        [TestMethod]
+        public void ParticleEmitter_DegradedOutKillsFiniteAndFreezesInfinite()
+        {
+            // Finite emitter: degrades out -> clears particles and stops when exhausted.
+            var finiteInfo = MakeEmitterInfo(EmitterType.BirthratePerSec, ParticleType.Still, initial: 2, max: 4, total: 2, lifespan: 5.0, Vector3.Zero, Vector3.Zero, 1f, 1f, 0f, 0f);
+            var finite = new ParticleEmitter(finiteInfo, nextRandom: () => 0.5);
+            finite.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
+            Assert.AreEqual(2, finite.Particles.Count);
+            finite.Update(0.2, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
+            Assert.IsTrue(finite.DegradedOut);
+            Assert.AreEqual(0, finite.Particles.Count);
+            Assert.IsTrue(finite.IsFinished);
+
+            // Infinite emitter (total == 0, totalSeconds == 0): degrades out -> freezes particle birth time so they survive returning to range.
+            var infInfo = MakeEmitterInfo(EmitterType.BirthratePerSec, ParticleType.Still, initial: 1, max: 4, total: 0, lifespan: 1.0, Vector3.Zero, Vector3.Zero, 1f, 1f, 0f, 0f);
+            var inf = new ParticleEmitter(infInfo, nextRandom: () => 0.5);
+            inf.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
+            Assert.AreEqual(1, inf.Particles.Count);
+            inf.Update(5.0, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
+            Assert.IsTrue(inf.DegradedOut);
+            Assert.AreEqual(1, inf.Particles.Count);
+            inf.Update(0.05, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
+            Assert.IsFalse(inf.DegradedOut);
+            // Frozen particle survives (age 0.05 < 1.0) plus one newly emitted particle once back in range.
+            Assert.IsTrue(inf.Particles.Count >= 1);
+            Assert.AreEqual(5.1, inf.Particles[0].BirthTime, 1e-4);
+        }
+
+        [TestMethod]
+        public void AnimSequencer_RemoveLinkAnimationsJumpsToCyclicAndFiresHookCallback()
+        {
+            var linkFrames = MakeFrames(3);
+            linkFrames[0].Hooks.Add(ReadHook(AnimationHookType.Sound, AnimationHookDir.Forward, w => w.Write(0x0A000099u)));
+            var cyclicFrames = MakeFrames(2);
+            var seq = new AnimSequencer();
+            uint firedSound = 0;
+            seq.HookTriggered = h => { if (h is ACE.DatLoader.Entity.AnimationHooks.SoundHook s) firedSound = s.Id; };
+
+            seq.Append(new AnimSequenceNode(0x03000001u, linkFrames, null, 0, 2, 10f, cyclic: false));
+            seq.Append(new AnimSequenceNode(0x03000002u, cyclicFrames, null, 0, 1, 10f, cyclic: true));
+
+            seq.Update(0.15); // exits frame 0 -> fires SoundHook
+            Assert.AreEqual(0x0A000099u, firedSound);
+            Assert.AreEqual(2, seq.QueueCount);
+
+            // CustomDM RemoveLinkAnimations drops non-cyclic node 0 and lands on the cyclic node.
+            seq.RemoveLinkAnimations();
+            Assert.AreEqual(1, seq.QueueCount);
+            Assert.AreEqual(0, seq.CurrentFrameIndex);
+        }
+
+        private static IconRgba MakeSolidIcon(byte r, byte g, byte b, byte a)
+        {
+            var data = new byte[ItemIconComposite.IconSize * ItemIconComposite.IconSize * 4];
+            for (var i = 0; i < data.Length; i += 4)
+            {
+                data[i] = r;
+                data[i + 1] = g;
+                data[i + 2] = b;
+                data[i + 3] = a;
+            }
+            return new IconRgba(ItemIconComposite.IconSize, ItemIconComposite.IconSize, data);
+        }
+
         private static ParticleEmitterInfo MakeEmitterInfo(EmitterType emitterType, ParticleType particleType, int initial, int max, int total, double lifespan, Vector3 a, Vector3 b, float startScale, float finalScale, float startTrans, float finalTrans)
         {
             using var ms = new MemoryStream();

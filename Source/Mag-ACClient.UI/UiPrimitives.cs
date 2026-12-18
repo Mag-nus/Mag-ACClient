@@ -2,8 +2,25 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using Mag_ACClient.Assets;
+
 namespace Mag_ACClient.UI
 {
+    /// <summary>
+    /// Common interface for full-screen retail UI controllers (Login, Character Select, In-World HUD) rendered by <see cref="UiLayer"/>.
+    /// </summary>
+    public interface IUiScreen
+    {
+        bool RetailLayoutsLoaded { get; }
+        Action<uint, uint> UiSoundTriggered { get; set; }
+        void Layout(int width, int height);
+        void BuildDrawList(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver = null, Func<ItemIconSpec, uint> iconResolver = null);
+        bool HandleMouseDown(int x, int y);
+        void HandleMouseUp();
+        void HandleMouseMove(int x, int y);
+        bool HandleScroll(int x, int y, int delta);
+        bool HandleChar(char c);
+    }
     public readonly record struct UiRect(int X, int Y, int Width, int Height)
     {
         public int Right => X + Width;

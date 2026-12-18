@@ -1,9 +1,14 @@
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
+using Mag_ACClient.Assets;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
@@ -102,6 +107,237 @@ namespace Mag_ACClient.UI.Tests
                 Assert.IsTrue(hud.HandleChar(c));
             Assert.AreEqual("hello", submitted);
             Assert.AreEqual(1, hud.ChatLines.Count);
+        }
+
+        [TestMethod]
+        public void ItemAppraisalFormatter_MatchesRetailDefaultAndCustomDmFlags()
+        {
+            var data = new AppraisalData
+            {
+                Name = "Test Shield-Katar",
+                Value = 5000,
+                Burden = null,
+                IsShield = true,
+                ArmorLevel = 120,
+                MaxDamage = 25,
+                DamageVariance = 0.5,
+                DamageType = DamageType.Slash,
+                ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
+                HasArmorCleaving = true,
+                HasIgnoreShield = true,
+                ResistanceCleaving = ItemAppraisalFormatter.AllPhysicalAndElementalDamage,
+                RequiredSkillId = 43,
+                RequiredSkillLevel = 250,
+                IsPlayerKillerLite = true,
+                IsCreature = false
+            };
+
+            var retailLines = ItemAppraisalFormatter.Format(data, ClientFeatureFlags.CreateRetail()).Select(l => l.Text).ToList();
+            Assert.IsTrue(retailLines.Contains("Burden: Unknown"));
+            Assert.IsTrue(retailLines.Contains("Shield Level: Unknown"));
+            Assert.IsTrue(retailLines.Contains("Damage: 12.5 - 25 (Slashing)"));
+            Assert.IsTrue(retailLines.Any(l => l.Contains("+1 Melee Defense") && l.Contains("Nether Rending") && !l.Contains("Shield Cleaving")));
+            Assert.IsTrue(retailLines.Any(l => l.Contains("Resistance Cleaving: Slashing/Piercing")));
+            Assert.IsTrue(retailLines.Contains("Player Killer Lite"));
+
+            var customLines = ItemAppraisalFormatter.Format(data, ClientFeatureFlags.CreateCustomDm()).Select(l => l.Text).ToList();
+            Assert.IsTrue(customLines.Contains("Burden: ???"));
+            Assert.IsTrue(customLines.Contains("Covers Front"));
+            Assert.IsTrue(customLines.Contains("Damage: 13 - 25 (Slashing)"));
+            Assert.IsTrue(customLines.Any(l => l.Contains("Melee Defense") && !l.Contains("+1 Melee Defense") && l.Contains("Resistance Rending") && l.Contains("Shield Cleaving")));
+            Assert.IsTrue(customLines.Any(l => l.EndsWith(", Resistance Cleaving")));
+            Assert.IsTrue(customLines.Contains("Requires any Magic 250"));
+            Assert.IsTrue(customLines.Contains("Player Killer"));
+        }
+
+        [TestMethod]
+        public void TreasureMapState_ParsesGameEvent0x400PayloadAndEmptyReset()
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, Encoding.Unicode, leaveOpen: true))
+            {
+                w.Write(1);
+                w.Write(0x06021001u); w.Write(0x06021002u); w.Write(0x06021011u); w.Write(0x06021012u);
+                w.Write(-40); w.Write(-60);
+                w.Write(108); w.Write(112);
+                w.Write(Encoding.Unicode.GetBytes("Holtburg Cache\0"));
+            }
+
+            var parsed = TreasureMapState.ParseGameEventPayload(ms.ToArray());
+            Assert.IsTrue(parsed.HasMap);
+            Assert.AreEqual(0x06021001u, parsed.TileTextureIds[0]);
+            Assert.AreEqual(0x06021012u, parsed.TileTextureIds[3]);
+            Assert.AreEqual(-40, parsed.TilesX);
+            Assert.AreEqual(-60, parsed.TilesY);
+            Assert.AreEqual(108, parsed.MarkX);
+            Assert.AreEqual(112, parsed.MarkY);
+            Assert.AreEqual("Holtburg Cache", parsed.Name);
+
+            var cleared = TreasureMapState.ParseGameEventPayload(new byte[] { 0, 0, 0, 0 });
+            Assert.IsFalse(cleared.HasMap);
+        }
+
+        [TestMethod]
+        public void SecureTradeState_EnforcesRetailButtonAndPartnerIndicatorRules()
+        {
+            var trade = new SecureTradeState();
+            Assert.AreEqual(UiElement.StateDisabled, trade.TradeButtonState);
+            Assert.AreEqual(UiElement.StateDisabled, trade.PartnerIndicatorState);
+
+            trade.AddSelfItem(new HudItemEntry { ObjectId = 1, Name = "Sword" });
+            Assert.AreEqual(UiElement.StateNormal, trade.TradeButtonState);
+
+            trade.SelfAccepted = true;
+            trade.PartnerAccepted = true;
+            Assert.AreEqual(UiElement.StateSelected, trade.TradeButtonState);
+            Assert.AreEqual(UiElement.StateSelected, trade.PartnerIndicatorState);
+
+            // Adding a partner item resets both accept states as retail gmSecureTradeUI does.
+            trade.AddPartnerItem(new HudItemEntry { ObjectId = 2, Name = "Pyreal" });
+            Assert.AreEqual(UiElement.StateNormal, trade.TradeButtonState);
+            Assert.AreEqual(UiElement.StateDisabled, trade.PartnerIndicatorState);
+        }
+
+        [TestMethod]
+        public void PregameController_SortsCharactersComputesRowHeightAndCustomDmChargenRules()
+        {
+            var retail = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false, ClientFeatureFlags.CreateRetail());
+            retail.SetCharacters(new[]
+            {
+                new CharacterSlotInfo(2, "Zed", 0),
+                new CharacterSlotInfo(1, "Alaric", 1)
+            }, allowedSlots: 11);
+
+            Assert.AreEqual("Alaric", retail.SortedCharacters[0].Name);
+            Assert.AreEqual(1, retail.SortedCharacters[0].WireSlot);
+            Assert.AreEqual(29, PregameController.ComputeCharRowHeight(320, 11, 2));
+            Assert.AreEqual(16, PregameController.ComputeCharRowHeight(320, 30, 2));
+            Assert.AreEqual("Sanamar", retail.FormatStarterTownName("Sanamar"));
+            Assert.IsTrue(retail.ShouldShowChargenSkillBonusText);
+            Assert.AreEqual(10, retail.PickRandomHeritage(13, _ => 9));
+
+            var custom = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false, ClientFeatureFlags.CreateCustomDm());
+            Assert.AreEqual("Other", custom.FormatStarterTownName("Sanamar"));
+            Assert.IsFalse(custom.ShouldShowChargenSkillBonusText);
+            // CustomDM limits random heritage to Aluvian(1), Gharu(2), Sho(3).
+            Assert.AreEqual(3, custom.PickRandomHeritage(13, max => max - 1));
+        }
+
+        [TestMethod]
+        public void UiElement_PressSoundsWalkToButtonAncestorAndRespectDisabledState()
+        {
+            var btn = new UiElement { ElementId = 1, HasPressedState = true, StateId = UiElement.StateNormal };
+            btn.StateSounds[UiElement.StatePressed] = new List<(uint, uint)> { (0x2000004Bu, (uint)Sound.UI_ButtonPress) };
+            var label = new UiElement { ElementId = 2 };
+            btn.AddChild(label);
+
+            var sounds = label.GetPressSounds();
+            Assert.AreEqual(1, sounds.Count);
+            Assert.AreEqual((0x2000004Bu, (uint)Sound.UI_ButtonPress), sounds[0]);
+
+            btn.StateId = UiElement.StateDisabled;
+            Assert.AreEqual(0, label.GetPressSounds().Count);
+        }
+
+        [TestMethod]
+        public void UiElement_IncorporateReanchorsUntouchedBaseChildrenAndMapsMarginsAndOutline()
+        {
+            var baseFrame = new ACE.DatLoader.Entity.ElementDesc
+            {
+                ElementId = 0x100002B0u,
+                Type = 3u,
+                UiIncorporationFlags = IncorporationFlags.X | IncorporationFlags.Y | IncorporationFlags.Width | IncorporationFlags.Height,
+                Width = 78u,
+                Height = 79u
+            };
+            baseFrame.Children[1u] = new ACE.DatLoader.Entity.ElementDesc
+            {
+                ElementId = 1u,
+                Type = 3u,
+                UiIncorporationFlags = IncorporationFlags.X | IncorporationFlags.Y | IncorporationFlags.Width | IncorporationFlags.Height,
+                X = 0u,
+                Y = 74u,
+                Width = 78u,
+                Height = 5u,
+                LeftEdge = 1u,
+                TopEdge = 2u,
+                RightEdge = 1u,
+                BottomEdge = 1u
+            };
+
+            var layout = new LayoutDesc();
+            layout.Elements[baseFrame.ElementId] = baseFrame;
+
+            var derived = new ACE.DatLoader.Entity.ElementDesc
+            {
+                ElementId = 0x1000039Cu,
+                BaseElement = baseFrame.ElementId,
+                UiIncorporationFlags = IncorporationFlags.X | IncorporationFlags.Y | IncorporationFlags.Width | IncorporationFlags.Height,
+                X = 37u,
+                Y = 205u,
+                Width = 170u,
+                Height = 334u
+            };
+            derived.Properties[0x23u] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x23u, ValueInt = 2 }; // Left
+            derived.Properties[0x24u] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x24u, ValueInt = 4 }; // Right
+            derived.Properties[0x25u] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x25u, ValueInt = 6 }; // Top
+            derived.Properties[0x26u] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x26u, ValueInt = 8 }; // Bottom
+            derived.Properties[0x3Bu] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x3Bu, ValueBool = true };
+            derived.States[UiElement.StateNormal] = new ACE.DatLoader.Entity.StateDesc();
+            derived.States[UiElement.StateNormal].Properties[0x3Bu] = new ACE.DatLoader.Entity.BaseProperty { Id = 0x3Bu, ValueBool = false };
+
+            var el = UiElement.FromElementDesc(derived, layout);
+            var bottomBorder = el.FindById(1u);
+            Assert.IsNotNull(bottomBorder);
+            Assert.AreEqual(170, bottomBorder.AuthoredWidth);
+            Assert.AreEqual(329, bottomBorder.AuthoredY);
+            Assert.AreEqual(2, el.MarginLeft);
+            Assert.AreEqual(4, el.MarginRight);
+            Assert.AreEqual(6, el.MarginTop);
+            Assert.AreEqual(8, el.MarginBottom);
+            Assert.IsFalse(el.TextOutlineEnabled);
+            Assert.IsTrue(el.Visible, "Active state 0x3B=false must unhide an element hidden at base level.");
+        }
+
+        [TestMethod]
+        public void UiElement_MeterPreservesTroughAtZeroFillAndClipsBottomUp()
+        {
+            var meter = new UiElement
+            {
+                ElementId = 0x100001D9u,
+                AuthoredWidth = 11,
+                AuthoredHeight = 60,
+                ImageTextureId = 0x0600121Du,
+                FillDirection = UiElement.MeterDirectionBottom,
+                FillFraction = 0f
+            };
+            meter.AddChild(new UiElement
+            {
+                ElementId = 2u,
+                AuthoredWidth = 11,
+                AuthoredHeight = 60,
+                ImageTextureId = 0x0600121Cu
+            });
+
+            meter.Layout(new UiRect(0, 0, 100, 100), 100, 100);
+            var list = new UiDrawList();
+            meter.EmitDraws(list, _ => (11, 60), _ => null, new UiRect(0, 0, 100, 100));
+            Assert.AreEqual(1, list.Quads.Count, "Empty meter draws its depleted background trough without the fill child.");
+            Assert.AreEqual(0x0600121Du, list.Quads[0].TextureId);
+
+            meter.FillFraction = 0.25f;
+            list.Clear();
+            meter.EmitDraws(list, _ => (11, 60), _ => null, new UiRect(0, 0, 100, 100));
+            Assert.AreEqual(2, list.Quads.Count);
+            Assert.AreEqual(45, list.Quads[1].Clip.Y);
+            Assert.AreEqual(15, list.Quads[1].Clip.Height);
+        }
+
+        [TestMethod]
+        public void ItemAppraisalFormatter_DefaultsSkill43ToVoidMagicInRetail()
+        {
+            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null, ClientFeatureFlags.CreateRetail()));
+            Assert.AreEqual("any Magic", ItemAppraisalFormatter.FormatSkillName(43, null, ClientFeatureFlags.CreateCustomDm()));
         }
 
         private static Font MakeTestFont(uint fgTex, uint bgTex, sbyte hBefore, byte width, byte height, sbyte hAfter, sbyte vBefore, uint border)

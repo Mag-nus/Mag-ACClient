@@ -126,7 +126,7 @@ void main()
         private readonly List<DynamicObject> viewerIndoorDynamicObjects = new List<DynamicObject>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
-        private readonly Dictionary<uint, int> particleModes = new Dictionary<uint, int>();
+        private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
@@ -154,29 +154,34 @@ void main()
         }
 
         /// <summary>
-        /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with billboard alignment and per-particle transparency.
+        /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with dynamic retail DIDDegrade LOD selection, billboard alignment, and per-particle transparency.
         /// </summary>
         public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false)
         {
             if (animatedBuilder == null || emitters == null)
                 return;
 
-            var batch = new List<(uint GfxId, int Mode, bool Indoor, ParticleInstance Particle, float DistSq)>();
+            var batch = new List<(uint GfxId, int Mode, bool Indoor, ParticleInstance Particle, Vector3 Target, float DistSq)>();
             foreach (var emitter in emitters)
             {
                 var gfxId = emitter.GfxObjId;
-                if (gfxId == 0 || emitter.Particles.Count == 0)
+                if (gfxId == 0 || emitter.DegradedOut || emitter.Particles.Count == 0)
                     continue;
 
-                var (resolvedId, mode) = EnsureParticleGfx(gfxId);
-                if (resolvedId == 0)
+                var bands = EnsureParticleBands(gfxId);
+                if (bands == null || bands.Length == 0)
                     continue;
 
                 foreach (var p in emitter.Particles)
                 {
                     if (p.CurrentTrans >= 1f)
                         continue;
-                    batch.Add((resolvedId, mode, emitter.Indoor, p, Vector3.DistanceSquared(p.WorldOrigin, eye)));
+
+                    var (band, target) = SelectDegradeBand(bands, p.WorldOrigin, eye, p.CurrentScale, emitter.Indoor);
+                    if (band.GfxId == 0)
+                        continue;
+
+                    batch.Add((band.GfxId, band.Mode, emitter.Indoor, p, target, Vector3.DistanceSquared(p.WorldOrigin, eye)));
                 }
             }
 
@@ -189,14 +194,11 @@ void main()
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
 
-            foreach (var (gfxId, mode, indoor, p, _) in batch)
+            foreach (var (gfxId, mode, indoor, p, target, _) in batch)
             {
                 if (!sharedGfxDraws.TryGetValue(gfxId, out var meshDraws) || meshDraws.Count == 0)
                     continue;
 
-                var fromEye = p.WorldOrigin - eye;
-                var dist = fromEye.Length();
-                var target = dist > 0.0002f ? fromEye / dist : Vector3.UnitZ;
                 var model = BuildBillboardMatrix(p.WorldOrigin, p.WorldOrientation, new Vector3(p.CurrentScale), mode, target);
                 gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
                 var alpha = Math.Clamp(1f - p.CurrentTrans, 0f, 1f);
@@ -213,33 +215,31 @@ void main()
             gl.Disable(EnableCap.Blend);
         }
 
-        private (uint ResolvedId, int Mode) EnsureParticleGfx(uint gfxId)
+        private DegradeBand[] EnsureParticleBands(uint gfxId)
         {
-            if (particleModes.TryGetValue(gfxId, out var cachedMode))
-            {
-                var res = animatedBuilder.ResolveDegradeLevel0(gfxId);
-                return (res, cachedMode);
-            }
+            if (particleBands.TryGetValue(gfxId, out var cached))
+                return cached;
 
-            var resolved = animatedBuilder.ResolveDegradeLevel0(gfxId);
-            var mode = 2; // Default full billboard if degrade info doesn't specify one.
             var bands = animatedBuilder.GetDegradeBandsPublic(gfxId);
-            if (bands != null && bands.Length > 0)
-                mode = bands[0].Mode;
-            particleModes[gfxId] = mode;
+            if (bands == null || bands.Length == 0)
+                bands = new[] { new DegradeBand { GfxId = gfxId, Mode = 2, MinDist = 0f, IdealDist = float.MaxValue, MaxDist = float.MaxValue } };
 
-            if (resolved != 0 && !sharedGfxDraws.ContainsKey(resolved))
+            particleBands[gfxId] = bands;
+            foreach (var band in bands)
             {
+                if (band.GfxId == 0 || sharedGfxDraws.ContainsKey(band.GfxId))
+                    continue;
+
                 var list = new List<Draw>();
-                foreach (var d in animatedBuilder.BuildGfxDraws(resolved))
+                foreach (var d in animatedBuilder.BuildGfxDraws(band.GfxId))
                 {
                     var created = CreateDraw(d, null);
                     if (created != null)
                         list.Add(created);
                 }
-                sharedGfxDraws[resolved] = list;
+                sharedGfxDraws[band.GfxId] = list;
             }
-            return (resolved, mode);
+            return bands;
         }
 
         /// <summary>
@@ -424,49 +424,56 @@ void main()
         }
 
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
+        private static (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 worldOrigin, Vector3 eye, float scaleZ, bool indoor)
+        {
+            const float degradeDistance = 50f;
+            const float bias = 1f;
+
+            // Retail viewer_heading points away from the viewer (obj - eye) so billboard front faces (-Y) face the camera.
+            var fromEye = worldOrigin - eye;
+            var rawDist = fromEye.Length();
+            var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
+            if (!indoor)
+            {
+                // Outdoors past 50 m, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
+                var dx = MathF.Floor(worldOrigin.X / 24f) * 24f + 12f - eye.X;
+                var dy = MathF.Floor(worldOrigin.Y / 24f) * 24f + 12f - eye.Y;
+                var d2d = MathF.Sqrt(dx * dx + dy * dy);
+                if (d2d > degradeDistance)
+                {
+                    rawDist = d2d;
+                    target = new Vector3(dx / d2d, dy / d2d, 0f);
+                }
+            }
+
+            var scaledDist = scaleZ > 0.001f ? rawDist / scaleZ : rawDist;
+            var d = MathF.Abs(scaledDist) - degradeDistance;
+            if (d < 0f)
+                d = 0f;
+
+            var band = bands[bands.Length - 1];
+            for (var i = 0; i < bands.Length; i++)
+            {
+                var b = bands[i];
+                var threshold = bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * bias : b.IdealDist - (b.IdealDist - b.MaxDist) * bias;
+                if (d < threshold)
+                {
+                    band = b;
+                    break;
+                }
+            }
+
+            return (band, target);
+        }
+
         private void DrawDynamic(List<DynamicObject> objects, bool translucent, Vector3 eye)
         {
             if (objects.Count == 0)
                 return;
 
-            const float degradeDistance = 50f;
-            const float bias = 1f;
             foreach (var obj in objects)
             {
-                // Retail viewer_heading points away from the viewer (obj - eye) so billboard front faces (-Y) face the camera.
-                var fromEye = obj.WorldOrigin - eye;
-                var rawDist = fromEye.Length();
-                var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
-                if (!obj.Indoor)
-                {
-                    // Outdoors past 50 m, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
-                    var dx = MathF.Floor(obj.WorldOrigin.X / 24f) * 24f + 12f - eye.X;
-                    var dy = MathF.Floor(obj.WorldOrigin.Y / 24f) * 24f + 12f - eye.Y;
-                    var d2d = MathF.Sqrt(dx * dx + dy * dy);
-                    if (d2d > degradeDistance)
-                    {
-                        rawDist = d2d;
-                        target = new Vector3(dx / d2d, dy / d2d, 0f);
-                    }
-                }
-
-                var scaledDist = obj.Scale.Z > 0.001f ? rawDist / obj.Scale.Z : rawDist;
-                var d = MathF.Abs(scaledDist) - degradeDistance;
-                if (d < 0f)
-                    d = 0f;
-
-                var band = obj.Bands[obj.Bands.Length - 1];
-                for (var i = 0; i < obj.Bands.Length; i++)
-                {
-                    var b = obj.Bands[i];
-                    var threshold = bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * bias : b.IdealDist - (b.IdealDist - b.MaxDist) * bias;
-                    if (d < threshold)
-                    {
-                        band = b;
-                        break;
-                    }
-                }
-
+                var (band, target) = SelectDegradeBand(obj.Bands, obj.WorldOrigin, eye, obj.Scale.Z, obj.Indoor);
                 if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
                     continue;
 

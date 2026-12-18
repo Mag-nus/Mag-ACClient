@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -58,6 +59,56 @@ namespace Mag_ACClient.Audio.Tests
 
             var miss = SoundTableResolver.Resolve(table, Sound.Speak1, () => 0.75);
             Assert.IsFalse(miss.HasValue);
+        }
+
+        private sealed class FakeAudioBackend : IAudioBackend
+        {
+            public float EffectVolume { get; set; } = 1f;
+            public List<(uint WaveId, float Volume, Vector3? Pos)> Waves { get; } = new List<(uint, float, Vector3?)>();
+            public List<(uint TableId, Sound SoundType, Vector3? Pos)> TableCalls { get; } = new List<(uint, Sound, Vector3?)>();
+
+            public void SetListener(Vector3 position, Vector3 forward, Vector3 up) { }
+            public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null) => Waves.Add((waveId, volume, worldPos));
+            public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null) => TableCalls.Add((soundTableId, soundType, worldPos));
+            public void Dispose() { }
+        }
+
+        [TestMethod]
+        public void AudioTriggerController_DispatchesUiMediaPortalFootstepAndEnvironWithGaps()
+        {
+            var fake = new FakeAudioBackend();
+            var ctrl = new AudioTriggerController(fake, uiSoundTableOverride: 0x2000004Bu);
+
+            // SoundType 0 -> direct wave; non-zero SoundType -> SoundTable.
+            ctrl.PlayUiMediaSound(0x0A000123u, 0);
+            Assert.AreEqual(1, fake.Waves.Count);
+            Assert.AreEqual(0x0A000123u, fake.Waves[0].WaveId);
+
+            ctrl.PlayUiMediaSound(0, (uint)Sound.UI_ButtonPress);
+            Assert.AreEqual((0x2000004Bu, Sound.UI_ButtonPress, (Vector3?)null), fake.TableCalls[0]);
+
+            // Portal enter/exit.
+            ctrl.PlayPortalEnter();
+            ctrl.PlayPortalExit();
+            Assert.AreEqual(Sound.UI_EnterPortal, fake.TableCalls[1].SoundType);
+            Assert.AreEqual(Sound.UI_ExitPortal, fake.TableCalls[2].SoundType);
+
+            // Alternating footsteps.
+            ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
+            ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
+            Assert.AreEqual(Sound.Footstep1, fake.TableCalls[3].SoundType);
+            Assert.AreEqual(Sound.Footstep2, fake.TableCalls[4].SoundType);
+
+            // Retail /environ table including exact 115/116/124 gaps.
+            Assert.AreEqual(Sound.UI_Roar, AudioTriggerController.MapEnvironSound(101));
+            Assert.AreEqual(Sound.UI_LostSouls, AudioTriggerController.MapEnvironSound(114));
+            Assert.IsNull(AudioTriggerController.MapEnvironSound(115));
+            Assert.IsNull(AudioTriggerController.MapEnvironSound(116));
+            Assert.AreEqual(Sound.UI_Squeal, AudioTriggerController.MapEnvironSound(117));
+            Assert.AreEqual(Sound.UI_Thunder6, AudioTriggerController.MapEnvironSound(123));
+            Assert.IsNull(AudioTriggerController.MapEnvironSound(124));
+            Assert.IsTrue(ctrl.PlayEnvironSound(118));
+            Assert.IsFalse(ctrl.PlayEnvironSound(115));
         }
 
         private static Wave MakeWave(uint id, ushort formatTag, ushort channels, uint sampleRate, ushort bitsPerSample, int payloadLen)

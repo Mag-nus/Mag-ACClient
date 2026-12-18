@@ -45,6 +45,7 @@ namespace Mag_ACClient
             float spawnTime = 0f;
             var playMode = false;
             var uiMode = false;
+            string screenMode = null;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
@@ -179,6 +180,16 @@ namespace Mag_ACClient
                     case "--ui":
                         uiMode = value == "on";
                         break;
+                    case "--preset":
+                        options.Features = value.Equals("customdm", StringComparison.OrdinalIgnoreCase)
+                            ? ClientFeatureFlags.CreateCustomDm()
+                            : ClientFeatureFlags.CreateRetail();
+                        if (options.Features.LandscapeDetailTextures)
+                            options.LandscapeDetail = true;
+                        break;
+                    case "--screen":
+                        screenMode = value.ToLowerInvariant();
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -297,21 +308,76 @@ namespace Mag_ACClient
                 }
             }
 
-            if (uiMode)
+            if (screenMode == "login" || screenMode == "charselect" || screenMode == "disconnected")
             {
-                var hud = new HudController(loadRetailLayouts: true)
+                var mode = screenMode switch
                 {
-                    Vitals = new HudVitals(245, 280, 310, 340, 190, 220),
+                    "charselect" => PregameScreenMode.CharacterSelect,
+                    "disconnected" => PregameScreenMode.Disconnected,
+                    _ => PregameScreenMode.Login
+                };
+                var pregame = new PregameController(mode, loadRetailLayouts: true, flags: options.Features)
+                {
+                    WorldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth",
+                    StatusMessage = "Entering Dereth..."
+                };
+                if (mode == PregameScreenMode.CharacterSelect)
+                {
+                    pregame.SetCharacters(new[]
+                    {
+                        new CharacterSlotInfo(0x50000001u, "Asheron", 0),
+                        new CharacterSlotInfo(0x50000002u, "Elysa Strathelar", 1),
+                        new CharacterSlotInfo(0x50000003u, "Thorsten Cragstone", 2)
+                    });
+                }
+                options.Width = 800;
+                options.Height = 600;
+                options.SkipWorldRender = true;
+                options.Screen = pregame;
+            }
+            else if (uiMode || screenMode == "hud")
+            {
+                var isCustomDm = options.Features.ShowHungerTicks;
+                var hud = new HudController(loadRetailLayouts: true, flags: options.Features)
+                {
+                    CharacterName = "Asheron",
+                    BurdenPercent = 28,
+                    Vitals = new HudVitals(245, 280, 310, 340, 190, 220, isCustomDm ? 650f : 0f, isCustomDm ? 420f : 0f, isCustomDm ? 850f : 0f),
                     TargetName = "Holtburg Guard",
-                    TargetHealthFraction = 0.82f
+                    TargetHealthFraction = 0.82f,
+                    ShowPanelsDock = screenMode == "hud",
+                    ShowExaminePanel = screenMode == "hud",
+                    CurrentExamineIcon = new ItemIconSpec(0x060010D4u, ItemType: ItemType.MeleeWeapon, Effects: UiEffects.Magical),
+                    CurrentExamine = new AppraisalData
+                    {
+                        Name = "Hollow Katar",
+                        Value = 12450,
+                        Burden = null,
+                        MaxDamage = 28,
+                        DamageVariance = 0.45,
+                        DamageType = DamageType.Slash | DamageType.Pierce,
+                        WeaponTime = 20,
+                        ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
+                        HasArmorCleaving = true,
+                        HasIgnoreShield = true,
+                        ResistanceCleaving = ItemAppraisalFormatter.AllPhysicalAndElementalDamage,
+                        RequiredSkillId = 43,
+                        RequiredSkillLevel = 250
+                    }
                 };
                 hud.AddChatMessage("Welcome to Dereth!", new UiColor(235, 210, 120, 255));
                 hud.AddChatMessage("You are in Holtburg.", UiColor.White);
                 hud.SetRadarBlips(new[]
                 {
-                    new RadarBlip(18f, 24f, new UiColor(220, 60, 60, 255)),
-                    new RadarBlip(-30f, 12f, new UiColor(80, 220, 80, 255)),
-                    new RadarBlip(5f, -40f, new UiColor(160, 110, 255, 255))
+                    new RadarBlip(18f, 24f, new UiColor(255, 171, 0, 255)),
+                    new RadarBlip(-30f, 12f, new UiColor(255, 255, 128, 255)),
+                    new RadarBlip(5f, -40f, new UiColor(191, 99, 255, 255))
+                });
+                hud.SetInventoryItems(new[]
+                {
+                    new HudItemEntry { ObjectId = 2, Name = "Sword", Icon = new ItemIconSpec(0x060010D4u, ItemType: ItemType.MeleeWeapon, Effects: UiEffects.Fire), Selected = true },
+                    new HudItemEntry { ObjectId = 3, Name = "Armor", Icon = new ItemIconSpec(0x060010E2u, ItemType: ItemType.Armor, Effects: UiEffects.Magical) },
+                    new HudItemEntry { ObjectId = 4, Name = "Pyreals", Icon = new ItemIconSpec(0x0600229Fu, ItemType: ItemType.Money), StackCount = 25000 }
                 });
                 hud.SetPanelRows(new[] { "Olthoi Helm", "Green Tunic", "Navy Pants", "Health Kit (42)", "Pyreals (12,450)" });
                 options.Hud = hud;

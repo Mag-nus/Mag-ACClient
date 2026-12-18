@@ -191,5 +191,41 @@ namespace Mag_ACClient.Physics.Tests
             Assert.IsFalse(body.OnWalkable);
             Assert.IsTrue(body.Velocity.Z > 0f);
         }
+
+        [TestMethod]
+        public void MovementRules_AppliesCustomDmStrengthBonusAndDivisors()
+        {
+            // Retail capacity: 150 * 100 = 15000. CustomDM (+40 strength): 150 * 140 = 21000.
+            Assert.AreEqual(15000f, MovementRules.GetBurdenCapacity(100), 1e-4f);
+            Assert.AreEqual(21000f, MovementRules.GetBurdenCapacity(100, 0, strengthBonus: 40), 1e-4f);
+
+            // CustomDM 1.5 run and jump divisors reduce non-800 run rate and jump height by 1.5x.
+            Assert.AreEqual(MovementRules.GetRunRate(0f, 200) / 1.5f, MovementRules.GetRunRate(0f, 200, rateDivisor: 1.5f), 1e-5f);
+            Assert.AreEqual(MovementRules.GetJumpHeight(0f, 400, 1.0f) / 1.5, MovementRules.GetJumpHeight(0f, 400, 1.0f, heightDivisor: 1.5f), 1e-5);
+        }
+
+        [TestMethod]
+        public void PlayerMovementController_RespectsRetailVsCustomDmHoldRunAndLiveRateFlags()
+        {
+            var world = new FakeWorld();
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
+
+            // Retail default: toggling Shift (Run) while moving does NOT immediately emit MoveToState.
+            var retail = new PlayerMovementController();
+            retail.Update(body, world, new MovementInput { Forward = 1, Run = false }, 0.1f, 0.1);
+            var retailToggle = retail.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.2);
+            Assert.IsFalse(retailToggle.SendMoveToState);
+
+            // CustomDM flags: toggling Shift while moving or changing RunSkill while running immediately emits MoveToState.
+            var custom = new PlayerMovementController { ImmediateHoldRunMoveToState = true, LiveRunRateReissue = true };
+            custom.Update(body, world, new MovementInput { Forward = 1, Run = false }, 0.1f, 0.1);
+            var customToggle = custom.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.2);
+            Assert.IsTrue(customToggle.SendMoveToState);
+
+            custom.RunSkill = 300;
+            var liveRate = custom.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.3);
+            Assert.IsTrue(liveRate.SendMoveToState);
+        }
     }
 }
