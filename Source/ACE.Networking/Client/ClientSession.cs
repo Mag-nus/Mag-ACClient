@@ -60,6 +60,7 @@ namespace ACE.Networking.Client
         // Where the server last put the character, and the sequences the client's own reports carry back.
         private readonly Lock ownGate = new Lock();
         private WorldPosition ownPosition;
+        private WorldPosition forcedPosition;
         private ObjectSequences ownSequences;
 
         // Where the client last told the server the character is, and whether it has yet said the character stands on the ground.
@@ -620,6 +621,8 @@ namespace ACE.Networking.Client
                     return;
 
                 change = OwnPositionRules.Apply(ref ownPosition, ref ownSequences, update);
+                if (change == OwnPositionChange.Forced)
+                    forcedPosition = ownPosition;
             }
 
             if (!inWorld)
@@ -896,6 +899,15 @@ namespace ACE.Networking.Client
             var sequence = Interlocked.Increment(ref gameActionSequence);
             var length = MovementMessages.WriteJump(message, sequence, extent, velocity, position, sequences);
             Connection.Send(message.Slice(0, length), GameMessageGroup.WeenieQueue);
+        }
+
+        /// <summary>
+        /// Reads the session's current authoritative own-character position, latest server forced position, and teleport/force sequences.
+        /// </summary>
+        public (WorldPosition Position, WorldPosition ForcedPosition, ushort TeleportSequence, ushort ForcePositionSequence) GetOwnPositionState()
+        {
+            lock (ownGate)
+                return (ownPosition, forcedPosition, ownSequences.Teleport, ownSequences.ForcePosition);
         }
 
         /// <summary>

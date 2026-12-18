@@ -863,6 +863,12 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        public bool ContainsPoint(int x, int y)
+        {
+            var hit = root.HitTest(x, y);
+            return hit != null && hit != root;
+        }
+
         public bool HandleMouseDown(int x, int y)
         {
             var hit = root.HitTest(x, y);
@@ -952,6 +958,7 @@ namespace Mag_ACClient.UI
             {
                 var line = chatInput.ToString();
                 chatInput.Clear();
+                ChatFocused = false;
                 if (!string.IsNullOrWhiteSpace(line))
                 {
                     AddChatMessage("> " + line, new UiColor(160, 220, 255, 255));

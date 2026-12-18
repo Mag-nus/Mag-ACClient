@@ -351,6 +351,20 @@ namespace Mag_ACClient.UI.Tests
             }
         }
 
+        [TestMethod]
+        public void HudController_ClearsChatFocusOnEnterSubmit()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            string submitted = null;
+            hud.ChatSubmitted = s => submitted = s;
+            hud.ChatFocused = true;
+            hud.HandleChar('h');
+            hud.HandleChar('i');
+            hud.HandleChar('\r');
+            Assert.AreEqual("hi", submitted);
+            Assert.IsFalse(hud.ChatFocused, "Submitting chat with Enter must clear ChatFocused so movement keys resume.");
+        }
+
         private static Font MakeTestFont(uint fgTex, uint bgTex, sbyte hBefore, byte width, byte height, sbyte hAfter, sbyte vBefore, uint border)
         {
             using var ms = new MemoryStream();

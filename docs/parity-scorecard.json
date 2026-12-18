@@ -122,12 +122,11 @@
       "tier": 1,
       "wave": 1,
       "verdict": "partial",
-      "evidence": "Wave 1 physics audit (8 P0, 7 P1, 7 P2); EoR shadow baseline captured",
+      "evidence": "Slice 1A done (character Run/Jump/Burden/Stance/ToggleRun wired, ForcePosition rollbacks, pre-flight Jump & standing long jump, Shift-while-moving MoveToState, key-stack opposition, 0-stamina rules); Slice 1B remaining",
       "gaps": [
         "No outdoor static building/object/scenery/resident collision; indoor uses drawing polygons & vertex AABB instead of PhysicsPolygons/PhysicsBSP/CellBSP + multi-cell doorway straddling.",
-        "Hardcoded RunSkill=200/JumpSkill=200/BurdenLoad=0/Stance in PlayerMovementController instead of reading CharacterState.",
-        "ForcePosition rollbacks ignored; MoveTo/TurnTo, 0xF619, and 0xF74E dropped; teleport placement race.",
-        "Run default inverted (walks by default); Jump/sync wire bugs; no 30 Hz physics gate; remote locomotion lacks retail InterpolationManager/StickyManager/ConstraintManager."
+        "MoveTo/TurnTo, 0xF619, and 0xF74E dropped; teleport destination placement.",
+        "No 30 Hz physics gate; remote locomotion lacks retail InterpolationManager/StickyManager/ConstraintManager."
       ]
     },
     {
@@ -136,12 +135,11 @@
       "tier": 1,
       "wave": 1,
       "verdict": "partial",
-      "evidence": "Wave 1 camera & input audit (7 P0, P1s)",
+      "evidence": "Slice 1A done (retail stiffness & rotation smoothing, collision-after-lerp, LookDown/InHead/Numpad/multiplicative zoom, retail FOV/clip 0.1..4000, right-drag body steering & cursor lock, retail keys, double-click Use, right-click Examine, self-select, QueryHealth(0), ChatFocused fix)",
       "gaps": [
-        "Right-drag orbits YawOffset without turning player body, never locks/hides cursor, ignores middle-look, leaks through HUD.",
-        "World click lacks double-click Use, right-click Examine, self-selection, and mesh/BSP/occluded picking (uses unoccluded 0.85 m sphere).",
-        "Non-retail keys (Q/E strafe collides with Autorun/Examine; no arrows/Z/C/Alt+A/D), sticky ChatFocused on Enter, zero selection keys or Vivid Targeting Indicator.",
-        "FollowCamera stiffness ~3x too stiff, no rotation smoothing, outdoor collision ignores buildings, indoor never crosses portals; no custom DAT cursors/hover; wrong FOV/clip (60 deg fixed)."
+        "World picking still uses unoccluded 0.85 m sphere (Slice 1D: mesh/BSP two-tier occluded picking).",
+        "Camera collision outdoors ignores buildings and indoors never crosses portals (Slice 1B/1C).",
+        "No selection keys, Vivid Targeting Indicator, custom DAT cursors/hover, or AlignToSlope."
       ]
     },
     {

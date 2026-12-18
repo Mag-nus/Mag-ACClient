@@ -154,7 +154,52 @@ namespace Mag_ACClient.Physics.Tests
 
             cam.FirstPerson = true;
             cam.Update(body, world, 0.016f);
-            Assert.AreEqual(FollowCamera.InHeadOffset.Y, Vector3.Distance(cam.Position, pivot), 1e-3f);
+            Assert.AreEqual(FollowCamera.InHeadForwardOffset, Vector3.Distance(cam.Position, pivot), 1e-3f);
+            Assert.IsTrue(cam.HideLocalRig);
+        }
+
+        [TestMethod]
+        public void FollowCamera_UsesRetailStiffnessCollisionOrderModesAndZoom()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
+
+            // Retail stiffness blend is min(1, 10 * 0.45 * dt) = 0.15 at 30 Hz (dt = 1/30).
+            var cam = new FollowCamera();
+            cam.Reseed(body); // starts at player origin
+            cam.Update(body, null, 1f / 30f);
+            var pivot = body.WorldOrigin + FollowCamera.PivotOffset;
+            var sought = pivot + new Vector3(0f, -FollowCamera.DefaultThirdPersonOffset.Length() * MathF.Cos(cam.PitchOffset), -FollowCamera.DefaultThirdPersonOffset.Length() * MathF.Sin(cam.PitchOffset));
+            var expected = Vector3.Lerp(body.WorldOrigin, sought, 0.15f);
+            Assert.AreEqual(expected.X, cam.Position.X, 1e-3f);
+            Assert.AreEqual(expected.Y, cam.Position.Y, 1e-3f);
+            Assert.AreEqual(expected.Z, cam.Position.Z, 1e-3f);
+
+            // Collision resolves AFTER interpolation so the realized position never exceeds hitFrac.
+            var wallWorld = new FakeWorld { RaycastHitFraction = 0.05f };
+            cam.Update(body, wallWorld, 1f / 30f);
+            Assert.IsTrue(cam.DistanceToPivot <= FollowCamera.LocalRigHideDistance);
+            Assert.IsTrue(cam.HideLocalRig);
+
+            // LookDown mode places camera above the player (~3.63 m above origin) looking down, and restores previous mode.
+            cam.ResetToDefault();
+            cam.ToggleLookDown();
+            Assert.AreEqual(CameraMode.LookDown, cam.Mode);
+            cam.Update(body, null, 0f);
+            Assert.IsTrue(cam.Position.Z > body.WorldOrigin.Z + 3.0f, "LookDown must lift camera above player in the downward view frame.");
+            cam.ToggleLookDown();
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+
+            // Multiplicative zoom in clamps at MinDistance without switching to FirstPerson; zooming out from FirstPerson jumps to close follow.
+            for (var i = 0; i < 20; i++)
+                cam.ZoomStep(-1f);
+            Assert.IsFalse(cam.FirstPerson);
+            Assert.AreEqual(FollowCamera.MinDistance, cam.Distance, 1e-4f);
+            cam.EnterInHead();
+            Assert.IsTrue(cam.FirstPerson);
+            cam.ZoomStep(1f);
+            Assert.IsFalse(cam.FirstPerson);
+            Assert.AreEqual(FollowCamera.CloseFollowOffset.Length(), cam.Distance, 1e-3f);
         }
 
         [TestMethod]
@@ -211,21 +256,70 @@ namespace Mag_ACClient.Physics.Tests
             var body = new PhysicsBody();
             body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
 
-            // Retail default: toggling Shift (Run) while moving does NOT immediately emit MoveToState.
+            // Retail default (0x6B45D0): toggling Shift (Run/Walk) while moving immediately emits MoveToState.
             var retail = new PlayerMovementController();
             retail.Update(body, world, new MovementInput { Forward = 1, Run = false }, 0.1f, 0.1);
             var retailToggle = retail.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.2);
-            Assert.IsFalse(retailToggle.SendMoveToState);
+            Assert.IsTrue(retailToggle.SendMoveToState);
 
-            // CustomDM flags: toggling Shift while moving or changing RunSkill while running immediately emits MoveToState.
-            var custom = new PlayerMovementController { ImmediateHoldRunMoveToState = true, LiveRunRateReissue = true };
-            custom.Update(body, world, new MovementInput { Forward = 1, Run = false }, 0.1f, 0.1);
-            var customToggle = custom.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.2);
-            Assert.IsTrue(customToggle.SendMoveToState);
-
+            // CustomDM live rate reissue: changing RunSkill while running emits MoveToState.
+            var custom = new PlayerMovementController { LiveRunRateReissue = true };
+            custom.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.1);
             custom.RunSkill = 300;
             var liveRate = custom.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.3);
             Assert.IsTrue(liveRate.SendMoveToState);
+        }
+
+        [TestMethod]
+        public void PlayerMovementController_SendsPreFlightJumpPoseLongJumpAndValidatesBurdenStamina()
+        {
+            var world = new FakeWorld();
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
+            var ctrl = new PlayerMovementController { RunSkill = 150, JumpSkill = 150, CurrentStamina = 50, BurdenLoad = 0.5f };
+
+            // Standing jump charge emits MoveToState with IsLongJump = true.
+            var charge = ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.25f, 0.25);
+            Assert.IsTrue(charge.SendMoveToState);
+            Assert.IsTrue(charge.IsLongJump);
+
+            // Release sends Jump with pre-flight Z = 0 while body steps upward into the air.
+            var launch = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.1f, 0.35);
+            Assert.IsTrue(launch.SendJump);
+            Assert.AreEqual(0f, launch.JumpOrigin.Z, 1e-4f);
+            Assert.IsTrue(body.Origin.Z > 0f);
+
+            // Overburdened (load >= 2.0) prevents jump.
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
+            ctrl.Reset(body);
+            ctrl.BurdenLoad = 2.1f;
+            ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.2f, 1.0);
+            var blocked = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.1f, 1.1);
+            Assert.IsFalse(blocked.SendJump);
+            Assert.IsTrue(body.OnWalkable);
+
+            // Zero stamina still allows minimum 0.35 m hop (effective JumpSkill = 0) and forces RunSkill = 0.
+            ctrl.BurdenLoad = 0f;
+            ctrl.CurrentStamina = 0;
+            ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.5f, 1.5);
+            var zeroStamJump = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.05f, 1.55);
+            Assert.IsTrue(zeroStamJump.SendJump);
+            Assert.AreEqual(MovementRules.GetJumpVelocity(0f, 0u, 0.5f), zeroStamJump.JumpLocalVelocity.Z, 1e-3f);
+        }
+
+        [TestMethod]
+        public void PhysicsBody_ApplyForcedPositionPreservesHeadingAndWorldSpaceYaw()
+        {
+            var body = new PhysicsBody();
+            var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.1f);
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), heading, grounded: true);
+            body.Velocity = new Vector3(4f, 4f, 0f);
+
+            body.ApplyForcedPosition(0xA9B40002u, new Vector3(48, 49, 0));
+            Assert.AreEqual(0xA9B40002u, body.CellId);
+            Assert.AreEqual(new Vector3(48, 49, 0), body.Origin);
+            Assert.AreEqual(Vector3.Zero, body.Velocity);
+            Assert.AreEqual(1f, MathF.Abs(Quaternion.Dot(heading, body.Orientation)), 1e-5f);
         }
     }
 }

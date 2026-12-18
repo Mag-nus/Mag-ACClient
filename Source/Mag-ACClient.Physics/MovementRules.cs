@@ -93,8 +93,8 @@ namespace Mag_ACClient.Physics
                 strafe = strafeInput * PhysicsConstants.SidestepBaseSpeed * mult;
             }
 
-            // Diagonal run+strafe is clamped to the forward run speed.
-            if (running && forwardInput > 0 && strafeInput != 0)
+            // Retail CMotionInterp::get_state_velocity caps combined horizontal run speed at 4.0 * runRate.
+            if (running && forwardInput != 0 && strafeInput != 0)
             {
                 var maxSpeed = PhysicsConstants.RunBaseSpeed * runRate;
                 var lenSq = fwd * fwd + strafe * strafe;

@@ -20,6 +20,7 @@ namespace Mag_ACClient.UI
         void HandleMouseMove(int x, int y);
         bool HandleScroll(int x, int y, int delta);
         bool HandleChar(char c);
+        bool ContainsPoint(int x, int y) => false;
     }
     public readonly record struct UiRect(int X, int Y, int Width, int Height)
     {

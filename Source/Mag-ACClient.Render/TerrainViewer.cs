@@ -16,6 +16,13 @@ using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
 {
+    public enum WorldClickKind
+    {
+        Select,
+        Use,
+        RightExamine
+    }
+
     public sealed class TerrainViewerOptions
     {
         public int BlockX;
@@ -99,7 +106,15 @@ namespace Mag_ACClient.Render
         /// </summary>
         public SkyState Sky = SkyState.Default;
 
-        public float FovDegrees = 60f;
+        /// <summary>
+        /// Explicit vertical FOV override (used by --fov / compare_retail.py); null computes retail m_fGameFOV / (aspect - 0.1).
+        /// </summary>
+        public float? FovDegrees;
+
+        /// <summary>
+        /// Retail Render.FieldOfView preference in degrees (10..160, default 90).
+        /// </summary>
+        public float GameFovDegrees = 90f;
         public int Width = 1280;
         public int Height = 720;
 
@@ -156,7 +171,9 @@ namespace Mag_ACClient.Render
         public Action<double, TerrainViewerContext> OnHostUpdate;
         public Action OnHostClosing;
         public Action<MovementSyncEvent, PhysicsBody> OnMovementSync;
-        public Action<Vector3, Vector3> OnWorldClick;
+        public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
+        public Action OnExamineSelected;
+        public Action OnUseSelected;
     }
 
     /// <summary>
@@ -174,6 +191,7 @@ namespace Mag_ACClient.Render
         public Vector3 CameraPosition => viewer.CameraPosition;
         public Vector3 CameraForward => viewer.CameraForward;
         public double ElapsedSeconds => viewer.ElapsedSeconds;
+        public bool IsFirstPerson => viewer.IsFirstPerson;
 
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);
@@ -183,6 +201,18 @@ namespace Mag_ACClient.Render
 
         public void SetPlayer(PhysicsBody body, AnimatedObject visual) =>
             viewer.SetPlayer(body, visual);
+
+        public void UpdateMovementStats(uint runSkill, uint jumpSkill, int currentStamina, float burdenLoad, MotionStance stance, bool runByDefault) =>
+            viewer.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
+
+        public void SyncPlayerPosition(PhysicsBody body) =>
+            viewer.SyncPlayerPosition(body);
+
+        public void ResetPlayerMovementAndCamera(PhysicsBody body) =>
+            viewer.ResetPlayerMovementAndCamera(body);
+
+        public void ReseedCameraIfFar(PhysicsBody body, Vector3 previousWorldOrigin, bool indoor) =>
+            viewer.ReseedCameraIfFar(body, previousWorldOrigin, indoor);
 
         public void SyncAnimatedObjects(IEnumerable<AnimatedObject> liveObjects) =>
             viewer.SyncAnimatedObjects(liveObjects);
@@ -319,7 +349,23 @@ void main()
         private float yaw;
         private float pitch;
         private Vector2 lastMouse;
-        private bool looking;
+        private bool rightMouseDown;
+        private bool rightDragActive;
+        private bool middleMouseDown;
+        private Vector2 rightPressPos;
+        private IMouse lookMouse;
+        private Vector2 lastLeftClickPos;
+        private double lastLeftClickTime = -10.0;
+        private bool windowFocused = true;
+        private bool runByDefault = true;
+        private bool autoRun;
+        private bool cancelJumpPending;
+        private float mouseTurnSpeed;
+        private double lastMouseTurnTime = -10.0;
+        private int lastFwdDir;
+        private int lastStrafeDir;
+        private int lastTurnDir;
+        private bool wasFwdPos, wasFwdNeg, wasStrafePos, wasStrafeNeg, wasTurnPos, wasTurnNeg;
         private bool screenshotTaken;
         private string pendingScreenshotPath;
         private DatWorldCollision worldCollision;
@@ -327,11 +373,11 @@ void main()
         private FollowCamera followCamera;
         private TerrainViewerContext hostContext;
         private double elapsedSeconds;
-        private bool wasFirstPersonKey;
 
         internal Vector3 CameraPosition => position;
         internal Vector3 CameraForward => Forward;
         internal double ElapsedSeconds => elapsedSeconds;
+        internal bool IsFirstPerson => followCamera != null && followCamera.FirstPerson;
 
         private int worldWidth;
         private int worldHeight;
@@ -367,6 +413,15 @@ void main()
             window.Update += OnUpdate;
             window.Render += OnRender;
             window.Closing += OnClosing;
+            window.FocusChanged += focused =>
+            {
+                windowFocused = focused;
+                if (!focused)
+                {
+                    autoRun = false;
+                    EndMouseLook();
+                }
+            };
             window.Run();
             input?.Dispose();
             window.Dispose();
@@ -460,29 +515,79 @@ void main()
                 {
                     mouse.MouseDown += (m, button) =>
                     {
+                        lastMouse = m.Position;
                         var (mx, my) = ToFramebufferPoint(m.Position);
-                        if (button == MouseButton.Left && ActiveScreen != null && ActiveScreen.HandleMouseDown(mx, my))
-                            return;
-                        if (button == MouseButton.Left && !options.SkipWorldRender && options.OnWorldClick != null)
+                        if (button == MouseButton.Left)
                         {
-                            var (rayOrigin, rayDir) = ScreenPointToWorldRay(m.Position.X, m.Position.Y);
-                            options.OnWorldClick(rayOrigin, rayDir);
+                            if (ActiveScreen != null && ActiveScreen.HandleMouseDown(mx, my))
+                                return;
+
+                            if (!options.SkipWorldRender && options.OnWorldClick != null)
+                            {
+                                var isDouble = elapsedSeconds - lastLeftClickTime <= 0.35
+                                    && Vector2.DistanceSquared(m.Position, lastLeftClickPos) <= 36f;
+                                lastLeftClickTime = isDouble ? -10.0 : elapsedSeconds;
+                                lastLeftClickPos = m.Position;
+                                var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
+                                options.OnWorldClick(rayOrigin, rayDir, isDouble ? WorldClickKind.Use : WorldClickKind.Select);
+                            }
+                            return;
                         }
-                        looking |= button == MouseButton.Right;
+
+                        if (button == MouseButton.Right)
+                        {
+                            if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
+                                return;
+
+                            rightMouseDown = true;
+                            rightDragActive = false;
+                            rightPressPos = m.Position;
+                            lookMouse = m;
+                            return;
+                        }
+
+                        if (button == MouseButton.Middle)
+                        {
+                            if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
+                                return;
+
+                            middleMouseDown = true;
+                            lookMouse = m;
+                            SetCursorLocked(m, true);
+                        }
                     };
-                    mouse.MouseUp += (_, button) =>
+                    mouse.MouseUp += (m, button) =>
                     {
                         if (button == MouseButton.Left)
                             ActiveScreen?.HandleMouseUp();
-                        looking &= button != MouseButton.Right;
+                        else if (button == MouseButton.Right)
+                        {
+                            var wasClick = rightMouseDown && !rightDragActive;
+                            rightMouseDown = false;
+                            rightDragActive = false;
+                            if (!middleMouseDown)
+                                EndMouseLook();
+                            if (wasClick && !options.SkipWorldRender && options.OnWorldClick != null)
+                            {
+                                var (mx, my) = ToFramebufferPoint(m.Position);
+                                var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
+                                options.OnWorldClick(rayOrigin, rayDir, WorldClickKind.RightExamine);
+                            }
+                        }
+                        else if (button == MouseButton.Middle)
+                        {
+                            middleMouseDown = false;
+                            if (!rightDragActive)
+                                EndMouseLook();
+                        }
                     };
                     mouse.MouseMove += OnMouseMove;
                     mouse.Scroll += (m, scroll) =>
                     {
                         var (mx, my) = ToFramebufferPoint(m.Position);
-                        if (ActiveScreen != null && ActiveScreen.HandleScroll(mx, my, (int)MathF.Sign(scroll.Y)))
+                        if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, (int)MathF.Sign(scroll.Y)) || ActiveScreen.ContainsPoint(mx, my)))
                             return;
-                        followCamera?.Zoom(-scroll.Y * 0.5f);
+                        followCamera?.ZoomStep(-scroll.Y);
                     };
                 }
                 foreach (var kb in input.Keyboards)
@@ -533,12 +638,46 @@ void main()
 
             if (key == Key.Escape)
             {
+                cancelJumpPending = true;
+                autoRun = false;
                 if (options.Hud != null && options.Hud.ShowExaminePanel)
                     options.Hud.ShowExaminePanel = false;
                 else if (options.Hud != null && options.Hud.ShowPanelsDock)
                     options.Hud.ShowPanelsDock = false;
                 else if (options.OnHostUpdate == null)
                     window.Close();
+                return;
+            }
+
+            if (options.PlayerBody != null && followCamera != null)
+            {
+                switch (key)
+                {
+                    case Key.Q:
+                        autoRun = !autoRun;
+                        break;
+                    case Key.E:
+                        options.OnExamineSelected?.Invoke();
+                        break;
+                    case Key.R:
+                        options.OnUseSelected?.Invoke();
+                        break;
+                    case Key.Keypad0:
+                        followCamera.ResetToDefault();
+                        break;
+                    case Key.KeypadDecimal:
+                        followCamera.EnterInHead();
+                        break;
+                    case Key.V:
+                        if (followCamera.FirstPerson)
+                            followCamera.ResetToDefault();
+                        else
+                            followCamera.EnterInHead();
+                        break;
+                    case Key.Keypad5:
+                        followCamera.ToggleLookDown();
+                        break;
+                }
             }
         }
 
@@ -653,12 +792,51 @@ void main()
             {
                 RunRateDivisor = features.RunRateDivisor,
                 JumpHeightDivisor = features.JumpHeightDivisor,
-                ImmediateHoldRunMoveToState = features.ImmediateHoldRunMoveToState,
                 LiveRunRateReissue = features.LiveRunRateReissue
             };
             followCamera ??= new FollowCamera();
             followCamera.Update(body, worldCollision, 0f);
             position = followCamera.Position;
+        }
+
+        internal void UpdateMovementStats(uint runSkill, uint jumpSkill, int currentStamina, float burdenLoad, MotionStance stance, bool runByDefault)
+        {
+            this.runByDefault = runByDefault;
+            if (playerController == null)
+                return;
+
+            playerController.RunSkill = runSkill;
+            playerController.JumpSkill = jumpSkill;
+            playerController.CurrentStamina = currentStamina;
+            playerController.BurdenLoad = burdenLoad;
+            playerController.Stance = stance;
+        }
+
+        internal void SyncPlayerPosition(PhysicsBody body)
+        {
+            playerController?.SyncPosition(body);
+        }
+
+        internal void ResetPlayerMovementAndCamera(PhysicsBody body)
+        {
+            autoRun = false;
+            playerController?.Reset(body);
+            if (followCamera != null && body != null)
+            {
+                followCamera.Reseed(body);
+                followCamera.Update(body, worldCollision, 0f);
+                position = followCamera.Position;
+            }
+        }
+
+        internal void ReseedCameraIfFar(PhysicsBody body, Vector3 previousWorldOrigin, bool indoor)
+        {
+            if (followCamera == null || body == null)
+                return;
+
+            var threshold = indoor ? 25f : 100f;
+            if (Vector3.Distance(previousWorldOrigin, body.WorldOrigin) > threshold)
+                followCamera.Reseed(body);
         }
 
         internal void SyncAnimatedObjects(IEnumerable<AnimatedObject> liveObjects)
@@ -918,16 +1096,30 @@ void main()
             window?.Close();
         }
 
-        private (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float mouseX, float mouseY)
+        private float GetVerticalFovRadians(float aspect)
         {
-            var size = window.Size;
+            if (options.FovDegrees.HasValue)
+                return Math.Clamp(options.FovDegrees.Value, 10f, 179f) * MathF.PI / 180f;
+
+            // Retail SmartBox::RenderNormalMode (0x453B40): vfov = clamp(gameFov / (aspect - 0.1), 10 deg, 179 deg).
+            var denom = MathF.Max(0.25f, aspect - 0.1f);
+            var deg = Math.Clamp(options.GameFovDegrees / denom, 10f, 179f);
+            return deg * MathF.PI / 180f;
+        }
+
+        private (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float fbX, float fbY)
+        {
+            var size = window.FramebufferSize;
             var w = Math.Max(1f, size.X);
             var h = Math.Max(1f, size.Y);
-            var ndcX = 2f * mouseX / w - 1f;
-            var ndcY = 1f - 2f * mouseY / h;
+            var clampedX = Math.Clamp(fbX, 0f, w - 1f);
+            var clampedY = Math.Clamp(fbY, 0f, h - 1f);
+            var ndcX = 2f * clampedX / w - 1f;
+            var ndcY = 1f - 2f * clampedY / h;
 
+            var aspect = w / h;
             var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
-            var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, w / h, 0.5f, 6000f);
+            var projection = Matrix4x4.CreatePerspectiveFieldOfView(GetVerticalFovRadians(aspect), aspect, 0.1f, 4000f);
             if (!Matrix4x4.Invert(view * projection, out var invViewProj))
                 return (position, Forward);
 
@@ -959,15 +1151,68 @@ void main()
                 gl.DeleteProgram(program);
         }
 
+        private void SetCursorLocked(IMouse mouse, bool locked)
+        {
+            if (mouse?.Cursor == null)
+                return;
+
+            try
+            {
+                mouse.Cursor.CursorMode = locked ? CursorMode.Raw : CursorMode.Normal;
+            }
+            catch
+            {
+                try
+                {
+                    mouse.Cursor.CursorMode = locked ? CursorMode.Disabled : CursorMode.Normal;
+                }
+                catch
+                {
+                    // Ignore platforms that do not expose cursor locking.
+                }
+            }
+        }
+
+        private void EndMouseLook()
+        {
+            mouseTurnSpeed = 0f;
+            if (lookMouse != null)
+            {
+                SetCursorLocked(lookMouse, false);
+                lookMouse = null;
+            }
+        }
+
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
             var (mx, my) = ToFramebufferPoint(point);
             ActiveScreen?.HandleMouseMove(mx, my);
-            if (looking)
+
+            if (rightMouseDown && !rightDragActive && Vector2.DistanceSquared(point, rightPressPos) >= 16f)
+            {
+                rightDragActive = true;
+                SetCursorLocked(mouse, true);
+                lastMouse = point;
+                return;
+            }
+
+            var isLooking = rightDragActive || middleMouseDown;
+            if (isLooking)
             {
                 var dx = point.X - lastMouse.X;
                 var dy = point.Y - lastMouse.Y;
-                if (followCamera != null)
+                if (followCamera != null && options.PlayerBody != null)
+                {
+                    // Retail mouse-look steers body yaw strictly via TurnLeft/TurnRight rate so client and server headings stay synced.
+                    followCamera.YawOffset = 0f;
+                    followCamera.AdjustPitch(-dy * 0.004f);
+                    if (MathF.Abs(dx) > 0.25f)
+                    {
+                        mouseTurnSpeed = Math.Clamp(dx * 0.06f, -1.5f, 1.5f);
+                        lastMouseTurnTime = elapsedSeconds;
+                    }
+                }
+                else if (followCamera != null)
                 {
                     followCamera.YawOffset -= dx * 0.004f;
                     followCamera.AdjustPitch(-dy * 0.004f);
@@ -1004,7 +1249,7 @@ void main()
                 if (options.OnHostUpdate != null && !runner.IsActive)
                     options.ScriptRunners.RemoveAt(i);
             }
-            if (input == null || options.SkipWorldRender)
+            if (input == null || input.Keyboards.Count == 0 || options.SkipWorldRender)
                 return;
 
             var keyboard = input.Keyboards[0];
@@ -1013,26 +1258,63 @@ void main()
             if (options.PlayerBody != null && playerController != null && followCamera != null)
             {
                 MovementInput moveInput;
-                if (chatFocused)
+                if (chatFocused || !windowFocused)
                 {
                     moveInput = default;
-                    wasFirstPersonKey = false;
+                    mouseTurnSpeed = 0f;
                 }
                 else
                 {
-                    var vDown = keyboard.IsKeyPressed(Key.V);
-                    if (vDown && !wasFirstPersonKey)
-                        followCamera.FirstPerson = !followCamera.FirstPerson;
-                    wasFirstPersonKey = vDown;
+                    var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
+                    var fwdPos = keyboard.IsKeyPressed(Key.W) || keyboard.IsKeyPressed(Key.Up);
+                    var fwdNeg = keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || keyboard.IsKeyPressed(Key.X);
+                    var strafeLeft = keyboard.IsKeyPressed(Key.Z) || (alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left)));
+                    var strafeRight = keyboard.IsKeyPressed(Key.C) || (alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right)));
+                    var turnLeft = !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left));
+                    var turnRight = !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right));
+
+                    if (fwdPos || fwdNeg)
+                        autoRun = false;
+
+                    var fwdAxis = ResolveAxis(fwdPos, fwdNeg, ref wasFwdPos, ref wasFwdNeg, ref lastFwdDir);
+                    if (fwdAxis == 0 && autoRun)
+                        fwdAxis = 1;
+                    var strafeAxis = ResolveAxis(strafeRight, strafeLeft, ref wasStrafePos, ref wasStrafeNeg, ref lastStrafeDir);
+                    var turnAxis = ResolveAxis(turnRight, turnLeft, ref wasTurnPos, ref wasTurnNeg, ref lastTurnDir);
+
+                    var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
+                    var run = runByDefault ^ shift;
+
+                    // Held numpad camera orbit, tilt (Num 8 raises camera/pitches down; Num 2 lowers), and zoom (Num - closer, Num + farther).
+                    var dtF = (float)deltaTime;
+                    var camRate = (followCamera.AdjustmentSpeed / 40f) * dtF;
+                    if (keyboard.IsKeyPressed(Key.Keypad4))
+                        followCamera.YawOffset += 1.6f * camRate;
+                    if (keyboard.IsKeyPressed(Key.Keypad6))
+                        followCamera.YawOffset -= 1.6f * camRate;
+                    if (keyboard.IsKeyPressed(Key.Keypad8))
+                        followCamera.AdjustPitch(-1.2f * camRate);
+                    if (keyboard.IsKeyPressed(Key.Keypad2))
+                        followCamera.AdjustPitch(1.2f * camRate);
+                    if (keyboard.IsKeyPressed(Key.KeypadSubtract))
+                        followCamera.ZoomStep(-6f * camRate);
+                    if (keyboard.IsKeyPressed(Key.KeypadAdd))
+                        followCamera.ZoomStep(6f * camRate);
+
+                    if (elapsedSeconds - lastMouseTurnTime > 0.2)
+                        mouseTurnSpeed = 0f;
 
                     moveInput = new MovementInput
                     {
-                        Forward = (keyboard.IsKeyPressed(Key.W) ? 1 : 0) - (keyboard.IsKeyPressed(Key.S) ? 1 : 0),
-                        Strafe = (keyboard.IsKeyPressed(Key.E) ? 1 : 0) - (keyboard.IsKeyPressed(Key.Q) ? 1 : 0),
-                        Turn = (keyboard.IsKeyPressed(Key.D) ? 1 : 0) - (keyboard.IsKeyPressed(Key.A) ? 1 : 0),
-                        Run = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight),
-                        JumpHeld = keyboard.IsKeyPressed(Key.Space)
+                        Forward = fwdAxis,
+                        Strafe = strafeAxis,
+                        Turn = turnAxis,
+                        Run = run,
+                        JumpHeld = keyboard.IsKeyPressed(Key.Space),
+                        CancelJump = cancelJumpPending,
+                        MouseTurnSpeed = (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
                     };
+                    cancelJumpPending = false;
                 }
 
                 var sync = playerController.Update(options.PlayerBody, worldCollision, moveInput, (float)deltaTime, elapsedSeconds);
@@ -1042,7 +1324,6 @@ void main()
                     options.PlayerVisual.WorldOrigin = options.PlayerBody.WorldOrigin;
                     options.PlayerVisual.WorldOrientation = options.PlayerBody.Orientation;
                     options.PlayerVisual.Indoor = DatWorldCollision.IsIndoor(options.PlayerBody.CellId);
-                    options.PlayerVisual.NoDraw = followCamera.FirstPerson;
                     if (sync.SendMoveToState && options.PlayerVisual.Motion != null)
                         options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, sync.ForwardCommand, sync.ForwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
                 }
@@ -1051,6 +1332,8 @@ void main()
                     StreamWorldAround(options.PlayerBody.CellId, options.PlayerBody.WorldOrigin);
 
                 followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
+                if (options.PlayerVisual != null)
+                    options.PlayerVisual.NoDraw = followCamera.HideLocalRig;
                 position = followCamera.Position;
                 return;
             }
@@ -1076,6 +1359,24 @@ void main()
                 position -= Vector3.UnitZ * speed;
         }
 
+        private static int ResolveAxis(bool pos, bool neg, ref bool wasPos, ref bool wasNeg, ref int lastDir)
+        {
+            if (pos && !wasPos)
+                lastDir = 1;
+            if (neg && !wasNeg)
+                lastDir = -1;
+            wasPos = pos;
+            wasNeg = neg;
+
+            if (pos && neg)
+                return lastDir;
+            if (pos)
+                return 1;
+            if (neg)
+                return -1;
+            return 0;
+        }
+
         private void OnRender(double deltaTime)
         {
             var size = options.ScreenshotPath != null ? new Silk.NET.Maths.Vector2D<int>(options.Width, options.Height) : window.FramebufferSize;
@@ -1084,11 +1385,13 @@ void main()
 
             if (!options.SkipWorldRender)
             {
+                var aspect = size.X / (float)Math.Max(1, size.Y);
+                var vfov = GetVerticalFovRadians(aspect);
                 var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
-                var projection = Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 6000f);
+                var projection = Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 4000f);
                 var viewProjection = view * projection;
-                // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~20 km) are not clipped.
-                var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(options.FovDegrees * MathF.PI / 180f, size.X / (float)size.Y, 0.5f, 24000f);
+                // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~16 km) are not clipped.
+                var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 16000f);
 
                 if (!indoorOnly)
                 {

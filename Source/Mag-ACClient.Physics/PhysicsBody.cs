@@ -46,6 +46,29 @@ namespace Mag_ACClient.Physics
         }
 
         /// <summary>
+        /// Applies a server ForcePosition correction, preserving the player's local heading (retail SmartBox::BlipPlayer).
+        /// </summary>
+        public void ApplyForcedPosition(uint cellId, Vector3 origin)
+        {
+            CellId = cellId;
+            Origin = origin;
+            Velocity = Vector3.Zero;
+            ContactPlaneNormal = Vector3.UnitZ;
+        }
+
+        /// <summary>
+        /// Rotates the body around world Z by <paramref name="deltaYawRadians"/> (used by mouse-look steering).
+        /// </summary>
+        public void RotateYaw(float deltaYawRadians)
+        {
+            if (MathF.Abs(deltaYawRadians) < 1e-6f)
+                return;
+
+            var deltaRot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, deltaYawRadians);
+            Orientation = Quaternion.Normalize(Quaternion.Concatenate(Orientation, deltaRot));
+        }
+
+        /// <summary>
         /// Launches the body into a jump with the given vertical velocity (m/s).
         /// </summary>
         public void ApplyJump(float jumpVelocity)
@@ -82,12 +105,12 @@ namespace Mag_ACClient.Physics
 
         private void StepQuantum(float q, IWorldCollision world, Vector3 desiredHorizontalVelocity)
         {
-            // Integrate yaw/angular velocity.
+            // Integrate yaw/angular velocity around world-space axis (System.Numerics Concatenate applies arg1 then arg2).
             var omegaLen = AngularVelocity.Length();
             if (omegaLen > 1e-5f)
             {
                 var deltaRot = Quaternion.CreateFromAxisAngle(AngularVelocity / omegaLen, omegaLen * q);
-                Orientation = Quaternion.Normalize(Quaternion.Concatenate(deltaRot, Orientation));
+                Orientation = Quaternion.Normalize(Quaternion.Concatenate(Orientation, deltaRot));
             }
 
             if (OnWalkable)

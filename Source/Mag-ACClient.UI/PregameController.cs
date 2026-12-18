@@ -332,6 +332,8 @@ namespace Mag_ACClient.UI
             root.EmitDraws(list, getTextureSize, ResolveFont, new UiRect(0, 0, viewportWidth, viewportHeight));
         }
 
+        public bool ContainsPoint(int x, int y) => root?.HitTest(x, y) != null;
+
         public bool HandleMouseDown(int x, int y)
         {
             var hit = root.HitTest(x, y);
