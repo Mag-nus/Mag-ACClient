@@ -144,6 +144,74 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// Local-space triangles of a GfxObj (at degrade level 0 if degraded) with optional ObjDesc texture overrides and composited palette.
+        /// </summary>
+        public List<ObjectDraw> BuildGfxDraws(uint gfxId, IReadOnlyDictionary<uint, uint> textureMap, uint matchPaletteId, uint[] compositePalette)
+        {
+            var resolvedId = ResolveDegradeLevel0(gfxId);
+            if (resolvedId == 0)
+                return new List<ObjectDraw>();
+
+            var applyPalette = compositePalette != null && matchPaletteId != 0 && GetOriginalPaletteId(resolvedId) == matchPaletteId;
+            var hasTexMap = textureMap != null && textureMap.Count > 0;
+            if (!applyPalette && !hasTexMap)
+                return BuildGfxDraws(resolvedId);
+
+            var draws = new List<ObjectDraw>();
+            foreach (var (surfaceId, vertices) in GetGfxMesh(resolvedId))
+            {
+                var surface = GetSurface(surfaceId, textureMap, applyPalette ? compositePalette : null);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray() });
+            }
+            return draws;
+        }
+
+        /// <summary>
+        /// Resolves a GfxObj id to its degrade level 0 GfxObj id, or returns <paramref name="gfxId"/> if it has no degrade table.
+        /// </summary>
+        public uint ResolveDegradeLevel0(uint gfxId)
+        {
+            var bands = GetDegradeBands(gfxId);
+            if (bands == null || bands.Length == 0)
+                return gfxId;
+
+            foreach (var band in bands)
+                if (band.GfxId != 0)
+                    return band.GfxId;
+
+            return 0;
+        }
+
+        /// <summary>
+        /// Retail original palette id of a GfxObj: the first non-zero surface palette (a paletted texture's DefaultPaletteId overrides Surface.OrigPaletteId).
+        /// </summary>
+        public uint GetOriginalPaletteId(uint gfxId)
+        {
+            if (!DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
+                return 0;
+
+            var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
+            foreach (var surfaceId in gfx.Surfaces)
+            {
+                if (!DatManager.PortalDat.AllFiles.ContainsKey(surfaceId))
+                    continue;
+
+                var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
+                if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
+                {
+                    var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
+                    if (texture != null && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
+                        return texture.DefaultPaletteId.Value;
+                }
+
+                if (surface.OrigPaletteId != 0)
+                    return surface.OrigPaletteId;
+            }
+
+            return 0;
+        }
+
+        /// <summary>
         /// The triangles of a model in its own space, grouped by surface (for the sky objects, which are placed by the sky code).
         /// </summary>
         public List<ObjectDraw> BuildModel(uint modelId)
@@ -811,13 +879,34 @@ namespace Mag_ACClient.Assets
             if (surfaces.TryGetValue(surfaceId, out var result))
                 return result;
 
+            result = BuildSurface(surfaceId, null, null);
+            surfaces[surfaceId] = result;
+            return result;
+        }
+
+        private ObjectSurface GetSurface(uint surfaceId, IReadOnlyDictionary<uint, uint> textureMap, uint[] paletteOverride)
+        {
             var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
-            result = new ObjectSurface { Id = surfaceId, Flags = surface.Type, Alpha = surface.Type.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
+            uint? texOverride = null;
+            if (textureMap != null && textureMap.TryGetValue(surface.OrigTextureId, out var mapped) && mapped != surface.OrigTextureId)
+                texOverride = mapped;
+
+            if (texOverride == null && paletteOverride == null)
+                return GetSurface(surfaceId);
+
+            return BuildSurface(surfaceId, texOverride, paletteOverride);
+        }
+
+        private static ObjectSurface BuildSurface(uint surfaceId, uint? textureOverrideId, uint[] paletteOverride)
+        {
+            var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
+            var texId = textureOverrideId ?? surface.OrigTextureId;
+            var result = new ObjectSurface { Id = surfaceId, Flags = surface.Type, Alpha = surface.Type.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
             if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
             {
-                var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
+                var texture = TerrainBuilder.ReadTexture(texId);
                 var clipMap = surface.Type.HasFlag(SurfaceType.Base1ClipMap);
-                result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, clipMap);
+                result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, paletteOverride, clipMap);
                 result.Width = texture.Width;
                 result.Height = texture.Height;
                 result.Paletted = texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16;
@@ -829,7 +918,7 @@ namespace Mag_ACClient.Assets
                 result.Width = result.Height = 1;
             }
 
-            result.Description = $"{surfaceId:X8} type {surface.Type} tex {surface.OrigTextureId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
+            result.Description = $"{surfaceId:X8} type {surface.Type} tex {texId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
             if (surface.Type.HasFlag(SurfaceType.Alpha) && !surface.Type.HasFlag(SurfaceType.Base1ClipMap) && result.Width > 1)
             {
                 result.BlackKey = true;
@@ -845,7 +934,6 @@ namespace Mag_ACClient.Assets
 
             result.Emissive = surface.Luminosity;
             result.Diffuse = surface.Diffuse;
-            surfaces[surfaceId] = result;
             return result;
         }
     }

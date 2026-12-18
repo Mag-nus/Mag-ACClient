@@ -98,6 +98,11 @@ namespace Mag_ACClient.Render
         public float FovDegrees = 60f;
         public int Width = 1280;
         public int Height = 720;
+
+        /// <summary>
+        /// Animated characters or creatures placed in the scene, ticked on every frame.
+        /// </summary>
+        public List<AnimatedObject> AnimatedObjects { get; } = new List<AnimatedObject>();
     }
 
     /// <summary>
@@ -302,6 +307,8 @@ void main()
 
                 objectLayer.AddDynamicObjects(objectBuilder.DynamicObjects, objectBuilder.BuildGfxDraws);
                 objectLayer.AddDynamicObjects(objectBuilder.ViewerIndoorDynamicObjects, objectBuilder.BuildGfxDraws, viewerIndoor: true);
+                if (options.AnimatedObjects.Count > 0)
+                    objectLayer.AddAnimatedObjects(options.AnimatedObjects, objectBuilder);
                 objectLayer.SetPointLights(objectBuilder.Lights);
 
                 if (!indoorOnly && options.SkyGroup != null && options.SkyObjects)
@@ -380,6 +387,8 @@ void main()
         private void OnUpdate(double deltaTime)
         {
             objectLayer?.Update((float)deltaTime);
+            foreach (var animated in options.AnimatedObjects)
+                animated.Update(deltaTime);
             if (input == null)
                 return;
 

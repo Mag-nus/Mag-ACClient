@@ -1,0 +1,273 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Numerics;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+
+using Mag_ACClient.Assets;
+
+namespace Mag_ACClient.Assets.Tests
+{
+    [TestClass]
+    public class CharacterAssetsTests
+    {
+        [TestMethod]
+        public void ExpandPalette_Replicates256EntryPaletteEightTimes()
+        {
+            var src = new uint[256];
+            for (var i = 0; i < 256; i++)
+                src[i] = 0xFF000000u | (uint)i;
+
+            var expanded = AppearanceSpec.ExpandPalette(src);
+            Assert.IsNotNull(expanded);
+            Assert.AreEqual(2048, expanded.Length);
+            Assert.AreEqual(src[0], expanded[0]);
+            Assert.AreEqual(src[0], expanded[7]);
+            Assert.AreEqual(src[1], expanded[8]);
+            Assert.AreEqual(src[255], expanded[2047]);
+        }
+
+        [TestMethod]
+        public void CompositePalette_AppliesSubPaletteAndRefusesOutOfRange()
+        {
+            var basePal = new uint[2048];
+            for (var i = 0; i < 2048; i++)
+                basePal[i] = 0xFF112233u;
+
+            var redPal = new uint[2048];
+            for (var i = 0; i < 2048; i++)
+                redPal[i] = 0xFF000000u | (uint)i;
+
+            var bluePal = new uint[2048];
+            for (var i = 0; i < 2048; i++)
+                bluePal[i] = 0xFF0000FFu;
+
+            var subs = new[]
+            {
+                new SubPaletteSpec(0x04000001u, 16, 24),
+                // Out of range (2040 + 16 > 2048): must be refused without mutating the palette.
+                new SubPaletteSpec(0x04000002u, 2040, 16)
+            };
+
+            var result = AppearanceSpec.CompositePalette(basePal, subs, id => id == 0x04000001u ? redPal : bluePal);
+            Assert.IsNotNull(result);
+            Assert.AreEqual(0xFF112233u, result[15]);
+            // Retail copies index-aligned src[offset..offset+count] into dst[offset..offset+count].
+            Assert.AreEqual(0xFF000010u, result[16]);
+            Assert.AreEqual(0xFF000027u, result[39]);
+            Assert.AreEqual(0xFF112233u, result[40]);
+            Assert.AreEqual(0xFF112233u, result[2040]);
+            Assert.AreEqual(0xFF112233u, result[2047]);
+        }
+
+        [TestMethod]
+        public void AnimSequencer_StepsForwardWrapsCyclicAndCarriesLeftover()
+        {
+            var frames = MakeFrames(4);
+            var seq = new AnimSequencer();
+            seq.Append(new AnimSequenceNode(0x03000001u, frames, null, 0, -1, 10f, cyclic: true));
+
+            Assert.AreEqual(0, seq.CurrentFrameIndex);
+            seq.Update(0.15); // frame 1.5
+            Assert.AreEqual(1, seq.CurrentFrameIndex);
+            seq.Update(0.30); // 1.5 + 3.0 = 4.5 -> wraps past 4.0 to 0.5
+            Assert.AreEqual(0, seq.CurrentFrameIndex);
+            Assert.AreEqual(0.5, seq.FrameNumber, 1e-4);
+        }
+
+        [TestMethod]
+        public void AnimSequencer_NegativeFramerateStepsBackwardFromHighFrame()
+        {
+            var frames = MakeFrames(5);
+            var seq = new AnimSequencer();
+            seq.Append(new AnimSequenceNode(0x03000002u, frames, null, 1, 3, -10f, cyclic: false));
+
+            // Starts at 3 + 1 - 0.0002 -> floors to 3.
+            Assert.AreEqual(3, seq.CurrentFrameIndex);
+            seq.Update(0.15); // ~3.9998 - 1.5 = 2.4998 -> frame 2
+            Assert.AreEqual(2, seq.CurrentFrameIndex);
+            seq.Update(0.5); // finishes and clamps to LowFrame = 1
+            Assert.IsFalse(seq.IsPlaying);
+            Assert.AreEqual(1.0, seq.FrameNumber, 1e-4);
+        }
+
+        [TestMethod]
+        public void AnimSequencer_FiresDirectionalHooksOnFrameExit()
+        {
+            var frames = MakeFrames(3);
+            frames[0].Hooks.Add(ReadHook(AnimationHookType.NoDraw, AnimationHookDir.Forward, w => w.Write(1u)));
+            frames[1].Hooks.Add(ReadHook(AnimationHookType.Scale, AnimationHookDir.Backward, w => { w.Write(2f); w.Write(0f); }));
+            frames[2].Hooks.Add(ReadHook(AnimationHookType.Scale, AnimationHookDir.Forward, w => { w.Write(3f); w.Write(0f); }));
+
+            var seq = new AnimSequencer();
+            seq.Append(new AnimSequenceNode(0x03000003u, frames, null, 0, 2, 10f, cyclic: false));
+
+            seq.Update(0.5); // exits frame 0 and frame 1 forward, then exits node at HighFrame=2
+            Assert.IsTrue(seq.Hooks.NoDraw);
+            // Backward-only Scale hook on frame 1 and terminal HighFrame=2 hook must NOT fire on exit.
+            Assert.AreEqual(1f, seq.Hooks.CurrentScale, 1e-5f);
+        }
+
+        [TestMethod]
+        public void MotionController_ResolvesKeysCyclesLinksAndModifiers()
+        {
+            Assert.AreEqual(0x003D0003u, MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Ready));
+            Assert.AreEqual(0x003E0005u, MotionController.MotionKey(MotionStance.SwordCombat, MotionCommand.WalkForward));
+
+            var table = MakeMotionTable();
+            var anim = MakeAnimation(4);
+            var seq = new AnimSequencer();
+            var controller = new MotionController(table, seq, _ => anim);
+
+            Assert.AreEqual(MotionStance.NonCombat, controller.CurrentStance);
+            Assert.AreEqual(MotionCommand.Ready, controller.CurrentForward);
+            Assert.AreEqual(1, seq.QueueCount);
+
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.RunForward, 1.5f, MotionCommand.SideStepRight, 1f, MotionCommand.TurnRight, 2f);
+            // Link (Ready -> RunForward) + Cycle (RunForward) = 2 nodes.
+            Assert.AreEqual(2, seq.QueueCount);
+            Assert.AreEqual(1f, controller.Velocity.X, 1e-4f);
+            Assert.AreEqual(6f, controller.Velocity.Y, 1e-4f);
+            Assert.AreEqual(2f, controller.Omega.Z, 1e-4f);
+
+            // Same-sign speed change retimes without restarting queue.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.RunForward, 3f);
+            Assert.AreEqual(2, seq.QueueCount);
+            Assert.AreEqual(12f, controller.Velocity.Y, 1e-4f);
+        }
+
+        [TestMethod]
+        public void EntityInterpolator_LerpsSmoothlyAndSnapsOnTeleport()
+        {
+            var interp = new EntityInterpolator();
+            interp.SetTarget(new Vector3(0, 0, 0), Quaternion.Identity, 1, 1);
+            Assert.AreEqual(Vector3.Zero, interp.CurrentOrigin);
+
+            interp.SetTarget(new Vector3(10, 0, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f), 2, 1, blendDuration: 0.2f);
+            interp.Update(0.1f);
+            Assert.AreEqual(5f, interp.CurrentOrigin.X, 1e-3f);
+
+            // Teleport sequence change snaps immediately.
+            interp.SetTarget(new Vector3(100, 200, 0), Quaternion.Identity, 3, 2);
+            Assert.AreEqual(new Vector3(100, 200, 0), interp.CurrentOrigin);
+        }
+
+        private static List<AnimationFrame> MakeFrames(int count)
+        {
+            var list = new List<AnimationFrame>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var af = new AnimationFrame();
+                af.Frames.Add(new Frame(new Vector3(i, 0, 0), Quaternion.Identity));
+                list.Add(af);
+            }
+            return list;
+        }
+
+        private static AnimationHook ReadHook(AnimationHookType type, AnimationHookDir dir, Action<BinaryWriter> writePayload)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write((uint)type);
+                w.Write((int)dir);
+                writePayload(w);
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            return AnimationHook.ReadHook(r);
+        }
+
+        private static Animation MakeAnimation(int frameCount)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x03000010u); // Id
+                w.Write(0u);          // Flags
+                w.Write(1u);          // NumParts
+                w.Write((uint)frameCount);
+                for (var i = 0; i < frameCount; i++)
+                {
+                    w.Write((float)i); w.Write(0f); w.Write(0f); // Origin
+                    w.Write(1f); w.Write(0f); w.Write(0f); w.Write(0f); // Quat w,x,y,z
+                    w.Write(0u); // NumHooks
+                }
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var anim = new Animation();
+            anim.Unpack(r);
+            return anim;
+        }
+
+        private static MotionTable MakeMotionTable()
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x09000001u); // Id
+                w.Write((uint)MotionStance.NonCombat);
+                w.Write(1u); // StyleDefaults count
+                w.Write((uint)MotionStance.NonCombat);
+                w.Write((uint)MotionCommand.Ready);
+
+                // Cycles: Ready and RunForward
+                w.Write(2u);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Ready));
+                WriteMotionData(w, 0x03000010u, 30f, Vector3.Zero, Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.RunForward));
+                WriteMotionData(w, 0x03000010u, 30f, new Vector3(0, 4, 0), Vector3.Zero);
+
+                // Modifiers: SideStepRight (bare key) and TurnRight (styled key)
+                w.Write(2u);
+                w.Write((uint)MotionCommand.SideStepRight & 0x00FFFFFFu);
+                WriteMotionData(w, 0, 0, new Vector3(1, 0, 0), Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.TurnRight));
+                WriteMotionData(w, 0, 0, Vector3.Zero, new Vector3(0, 0, 1));
+
+                // Links: (NonCombat, Ready) -> RunForward
+                w.Write(1u);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Ready));
+                w.Write(1u);
+                w.Write((uint)MotionCommand.RunForward);
+                WriteMotionData(w, 0x03000010u, 30f, Vector3.Zero, Vector3.Zero);
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var table = new MotionTable();
+            table.Unpack(r);
+            return table;
+        }
+
+        private static void WriteMotionData(BinaryWriter w, uint animId, float framerate, Vector3 vel, Vector3 omega)
+        {
+            var hasVel = vel != Vector3.Zero;
+            var hasOmega = omega != Vector3.Zero;
+            byte flags = (byte)((hasVel ? (byte)MotionDataFlags.HasVelocity : 0) | (hasOmega ? (byte)MotionDataFlags.HasOmega : 0));
+            w.Write((byte)(animId != 0 ? 1 : 0));
+            w.Write((byte)0); // Bitfield
+            w.Write(flags);
+            w.Write((byte)0); // AlignBoundary
+            if (animId != 0)
+            {
+                w.Write(animId);
+                w.Write(0);
+                w.Write(-1);
+                w.Write(framerate);
+            }
+            if (hasVel)
+            {
+                w.Write(vel.X); w.Write(vel.Y); w.Write(vel.Z);
+            }
+            if (hasOmega)
+            {
+                w.Write(omega.X); w.Write(omega.Y); w.Write(omega.Z);
+            }
+        }
+    }
+}

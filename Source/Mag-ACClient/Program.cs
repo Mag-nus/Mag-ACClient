@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 
 using ACE.DatLoader;
+using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Render;
@@ -26,9 +27,19 @@ namespace Mag_ACClient
             Vector3? origin = null;
             Vector3? heightAt = null;
             int? skyGroup = null;
-string lightFrom = null;
-string dumpTexture = null;
+            string lightFrom = null;
+            string dumpTexture = null;
             var skyTime = 0.5f;
+            uint? spawnSetup = null;
+            uint spawnMTable = 0;
+            uint spawnBasePalette = 0;
+            Vector3? spawnPos = null;
+            float spawnYaw = 0f;
+            float spawnScale = 1f;
+            string spawnMotion = null;
+            string spawnClothing = null;
+            uint? spawnWeapon = null;
+            float spawnTime = 0f;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
@@ -124,6 +135,36 @@ string dumpTexture = null;
                         options.Width = int.Parse(size[0]);
                         options.Height = int.Parse(size[1]);
                         break;
+                    case "--spawn-setup":
+                        spawnSetup = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
+                    case "--spawn-mtable":
+                        spawnMTable = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
+                    case "--spawn-palette":
+                        spawnBasePalette = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
+                    case "--spawn-pos":
+                        spawnPos = ParseVector(value);
+                        break;
+                    case "--spawn-yaw":
+                        spawnYaw = float.Parse(value, CultureInfo.InvariantCulture);
+                        break;
+                    case "--spawn-scale":
+                        spawnScale = float.Parse(value, CultureInfo.InvariantCulture);
+                        break;
+                    case "--spawn-motion":
+                        spawnMotion = value;
+                        break;
+                    case "--spawn-clothing":
+                        spawnClothing = value;
+                        break;
+                    case "--spawn-weapon":
+                        spawnWeapon = uint.Parse(value, NumberStyles.HexNumber);
+                        break;
+                    case "--spawn-time":
+                        spawnTime = float.Parse(value, CultureInfo.InvariantCulture);
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -171,6 +212,57 @@ string dumpTexture = null;
             {
                 Console.WriteLine(new TerrainBuilder().GetGroundHeight(options.BlockX, options.BlockY, heightAt.Value.X, heightAt.Value.Y).ToString("F3", CultureInfo.InvariantCulture));
                 return;
+            }
+
+            if (spawnSetup != null)
+            {
+                AppearanceSpec appearance = AppearanceSpec.Empty;
+                if (spawnClothing != null)
+                {
+                    var items = new System.Collections.Generic.List<(uint, uint, double)>();
+                    foreach (var entry in spawnClothing.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var parts = entry.Split(':');
+                        var cid = uint.Parse(parts[0], NumberStyles.HexNumber);
+                        var palTemplate = parts.Length > 1 ? uint.Parse(parts[1], CultureInfo.InvariantCulture) : 0u;
+                        var shade = parts.Length > 2 ? double.Parse(parts[2], CultureInfo.InvariantCulture) : 0.0;
+                        items.Add((cid, palTemplate, shade));
+                    }
+                    appearance = AppearanceSpec.FromClothing(spawnSetup.Value, spawnBasePalette, items);
+                }
+
+                var character = new AnimatedObject(spawnSetup.Value, spawnMTable, appearance)
+                {
+                    Scale = spawnScale,
+                    Indoor = (options.CameraCell & 0xFFFF) >= 0x0100,
+                    WorldOrientation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, spawnYaw * MathF.PI / 180f)
+                };
+
+                if (spawnPos != null)
+                    character.WorldOrigin = spawnPos.Value;
+                else
+                {
+                    var lx = 96f;
+                    var ly = 96f;
+                    var z = new TerrainBuilder().GetGroundHeight(options.BlockX, options.BlockY, lx, ly);
+                    character.WorldOrigin = new Vector3(options.BlockX * TerrainBuilder.BlockLength + lx, options.BlockY * TerrainBuilder.BlockLength + ly, z);
+                }
+
+                if (spawnMotion != null && character.Motion != null)
+                {
+                    var parts = spawnMotion.Split(',');
+                    var stance = Enum.Parse<MotionStance>(parts[0], true);
+                    var cmd = parts.Length > 1 ? Enum.Parse<MotionCommand>(parts[1], true) : MotionCommand.Ready;
+                    character.Motion.ApplyInterpretedState(stance, cmd);
+                }
+
+                if (spawnWeapon != null)
+                    character.Children.Add(new AttachedChild(ParentLocation.RightHand, new AnimatedObject(spawnWeapon.Value) { Indoor = character.Indoor }));
+
+                if (spawnTime > 0f)
+                    character.Update(spawnTime);
+
+                options.AnimatedObjects.Add(character);
             }
 
             new TerrainViewer(options).Run();

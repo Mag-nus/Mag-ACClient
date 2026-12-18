@@ -41,7 +41,7 @@ out vec2 vUv;
 void main()
 {
     vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
-    vec3 normal = normalize(mat3(uModel) * aNormal);
+    vec3 normal = normalize(transpose(inverse(mat3(uModel))) * aNormal);
     vSun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
     // Retail calc_point_light for EnvCells: range = falloff * 1.3, wrapped normal (N.L + 0.5) / 1.5, 1/d^2 past 1 m, per-channel cap at light color, applied as emissive.
     vEmissiveLight = vec3(0.0);
@@ -109,6 +109,12 @@ void main()
             public bool Indoor;
         }
 
+        private sealed class AnimatedEntry
+        {
+            public int Version;
+            public List<Draw>[] Parts;
+        }
+
         private readonly GL gl;
         private readonly bool trilinear;
         private readonly uint program;
@@ -118,6 +124,9 @@ void main()
         private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
         private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
         private readonly List<DynamicObject> viewerIndoorDynamicObjects = new List<DynamicObject>();
+        private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
+        private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
+        private ObjectBuilder animatedBuilder;
         private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
@@ -127,6 +136,15 @@ void main()
         {
             pointLights.Clear();
             pointLights.AddRange(lights);
+        }
+
+        /// <summary>
+        /// Registers animated characters or creatures drawn per frame with their current pose, ObjDesc overrides, and attached children.
+        /// </summary>
+        public void AddAnimatedObjects(IEnumerable<AnimatedObject> objects, ObjectBuilder builder)
+        {
+            animatedBuilder = builder;
+            animatedObjects.AddRange(objects);
         }
 
         /// <summary>
@@ -267,7 +285,7 @@ void main()
 
         public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false)
         {
-            if (draws.Count == 0 && dynamicObjects.Count == 0)
+            if (draws.Count == 0 && dynamicObjects.Count == 0 && animatedObjects.Count == 0)
                 return;
 
             Begin(viewProjection, eye, sky, false, indoorOnly);
@@ -275,11 +293,13 @@ void main()
             gl.CullFace(TriangleFace.Back);
             DrawList(draws, false, null);
             DrawDynamic(dynamicObjects, false, eye);
+            DrawAnimatedList(animatedObjects, false);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
             DrawList(draws, true, null);
             DrawDynamic(dynamicObjects, true, eye);
+            DrawAnimatedList(animatedObjects, true);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
@@ -457,6 +477,106 @@ void main()
         private int activeLightCount;
         private Vector3 eye;
 
+        private void DrawAnimatedList(List<AnimatedObject> objects, bool translucent)
+        {
+            if (objects.Count == 0 || animatedBuilder == null)
+                return;
+
+            foreach (var obj in objects)
+                DrawAnimatedObject(obj, obj.WorldOrigin, obj.WorldOrientation, translucent);
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+        }
+
+        private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent)
+        {
+            var hooks = obj.Sequencer.Hooks;
+            if (obj.NoDraw || hooks.NoDraw)
+                return;
+
+            var objTranslucency = Math.Clamp(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), 0f, 1f);
+            if (objTranslucency >= 1f)
+                return;
+
+            var entry = EnsureAnimatedEntry(obj);
+            for (var i = 0; i < obj.Parts.Count; i++)
+            {
+                var partDraws = entry.Parts[i];
+                if (partDraws == null || partDraws.Count == 0)
+                    continue;
+
+                var partTrans = hooks.PartTranslucency.TryGetValue(i, out var pTr) && pTr.Active ? Math.Clamp(pTr.Value, 0f, 1f) : objTranslucency;
+                if (partTrans >= 1f)
+                    continue;
+
+                float? emissiveOverride = hooks.PartLuminous.TryGetValue(i, out var pLum) && pLum.Active ? pLum.Value : hooks.CurrentLuminous;
+                float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
+                var uvOffset = hooks.PartTexOffset.TryGetValue(i, out var pUv) ? pUv : hooks.TexOffset;
+
+                var model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                gl.Uniform2(Location("uUvOffset"), uvOffset.X, uvOffset.Y);
+
+                foreach (var draw in partDraws)
+                {
+                    draw.Indoor = obj.Indoor;
+                    DrawOne(draw, translucent, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride);
+                }
+            }
+
+            foreach (var attached in obj.Children)
+            {
+                var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
+                DrawAnimatedObject(attached.Child, childOrigin, childRot, translucent);
+            }
+        }
+
+        private AnimatedEntry EnsureAnimatedEntry(AnimatedObject obj)
+        {
+            if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion)
+                return entry;
+
+            if (entry != null)
+                DeleteAnimatedEntry(entry);
+
+            var parts = new List<Draw>[obj.Parts.Count];
+            for (var i = 0; i < obj.Parts.Count; i++)
+            {
+                var part = obj.Parts[i];
+                if (part.GfxId == 0)
+                    continue;
+
+                var list = new List<Draw>();
+                foreach (var d in animatedBuilder.BuildGfxDraws(part.GfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        list.Add(created);
+                }
+                parts[i] = list;
+            }
+
+            entry = new AnimatedEntry { Version = obj.AppearanceVersion, Parts = parts };
+            animatedCache[obj] = entry;
+            return entry;
+        }
+
+        private void DeleteAnimatedEntry(AnimatedEntry entry)
+        {
+            foreach (var list in entry.Parts)
+            {
+                if (list == null)
+                    continue;
+                foreach (var draw in list)
+                {
+                    gl.DeleteVertexArray(draw.Vao);
+                    gl.DeleteBuffer(draw.Vbo);
+                }
+            }
+        }
+
         // translucent: null draws everything (sky pass), false the depth-writing surfaces, true the translucent ones.
         private void DrawList(List<Draw> list, bool? translucent, bool? skyAfter)
         {
@@ -464,7 +584,7 @@ void main()
                 DrawOne(draw, translucent, skyAfter);
         }
 
-        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter)
+        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null)
         {
             var surface = draw.Surface;
             var piece = draw.Piece;
@@ -475,6 +595,11 @@ void main()
                 var materialAlpha = piece != null && piece.Transparent >= 0f;
                 if (materialAlpha)
                     alpha *= 1f - piece.Transparent * 0.01f;
+                if (alphaOverride.HasValue)
+                {
+                    alpha *= alphaOverride.Value;
+                    materialAlpha = true;
+                }
 
                 // Blend factors and alpha test follow D3DPolyRender::SetSurface (0x59d520) in order.
                 var hasAdditive = flags.HasFlag(SurfaceType.Additive);
@@ -562,8 +687,8 @@ void main()
                 gl.Uniform1(Location("uAlphaTestRef"), surface.Paletted ? 100f / 255f : 200f / 255f);
                 gl.Uniform1(Location("uFogEnabled"), !skyMode && !hasAdditive ? 1 : 0);
                 gl.Uniform1(Location("uLuminous"), flags.HasFlag(SurfaceType.Luminous) ? 1 : 0);
-                gl.Uniform1(Location("uEmissive"), piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive);
-                gl.Uniform1(Location("uDiffuse"), piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse);
+                gl.Uniform1(Location("uEmissive"), emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive));
+                gl.Uniform1(Location("uDiffuse"), diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse));
                 gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
                 var wrap = piece != null && piece.TexVelocity == Vector2.Zero ? TextureWrapMode.ClampToEdge : TextureWrapMode.Repeat;
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)wrap);
@@ -620,6 +745,9 @@ void main()
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);
             }
+
+            foreach (var entry in animatedCache.Values)
+                DeleteAnimatedEntry(entry);
 
             foreach (var texture in textures.Values)
                 gl.DeleteTexture(texture);

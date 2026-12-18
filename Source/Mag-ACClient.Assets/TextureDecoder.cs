@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
@@ -11,7 +12,10 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public static class TextureDecoder
     {
-        public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false)
+        public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false) =>
+            ToRgba(texture, paletteId, null, clipMap);
+
+        public static byte[] ToRgba(Texture texture, uint? paletteId, IReadOnlyList<uint> paletteOverride, bool clipMap = false)
         {
             var width = texture.Width;
             var height = texture.Height;
@@ -84,13 +88,16 @@ namespace Mag_ACClient.Assets
                     break;
                 case SurfacePixelFormat.PFID_INDEX16:
                 case SurfacePixelFormat.PFID_P8:
-                    var palette = DatManager.PortalDat.ReadFromDat<Palette>(paletteId ?? texture.DefaultPaletteId.Value);
+                    var resolvedPalId = texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0 ? texture.DefaultPaletteId.Value : paletteId.Value;
+                    var colors = paletteOverride ?? DatManager.PortalDat.ReadFromDat<Palette>(resolvedPalId).Colors;
                     var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
-                    var count = palette.Colors.Count;
+                    if (wide && colors.Count == 256)
+                        colors = AppearanceSpec.ExpandPalette(colors);
+                    var count = colors.Count;
                     for (var i = 0; i < width * height; i++)
                     {
                         var index = wide ? src[i * 2] | src[i * 2 + 1] << 8 : src[i];
-                        var color = palette.Colors[index % count];
+                        var color = colors[index % count];
                         // Retail zeros palette entries 0..7 on Base1ClipMap textures as the color-key cutout.
                         var a = clipMap && index < 8 ? (byte)0 : (byte)(color >> 24);
                         SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, a);
