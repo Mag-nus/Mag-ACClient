@@ -4,7 +4,6 @@ using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -307,7 +306,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes the server's word on attacks and on the character's mode.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
             // retail: ClientCombatSystem::OnQualityChanged takes the server's mode without sending anything back.
             if (message.Opcode == (uint)GameMessageOpcode.PrivateUpdatePropertyInt)

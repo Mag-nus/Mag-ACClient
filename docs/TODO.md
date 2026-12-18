@@ -29,7 +29,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Clean disconnect and timeout handling.
 - [x] Milestone: log in to an ACE server and read the character list. A throwaway runner did it; the app itself doesn't yet.
 - [x] Carry the client side into ACE, and move the clients onto the library written there (2026-12-15).
-- [ ] Run the clients on the rewritten library against an ACE server. Only tests and captures have run on it.
+- [x] Handle the server's messages where they arrive, through the library's handler rather than its channel (2026-12-17).
+- [ ] Run the clients on the rewritten library against an ACE server. Only tests, captures and a replay server have run on it.
 - [ ] The gaps listed under "Not done yet" in [ACE.Networking.md](ACE.Networking.md#client-code).
 
 ## Headless client: Mag-ACClient-cli

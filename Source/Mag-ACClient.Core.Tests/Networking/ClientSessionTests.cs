@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Numerics;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -36,7 +39,9 @@ namespace Mag_ACClient.Core.Tests.Networking
         {
             using (var server = new ScriptedServer())
             {
-                var session = NewSession(server, loginCompleteDelay: TimeSpan.FromMilliseconds(300), positionReportDelay: TimeSpan.FromMilliseconds(60));
+                var handed = new ConcurrentQueue<uint>();
+                var session = NewSession(server, loginCompleteDelay: TimeSpan.FromMilliseconds(300), positionReportDelay: TimeSpan.FromMilliseconds(60),
+                    handler: message => handed.Enqueue(message.Opcode));
                 var loggingIn = session.LogInAsync();
 
                 await server.AcceptAsync();
@@ -163,12 +168,8 @@ namespace Mag_ACClient.Core.Tests.Networking
                 session.SendAction(new GameActionAllegianceUpdateRequest(PanelOpen: true));
                 Assert.AreEqual("B1F70000070000001F00000001000000", Convert.ToHexString((await server.ReceiveAsync()).Data));
 
-                // The messages the session acted on still reach the reader, in the order it took them.
-                var opcodes = new uint[8];
-                for (var i = 0; i < opcodes.Length; i++)
-                    opcodes[i] = (await session.Messages.ReadAsync().AsTask().WaitAsync(timeout)).Opcode;
-
-                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF746, 0xF745, 0xF7B0 }, opcodes);
+                // The messages the session acted on were handed on too, in the order it took them.
+                CollectionAssert.AreEqual(new uint[] { 0xF7E1, 0xF658, 0xF7E5, 0xF7EA, 0xF7DF, 0xF746, 0xF745, 0xF7B0 }, handed.ToArray());
                 Assert.AreEqual(0, session.HeldGameEvents);
                 Assert.AreEqual(0, session.HeldPhysicsMessages);
 
@@ -250,7 +251,7 @@ namespace Mag_ACClient.Core.Tests.Networking
         }
 
         [TestMethod]
-        public async Task Messages_EndWhenTheSessionCloses_EvenIfItNeverConnected()
+        public async Task Completes_WhenItCloses_EvenIfItNeverConnected()
         {
             using (var server = new ScriptedServer())
             {
@@ -261,14 +262,133 @@ namespace Mag_ACClient.Core.Tests.Networking
                 await session.DisposeAsync();
 
                 await Assert.ThrowsAsync<ClientConnectionException>(() => loggingIn.WaitAsync(timeout));
-                Assert.IsFalse(await session.Messages.WaitToReadAsync().AsTask().WaitAsync(timeout));
+                await session.Completion.WaitAsync(timeout);
                 Assert.AreEqual(ClientSessionState.Closed, session.State);
 
-                // One that was never started ends its messages too.
+                // One that was never started completes too.
                 var idle = NewSession(server);
+                Assert.IsFalse(idle.Completion.IsCompleted);
                 await idle.DisposeAsync();
-                Assert.IsFalse(await idle.Messages.WaitToReadAsync().AsTask().WaitAsync(timeout));
+                await idle.Completion.WaitAsync(timeout);
             }
+        }
+
+        /// <summary>
+        /// The connection is locked while a message is handled, and the handling takes locks of the client's.
+        /// Here other threads send with such a lock held, queue with it held, and send without it, all while messages are handled.
+        /// </summary>
+        [TestMethod]
+        public async Task OtherThreadsCanSend_WhileMessagesAreHandled()
+        {
+            // Together few enough for the buffer of the server's socket: this server doesn't ask again for what is lost.
+            const int Messages = 150;
+            const int ActionsOfEach = 50;
+
+            using (var server = new ScriptedServer())
+            {
+                var gate = new Lock();
+                var handled = 0;
+
+                ClientSession session = null;
+                session = NewSession(server, handler: message =>
+                {
+                    if (message.Opcode != (uint)GameMessageOpcode.ServerName)
+                        return;
+
+                    lock (gate)
+                        handled++;
+
+                    // The handling itself sends as well.
+                    if (handled % 10 == 0)
+                        session.SendAction(new GameActionQueryHealth(1));
+                });
+
+                var loggingIn = session.LogInAsync();
+                await server.AcceptAsync();
+                await server.SendAsync(TestMessages.CharacterList("testaccount", 11, (FirstCharacter, "First")));
+                await loggingIn.WaitAsync(timeout);
+
+                var senders = new[]
+                {
+                    Task.Run(() => Repeat(() =>
+                    {
+                        lock (gate)
+                            session.QueueAction(new GameActionQueryHealth(2));
+
+                        session.FlushQueued();
+                    })),
+                    Task.Run(() => Repeat(() =>
+                    {
+                        lock (gate)
+                            session.QueueAction(new GameActionQueryHealth(3));
+                    })),
+                    Task.Run(() => Repeat(() => session.SendAction(new GameActionQueryHealth(4)))),
+                    Task.Run(() => Repeat(() => session.SendAction(new GameActionQueryHealth(5)))),
+                };
+
+                var numbers = new List<uint>();
+
+                for (var i = 0; i < Messages; i++)
+                {
+                    await server.SendAsync(TestMessages.ServerName("Test Server", i, -1));
+                    numbers.Add(BitConverter.ToUInt32((await server.ReceiveAsync()).Data, 4));
+                }
+
+                await Task.WhenAll(senders).WaitAsync(timeout);
+
+                // Whatever was only queued goes out with the next flush.
+                session.FlushQueued();
+
+                while (numbers.Count < 4 * ActionsOfEach + Messages / 10)
+                    numbers.Add(BitConverter.ToUInt32((await server.ReceiveAsync()).Data, 4));
+
+                // Every action arrived once, and they were numbered without a gap.
+                CollectionAssert.AreEqual(Enumerable.Range(1, numbers.Count).Select(number => (uint)number).ToArray(), numbers.Order().ToArray());
+                Assert.AreEqual(Messages, handled);
+
+                await session.DisposeAsync();
+            }
+
+            static void Repeat(Action send)
+            {
+                for (var i = 0; i < ActionsOfEach; i++)
+                    send();
+            }
+        }
+
+        /// <summary>
+        /// The session gives the connection options of its own, with its handler.
+        /// This fails when the library gets an option that the session doesn't carry over.
+        /// </summary>
+        [TestMethod]
+        public void TheConnection_GetsEveryOptionOfTheCallers()
+        {
+            var options = new ClientConnectionOptions
+            {
+                Host = "server",
+                Port = 9010,
+                Account = "someone",
+                Password = "secret",
+                LocalPort = 5000,
+                LocalAddress = IPAddress.Loopback,
+                SimulatedPacketLoss = 0.25,
+            };
+
+            var untouched = new ClientConnectionOptions { Host = "", Account = "", Password = "" };
+            ClientMessageHandler handler = (_, _) => { };
+            var carried = ClientSession.WithHandler(options, handler);
+
+            foreach (var property in typeof(ClientConnectionOptions).GetProperties())
+            {
+                if (property.Name == nameof(ClientConnectionOptions.MessageHandler))
+                    continue;
+
+                Assert.AreNotEqual(property.GetValue(untouched), property.GetValue(options), $"Give {property.Name} a value here that isn't its default.");
+                Assert.AreEqual(property.GetValue(options), property.GetValue(carried), property.Name);
+            }
+
+            Assert.AreSame(handler, carried.MessageHandler);
+            Assert.ThrowsExactly<ArgumentException>(() => ClientSession.WithHandler(carried, handler));
         }
 
         [TestMethod]
@@ -312,7 +432,7 @@ namespace Mag_ACClient.Core.Tests.Networking
         }
 
         private static ClientSession NewSession(ScriptedServer server, TimeSpan? loginCompleteDelay = null, TimeSpan? enterWorldTimeout = null,
-            TimeSpan? positionReportDelay = null)
+            TimeSpan? positionReportDelay = null, ArrivedMessageHandler handler = null)
         {
             return new ClientSession(new ClientSessionOptions
             {
@@ -326,7 +446,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 LoginCompleteDelay = loginCompleteDelay ?? TimeSpan.Zero,
                 PositionReportDelay = positionReportDelay ?? TimeSpan.FromSeconds(2),
                 EnterWorldTimeout = enterWorldTimeout ?? TimeSpan.FromSeconds(110),
-            });
+            }, handler ?? (_ => { }));
         }
     }
 }

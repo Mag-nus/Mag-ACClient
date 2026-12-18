@@ -168,8 +168,9 @@ namespace Mag_ACClient.Cli
             status = (int)SessionStatus.LoggingIn;
 
             var options = createOptions(Settings);
-            var client = new GameClient(options, timeProvider, logger);
-            _ = ReadMessagesAsync(client);
+
+            GameClient client = null;
+            client = new GameClient(options, timeProvider, logger, message => OnMessage(client, message));
 
             try
             {
@@ -235,20 +236,16 @@ namespace Mag_ACClient.Cli
         }
 
         /// <summary>
-        /// Reads the server's messages: each goes to the script, and a question that the script doesn't answer is answered no.
-        /// The client keeps each message for whoever reads them: unread, they pile up for as long as the session lasts.
+        /// Takes each of the server's messages: it goes to the script, and a question that the script doesn't answer is answered no.
         /// </summary>
-        private async Task ReadMessagesAsync(GameClient client)
+        private void OnMessage(GameClient client, ArrivedMessage message)
         {
-            await foreach (var message in client.Messages.ReadAllAsync().ConfigureAwait(false))
-            {
-                var current = Script;
-                if (current != null && current.OnMessage(message))
-                    continue;
+            var current = Script;
+            if (current != null && current.OnMessage(message))
+                return;
 
-                if (message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
-                    AnswerNo(client, request);
-            }
+            if (message.TryReadEvent(out GameEventCharacterConfirmationRequest request))
+                AnswerNo(client, request);
         }
 
         /// <summary>

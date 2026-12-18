@@ -1,7 +1,6 @@
 using System;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
@@ -72,7 +71,7 @@ namespace Mag_ACClient.Core
         /// Reads one of the server's messages as text for the player.
         /// It returns false for a message that isn't one.
         /// </summary>
-        public static bool TryRead(InboundMessage message, out ChatMessage chat)
+        public static bool TryRead(ArrivedMessage message, out ChatMessage chat)
         {
             chat = null;
 
@@ -159,7 +158,7 @@ namespace Mag_ACClient.Core
             return new ChatMessage { Kind = ChatKind.Emote, Text = text, SenderName = senderName, SenderId = senderId, Type = ChatMessageType.Emote };
         }
 
-        private static ChatMessage ReadEvent(InboundMessage message)
+        private static ChatMessage ReadEvent(ArrivedMessage message)
         {
             switch (message.EventType())
             {

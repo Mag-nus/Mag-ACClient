@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -118,7 +117,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes the server's answers.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
             if (!message.TryReadEvent(out GameEventUseDone done))
                 return;

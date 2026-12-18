@@ -4,6 +4,7 @@ using System.Linq;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
@@ -79,7 +80,7 @@ namespace Mag_ACClient.Core.Tests.Movement
 
         public void Play(string path)
         {
-            var released = new List<ACE.Networking.Client.InboundMessage>();
+            var released = new List<InboundMessage>();
 
             foreach (var message in CaptureMessages.Read(path))
             {
@@ -97,21 +98,27 @@ namespace Mag_ACClient.Core.Tests.Movement
                     continue;
                 }
 
+                var inbound = message.ToInbound();
                 released.Clear();
-                gate.Process(message.ToInbound(), released);
 
-                foreach (var inbound in released)
-                {
-                    table.Process(inbound, message.Time);
-                    character.Process(inbound);
+                if (gate.Process(inbound, released))
+                    OnServerMessage(inbound, message.Time);
 
-                    // The character has just come into the world, or been teleported.
-                    if (world.Process(inbound) || awaitsObject && Queue.Sent.Count > 0)
-                    {
-                        awaitsObject = false;
-                        arrival = Queue.Sent.OfType<GameActionMoveToState>().Last();
-                    }
-                }
+                foreach (var held in released)
+                    OnServerMessage(held, message.Time);
+            }
+        }
+
+        private void OnServerMessage(ArrivedMessage message, double time)
+        {
+            table.Process(message, time);
+            character.Process(message);
+
+            // The character has just come into the world, or been teleported.
+            if (world.Process(message) || awaitsObject && Queue.Sent.Count > 0)
+            {
+                awaitsObject = false;
+                arrival = Queue.Sent.OfType<GameActionMoveToState>().Last();
             }
         }
 

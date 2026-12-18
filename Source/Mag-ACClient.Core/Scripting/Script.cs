@@ -10,7 +10,6 @@ using Lua.Standard;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -188,7 +187,7 @@ namespace Mag_ACClient.Core.Scripting
         /// Returns whether the message is a question from the server that the script has taken, so that nobody else should answer it.
         /// A question the script takes and then leaves goes to <see cref="QuestionLeft"/>.
         /// </summary>
-        public bool OnMessage(InboundMessage message)
+        public bool OnMessage(ArrivedMessage message)
         {
             bool hearsChat;
             bool answers;

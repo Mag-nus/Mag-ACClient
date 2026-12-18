@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Threading;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Networking;
@@ -123,7 +122,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes the server's word on the trade.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
             if (!TradeUpdate.TryRead(message, out var update))
                 return;

@@ -13,7 +13,7 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 
 | Job | Client (Core) | ACE | How they differ |
 |---|---|---|---|
-| Property updates | `Networking/PropertyUpdate`, one reader for all of them | A definition for each in `ACE.Networking` | The client looks up the kind and reads the value in one place. It also reads the removals, which the library has no definitions for and ACE.Server never sends. |
+| Property updates | `Networking/PropertyUpdate`, one reader for all of them | A definition for each in `ACE.Networking` | The client looks up the kind and reads the value in one place. It also reads the 16 removals, which ACE.Server never sends. The library has a definition for one of them. |
 | Item moves | `Networking/ItemMove`, one shape for three events | `GameEventItemServerSaysContainId`, `GameEventWieldItem`, `GameEventItemServerSaysMoveItem` | The client reads each with the library and keeps one shape. |
 | The client's own place without the dat files | `Movement/StandingCharacter`, `OwnPositionRules` | `ACE.Physics` in the client role, which `Movement/CharacterWorld` uses | Only for a client without the dat files: its character stands where the server puts it. |
 | The skills that movement takes | `Movement/CharacterAbilities` | `CreatureSkill`, `EnchantmentManager` in ACE.Server | The client works out what the retail client does, from what it was told. ACE works from the stored character. |
@@ -41,5 +41,5 @@ These shouldn't be unified without a reason beyond tidiness.
 
 ## Candidates for unifying
 
-1. **The property removals** as definitions in `ACE.Networking`. Only a client needs them, and only for retail captures.
+1. **The other 15 property removals** as definitions in `ACE.Networking`. Only a client needs them, and only for retail captures.
 2. **`Combat`, `ItemUse` and `Inventory`'s retail rules** are read from the retail client, and ACE.Server has its own. Nothing was looked at beyond the table above.

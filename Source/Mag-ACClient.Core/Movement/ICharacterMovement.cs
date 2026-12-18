@@ -1,6 +1,6 @@
 using System;
 
-using ACE.Networking.Client;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core.Movement
 {
@@ -30,6 +30,6 @@ namespace Mag_ACClient.Core.Movement
         /// What it queues to send goes out once the messages that arrived together have been handled.
         /// </summary>
         /// <returns>Whether the message teleported the character.</returns>
-        bool Process(InboundMessage message);
+        bool Process(ArrivedMessage message);
     }
 }

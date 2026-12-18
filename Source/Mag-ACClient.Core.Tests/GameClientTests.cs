@@ -105,7 +105,7 @@ namespace Mag_ACClient.Core.Tests
                 var client = NewClient(server, ObjectTracking.None);
                 var loggingIn = client.LogInAsync();
 
-                Assert.ThrowsExactly<InvalidOperationException>(() => { client.LogInAsync(); });
+                await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => client.LogInAsync());
 
                 await client.DisposeAsync();
                 await Assert.ThrowsAsync<ClientConnectionException>(() => loggingIn.WaitAsync(timeout));

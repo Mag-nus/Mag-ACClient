@@ -1,7 +1,6 @@
 using System;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using Mag_ACClient.Core.Networking;
@@ -60,7 +59,7 @@ namespace Mag_ACClient.Core
         /// Reads a message as any of the nine events.
         /// False when it is none of them, or can't be read.
         /// </summary>
-        public static bool TryRead(InboundMessage message, out TradeUpdate update)
+        public static bool TryRead(ArrivedMessage message, out TradeUpdate update)
         {
             update = null;
 

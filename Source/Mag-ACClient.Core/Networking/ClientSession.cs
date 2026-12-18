@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Channels;
 using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
@@ -20,7 +19,9 @@ namespace Mag_ACClient.Core.Networking
     /// <summary>
     /// A login to a server, on top of a <see cref="ClientConnection"/>.
     /// It takes a client from connecting, through the character list, into the world, sending what the retail client sends at each step.<para />
-    /// Every message from the server still reaches <see cref="Messages"/>, including the ones the session acts on itself.
+    /// Every message from the server also goes to the handler the session is given, including the ones the session acts on itself.<para />
+    /// The messages are handled on the thread that receives them, with the connection locked.
+    /// So everything the session sends goes through its <see cref="Outbox"/>, which says why.
     /// </summary>
     public sealed class ClientSession : IActionQueue, IAsyncDisposable
     {
@@ -36,7 +37,8 @@ namespace Mag_ACClient.Core.Networking
         private readonly TimeProvider timeProvider;
         private readonly ILogger logger;
 
-        private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly ArrivedMessageHandler handler;
+        private readonly Outbox outbox;
         private readonly TaskCompletionSource<GameMessageCharacterList> characterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
 
         // What the request in hand is waiting for from the server, each made anew for each request.
@@ -52,14 +54,15 @@ namespace Mag_ACClient.Core.Networking
         private readonly CarriedObjectTracker carried = new CarriedObjectTracker();
         private readonly long startTimestamp;
 
+        // The messages that go on after the one being handled: from the gate, and from the orderer. Only the handling of a message uses them.
+        private readonly List<InboundMessage> released = new List<InboundMessage>();
+        private readonly List<InboundMessage> ordered = new List<InboundMessage>();
+
         // How the character moves, and what the server is told of it.
         private readonly ICharacterMovement movement;
 
         // Whether the questions the retail client's interface asks on entering the world have been sent in this world session.
         private volatile bool worldQueriesSent;
-
-        // Whether something has been queued and not yet sent.
-        private volatile bool sendsQueued;
 
         // Whether login complete has gone out in this world session, and whether the server is moving the character somewhere else.
         private volatile bool inWorld;
@@ -69,24 +72,24 @@ namespace Mag_ACClient.Core.Networking
         // Counts world sessions, so that a report scheduled in one isn't sent in the next.
         private int worldSession;
 
-        private Task pump = Task.CompletedTask;
         private int started;
         private int enteringWorld;
         private int leavingWorld;
         private int characterRequest;
 
-        // Guards the numbering of the actions, so that they go out in the order of their numbers.
-        private readonly Lock actionGate = new Lock();
-        private readonly IMessageSender queue;
-        private uint gameActionSequence;
-
+        /// <param name="handler">
+        /// Given every message from the server, each after the session has acted on it.
+        /// Game events come in the order the server numbered them, as the retail client handles them, even when the network delivered them out of
+        /// order.
+        /// Everything else comes in the order it was completed.
+        /// </param>
         /// <param name="logger">
         /// Where to log.
         /// The messages don't name the account, so each session wants a logger of its own.
         /// By default, one named after the account, from ACE's process-wide <see cref="LogManager"/>.
         /// </param>
-        public ClientSession(ClientSessionOptions options, TimeProvider timeProvider = null, ILogger logger = null)
-            : this(options, timeProvider, logger, createMovement: null)
+        public ClientSession(ClientSessionOptions options, ArrivedMessageHandler handler, TimeProvider timeProvider = null, ILogger logger = null)
+            : this(options, handler, timeProvider, logger, createMovement: null)
         {
         }
 
@@ -94,9 +97,11 @@ namespace Mag_ACClient.Core.Networking
         /// Makes what moves the character.
         /// By default, the character stands where the server puts it.
         /// </param>
-        internal ClientSession(ClientSessionOptions options, TimeProvider timeProvider, ILogger logger, Func<ClientSession, ICharacterMovement> createMovement)
+        internal ClientSession(ClientSessionOptions options, ArrivedMessageHandler handler, TimeProvider timeProvider, ILogger logger,
+            Func<ClientSession, ICharacterMovement> createMovement)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
+            this.handler = handler ?? throw new ArgumentNullException(nameof(handler));
             this.timeProvider = timeProvider ?? TimeProvider.System;
 
             if (options.Connection == null)
@@ -104,9 +109,10 @@ namespace Mag_ACClient.Core.Networking
 
             this.logger = logger ?? LogManager.GetLogger(options.Connection.Account);
             startTimestamp = this.timeProvider.GetTimestamp();
-            Connection = new ClientConnection(options.Connection, this.timeProvider, this.logger);
-            queue = new QueueSender(this);
+            Connection = new ClientConnection(WithHandler(options.Connection, OnMessage), this.timeProvider, this.logger);
+            outbox = new Outbox(Connection);
             movement = createMovement?.Invoke(this) ?? new StandingCharacter(this, this.timeProvider, options.PositionReportDelay);
+            Completion = EndWithConnectionAsync();
         }
 
         /// <summary>
@@ -139,14 +145,9 @@ namespace Mag_ACClient.Core.Networking
         private string AccountName => Characters.GetValueOrDefault().AccountName;
 
         /// <summary>
-        /// Every message from the server.
-        /// Game events come in the order the server numbered them, as the retail client handles them, even when the network delivered them out of
-        /// order.
-        /// Everything else comes in the order it was completed.
-        /// It ends when the connection closes.
-        /// Nothing limits how many can wait here, so keep reading.
+        /// Completes when the session is over: the connection has closed, no more messages come, and whatever was waiting for the server has been told.
         /// </summary>
-        public ChannelReader<InboundMessage> Messages => messages.Reader;
+        public Task Completion { get; }
 
         /// <summary>
         /// Game events held back because an earlier one, or the character's own object, hasn't arrived yet.
@@ -181,8 +182,6 @@ namespace Mag_ACClient.Core.Networking
 
             State = ClientSessionState.LoggingIn;
 
-            // The pump runs from the start, so that the session's messages end with the connection even if it never connects.
-            pump = PumpAsync();
             await Connection.ConnectAsync(cancellationToken).ConfigureAwait(false);
 
             var characters = await characterList.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -217,12 +216,11 @@ namespace Mag_ACClient.Core.Networking
             {
                 try
                 {
-                    Connection.Send(new GameMessageCharacterEnterWorldRequest());
+                    Send(new GameMessageCharacterEnterWorldRequest());
                     await ready.Task.WaitAsync(linked.Token).ConfigureAwait(false);
 
                     // retail: actions are numbered from 1 again in each world session (Proto_UI::SetEventCounter)
-                    lock (actionGate)
-                        gameActionSequence = 0;
+                    outbox.RestartActions();
 
                     CharacterId = characterId;
 
@@ -234,7 +232,7 @@ namespace Mag_ACClient.Core.Networking
                     worldQueriesSent = false;
                     Interlocked.Increment(ref worldSession);
 
-                    Connection.Send(new GameMessageCharacterEnterWorld(characterId, AccountName));
+                    Send(new GameMessageCharacterEnterWorld(characterId, AccountName));
 
                     // retail: the allegiance panel asks as soon as the game's interface is up, 0.4 to 2.4 s after enter world in captures.
                     // It is the first action of the world session (gmAllegianceUI::PostInit).
@@ -306,7 +304,7 @@ namespace Mag_ACClient.Core.Networking
                 {
                     try
                     {
-                        Connection.Send(new GameMessageCharacterLogOffRequest(CharacterId));
+                        Send(new GameMessageCharacterLogOffRequest(CharacterId));
 
                         await answered.Task.WaitAsync(linked.Token).ConfigureAwait(false);
                         characters = await listed.Task.WaitAsync(linked.Token).ConfigureAwait(false);
@@ -348,7 +346,7 @@ namespace Mag_ACClient.Core.Networking
             try
             {
                 var answered = characterCreated = new TaskCompletionSource<GameMessageCharacterCreateResponse>(Async);
-                Connection.Send(new GameMessageCharacterCreate(AccountName, character));
+                Send(new GameMessageCharacterCreate(AccountName, character));
 
                 var answer = await WaitForCharacterRequestAsync(answered.Task, cancellationToken).ConfigureAwait(false);
                 if (answer.Character is not CharacterIdentity created)
@@ -393,7 +391,7 @@ namespace Mag_ACClient.Core.Networking
                 var answered = characterDeleted = new TaskCompletionSource<bool>(Async);
                 var listed = nextCharacterList = new TaskCompletionSource<GameMessageCharacterList>(Async);
 
-                Connection.Send(new GameMessageCharacterDeleteRequest(AccountName, (uint)slot));
+                Send(new GameMessageCharacterDeleteRequest(AccountName, (uint)slot));
 
                 await WaitForCharacterRequestAsync(answered.Task, cancellationToken).ConfigureAwait(false);
                 var list = await WaitForCharacterRequestAsync(listed.Task, cancellationToken).ConfigureAwait(false);
@@ -413,20 +411,26 @@ namespace Mag_ACClient.Core.Networking
         /// </summary>
         public void SendAction<T>(in T action) where T : IGameAction<T>
         {
-            lock (actionGate)
-                Connection.SendAction(++gameActionSequence, action);
+            outbox.AddAction(action);
+            outbox.Flush();
         }
 
         /// <summary>
-        /// Queues a game action, to go out with the rest of what is queued at the next <see cref="Flush"/>.
+        /// Sends a message that isn't a game action, after what is already queued.
+        /// </summary>
+        internal void Send<T>(in T message) where T : IGameMessage<T>
+        {
+            outbox.Send(message);
+            outbox.Flush();
+        }
+
+        /// <summary>
+        /// Queues a game action, to go out with the rest of what is queued at the next <see cref="FlushQueued"/>.
         /// What the retail client queues in one frame goes out together in the same way.
         /// </summary>
         internal void QueueAction<T>(in T action) where T : IGameAction<T>
         {
-            lock (actionGate)
-                queue.SendAction(++gameActionSequence, action);
-
-            sendsQueued = true;
+            outbox.AddAction(action);
         }
 
         /// <summary>
@@ -434,17 +438,7 @@ namespace Mag_ACClient.Core.Networking
         /// </summary>
         internal void FlushQueued()
         {
-            if (sendsQueued)
-                Flush();
-        }
-
-        /// <summary>
-        /// Sends what has been queued.
-        /// </summary>
-        internal void Flush()
-        {
-            sendsQueued = false;
-            Connection.Flush();
+            outbox.Flush();
         }
 
         void IActionQueue.QueueAction<T>(in T action)
@@ -463,63 +457,86 @@ namespace Mag_ACClient.Core.Networking
         public async ValueTask DisposeAsync()
         {
             await Connection.DisposeAsync().ConfigureAwait(false);
-            await pump.ConfigureAwait(false);
+            await Completion.ConfigureAwait(false);
             movement.Dispose();
-
-            // A session that was never started has no pump to end its messages.
-            messages.Writer.TryComplete();
         }
 
         /// <summary>
-        /// Reads the connection's messages until it closes, acting on the ones that belong to the login.
+        /// The caller's options, with where the messages go.
         /// </summary>
-        private async Task PumpAsync()
+        internal static ClientConnectionOptions WithHandler(ClientConnectionOptions options, ClientMessageHandler messageHandler)
         {
-            var released = new List<InboundMessage>();
-            var ready = new List<InboundMessage>();
+            if (options.MessageHandler != null)
+                throw new ArgumentException("The connection's messages go to the session, which hands them on.", nameof(options));
 
-            await foreach (var arrived in Connection.Messages.ReadAllAsync().ConfigureAwait(false))
+            return new ClientConnectionOptions
             {
-                // Messages about objects wait for the player to be named, and then game events wait for their turn.
-                released.Clear();
-                physics.Process(arrived, released);
+                Host = options.Host,
+                Port = options.Port,
+                Account = options.Account,
+                Password = options.Password,
+                LocalPort = options.LocalPort,
+                LocalAddress = options.LocalAddress,
+                SimulatedPacketLoss = options.SimulatedPacketLoss,
+                MessageHandler = messageHandler,
+            };
+        }
 
-                var now = timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+        /// <summary>
+        /// Takes a message from the connection, which is locked until this returns, so it can't close meanwhile.
+        /// Messages about objects wait for the player to be named, and then game events wait for their turn.
+        /// </summary>
+        private void OnMessage(GameMessageGroup queue, ReadOnlySpan<byte> data)
+        {
+            var message = new ArrivedMessage(queue, data);
+            var now = timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
 
-                foreach (var passed in released)
-                {
-                    ready.Clear();
-                    events.Process(passed, now, ready);
+            released.Clear();
 
-                    foreach (var message in ready)
-                    {
-                        if (!carried.Process(message))
-                            SessionLog.CarriedListNotRead(logger);
+            if (physics.Process(message, released))
+                PutInOrder(message, now);
 
-                        try
-                        {
-                            Handle(message);
+            foreach (var held in released)
+                PutInOrder(held, now);
 
-                            // A server may move the character without saying so first.
-                            if (movement.Process(message) && inWorld)
-                            {
-                                BeginTeleport();
-                                teleportArrived?.TrySetResult(true);
-                            }
-                        }
-                        catch (InvalidOperationException)
-                        {
-                            // The connection closed between this message arriving and the answer to it being sent.
-                        }
+            // What handling these messages queued goes out together, as what the retail client queues in one frame does.
+            FlushQueued();
+        }
 
-                        messages.Writer.TryWrite(message);
-                    }
-                }
+        private void PutInOrder(ArrivedMessage message, double now)
+        {
+            ordered.Clear();
 
-                // What handling these messages queued goes out together, as what the retail client queues in one frame does.
-                FlushQueued();
+            if (events.Process(message, now, ordered))
+                Take(message);
+
+            foreach (var held in ordered)
+                Take(held);
+        }
+
+        private void Take(ArrivedMessage message)
+        {
+            if (!carried.Process(message))
+                SessionLog.CarriedListNotRead(logger);
+
+            Handle(message);
+
+            // A server may move the character without saying so first.
+            if (movement.Process(message) && inWorld)
+            {
+                BeginTeleport();
+                teleportArrived?.TrySetResult(true);
             }
 
+            handler(message);
+        }
+
+        /// <summary>
+        /// Ends the session when the connection closes.
+        /// No message is being handled by then, and none comes after.
+        /// </summary>
+        private async Task EndWithConnectionAsync()
+        {
             var closed = await Connection.Completion.ConfigureAwait(false);
 
             if (closed.ErrorStringId != 0)
@@ -531,10 +548,9 @@ namespace Mag_ACClient.Core.Networking
             movement.LeaveWorld();
 
             State = ClientSessionState.Closed;
-            messages.Writer.TryComplete();
         }
 
-        private void Handle(InboundMessage message)
+        private void Handle(ArrivedMessage message)
         {
             switch ((GameMessageOpcode)message.Opcode)
             {
@@ -584,7 +600,7 @@ namespace Mag_ACClient.Core.Networking
 
                 // retail: the client repeats the server's end-of-check message back (CLCache::UseTime)
                 case GameMessageOpcode.DDD_EndDDD:
-                    Connection.Send(new GameMessageDDDEndDDD());
+                    Send(new GameMessageDDDEndDDD());
                     break;
 
                 case GameMessageOpcode.DDD_BeginDDD:
@@ -699,7 +715,7 @@ namespace Mag_ACClient.Core.Networking
                 DatIterationList.UpTo(fileType: 1, fileId: 2, options.Dats.Cell),
             };
 
-            Connection.Send(new GameMessageDDDInterrogationResponse(English, iterations, Array.Empty<DatIterationList>(), Flags: 0));
+            Send(new GameMessageDDDInterrogationResponse(English, iterations, Array.Empty<DatIterationList>(), Flags: 0));
             SessionLog.DatCheckAnswered(logger);
         }
 
@@ -811,24 +827,6 @@ namespace Mag_ACClient.Core.Networking
 
             request.TrySetException(exception);
             _ = request.Task.Exception;
-        }
-
-        /// <summary>
-        /// Sends into the connection's queue, for what is to go out together.
-        /// </summary>
-        private sealed class QueueSender : IMessageSender
-        {
-            private readonly ClientSession session;
-
-            public QueueSender(ClientSession session)
-            {
-                this.session = session;
-            }
-
-            public void Send(GameMessageGroup group, ReadOnlySpan<byte> message)
-            {
-                session.Connection.Queue(group, message);
-            }
         }
     }
 }

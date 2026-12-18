@@ -1,7 +1,6 @@
 using System;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 
@@ -27,7 +26,7 @@ namespace Mag_ACClient.Core.Networking
         /// Reads a message as any of the three events.
         /// False when it is none of them, or can't be read.
         /// </summary>
-        public static bool TryRead(InboundMessage message, out ItemMove move)
+        public static bool TryRead(ArrivedMessage message, out ItemMove move)
         {
             switch (message.EventType())
             {

@@ -21,20 +21,19 @@ namespace Mag_ACClient.Core
     /// A client in the game: a session with a server, and what the client knows of the world from it.
     /// It is the part the three clients share.<para />
     /// The session does what the protocol asks: logging in, entering the world, and what a client must send and when.
-    /// This follows the session's messages and keeps the state of the world from them.
+    /// This follows the session's messages and keeps the state of the world from them, on the thread that receives them.
     /// </summary>
     public sealed class GameClient : IAsyncDisposable
     {
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
+        private readonly ArrivedMessageHandler handler;
         private readonly Channel<InboundMessage> messages = Channel.CreateUnbounded<InboundMessage>(new UnboundedChannelOptions { SingleWriter = true });
+        private readonly Task ending;
 
         // The appraisals asked for and not yet answered, by the object examined.
         private readonly Lock appraisalGate = new Lock();
         private readonly Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>> appraisals = new Dictionary<uint, TaskCompletionSource<GameEventIdentifyObjectResponse>>();
-
-        private Task pump = Task.CompletedTask;
-        private int started;
 
         /// <param name="timeProvider">
         /// The clock, which tests replace.
@@ -44,18 +43,24 @@ namespace Mag_ACClient.Core
         /// Where the session and its connection log.
         /// By default, a logger named after the account, from ACE's <c>LogManager</c>.
         /// </param>
-        public GameClient(GameClientOptions options, TimeProvider timeProvider = null, ILogger logger = null)
+        /// <param name="handler">
+        /// Given each message in place of <see cref="Messages"/>, after the client's state has taken it in.
+        /// That saves a copy of each message, and the hop to the thread that reads them.
+        /// <see cref="ArrivedMessageHandler"/> says what it mustn't do.
+        /// </param>
+        public GameClient(GameClientOptions options, TimeProvider timeProvider = null, ILogger logger = null, ArrivedMessageHandler handler = null)
         {
             ArgumentNullException.ThrowIfNull(options);
 
             this.timeProvider = timeProvider ?? TimeProvider.System;
             startTimestamp = this.timeProvider.GetTimestamp();
+            this.handler = handler;
 
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
 
             CharacterWorld world = null;
-            Session = new ClientSession(options.Session, this.timeProvider, logger, session =>
+            Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider));
 
             Chat = new Chat(Session, Character, this.timeProvider);
@@ -68,11 +73,11 @@ namespace Mag_ACClient.Core
 
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
             Trade = new Trade(Session);
+            ending = EndWithSessionAsync();
         }
 
         /// <summary>
         /// The session with the server.
-        /// Read the server's messages from <see cref="Messages"/> here, not from the session.
         /// </summary>
         public ClientSession Session { get; }
 
@@ -121,22 +126,14 @@ namespace Mag_ACClient.Core
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
         /// It ends when the connection closes.
         /// Nothing limits how many can wait here, so keep reading.
+        /// None come here when the client was made with a handler.
         /// </summary>
         public ChannelReader<InboundMessage> Messages => messages.Reader;
 
         /// <summary>
         /// Connects, logs in, and returns the account's characters.
         /// </summary>
-        public Task<GameMessageCharacterList> LogInAsync(CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Exchange(ref started, 1) != 0)
-                throw new InvalidOperationException("The client has already been started.");
-
-            pump = PumpAsync();
-            return LogInSessionAsync(cancellationToken);
-        }
-
-        private async Task<GameMessageCharacterList> LogInSessionAsync(CancellationToken cancellationToken)
+        public async Task<GameMessageCharacterList> LogInAsync(CancellationToken cancellationToken = default)
         {
             var characters = await Session.LogInAsync(cancellationToken).ConfigureAwait(false);
 
@@ -247,26 +244,32 @@ namespace Mag_ACClient.Core
         public async ValueTask DisposeAsync()
         {
             await Session.DisposeAsync().ConfigureAwait(false);
-            await pump.ConfigureAwait(false);
+            await ending.ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Reads the session's messages until it closes, and keeps the client's state up to date from them.
+        /// Keeps the client's state up to date from a message, and hands it on.
         /// </summary>
-        private async Task PumpAsync()
+        private void OnMessage(ArrivedMessage message)
         {
-            await foreach (var message in Session.Messages.ReadAllAsync().ConfigureAwait(false))
-            {
-                Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
-                Character.Process(message);
-                Chat.Process(message);
-                Inventory.Process(message);
-                Combat.Process(message);
-                ItemUse.Process(message);
-                Trade.Process(message);
-                TakeAppraisal(message);
-                messages.Writer.TryWrite(message);
-            }
+            Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+            Character.Process(message);
+            Chat.Process(message);
+            Inventory.Process(message);
+            Combat.Process(message);
+            ItemUse.Process(message);
+            Trade.Process(message);
+            TakeAppraisal(message);
+
+            if (handler != null)
+                handler(message);
+            else
+                messages.Writer.TryWrite(message.Keep());
+        }
+
+        private async Task EndWithSessionAsync()
+        {
+            await Session.Completion.ConfigureAwait(false);
 
             ForgetRequests();
             messages.Writer.TryComplete();
@@ -275,7 +278,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Gives an appraisal to whoever asked for it.
         /// </summary>
-        private void TakeAppraisal(InboundMessage message)
+        private void TakeAppraisal(ArrivedMessage message)
         {
             if (message.EventType() != GameEventType.IdentifyObjectResponse)
                 return;

@@ -57,11 +57,33 @@ namespace Mag_ACClient.Core.Tests.Networking
             Assert.AreEqual(2, Pass(GameMessageGroup.SmartboxQueue, TestMessages.PlayerCreate(Player)).Count);
         }
 
-        private List<InboundMessage> Pass(GameMessageGroup queue, byte[] message)
+        [TestMethod]
+        public void WhatIsSetAside_IsACopy()
         {
-            var ready = new List<InboundMessage>();
-            gate.Process(new InboundMessage(queue, message), ready);
-            return ready;
+            var buffer = TestMessages.ObjectCreate(Player);
+            var sent = (byte[])buffer.Clone();
+            var released = new List<InboundMessage>();
+
+            Assert.IsFalse(gate.Process(new ArrivedMessage(GameMessageGroup.SmartboxQueue, buffer), released));
+
+            // The connection puts the next message in the same buffer.
+            Array.Clear(buffer);
+            Assert.IsTrue(gate.Process(new ArrivedMessage(GameMessageGroup.SmartboxQueue, TestMessages.PlayerCreate(Player)), released));
+            CollectionAssert.AreEqual(sent, released.Single().Data.ToArray());
+        }
+
+        /// <summary>
+        /// Hands the gate a message, and returns every message that goes on because of it, in order.
+        /// </summary>
+        private List<InboundMessage> Pass(GameMessageGroup queue, byte[] data)
+        {
+            var message = new InboundMessage(queue, data);
+            var passed = new List<InboundMessage>();
+
+            if (gate.Process(message, passed))
+                passed.Insert(0, message);
+
+            return passed;
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 
 using ACE.Networking.Client;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -36,7 +37,7 @@ namespace Mag_ACClient.Core
             }
         }
 
-        public void Add(uint objectId, InboundMessage message, double now)
+        public void Add(uint objectId, ArrivedMessage message, double now)
         {
             if (!waiting.TryGetValue(objectId, out var messages))
             {
@@ -44,7 +45,7 @@ namespace Mag_ACClient.Core
                 waiting.Add(objectId, messages);
             }
 
-            messages.Add((message, now));
+            messages.Add((message.Keep(), now));
         }
 
         /// <summary>

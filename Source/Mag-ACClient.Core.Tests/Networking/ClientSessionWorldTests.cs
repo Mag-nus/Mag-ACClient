@@ -222,7 +222,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 Assert.AreEqual(100u, asked.Character.Strength);
                 Assert.HasCount(55, asked.Character.Skills);
 
-                // The request ends with the sum of the choices and the attributes (docs/ACE-ISSUES.md #18).
+                // The request ends with the sum of the choices and the attributes.
                 // retail: ACCharGenResult::CG_Pack
                 Assert.AreEqual(110u, BitConverter.ToUInt32(request.Data, request.Data.Length - sizeof(uint)));
 
@@ -336,7 +336,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 TeleportCompleteDelay = TimeSpan.FromMilliseconds(200),
                 LeaveWorldTimeout = leaveWorldTimeout ?? TimeSpan.FromSeconds(60),
                 CharacterRequestTimeout = TimeSpan.FromSeconds(10),
-            });
+            }, handler: _ => { });
         }
     }
 }

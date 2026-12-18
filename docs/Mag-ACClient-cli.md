@@ -263,7 +263,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - Before, a session waited only the launch delay. At 0.2 s, two sessions refused as the server was full tried 386 times in 78 s between them (2026-12-01).
   - It also tries again when the server doesn't answer, or refuses for a reason that passes: the account or the character is still in use from before, the server is full, or it is down.
   - Any other refusal ends the session: a wrong password, an account that doesn't exist or is banned.
-- **Threads:** async socket I/O and one timer loop that updates every session's `NetworkConnection`. No thread per session.
+- **Threads:** async socket I/O, and no thread per session. A message is handled on the thread that receives it ([how](ACE.Networking.md#client-code)).
 - **World state is tracked at a chosen level.** A session with no script tracks only its own character. One with a script tracks everything the server tells it about.
 - **What a character leaves behind is forgotten** once it has been out of view for 25 s, as the retail client forgets it (`CObjectMaint::AddObjectToBeDestroyed`). Out of view is this client's own rule, since it doesn't know which cells a retail client would have loaded: in another landblock and more than 384 m away. Without it, a character that teleports about kept every object it ever saw.
 - **Shared data:** dat tables are loaded once per process and shared.
@@ -307,12 +307,18 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 - **A hundred sessions, against the same server, 2026-12-01**, started 5 s apart, their characters all in one place, twice:
   - All hundred were in the world after 502 s, each 4.0 to 4.3 s after asking. None was refused, dropped or warned about, and each left 6.0 s after `/quit`.
   - **CPU:** about 5% of one core for the hundred, idle. No more than 25 threads.
-  - **A leak, found by the first run and fixed:** the client keeps each of the server's messages for whoever reads them, and the CLI read none, so they piled up. With that fixed, a hundred sessions took 128.5 MB resident where they had taken 163.2: about 0.64 MB a session over the 64.7 MB of the first.
+  - **A leak, found by the first run and fixed:** the client kept each of the server's messages for whoever read them, and the CLI read none, so they piled up. (The CLI now takes each message as it arrives, and none is kept.) With that fixed, a hundred sessions took 128.5 MB resident where they had taken 163.2: about 0.64 MB a session over the 64.7 MB of the first.
   - **Memory still rose** 14 MB in the 150 s the second run held them. That is within what the runtime lets build up before it collects (48 MB on this machine, measured), so it may be garbage and no more. A run long enough to tell hasn't been made.
 - **Logging in again, against the same server:** three sessions in the world, and the client frozen for 90 s so that the server gave up on them.
   - ACE drops a client it hasn't heard from for 60 s, by its default setting (`DefaultSessionTimeout`). Whether it sends anything as it does wasn't seen: nothing more reached the client once it ran again.
   - The client closed each connection 140 s after the last thing it had from the server, which is the retail client's limit, logged in again and was back in the world 9 s later.
   - All three logged in at the same moment, which is what the turns above were then added to prevent.
+- **A thousand sessions against a replay server, 2026-12-17**, on the same VM over loopback. It is the server role of ACE's library, and plays a retail capture to each session, 100 messages a second. The sessions are `SessionRunner`'s, with no script and no dat files; Release builds.
+  - **CPU:** 517 to 603 ms a second, where the same client reading the messages through channels took 798 to 885 (three runs each, by turns). With the thread pool not spinning (`DOTNET_ThreadPool_UnfairSemaphoreSpinLimit=0`), 338 against 418 (one run each).
+  - **Allocated:** 43 KB a second for each session, where it was 52. What is left is the client's own state, made from the messages.
+  - All thousand stayed in the world, with no warning.
+  - **With the dat files,** a hundred sessions: the two can't be told apart, at 420 to 530 ms a second. The physics is most of it. A message kept its connection locked for 46 µs on average, and for 153 ms at the longest, as a hundred characters arrived at once.
+- **A dat read that stalls holds up every session:** the sessions share the files, which are read behind one lock (`DatDatabase`), and the waiting threads are the thread pool's. With one read made to take 4 s, the hundred sessions stopped receiving and thousands of datagrams were dropped at their sockets and sent again, with the handler or without. All stayed in the world. One run stalled the same way by itself, with the files on the VM's shared folder; what held it up wasn't caught. Keep them on a local disk.
 
 **Not done in milestones 1 and 2:**
 

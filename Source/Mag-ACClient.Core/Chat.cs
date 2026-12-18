@@ -3,7 +3,6 @@ using System.Threading;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
@@ -175,7 +174,7 @@ namespace Mag_ACClient.Core
                 contextId = ++roomRequests;
             }
 
-            session.Connection.Send(new GameMessageTurbineChatRequest
+            session.Send(new GameMessageTurbineChatRequest
             {
                 TargetType = 1,
                 ContextId = contextId,
@@ -191,7 +190,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes the list of rooms when the server sends it, and notes who sends the character a tell.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
             switch (message.EventType())
             {

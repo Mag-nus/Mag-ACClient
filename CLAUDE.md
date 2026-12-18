@@ -37,6 +37,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - Every file has `using System;`, whether or not it needs it yet.
 - Comments: one sentence per line, wrapped at 150 columns.
 - `Source/ACE.Networking` and `Source/ACE.Physics` are written in ACE, for both a server and a client, and copied here whole. Change them only to fix something logged in `docs/ACE-ISSUES.md`. A new copy overwrites those fixes too: put back each one that ACE doesn't have yet, and run `Mag-ACClient.Core.Tests`, which fails without them.
+- The server's messages are handled on the thread that receives them, with the connection locked. Send only through `ClientSession`, and never wait in a handler: `docs/ACE.Networking.md`, under "Client code", says why.
 - Client code goes in `Source/Mag-ACClient.Core/` (namespace `Mag_ACClient.Core`): the session in `Networking/`, what moves the character in `Movement/`.
 
 ## Docs

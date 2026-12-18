@@ -88,12 +88,13 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
-        /// Takes a message as it arrives, and adds to <paramref name="ready"/> every message that can now be delivered, in order.
+        /// Takes a message as it arrives, and adds to <paramref name="released"/> the messages that can now be delivered after it, in order.
         /// </summary>
         /// <param name="now">Seconds, on any clock that only moves forward.</param>
-        public void Process(InboundMessage message, double now, List<InboundMessage> ready)
+        /// <returns>Whether the message itself is delivered now. If not, it was dropped, or a copy of it is held.</returns>
+        public bool Process(ArrivedMessage message, double now, List<InboundMessage> released)
         {
-            var data = message.Data.Span;
+            var data = message.Data;
             var opcode = (GameMessageOpcode)message.Opcode;
 
             // retail: only the UI queue's messages are ordered (UIQueueManager::UseTime)
@@ -105,31 +106,27 @@ namespace Mag_ACClient.Core.Networking
                 if (objectId != 0)
                 {
                     lock (gate)
-                    {
-                        AddEvent(objectId, stamp, message, now, ready);
-                    }
-
-                    return;
+                        return AddEvent(objectId, stamp, message, now, released);
                 }
             }
 
-            ready.Add(message);
-
             if (data.Length < 8 || (opcode != GameMessageOpcode.ObjectCreate && opcode != GameMessageOpcode.ObjectDelete))
-                return;
+                return true;
 
             lock (gate)
             {
                 var objectId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
 
                 if (opcode == GameMessageOpcode.ObjectCreate)
-                    OnCreated(objectId, now, ready);
+                    OnCreated(objectId, now, released);
                 else if (objects.Remove(objectId, out var deleted))
                     HeldCount -= deleted.Held.Count;
             }
+
+            return true;
         }
 
-        private void AddEvent(uint objectId, uint stamp, InboundMessage message, double now, List<InboundMessage> ready)
+        private bool AddEvent(uint objectId, uint stamp, ArrivedMessage message, double now, List<InboundMessage> released)
         {
             if (!objects.TryGetValue(objectId, out var events))
             {
@@ -141,7 +138,7 @@ namespace Mag_ACClient.Core.Networking
             if (!events.Exists)
             {
                 Hold(events, stamp, message);
-                return;
+                return false;
             }
 
             // retail: TSRecv::AddEntryBlocking
@@ -150,7 +147,7 @@ namespace Mag_ACClient.Core.Networking
                 if (stamp <= events.Highest)
                 {
                     DroppedCount++;
-                    return;
+                    return false;
                 }
             }
             else
@@ -159,9 +156,8 @@ namespace Mag_ACClient.Core.Networking
             if (stamp == events.Highest || stamp == events.Highest + 1)
             {
                 events.Highest = stamp;
-                ready.Add(message);
-                Release(events, now, ready);
-                return;
+                Release(events, now, released);
+                return true;
             }
 
             if (events.Held.Count == 0)
@@ -170,16 +166,17 @@ namespace Mag_ACClient.Core.Networking
             Hold(events, stamp, message);
 
             if (events.Held.Count < SkipAfterHeld || events.HeldSince == 0 || now - events.HeldSince <= SkipAfterSeconds)
-                return;
+                return false;
 
             // The event that everything is waiting for is taken as lost.
             // Only one is given up at a time, and if that frees nothing the wait starts again.
             events.Highest++;
             SkippedCount++;
-            Release(events, now, ready);
+            Release(events, now, released);
+            return false;
         }
 
-        private void OnCreated(uint objectId, double now, List<InboundMessage> ready)
+        private void OnCreated(uint objectId, double now, List<InboundMessage> released)
         {
             if (objectId != playerId)
                 return;
@@ -194,20 +191,20 @@ namespace Mag_ACClient.Core.Networking
                 return;
 
             events.Exists = true;
-            Release(events, now, ready);
+            Release(events, now, released);
         }
 
         /// <summary>
         /// Inserts an event among those held, in stamp order.
         /// retail: TSRecv::AddEntry
         /// </summary>
-        private void Hold(ObjectEvents events, uint stamp, InboundMessage message)
+        private void Hold(ObjectEvents events, uint stamp, ArrivedMessage message)
         {
             var index = 0;
             while (index < events.Held.Count && events.Held[index].Stamp < stamp)
                 index++;
 
-            events.Held.Insert(index, new HeldEvent { Stamp = stamp, Message = message });
+            events.Held.Insert(index, new HeldEvent { Stamp = stamp, Message = message.Keep() });
             HeldCount++;
         }
 
@@ -215,7 +212,7 @@ namespace Mag_ACClient.Core.Networking
         /// Delivers the held events that now follow on from the last one delivered.
         /// retail: CWeenieObject::process_netblobs, TSRecv::GetNextReadyEntry
         /// </summary>
-        private void Release(ObjectEvents events, double now, List<InboundMessage> ready)
+        private void Release(ObjectEvents events, double now, List<InboundMessage> released)
         {
             while (events.Held.Count > 0)
             {
@@ -231,7 +228,7 @@ namespace Mag_ACClient.Core.Networking
                 events.Held.RemoveAt(0);
                 HeldCount--;
                 events.Highest = next.Stamp;
-                ready.Add(next.Message);
+                released.Add(next.Message);
             }
 
             events.HeldSince = 0;

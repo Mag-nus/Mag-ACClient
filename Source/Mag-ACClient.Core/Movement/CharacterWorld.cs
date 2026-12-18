@@ -7,7 +7,6 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
@@ -144,7 +143,7 @@ namespace Mag_ACClient.Core.Movement
             LeaveWorld();
         }
 
-        public bool Process(InboundMessage message)
+        public bool Process(ArrivedMessage message)
         {
             if (message.Data.Length < 8)
                 return false;
@@ -327,7 +326,7 @@ namespace Mag_ACClient.Core.Movement
             table.SetOwnPlace(lastPlace);
         }
 
-        private bool Dispatch(InboundMessage message, double now)
+        private bool Dispatch(ArrivedMessage message, double now)
         {
             switch ((GameMessageOpcode)message.Opcode)
             {
@@ -397,7 +396,7 @@ namespace Mag_ACClient.Core.Movement
         /// Finds an object in the creation a message is for.
         /// A message for a creation that hasn't come waits for it, and one for an earlier creation is dropped.
         /// </summary>
-        private bool TryFind(uint objectId, ushort instance, InboundMessage message, double now, out WorldObject found)
+        private bool TryFind(uint objectId, ushort instance, ArrivedMessage message, double now, out WorldObject found)
         {
             if (!objects.TryGetValue(objectId, out found) || ObjectSequences.IsNewer(found.Instance, instance))
             {
@@ -411,7 +410,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private bool OnCreated(in GameMessageObjectCreate created, InboundMessage message, double now)
+        private bool OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
         {
             // An object that is attached to another waits for it.
             var parentId = created.Physics.ParentId ?? 0;
@@ -734,7 +733,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: SmartBox::HandleDeleteObject
         /// </summary>
-        private void OnDeleted(in GameMessageObjectDelete deleted, InboundMessage message, double now)
+        private void OnDeleted(in GameMessageObjectDelete deleted, ArrivedMessage message, double now)
         {
             // retail: a delete of the player's own object is never acted on.
             if (deleted.ObjectId != characterId && TryFind(deleted.ObjectId, deleted.InstanceSequence, message, now, out var gone))

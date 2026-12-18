@@ -1,7 +1,6 @@
 using System;
 
 using ACE.Entity;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
 
@@ -101,13 +100,13 @@ namespace Mag_ACClient.Core.Networking
         /// <summary>
         /// False when the message is none of these, or can't be read.
         /// </summary>
-        public static bool TryRead(InboundMessage message, out PropertyUpdate update)
+        public static bool TryRead(ArrivedMessage message, out PropertyUpdate update)
         {
             return TryRead(message, out update, out _);
         }
 
         /// <param name="unread">How many bytes were left after the update.</param>
-        internal static bool TryRead(InboundMessage message, out PropertyUpdate update, out int unread)
+        internal static bool TryRead(ArrivedMessage message, out PropertyUpdate update, out int unread)
         {
             var opcode = message.Opcode;
 
@@ -118,7 +117,7 @@ namespace Mag_ACClient.Core.Networking
                 return false;
             }
 
-            var reader = new MessageReader(message.Data.Span.Slice(MessageHeader.Size));
+            var reader = new MessageReader(message.Data.Slice(MessageHeader.Size));
 
             update = new PropertyUpdate();
 

@@ -11,7 +11,7 @@ Open discrepancies from retail and bugs in ACE's code, found while building the 
    - ACE (the `Mag-nus/ACE` fork), from a session working in `../ACE`: one branch per fix, based on `origin/master`. Sessions in this repo treat `../ACE` as read-only.
 4. **Delete** the entry once the fix is merged. Analysis that turned out clean stays under [Checked, no issue](#checked-no-issue).
 
-The entries were last read against ACE's `origin/master` at `63424128a`, on 2026-12-15, and against its rewritten libraries on 2026-12-16: `ACE.Networking` (PR #4608, `db8301a3e`) and `ACE.Physics` (#4607, `bd8d47de3`). ACE.Server doesn't run on those two yet. An entry's number is kept when others are deleted, because other docs cite it.
+The entries were last read against ACE's `origin/master` at `63424128a`, on 2026-12-15, and against its rewritten libraries on 2026-12-17: `ACE.Networking` (PR #4608, `628b536f8`) and `ACE.Physics` (#4607, `8c436f3b5`). ACE.Server doesn't run on those two yet. An entry's number is kept when others are deleted, because other docs cite it.
 
 **Status** is Confirmed (read in both codebases, or seen in a capture), Candidate (needs a capture or a test) or Latent (wrong, but nothing retail does triggers it). **Ease** is a judgment; dependents were checked only where stated.
 
@@ -76,14 +76,6 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **In the new library:** `GameEventRegisterTrade.Stamp` is a `long` where retail's is a double. The bytes pass through either way, and the client here sends them back as they came.
 - **Fix and ease:** easy for two of them: 0 as the reset's source after a trade that went through, and `0x451` for a close a player asked for. ACE's `0x51` may be that `0x451` with a digit lost. When retail closes with 2, and what its stamp counts, aren't known.
 
-## 18. The new library's character creation request lacks retail's sum
-
-- **Status:** Confirmed in captures. In the new library only: ACE.Server leaves the sum unread.
-- **ACE:** `CharacterGenerationResult` ends with the sentinel flag.
-- **Retail:** `ACCharGenResult::CG_Pack` (acclient.c:498309) writes one more number: the sum of the heritage, the gender, the appearance's indexes, the template and the six attributes. `CG_UnPack` refuses a request whose sum is wrong.
-- **Impact:** none on ACE's server. A request that the library writes is 4 bytes shorter than a retail client's.
-- **Fix and ease:** done in this repo's copy, `Common/Messages/Structures/CharacterGenerationResult.cs`: easy. All 10 creation requests in 150 captures are then written byte for byte. `ClientSessionWorldTests.ACharacter_IsCreated_AndJoinsTheList` fails without it.
-
 ## 19. Two turning or sidestepping motions overflow the stack, on four motion tables
 
 - **Status:** Confirmed by running the new library. ACE's physics PR has it under "Retail's own quirks, kept", because no path of a server gives a creature such a pair. A client is given one by the server's messages.
@@ -97,7 +89,7 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 
 ## Checked, no issue
 
-- **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread (#18). All 12 creates in the captures have 55 skills, which is the count ACE insists on.
+- **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.
 - **Deleting a character:** ACE takes the request's number as a place in the list it sent, as the retail client means it: in all 5 deletes in the captures the character at that place is the one the next list marks.
 - **Leaving the world:** ACE answers the request with the empty log-off, the character list and the server's name, as retail servers did. Seen live: 6.0 s after the request (2026-11-30).
 - **Teleports:** ACE sends the teleport message and one position under the new teleport number. Retail servers sent a second position later; the retail client's answer to the first is the same either way. By reading only.

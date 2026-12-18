@@ -290,18 +290,22 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 
 ## Client code
 
-**In the library:** `ClientConnection` (one UDP socket, a receive loop and a timer around `ClientProtocol`, with `ConnectAsync`, `Send`, `Messages`, `LogOff` and `GetStatistics`), `SendQueue` (the retail client's heap, so that messages queued together leave in retail's order), and a definition for each message, read and written by the same type.
+**In the library:** `ClientConnection` (one UDP socket, a receive loop and a timer around `ClientProtocol`, with `ConnectAsync`, `Send`, `LogOff`, `GetStatistics`, and a handler or a channel for the server's messages), `SendQueue` (the retail client's heap, so that messages queued together leave in retail's order), and a definition for each message, read and written by the same type.
 
 **In `Source/Mag-ACClient.Core/Networking/`:**
 
 - **Logging:** through `ILogger`, one logger for each session: the one its host gives it, or by default one named after the account. `SessionLog` has the messages and their numbers.
-- **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendGameAction` wraps and numbers an action. Every server message still reaches its `Messages` channel.
+- **`ClientSession`** (public): the login on top of a connection. `LogInAsync` connects, answers the dat check and returns the character list. `EnterWorldAsync` takes a character into the world and sends login complete. `SendAction` wraps and numbers an action. Every server message also goes to the handler it is given.
+- **Messages are handled where they arrive:** on the thread that received the packet, read from the connection's own buffer, through `ClientConnectionOptions.MessageHandler`. From there the session acts on a message, then `GameClient` updates the client's state, then the CLI gives it to the script.
+  - An `ArrivedMessage` is a view of that buffer, and the compiler won't let one be stored. What is kept is copied, with `Keep`: a message that waits for its object or its turn, and those in `GameClient.Messages`, which the TUI reads because its one loop is on another thread.
+  - The connection is locked meanwhile. So a handler mustn't wait for long, and no thread may call the connection with a lock held that handling a message takes: the two would wait for each other.
+  - **Everything is sent through the session**, whose `Outbox` (internal) sees to that. A thread adds what it has to send, which waits for nothing, and flushes with no lock held. One thread at a time sends, and another that flushes meanwhile leaves its messages to it. `Connection.Send` is safe only where no lock is held.
 - **World-entry sends** (in the session): the allegiance request after enter world, the movement state when the character's object arrives, and the house query and second allegiance request when its description does. What one arriving message sets off is sent together, as one retail frame is.
   - The position report follows the movement state after `PositionReportDelay` (2 s), and says where the server has put the character by then.
 - **In the world** (in the session): a teleport is answered with the movement state, the position report and, `TeleportCompleteDelay` (6.7 s) after it began, login complete. `IsTeleporting` says one is under way. `OwnPositionRules` (internal) has the rules above for the character's own position.
 - **Out of the world** (in the session): `LeaveWorldAsync` returns to character selection and the session can enter again. `CreateCharacterAsync` and `DeleteCharacterAsync` work from there. An enter-world the server refuses can be tried again.
-- **The state of the world isn't here.** It is in `Source/Mag-ACClient.Core`, which reads the session's messages:
-  - `GameClient` wraps a session and keeps the client's state from its messages. Read the server's messages from it, not from the session.
+- **The state of the world isn't here.** It is in `Source/Mag-ACClient.Core`, which is handed the session's messages:
+  - `GameClient` wraps a session and keeps the client's state from its messages. Give it a handler for the server's messages, or read them from its `Messages`.
   - `ObjectTable` (`GameClient.Objects`) holds the objects the server has told the client about, kept up to date by the retail rules above from creates, deletes, position updates, pickups, item moves, stack sizes, and motion, state, parent and appearance updates. A `KnownObject` read from it is a snapshot that never changes, so it can be read from any thread. `GetContents` and `GetWielded` list what a container or a character holds.
   - `CharacterState` (`GameClient.Character`) holds the player's own properties, attributes, vitals and skills, the spells it knows and the enchantments on it: the description's, then each update's. `Version` goes up with every change.
   - `Chat` (`GameClient.Chat`) says things: aloud, to one character, on a channel or in a chat room. `ChatMessage.TryRead` turns any message that is text for the player into one shape.
@@ -315,7 +319,7 @@ Each of the 14 world entries in the three captures has all of these. In the wide
 - **`PropertyUpdate`** and **`ItemMove`** (internal): one shape for all the property messages, and for the three item events, over the library's definitions.
 - **`LocalInterface`**: picks the address to bind as the retail client's `Net.BindInterface` preference does: the first of the machine's addresses on the network it names (`ParseInterfaceString`, `ClientNet::InitAddresses`).
 
-**Tests.** The library's are in `Source/ACE.Networking.Tests`, and the session's in `Source/Mag-ACClient.Core.Tests/Networking`, with the capture reader and the scripted server in its `Helpers`. The results below were had before the move to the rewritten library, unless a date says otherwise. The sweeps over 120 captures of `02-01-2017` were run again after it, on 2026-12-15, and passed: the object table, trades, item messages, property updates, the session, and [movement](ACE.Physics.md#how-well-it-matches).
+**Tests.** The library's are in `Source/ACE.Networking.Tests`, and the session's in `Source/Mag-ACClient.Core.Tests/Networking`, with the capture reader and the scripted server in its `Helpers`. The results below were had before the move to the rewritten library, unless a date says otherwise. The sweeps over 120 captures of `02-01-2017` were run again after it, last on 2026-12-17 with messages handled as they arrive, and passed: the object table, trades, item messages, property updates, the session, and [movement](ACE.Physics.md#how-well-it-matches).
 
 - **Retail packets as fixed vectors:** the writer reproduces the retail client's packets byte for byte.
 - **Whole retail captures**, read from `../resources/Logs Unpacked/` and inconclusive without it: every packet parses and every checksum verifies, both directions, resends included.

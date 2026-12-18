@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
@@ -99,7 +98,7 @@ namespace Mag_ACClient.Core.Networking
         /// Returns false for a description or a list of contents that couldn't be read.
         /// After a description that couldn't be read, only the character itself is waited for.
         /// </summary>
-        public bool Process(InboundMessage message)
+        public bool Process(ArrivedMessage message)
         {
             if (!tracking || message.Data.Length < 8)
                 return true;
@@ -194,7 +193,7 @@ namespace Mag_ACClient.Core.Networking
             }
         }
 
-        private bool ReadDescription(InboundMessage message)
+        private bool ReadDescription(ArrivedMessage message)
         {
             described = true;
 
@@ -205,7 +204,7 @@ namespace Mag_ACClient.Core.Networking
             return true;
         }
 
-        private bool ReadContents(InboundMessage message)
+        private bool ReadContents(ArrivedMessage message)
         {
             if (!message.TryReadEvent(out GameEventViewContents held))
                 return false;

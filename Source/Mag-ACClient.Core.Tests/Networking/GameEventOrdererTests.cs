@@ -155,6 +155,21 @@ namespace Mag_ACClient.Core.Tests.Networking
             Process(new InboundMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectCreate(objectId)));
         }
 
+        [TestMethod]
+        public void AHeldEvent_IsACopy()
+        {
+            var buffer = TestMessages.GameEvent(Player, 1);
+            var sent = (byte[])buffer.Clone();
+            var released = new List<InboundMessage>();
+
+            Assert.IsFalse(orderer.Process(new ArrivedMessage(GameMessageGroup.UIQueue, buffer), now, released));
+
+            // The connection puts the next message in the same buffer.
+            Array.Clear(buffer);
+            Assert.IsTrue(orderer.Process(new ArrivedMessage(GameMessageGroup.SmartboxQueue, TestMessages.ObjectCreate(Player)), now, released));
+            CollectionAssert.AreEqual(sent, released.Single().Data.ToArray());
+        }
+
         /// <summary>
         /// Hands the orderer an event for the player, and returns the stamps of the events it lets out.
         /// </summary>
@@ -165,9 +180,12 @@ namespace Mag_ACClient.Core.Tests.Networking
 
         private List<InboundMessage> Process(InboundMessage message)
         {
-            var ready = new List<InboundMessage>();
-            orderer.Process(message, now, ready);
-            return ready;
+            var delivered = new List<InboundMessage>();
+
+            if (orderer.Process(message, now, delivered))
+                delivered.Insert(0, message);
+
+            return delivered;
         }
 
         private static uint[] Stamps(List<InboundMessage> messages)

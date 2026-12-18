@@ -3,7 +3,6 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Entity;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameMessages;
@@ -83,7 +82,7 @@ namespace Mag_ACClient.Core.Movement
             LeaveWorld();
         }
 
-        public bool Process(InboundMessage message)
+        public bool Process(ArrivedMessage message)
         {
             lock (gate)
             {
@@ -203,7 +202,7 @@ namespace Mag_ACClient.Core.Movement
                     SendPosition();
                 }
 
-                session.Flush();
+                session.FlushQueued();
             }
             catch (InvalidOperationException)
             {

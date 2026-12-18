@@ -4,7 +4,6 @@ using System.Threading;
 
 using ACE.Entity;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
@@ -220,7 +219,7 @@ namespace Mag_ACClient.Core
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
         /// <param name="now">Seconds, on any clock that only moves forward.</param>
-        internal void Process(InboundMessage message, double now)
+        internal void Process(ArrivedMessage message, double now)
         {
             if (tracking == ObjectTracking.None || message.Data.Length < 8)
                 return;
@@ -339,7 +338,7 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private void Dispatch(InboundMessage message, double now)
+        private void Dispatch(ArrivedMessage message, double now)
         {
             var objectId = message.FirstField();
             var opcode = (GameMessageOpcode)message.Opcode;
@@ -436,7 +435,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleCreateObject
         /// </summary>
-        private void OnCreated(in GameMessageObjectCreate created, InboundMessage message, double now)
+        private void OnCreated(in GameMessageObjectCreate created, ArrivedMessage message, double now)
         {
             // An object that is attached to another waits for it.
             var parentId = created.Physics.ParentId ?? 0;
@@ -474,7 +473,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleDeleteObject
         /// </summary>
-        private void OnDeleted(in GameMessageObjectDelete deleted, InboundMessage message, double now)
+        private void OnDeleted(in GameMessageObjectDelete deleted, ArrivedMessage message, double now)
         {
             // retail: a delete of the player's own object is never acted on.
             if (deleted.ObjectId == playerId)
@@ -494,7 +493,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::UnpackPositionEvent, SmartBox::HandleReceivedPosition, CPhysicsObj::MoveOrTeleport
         /// </summary>
-        private void OnMoved(in GameMessageUpdatePosition update, InboundMessage message, double now)
+        private void OnMoved(in GameMessageUpdatePosition update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -519,7 +518,7 @@ namespace Mag_ACClient.Core
         /// The object leaves the world, and stays known.
         /// retail: SmartBox::HandlePickupEvent, SmartBox::DoPickupEvent
         /// </summary>
-        private void OnPickedUp(in GameMessagePickupEvent pickup, InboundMessage message, double now)
+        private void OnPickedUp(in GameMessagePickupEvent pickup, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(pickup.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, pickup.InstanceSequence))
             {
@@ -536,7 +535,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: the motion update's case in the physics dispatch, CPhysics::SetObjectMovement
         /// </summary>
-        private void OnMotion(in GameMessageMovementEvent update, InboundMessage message, double now)
+        private void OnMotion(in GameMessageMovementEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -555,7 +554,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleSetState, SmartBox::DoSetState
         /// </summary>
-        private void OnStateChanged(in GameMessageSetState update, InboundMessage message, double now)
+        private void OnStateChanged(in GameMessageSetState update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -570,7 +569,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// retail: SmartBox::HandleObjDescEvent, SmartBox::UpdateVisualDesc
         /// </summary>
-        private void OnAppearanceChanged(in GameMessageObjDescEvent update, InboundMessage message, double now)
+        private void OnAppearanceChanged(in GameMessageObjDescEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
             {
@@ -587,7 +586,7 @@ namespace Mag_ACClient.Core
         /// The update waits for the parent, and then for the child.
         /// retail: SmartBox::HandleParentEvent, SmartBox::DoParentEvent
         /// </summary>
-        private void OnAttached(in GameMessageParentEvent update, InboundMessage message, double now)
+        private void OnAttached(in GameMessageParentEvent update, ArrivedMessage message, double now)
         {
             if (!objects.TryGetValue(update.ParentId, out var parent) || ObjectSequences.IsNewer(parent.InstanceSequence, update.ParentInstanceSequence))
             {
@@ -701,7 +700,7 @@ namespace Mag_ACClient.Core
             return known.Id == playerId && ownPlace is WorldPosition place ? known.At(place) : known;
         }
 
-        private void Wait(uint objectId, InboundMessage message, double now)
+        private void Wait(uint objectId, ArrivedMessage message, double now)
         {
             waiting.Add(objectId, message, now);
         }

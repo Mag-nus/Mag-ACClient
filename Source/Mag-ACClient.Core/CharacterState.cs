@@ -5,7 +5,6 @@ using System.Threading;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.Structures;
@@ -277,7 +276,7 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
-        internal void Process(InboundMessage message)
+        internal void Process(ArrivedMessage message)
         {
             switch (message.EventType())
             {
@@ -367,9 +366,9 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private void Describe(InboundMessage message)
+        private void Describe(ArrivedMessage message)
         {
-            if (!MessageHeader.TryReadGameEvent(message.Data.Span, out var objectId, out _, out _) || !message.TryReadEvent(out GameEventPlayerDescription described))
+            if (!MessageHeader.TryReadGameEvent(message.Data, out var objectId, out _, out _) || !message.TryReadEvent(out GameEventPlayerDescription described))
                 return;
 
             lock (gate)
