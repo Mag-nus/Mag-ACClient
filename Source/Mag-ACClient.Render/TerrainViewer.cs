@@ -54,6 +54,11 @@ namespace Mag_ACClient.Render
         /// </summary>
         public string ScreenshotPath;
 
+        /// <summary>
+        /// Runs the viewer into a hidden window backed by a resizable offscreen framebuffer (for automated UI/live testing without stealing focus).
+        /// </summary>
+        public bool HeadlessWindow;
+
         public Vector3? CameraPosition;
         public float Yaw;
         public float Pitch = -0.5f;
@@ -225,6 +230,19 @@ namespace Mag_ACClient.Render
         public uint PortalAnimFrame => viewer.PortalAnimFrame;
         public bool HasPendingTerrainMerges => viewer.HasPendingTerrainMerges;
         public bool HasPendingWorldLoad => viewer.HasPendingWorldLoad;
+        public IUiScreen ActiveScreen => viewer.ActiveScreen;
+        public (int Width, int Height) ViewportSize => viewer.ViewportSize;
+        public bool HasPendingScreenshot => viewer.HasPendingScreenshot;
+        public long RenderFrameCount => viewer.RenderFrameCount;
+
+        public (int Width, int Height) GetUiTextureSize(uint textureId) =>
+            viewer.GetUiTextureSize(textureId);
+
+        public bool DispatchRightClick(int x, int y) =>
+            viewer.DispatchRightClick(x, y);
+
+        public bool DispatchSpecialKey(string keyName) =>
+            viewer.DispatchSpecialKey(keyName);
 
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);
@@ -502,6 +520,19 @@ void main()
         private bool wasFwdPos, wasFwdNeg, wasStrafePos, wasStrafeNeg, wasTurnPos, wasTurnNeg;
         private bool screenshotTaken;
         private string pendingScreenshotPath;
+        private int offscreenWidth;
+        private int offscreenHeight;
+        private long renderFrameCount;
+
+        private bool UseOffscreenBuffer => options.ScreenshotPath != null || options.HeadlessWindow;
+        internal (int Width, int Height) ViewportSize => UseOffscreenBuffer
+            ? (offscreenWidth, offscreenHeight)
+            : window != null ? (window.FramebufferSize.X, window.FramebufferSize.Y) : (options.Width, options.Height);
+        internal bool HasPendingScreenshot => pendingScreenshotPath != null;
+        internal long RenderFrameCount => renderFrameCount;
+
+        internal (int Width, int Height) GetUiTextureSize(uint textureId) =>
+            uiLayer != null ? uiLayer.GetTextureSize(textureId) : (0, 0);
         private string burstDirectory;
         private int burstRemaining;
         private int burstIndex;
@@ -583,7 +614,7 @@ void main()
         private int worldWidth;
         private int worldHeight;
 
-        private IUiScreen ActiveScreen => options.Screen ?? options.Hud;
+        internal IUiScreen ActiveScreen => options.Screen ?? options.Hud;
 
         public TerrainViewer(TerrainViewerOptions options)
         {
@@ -605,7 +636,7 @@ void main()
             var pregame = options.SkipWorldRender && options.ScreenshotPath == null;
             var initialWidth = pregame ? 800 : options.Width;
             var initialHeight = pregame ? 600 : options.Height;
-            var borderless = options.Features != null && options.Features.BorderlessWorldWindow && !options.SkipWorldRender && options.ScreenshotPath == null;
+            var borderless = options.Features != null && options.Features.BorderlessWorldWindow && !options.SkipWorldRender && !UseOffscreenBuffer;
             var windowOptions = WindowOptions.Default with
             {
                 Size = new Vector2D<int>(initialWidth, initialHeight),
@@ -613,9 +644,9 @@ void main()
                 API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, ContextFlags.ForwardCompatible, new APIVersion(3, 3)),
                 PreferredDepthBufferBits = 24,
                 PreferredStencilBufferBits = 8,
-                IsVisible = options.ScreenshotPath == null,
+                IsVisible = !UseOffscreenBuffer,
                 WindowBorder = pregame ? WindowBorder.Fixed : borderless ? WindowBorder.Hidden : WindowBorder.Resizable,
-                VSync = true
+                VSync = !options.HeadlessWindow
             };
 
             window = Window.Create(windowOptions);
@@ -654,27 +685,18 @@ void main()
             // Retail always clears the framebuffer to opaque black; sky dome and fog cover the viewport.
             gl.ClearColor(0f, 0f, 0f, 1f);
 
-            // A screenshot is drawn into a buffer of exactly the size asked for: a window is clamped to the screen and its decorations.
-            if (options.ScreenshotPath != null)
+            // Offscreen modes draw into a framebuffer of the exact requested size so hidden windows never read an empty swapchain.
+            if (UseOffscreenBuffer)
             {
-                screenshotBuffer = gl.GenFramebuffer();
-                gl.BindFramebuffer(FramebufferTarget.Framebuffer, screenshotBuffer);
-                screenshotColorBuffer = gl.GenRenderbuffer();
-                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, screenshotColorBuffer);
-                gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.Rgba8, (uint)options.Width, (uint)options.Height);
-                gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, screenshotColorBuffer);
-                screenshotDepthBuffer = gl.GenRenderbuffer();
-                gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, screenshotDepthBuffer);
-                gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.Depth24Stencil8, (uint)options.Width, (uint)options.Height);
-                gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, screenshotDepthBuffer);
-                if (gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
-                    throw new InvalidOperationException("The screenshot buffer is incomplete.");
+                var initW = options.SkipWorldRender && options.ScreenshotPath == null ? 800 : options.Width;
+                var initH = options.SkipWorldRender && options.ScreenshotPath == null ? 600 : options.Height;
+                EnsureOffscreenBuffer(initW, initH);
             }
 
             var features = options.Features ?? ClientFeatureFlags.CreateRetail();
             if (options.Audio != null)
                 audioBackend = options.Audio;
-            else if (options.ScreenshotPath == null)
+            else if (!UseOffscreenBuffer)
             {
                 audioBackend = new OpenAlAudioEngine();
                 ownsAudioBackend = true;
@@ -728,7 +750,7 @@ void main()
             hostContext = new TerrainViewerContext(this);
             options.OnHostLoad?.Invoke(hostContext);
 
-            if (options.ScreenshotPath == null)
+            if (!UseOffscreenBuffer)
             {
                 input = window.CreateInput();
                 foreach (var mouse in input.Mice)
@@ -1454,7 +1476,9 @@ void main()
             if (activeHud != null)
                 options.Hud = activeHud;
             options.SkipWorldRender = !renderWorld;
-            if (window != null && options.ScreenshotPath == null)
+            if (options.HeadlessWindow && gl != null)
+                EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
+            else if (window != null && options.ScreenshotPath == null)
             {
                 if (renderWorld)
                 {
@@ -2330,9 +2354,9 @@ void main()
 
         internal (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float fbX, float fbY)
         {
-            var size = window.FramebufferSize;
-            var w = Math.Max(1f, size.X);
-            var h = Math.Max(1f, size.Y);
+            var (vpW, vpH) = ViewportSize;
+            var w = Math.Max(1f, vpW);
+            var h = Math.Max(1f, vpH);
             var clampedX = Math.Clamp(fbX, 0f, w - 1f);
             var clampedY = Math.Clamp(fbY, 0f, h - 1f);
             var ndcX = 2f * clampedX / w - 1f;
@@ -2713,9 +2737,97 @@ void main()
             return 0;
         }
 
+        private void EnsureOffscreenBuffer(int width, int height)
+        {
+            width = Math.Max(1, width);
+            height = Math.Max(1, height);
+            if (screenshotBuffer != 0 && offscreenWidth == width && offscreenHeight == height)
+                return;
+
+            if (screenshotBuffer == 0)
+            {
+                screenshotBuffer = gl.GenFramebuffer();
+                screenshotColorBuffer = gl.GenRenderbuffer();
+                screenshotDepthBuffer = gl.GenRenderbuffer();
+            }
+
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, screenshotBuffer);
+            gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, screenshotColorBuffer);
+            gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.Rgba8, (uint)width, (uint)height);
+            gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, RenderbufferTarget.Renderbuffer, screenshotColorBuffer);
+            gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, screenshotDepthBuffer);
+            gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.Depth24Stencil8, (uint)width, (uint)height);
+            gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthStencilAttachment, RenderbufferTarget.Renderbuffer, screenshotDepthBuffer);
+            if (gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer) != GLEnum.FramebufferComplete)
+                throw new InvalidOperationException("The offscreen framebuffer is incomplete.");
+
+            offscreenWidth = width;
+            offscreenHeight = height;
+        }
+
+        internal bool DispatchRightClick(int x, int y)
+        {
+            if (options.Hud != null && ActiveScreen == options.Hud && (options.Hud.IsUseTargetMode || options.Hud.IsDraggingItem || options.Hud.ContainsPoint(x, y)))
+            {
+                options.Hud.HandleRightClick(x, y);
+                return true;
+            }
+            if (ActiveScreen != null && ActiveScreen.ContainsPoint(x, y))
+                return false;
+
+            if (!options.SkipWorldRender && options.OnWorldClick != null)
+            {
+                var (rayOrigin, rayDir) = ScreenPointToWorldRay(x, y);
+                options.OnWorldClick(rayOrigin, rayDir, WorldClickKind.RightExamine);
+                return true;
+            }
+            return false;
+        }
+
+        internal bool DispatchSpecialKey(string keyName)
+        {
+            if (string.IsNullOrEmpty(keyName))
+                return false;
+
+            Key? parsed = keyName.ToLowerInvariant() switch
+            {
+                "enter" or "return" => Key.Enter,
+                "escape" or "esc" => Key.Escape,
+                "backspace" or "bs" => Key.Backspace,
+                "delete" or "del" => Key.Delete,
+                "tab" => Key.Tab,
+                "space" => Key.Space,
+                "up" => Key.Up,
+                "down" => Key.Down,
+                "left" => Key.Left,
+                "right" => Key.Right,
+                "home" => Key.Home,
+                "end" => Key.End,
+                "tilde" or "grave" or "combat" => Key.GraveAccent,
+                "0" => Key.Number0,
+                "1" => Key.Number1,
+                "2" => Key.Number2,
+                "3" => Key.Number3,
+                "4" => Key.Number4,
+                "5" => Key.Number5,
+                "6" => Key.Number6,
+                "7" => Key.Number7,
+                "8" => Key.Number8,
+                "9" => Key.Number9,
+                _ => Enum.TryParse<Key>(keyName, ignoreCase: true, out var k) ? k : (Key?)null
+            };
+            if (!parsed.HasValue)
+                return false;
+
+            OnKeyDown(parsed.Value);
+            OnKeyUp(parsed.Value);
+            return true;
+        }
+
         private void OnRender(double deltaTime)
         {
-            var size = options.ScreenshotPath != null ? new Silk.NET.Maths.Vector2D<int>(options.Width, options.Height) : window.FramebufferSize;
+            var size = UseOffscreenBuffer ? new Silk.NET.Maths.Vector2D<int>(offscreenWidth, offscreenHeight) : window.FramebufferSize;
+            renderFrameCount++;
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit | ClearBufferMask.StencilBufferBit);
 

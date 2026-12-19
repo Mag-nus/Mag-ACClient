@@ -498,7 +498,7 @@ namespace Mag_ACClient.UI
 
         public SkillAdvancementClass GetDefaultSkillClass(uint skillId)
         {
-            if (!skillTable.SkillBaseHash.ContainsKey(skillId))
+            if (!skillTable.SkillBaseHash.TryGetValue(skillId, out var sb) || string.IsNullOrEmpty(sb.Name))
                 return SkillAdvancementClass.Inactive;
 
             var (trained, specialized) = GetSkillCosts(skillId);

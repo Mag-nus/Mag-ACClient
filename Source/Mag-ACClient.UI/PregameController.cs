@@ -305,6 +305,8 @@ namespace Mag_ACClient.UI
             return $"WARNING! {characterName} will be deleted. Type 'DELETE' in the box below and press the Done button.";
         }
 
+        public UiElement RootElement => root;
+
         public UiElement FindElement(uint elementId) => root?.FindById(elementId);
 
         private void RegisterButton(UiElement btn, Action onClick)

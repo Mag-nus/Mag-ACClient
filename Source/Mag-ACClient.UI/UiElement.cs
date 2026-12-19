@@ -166,6 +166,8 @@ namespace Mag_ACClient.UI
         public int MarginTop { get; set; }
         public int MarginRight { get; set; }
         public int MarginBottom { get; set; }
+        public int TextScrollOffsetPx { get; set; }
+        public int MaxTextScrollPx { get; private set; }
         public uint MenuListId { get; set; }
         public uint MenuPopupElementId { get; set; }
         public uint MenuPopupLayoutId { get; set; }
@@ -192,6 +194,7 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, StateVisual> stateVisuals = new Dictionary<uint, StateVisual>();
 
         private static readonly Dictionary<uint, Dictionary<uint, string>> StringTableCache = new Dictionary<uint, Dictionary<uint, string>>();
+        private static readonly Dictionary<uint, Dictionary<uint, string[]>> StringTablePartsCache = new Dictionary<uint, Dictionary<uint, string[]>>();
 
         public void AddChild(UiElement child)
         {
@@ -286,6 +289,54 @@ namespace Mag_ACClient.UI
                 return Array.Empty<(uint, uint)>();
             }
             return Array.Empty<(uint, uint)>();
+        }
+
+        /// <summary>
+        /// Returns the direct vertical scrollbar child (Type 11) owned by a scrollable <c>UIElement_Text</c>, if present.
+        /// </summary>
+        public UiElement FindTextScrollbar()
+        {
+            for (var i = 0; i < Children.Count; i++)
+                if (Children[i].Type == ScrollbarElementType && Children[i].AuthoredHeight >= Children[i].AuthoredWidth)
+                    return Children[i];
+            return null;
+        }
+
+        public bool ScrollText(int deltaPx)
+        {
+            if (MaxTextScrollPx <= 0)
+                return false;
+
+            var next = Math.Clamp(TextScrollOffsetPx + deltaPx, 0, MaxTextScrollPx);
+            if (next == TextScrollOffsetPx)
+                return false;
+
+            TextScrollOffsetPx = next;
+            var sb = FindTextScrollbar();
+            if (sb != null)
+                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx);
+            return true;
+        }
+
+        public static void SyncVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset)
+        {
+            if (scrollEl == null)
+                return;
+
+            var thumb = scrollEl.FindById(0x00000001u);
+            var up = scrollEl.FindById(0x10000072u);
+            var down = scrollEl.FindById(0x10000071u);
+            if (thumb == null)
+                return;
+
+            var topY = up != null ? up.AuthoredY + up.AuthoredHeight : 0;
+            var botY = down != null ? down.AuthoredY : scrollEl.AuthoredHeight;
+            var travel = Math.Max(0, (botY - topY) - thumb.AuthoredHeight);
+            var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
+            thumb.AuthoredX = 0;
+            thumb.AuthoredY = topY + (int)MathF.Round(travel * frac);
+            if (scrollEl.Bounds.Width > 0 && scrollEl.Bounds.Height > 0)
+                thumb.Layout(scrollEl.Bounds, scrollEl.AuthoredWidth > 0 ? scrollEl.AuthoredWidth : scrollEl.Bounds.Width, scrollEl.AuthoredHeight > 0 ? scrollEl.AuthoredHeight : scrollEl.Bounds.Height);
         }
 
         public UiElement FindById(uint elementId)
@@ -789,8 +840,9 @@ namespace Mag_ACClient.UI
                         child.SetState(initialState);
             }
 
-            // Retail tab-host containers (Type 8) without blocks_clicks or self-visuals pass empty-area hits through to lower-Z siblings (e.g. Vendor Close 0x100000D6).
-            if (Type == 8u && !BlocksClicks && ImageTextureId == 0 && string.IsNullOrEmpty(Text) && string.IsNullOrEmpty(TooltipText))
+            // Retail UIElement_Field (Type 3), tab hosts (Type 8), and CharGen page fields (0x10000039..3E) start mouse-transparent unless they block clicks or draw/press themselves, so overlapping containers never mask lower-Z sibling bars.
+            var isContainerField = Type == 3u || Type == 8u || (Type >= 0x10000039u && Type <= 0x1000003Eu);
+            if (isContainerField && !BlocksClicks && !HasPressedState && ImageTextureId == 0 && string.IsNullOrEmpty(Text) && string.IsNullOrEmpty(TooltipText) && Children.Count > 0)
                 MouseVisible = false;
         }
 
@@ -1228,7 +1280,18 @@ namespace Mag_ACClient.UI
 
             CustomDraw?.Invoke(this, list, effectiveClip);
 
-            if (!string.IsNullOrEmpty(Text))
+            if (string.IsNullOrEmpty(Text))
+            {
+                if (Type == 12u)
+                {
+                    MaxTextScrollPx = 0;
+                    TextScrollOffsetPx = 0;
+                    var emptySb = FindTextScrollbar();
+                    if (emptySb != null)
+                        emptySb.Visible = false;
+                }
+            }
+            else
             {
                 var font = getFont(FontId);
                 if (font != null)
@@ -1240,9 +1303,50 @@ namespace Mag_ACClient.UI
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
                     var (_, th) = font.Measure(Text, availW, TextOneLine);
-                    var oy = CalcJustification(availH, th, VerticalJustification);
-                    var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value.WithAlpha(Alpha) : (UiColor?)null;
-                    font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor.WithAlpha(Alpha), outline, effectiveClip, HorizontalJustification, TextOneLine);
+
+                    var scrollY = 0;
+                    var textClip = effectiveClip;
+                    if (!TextOneLine && Type == 12u)
+                    {
+                        var sb = FindTextScrollbar();
+                        if (sb != null)
+                        {
+                            if (th > availH && availH > 0)
+                            {
+                                var sbLeft = sb.Bounds.Width > 0
+                                    ? sb.Bounds.X - Bounds.X
+                                    : sb.AuthoredX > 0 ? sb.AuthoredX : Math.Max(0, Bounds.Width - sb.AuthoredWidth);
+                                availW = Math.Max(16, Math.Min(availW, sbLeft - ml - 4));
+                                (_, th) = font.Measure(Text, availW, oneLine: false);
+                                MaxTextScrollPx = Math.Max(0, th - availH);
+                                TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
+                                scrollY = TextScrollOffsetPx;
+                                sb.Visible = true;
+                                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx);
+                            }
+                            else
+                            {
+                                MaxTextScrollPx = 0;
+                                TextScrollOffsetPx = 0;
+                                sb.Visible = false;
+                            }
+                        }
+                        else
+                        {
+                            MaxTextScrollPx = 0;
+                            TextScrollOffsetPx = 0;
+                        }
+
+                        var boxRect = new UiRect(Bounds.X + ml, Bounds.Y + mt, availW, availH);
+                        textClip = effectiveClip.Intersect(boxRect);
+                    }
+
+                    if (!textClip.IsEmpty)
+                    {
+                        var oy = scrollY > 0 || MaxTextScrollPx > 0 ? -scrollY : CalcJustification(availH, th, VerticalJustification);
+                        var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value.WithAlpha(Alpha) : (UiColor?)null;
+                        font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor.WithAlpha(Alpha), outline, textClip, HorizontalJustification, TextOneLine);
+                    }
                 }
             }
         }
@@ -1327,21 +1431,33 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Reads string parts for <paramref name="stringId"/> from <paramref name="tableId"/> in the loaded language DAT, or null if absent.
+        /// Reads cached string parts for <paramref name="stringId"/> from <paramref name="tableId"/> in the loaded language DAT (with literal <c>\n</c> unescaped), or null if absent.
         /// </summary>
         public static IReadOnlyList<string> ResolveStringTableParts(uint tableId, uint stringId)
         {
-            if (DatManager.LanguageDat == null || !DatManager.LanguageDat.AllFiles.ContainsKey(tableId))
+            if (DatManager.LanguageDat == null)
                 return null;
 
-            var table = DatManager.LanguageDat.ReadFromDat<StringTable>(tableId);
-            if (table?.StringTableData == null)
-                return null;
+            if (!StringTablePartsCache.TryGetValue(tableId, out var map))
+            {
+                map = new Dictionary<uint, string[]>();
+                if (DatManager.LanguageDat.AllFiles.ContainsKey(tableId))
+                {
+                    var table = DatManager.LanguageDat.ReadFromDat<StringTable>(tableId);
+                    if (table?.StringTableData != null)
+                        foreach (var entry in table.StringTableData)
+                            if (entry.Strings != null && entry.Strings.Count > 0)
+                            {
+                                var arr = new string[entry.Strings.Count];
+                                for (var i = 0; i < arr.Length; i++)
+                                    arr[i] = entry.Strings[i]?.Replace("\\n", "\n") ?? string.Empty;
+                                map[entry.Id] = arr;
+                            }
+                }
+                StringTablePartsCache[tableId] = map;
+            }
 
-            for (var i = 0; i < table.StringTableData.Count; i++)
-                if (table.StringTableData[i].Id == stringId)
-                    return table.StringTableData[i].Strings;
-            return null;
+            return map.TryGetValue(stringId, out var parts) ? parts : null;
         }
 
         public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null)

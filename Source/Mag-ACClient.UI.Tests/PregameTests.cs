@@ -330,5 +330,181 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(cs.HasActiveModal);
             Assert.IsTrue(drawList.Quads.Count > 10);
         }
+
+        [TestMethod]
+        public void RetailCharGen_BottomButtonsAndTopTabsAreClickableThroughPagesHost()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            var cg = new CharGenController(model, targetSlot: 0, rng: new Random(42), loadRetailLayouts: true);
+            Assert.IsTrue(cg.RetailLayoutsLoaded);
+
+            var drawList = new UiDrawList();
+            void Sync()
+            {
+                cg.Layout(800, 600);
+                cg.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            void ClickElement(uint id)
+            {
+                Sync();
+                var el = cg.FindElement(id);
+                Assert.IsNotNull(el, $"Missing element 0x{id:X8}.");
+                Assert.IsTrue(el.Visible, $"Element 0x{id:X8} should be visible.");
+                var cx = el.Bounds.X + el.Bounds.Width / 2;
+                var cy = el.Bounds.Y + el.Bounds.Height / 2;
+                cg.HandleMouseMove(cx, cy);
+                cg.HandleMouseDown(cx, cy);
+                cg.HandleMouseUp();
+            }
+
+            // Next (>) advances Heritage -> Profession, Back (<) returns Profession -> Heritage.
+            Assert.AreEqual(CharGenPage.Heritage, cg.CurrentPage);
+            ClickElement(0x100003C7u);
+            Assert.AreEqual(CharGenPage.Profession, cg.CurrentPage);
+            ClickElement(0x100003C6u);
+            Assert.AreEqual(CharGenPage.Heritage, cg.CurrentPage);
+
+            // Top nav tabs jump directly to Town and Summary.
+            ClickElement(0x100003F3u);
+            Assert.AreEqual(CharGenPage.Town, cg.CurrentPage);
+            ClickElement(0x100003F4u);
+            Assert.AreEqual(CharGenPage.Summary, cg.CurrentPage);
+
+            // Random on Summary opens confirmation modal; Escape cancels.
+            ClickElement(0x100003CBu);
+            Assert.IsTrue(cg.HasActiveModal);
+            cg.HandleChar('\x1B');
+            Assert.IsFalse(cg.HasActiveModal);
+
+            // FINISH with empty name opens Name Required dialog; Enter dismisses.
+            ClickElement(0x100003C8u);
+            Assert.IsTrue(cg.HasActiveModal);
+            cg.HandleChar('\r');
+            Assert.IsFalse(cg.HasActiveModal);
+
+            // Exit opens exit confirmation dialog; Escape cancels.
+            ClickElement(0x100003CAu);
+            Assert.IsTrue(cg.HasActiveModal);
+            cg.HandleChar('\x1B');
+            Assert.IsFalse(cg.HasActiveModal);
+
+            // Help toggles help overlay on click (clicking again dismisses without firing exit).
+            ClickElement(0x100003C9u);
+            ClickElement(0x100003C9u);
+            Assert.IsFalse(cg.HasActiveModal);
+        }
+
+        [TestMethod]
+        public void RetailCharGen_AllHeritagesProfessionsAndTownsMatchRetailArtAndUnescapedDescriptions()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            var cg = new CharGenController(model, targetSlot: 0, rng: new Random(7), loadRetailLayouts: true);
+            Assert.IsTrue(cg.RetailLayoutsLoaded);
+
+            var drawList = new UiDrawList();
+            void Sync()
+            {
+                cg.Layout(800, 600);
+                cg.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            void ClickElement(uint id)
+            {
+                Sync();
+                var el = cg.FindElement(id);
+                Assert.IsNotNull(el, $"Missing element 0x{id:X8}.");
+                var cx = el.Bounds.X + el.Bounds.Width / 2;
+                var cy = el.Bounds.Y + el.Bounds.Height / 2;
+                cg.HandleMouseMove(cx, cy);
+                cg.HandleMouseDown(cx, cy);
+                cg.HandleMouseUp();
+                Sync();
+            }
+
+            // Every heritage button maps to the exact retail HeritageId, portrait texture, and unescaped bonus + lore text.
+            var expectedHeritages = new (uint BtnId, uint HeritageId, uint PortraitTexId, string LoreSnippet)[]
+            {
+                (0x100003BFu, 1u, 0x06004D27u, "ALUVIANS"),
+                (0x100003C1u, 2u, 0x06004D28u, "GHARU'NDIM"),
+                (0x100003C2u, 3u, 0x06004D29u, "The SHO"),
+                (0x100003C3u, 4u, 0x06004D2Au, "VIAMONTIANS"),
+                (0x10000590u, 5u, 0x06006C19u, "UMBRAEN"),
+                (0x10000591u, 10u, 0x06006E36u, "PENUMBRAEN"),
+                (0x100005A9u, 6u, 0x06006D62u, "GEAR KNIGHTS"),
+                (0x100005BFu, 11u, 0x06006E0Cu, "UNDEAD"),
+                (0x100005C4u, 9u, 0x06006E37u, "EMPYREANS"),
+                (0x100005E8u, 7u, 0x060070C1u, "TUMEROK"),
+                (0x100005F1u, 8u, 0x06007275u, "LUGIANS"),
+                (0x100005C7u, 12u, 0x06006E8Au, "Olthoi"),
+                (0x100005C8u, 13u, 0x06006E8Bu, "Olthoi")
+            };
+            var artEl = cg.FindElement(0x100003BEu);
+            var descEl = cg.FindElement(0x100003C4u);
+            Assert.IsNotNull(artEl);
+            Assert.IsNotNull(descEl);
+
+            foreach (var (btnId, heritageId, portraitTexId, snippet) in expectedHeritages)
+            {
+                ClickElement(btnId);
+                Assert.AreEqual(heritageId, model.HeritageGroup, $"Button 0x{btnId:X8} selected wrong heritage.");
+                Assert.AreEqual(portraitTexId, artEl.ImageTextureId, $"Heritage {heritageId} displayed wrong portrait texture.");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(descEl.Text));
+                Assert.IsTrue(descEl.Text.Contains(snippet, StringComparison.Ordinal), $"Heritage {heritageId} missing lore snippet '{snippet}'.");
+                Assert.IsFalse(descEl.Text.Contains("\\n", StringComparison.Ordinal), $"Heritage {heritageId} contains unescaped literal \\n.");
+                Assert.IsTrue(descEl.Text.Contains('\n'), $"Heritage {heritageId} should contain real line breaks.");
+            }
+
+            // Switch back to Aluvian and check all 7 Profession buttons & descriptions.
+            ClickElement(0x100003BFu);
+            cg.GoToPage(CharGenPage.Profession);
+            var expectedProfs = new (uint BtnId, int TemplateIdx, string Snippet)[]
+            {
+                (0x100003D9u, 0, "CUSTOM"),
+                (0x100003DAu, 1, "BOW HUNTERS"),
+                (0x100003DBu, 3, "LIFE CASTERS"),
+                (0x100003DCu, 4, "WAR MAGES"),
+                (0x100003DDu, 5, "WAYFARERS"),
+                (0x100003DEu, 6, "SOLDIERS"),
+                (0x100003DFu, 2, "SWASHBUCKLERS")
+            };
+            var profDesc = cg.FindElement(0x100003E0u);
+            Assert.IsNotNull(profDesc);
+            foreach (var (btnId, tIdx, snippet) in expectedProfs)
+            {
+                ClickElement(btnId);
+                Assert.AreEqual(tIdx, model.TemplateIndex, $"Profession button 0x{btnId:X8} selected wrong template.");
+                Assert.IsTrue(profDesc.Text.Contains(snippet, StringComparison.Ordinal), $"Profession {tIdx} missing '{snippet}'.");
+                Assert.IsFalse(profDesc.Text.Contains("\\n", StringComparison.Ordinal));
+            }
+
+            // Check all 4 Town pins & retail header + descriptions.
+            cg.GoToPage(CharGenPage.Town);
+            var townHdr = cg.FindElement(0x10000408u);
+            var townDesc = cg.FindElement(0x10000409u);
+            Assert.IsNotNull(townHdr);
+            Assert.IsNotNull(townDesc);
+            var expectedTowns = new (uint PinId, uint AreaIdx, string Header, string Snippet)[]
+            {
+                (0x1000040Du, 0u, "Holtburg", "Holtburg"),
+                (0x1000040Fu, 1u, "Shoushi", "Shoushi"),
+                (0x1000040Eu, 2u, "Yaraq", "Yaraq"),
+                (0x1000040Bu, 3u, "Sanamar", "Sanamar")
+            };
+            foreach (var (pinId, areaIdx, hdrText, snippet) in expectedTowns)
+            {
+                ClickElement(pinId);
+                Assert.AreEqual(areaIdx, model.StartArea);
+                Assert.AreEqual(hdrText, townHdr.Text);
+                Assert.IsTrue(townDesc.Text.Contains(snippet, StringComparison.Ordinal));
+                Assert.IsFalse(townDesc.Text.Contains("\\n", StringComparison.Ordinal));
+            }
+        }
     }
 }

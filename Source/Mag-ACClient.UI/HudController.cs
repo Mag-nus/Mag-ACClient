@@ -4533,6 +4533,8 @@ namespace Mag_ACClient.UI
             font?.EmitText(list, "No", noRect.X + 30, noRect.Y + 6, noRect.Width - 8, UiColor.White, null, noRect, oneLine: true);
         }
 
+        public UiElement RootElement => root;
+
         public UiElement FindElement(uint elementId) => root.FindById(elementId);
 
         private void SyncLiveElements()

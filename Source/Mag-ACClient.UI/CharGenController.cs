@@ -63,29 +63,36 @@ namespace Mag_ACClient.UI
         private const uint BtnExitId = 0x100003CAu;
         private const uint BtnRandomId = 0x100003CBu;
 
-        // Page 1 — Heritage (0x21000046:0x100003BD).
+        // Page 1 — Heritage (0x21000046:0x100003BD); button IDs, art states, and 0x23000002 string IDs match retail gmCGHeritagePage.
         private const uint HeritageArtId = 0x100003BEu;
         private const uint HeritageDescId = 0x100003C4u;
         private const uint HeritageBtnUnselectedState = 0x10000016u;
         private const uint HeritageBtnSelectedState = 0x10000017u;
-        private static readonly (uint HeritageId, uint ButtonId, uint ArtStateId, uint LoreStringId)[] HeritageMappings =
+        private const uint StrHeritageStartingSkillsHeader = 0x0F9C8FC2u; // ID_CharGen_Heritage_StartingSkills_Header
+        private const uint StrHeritageStartingSkills = 0x07C77F43u;       // ID_CharGen_Heritage_StartingSkills
+        private const uint StrHeritageBonusSkillsHeader = 0x004B7EE2u;    // ID_CharGen_Heritage_BonusSkills_Trained_Header
+        private const uint StrCharGenExitWarning = 0x06592947u;           // ID_CharGen_ExitWarning
+        private const uint StrCharGenCreditWarning = 0x0BB50507u;         // ID_CharGen_CreditWarning
+        private const uint StrCharGenRandomizeWarning = 0x097313D7u;      // ID_CharGen_RandomizeWarning
+        private const uint StrCharGenNoNameWarning = 0x041CB807u;         // ID_CharGen_NoNameWarning
+        private static readonly (uint HeritageId, uint ButtonId, uint ArtStateId, uint BonusSkillsStringId, uint LoreStringId)[] HeritageMappings =
         {
-            (1u, 0x100003BFu, 0x10000021u, 0x05281234u), // Aluvian
-            (2u, 0x100003C1u, 0x10000022u, 0x03E311E4u), // Gharu'ndim
-            (3u, 0x100003C2u, 0x10000023u, 0x05881234u), // Sho
-            (4u, 0x100003C3u, 0x10000024u, 0x00413754u), // Viamontian
-            (5u, 0x10000590u, 0x10000058u, 0x0D6F57D4u), // Umbraen
-            (10u, 0x10000591u, 0x10000059u, 0x0D6F57D4u), // Penumbraen
-            (6u, 0x100005A9u, 0x1000005Au, 0x00FE11E4u), // Gear Knight
-            (7u, 0x100005BFu, 0x1000005Bu, 0x014011B4u), // Tumerok
-            (8u, 0x100005C4u, 0x1000005Cu, 0x015D11B4u), // Lugian
-            (9u, 0x100005E8u, 0x1000005Du, 0x016211B4u), // Empyrean
-            (11u, 0x100005F1u, 0x1000005Eu, 0x016911B4u), // Undead
-            (12u, 0x100005C7u, 0x1000005Fu, 0x01214F24u), // Olthoi Soldier
-            (13u, 0x100005C8u, 0x10000060u, 0x01214F24u)  // Olthoi Spitter
+            (1u, 0x100003BFu, 0x10000021u, 0x0206BBD4u, 0x04BF27A4u),  // Aluvian
+            (2u, 0x100003C1u, 0x10000022u, 0x0630F8A4u, 0x03E311E4u),  // Gharu'ndim
+            (3u, 0x100003C2u, 0x10000023u, 0x06166A24u, 0x05633754u),  // Sho
+            (4u, 0x100003C3u, 0x10000024u, 0x00166F04u, 0x00413754u),  // Viamontian
+            (5u, 0x10000590u, 0x10000058u, 0x0335BA44u, 0x050016A4u),  // Umbraen
+            (10u, 0x10000591u, 0x10000059u, 0x0335BA44u, 0x050016A4u), // Penumbraen
+            (6u, 0x100005A9u, 0x1000005Au, 0x0D30FF94u, 0x00FE11E4u),  // Gear Knight
+            (11u, 0x100005BFu, 0x1000005Bu, 0x0D166794u, 0x08FE3754u), // Undead
+            (9u, 0x100005C4u, 0x1000005Cu, 0x01163794u, 0x08F23724u),  // Empyrean
+            (7u, 0x100005E8u, 0x1000005Fu, 0x0330CE04u, 0x014011B4u),  // Tumerok
+            (8u, 0x100005F1u, 0x10000060u, 0x0E162C44u, 0x0F0B3714u),  // Lugian
+            (12u, 0x100005C7u, 0x1000005Du, 0x032337A4u, 0x08E00424u), // Olthoi Soldier
+            (13u, 0x100005C8u, 0x1000005Eu, 0x006E3E64u, 0x01214F24u)  // Olthoi Spitter
         };
 
-        // Page 2 — Profession (0x21000047:0x100003D7).
+        // Page 2 — Profession (0x21000047:0x100003D7); template index, art state, and description IDs match retail gmCGProfessionPage.
         private const uint ProfArtId = 0x100003D8u;
         private const uint ProfDescId = 0x100003E0u;
         private const uint ProfCreditsContainerId = 0x100003E2u;
@@ -100,15 +107,15 @@ namespace Mag_ACClient.UI
         private const uint AttrValueId = 0x100002EFu;
         private const uint AttrLockUnlockedState = 0x10000018u;
         private const uint AttrLockLockedState = 0x10000019u;
-        private static readonly (int TemplateIdx, uint ButtonId, uint ArtStateId)[] ProfessionMappings =
+        private static readonly (int TemplateIdx, uint ButtonId, uint ArtStateId, uint DescStringId)[] ProfessionMappings =
         {
-            (0, 0x100003D9u, 0x1000002Bu), // Custom
-            (1, 0x100003DAu, 0x1000002Cu), // Bow Hunter
-            (2, 0x100003DBu, 0x1000002Du), // Monk
-            (3, 0x100003DCu, 0x1000002Eu), // War Mage
-            (4, 0x100003DDu, 0x1000002Fu), // Wayfarer
-            (5, 0x100003DEu, 0x10000030u), // Soldier
-            (6, 0x100003DFu, 0x10000031u)  // Swashbuckler
+            (0, 0x100003D9u, 0x1000002Bu, 0x04FFCB24u), // Custom
+            (1, 0x100003DAu, 0x1000002Cu, 0x05DB3724u), // Bow Hunter
+            (3, 0x100003DBu, 0x1000002Du, 0x04B31214u), // Life Caster
+            (4, 0x100003DCu, 0x1000002Eu, 0x01303754u), // War Mage
+            (5, 0x100003DDu, 0x1000002Fu, 0x01393754u), // Wayfarer
+            (6, 0x100003DEu, 0x10000030u, 0x046159C4u), // Soldier
+            (2, 0x100003DFu, 0x10000031u, 0x0F060A94u)  // Swashbuckler
         };
         private static readonly (CharGenAttr Attr, uint RowId, string Label)[] AttributeRowMappings =
         {
@@ -133,6 +140,7 @@ namespace Mag_ACClient.UI
         private const uint AppMaleBtnId = 0x100003A8u;
         private const uint AppFaceTabId = 0x100003A9u;
         private const uint AppClothesTabId = 0x100003AAu;
+        private const uint AppHelpTextId = 0x100003ABu;
         private const uint AppFacePanelId = 0x100003AEu;
         private const uint AppClothesPanelId = 0x100003B4u;
         private const uint AppSpinnerLeftId = 0x1000030Au;
@@ -149,15 +157,16 @@ namespace Mag_ACClient.UI
             0x10000314u, 0x10000315u, 0x10000316u, 0x10000317u
         };
 
-        // Page 5 — Town (0x2100004A:0x10000407).
+        // Page 5 — Town (0x2100004A:0x10000407); header states and description IDs match retail gmCGTownPage.
         private const uint TownHeaderId = 0x10000408u;
         private const uint TownDescId = 0x10000409u;
-        private static readonly (uint StartAreaIdx, uint PinId, uint HeaderStateId, string Description)[] TownMappings =
+        private const uint StrTownHowTo = 0x0BB6CB7Fu; // ID_CharGen_TownHowTo
+        private static readonly (uint StartAreaIdx, uint PinId, uint HeaderStateId, uint DescStringId, string FallbackDescription)[] TownMappings =
         {
-            (0u, 0x1000040Du, 0x10000034u, "Holtburg is a sturdy Aluvian settlement in the northern plains of Osteth, surrounded by rolling hills and training grounds for new adventurers."),
-            (1u, 0x1000040Fu, 0x10000035u, "Shoushi is a tranquil Sho town nestled in the southern valleys, known for its disciplined martial traditions and scenic terraced gardens."),
-            (2u, 0x1000040Eu, 0x10000036u, "Yaraq is a warm Gharu'ndim oasis town at the edge of the A'mun Desert, welcoming scholars, merchants, and travelers from across Dereth."),
-            (3u, 0x1000040Bu, 0x10000037u, "Sanamar is the proud Viamontian port city in the far northwest, built along rugged coastal cliffs under the banner of Duke Bellenesse.")
+            (0u, 0x1000040Du, 0x10000034u, 0x0F4011C4u, "Holtburg is a sturdy Aluvian settlement in the northern plains of Osteth."),
+            (1u, 0x1000040Fu, 0x10000037u, 0x024BCDA4u, "Shoushi is a tranquil Sho town nestled in the southern valleys."),
+            (2u, 0x1000040Eu, 0x10000036u, 0x0F1D0FC4u, "Yaraq is a warm Gharu'ndim oasis town at the edge of the A'mun Desert."),
+            (3u, 0x1000040Bu, 0x10000035u, 0x08227F04u, "Sanamar is the royal port town of the Viamontian domain.")
         };
 
         // Page 6 — Summary (0x2100004B:0x100003FE).
@@ -165,6 +174,8 @@ namespace Mag_ACClient.UI
         private const uint SummaryScrollId = 0x10000401u;
         private const uint SummaryNameInputId = 0x10000402u;
         private const uint SummaryHowToId = 0x10000404u;
+        private const uint StrSummaryHowTo = 0x03C0369Fu;    // ID_CharGen_SummaryHowTo
+        private const uint StrSummaryHowToEnd = 0x036A0844u; // ID_CharGen_SummaryHowToEnd
 
         private const float TurntableDegreesPerSecond = 120f; // Retail 3.0s per full revolution.
         private const float ZoomLerpDurationSeconds = 0.6f;
@@ -219,6 +230,7 @@ namespace Mag_ACClient.UI
         private UiElement appMaleBtnEl;
         private UiElement appFaceTabEl;
         private UiElement appClothesTabEl;
+        private UiElement appHelpTextEl;
         private UiElement appFacePanelEl;
         private UiElement appClothesPanelEl;
         private UiElement appShadeSliderEl;
@@ -227,6 +239,10 @@ namespace Mag_ACClient.UI
         private UiElement appRotateCcwBtnEl;
         private UiElement appZoomInBtnEl;
         private UiElement appZoomOutBtnEl;
+        private readonly List<UiElement> colorSwatchBtns = new List<UiElement>();
+        private UiElement draggingTextScrollEl;
+        private uint lastHeritageDescId;
+        private uint lastSummaryHowToKey;
         private UiElement townHeaderEl;
         private UiElement townDescEl;
         private UiElement summaryListEl;
@@ -294,6 +310,9 @@ namespace Mag_ACClient.UI
                 }
             }
         }
+
+        public UiElement RootElement => root;
+        public IReadOnlyList<UiElement> InteractiveElements => retailButtons;
 
         public UiElement FindElement(uint elementId) => root?.FindById(elementId);
 
@@ -364,7 +383,7 @@ namespace Mag_ACClient.UI
         {
             dialog.ShowConfirm(
                 "Exit Character Creation",
-                "Are you sure you want to exit character creation?",
+                PregameController.GetRetailString(StrCharGenExitWarning, "Are you sure you want to exit character creation?"),
                 () => ExitConfirmed?.Invoke());
         }
 
@@ -374,7 +393,7 @@ namespace Mag_ACClient.UI
             {
                 dialog.ShowConfirm(
                     "Randomize Character",
-                    "Randomizing your character will reset all customizations. Continue?",
+                    PregameController.GetRetailString(StrCharGenRandomizeWarning, "Randomizing your character will reset all customizations. Continue?"),
                     () => Model.RandomizePage(CharGenPage.Summary, rng));
                 return;
             }
@@ -387,7 +406,7 @@ namespace Mag_ACClient.UI
             var formatted = CharGenModel.FormatName(Model.Name);
             if (string.IsNullOrEmpty(formatted))
             {
-                ShowError("Name Required", PregameController.GetRetailString(0x041CB807u, "You must enter a name for this character!"));
+                ShowError("Name Required", PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
                 return;
             }
 
@@ -396,7 +415,7 @@ namespace Mag_ACClient.UI
             {
                 dialog.ShowConfirm(
                     "Unspent Credits",
-                    $"You have {Model.RemainingAttributeCredits} attribute and {Model.RemainingSkillCredits} skill credits left. Continue anyway?",
+                    PregameController.GetRetailString(StrCharGenCreditWarning, $"You have {Model.RemainingAttributeCredits} attribute and {Model.RemainingSkillCredits} skill credits left. Continue anyway?"),
                     SubmitCreation);
                 return;
             }
@@ -494,6 +513,7 @@ namespace Mag_ACClient.UI
             if (el == null)
                 return;
 
+            el.MouseVisible = true;
             el.Clicked = _ => onClick();
             retailButtons.Add(el);
         }
@@ -533,8 +553,11 @@ namespace Mag_ACClient.UI
             if (retailPages.TryGetValue(CharGenPage.Heritage, out var hPair) && hPair.Page != null)
             {
                 heritageArtEl = hPair.Page.FindById(HeritageArtId);
+                if (heritageArtEl != null)
+                    heritageArtEl.MouseVisible = false;
                 heritageDescEl = hPair.Page.FindById(HeritageDescId);
-                foreach (var (hId, btnId, _, _) in HeritageMappings)
+                BindScrollableTextButtons(heritageDescEl);
+                foreach (var (hId, btnId, _, _, _) in HeritageMappings)
                 {
                     var btn = hPair.Page.FindById(btnId);
                     if (btn == null)
@@ -542,7 +565,7 @@ namespace Mag_ACClient.UI
 
                     var available = Model.AvailableHeritages.Contains(hId);
                     btn.Visible = available;
-                    if (available && Model.CharGenTable.HeritageGroups.TryGetValue(hId, out var hg))
+                    if (available && string.IsNullOrWhiteSpace(btn.Text) && Model.CharGenTable.HeritageGroups.TryGetValue(hId, out var hg))
                         btn.Text = hg.Name;
                     var capturedId = hId;
                     RegisterRetailButton(btn, () => Model.SetHeritage(capturedId));
@@ -553,13 +576,15 @@ namespace Mag_ACClient.UI
             if (retailPages.TryGetValue(CharGenPage.Profession, out var pPair) && pPair.Page != null)
             {
                 profArtEl = pPair.Page.FindById(ProfArtId);
+                if (profArtEl != null)
+                    profArtEl.MouseVisible = false;
                 profDescEl = pPair.Page.FindById(ProfDescId);
                 profCreditsValEl = pPair.Page.FindById(ProfCreditsContainerId)?.FindById(ProfCreditsValueId);
                 profHealthValEl = pPair.Page.FindById(ProfHealthId)?.FindById(ProfStatValueId);
                 profStaminaValEl = pPair.Page.FindById(ProfStaminaId)?.FindById(ProfStatValueId);
                 profManaValEl = pPair.Page.FindById(ProfManaId)?.FindById(ProfStatValueId);
 
-                foreach (var (tIdx, btnId, _) in ProfessionMappings)
+                foreach (var (tIdx, btnId, _, _) in ProfessionMappings)
                 {
                     var btn = pPair.Page.FindById(btnId);
                     var capturedIdx = tIdx;
@@ -615,6 +640,8 @@ namespace Mag_ACClient.UI
                 appMaleBtnEl = aPair.Page.FindById(AppMaleBtnId);
                 appFaceTabEl = aPair.Page.FindById(AppFaceTabId);
                 appClothesTabEl = aPair.Page.FindById(AppClothesTabId);
+                appHelpTextEl = aPair.Page.FindById(AppHelpTextId);
+                BindScrollableTextButtons(appHelpTextEl);
                 appFacePanelEl = aPair.Page.FindById(AppFacePanelId);
                 appClothesPanelEl = aPair.Page.FindById(AppClothesPanelId);
                 appShadeSliderEl = aPair.Page.FindById(AppShadeSliderId);
@@ -652,12 +679,19 @@ namespace Mag_ACClient.UI
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B7u, AppearanceCategory.Trousers, () => Model.SetTrousersStyle(Model.TrousersStyle - 1), () => Model.SetTrousersStyle(Model.TrousersStyle + 1));
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B8u, AppearanceCategory.Footwear, () => Model.SetFootwearStyle(Model.FootwearStyle - 1), () => Model.SetFootwearStyle(Model.FootwearStyle + 1));
 
+                colorSwatchBtns.Clear();
                 var wheel = aPair.Page.FindById(AppColorWheelId);
                 if (wheel != null)
                     for (var i = 0; i < ColorSwatchButtonIds.Length; i++)
                     {
                         var swatchIdx = i;
-                        RegisterRetailButton(wheel.FindById(ColorSwatchButtonIds[i]), () => ApplyColorWheelSwatch(swatchIdx));
+                        var swatchBtn = wheel.FindById(ColorSwatchButtonIds[i]);
+                        if (swatchBtn != null)
+                        {
+                            swatchBtn.CustomDraw = (el, list, clip) => DrawColorSwatchFill(el, swatchIdx, list, clip);
+                            colorSwatchBtns.Add(swatchBtn);
+                        }
+                        RegisterRetailButton(swatchBtn, () => ApplyColorWheelSwatch(swatchIdx));
                     }
 
                 if (appViewportEl != null)
@@ -673,7 +707,7 @@ namespace Mag_ACClient.UI
             {
                 townHeaderEl = tPair.Page.FindById(TownHeaderId);
                 townDescEl = tPair.Page.FindById(TownDescId);
-                foreach (var (areaIdx, pinId, _, _) in TownMappings)
+                foreach (var (areaIdx, pinId, _, _, _) in TownMappings)
                 {
                     var pin = tPair.Page.FindById(pinId);
                     var captured = areaIdx;
@@ -688,6 +722,7 @@ namespace Mag_ACClient.UI
                 summaryScrollEl = sumPair.Page.FindById(SummaryScrollId);
                 summaryNameEl = sumPair.Page.FindById(SummaryNameInputId);
                 summaryHowToEl = sumPair.Page.FindById(SummaryHowToId);
+                BindScrollableTextButtons(summaryHowToEl);
                 summaryViewportEl = sumPair.Page.FindById(SummaryViewportElementId);
                 if (summaryListEl != null)
                 {
@@ -919,7 +954,7 @@ namespace Mag_ACClient.UI
             if (!retailPages.TryGetValue(CharGenPage.Heritage, out var hPair) || hPair.Page == null)
                 return;
 
-            foreach (var (hId, btnId, artState, loreId) in HeritageMappings)
+            foreach (var (hId, btnId, artState, bonusSkillsId, loreId) in HeritageMappings)
             {
                 var btn = hPair.Page.FindById(btnId);
                 var selected = Model.HeritageGroup == hId;
@@ -934,12 +969,19 @@ namespace Mag_ACClient.UI
                 {
                     if (heritageArtEl != null && heritageArtEl.HasState(artState) && heritageArtEl.StateId != artState)
                         heritageArtEl.SetState(artState);
-                    if (heritageDescEl != null)
+                    if (heritageDescEl != null && lastHeritageDescId != hId)
                     {
-                        var hg = Model.CurrentHeritage;
-                        var lore = PregameController.GetRetailString(loreId, string.Empty);
-                        var stats = hg != null ? $"Attribute Credits: {hg.AttributeCredits}\nSkill Credits: {hg.SkillCredits}" : string.Empty;
-                        heritageDescEl.Text = string.IsNullOrWhiteSpace(lore) ? stats : $"{lore}\n{stats}";
+                        lastHeritageDescId = hId;
+                        heritageDescEl.TextScrollOffsetPx = 0;
+                        var startHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkillsHeader, string.Empty);
+                        var startSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkills, string.Empty);
+                        var bonusHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageBonusSkillsHeader, string.Empty);
+                        var bonusSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, bonusSkillsId, string.Empty);
+                        var lore = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, loreId, string.Empty);
+                        var combined = string.Concat(startHdr, startSkills, bonusHdr, bonusSkills);
+                        if (!string.IsNullOrEmpty(combined) && !combined.EndsWith("\n\n", StringComparison.Ordinal))
+                            combined = combined.TrimEnd('\r', '\n') + "\n\n";
+                        heritageDescEl.Text = (combined + lore).TrimEnd('\r', '\n');
                     }
                 }
             }
@@ -951,7 +993,8 @@ namespace Mag_ACClient.UI
                 return;
 
             var hg = Model.CurrentHeritage;
-            foreach (var (tIdx, btnId, artState) in ProfessionMappings)
+            uint activeDescId = 0;
+            foreach (var (tIdx, btnId, artState, descId) in ProfessionMappings)
             {
                 var btn = pPair.Page.FindById(btnId);
                 var available = hg != null && tIdx < hg.Templates.Count;
@@ -959,16 +1002,25 @@ namespace Mag_ACClient.UI
                 if (btn != null)
                 {
                     btn.Visible = available;
-                    if (available && !string.IsNullOrWhiteSpace(hg.Templates[tIdx].Name))
+                    if (available && string.IsNullOrWhiteSpace(btn.Text) && !string.IsNullOrWhiteSpace(hg.Templates[tIdx].Name))
                         btn.Text = hg.Templates[tIdx].Name;
-                    btn.SyncButtonState(available, hoveredBtnEl == btn, pressedBtnEl == btn, selected: selected);
+                    SyncRadioOrButtonState(btn, available, selected);
                 }
-                if (selected && profArtEl != null && profArtEl.HasState(artState) && profArtEl.StateId != artState)
-                    profArtEl.SetState(artState);
+                if (selected)
+                {
+                    activeDescId = descId;
+                    if (profArtEl != null && profArtEl.HasState(artState) && profArtEl.StateId != artState)
+                        profArtEl.SetState(artState);
+                }
             }
 
             if (profDescEl != null && hg != null && Model.TemplateIndex >= 0 && Model.TemplateIndex < hg.Templates.Count)
-                profDescEl.Text = $"{hg.Templates[Model.TemplateIndex].Name}\n\nAdjust attributes using the sliders or lock individual attributes to preserve them while rebalancing.";
+            {
+                var fallback = $"{hg.Templates[Model.TemplateIndex].Name}\n\nAdjust attributes using the sliders or lock individual attributes to preserve them while rebalancing.";
+                profDescEl.Text = activeDescId != 0
+                    ? PregameController.GetRetailString(activeDescId, fallback)
+                    : fallback;
+            }
 
             if (profCreditsValEl != null)
                 profCreditsValEl.Text = Model.RemainingAttributeCredits.ToString();
@@ -1020,9 +1072,10 @@ namespace Mag_ACClient.UI
             if (appClothesTabEl != null)
             {
                 appClothesTabEl.Visible = canShowClothes;
-                appClothesTabEl.SyncButtonState(canShowClothes, hoveredBtnEl == appClothesTabEl, pressedBtnEl == appClothesTabEl, selected: appearanceClothesTab);
+                SyncRadioOrButtonState(appClothesTabEl, canShowClothes, appearanceClothesTab);
             }
-            appFaceTabEl?.SyncButtonState(true, hoveredBtnEl == appFaceTabEl, pressedBtnEl == appFaceTabEl, selected: !appearanceClothesTab);
+            if (appFaceTabEl != null)
+                SyncRadioOrButtonState(appFaceTabEl, true, !appearanceClothesTab);
 
             if (appFacePanelEl != null)
             {
@@ -1049,7 +1102,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var available = Model.GetAvailableStartAreas();
-            foreach (var (areaIdx, pinId, headerState, desc) in TownMappings)
+            foreach (var (areaIdx, pinId, headerState, descStringId, fallbackDesc) in TownMappings)
             {
                 var pin = tPair.Page.FindById(pinId);
                 var isAvail = available.Contains((int)areaIdx);
@@ -1065,10 +1118,15 @@ namespace Mag_ACClient.UI
                     {
                         if (townHeaderEl.HasState(headerState) && townHeaderEl.StateId != headerState)
                             townHeaderEl.SetState(headerState);
-                        townHeaderEl.Text = Model.GetStartAreaName((int)areaIdx);
+                        if (string.IsNullOrWhiteSpace(townHeaderEl.Text))
+                            townHeaderEl.Text = Model.GetStartAreaName((int)areaIdx);
                     }
                     if (townDescEl != null)
-                        townDescEl.Text = desc;
+                    {
+                        var townText = PregameController.GetRetailString(descStringId, fallbackDesc);
+                        var howTo = PregameController.GetRetailString(StrTownHowTo, string.Empty);
+                        townDescEl.Text = string.IsNullOrWhiteSpace(howTo) ? townText : $"{townText}\n\n{howTo}";
+                    }
                 }
             }
         }
@@ -1077,8 +1135,25 @@ namespace Mag_ACClient.UI
         {
             if (summaryNameEl != null)
                 summaryNameEl.Text = string.IsNullOrEmpty(Model.Name) ? "[ Name ]" : Model.Name + "_";
-            if (summaryHowToEl != null && string.IsNullOrEmpty(summaryHowToEl.Text))
-                summaryHowToEl.Text = PregameController.GetRetailString(0x03C0369Fu, "Review your character summary and enter your character's name above, then click FINISH.");
+
+            var howToKey = (Model.HeritageGroup << 4) | (Model.Gender & 0xFu);
+            if (summaryHowToEl != null && lastSummaryHowToKey != howToKey)
+            {
+                lastSummaryHowToKey = howToKey;
+                summaryHowToEl.TextScrollOffsetPx = 0;
+                var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo, "Review your character summary and enter your character's name above, then click FINISH.");
+                var namesKey = GetRetailNamingConventionStringKey(Model.HeritageGroup, Model.Gender);
+                var namesText = namesKey != null
+                    ? UiElement.ResolveStringTableText(PregameController.PregameStringTableId, ComputeRetailStringHash(namesKey), string.Empty)
+                    : string.Empty;
+                var outro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowToEnd, string.Empty);
+                var combined = intro;
+                if (!string.IsNullOrWhiteSpace(namesText))
+                    combined = combined.TrimEnd('\r', '\n') + "\n\n" + namesText.TrimEnd('\r', '\n');
+                if (!string.IsNullOrWhiteSpace(outro))
+                    combined = combined.TrimEnd('\r', '\n') + "\n\n" + outro.TrimEnd('\r', '\n');
+                summaryHowToEl.Text = combined;
+            }
         }
 
         private void PositionRetailSliderThumbs()
@@ -1264,23 +1339,176 @@ namespace Mag_ACClient.UI
             return lines;
         }
 
-        private static void PositionVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset)
+        private static void PositionVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset) =>
+            UiElement.SyncVerticalScrollbarThumb(scrollEl, offset, maxOffset);
+
+        private void BindScrollableTextButtons(UiElement textEl)
         {
-            if (scrollEl == null)
+            var sb = textEl?.FindTextScrollbar();
+            if (sb == null)
                 return;
 
-            var thumb = scrollEl.FindById(0x00000001u);
-            var up = scrollEl.FindById(0x10000072u);
-            var down = scrollEl.FindById(0x10000071u);
-            if (thumb == null)
+            RegisterRetailButton(sb.FindById(0x10000072u), () => textEl.ScrollText(-48));
+            RegisterRetailButton(sb.FindById(0x10000071u), () => textEl.ScrollText(48));
+        }
+
+        private void SyncRadioOrButtonState(UiElement btn, bool enabled, bool selected)
+        {
+            if (btn.HasState(HeritageBtnSelectedState))
+            {
+                btn.Enabled = enabled;
+                var state = selected ? HeritageBtnSelectedState : HeritageBtnUnselectedState;
+                if (btn.StateId != state)
+                    btn.SetState(state);
+            }
+            else
+                btn.SyncButtonState(enabled, hoveredBtnEl == btn, pressedBtnEl == btn, selected: selected);
+        }
+
+        private void DrawColorSwatchFill(UiElement el, int swatchIdx, UiDrawList list, UiRect clip)
+        {
+            if (el.Bounds.Width < 10 || el.Bounds.Height < 10)
                 return;
 
-            var topY = up != null ? up.AuthoredY + up.AuthoredHeight : 0;
-            var botY = down != null ? down.AuthoredY : scrollEl.AuthoredHeight;
-            var travel = Math.Max(0, (botY - topY) - thumb.AuthoredHeight);
-            var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
-            thumb.AuthoredX = 0;
-            thumb.AuthoredY = topY + (int)MathF.Round(travel * frac);
+            var color = ResolveSwatchColor(swatchIdx);
+            if (color.A == 0)
+                return;
+
+            var inset = Math.Max(7, Math.Min(el.Bounds.Width, el.Bounds.Height) / 3);
+            var fill = new UiRect(el.Bounds.X + inset, el.Bounds.Y + inset, Math.Max(2, el.Bounds.Width - inset * 2), Math.Max(2, el.Bounds.Height - inset * 2));
+            list.AddSolid(fill, color, clip);
+        }
+
+        private UiColor ResolveSwatchColor(int swatchIdx)
+        {
+            var sx = Model.CurrentSex;
+            if (sx == null)
+                return UiColor.Transparent;
+
+            var paletteId = 0u;
+            switch (activeAppearanceCategory)
+            {
+                case AppearanceCategory.Hair:
+                    if (sx.HairColorList.Count > 0)
+                        paletteId = sx.HairColorList[swatchIdx % sx.HairColorList.Count];
+                    break;
+                case AppearanceCategory.Eyes:
+                    if (sx.EyeColorList.Count > 0)
+                        paletteId = sx.EyeColorList[swatchIdx % sx.EyeColorList.Count];
+                    break;
+                case AppearanceCategory.Skin:
+                    var shade = swatchIdx / (double)Math.Max(1, ColorSwatchButtonIds.Length - 1);
+                    var v = (byte)Math.Clamp((int)Math.Round(70 + shade * 165), 0, 255);
+                    return new UiColor(v, (byte)(v * 0.84), (byte)(v * 0.72), 255);
+                case AppearanceCategory.Headgear:
+                case AppearanceCategory.Shirt:
+                case AppearanceCategory.Trousers:
+                case AppearanceCategory.Footwear:
+                    var templates = activeAppearanceCategory switch
+                    {
+                        AppearanceCategory.Headgear => Model.HeadgearPaletteTemplates,
+                        AppearanceCategory.Shirt => Model.ShirtPaletteTemplates,
+                        AppearanceCategory.Trousers => Model.TrousersPaletteTemplates,
+                        _ => Model.FootwearPaletteTemplates
+                    };
+                    if (templates.Count > 0)
+                        return PaletteTemplatePreviewColor(templates[swatchIdx % templates.Count]);
+                    return UiColor.Transparent;
+                default:
+                    return UiColor.Transparent;
+            }
+
+            if (paletteId == 0 || ACE.DatLoader.DatManager.PortalDat == null || !ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
+                return UiColor.Transparent;
+
+            if ((paletteId >> 24) == 0x0Fu)
+            {
+                var set = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.PaletteSet>(paletteId);
+                if (set?.PaletteList == null || set.PaletteList.Count == 0)
+                    return UiColor.Transparent;
+                paletteId = set.PaletteList[set.PaletteList.Count / 2];
+            }
+
+            if ((paletteId >> 24) != 0x04u || !ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
+                return UiColor.Transparent;
+
+            var pal = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Palette>(paletteId);
+            if (pal?.Colors == null || pal.Colors.Count == 0)
+                return UiColor.Transparent;
+
+            var sample = pal.Colors[pal.Colors.Count / 2];
+            return new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
+        }
+
+        private static UiColor PaletteTemplatePreviewColor(uint templateId) => (templateId % 9u) switch
+        {
+            0u => new UiColor(168, 42, 42, 255),
+            1u => new UiColor(42, 128, 64, 255),
+            2u => new UiColor(48, 86, 168, 255),
+            3u => new UiColor(178, 146, 48, 255),
+            4u => new UiColor(130, 62, 156, 255),
+            5u => new UiColor(48, 148, 152, 255),
+            6u => new UiColor(166, 98, 46, 255),
+            7u => new UiColor(186, 186, 192, 255),
+            _ => new UiColor(58, 58, 66, 255)
+        };
+
+        private static string GetRetailNamingConventionStringKey(uint heritageGroup, uint gender)
+        {
+            var isFemale = gender == 2u;
+            return heritageGroup switch
+            {
+                1u => isFemale ? "ID_CharGen_AluFemaleNames" : "ID_CharGen_AluMaleNames",
+                2u => isFemale ? "ID_CharGen_GharuFemaleNames" : "ID_CharGen_GharuMaleNames",
+                3u => isFemale ? "ID_CharGen_ShoFemaleNames" : "ID_CharGen_ShoMaleNames",
+                4u => isFemale ? "ID_CharGen_ViaFemaleNames" : "ID_CharGen_ViaMaleNames",
+                5u or 10u => isFemale ? "ID_CharGen_ShadFemaleNames" : "ID_CharGen_ShadMaleNames",
+                6u => isFemale ? "ID_CharGen_GearFemaleNames" : "ID_CharGen_GearMaleNames",
+                7u => isFemale ? "ID_CharGen_AunTFemaleNames" : "ID_CharGen_AunTMaleNames",
+                8u => isFemale ? "ID_CharGen_LugFemaleNames" : "ID_CharGen_LugMaleNames",
+                9u => isFemale ? "ID_CharGen_EmpFemaleNames" : "ID_CharGen_EmpMaleNames",
+                11u => isFemale ? "ID_CharGen_UndFemaleNames" : "ID_CharGen_UndMaleNames",
+                12u or 13u => isFemale ? "ID_CharGen_OlthoiFemaleNames" : "ID_CharGen_OlthoiMaleNames",
+                _ => null
+            };
+        }
+
+        private static uint ComputeRetailStringHash(string key)
+        {
+            uint h = 0;
+            for (var i = 0; i < key.Length; i++)
+            {
+                h = (h << 4) + key[i];
+                var g = h & 0xF0000000u;
+                if (g != 0)
+                    h ^= g >> 24;
+                h &= ~g;
+            }
+            return h;
+        }
+
+        private UiElement GetActiveScrollableTextElement() => CurrentPage switch
+        {
+            CharGenPage.Heritage => heritageDescEl,
+            CharGenPage.Appearance => appHelpTextEl,
+            CharGenPage.Summary => summaryHowToEl,
+            _ => null
+        };
+
+        private void ApplyTextScrollbarAtY(UiElement textEl, int y)
+        {
+            var sb = textEl?.FindTextScrollbar();
+            if (sb == null || !sb.Visible || textEl.MaxTextScrollPx <= 0 || sb.Bounds.Height <= 0)
+                return;
+
+            var up = sb.FindById(0x10000072u);
+            var down = sb.FindById(0x10000071u);
+            var topY = up != null ? up.Bounds.Bottom : sb.Bounds.Y;
+            var botY = down != null ? down.Bounds.Y : sb.Bounds.Bottom;
+            var span = Math.Max(1, botY - topY);
+            var frac = Math.Clamp((y - topY) / (float)span, 0f, 1f);
+            textEl.TextScrollOffsetPx = (int)MathF.Round(frac * textEl.MaxTextScrollPx);
+            UiElement.SyncVerticalScrollbarThumb(sb, textEl.TextScrollOffsetPx, textEl.MaxTextScrollPx);
         }
 
         private void DrawHelpOverlay(UiDrawList list, UiFont font, UiRect full)
@@ -1525,6 +1753,20 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
+                var scrollTextEl = GetActiveScrollableTextElement();
+                var textSb = scrollTextEl?.FindTextScrollbar();
+                if (textSb != null && textSb.Visible && textSb.Bounds.Contains(x, y))
+                {
+                    var upBtn = textSb.FindById(0x10000072u);
+                    var downBtn = textSb.FindById(0x10000071u);
+                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
+                    {
+                        draggingTextScrollEl = scrollTextEl;
+                        ApplyTextScrollbarAtY(scrollTextEl, y);
+                        return true;
+                    }
+                }
+
                 var btn = FindRetailButtonAt(x, y);
                 if (btn != null)
                 {
@@ -1582,6 +1824,12 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (draggingTextScrollEl != null)
+            {
+                ApplyTextScrollbarAtY(draggingTextScrollEl, y);
+                return;
+            }
+
             if (RetailLayoutsLoaded)
                 hoveredBtnEl = FindRetailButtonAt(x, y);
         }
@@ -1591,6 +1839,7 @@ namespace Mag_ACClient.UI
             draggingTurntable = false;
             draggingAttrSlider = null;
             draggingShadeSlider = false;
+            draggingTextScrollEl = null;
             var wasHoldingRotate = holdingRotateCw || holdingRotateCcw;
             holdingRotateCw = false;
             holdingRotateCcw = false;
@@ -1611,6 +1860,13 @@ namespace Mag_ACClient.UI
         {
             if (HasActiveModal)
                 return true;
+
+            var scrollTextEl = GetActiveScrollableTextElement();
+            if (scrollTextEl != null && scrollTextEl.Bounds.Contains(x, y) && scrollTextEl.MaxTextScrollPx > 0)
+            {
+                scrollTextEl.ScrollText(-delta * 48);
+                return true;
+            }
 
             if (CurrentPage == CharGenPage.Skills)
             {

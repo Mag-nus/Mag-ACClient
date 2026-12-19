@@ -48,6 +48,7 @@ namespace Mag_ACClient
         public string BurstOutputDirectory { get; init; }
         public bool ExitAfterScreenshot { get; init; }
         public bool Verbose { get; init; }
+        public UiAutomationRunner Automation { get; init; }
         public string PreferencesPath { get; init; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Mag-ACClient",
@@ -155,6 +156,8 @@ namespace Mag_ACClient
         private bool screenshotRequested;
         private bool burstRequested;
         private bool closeAfterScreenshotFrame;
+
+        public string CurrentPhaseName => phase.ToString();
 
         public LiveSessionController(LiveSessionOptions options)
         {
@@ -287,6 +290,8 @@ namespace Mag_ACClient
                     pregame?.Update(dt);
                     break;
             }
+
+            options.Automation?.Update(ctx);
         }
 
         private void UpdateConnecting(double dt, TerrainViewerContext ctx)
@@ -474,10 +479,7 @@ namespace Mag_ACClient
 
         private void DrainPregameMessages(TerrainViewerContext ctx)
         {
-            if (client == null)
-                return;
-
-            while (client.Messages.TryRead(out var msg))
+            while (client != null && client.Messages.TryRead(out var msg))
             {
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
@@ -548,7 +550,10 @@ namespace Mag_ACClient
                             var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var msgText = FormatCharacterError(err);
                             if (IsFatalCharacterError(err))
+                            {
                                 ShowDisconnected(ctx, msgText);
+                                return;
+                            }
                             else if (phase == Phase.CharacterCreate && charGen != null)
                                 charGen.ShowError("Character Error", msgText);
                             else
@@ -558,7 +563,10 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.AccountBoot:
                         if (msg.TryRead(out GameMessageAccountBoot boot))
+                        {
                             ShowDisconnected(ctx, FormatAccountBoot(boot));
+                            return;
+                        }
                         break;
 
                     case GameMessageOpcode.AccountBanned:
@@ -566,7 +574,7 @@ namespace Mag_ACClient
                             ShowDisconnected(ctx, FormatAccountBanned(banned));
                         else
                             ShowDisconnected(ctx, "This account has been banned from Asheron's Call.");
-                        break;
+                        return;
                 }
             }
         }

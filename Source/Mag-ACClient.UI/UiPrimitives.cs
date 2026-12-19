@@ -13,6 +13,9 @@ namespace Mag_ACClient.UI
     {
         bool RetailLayoutsLoaded { get; }
         Action<uint, uint> UiSoundTriggered { get; set; }
+        UiElement RootElement => null;
+        UiElement FindElement(uint elementId) => RootElement?.FindById(elementId);
+        IReadOnlyList<UiElement> InteractiveElements => Array.Empty<UiElement>();
         void Layout(int width, int height);
         void BuildDrawList(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> fontResolver = null, Func<ItemIconSpec, uint> iconResolver = null);
         bool HandleMouseDown(int x, int y);

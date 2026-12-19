@@ -21,7 +21,7 @@ namespace Mag_ACClient
         /// Terrain spike: Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png]
         /// A retail camera pose replaces --pos, --yaw and --pitch: [--cell A9B4001F --origin x,y,z --quat w,x,y,z] (cell and landblock-local frame as the client's viewer holds them).
         /// </summary>
-        static void Main(string[] args)
+        static int Main(string[] args)
         {
             var dats = "Dats";
             var block = 0xA9B4;
@@ -60,13 +60,16 @@ namespace Mag_ACClient
             string burstOutputDir = null;
             var exitAfterScreenshot = false;
             var radiusSpecified = false;
+            string uiScriptPath = null;
+            string uiOutDir = null;
+            bool? headlessWindow = null;
             var options = new TerrainViewerOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 8]");
-                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
-                return;
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 8] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                return 0;
             }
 
             for (var i = 0; i < args.Length; i += 2)
@@ -248,6 +251,15 @@ namespace Mag_ACClient
                     case "--exit-after-screenshot":
                         exitAfterScreenshot = value == "on";
                         break;
+                    case "--ui-script":
+                        uiScriptPath = value;
+                        break;
+                    case "--ui-out":
+                        uiOutDir = value;
+                        break;
+                    case "--headless":
+                        headlessWindow = value == "on";
+                        break;
                     default:
                         throw new ArgumentException("Unknown option " + args[i]);
                 }
@@ -274,8 +286,15 @@ namespace Mag_ACClient
                     password = File.ReadAllText(passwordFile).Trim();
                 if (!radiusSpecified)
                     options.Radius = 8;
+                if (headlessWindow ?? !string.IsNullOrEmpty(uiScriptPath))
+                    options.HeadlessWindow = true;
 
-                var live = new LiveSessionController(new LiveSessionOptions
+                LiveSessionController live = null;
+                UiAutomationRunner uiRunner = null;
+                if (!string.IsNullOrEmpty(uiScriptPath))
+                    uiRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => live?.CurrentPhaseName ?? "Connecting");
+
+                live = new LiveSessionController(new LiveSessionOptions
                 {
                     Host = string.IsNullOrEmpty(host) ? "127.0.0.1" : host,
                     Port = port,
@@ -291,11 +310,12 @@ namespace Mag_ACClient
                     BurstFrameCount = burstFrameCount,
                     BurstOutputDirectory = burstOutputDir,
                     ExitAfterScreenshot = exitAfterScreenshot,
-                    Verbose = options.Verbose
+                    Verbose = options.Verbose,
+                    Automation = uiRunner
                 });
                 live.Attach(options);
                 new TerrainViewer(options).Run();
-                return;
+                return uiRunner != null ? uiRunner.ExitCode : 0;
             }
             if (lightFrom != null)
             {
@@ -318,13 +338,13 @@ namespace Mag_ACClient
                 var parts = dumpTexture.Split(',');
                 var texture = TerrainBuilder.ReadTexture(Convert.ToUInt32(parts[0], 16));
                 PngWriter.Save(parts[1], texture.Width, texture.Height, TextureDecoder.ToRgba(texture));
-                return;
+                return 0;
             }
 
             if (heightAt != null)
             {
                 Console.WriteLine(new TerrainBuilder().GetGroundHeight(options.BlockX, options.BlockY, heightAt.Value.X, heightAt.Value.Y).ToString("F3", CultureInfo.InvariantCulture));
-                return;
+                return 0;
             }
 
             if (spawnSetup != null)
@@ -471,7 +491,19 @@ namespace Mag_ACClient
                 options.Hud = hud;
             }
 
+            UiAutomationRunner offlineRunner = null;
+            if (!string.IsNullOrEmpty(uiScriptPath))
+            {
+                if (headlessWindow ?? true)
+                    options.HeadlessWindow = true;
+                offlineRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => screenMode ?? "Offline");
+                options.OnHostUpdate = (_, ctx) => offlineRunner.Update(ctx);
+            }
+            else if (headlessWindow == true)
+                options.HeadlessWindow = true;
+
             new TerrainViewer(options).Run();
+            return offlineRunner != null ? offlineRunner.ExitCode : 0;
         }
 
         private static Vector3 ParseVector(string value)
