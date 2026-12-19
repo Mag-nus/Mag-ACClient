@@ -1465,16 +1465,12 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.KillerNotification:
                                 if (msg.TryReadEvent(out GameEventKillerNotification killer) && !string.IsNullOrWhiteSpace(killer.Text))
-                                {
                                     hud?.AddChatMessage(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                    hud?.AddScreenNotice(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast));
-                                }
                                 break;
                             case GameEventType.VictimNotification:
                                 if (msg.TryReadEvent(out GameEventVictimNotification victim) && !string.IsNullOrWhiteSpace(victim.Text))
                                 {
                                     hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                    hud?.AddScreenNotice(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Combat));
                                     client.Combat.CancelAttack();
                                     hud?.CancelAttackCharge();
                                 }
@@ -2596,7 +2592,7 @@ namespace Mag_ACClient
                     if (res.Outcome == InventoryOutcome.Busy)
                         EnqueueFeedback("You can only move or use one item at a time");
                     else if (res.Outcome == InventoryOutcome.Refused && res.Error != WeenieError.None)
-                        EnqueueFeedback($"Action refused ({res.Error}).");
+                        EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(res.Error));
                 }
             }, TaskScheduler.Default);
         }
@@ -2616,7 +2612,7 @@ namespace Mag_ACClient
                         else if (res.Outcome == InventoryOutcome.Busy)
                             EnqueueFeedback("You can only move or use one item at a time");
                         else if (res.Error != WeenieError.None)
-                            EnqueueFeedback($"Could not equip item ({res.Error}).");
+                            EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(res.Error));
                     }
                 }
             }, TaskScheduler.Default);
@@ -2630,8 +2626,14 @@ namespace Mag_ACClient
                 if (t.IsCompletedSuccessfully)
                 {
                     var res = t.Result;
-                    if (!res.Succeeded && !string.IsNullOrEmpty(res.Message))
-                        EnqueueFeedback(res.Message);
+                    if (!res.Succeeded)
+                    {
+                        var text = !string.IsNullOrEmpty(res.Message)
+                            ? res.Message
+                            : CombatMessageFormatter.FormatWeenieError(res.Error);
+                        if (!string.IsNullOrEmpty(text))
+                            EnqueueFeedback(text);
+                    }
                 }
             }, TaskScheduler.Default);
         }
@@ -2893,24 +2895,31 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
+            var baseSpellId = spellId & 0xFFFFu;
             var spellTable = DatManager.PortalDat?.SpellTable;
-            if (spellTable == null || !spellTable.Spells.TryGetValue(spellId & 0xFFFFu, out var sb))
+            if (spellTable == null || !spellTable.Spells.TryGetValue(baseSpellId, out var sb))
                 return;
+
+            if (client.Combat.Mode != CombatMode.Magic)
+            {
+                EnqueueFeedback("You are unprepared to cast a spell");
+                return;
+            }
 
             // Server verifies component possession (accounting for Foci and Infused augmentations); client validates target compatibility and casts on the shared UseDone queue.
             if ((sb.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0)
             {
                 var selfId = client.Objects.PlayerId;
                 WatchUseTask(selfId != 0
-                    ? client.ItemUse.CastTargetedSpellAsync(selfId, spellId, shutdownCts.Token)
-                    : client.ItemUse.CastUntargetedSpellAsync(spellId, shutdownCts.Token));
+                    ? client.ItemUse.CastTargetedSpellAsync(selfId, baseSpellId, shutdownCts.Token)
+                    : client.ItemUse.CastUntargetedSpellAsync(baseSpellId, shutdownCts.Token));
                 return;
             }
 
             var targetType = SpellFormulaResolver.GetFormulaTargetType(sb.Formula);
             if (targetType == ItemType.None)
             {
-                WatchUseTask(client.ItemUse.CastUntargetedSpellAsync(spellId, shutdownCts.Token));
+                WatchUseTask(client.ItemUse.CastUntargetedSpellAsync(baseSpellId, shutdownCts.Token));
                 return;
             }
 
@@ -2943,8 +2952,8 @@ namespace Mag_ACClient
                 return;
             }
 
-            EnqueueFeedback($"Casting {sb.Name}");
-            WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, spellId, shutdownCts.Token));
+            EnqueueFeedback($"Casting {sb.Name}", isError: false);
+            WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));
         }
 
         private void RequestUseEndowment()
@@ -3848,7 +3857,7 @@ namespace Mag_ACClient
                 if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveLeftThe_Channel && !string.IsNullOrEmpty(chat.Text))
                     return ($"You have left the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
                 if (string.IsNullOrEmpty(chat.Text))
-                    return (chat.Error.Error != 0 ? chat.Error.Error.ToString() : null, ChatManager.GetChannelColor(ChatMessageType.Combat));
+                    return (chat.Error.Error != 0 ? CombatMessageFormatter.FormatWeenieError(chat.Error.Error) : null, ChatManager.GetChannelColor(ChatMessageType.Combat));
             }
 
             var color = chat.Kind == ChatKind.Error && chatType == ChatMessageType.Broadcast

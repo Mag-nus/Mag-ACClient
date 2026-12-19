@@ -22,6 +22,7 @@ namespace Mag_ACClient.UI.Tests
 
             var candidates = new[]
             {
+                @"D:\Programming\Asheron's Call\ACEmulator\Dats\EoR",
                 @"D:\Programming\Asheron's Call\Dats\EoR",
                 @"C:\Turbine\Asheron's Call"
             };
@@ -466,6 +467,142 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(new UiColor(0, 0, 0, 255), inscrEl.TextColor);
+        }
+
+        [TestMethod]
+        public void RetailHud_Pass1_VendorCloseAndDoubleClickInscriptionSignatureStackEntryAndErrorFormat()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.CharacterName = "+Claude";
+            hud.Layout(1024, 768);
+            var drawList = new UiDrawList();
+
+            // 1. Vendor stock double-click buys immediately; Buy/Sell basket double-click removes with retail chat message; Close button 0x100000D6 is clickable through Type=8 tab container 0x100000B8.
+            hud.Vendor.VendorId = 0x70005678u;
+            hud.Vendor.VendorName = "Renald";
+            hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", UnitValue = 100, StackSize = 1, StockAmount = 5 });
+            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, MaxCount = 10 });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            uint boughtVendor = 0;
+            uint boughtItem = 0;
+            int boughtQty = 0;
+            hud.VendorBuyRequested = (vid, items) =>
+            {
+                boughtVendor = vid;
+                boughtItem = items[0].ObjectId;
+                boughtQty = items[0].Count;
+            };
+
+            var stockList = hud.FindElement(0x100000BDu);
+            Assert.IsNotNull(stockList);
+            var sx = stockList.Bounds.X + 10;
+            var sy = stockList.Bounds.Y + stockList.Bounds.Height / 2;
+            hud.HandleMouseDown(sx, sy);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0u, boughtItem);
+            hud.Update(0.1);
+            hud.HandleMouseDown(sx, sy);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0x70005678u, boughtVendor);
+            Assert.AreEqual(0x8000A001u, boughtItem);
+            Assert.AreEqual(1, boughtQty);
+
+            // Double-click Buy basket item decrements by 1 (retail RemoveProfileFromList 1), then removes when count hits 0, logging "Removing <name> from shopping list".
+            hud.SelectVendorTab(1);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var buyList = hud.FindElement(0x100000C5u);
+            Assert.IsNotNull(buyList);
+            var bx = buyList.Bounds.X + 10;
+            var by = buyList.Bounds.Y + buyList.Bounds.Height / 2;
+            hud.HandleMouseDown(bx, by);
+            hud.HandleMouseUp();
+            hud.Update(0.1);
+            hud.HandleMouseDown(bx, by);
+            hud.HandleMouseUp();
+            Assert.AreEqual(1, hud.Vendor.BuyBasket.Count);
+            Assert.AreEqual(1, hud.Vendor.BuyBasket[0].Count);
+            Assert.IsTrue(hud.Chat.ActiveTab.Lines.Any(e => e.Text.Contains("Removing Mana Potion from shopping list")));
+            hud.Update(0.1);
+            hud.HandleMouseDown(bx, by);
+            hud.HandleMouseUp();
+            hud.Update(0.1);
+            hud.HandleMouseDown(bx, by);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0, hud.Vendor.BuyBasket.Count);
+
+            // Clicking Vendor Close button 0x100000D6 closes the vendor cleanly.
+            var closeBtn = hud.FindElement(0x100000D6u);
+            Assert.IsNotNull(closeBtn);
+            bool closed = false;
+            hud.VendorClosed = () => closed = true;
+            var cx = closeBtn.Bounds.X + closeBtn.Bounds.Width / 2;
+            var cy = closeBtn.Bounds.Y + closeBtn.Bounds.Height / 2;
+            hud.HandleMouseDown(cx, cy);
+            hud.HandleMouseUp();
+            Assert.IsTrue(closed);
+            Assert.IsFalse(hud.Vendor.IsOpen);
+
+            // 2. Adding and removing an inscription updates ScribeName and signature element 0x1000013F immediately without re-examine.
+            hud.CurrentExamine = new AppraisalData
+            {
+                ObjectId = 0x8000B001u,
+                Kind = AppraisalKind.Item,
+                Name = "Silver Ring",
+                IsInscribable = true,
+                CanEditInscription = true
+            };
+            hud.ShowExaminePanel = true;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var inscrEl = hud.FindElement(0x1000013Eu);
+            var sigEl = hud.FindElement(0x1000013Fu);
+            hud.HandleMouseDown(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            Assert.IsTrue(hud.InscriptionFocused);
+            hud.HandleChar('H');
+            hud.HandleChar('i');
+            hud.HandleChar('\r');
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("+Claude", hud.CurrentExamine.ScribeName);
+            Assert.AreEqual("--+Claude", sigEl.Text);
+
+            // Clearing the inscription clears the signature immediately too.
+            hud.HandleMouseDown(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            hud.HandleChar('\b');
+            hud.HandleChar('\b');
+            hud.HandleChar('\r');
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsNull(hud.CurrentExamine.ScribeName);
+            Assert.IsFalse(sigEl.Visible);
+
+            // 3. Toolbar stack split entry selects-all on focus so typing digits replaces cleanly and commits on Enter or world click.
+            hud.TargetName = "Pyreal";
+            hud.SetSelectedItemDetails(0x8000C001u, 500);
+            hud.FocusStackSplitEntry();
+            Assert.IsTrue(hud.StackSplitFocused);
+            hud.HandleChar('2');
+            hud.HandleChar('5');
+            hud.HandleChar('\r');
+            Assert.IsFalse(hud.StackSplitFocused);
+            Assert.AreEqual(25, hud.SelectedStackSplitAmount);
+
+            hud.FocusStackSplitEntry();
+            hud.HandleChar('7');
+            hud.HandleMouseDown(2, 2);
+            Assert.IsFalse(hud.StackSplitFocused);
+            Assert.AreEqual(7, hud.SelectedStackSplitAmount);
+
+            // 4. WeenieError formatting maps spell/use errors to exact retail chat messages (and silent codes to null).
+            Assert.AreEqual("You don't have all the components for this spell.", CombatMessageFormatter.FormatWeenieError(WeenieError.YouDontHaveAllTheComponents));
+            Assert.AreEqual("You don't have enough Mana to cast this spell.", CombatMessageFormatter.FormatWeenieError(WeenieError.YouDontHaveEnoughManaToCast));
+            Assert.AreEqual("You're too busy!", CombatMessageFormatter.FormatWeenieError(WeenieError.YoureTooBusy));
+            Assert.AreEqual("Out of Range!", CombatMessageFormatter.FormatWeenieError(WeenieError.MissileOutOfRange));
+            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.MagicInvalidSpellType));
+            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.None));
         }
     }
 }

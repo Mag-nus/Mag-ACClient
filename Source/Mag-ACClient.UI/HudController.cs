@@ -641,6 +641,14 @@ namespace Mag_ACClient.UI
         private double lastSpellbarClickTime = -10.0;
         private uint lastSpellbarClickSpellId;
         private double lastEndowmentClickTime = -10.0;
+        private double lastVendorStockClickTime = -10.0;
+        private uint lastVendorStockClickId;
+        private double lastVendorBuyClickTime = -10.0;
+        private uint lastVendorBuyClickId;
+        private double lastVendorSellClickTime = -10.0;
+        private uint lastVendorSellClickId;
+        private string stackSplitEditText = string.Empty;
+        private bool stackSplitReplaceOnType;
         private bool chargingAttack;
         private bool chargeFiredAuto;
         private bool cosmeticAutoRepeatBar;
@@ -687,7 +695,8 @@ namespace Mag_ACClient.UI
         public bool ChatFocused { get; set; }
         public bool InscriptionFocused { get; set; }
         public bool BookEditFocused { get; set; }
-        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused;
+        public bool StackSplitFocused { get; set; }
+        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
@@ -989,7 +998,10 @@ namespace Mag_ACClient.UI
                 if (targetItemManaEl != null)
                     targetItemManaEl.Visible = false;
                 if (targetStackEntryEl != null)
+                {
                     targetStackEntryEl.Visible = false;
+                    targetStackEntryEl.Clicked = _ => FocusStackSplitEntry();
+                }
                 if (targetStackSliderEl != null)
                     targetStackSliderEl.Visible = false;
 
@@ -1988,10 +2000,36 @@ namespace Mag_ACClient.UI
                 return;
 
             CurrentExamine.Inscription = edited;
+            CurrentExamine.ScribeName = string.IsNullOrEmpty(edited) ? null : CharacterName;
             InscriptionSubmitted?.Invoke(CurrentExamine.ObjectId, edited);
         }
 
-        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false)
+        public void FocusStackSplitEntry()
+        {
+            if (SelectedItemStackCount < 2)
+                return;
+
+            BlurTextInputs(keepStackSplit: true);
+            stackSplitEditText = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
+            stackSplitReplaceOnType = true;
+            StackSplitFocused = true;
+        }
+
+        private void CommitStackSplitIfEditing()
+        {
+            if (!StackSplitFocused)
+                return;
+
+            StackSplitFocused = false;
+            stackSplitReplaceOnType = false;
+            if (SelectedItemStackCount < 2)
+                return;
+
+            if (int.TryParse(stackSplitEditText, out var parsed) && parsed >= 1)
+                SelectedStackSplitAmount = Math.Clamp(parsed, 1, SelectedItemStackCount);
+        }
+
+        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false)
         {
             if (!keepChat)
                 ChatFocused = false;
@@ -2005,6 +2043,8 @@ namespace Mag_ACClient.UI
                 CommitBookPageIfDirty();
                 BookEditFocused = false;
             }
+            if (!keepStackSplit && StackSplitFocused)
+                CommitStackSplitIfEditing();
         }
 
         private void BindVendorElements(UiElement page)
@@ -2333,6 +2373,28 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            if (StackSplitFocused)
+            {
+                if (key == ChatEditKey.Enter)
+                    CommitStackSplitIfEditing();
+                else if (key == ChatEditKey.Escape)
+                {
+                    StackSplitFocused = false;
+                    stackSplitReplaceOnType = false;
+                }
+                else if (key == ChatEditKey.Backspace)
+                {
+                    if (stackSplitReplaceOnType)
+                    {
+                        stackSplitEditText = string.Empty;
+                        stackSplitReplaceOnType = false;
+                    }
+                    else if (stackSplitEditText.Length > 0)
+                        stackSplitEditText = stackSplitEditText.Substring(0, stackSplitEditText.Length - 1);
+                }
+                return true;
+            }
+
             if (InscriptionFocused)
             {
                 if (key == ChatEditKey.Enter)
@@ -2554,9 +2616,16 @@ namespace Mag_ACClient.UI
             if (updateManaFraction || changedItem)
                 TargetItemManaFraction = manaFraction;
             if (SelectedItemStackCount < 2)
+            {
                 SelectedStackSplitAmount = 1;
+                StackSplitFocused = false;
+            }
             else if (changedItem || changedStack || SelectedStackSplitAmount < 1 || SelectedStackSplitAmount > SelectedItemStackCount)
+            {
                 SelectedStackSplitAmount = SelectedItemStackCount;
+                if (changedItem)
+                    StackSplitFocused = false;
+            }
         }
 
         public void BeginUseTargetMode(uint sourceObjectId, string sourceName, ItemIconSpec sourceIcon)
@@ -3162,6 +3231,7 @@ namespace Mag_ACClient.UI
             // Stack splitter slider interaction when a stack >= 2 is selected.
             if (targetStackSliderEl != null && targetStackSliderEl.Visible && SelectedItemStackCount >= 2 && targetStackSliderEl.Bounds.Contains(x, y))
             {
+                BlurTextInputs();
                 draggingStackSlider = true;
                 UpdateStackSplitFromSliderX(x);
                 return true;
@@ -3196,7 +3266,7 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            // Vendor stock / buy / sell list clicks inside <ENVP> -> 0x10000062.
+            // Vendor stock / buy / sell list clicks & retail double-click buy/remove inside <ENVP> -> 0x10000062.
             if (envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
             {
                 foreach (var (rect, idx) in visibleVendorStockSlots)
@@ -3204,6 +3274,15 @@ namespace Mag_ACClient.UI
                     {
                         BlurTextInputs();
                         Vendor.SelectedStockIndex = idx;
+                        if (idx >= 0 && idx < Vendor.StockItems.Count)
+                        {
+                            var stockId = Vendor.StockItems[idx].ObjectId;
+                            var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= 0.45 && lastVendorStockClickId == stockId;
+                            lastVendorStockClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                            lastVendorStockClickId = stockId;
+                            if (isDouble)
+                                ExecuteVendorBuySelectedStock();
+                        }
                         return true;
                     }
                 foreach (var (rect, idx) in visibleVendorBuySlots)
@@ -3211,6 +3290,21 @@ namespace Mag_ACClient.UI
                     {
                         BlurTextInputs();
                         Vendor.SelectedBuyIndex = idx;
+                        if (idx >= 0 && idx < Vendor.BuyBasket.Count)
+                        {
+                            var entry = Vendor.BuyBasket[idx];
+                            var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= 0.45 && lastVendorBuyClickId == entry.ObjectId;
+                            lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                            lastVendorBuyClickId = entry.ObjectId;
+                            if (isDouble)
+                            {
+                                if (entry.Count > 1)
+                                    entry.Count--;
+                                else
+                                    ClearSelectedBuyBasketItem();
+                                AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                            }
+                        }
                         return true;
                     }
                 foreach (var (rect, idx) in visibleVendorSellSlots)
@@ -3218,6 +3312,18 @@ namespace Mag_ACClient.UI
                     {
                         BlurTextInputs();
                         Vendor.SelectedSellIndex = idx;
+                        if (idx >= 0 && idx < Vendor.SellBasket.Count)
+                        {
+                            var entry = Vendor.SellBasket[idx];
+                            var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= 0.45 && lastVendorSellClickId == entry.ObjectId;
+                            lastVendorSellClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                            lastVendorSellClickId = entry.ObjectId;
+                            if (isDouble)
+                            {
+                                ClearSelectedSellBasketItem();
+                                AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                            }
+                        }
                         return true;
                     }
             }
@@ -3299,7 +3405,7 @@ namespace Mag_ACClient.UI
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
             if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
             {
-                ChatFocused = false;
+                BlurTextInputs();
                 if (IsUseTargetMode && slotHit.Item != null)
                 {
                     var targetId = slotHit.Item.ObjectId;
@@ -3342,7 +3448,7 @@ namespace Mag_ACClient.UI
             var hit = root.HitTest(x, y);
             if (hit == null || hit == root)
             {
-                ChatFocused = false;
+                BlurTextInputs();
                 return false;
             }
 
@@ -3367,9 +3473,11 @@ namespace Mag_ACClient.UI
             if (hit != chatInputBox)
                 ChatFocused = false;
             if (hit != examineInscriptionEl && InscriptionFocused)
-                BlurTextInputs(keepChat: true, keepBook: true);
+                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true);
             if (hit != bookTextEl && BookEditFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true);
+                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true);
+            if (hit != targetStackEntryEl && StackSplitFocused)
+                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true);
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -3641,7 +3749,7 @@ namespace Mag_ACClient.UI
         }
 
         private bool IsTextInputElement(UiElement el) =>
-            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox);
+            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox || el == targetStackEntryEl);
 
         private static UiElement FindHoverTarget(UiElement leaf)
         {
@@ -3683,6 +3791,38 @@ namespace Mag_ACClient.UI
                     RespondToConfirmation(true);
                 else if (c == '\x1B')
                     RespondToConfirmation(false);
+                return true;
+            }
+
+            if (StackSplitFocused)
+            {
+                if (c == '\r' || c == '\n')
+                    CommitStackSplitIfEditing();
+                else if (c == '\x1B')
+                {
+                    StackSplitFocused = false;
+                    stackSplitReplaceOnType = false;
+                }
+                else if (c == '\b')
+                {
+                    if (stackSplitReplaceOnType)
+                    {
+                        stackSplitEditText = string.Empty;
+                        stackSplitReplaceOnType = false;
+                    }
+                    else if (stackSplitEditText.Length > 0)
+                        stackSplitEditText = stackSplitEditText.Substring(0, stackSplitEditText.Length - 1);
+                }
+                else if (char.IsAsciiDigit(c))
+                {
+                    if (stackSplitReplaceOnType)
+                    {
+                        stackSplitEditText = c.ToString();
+                        stackSplitReplaceOnType = false;
+                    }
+                    else if (stackSplitEditText.Length < 7)
+                        stackSplitEditText += c;
+                }
                 return true;
             }
 
@@ -4000,7 +4140,9 @@ namespace Mag_ACClient.UI
             {
                 targetStackEntryEl.Visible = showSplitter;
                 if (showSplitter)
-                    targetStackEntryEl.Text = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
+                    targetStackEntryEl.Text = StackSplitFocused
+                        ? stackSplitEditText + "|"
+                        : Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
             }
             if (targetStackSliderEl != null)
             {
@@ -4718,9 +4860,12 @@ namespace Mag_ACClient.UI
                 spellcastingCaptionEl.Text = caption;
             if (spellcastingCastBtn != null)
             {
-                var state = castEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (spellcastingCastBtn.HasState(state))
-                    spellcastingCastBtn.SetState(state);
+                if (!ReferenceEquals(pressedElement, spellcastingCastBtn))
+                {
+                    var state = castEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
+                    if (spellcastingCastBtn.HasState(state))
+                        spellcastingCastBtn.SetState(state);
+                }
                 spellcastingCastBtn.TooltipText = castTip;
             }
         }
@@ -4858,7 +5003,7 @@ namespace Mag_ACClient.UI
         {
             if (clicked.FromSpellbar)
             {
-                var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= 0.35 && lastSpellbarClickSpellId == clicked.SpellId;
+                var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= 0.45 && lastSpellbarClickSpellId == clicked.SpellId;
                 lastSpellbarClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                 lastSpellbarClickSpellId = clicked.SpellId;
                 EndowmentSelected = false;
@@ -4868,7 +5013,7 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var isBookDouble = hudElapsedSeconds - lastSpellbookClickTime <= 0.35 && lastSpellbookClickSpellId == clicked.SpellId;
+            var isBookDouble = hudElapsedSeconds - lastSpellbookClickTime <= 0.45 && lastSpellbookClickSpellId == clicked.SpellId;
             lastSpellbookClickTime = isBookDouble ? -10.0 : hudElapsedSeconds;
             lastSpellbookClickSpellId = clicked.SpellId;
             SelectedSpellbookSpellId = clicked.SpellId;

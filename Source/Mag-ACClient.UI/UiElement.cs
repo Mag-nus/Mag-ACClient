@@ -53,6 +53,7 @@ namespace Mag_ACClient.UI
             public uint? ImageDrawMode;
             public uint? AlphaMaskTextureId;
             public bool? Visible;
+            public bool? BlocksClicks;
             public float? Alpha;
             public bool? DrawAfterChildren;
             public float? MeterPosition;
@@ -94,6 +95,7 @@ namespace Mag_ACClient.UI
         public bool Visible { get; set; } = true;
         public bool Enabled { get; set; } = true;
         public bool MouseVisible { get; set; } = true;
+        public bool BlocksClicks { get; set; }
         public bool ClipChildren { get; set; }
         public bool Draggable { get; set; }
         public bool DrawAfterChildren { get; set; }
@@ -625,6 +627,7 @@ namespace Mag_ACClient.UI
         private void InitializeVisualState()
         {
             Visible = true;
+            BlocksClicks = false;
             Alpha = 1f;
             DrawAfterChildren = false;
             FillFraction = 1f;
@@ -661,6 +664,10 @@ namespace Mag_ACClient.UI
                     foreach (var child in Children)
                         child.SetState(initialState);
             }
+
+            // Retail tab-host containers (Type 8) without blocks_clicks or self-visuals pass empty-area hits through to lower-Z siblings (e.g. Vendor Close 0x100000D6).
+            if (Type == 8u && !BlocksClicks && ImageTextureId == 0 && string.IsNullOrEmpty(Text) && string.IsNullOrEmpty(TooltipText))
+                MouseVisible = false;
         }
 
         private static void MergeStateIntoVisual(StateVisual target, StateDesc state)
@@ -694,6 +701,9 @@ namespace Mag_ACClient.UI
 
             if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
                 target.Visible = !pHidden.ValueBool;
+
+            if (state.Properties.TryGetValue(0x40u, out var pBlocksClicks))
+                target.BlocksClicks = pBlocksClicks.ValueBool;
 
             if (state.Properties.TryGetValue(0x4Du, out var pAlpha))
                 target.Alpha = Math.Clamp(pAlpha.ValueFloat, 0f, 1f);
@@ -787,6 +797,8 @@ namespace Mag_ACClient.UI
                 AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
             if (sv.Visible.HasValue)
                 Visible = sv.Visible.Value;
+            if (sv.BlocksClicks.HasValue)
+                BlocksClicks = sv.BlocksClicks.Value;
             if (sv.Alpha.HasValue)
                 Alpha = sv.Alpha.Value;
             if (sv.DrawAfterChildren.HasValue)

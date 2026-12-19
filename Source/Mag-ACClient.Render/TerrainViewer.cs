@@ -916,6 +916,7 @@ void main()
             {
                 var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                 var altHeld = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
+                var ctrlHeld = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
                 if (altHeld && key >= Key.Number0 && key <= Key.Number4)
                 {
                     options.Hud.Chat.SelectTab((int)(key - Key.Number0));
@@ -923,7 +924,12 @@ void main()
                 }
                 if (!altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
                 {
-                    options.Hud.ActivateShortcut((int)(key - Key.Number1));
+                    var idx = (int)(key - Key.Number1);
+                    // Retail ID_InputMap_MagicCombat (0x10000005): bare 1..9 casts spellbar quickslots in Magic mode; Ctrl+1..9 still fires toolbar shortcuts.
+                    if (!ctrlHeld && options.Hud.CurrentCombatMode == CombatMode.Magic)
+                        options.Hud.CastSpellBarQuickSlot(idx);
+                    else
+                        options.Hud.ActivateShortcut(idx);
                     return;
                 }
             }
@@ -1047,6 +1053,10 @@ void main()
                         break;
                     case Key.R:
                         options.OnUseSelected?.Invoke();
+                        break;
+                    case Key.T:
+                        if (!inPortalSpace && options.Hud != null && options.Hud.SelectedItemStackCount >= 2)
+                            options.Hud.FocusStackSplitEntry();
                         break;
                     case Key.Keypad0:
                         followCamera.ResetToDefault();

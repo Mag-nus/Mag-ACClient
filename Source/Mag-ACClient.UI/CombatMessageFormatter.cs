@@ -236,5 +236,70 @@ namespace Mag_ACClient.UI
                 $"You will regain 1% of your Vitae once you earn {needed:N0} more experience.";
             return (penaltyPct, needed, text);
         }
+
+        /// <summary>
+        /// Maps a server <see cref="WeenieError"/> to its retail chat feedback text (retail: ClientCommunicationSystem::HandleFailureEvent).
+        /// </summary>
+        public static string FormatWeenieError(WeenieError error)
+        {
+            if (error == WeenieError.None)
+                return null;
+
+            return error switch
+            {
+                WeenieError.YoureTooBusy => "You're too busy!",
+                WeenieError.YouCantJumpWhileInTheAir => "You can't jump while in the air",
+                WeenieError.YouCantDoThatWhileInTheAir => "You can't do that while in the air!",
+                WeenieError.ThatIsNotAValidCommand => "That is not a valid command.",
+                WeenieError.Frozen => "The item is under someone else's control!",
+                WeenieError.Stuck => "You cannot pick that up!",
+                WeenieError.YouAreTooEncumbered => "You are too encumbered to carry that!",
+                WeenieError.ActionCancelled => "Action cancelled!",
+                WeenieError.Dead => "You can't do that... you're dead!",
+                WeenieError.TheContainerIsClosed => "The container is closed!",
+                WeenieError.YouAreTooFatiguedToAttack => "You are too fatigued to attack!",
+                WeenieError.YourAttackMisfired => "Your missile attack misfired!",
+                WeenieError.YouveAttemptedAnImpossibleSpellPath => "You've attempted an impossible spell path!",
+                WeenieError.MagicInvalidSpellType => null,
+                WeenieError.YouDontKnowThatSpell => "You don't know that spell!",
+                WeenieError.IncorrectTargetType => "Incorrect target type",
+                WeenieError.YouDontHaveAllTheComponents => "You don't have all the components for this spell.",
+                WeenieError.YouDontHaveEnoughManaToCast => "You don't have enough Mana to cast this spell.",
+                WeenieError.YourSpellFizzled => "Your spell fizzled.",
+                WeenieError.YourSpellTargetIsMissing => "Your spell's target is missing!",
+                WeenieError.YourProjectileSpellMislaunched => "Your projectile spell mislaunched!",
+                WeenieError.MagicTargetOutOfRange => null,
+                WeenieError.MissileOutOfRange => "Out of Range!",
+                WeenieError.YourSpellCannotBeCastOutside => "Your spell cannot be cast outside",
+                WeenieError.YourSpellCannotBeCastInside => "Your spell cannot be cast inside",
+                WeenieError.YouAreUnpreparedToCastASpell => "You are unprepared to cast a spell",
+                WeenieError.TargetNotAcquired => null,
+                WeenieError.CurrentlyAttacking => null,
+                WeenieError.YouCannotUseThatItem => "You cannot use that item!",
+                WeenieError.YouMustBeInPeaceModeToTrade => "You must be at rest in peace mode to do trade skills.",
+                WeenieError.YourHandsMustBeFree => "Your hands must be free.",
+                WeenieError.YouCannotMergeDifferentStacks => "You cannot merge different stacks!",
+                WeenieError.YouCannotMergeEnchantedItems => "You cannot merge enchanted items!",
+                WeenieError.YouHaveBeenInPKBattleTooRecently => "You have been involved in a player killer battle too recently to do that!",
+                _ => SplitCamelCase(error.ToString())
+            };
+        }
+
+        private static string SplitCamelCase(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+
+            var sb = new StringBuilder(raw.Length + 8);
+            for (var i = 0; i < raw.Length; i++)
+            {
+                var ch = raw[i];
+                if (i > 0 && char.IsUpper(ch) && char.IsLower(raw[i - 1]))
+                    sb.Append(' ');
+                sb.Append(i == 0 ? ch : char.ToLowerInvariant(ch));
+            }
+            sb.Append('.');
+            return sb.ToString();
+        }
     }
 }
