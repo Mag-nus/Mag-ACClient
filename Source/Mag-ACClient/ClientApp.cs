@@ -9,11 +9,13 @@ using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Rendering;
 using Mag_ACClient.Screens;
 using Mag_ACClient.Ui;
+using Mag_ACClient.World;
 
 namespace Mag_ACClient
 {
     /// <summary>
-    /// The client from connecting up to the point of entering the world: it logs in, shows the account's characters, and makes and deletes them.
+    /// The client from connecting to standing in the world: it logs in, shows the account's characters, makes and deletes them, and enters the world
+    /// as one and leaves it again.
     /// It draws into a <see cref="DrawList"/> and knows nothing of the window, so a test can run it.
     /// Everything here runs on the thread that draws. What it asks of the server is a task, which it looks at once a frame and never waits for.
     /// </summary>
@@ -25,18 +27,23 @@ namespace Mag_ACClient
             Failed,
             Characters,
             Creating,
+            InWorld,
         }
 
         private readonly ClientAppOptions options;
         private readonly CharacterListScreen list = new CharacterListScreen();
+        private readonly WorldScreen world = new WorldScreen();
 
         private CharacterCreationScreen creation;
         private GameClient client;
         private Task<GameMessageCharacterList> loggingIn;
         private Task<CharacterIdentity> creating;
         private Task<GameMessageCharacterList> deleting;
+        private Task entering;
+        private Task<GameMessageCharacterList> leaving;
         private GameMessageCharacterList characters;
         private string deletingName;
+        private string enteringName;
 
         private Stage stage;
         private string failure;
@@ -50,6 +57,17 @@ namespace Mag_ACClient
         }
 
         public UiContext Ui { get; }
+
+        /// <summary>
+        /// What the console says on entering the world with no dat files to read the ground from.
+        /// </summary>
+        internal const string NoGround = "No dat files were found, so the ground isn't drawn. Put them beside the program or in a Dats folder there, "
+            + "or name their folder with -dats.";
+
+        /// <summary>
+        /// What the console says when the logout key is pressed while the character touches nothing.
+        /// </summary>
+        internal const string InMidAir = "The character can't log out in mid-air.";
 
         /// <summary>
         /// What the list says under its button when there are no dat files to make a character from.
@@ -66,6 +84,23 @@ namespace Mag_ACClient
         /// The character the list's cursor is on, or 0.
         /// </summary>
         internal uint SelectedCharacterId => list.SelectedId;
+
+        /// <summary>
+        /// What the renderer is to draw of the world behind this frame's <see cref="UiContext.Draw"/>, or null when the world isn't showing.
+        /// </summary>
+        public WorldFrame World => stage == Stage.InWorld ? world.Frame : null;
+
+        /// <summary>
+        /// Whether a character is in the world.
+        /// </summary>
+        internal bool IsInWorld => stage == Stage.InWorld;
+
+        /// <summary>
+        /// The world's screen and the connection, for a test to read.
+        /// </summary>
+        internal WorldScreen WorldScreen => world;
+
+        internal GameClient Client => client;
 
         /// <summary>
         /// Set once the player has asked to leave.
@@ -87,6 +122,9 @@ namespace Mag_ACClient
             creation = null;
             creating = null;
             deleting = null;
+            entering = null;
+            leaving = null;
+            world.Reset();
 
             try
             {
@@ -112,11 +150,19 @@ namespace Mag_ACClient
             Poll();
 
             var window = new Area(new RectF(0, 0, width, height));
-            DrawTopBar(window.Top(40));
+
+            // The world fills the window, with nothing over it but what its own screen writes.
+            if (stage != Stage.InWorld)
+                DrawTopBar(window.Top(40));
+
             var area = window.Rest;
 
             // While the server is asked something, the screen behind shows and can't be used.
-            var busy = creating != null ? "Creating the character" : deleting != null ? "Deleting " + deletingName : null;
+            var busy = creating != null ? "Creating the character"
+                : deleting != null ? "Deleting " + deletingName
+                : entering != null ? "Entering the world as " + enteringName
+                : leaving != null ? "Logging out"
+                : null;
 
             switch (stage)
             {
@@ -133,9 +179,14 @@ namespace Mag_ACClient
                     DrawCharacters(area, busy != null);
                     break;
 
-                default:
+                case Stage.Creating:
                     Ui.Enabled = busy == null;
                     DrawCreation(area, busy != null);
+                    break;
+
+                case Stage.InWorld:
+                    Ui.Enabled = busy == null;
+                    DrawWorld(area, busy != null);
                     break;
             }
 
@@ -216,9 +267,61 @@ namespace Mag_ACClient
                 }
             }
 
-            var atCharacters = stage == Stage.Characters || stage == Stage.Creating;
-            if (atCharacters && creating == null && deleting == null && client.Session.Completion.IsCompleted)
+            if (entering != null && entering.IsCompleted)
+            {
+                var task = entering;
+                entering = null;
+
+                if (task.IsCompletedSuccessfully)
+                {
+                    notice = null;
+                    stage = Stage.InWorld;
+
+                    if (options.Physics == null)
+                        world.Tell(NoGround);
+                }
+                else
+                {
+                    Notify($"{enteringName} couldn't enter the world: {Describe(task)}", isError: true);
+                }
+            }
+
+            if (leaving != null && leaving.IsCompleted)
+            {
+                var task = leaving;
+                leaving = null;
+                world.Reset();
+
+                // retail: the client is back at its character list, on the same connection.
+                if (task.IsCompletedSuccessfully)
+                {
+                    characters = task.Result;
+                    stage = Stage.Characters;
+                }
+                else
+                {
+                    Fail(Describe(task));
+                }
+            }
+
+            if (client == null)
+                return;
+
+            // Nothing limits how many of the server's messages wait to be read, so they are read every frame.
+            // What the character hears goes into the console, and the rest has no window to show it yet.
+            while (client.Messages.TryRead(out var message))
+            {
+                if (ChatMessage.TryRead(message, out var chat))
+                    world.Hear(chat, client.Session.CharacterId);
+            }
+
+            var loggedIn = stage == Stage.Characters || stage == Stage.Creating || stage == Stage.InWorld;
+            var asking = creating != null || deleting != null || entering != null || leaving != null;
+            if (loggedIn && !asking && client.Session.Completion.IsCompleted)
+            {
+                world.Reset();
                 Fail("The connection to the server was lost.");
+            }
         }
 
         private void DrawTopBar(RectF bar)
@@ -263,6 +366,10 @@ namespace Mag_ACClient
 
             switch (action)
             {
+                case CharacterListAction.Enter:
+                    Enter(list.SelectedId);
+                    break;
+
                 case CharacterListAction.Create:
                     creation = new CharacterCreationScreen(CharacterCreator.From(options.Physics, options.Random), characters.HasThroneOfDestiny);
                     stage = Stage.Creating;
@@ -306,15 +413,53 @@ namespace Mag_ACClient
             }
         }
 
-        private void Delete(uint characterId)
+        private void DrawWorld(RectF area, bool busy)
         {
-            deletingName = "the character";
+            var action = world.Draw(Ui, area, client);
 
+            if (action != WorldAction.LogOut || busy)
+                return;
+
+            // retail: gmGamePlayUI::UseTime logs a character off only while it touches something, and asks for no confirmation.
+            // A character the client doesn't move, or one with no body yet, isn't known to be in the air.
+            var motion = client.Motion;
+
+            if (motion.IsAvailable && motion.Position != null && !motion.IsInContact)
+                world.Tell(InMidAir);
+            else
+                leaving = client.LeaveWorldAsync();
+        }
+
+        private void Enter(uint characterId)
+        {
+            enteringName = NameOf(characterId);
+            notice = null;
+            world.Reset();
+
+            try
+            {
+                entering = client.EnterWorldAsync(characterId);
+            }
+            catch (InvalidOperationException e)
+            {
+                Notify($"{enteringName} couldn't enter the world: {e.Message}", isError: true);
+            }
+        }
+
+        private string NameOf(uint characterId)
+        {
             foreach (var character in characters.Characters)
             {
                 if (character.Id == characterId)
-                    deletingName = character.Name;
+                    return character.Name;
             }
+
+            return "the character";
+        }
+
+        private void Delete(uint characterId)
+        {
+            deletingName = NameOf(characterId);
 
             try
             {

@@ -88,16 +88,25 @@ void main()
         }
 
         /// <summary>
-        /// Draws the list into whatever is bound to be drawn into.
+        /// Fills whatever is bound to be drawn into with one color, which starts a frame.
         /// </summary>
         /// <param name="width">The target's width in pixels.</param>
-        /// <param name="scale">How many pixels one of the list's units is.</param>
-        public void Render(DrawList list, int width, int height, float scale, Color background)
+        public void Clear(int width, int height, Color background)
         {
             gl.Viewport(0, 0, (uint)width, (uint)height);
             gl.Disable(EnableCap.ScissorTest);
             gl.ClearColor(background.R / 255f, background.G / 255f, background.B / 255f, 1);
             gl.Clear(ClearBufferMask.ColorBufferBit);
+        }
+
+        /// <summary>
+        /// Draws the list into whatever is bound to be drawn into, over what is there.
+        /// </summary>
+        /// <param name="width">The target's width in pixels.</param>
+        /// <param name="scale">How many pixels one of the list's units is.</param>
+        public void Render(DrawList list, int width, int height, float scale)
+        {
+            gl.Viewport(0, 0, (uint)width, (uint)height);
 
             gl.Enable(EnableCap.Blend);
             gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);

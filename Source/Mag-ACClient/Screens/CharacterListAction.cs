@@ -8,6 +8,11 @@ namespace Mag_ACClient.Screens
     internal enum CharacterListAction
     {
         None,
+
+        /// <summary>
+        /// Enter the world as the selected character.
+        /// </summary>
+        Enter,
         Create,
 
         /// <summary>

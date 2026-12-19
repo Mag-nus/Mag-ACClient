@@ -62,9 +62,13 @@ namespace Mag_ACClient.Screens
 
             var buttons = new Area(column.Right(210, Theme.Gap * 2));
 
-            // Entering the world is the next thing this client learns, so the button is here and can't be pressed yet.
-            ui.Button("enter", buttons.Top(Theme.ButtonHeight + 6, 4), "Enter world", enabled: false, kind: ButtonKind.Primary);
-            ui.Label(buttons.Top(20, Theme.Gap * 2), "Not in this build yet", ui.Fonts.Small, Theme.Warning, Align.Center);
+            // A character that waits to be deleted can't be played.
+            var playable = selected != null && selected.Value.SecondsGreyedOut == 0;
+            if (ui.Button("enter", buttons.Top(Theme.ButtonHeight + 6, Theme.Gap * 2), "Enter world", enabled: playable, kind: ButtonKind.Primary)
+                || (playable && ui.Enabled && ui.Input.Take(UiKey.Enter)))
+            {
+                action = CharacterListAction.Enter;
+            }
 
             var full = list.Characters.Count >= list.SlotCount;
             if (ui.Button("create", buttons.Top(Theme.ButtonHeight, 4), "New character", enabled: !full && creationProblem == null))

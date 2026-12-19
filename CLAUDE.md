@@ -43,10 +43,12 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 ## The graphical client
 
 - What a screen shows of the game (heritages, skills, towns, costs) is read from the dat files at run time. None of it is kept in the repo.
-- A screen draws into a `DrawList` and never calls OpenGL, so it runs in a test. Only `Rendering/GlRenderer` and `ClientWindow` touch the graphics card, on the thread that owns the context.
+- A screen draws into a `DrawList`, and `World/` builds the world's view as a `WorldFrame`. Neither calls OpenGL, so both run in a test. Only `Rendering/GlRenderer`, `Rendering/WorldRenderer` and `ClientWindow` touch the graphics card, on the thread that owns the context.
 - The renderer keeps to what OpenGL ES 3.0 has.
 - A screen is laid out in units, not pixels. `ClientWindow.PixelsPerUnit` is the display's scale, and the fonts are drawn at that many pixels, so nothing is stretched.
 - Rules a screen enforces (credits, costs, the name's form, what the request carries) are retail's and live in `Source/Mag-ACClient.Core/Creation/`, for any client to use.
+- The console takes no command retail doesn't have. A typed line goes to `Chat.Submit`, and nothing catches it first: no `/quit`, `/logout` or `/script` as the terminal client has.
+- Keys are retail's: the dat's default keymap (`0x14000000`) says which action a key is, and the decompilation says what the action does.
 
 ## Docs
 

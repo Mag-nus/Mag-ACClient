@@ -5,6 +5,7 @@ using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
@@ -204,6 +205,48 @@ namespace Mag_ACClient.Core.Movement
         {
             lock (gate)
                 return objects.TryGetValue(objectId, out var known) ? known.Body.Position : null;
+        }
+
+        /// <summary>
+        /// Lists every object that has a place of its own in the world, the character among them, as it is this moment.
+        /// What is carried, worn or wielded is left out.
+        /// </summary>
+        public void ReadBodies(List<SceneBody> into)
+        {
+            lock (gate)
+            {
+                foreach (var pair in objects)
+                {
+                    var body = pair.Value.Body;
+
+                    if (pair.Value.HolderId == 0 && body.Position.IsInWorld)
+                        into.Add(new SceneBody(pair.Key, body.Position, body.GetRadius(), body.GetHeight()));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The ground of a landblock, or null if the dat file has none there.
+        /// </summary>
+        /// <param name="landblock">Its number, as <see cref="WorldPosition.Landblock"/> gives it.</param>
+        public TerrainPatch ReadTerrain(uint landblock)
+        {
+            var landblockId = landblock << 16 | 0xFFFF;
+
+            lock (gate)
+            {
+                if (world == null)
+                    return null;
+
+                if (landblocks.TryGetValue(landblockId, out var loaded))
+                    return TerrainPatch.From(loaded);
+
+                if (!physics.Data.CellDat.AllFiles.ContainsKey(landblockId))
+                    return null;
+
+                // Only the ground is wanted, so this one is made without its buildings and objects, and isn't kept.
+                return TerrainPatch.From(new Landblock(world, physics.Data.CellDat.ReadFromDat<CellLandblock>(landblockId)));
+            }
         }
 
         /// <summary>

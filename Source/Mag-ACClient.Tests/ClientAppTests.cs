@@ -189,6 +189,7 @@ namespace Mag_ACClient.Tests
                 Random = new Random(1),
                 CreateClientOptions = () => new GameClientOptions
                 {
+                    Physics = physics,
                     Session = new ClientSessionOptions
                     {
                         Connection = new ClientConnectionOptions { Host = "127.0.0.1", Port = server.Port, Account = ScriptedServer.Account, Password = ScriptedServer.Password },

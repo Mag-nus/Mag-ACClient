@@ -4,7 +4,7 @@ A client for Asheron's Call, written in C#, for connecting to [ACEmulator (ACE)]
 
 It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, the network protocol, and the physics that moves a character.
 
-> **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Movement hasn't been tried against a live server yet. The graphical client logs in, lists an account's characters, and makes and deletes them; it doesn't enter the world yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
+> **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Movement hasn't been tried against a live server yet. The graphical client logs in, lists an account's characters, makes and deletes them, and enters the world, where it shows the ground and the objects around the character as plain shapes, with a console; nothing moves the character yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
 
 ## Design principle
 
@@ -33,7 +33,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. It runs a Lua script too. |
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the Core tests' helpers |
-| `Source/Mag-ACClient/` | The graphical client, on Silk.NET and OpenGL: logging in, the character list, character creation and deleting a character. Its screens are its own design, in `Screens/`; `Ui/` has the widgets and `Rendering/` draws them. The font in `Fonts/` is Liberation Sans, under the licence beside it. |
+| `Source/Mag-ACClient/` | The graphical client, on Silk.NET and OpenGL: logging in, the character list, character creation, deleting a character, and the world with its console. Its screens are its own design, in `Screens/`; `Ui/` has the widgets, `World/` builds the view of the world and `Rendering/` draws both. The font in `Fonts/` is Liberation Sans, under the licence beside it. |
 | `Source/Mag-ACClient.Tests/` | Tests for it, which use the Core tests' helpers: the screens against a scripted server with no window, and a picture of each drawn off-screen |
 | `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, and scripts for trying a server or a build in `testing/`. `docs/Scripting.md` lists what a script can do. |
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |

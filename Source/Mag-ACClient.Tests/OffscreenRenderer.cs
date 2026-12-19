@@ -6,6 +6,7 @@ using Silk.NET.Windowing;
 
 using Mag_ACClient.Rendering;
 using Mag_ACClient.Ui;
+using Mag_ACClient.World;
 
 namespace Mag_ACClient.Tests
 {
@@ -19,12 +20,14 @@ namespace Mag_ACClient.Tests
         private readonly IWindow window;
         private readonly GL gl;
         private readonly GlRenderer renderer;
+        private readonly WorldRenderer worldRenderer;
 
         private OffscreenRenderer(IWindow window)
         {
             this.window = window;
             gl = GL.GetApi(window);
             renderer = new GlRenderer(gl);
+            worldRenderer = new WorldRenderer(gl);
             window.GLContext.Clear();
         }
 
@@ -55,20 +58,30 @@ namespace Mag_ACClient.Tests
 
         /// <param name="width">In pixels, as is the height.</param>
         /// <param name="scale">How many pixels one of the list's units is.</param>
+        /// <param name="world">The world to draw behind the list, as the client's window does, or null for none.</param>
         /// <returns>Four bytes a pixel, row by row from the top.</returns>
-        public byte[] Render(DrawList list, int width, int height, float scale = 1)
+        public byte[] Render(DrawList list, int width, int height, float scale = 1, WorldFrame world = null)
         {
             window.GLContext.MakeCurrent();
 
             var target = gl.GenFramebuffer();
             var texture = gl.GenTexture();
+            var depth = gl.GenRenderbuffer();
 
             gl.BindTexture(TextureTarget.Texture2D, texture);
             gl.TexImage2D(TextureTarget.Texture2D, 0, InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
             gl.BindFramebuffer(FramebufferTarget.Framebuffer, target);
             gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, texture, 0);
+            gl.BindRenderbuffer(RenderbufferTarget.Renderbuffer, depth);
+            gl.RenderbufferStorage(RenderbufferTarget.Renderbuffer, InternalFormat.DepthComponent24, (uint)width, (uint)height);
+            gl.FramebufferRenderbuffer(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, RenderbufferTarget.Renderbuffer, depth);
 
-            renderer.Render(list, width, height, scale, Theme.Background);
+            renderer.Clear(width, height, world != null ? world.Sky : Theme.Background);
+
+            if (world != null)
+                worldRenderer.Render(world, width, height);
+
+            renderer.Render(list, width, height, scale);
 
             var bottomUp = new byte[width * height * 4];
             fixed (byte* pixels = bottomUp)
@@ -77,6 +90,7 @@ namespace Mag_ACClient.Tests
             gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
             gl.DeleteFramebuffer(target);
             gl.DeleteTexture(texture);
+            gl.DeleteRenderbuffer(depth);
             window.GLContext.Clear();
 
             // OpenGL's first row is the bottom one.
@@ -90,6 +104,7 @@ namespace Mag_ACClient.Tests
         public void Dispose()
         {
             window.GLContext.MakeCurrent();
+            worldRenderer.Dispose();
             renderer.Dispose();
             window.Dispose();
         }

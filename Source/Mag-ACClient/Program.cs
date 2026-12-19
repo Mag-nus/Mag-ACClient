@@ -26,7 +26,7 @@ So far it logs in, lists the account's characters, and makes and deletes them. I
   -port, -p <port>           The server's port. 9000 if not given.
   -account, -a <name>        The account.
   -password, -P <password>   Its password. -v, the retail client's, does the same.
-  -dats <folder>             The game's dat files, which making a character takes. If not given, the program's own folder or Dats inside it.
+  -dats <folder>             The game's dat files, which making a character and drawing the ground take. If not given, the program's own folder or Dats inside it.
   -outport, -q <port>        The local UDP port.
   -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
   -log-level <level>         What is logged to the console: trace, debug, information, warning, error, critical or none. Warning if not given.";

@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Physics.Common;
 using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core
@@ -32,9 +34,35 @@ namespace Mag_ACClient.Core
         public WorldPosition? Position => world?.Read(body => (WorldPosition?)body.Position);
 
         /// <summary>
+        /// Adds every object that has a place of its own in the world to a list, as the client's physics has it this moment.
+        /// Nothing is added when the client can't move its character: <see cref="ObjectTable"/> then has where the server last put each.
+        /// </summary>
+        public void ReadBodies(List<SceneBody> into)
+        {
+            world?.ReadBodies(into);
+        }
+
+        /// <summary>
+        /// The ground of a landblock, or null if there is none there or the client has no dat files.
+        /// It reads the dat file, so ask once for each landblock and keep the answer.
+        /// </summary>
+        /// <param name="landblock">Its number, as <see cref="WorldPosition.Landblock"/> gives it.</param>
+        public TerrainPatch ReadTerrain(uint landblock)
+        {
+            return world?.ReadTerrain(landblock);
+        }
+
+        /// <summary>
         /// Whether the character stands on something it can walk on.
         /// </summary>
         public bool IsOnGround => world != null && world.Read(CharacterWorld.IsOnGround);
+
+        /// <summary>
+        /// Whether the character touches something, walkable or not.
+        /// False in the air, and also when the client doesn't move its character or the character has no body yet, and so it isn't known.<para />
+        /// retail: gmGamePlayUI::UseTime lets a character log off only when this is so.
+        /// </summary>
+        public bool IsInContact => world != null && world.Read(body => body.TransientState.HasFlag(TransientStateFlags.Contact));
 
         /// <summary>
         /// Whether the character is doing anything but standing, whoever has it do so.

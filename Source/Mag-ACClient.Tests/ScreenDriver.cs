@@ -100,10 +100,15 @@ namespace Mag_ACClient.Tests
             Frame();
         }
 
-        public void Press(UiKey key)
+        public void Press(UiKey key, bool shift = false, bool control = false)
         {
+            input.Shift = shift;
+            input.Control = control;
             input.Keys.Add(key);
             Frame();
+
+            input.Shift = false;
+            input.Control = false;
         }
     }
 }

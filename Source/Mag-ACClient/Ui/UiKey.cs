@@ -10,6 +10,7 @@ namespace Mag_ACClient.Ui
         Enter,
         Escape,
         Backspace,
+        Delete,
         Tab,
         Up,
         Down,

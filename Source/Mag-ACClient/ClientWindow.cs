@@ -17,6 +17,11 @@ namespace Mag_ACClient
     /// </summary>
     internal static unsafe class ClientWindow
     {
+        // retail: CInputManager takes how soon and how fast a held key repeats from Windows' keyboard settings.
+        // These are what its sums give for Windows' own defaults.
+        private const double KeyRepeatDelay = 0.5;
+        private const double KeyRepeatInterval = 1 / 30.0;
+
         // The window's first size, in the screens' units.
         private const int StartWidth = 1280;
         private const int StartHeight = 820;
@@ -27,16 +32,21 @@ namespace Mag_ACClient
             windowOptions.Title = "Mag-ACClient";
             windowOptions.Size = new Vector2D<int>(StartWidth, StartHeight);
             windowOptions.VSync = true;
+            windowOptions.PreferredDepthBufferBits = 24;
             // Desktop OpenGL 3.3, which has all of OpenGL ES 3.0 that the renderer keeps to.
             windowOptions.API = new GraphicsAPI(ContextAPI.OpenGL, ContextProfile.Core, ContextFlags.ForwardCompatible, new APIVersion(3, 3));
 
             var input = new InputState();
             var clock = Stopwatch.StartNew();
             GlRenderer renderer = null;
+            WorldRenderer worldRenderer = null;
             ClientApp app = null;
             // How many pixels one of the screens' units is, and whether to work it out again.
             var scale = 1f;
             var scaleMayHaveChanged = false;
+            // The key that is held, if it is one that repeats, and when it next does.
+            UiKey? held = null;
+            var heldRepeatsAt = 0.0;
 
             using (var window = Window.Create(windowOptions))
             {
@@ -46,6 +56,7 @@ namespace Mag_ACClient
                     GrowForDisplay(window, scale);
 
                     renderer = new GlRenderer(GL.GetApi(window));
+                    worldRenderer = new WorldRenderer(GL.GetApi(window));
                     app = new ClientApp(options, new UiContext(new FontSet(scale)));
                     app.Connect();
 
@@ -56,8 +67,25 @@ namespace Mag_ACClient
                         keyboard.KeyChar += (_, character) => input.Typed.Add(character);
                         keyboard.KeyDown += (_, key, _) =>
                         {
+                            SetModifier(input, key, true);
+
+                            // retail: the dat's keymap gives Control+V and Shift+Insert to pasting.
+                            if ((key == Key.V && input.Control) || (key == Key.Insert && input.Shift))
+                                Paste(input, keyboard);
+
                             if (ToUiKey(key) is UiKey known)
+                            {
                                 input.Keys.Add(known);
+                                held = Repeats(known) ? known : null;
+                                heldRepeatsAt = clock.Elapsed.TotalSeconds + KeyRepeatDelay;
+                            }
+                        };
+                        keyboard.KeyUp += (_, key, _) =>
+                        {
+                            SetModifier(input, key, false);
+
+                            if (ToUiKey(key) == held)
+                                held = null;
                         };
                     }
 
@@ -92,6 +120,16 @@ namespace Mag_ACClient
 
                 // A window that is moved or resized may have gone to a display with another scale.
                 window.Move += _ => scaleMayHaveChanged = true;
+                window.FocusChanged += hasFocus =>
+                {
+                    // A key let go while another window has the keyboard is never heard of, so none is held when this one loses it.
+                    if (!hasFocus)
+                    {
+                        held = null;
+                        input.Shift = false;
+                        input.Control = false;
+                    }
+                };
                 window.FramebufferResize += _ => scaleMayHaveChanged = true;
 
                 window.Render += _ =>
@@ -99,23 +137,39 @@ namespace Mag_ACClient
                     if (scaleMayHaveChanged)
                     {
                         scaleMayHaveChanged = false;
-                        var now = PixelsPerUnit(window);
+                        var measured = PixelsPerUnit(window);
 
-                        if (now != scale)
+                        if (measured != scale)
                         {
                             // The letters are drawn again at the new size, so that they stay sharp.
-                            scale = now;
+                            scale = measured;
                             app.Ui.Fonts = new FontSet(scale);
                             renderer.ForgetImages();
                         }
                     }
 
+                    // A key that is held is pressed again and again, as the system's own text fields have it.
+                    var now = clock.Elapsed.TotalSeconds;
+
+                    if (held != null && now >= heldRepeatsAt)
+                    {
+                        // One a frame at most, so that a frame that took long isn't followed by a burst.
+                        input.Keys.Add(held.Value);
+                        heldRepeatsAt = Math.Max(heldRepeatsAt + KeyRepeatInterval, now);
+                    }
+
                     // The screens are laid out in units, which a dense or a scaled display has more than one pixel to each of.
                     var pixels = window.FramebufferSize;
-                    app.Frame(input, pixels.X / scale, pixels.Y / scale, clock.Elapsed.TotalSeconds);
+                    app.Frame(input, pixels.X / scale, pixels.Y / scale, now);
                     input.EndFrame();
 
-                    renderer.Render(app.Ui.Draw, pixels.X, pixels.Y, scale, Theme.Background);
+                    var world = app.World;
+                    renderer.Clear(pixels.X, pixels.Y, world != null ? world.Sky : Theme.Background);
+
+                    if (world != null)
+                        worldRenderer.Render(world, pixels.X, pixels.Y);
+
+                    renderer.Render(app.Ui.Draw, pixels.X, pixels.Y, scale);
 
                     if (app.WantsToQuit)
                         window.Close();
@@ -125,6 +179,7 @@ namespace Mag_ACClient
                 {
                     // Tells the server the client is going, and doesn't hold the window open long for it.
                     app?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
+                    worldRenderer?.Dispose();
                     renderer?.Dispose();
                 };
 
@@ -204,6 +259,42 @@ namespace Mag_ACClient
             }
         }
 
+        // The keys that move through text or take it away repeat. Enter, Escape and Tab are pressed once however long they are held.
+        private static bool Repeats(UiKey key)
+        {
+            return key != UiKey.Enter && key != UiKey.Escape && key != UiKey.Tab;
+        }
+
+        // retail: the dat's keymap names only the left Shift as its modifier. Either is taken here.
+        private static void SetModifier(InputState input, Key key, bool isDown)
+        {
+            if (key == Key.ShiftLeft || key == Key.ShiftRight)
+                input.Shift = isDown;
+            else if (key == Key.ControlLeft || key == Key.ControlRight)
+                input.Control = isDown;
+        }
+
+        // What is on the clipboard goes in as if it were typed, without its line ends.
+        private static void Paste(InputState input, IKeyboard keyboard)
+        {
+            string text;
+
+            try
+            {
+                text = keyboard.ClipboardText;
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            foreach (var c in text ?? "")
+            {
+                if (!char.IsControl(c))
+                    input.Typed.Add(c);
+            }
+        }
+
         private static UiKey? ToUiKey(Key key)
         {
             switch (key)
@@ -212,6 +303,7 @@ namespace Mag_ACClient
                 case Key.KeypadEnter: return UiKey.Enter;
                 case Key.Escape: return UiKey.Escape;
                 case Key.Backspace: return UiKey.Backspace;
+                case Key.Delete: return UiKey.Delete;
                 case Key.Tab: return UiKey.Tab;
                 case Key.Up: return UiKey.Up;
                 case Key.Down: return UiKey.Down;

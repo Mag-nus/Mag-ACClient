@@ -32,6 +32,12 @@ namespace Mag_ACClient.Ui
         public float Wheel;
 
         /// <summary>
+        /// Whether a Shift key is held, and likewise a Control key.
+        /// </summary>
+        public bool Shift;
+        public bool Control;
+
+        /// <summary>
         /// The characters typed, in order.
         /// </summary>
         public List<char> Typed { get; } = new List<char>();
