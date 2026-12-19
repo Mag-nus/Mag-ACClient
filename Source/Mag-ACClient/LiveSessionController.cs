@@ -1918,12 +1918,15 @@ namespace Mag_ACClient
                 if (sc.ObjectId != 0 && client.Objects.TryGet(sc.ObjectId, out var scObj))
                 {
                     var w = scObj.Weenie;
+                    var isSelfPack = sc.ObjectId == playerId;
                     hudShortcuts.Add(new HudShortcutEntry
                     {
                         SlotIndex = (int)sc.Index,
                         ObjectId = sc.ObjectId,
                         Name = w.Name ?? $"Item 0x{sc.ObjectId:X8}",
-                        Icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                        Icon = isSelfPack
+                            ? new ItemIconSpec(0, IsPlayer: true)
+                            : new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                         StackCount = Math.Max(1, (int)scObj.StackSize)
                     });
                 }
@@ -2868,6 +2871,13 @@ namespace Mag_ACClient
                             var sourceId = hud.UseTarget.Value.SourceObjectId;
                             hud.CancelUseTargetMode();
                             RequestUseWithTarget(sourceId, sc.ObjectId);
+                        }
+                        else if (hud != null && (sc.ObjectId == client.Objects.PlayerId
+                            || (client.Objects.TryGet(sc.ObjectId, out var scPack) && ObjectTable.IsContainerObject(scPack) && IsObjectOwnedByPlayer(sc.ObjectId))))
+                        {
+                            hud.ShowPanelsDock = true;
+                            hud.SelectTab(HudPanelTab.Inventory);
+                            hud.SelectInventoryContainer(sc.ObjectId);
                         }
                         else
                             RequestUse(sc.ObjectId);

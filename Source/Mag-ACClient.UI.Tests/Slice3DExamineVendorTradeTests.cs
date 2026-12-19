@@ -366,5 +366,106 @@ namespace Mag_ACClient.UI.Tests
             hud.FindElement(0x1000008Bu).Clicked(hud.FindElement(0x1000008Bu));
             Assert.IsTrue(tradeCloseFired);
         }
+
+        [TestMethod]
+        public void RetailHud_Wave3Polish_EnvSizeHotbarMainPackIndiBookAuthorAndInscriptionColor()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            Assert.IsTrue(hud.RetailLayoutsLoaded);
+            hud.Layout(1280, 720);
+            var drawList = new UiDrawList();
+
+            // 1. Vendor <ENVP> does not shrink across repeated frames.
+            hud.Vendor.VendorId = 0x70001234u;
+            hud.Vendor.VendorName = "Barkeeper";
+            var envPanel = hud.FindElement(0x100005FDu);
+            var initialW = envPanel.AuthoredWidth;
+            var initialH = envPanel.AuthoredHeight;
+            for (var f = 0; f < 10; f++)
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(initialW, envPanel.AuthoredWidth);
+            Assert.AreEqual(initialH, envPanel.AuthoredHeight);
+            Assert.IsTrue(envPanel.Bounds.Width >= 600 && envPanel.Bounds.Height >= 110);
+
+            // 2. Empty hotbar slots keep ItemSlotNumeralId hidden (no white corner overlay).
+            var firstShortcutHost = hud.FindElement(0x100001A7u);
+            Assert.IsNotNull(firstShortcutHost);
+            Assert.IsTrue(firstShortcutHost.Children.Count > 0);
+            var numeralOverlay = firstShortcutHost.Children[0].FindById(UiElement.ItemSlotNumeralId);
+            Assert.IsNotNull(numeralOverlay);
+            Assert.IsFalse(numeralOverlay.Visible);
+
+            // 3. Main Backpack icon can be dragged onto a toolbar shortcut (and not dropped on 3D world).
+            hud.SetInventoryContents(0x5000000Fu, null, null, null);
+            hud.CharacterName = "+Claude";
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Inventory);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var mainPackSlot = hud.FindElement(0x100001C9u).Children[0];
+            var shortcutSlot = firstShortcutHost.Children[0];
+            uint droppedShortcutObj = 0;
+            int droppedShortcutIdx = -1;
+            hud.ItemDroppedOnShortcut = (p, idx) =>
+            {
+                droppedShortcutObj = p.Item.ObjectId;
+                droppedShortcutIdx = idx;
+            };
+            hud.HandleMouseDown(mainPackSlot.Bounds.X + 4, mainPackSlot.Bounds.Y + 4);
+            hud.HandleMouseMove(shortcutSlot.Bounds.X + 4, shortcutSlot.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0x5000000Fu, droppedShortcutObj);
+            Assert.AreEqual(0, droppedShortcutIdx);
+
+            // Dragging a Main Pack shortcut off the toolbar still fires ShortcutRemoved.
+            hud.SetToolbarShortcuts(new[] { new HudShortcutEntry { SlotIndex = 0, ObjectId = 0x5000000Fu, Name = "+Claude" } });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            int removedSlot = -1;
+            hud.ShortcutRemoved = idx => removedSlot = idx;
+            hud.HandleMouseDown(shortcutSlot.Bounds.X + 4, shortcutSlot.Bounds.Y + 4);
+            hud.HandleMouseMove(10, 10);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0, removedSlot);
+
+            // 4. Clicking an <INDI> lamp clears the pressed green dashed border (child 0x100000F2) on MouseUp.
+            var buffsLamp = hud.FindElement(0x100000F5u);
+            var pressedBorderChild = buffsLamp.FindById(0x100000F2u);
+            Assert.IsNotNull(pressedBorderChild);
+            hud.HandleMouseMove(buffsLamp.Bounds.X + 4, buffsLamp.Bounds.Y + 4);
+            hud.HandleMouseDown(buffsLamp.Bounds.X + 4, buffsLamp.Bounds.Y + 4);
+            Assert.AreEqual(0x0600749Bu, pressedBorderChild.ImageTextureId);
+            hud.HandleMouseUp();
+            hud.HandleMouseMove(0, 0);
+            Assert.AreEqual(0u, pressedBorderChild.ImageTextureId);
+
+            // 5. Book author signature renders in footer element 0x10000473 as "- Author".
+            hud.OpenBook(0x80003001u, "Journal", maxPages: 5, maxCharsPerPage: 1000, playerId: 0x5000000Fu, new[]
+            {
+                new BookPageEntry { AuthorId = 0x5000000Fu, AuthorName = "Alduressa", Text = "Page text", Loaded = true }
+            });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("- Alduressa", hud.FindElement(0x10000473u).Text);
+
+            // 6. Examine Inscription keeps black ink (0xFF000000) on parchment even when hovered and clicked.
+            hud.CurrentExamine = new AppraisalData
+            {
+                ObjectId = 0x80002001u,
+                Kind = AppraisalKind.Item,
+                Name = "Silver Ring",
+                IsInscribable = true,
+                CanEditInscription = true,
+                Inscription = "Forged"
+            };
+            hud.ShowExaminePanel = true;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var inscrEl = hud.FindElement(0x1000013Eu);
+            hud.HandleMouseMove(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
+            hud.HandleMouseDown(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(new UiColor(0, 0, 0, 255), inscrEl.TextColor);
+        }
     }
 }

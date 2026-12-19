@@ -134,6 +134,7 @@ namespace Mag_ACClient.UI
         private const uint BookPrevBtnId = 0x10000114u;
         private const uint BookNextBtnId = 0x10000115u;
         private const uint BookPageMenuId = 0x10000470u;
+        private const uint BookAuthorId = 0x10000473u;
         private const uint BookPageNumberId = 0x1000047Bu;
 
         // Retail Vendor panel (<ENVP> -> 0x10000062).
@@ -554,6 +555,7 @@ namespace Mag_ACClient.UI
         private UiElement bookPrevBtn;
         private UiElement bookNextBtn;
         private UiElement bookPageNumEl;
+        private UiElement bookAuthorEl;
         private int bookTextScroll;
 
         private UiElement dockPanel;
@@ -611,6 +613,7 @@ namespace Mag_ACClient.UI
         private int dragOffsetY;
         private UiElement hoveredElement;
         private uint hoveredSavedState;
+        private bool hasHoveredSavedState;
         private UiElement pressedElement;
         private uint pressedSavedState;
         private int lastMouseX;
@@ -1070,6 +1073,7 @@ namespace Mag_ACClient.UI
                         bookNextBtn = bookPage.FindById(BookNextBtnId);
                         var pageMenu = bookPage.FindById(BookPageMenuId);
                         bookPageNumEl = pageMenu?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
+                        bookAuthorEl = pageMenu?.FindById(BookAuthorId) ?? bookPage.FindById(BookAuthorId);
                         if (bookTextEl != null)
                         {
                             bookTextEl.ClipChildren = true;
@@ -1212,9 +1216,6 @@ namespace Mag_ACClient.UI
                     if (containerParent != null)
                         foreach (var sibling in containerParent.Children)
                             sibling.Visible = sibling == groundContainerPage;
-
-                    if (groundContainerPage.AuthoredWidth > 0 && groundContainerPage.AuthoredHeight > 0)
-                        env.ResizeAuthored(groundContainerPage.AuthoredWidth, groundContainerPage.AuthoredHeight);
 
                     groundTopEl = groundContainerPage.FindById(GroundContainerTopId);
                     groundSubPacksEl = groundContainerPage.FindById(GroundContainerSubPacksId);
@@ -3307,9 +3308,9 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
-                if (slotHit.Source == HudItemDragSource.SidePack && slotHit.SlotIndex == -1)
+                if (slotHit.Source == HudItemDragSource.SidePack && slotHit.SlotIndex == -1 && slotHit.Item == null)
                 {
-                    // Main pack icon clicked: switch view back to main pack.
+                    // Main pack icon clicked when MainPackId is unset: switch view back to main pack.
                     SelectInventoryContainer(MainPackId);
                     return true;
                 }
@@ -3376,7 +3377,7 @@ namespace Mag_ACClient.UI
             for (var cur = hit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
-                    if (cur.HasPressedState)
+                    if (cur.HasPressedState && !IsTextInputElement(cur))
                     {
                         RestoreHoverState();
                         pressedElement = cur;
@@ -3518,8 +3519,7 @@ namespace Mag_ACClient.UI
             var target = pressedElement;
             var savedState = pressedSavedState;
             pressedElement = null;
-            if (target.HasState(savedState))
-                target.SetState(savedState);
+            target.SetState(savedState);
             if (target.Visible && target.Enabled && target.Bounds.Contains(lastMouseX, lastMouseY))
                 target.Clicked?.Invoke(target);
         }
@@ -3603,7 +3603,7 @@ namespace Mag_ACClient.UI
                     : (isSelected ? UiElement.StateSelectedHover : UiElement.StateHover);
                 if (pressedElement.HasState(targetState))
                     pressedElement.SetState(targetState);
-                else if (!inside && pressedElement.HasState(pressedSavedState))
+                else if (!inside)
                     pressedElement.SetState(pressedSavedState);
                 return;
             }
@@ -3621,7 +3621,7 @@ namespace Mag_ACClient.UI
                 hoveredElement = hoverTarget;
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
-                if (hoveredElement != null)
+                if (hoveredElement != null && !IsTextInputElement(hoveredElement))
                 {
                     var hoverState = hoveredElement.StateId >= UiElement.StateSelected && hoveredElement.StateId <= UiElement.StateSelectedPressed
                         ? UiElement.StateSelectedHover
@@ -3629,13 +3629,19 @@ namespace Mag_ACClient.UI
                     if (hoveredElement.HasState(hoverState))
                     {
                         hoveredSavedState = hoveredElement.StateId;
+                        hasHoveredSavedState = true;
                         hoveredElement.SetState(hoverState);
                     }
                     else
-                        hoveredSavedState = 0;
+                        hasHoveredSavedState = false;
                 }
+                else
+                    hasHoveredSavedState = false;
             }
         }
+
+        private bool IsTextInputElement(UiElement el) =>
+            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox);
 
         private static UiElement FindHoverTarget(UiElement leaf)
         {
@@ -3647,10 +3653,11 @@ namespace Mag_ACClient.UI
 
         private void RestoreHoverState()
         {
-            if (hoveredElement != null && hoveredSavedState != 0 && hoveredElement.HasState(hoveredSavedState))
+            if (hoveredElement != null && hasHoveredSavedState)
                 hoveredElement.SetState(hoveredSavedState);
             hoveredElement = null;
             hoveredSavedState = 0;
+            hasHoveredSavedState = false;
         }
 
         public bool HandleScroll(int x, int y, int delta)
@@ -4073,8 +4080,7 @@ namespace Mag_ACClient.UI
                         var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
                             ? ExamineInscriptionPlaceholderState
                             : UiElement.StateNormal;
-                        if (examineInscriptionEl.HasState(state))
-                            examineInscriptionEl.SetState(state);
+                        examineInscriptionEl.SetState(state);
                     }
                 }
                 if (examineSignatureEl != null)
@@ -4124,6 +4130,13 @@ namespace Mag_ACClient.UI
                 bookTitleEl.Text = Book.Title;
             if (bookPageNumEl != null)
                 bookPageNumEl.Text = Book.Pages.Count > 0 ? $"Page {Book.CurrentPageIndex + 1}" : "Page 1";
+            if (bookAuthorEl != null)
+            {
+                var page = Book.CurrentPage;
+                bookAuthorEl.Text = page != null && !page.IgnoreAuthor && !string.IsNullOrWhiteSpace(page.AuthorName)
+                    ? $"- {page.AuthorName}"
+                    : string.Empty;
+            }
             if (bookPrevBtn != null)
             {
                 var state = Book.IsOpen && Book.CurrentPageIndex > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
@@ -4389,10 +4402,6 @@ namespace Mag_ACClient.UI
             if (tradeHostedInEnvPanel && tradePanel != null)
                 tradePanel.Visible = showTrade;
 
-            UiElement activeEnvPage = showTrade ? tradePanel : showVendor ? vendorPage : showGround ? groundContainerPage : null;
-            if (activeEnvPage != null && activeEnvPage.AuthoredWidth > 0 && activeEnvPage.AuthoredHeight > 0)
-                envPanel.ResizeAuthored(activeEnvPage.AuthoredWidth, activeEnvPage.AuthoredHeight);
-
             if (showVendor)
             {
                 SyncVendorElements();
@@ -4508,12 +4517,6 @@ namespace Mag_ACClient.UI
                 else
                 {
                     UiElement.ResetItemSlotEmpty(slot);
-                    var numeral = slot.FindById(UiElement.ItemSlotNumeralId);
-                    if (numeral != null)
-                    {
-                        numeral.Visible = true;
-                        numeral.Text = (i + 1).ToString();
-                    }
                     if (ReferenceEquals(slot, dragHoverEl))
                         ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
                 }
@@ -4990,8 +4993,11 @@ namespace Mag_ACClient.UI
             if (clicked.Source == HudItemDragSource.SidePack)
             {
                 SelectInventoryContainer(item.ObjectId);
-                SelectHudItem(item);
-                InventoryItemClicked?.Invoke(item);
+                if (clicked.SourceSlotIndex >= 0)
+                {
+                    SelectHudItem(item);
+                    InventoryItemClicked?.Invoke(item);
+                }
                 return;
             }
 
@@ -5016,14 +5022,19 @@ namespace Mag_ACClient.UI
 
         private void ResolveItemDrop(HudItemDragPayload payload, int x, int y)
         {
+            var isMainPackDrag = payload.Item != null && MainPackId != 0 && payload.Item.ObjectId == MainPackId;
             if (TryFindItemSlotAt(x, y, out var target))
             {
+                if (target.Source == HudItemDragSource.ToolbarShortcut)
+                {
+                    ItemDroppedOnShortcut?.Invoke(payload, target.SlotIndex);
+                    return;
+                }
+                if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
+                    return;
+
                 switch (target.Source)
                 {
-                    case HudItemDragSource.ToolbarShortcut:
-                        ItemDroppedOnShortcut?.Invoke(payload, target.SlotIndex);
-                        return;
-
                     case HudItemDragSource.Paperdoll:
                         ItemDroppedOnPaperdoll?.Invoke(payload, target.EquipMask);
                         return;
@@ -5061,6 +5072,9 @@ namespace Mag_ACClient.UI
                         return;
                 }
             }
+
+            if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
+                return;
 
             if (!ContainsPoint(x, y))
             {
@@ -5154,7 +5168,16 @@ namespace Mag_ACClient.UI
             {
                 if (invTopContainerEl != null && invTopContainerEl.Visible && invTopContainerEl.Children.Count > 0 && invTopContainerEl.Children[0].Bounds.Contains(x, y))
                 {
-                    hit = new ItemSlotHit(HudItemDragSource.SidePack, invTopContainerEl.Children[0], null, MainPackId, -1, EquipMask.None);
+                    var mainPackEntry = MainPackId != 0
+                        ? new HudItemEntry
+                        {
+                            ObjectId = MainPackId,
+                            Name = string.IsNullOrEmpty(CharacterName) ? "Back-pack" : CharacterName,
+                            Icon = new ItemIconSpec(0, IsPlayer: true),
+                            IsContainer = true
+                        }
+                        : null;
+                    hit = new ItemSlotHit(HudItemDragSource.SidePack, invTopContainerEl.Children[0], mainPackEntry, MainPackId, -1, EquipMask.None);
                     return true;
                 }
 
@@ -5614,9 +5637,6 @@ namespace Mag_ACClient.UI
                     font.EmitText(list, lines[i], el.Bounds.X + 5, y, maxW, new UiColor(30, 22, 14, 255), null, clip);
                 y += h;
             }
-
-            if (page != null && !page.IgnoreAuthor && !string.IsNullOrEmpty(page.AuthorName) && y < el.Bounds.Bottom)
-                font.EmitText(list, $"-- {page.AuthorName}", el.Bounds.X + 5, Math.Max(el.Bounds.Y + 4, y + 4), maxW, new UiColor(64, 48, 32, 255), null, clip, oneLine: true);
         }
 
         private void DrawExamineBody(UiElement el, UiDrawList list, UiRect clip)

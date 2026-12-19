@@ -85,10 +85,13 @@ Every parity slice follows five steps:
 - **Examine / Appraisal:** Complete retail examine formatting for all object types.
 
 ### Wave 4 — Secondary Panels, Social, World & Audio (Tier 2)
-- **Character panel:** Attributes, vitals, skills (trained/specialized/buffed, XP spending & training), titles, augmentations, stats.
+- **Character panel & Paperdoll 3D viewport:** Attributes, vitals, skills (trained/specialized/buffed, XP spending & training), titles, augmentations, stats, and live 3D character model rendering inside the Inventory Paperdoll `UIElement_Viewport`.
 - **Commerce:** Vendor buy/sell baskets, filters, pricing; Secure Trade offers, lock/reset, trade notes.
 - **Social, Map & Options:** Fellowship, Allegiance, Friends, Squelch, Chat rooms; World Map + waypoints + dungeon fog-of-war map; Journal & Contracts; all Options tabs (Graphics, Audio, Character, Chat, Keyboard configuration).
 - **Audio parity:** Ambient terrain/storm/portal loops, UI sounds, spatial combat/spell/footstep audio, volume sliders & mute.
+- **Tracked cross-wave polish items (deferred to their owning system passes):**
+  - **Movement & local player animation:** Feed local player sidestep and jump motion commands into `attachedPlayerVisual` (`MotionController`).
+  - **UI engine & Pregame (`gmDataPatchUI` / `UIElement_Meter`):** Drive Connect status text (`0x10000420`) from DAT states (`1` / `0x1000003B` / `0x1000003C`), load `StringTable 0x23000002` patch strings for `0x10000421`, animate 15-frame looping `MediaType.Animation` meter bars (`0x10000422` / `0x00000002`), and support `UIElement_Meter` slide (`0x68`), frame-list (`0x6D`), and animated interpolation (`0x6A`) modes.
 
 ### Wave 5 — Long-Tail Systems & Hardening (Tier 3)
 - Salvage & tinkering, Housing & Slumlord, Barber (`gmBarberUI`), Books/Inscribing, Chess minigame, PK/PvP flows.

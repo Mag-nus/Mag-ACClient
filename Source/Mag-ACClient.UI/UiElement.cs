@@ -154,6 +154,12 @@ namespace Mag_ACClient.UI
 
         public void SetState(uint stateId)
         {
+            var prevHadState = stateVisuals.TryGetValue(StateId, out var prevSv);
+            var prevPassedToChildren = prevHadState && prevSv.PassToChildren;
+
+            if (prevHadState && stateId != StateId)
+                RestoreOverriddenBaseProperties(prevSv);
+
             StateId = stateId;
             if (stateVisuals.TryGetValue(stateId, out var sv))
             {
@@ -161,11 +167,39 @@ namespace Mag_ACClient.UI
                 if (sv.PassToChildren)
                     foreach (var child in Children)
                         child.SetState(stateId);
+                else if (prevPassedToChildren)
+                    foreach (var child in Children)
+                        child.SetState(StateNormal);
                 return;
             }
 
+            if (prevPassedToChildren)
+                foreach (var child in Children)
+                    child.SetState(StateNormal);
+
             if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
                 ImageTextureId = texId;
+        }
+
+        private void RestoreOverriddenBaseProperties(StateVisual prevSv)
+        {
+            stateVisuals.TryGetValue(StateNormal, out var normalSv);
+            if (prevSv.ImageTextureId.HasValue)
+                ImageTextureId = baseVisual.ImageTextureId ?? normalSv?.ImageTextureId ?? 0;
+            if (prevSv.ImageDrawMode.HasValue)
+                ImageDrawMode = baseVisual.ImageDrawMode ?? normalSv?.ImageDrawMode ?? 0;
+            if (prevSv.Alpha.HasValue)
+                Alpha = baseVisual.Alpha ?? normalSv?.Alpha ?? 1f;
+            if (prevSv.TextColor.HasValue)
+                TextColor = baseVisual.TextColor ?? normalSv?.TextColor ?? UiColor.White;
+            if (prevSv.TextOutlineEnabled.HasValue)
+                TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? normalSv?.TextOutlineEnabled ?? false;
+            if (prevSv.TextOutlineColor.HasValue)
+                TextOutlineColor = baseVisual.TextOutlineColor ?? normalSv?.TextOutlineColor ?? UiColor.Black;
+            if (prevSv.HorizontalJustification.HasValue)
+                HorizontalJustification = baseVisual.HorizontalJustification ?? normalSv?.HorizontalJustification ?? 0;
+            if (prevSv.VerticalJustification.HasValue)
+                VerticalJustification = baseVisual.VerticalJustification ?? normalSv?.VerticalJustification ?? 0;
         }
 
         /// <summary>
