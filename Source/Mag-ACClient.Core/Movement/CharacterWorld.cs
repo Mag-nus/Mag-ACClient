@@ -464,7 +464,7 @@ namespace Mag_ACClient.Core.Movement
                         continue;
 
                     var state = body.InqInterpretedMotionState();
-                    var staticFrame = state == null ? body.PartArray?.Sequence?.GetCurrAnimFrame() : null;
+                    var animFrame = body.PartArray?.Sequence?.GetCurrAnimFrame();
                     destination[id] = new WorldObjectSnapshot(
                         id,
                         body.Position,
@@ -481,7 +481,7 @@ namespace Mag_ACClient.Core.Movement
                         state != null ? state.SideStepSpeed : 1f,
                         state != null ? (MotionCommand)state.TurnCommand : MotionCommand.Invalid,
                         state != null ? state.TurnSpeed : 1f,
-                        staticFrame);
+                        animFrame);
                 }
 
                 if (world == null || lastStepTime <= 0.0)
