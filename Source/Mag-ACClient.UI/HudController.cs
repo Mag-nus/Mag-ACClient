@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Text;
 
 using ACE.Entity.Enum;
@@ -364,10 +365,24 @@ namespace Mag_ACClient.UI
         private const uint InventorySidePacksId = 0x100001CAu;
         private const uint InventoryBurdenTextId = 0x100001D8u;
         private const uint InventoryBurdenMeterId = 0x100001D9u;
+        public const uint PaperdollViewportElementId = PaperdollViewportId;
+        public const float PaperdollHeadingDegrees = 191.3679f;
+
         private const uint PaperdollPanelId = 0x100001CDu;
         private const uint PaperdollViewportId = 0x100001D5u;
         private const uint PaperdollDragMaskId = 0x100001D6u;
         private const uint PaperdollSlotsCheckboxId = 0x100005BEu;
+
+        /// <summary>
+        /// Retail gmPaperDollUI::UpdateForRace camera framing per heritage group (looking along +Y).
+        /// </summary>
+        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage) => heritage switch
+        {
+            HeritageGroup.Gearknight or HeritageGroup.Tumerok => new Vector3(0.12f, -3.00f, 0.88f),
+            HeritageGroup.Lugian => new Vector3(0.12f, -3.40f, 1.00f),
+            HeritageGroup.Empyrean or HeritageGroup.Olthoi or HeritageGroup.OlthoiAcid => new Vector3(0.12f, -3.40f, 0.88f),
+            _ => new Vector3(0.12f, -2.40f, 0.88f)
+        };
 
         private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
 
@@ -854,6 +869,8 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<HudShortcutEntry> ToolbarShortcuts => toolbarShortcuts;
         public HudGroundContainerState GroundContainer { get; } = new HudGroundContainerState();
         public bool ShowPaperdollBodySlots { get; set; }
+        public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
+        public UiRect PaperdollViewportRect => IsPaperdollViewportActive ? paperdollViewportEl.Bounds : default;
         public int AetheriaSlotsMask { get; set; }
         public float? TargetItemManaFraction { get; set; }
         public int SelectedItemStackCount { get; private set; }
@@ -1205,6 +1222,12 @@ namespace Mag_ACClient.UI
 
                     paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
                     paperdollViewportEl = paperdollPanelEl.FindById(PaperdollViewportId);
+                    if (paperdollViewportEl != null)
+                        paperdollViewportEl.CustomDraw = (el, list, clip) =>
+                        {
+                            if (IsPaperdollViewportActive && !el.Bounds.IsEmpty)
+                                list.AddViewport(PaperdollViewportElementId, el.Bounds, clip);
+                        };
                     paperdollDragMaskEl = paperdollPanelEl.FindById(PaperdollDragMaskId);
                     paperdollSlotsCheckboxEl = paperdollPanelEl.FindById(PaperdollSlotsCheckboxId);
                     if (paperdollSlotsCheckboxEl != null)

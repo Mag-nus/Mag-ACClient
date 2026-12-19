@@ -118,11 +118,30 @@ namespace Mag_ACClient.UI
         public UiRect Clip { get; init; }
     }
 
+    /// <summary>
+    /// Marks an inline 3D viewport pass inside a <see cref="UiDrawList"/> at exact UI Z-order (retail UIElement_Viewport::DrawSelf).
+    /// </summary>
+    public readonly record struct UiViewportSlot(int QuadIndex, uint ElementId, UiRect Bounds, UiRect Clip);
+
     public sealed class UiDrawList
     {
         public List<UiQuad> Quads { get; } = new List<UiQuad>();
+        public List<UiViewportSlot> Viewports { get; } = new List<UiViewportSlot>();
 
-        public void Clear() => Quads.Clear();
+        public void Clear()
+        {
+            Quads.Clear();
+            Viewports.Clear();
+        }
+
+        public void AddViewport(uint elementId, UiRect bounds, UiRect clip)
+        {
+            var clipped = bounds.Intersect(clip);
+            if (clipped.IsEmpty)
+                return;
+
+            Viewports.Add(new UiViewportSlot(Quads.Count, elementId, bounds, clipped));
+        }
 
         public void AddSolid(UiRect dest, UiColor color, UiRect clip)
         {

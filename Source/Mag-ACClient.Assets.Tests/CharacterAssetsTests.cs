@@ -395,6 +395,200 @@ namespace Mag_ACClient.Assets.Tests
             return anim;
         }
 
+        [TestMethod]
+        public void AnimSequencer_MultiNodeCyclePreservesFirstCyclicAndPrunesCompletedLinks()
+        {
+            var linkFrames = new List<AnimationFrame>
+            {
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(1, 0, 0), Quaternion.Identity) } },
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(2, 0, 0), Quaternion.Identity) } }
+            };
+            var cycleAFrames = new List<AnimationFrame>
+            {
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(10, 0, 0), Quaternion.Identity) } },
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(11, 0, 0), Quaternion.Identity) } }
+            };
+            var cycleBFrames = new List<AnimationFrame>
+            {
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(20, 0, 0), Quaternion.Identity) } },
+                new AnimationFrame { Frames = new List<Frame> { new Frame(new Vector3(21, 0, 0), Quaternion.Identity) } }
+            };
+            var seq = new AnimSequencer();
+            seq.Append(new AnimSequenceNode(1, linkFrames, null, 0, 1, 10f, cyclic: false));
+            seq.Append(new AnimSequenceNode(2, cycleAFrames, null, 0, 1, 10f, cyclic: true));
+            seq.Append(new AnimSequenceNode(3, cycleBFrames, null, 0, 1, 10f, cyclic: true));
+            Assert.AreEqual(3, seq.QueueCount);
+
+            // Finish link (0.2s) -> link is pruned, now playing cycleA frame 0.
+            seq.Update(0.25);
+            Assert.AreEqual(2, seq.QueueCount);
+            Assert.IsTrue(seq.IsPlaying);
+            Assert.AreEqual(10f, seq.GetCurrentFrames()[0].Origin.X, 1e-4f);
+
+            // Advance into cycleB (+0.20s -> cycleB frame 0).
+            seq.Update(0.20);
+            Assert.AreEqual(20f, seq.GetCurrentFrames()[0].Origin.X, 1e-4f);
+
+            // Advance past cycleB (+0.20s) -> must wrap back to cycleA (not stuck looping on cycleB).
+            seq.Update(0.20);
+            Assert.AreEqual(2, seq.QueueCount);
+            Assert.IsTrue(seq.IsPlaying);
+            Assert.AreEqual(10f, seq.GetCurrentFrames()[0].Origin.X, 1e-4f);
+        }
+
+        [TestMethod]
+        public void AnimSequencer_ApplyExternalFrameClearsQueueAndFiresHooksWithoutResettingRamps()
+        {
+            var anim = MakeAnimation(4);
+            var seq = new AnimSequencer();
+            seq.Append(new AnimSequenceNode(1, anim.PartFrames, anim.PosFrames, 0, 3, 10f, cyclic: true));
+            seq.Hooks.Scale.Begin(1f, 2f, 1f);
+            seq.Hooks.Advance(0.5f);
+            Assert.AreEqual(1.5f, seq.Hooks.CurrentScale, 1e-4f);
+
+            var fired = new List<AnimationHook>();
+            seq.HookTriggered = h => fired.Add(h);
+            var extFrame = new AnimationFrame
+            {
+                Frames = new List<Frame> { new Frame(new Vector3(3, 4, 5), Quaternion.Identity) },
+                Hooks = new List<AnimationHook>
+                {
+                    ReadHook(AnimationHookType.Sound, AnimationHookDir.Forward, w => w.Write(0x0A000011u)),
+                    ReadHook(AnimationHookType.Sound, AnimationHookDir.Backward, w => w.Write(0x0A000022u)),
+                    ReadHook(AnimationHookType.Sound, AnimationHookDir.Both, w => w.Write(0x0A000033u))
+                }
+            };
+
+            seq.ApplyExternalFrame(extFrame);
+            Assert.AreEqual(0, seq.QueueCount);
+            Assert.AreEqual(new Vector3(3, 4, 5), seq.GetCurrentFrames()[0].Origin);
+            Assert.AreEqual(1.5f, seq.Hooks.CurrentScale, 1e-4f);
+            Assert.AreEqual(2, fired.Count);
+            Assert.AreEqual(0x0A000011u, ((ACE.DatLoader.Entity.AnimationHooks.SoundHook)fired[0]).Id);
+            Assert.AreEqual(0x0A000033u, ((ACE.DatLoader.Entity.AnimationHooks.SoundHook)fired[1]).Id);
+        }
+
+        [TestMethod]
+        public void MotionController_ActionInForwardCommandReplaysAndReturnsToReady()
+        {
+            var table = MakeExtendedMotionTable();
+            var readyAnim = MakeAnimation(2);
+            var attackAnim = MakeAnimation(2);
+            Animation Resolve(uint id) => id == 0x03000020u ? attackAnim : readyAnim;
+
+            var seq = new AnimSequencer();
+            var controller = new MotionController(table, seq, Resolve);
+
+            // Server sends melee swing Action command in ForwardCommand.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.AttackHigh1, 1f);
+            Assert.AreEqual(MotionCommand.Ready, controller.CurrentForward);
+            Assert.AreEqual(2, seq.QueueCount);
+
+            // Advance past the 2-frame attack link (2 / 10s = 0.2s) -> link pruned, Ready cycle stays playing (never stuck).
+            seq.Update(0.25);
+            Assert.AreEqual(1, seq.QueueCount);
+            Assert.IsTrue(seq.IsPlaying);
+
+            // Consecutive identical attack replays cleanly.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.AttackHigh1, 1f);
+            Assert.AreEqual(2, seq.QueueCount);
+
+            // Falling back after ApplyExternalFrame empties the sequencer must re-queue the cycle.
+            seq.ApplyExternalFrame(readyAnim.PartFrames[0]);
+            Assert.AreEqual(0, seq.QueueCount);
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Ready, 1f);
+            Assert.AreEqual(1, seq.QueueCount);
+            Assert.IsTrue(seq.IsPlaying);
+        }
+
+        [TestMethod]
+        public void MotionController_StandingSidestepTurnAndFallingCycles()
+        {
+            var table = MakeExtendedMotionTable();
+            var readyAnim = MakeAnimation(2);
+            var sidestepAnim = MakeAnimation(3);
+            var turnAnim = MakeAnimation(4);
+            var fallAnim = MakeAnimation(5);
+            Animation Resolve(uint id) => id switch
+            {
+                0x03000030u => sidestepAnim,
+                0x03000040u => turnAnim,
+                0x03000050u => fallAnim,
+                _ => readyAnim
+            };
+
+            var seq = new AnimSequencer();
+            var controller = new MotionController(table, seq, Resolve);
+
+            // Standing + SideStepLeft canonicalizes to SideStepRight with negative speed and plays sidestep cycle.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Ready, 1f, sidestep: MotionCommand.SideStepLeft, sidestepSpeed: 1f);
+            Assert.AreEqual(MotionCommand.SideStepRight, controller.CurrentSidestep);
+            Assert.AreEqual(-1f, controller.CurrentSidestepSpeed, 1e-4f);
+            Assert.AreEqual(1, seq.QueueCount);
+            Assert.IsTrue(seq.IsPlaying);
+
+            // Releasing sidestep returns to Ready cycle.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Ready, 1f);
+            Assert.AreEqual(MotionCommand.Invalid, controller.CurrentSidestep);
+            Assert.AreEqual(1, seq.QueueCount);
+
+            // Standing + TurnLeft canonicalizes to TurnRight and plays turn cycle.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Ready, 1f, turn: MotionCommand.TurnLeft, turnSpeed: 1f);
+            Assert.AreEqual(MotionCommand.TurnRight, controller.CurrentTurn);
+            Assert.AreEqual(-1f, controller.CurrentTurnSpeed, 1e-4f);
+            Assert.AreEqual(1, seq.QueueCount);
+
+            // Airborne Falling plays falling cycle and landing returns to Ready.
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Falling, 1f);
+            Assert.AreEqual(MotionCommand.Falling, controller.CurrentForward);
+            Assert.AreEqual(1, seq.QueueCount);
+            controller.ApplyInterpretedState(MotionStance.NonCombat, MotionCommand.Ready, 1f);
+            Assert.AreEqual(MotionCommand.Ready, controller.CurrentForward);
+        }
+
+        private static MotionTable MakeExtendedMotionTable()
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x09000001u);
+                w.Write((uint)MotionStance.NonCombat);
+                w.Write(1u);
+                w.Write((uint)MotionStance.NonCombat);
+                w.Write((uint)MotionCommand.Ready);
+
+                // Cycles: Ready, SideStepRight, TurnRight, Falling
+                w.Write(4u);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Ready));
+                WriteMotionData(w, 0x03000010u, 10f, Vector3.Zero, Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.SideStepRight));
+                WriteMotionData(w, 0x03000030u, -10f, Vector3.Zero, Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.TurnRight));
+                WriteMotionData(w, 0x03000040u, 10f, Vector3.Zero, Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Falling));
+                WriteMotionData(w, 0x03000050u, 10f, Vector3.Zero, Vector3.Zero);
+
+                // Modifiers: SideStepRight, TurnRight
+                w.Write(2u);
+                w.Write((uint)MotionCommand.SideStepRight & 0x00FFFFFFu);
+                WriteMotionData(w, 0, 0, new Vector3(1, 0, 0), Vector3.Zero);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.TurnRight));
+                WriteMotionData(w, 0, 0, Vector3.Zero, new Vector3(0, 0, 1));
+
+                // Links: (NonCombat, Ready) -> AttackHigh1
+                w.Write(1u);
+                w.Write(MotionController.MotionKey(MotionStance.NonCombat, MotionCommand.Ready));
+                w.Write(1u);
+                w.Write((uint)MotionCommand.AttackHigh1);
+                WriteMotionData(w, 0x03000020u, 10f, Vector3.Zero, Vector3.Zero);
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var table = new MotionTable();
+            table.Unpack(r);
+            return table;
+        }
+
         private static MotionTable MakeMotionTable()
         {
             using var ms = new MemoryStream();

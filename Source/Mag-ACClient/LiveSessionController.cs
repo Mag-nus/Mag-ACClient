@@ -1836,6 +1836,35 @@ namespace Mag_ACClient
                 SyncEnchantments();
                 lastEnchantSyncTime = now;
             }
+
+            SyncPaperdollPreview(ctx, player);
+        }
+
+        private void SyncPaperdollPreview(TerrainViewerContext ctx, KnownObject player)
+        {
+            if (inPortalSpace
+                || player == null
+                || !hud.IsPaperdollViewportActive
+                || !bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
+                || playerVisual.SetupId == 0)
+            {
+                ctx.SetCharacterPreview(default);
+                return;
+            }
+
+            var heritage = (HeritageGroup)(client.Character.GetInt(PropertyInt.HeritageGroup) ?? 0);
+            ctx.SetCharacterPreview(new CharacterPreviewState(
+                Visible: true,
+                Viewport: hud.PaperdollViewportRect,
+                SetupId: playerVisual.SetupId,
+                BackgroundSetupId: 0,
+                AppearanceVersion: playerVisual.AppearanceVersion,
+                Appearance: playerVisual.Appearance,
+                HeadingDegrees: HudController.PaperdollHeadingDegrees,
+                CameraPosition: HudController.GetPaperdollCameraPosition(heritage),
+                IsOlthoi: heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid,
+                InlineElementId: HudController.PaperdollViewportElementId,
+                MotionTableId: player.Physics.MotionTableId ?? 0));
         }
 
         private void PushMovementStats(TerrainViewerContext ctx, int currentStamina, MotionStance stance)

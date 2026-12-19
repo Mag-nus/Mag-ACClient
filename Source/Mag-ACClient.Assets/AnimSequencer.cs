@@ -233,6 +233,32 @@ namespace Mag_ACClient.Assets
             placementFrames = frames;
         }
 
+        /// <summary>
+        /// Applies an authoritative frame computed externally by the physics sequence, clearing any local queue without resetting visual hook ramps.
+        /// </summary>
+        public void ApplyExternalFrame(AnimationFrame frame, AnimationHookDir dir = AnimationHookDir.Forward)
+        {
+            if (nodes.Count > 0)
+            {
+                nodes.Clear();
+                currentIndex = 0;
+                firstCyclicIndex = -1;
+                frameNumber = 0.0;
+                finished = false;
+            }
+
+            placementFrames = frame?.Frames;
+            if (frame?.Hooks == null)
+                return;
+
+            foreach (var hook in frame.Hooks)
+                if (hook.Direction == AnimationHookDir.Both || hook.Direction == dir)
+                {
+                    Hooks.Apply(hook);
+                    HookTriggered?.Invoke(hook);
+                }
+        }
+
         public void Clear()
         {
             nodes.Clear();
@@ -303,7 +329,7 @@ namespace Mag_ACClient.Assets
 
             var idx = nodes.Count;
             nodes.Add(node);
-            if (node.Cyclic)
+            if (node.Cyclic && firstCyclicIndex < 0)
                 firstCyclicIndex = idx;
 
             if (wasEmpty)
@@ -430,11 +456,13 @@ namespace Mag_ACClient.Assets
             {
                 currentIndex++;
                 frameNumber = nodes[currentIndex].StartingFrame();
+                PruneCompletedLinks();
             }
             else if (firstCyclicIndex >= 0 && firstCyclicIndex < nodes.Count)
             {
                 currentIndex = firstCyclicIndex;
                 frameNumber = nodes[currentIndex].StartingFrame();
+                PruneCompletedLinks();
             }
             else
             {
@@ -443,6 +471,21 @@ namespace Mag_ACClient.Assets
                 frameNumber = last.Framerate >= 0f ? last.HighFrame : last.LowFrame;
                 finished = true;
             }
+        }
+
+        private void PruneCompletedLinks()
+        {
+            if (currentIndex <= 0)
+                return;
+
+            var pruneCount = firstCyclicIndex >= 0 ? Math.Min(currentIndex, firstCyclicIndex) : currentIndex;
+            if (pruneCount <= 0)
+                return;
+
+            nodes.RemoveRange(0, pruneCount);
+            currentIndex -= pruneCount;
+            if (firstCyclicIndex >= 0)
+                firstCyclicIndex -= pruneCount;
         }
 
         private Vector3 FireRange(AnimSequenceNode node, int fromFrame, int toFrame, int stepDir)

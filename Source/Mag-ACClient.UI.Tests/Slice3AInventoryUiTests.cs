@@ -22,6 +22,7 @@ namespace Mag_ACClient.UI.Tests
             var candidates = new[]
             {
                 @"D:\Programming\Asheron's Call\Dats\EoR",
+                @"D:\Games\Asheron's Call",
                 @"C:\Turbine\Asheron's Call"
             };
             foreach (var dir in candidates)
@@ -235,6 +236,51 @@ namespace Mag_ACClient.UI.Tests
             hud.CloseGroundContainer(notify: true);
             Assert.AreEqual(ChestId, closedContainer);
             Assert.IsFalse(hud.GroundContainer.IsOpen);
+        }
+
+        [TestMethod]
+        public void RetailHud_Pass3_PaperdollViewportZOrderAndHeritageCameras()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            // Retail gmPaperDollUI::UpdateForRace camera framing per heritage group.
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -2.40f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.00f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.Gearknight));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.00f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.Tumerok));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.40f, 1.00f), HudController.GetPaperdollCameraPosition(HeritageGroup.Lugian));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.40f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.Empyrean));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.40f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.Olthoi));
+            Assert.AreEqual(new System.Numerics.Vector3(0.12f, -3.40f, 0.88f), HudController.GetPaperdollCameraPosition(HeritageGroup.OlthoiAcid));
+
+            var hud = new HudController();
+            hud.ShowPanelsDock = true;
+            hud.Layout(1280, 720);
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            // Inventory open + body slots off -> Paperdoll 0x100001D5 emits one inline viewport after background quads and before equipment slot overlays.
+            Assert.IsTrue(hud.IsPaperdollViewportActive);
+            Assert.IsFalse(hud.PaperdollViewportRect.IsEmpty);
+            Assert.AreEqual(1, drawList.Viewports.Count);
+            var vp = drawList.Viewports[0];
+            Assert.AreEqual(HudController.PaperdollViewportElementId, vp.ElementId);
+            Assert.AreEqual(hud.PaperdollViewportRect, vp.Bounds);
+            Assert.IsTrue(vp.QuadIndex > 0, "Paperdoll viewport must render after the inventory panel background.");
+            Assert.IsTrue(vp.QuadIndex < drawList.Quads.Count, "Paperdoll equipment slots and overlays must render after the 3D viewport.");
+
+            // Toggling body slots on hides the 3D viewport.
+            hud.SetShowPaperdollBodySlots(true);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(hud.IsPaperdollViewportActive);
+            Assert.AreEqual(0, drawList.Viewports.Count);
+
+            // Closing the panels dock also suppresses the 3D viewport.
+            hud.SetShowPaperdollBodySlots(false);
+            hud.ShowPanelsDock = false;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(hud.IsPaperdollViewportActive);
+            Assert.AreEqual(0, drawList.Viewports.Count);
         }
     }
 }

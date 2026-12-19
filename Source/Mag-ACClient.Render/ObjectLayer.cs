@@ -1534,8 +1534,8 @@ void main()
             {
                 AmbientLevel = 0.55f,
                 AmbientColor = new Vector3(0.95f, 0.95f, 1f),
-                SunVector = Vector3.Normalize(new Vector3(0.35f, -0.8f, 0.5f)),
-                SunColor = new Vector3(0.9f, 0.88f, 0.82f),
+                SunVector = Vector3.Normalize(new Vector3(0.30f, -1.90f, 0.65f)),
+                SunColor = new Vector3(0.92f, 0.90f, 0.86f),
                 FogStart = 0f,
                 FogEnd = 0f,
                 FogColor = Vector3.Zero

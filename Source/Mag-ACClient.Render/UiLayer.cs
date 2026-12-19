@@ -49,7 +49,7 @@ void main()
         private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
         private uint nextDynamicTextureId = 0x80000001u;
         private float[] batchVerts = new float[6 * 8 * 256];
-        private readonly List<(uint Texture, UiRect Scissor, int FirstVertex, int VertexCount)> batches = new List<(uint, UiRect, int, int)>(64);
+        private readonly List<(uint Texture, UiRect Scissor, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, int, int, int)>(64);
 
         public UiLayer(GL gl)
         {
@@ -111,25 +111,16 @@ void main()
             return id;
         }
 
-        public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight)
+        public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight, Action<UiViewportSlot> onViewport = null)
         {
-            if (drawList == null || drawList.Quads.Count == 0 || viewportWidth <= 0 || viewportHeight <= 0)
+            if (drawList == null || (drawList.Quads.Count == 0 && drawList.Viewports.Count == 0) || viewportWidth <= 0 || viewportHeight <= 0)
                 return;
 
-            gl.Disable(EnableCap.DepthTest);
-            gl.Disable(EnableCap.CullFace);
-            gl.Enable(EnableCap.Blend);
-            gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
-            gl.Enable(EnableCap.ScissorTest);
-
-            gl.UseProgram(program);
-            gl.Uniform2(viewportLocation, (float)viewportWidth, (float)viewportHeight);
-            gl.Uniform1(textureLocation, 0);
-            gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindVertexArray(vao);
-            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+            BeginUiPass(viewportWidth, viewportHeight);
 
             var viewportRect = new UiRect(0, 0, viewportWidth, viewportHeight);
+            var viewports = drawList.Viewports;
+            var vpCursor = 0;
             batches.Clear();
             var vertCount = 0;
             uint curTex = 0;
@@ -137,8 +128,21 @@ void main()
             var batchStart = 0;
             var batchVertCount = 0;
 
-            foreach (var q in drawList.Quads)
+            for (var qi = 0; qi < drawList.Quads.Count; qi++)
             {
+                while (vpCursor < viewports.Count && viewports[vpCursor].QuadIndex <= qi)
+                {
+                    if (batchVertCount > 0)
+                    {
+                        batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
+                        batchStart = vertCount;
+                        batchVertCount = 0;
+                    }
+                    batches.Add((0, default, 0, 0, vpCursor));
+                    vpCursor++;
+                }
+
+                var q = drawList.Quads[qi];
                 var texHandle = q.TextureId == 0 ? whiteTexture : EnsureTexture(q.TextureId).Handle;
                 if (texHandle == 0)
                     continue;
@@ -149,7 +153,7 @@ void main()
 
                 if (batchVertCount > 0 && (texHandle != curTex || clamped != curScissor))
                 {
-                    batches.Add((curTex, curScissor, batchStart, batchVertCount));
+                    batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
                     batchStart = vertCount;
                     batchVertCount = 0;
                 }
@@ -176,7 +180,13 @@ void main()
             }
 
             if (batchVertCount > 0)
-                batches.Add((curTex, curScissor, batchStart, batchVertCount));
+                batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
+
+            while (vpCursor < viewports.Count)
+            {
+                batches.Add((0, default, 0, 0, vpCursor));
+                vpCursor++;
+            }
 
             if (vertCount > 0)
             {
@@ -185,31 +195,60 @@ void main()
                 gl.BufferData(BufferTargetARB.ArrayBuffer, uploadBytes, null, BufferUsageARB.StreamDraw);
                 fixed (float* p = batchVerts)
                     gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0, uploadBytes, p);
+            }
 
-                uint boundTex = 0;
-                var boundScissor = default(UiRect);
-                var hasScissor = false;
-                for (var i = 0; i < batches.Count; i++)
+            uint boundTex = 0;
+            var boundScissor = default(UiRect);
+            var hasScissor = false;
+            for (var i = 0; i < batches.Count; i++)
+            {
+                var (tex, scissor, first, count, vpIndex) = batches[i];
+                if (vpIndex >= 0)
                 {
-                    var (tex, scissor, first, count) = batches[i];
-                    if (!hasScissor || scissor != boundScissor)
+                    if (onViewport != null)
                     {
-                        gl.Scissor(scissor.X, viewportHeight - scissor.Bottom, (uint)scissor.Width, (uint)scissor.Height);
-                        boundScissor = scissor;
-                        hasScissor = true;
+                        onViewport(viewports[vpIndex]);
+                        gl.Viewport(0, 0, (uint)viewportWidth, (uint)viewportHeight);
+                        BeginUiPass(viewportWidth, viewportHeight);
+                        boundTex = 0;
+                        hasScissor = false;
                     }
-                    if (tex != boundTex)
-                    {
-                        gl.BindTexture(TextureTarget.Texture2D, tex);
-                        boundTex = tex;
-                    }
-                    gl.DrawArrays(PrimitiveType.Triangles, first, (uint)count);
+                    continue;
                 }
+
+                if (!hasScissor || scissor != boundScissor)
+                {
+                    gl.Scissor(scissor.X, viewportHeight - scissor.Bottom, (uint)scissor.Width, (uint)scissor.Height);
+                    boundScissor = scissor;
+                    hasScissor = true;
+                }
+                if (tex != boundTex)
+                {
+                    gl.BindTexture(TextureTarget.Texture2D, tex);
+                    boundTex = tex;
+                }
+                gl.DrawArrays(PrimitiveType.Triangles, first, (uint)count);
             }
 
             gl.Disable(EnableCap.ScissorTest);
             gl.Disable(EnableCap.Blend);
             gl.Enable(EnableCap.DepthTest);
+        }
+
+        private void BeginUiPass(int viewportWidth, int viewportHeight)
+        {
+            gl.Disable(EnableCap.DepthTest);
+            gl.Disable(EnableCap.CullFace);
+            gl.Enable(EnableCap.Blend);
+            gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
+            gl.Enable(EnableCap.ScissorTest);
+
+            gl.UseProgram(program);
+            gl.Uniform2(viewportLocation, (float)viewportWidth, (float)viewportHeight);
+            gl.Uniform1(textureLocation, 0);
+            gl.ActiveTexture(TextureUnit.Texture0);
+            gl.BindVertexArray(vao);
+            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
         }
 
         private void WriteVert(int index, float x, float y, float u, float v, Vector4 c)

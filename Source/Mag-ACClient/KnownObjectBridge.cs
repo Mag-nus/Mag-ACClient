@@ -225,6 +225,7 @@ namespace Mag_ACClient
                 entry.ParentId = obj.ParentId;
                 entry.ParentLocation = obj.ParentLocation;
 
+                var drivenByPhysicsFrame = false;
                 if (hasPhysics)
                 {
                     entry.DrivenByPhysics = true;
@@ -234,7 +235,18 @@ namespace Mag_ACClient
                     var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
                     entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
 
-                    if (physSnap.HasMotionState && entry.Visual.Motion != null)
+                    // Prefer the authoritative physics sequence frame for motion-driven creatures (attacks returning to Ready, sidesteps, turns, jumping/falling).
+                    // Objects without a motion state keep SetPlacementFrames so AnimatedObject's 30 fps DefaultAnimation loop (portals, lifestones) stays active.
+                    if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
+                    {
+                        drivenByPhysicsFrame = true;
+                        if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
+                        {
+                            entry.LastStaticFrame = physSnap.StaticAnimFrame;
+                            entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, ResolveExternalHookDirection(physSnap));
+                        }
+                    }
+                    else if (physSnap.HasMotionState && entry.Visual.Motion != null)
                         ApplySnapshotMotion(entry, physSnap);
                     else if (physSnap.StaticAnimFrame != null && !ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
                     {
@@ -262,8 +274,8 @@ namespace Mag_ACClient
                     entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? obj.AngularVelocity;
                 }
 
-                // Apply packet motion after snapshot stance/forward updates so one-shot actions splice onto the current stance.
-                if (isNew || motionChanged)
+                // Apply packet motion only when not already driven frame-for-frame by the authoritative physics sequence.
+                if (!drivenByPhysicsFrame && (isNew || motionChanged))
                     ApplyMotion(entry, obj.Motion, applyContinuous: !hasPhysics);
             }
 
@@ -329,6 +341,20 @@ namespace Mag_ACClient
                     entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
                     entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                 }
+        }
+
+        private static AnimationHookDir ResolveExternalHookDirection(in WorldObjectSnapshot snap)
+        {
+            if (snap.ForwardCommand != MotionCommand.Ready && snap.ForwardCommand != MotionCommand.Invalid)
+                return snap.ForwardSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
+
+            if (snap.SidestepCommand != MotionCommand.Invalid)
+                return snap.SidestepSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
+
+            if (snap.TurnCommand != MotionCommand.Invalid)
+                return snap.TurnSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
+
+            return AnimationHookDir.Forward;
         }
 
         private static void ApplySnapshotMotion(Tracked entry, in WorldObjectSnapshot snap)

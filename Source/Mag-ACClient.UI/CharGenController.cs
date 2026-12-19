@@ -21,7 +21,9 @@ namespace Mag_ACClient.UI
         AppearanceSpec Appearance,
         float HeadingDegrees,
         Vector3 CameraPosition,
-        bool IsOlthoi);
+        bool IsOlthoi,
+        uint InlineElementId = 0,
+        uint MotionTableId = 0);
 
     /// <summary>
     /// 6-page End-of-Retail Character Creation wizard (Heritage, Profession, Skills, Appearance, Town, Summary)

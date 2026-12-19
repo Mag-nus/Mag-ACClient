@@ -15,10 +15,13 @@ namespace Mag_ACClient.Assets
     public sealed class MotionController
     {
         public const int MaxQueuedActions = 6;
+        private const uint CommandMaskAction = 0x10000000u;
 
         private readonly MotionTable table;
         private readonly AnimSequencer sequencer;
         private readonly Func<uint, Animation> loadAnimation;
+        private MotionCommand activeCycleCommand = MotionCommand.Ready;
+        private float activeCycleSpeed = 1f;
 
         public MotionStance CurrentStance { get; private set; } = MotionStance.NonCombat;
         public MotionCommand CurrentForward { get; private set; } = MotionCommand.Ready;
@@ -39,6 +42,8 @@ namespace Mag_ACClient.Assets
             {
                 CurrentStance = (MotionStance)table.DefaultStyle;
                 CurrentForward = GetDefaultMotion(CurrentStance);
+                activeCycleCommand = CurrentForward;
+                activeCycleSpeed = 1f;
                 ApplyCycle(CurrentStance, CurrentForward, 1f);
             }
         }
@@ -77,41 +82,95 @@ namespace Mag_ACClient.Assets
                 return;
 
             var targetStance = stance == MotionStance.Invalid ? (MotionStance)table.DefaultStyle : stance;
-            var targetForward = forward == MotionCommand.Invalid ? GetDefaultMotion(targetStance) : forward;
-            var hasActions = actions != null && actions.Count > 0;
+            var defaultMotion = GetDefaultMotion(targetStance);
 
-            var sameCycle = targetStance == CurrentStance && targetForward == CurrentForward && !hasActions;
-            if (sameCycle && (forwardSpeed >= 0f) == (CurrentForwardSpeed >= 0f) && MathF.Abs(CurrentForwardSpeed) > 1e-4f)
+            List<(MotionCommand Command, float Speed)> effectiveActions = null;
+            MotionCommand targetForward;
+            var effectiveForwardSpeed = forwardSpeed;
+
+            // Server attack/emote motions can arrive in ForwardCommand with the Action bit set (0x10000000); play as a one-shot action and return to the cyclic substate.
+            if (forward != MotionCommand.Invalid && IsActionCommand(forward))
             {
-                if (MathF.Abs(forwardSpeed - CurrentForwardSpeed) > 1e-4f)
-                    sequencer.MultiplyCyclicFramerate(forwardSpeed / CurrentForwardSpeed);
-                CurrentForwardSpeed = forwardSpeed;
+                effectiveActions = new List<(MotionCommand, float)>(1 + (actions?.Count ?? 0)) { (forward, forwardSpeed) };
+                if (actions != null)
+                    for (var i = 0; i < actions.Count; i++)
+                        effectiveActions.Add(actions[i]);
+                targetForward = targetStance == CurrentStance && CurrentForward != MotionCommand.Invalid && !IsActionCommand(CurrentForward)
+                    ? CurrentForward
+                    : defaultMotion;
+                effectiveForwardSpeed = targetStance == CurrentStance && targetForward == CurrentForward ? CurrentForwardSpeed : 1f;
+            }
+            else
+            {
+                targetForward = forward == MotionCommand.Invalid ? defaultMotion : forward;
+                CanonicalizeCommand(ref targetForward, ref effectiveForwardSpeed);
+                if (actions != null && actions.Count > 0)
+                {
+                    effectiveActions = new List<(MotionCommand, float)>(actions.Count);
+                    for (var i = 0; i < actions.Count; i++)
+                        effectiveActions.Add(actions[i]);
+                }
+            }
+
+            var canonSidestep = sidestep;
+            var canonSidestepSpeed = sidestepSpeed;
+            CanonicalizeCommand(ref canonSidestep, ref canonSidestepSpeed);
+
+            var canonTurn = turn;
+            var canonTurnSpeed = turnSpeed;
+            CanonicalizeCommand(ref canonTurn, ref canonTurnSpeed);
+
+            // Retail CMotionTable::GetObjectSequence plays sidestep/turn cycles when standing in the style's default substate.
+            var targetCycle = targetForward;
+            var targetCycleSpeed = effectiveForwardSpeed;
+            if (targetForward == defaultMotion)
+            {
+                if (canonSidestep != MotionCommand.Invalid && FindCycle(targetStance, canonSidestep) != null)
+                {
+                    targetCycle = canonSidestep;
+                    targetCycleSpeed = canonSidestepSpeed;
+                }
+                else if (canonTurn != MotionCommand.Invalid && FindCycle(targetStance, canonTurn) != null)
+                {
+                    targetCycle = canonTurn;
+                    targetCycleSpeed = canonTurnSpeed;
+                }
+            }
+
+            var hasActions = effectiveActions != null && effectiveActions.Count > 0;
+            var sameCycle = targetStance == CurrentStance && targetCycle == activeCycleCommand && !hasActions;
+            if (sameCycle && sequencer.QueueCount > 0 && (targetCycleSpeed >= 0f) == (activeCycleSpeed >= 0f) && MathF.Abs(activeCycleSpeed) > 1e-4f)
+            {
+                if (MathF.Abs(targetCycleSpeed - activeCycleSpeed) > 1e-4f)
+                    sequencer.MultiplyCyclicFramerate(targetCycleSpeed / activeCycleSpeed);
+                activeCycleSpeed = targetCycleSpeed;
+                CurrentForward = targetForward;
+                CurrentForwardSpeed = effectiveForwardSpeed;
             }
             else
             {
                 var prevStance = CurrentStance;
-                var prevForward = CurrentForward;
-                var prevSpeed = CurrentForwardSpeed;
+                var prevCycle = activeCycleCommand;
+                var prevCycleSpeed = activeCycleSpeed;
                 sequencer.RemoveCyclic();
 
-                if (prevStance == targetStance && prevForward != targetForward)
+                if (prevStance == targetStance && prevCycle != targetCycle)
                 {
-                    var linkSpeed = prevSpeed < 0f && forwardSpeed >= 0f ? prevSpeed : forwardSpeed;
-                    if (!AppendLink(targetStance, prevForward, prevSpeed, targetForward, forwardSpeed, linkSpeed))
+                    var linkSpeed = prevCycleSpeed < 0f && targetCycleSpeed >= 0f ? prevCycleSpeed : targetCycleSpeed;
+                    if (!AppendLink(targetStance, prevCycle, prevCycleSpeed, targetCycle, targetCycleSpeed, linkSpeed))
                     {
-                        var def = GetDefaultMotion(targetStance);
-                        if (prevForward != def && targetForward != def)
+                        if (prevCycle != defaultMotion && targetCycle != defaultMotion)
                         {
-                            AppendLink(targetStance, prevForward, prevSpeed, def, 1f, prevSpeed < 0f ? prevSpeed : 1f);
-                            AppendLink(targetStance, def, 1f, targetForward, forwardSpeed, forwardSpeed);
+                            AppendLink(targetStance, prevCycle, prevCycleSpeed, defaultMotion, 1f, prevCycleSpeed < 0f ? prevCycleSpeed : 1f);
+                            AppendLink(targetStance, defaultMotion, 1f, targetCycle, targetCycleSpeed, targetCycleSpeed);
                         }
                     }
                 }
                 else if (prevStance != targetStance)
                 {
                     var prevDef = GetDefaultMotion(prevStance);
-                    if (prevForward != prevDef)
-                        AppendLink(prevStance, prevForward, prevSpeed, prevDef, 1f, prevSpeed < 0f ? prevSpeed : 1f);
+                    if (prevCycle != prevDef)
+                        AppendLink(prevStance, prevCycle, prevCycleSpeed, prevDef, 1f, prevCycleSpeed < 0f ? prevCycleSpeed : 1f);
 
                     // Retail style transition: prevDef -> targetStance, or two-hop through table.DefaultStyle if direct link is absent.
                     if (!AppendLink(prevStance, prevDef, 1f, (MotionCommand)targetStance, 1f, 1f))
@@ -125,38 +184,60 @@ namespace Mag_ACClient.Assets
                         }
                     }
 
-                    var targetDef = GetDefaultMotion(targetStance);
-                    if (targetForward != targetDef)
-                        AppendLink(targetStance, targetDef, 1f, targetForward, forwardSpeed, forwardSpeed);
+                    if (targetCycle != defaultMotion)
+                        AppendLink(targetStance, defaultMotion, 1f, targetCycle, targetCycleSpeed, targetCycleSpeed);
                 }
 
                 // Splice queued one-shot actions (FIFO, capped at 6 per retail); actions do not alter the cyclic substate.
                 if (hasActions)
                 {
-                    var def = GetDefaultMotion(targetStance);
-                    var count = Math.Min(actions.Count, MaxQueuedActions);
+                    var count = Math.Min(effectiveActions.Count, MaxQueuedActions);
                     for (var i = 0; i < count; i++)
                     {
-                        var (cmd, speed) = actions[i];
-                        if (!AppendLink(targetStance, targetForward, 1f, cmd, speed, speed) && targetForward != def)
+                        var (cmd, speed) = effectiveActions[i];
+                        if (!AppendLink(targetStance, targetCycle, 1f, cmd, speed, speed) && targetCycle != defaultMotion)
                         {
-                            AppendLink(targetStance, targetForward, 1f, def, 1f, 1f);
-                            AppendLink(targetStance, def, 1f, cmd, speed, speed);
+                            AppendLink(targetStance, targetCycle, 1f, defaultMotion, 1f, 1f);
+                            AppendLink(targetStance, defaultMotion, 1f, cmd, speed, speed);
                         }
                     }
                 }
 
-                ApplyCycle(targetStance, targetForward, forwardSpeed);
+                ApplyCycle(targetStance, targetCycle, targetCycleSpeed);
                 CurrentStance = targetStance;
                 CurrentForward = targetForward;
-                CurrentForwardSpeed = forwardSpeed;
+                CurrentForwardSpeed = effectiveForwardSpeed;
+                activeCycleCommand = targetCycle;
+                activeCycleSpeed = targetCycleSpeed;
             }
 
-            CurrentSidestep = sidestep;
-            CurrentSidestepSpeed = sidestepSpeed;
-            CurrentTurn = turn;
-            CurrentTurnSpeed = turnSpeed;
+            CurrentSidestep = canonSidestep;
+            CurrentSidestepSpeed = canonSidestepSpeed;
+            CurrentTurn = canonTurn;
+            CurrentTurnSpeed = canonTurnSpeed;
             RecomputeVelocityAndOmega();
+        }
+
+        private static bool IsActionCommand(MotionCommand command) =>
+            ((uint)command & CommandMaskAction) != 0;
+
+        private static void CanonicalizeCommand(ref MotionCommand command, ref float speed)
+        {
+            switch (command)
+            {
+                case MotionCommand.WalkBackwards:
+                    command = MotionCommand.WalkForward;
+                    speed = -speed;
+                    break;
+                case MotionCommand.SideStepLeft:
+                    command = MotionCommand.SideStepRight;
+                    speed = -speed;
+                    break;
+                case MotionCommand.TurnLeft:
+                    command = MotionCommand.TurnRight;
+                    speed = -speed;
+                    break;
+            }
         }
 
         private void ApplyCycle(MotionStance stance, MotionCommand command, float speed)

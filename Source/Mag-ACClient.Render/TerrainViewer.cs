@@ -414,6 +414,7 @@ void main()
         private AnimatedObject previewCharacter;
         private AnimatedObject previewBackground;
         private uint previewCharacterSetupId;
+        private uint previewCharacterMotionTableId;
         private int previewAppearanceVersion = -1;
         private uint previewBackgroundSetupId;
         private Matrix4x4 lastView = Matrix4x4.Identity;
@@ -488,6 +489,7 @@ void main()
         private bool windowFocused = true;
         private bool runByDefault = true;
         private bool autoRun;
+        private bool offlineWasGrounded = true;
         private bool toggleAutoRunPending;
         private bool cancelJumpPending;
         private bool wasJumpHeld;
@@ -1319,6 +1321,7 @@ void main()
                     previewCharacter = null;
                     previewBackground = null;
                     previewCharacterSetupId = 0;
+                    previewCharacterMotionTableId = 0;
                     previewBackgroundSetupId = 0;
                     previewAppearanceVersion = -1;
                     objectLayer?.ClearCharacterPreview();
@@ -1327,12 +1330,13 @@ void main()
             }
 
             EnsureWorldInitialized();
-            if (preview.SetupId != previewCharacterSetupId)
+            if (preview.SetupId != previewCharacterSetupId || preview.MotionTableId != previewCharacterMotionTableId)
             {
                 previewCharacterSetupId = preview.SetupId;
+                previewCharacterMotionTableId = preview.MotionTableId;
                 previewAppearanceVersion = preview.AppearanceVersion;
                 previewCharacter = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
-                    ? new AnimatedObject(preview.SetupId, appearance: preview.Appearance) { IsLocalPlayer = true }
+                    ? new AnimatedObject(preview.SetupId, preview.MotionTableId, appearance: preview.Appearance) { IsLocalPlayer = true }
                     : null;
             }
             else if (preview.AppearanceVersion != previewAppearanceVersion && previewCharacter != null)
@@ -1365,6 +1369,7 @@ void main()
             previewCharacter = null;
             previewBackground = null;
             previewCharacterSetupId = 0;
+            previewCharacterMotionTableId = 0;
             previewBackgroundSetupId = 0;
             previewAppearanceVersion = -1;
             objectLayer?.ClearCharacterPreview();
@@ -2623,8 +2628,14 @@ void main()
                 if (options.PlayerVisual != null)
                 {
                     options.PlayerVisual.SetCellPose(options.PlayerBody.CellId, options.PlayerBody.Origin, options.PlayerBody.Orientation);
-                    if (sync.SendMoveToState && options.PlayerVisual.Motion != null)
-                        options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, sync.ForwardCommand, sync.ForwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
+                    var groundedChanged = options.PlayerBody.OnWalkable != offlineWasGrounded;
+                    offlineWasGrounded = options.PlayerBody.OnWalkable;
+                    if ((sync.SendMoveToState || groundedChanged) && options.PlayerVisual.Motion != null)
+                    {
+                        var forwardCmd = options.PlayerBody.OnWalkable ? sync.ForwardCommand : MotionCommand.Falling;
+                        var forwardSpeed = options.PlayerBody.OnWalkable ? sync.ForwardSpeed : 1f;
+                        options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, forwardCmd, forwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
+                    }
                 }
 
                 followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
@@ -2861,28 +2872,16 @@ void main()
             {
                 ActiveScreen.Layout(size.X, size.Y);
                 ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
-                uiLayer.Render(uiDrawList, size.X, size.Y);
+                uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());
             }
 
-            if (characterPreview.Visible && previewCharacter != null && objectLayer != null)
+            if (characterPreview.Visible && characterPreview.InlineElementId == 0 && previewCharacter != null && objectLayer != null)
             {
                 var vp = characterPreview.Viewport.Intersect(new UiRect(0, 0, size.X, size.Y));
                 if (vp.Width > 0 && vp.Height > 0)
-                {
-                    var glY = size.Y - vp.Bottom;
-                    gl.Enable(EnableCap.ScissorTest);
-                    gl.Scissor(vp.X, glY, (uint)vp.Width, (uint)vp.Height);
-                    gl.Viewport(vp.X, glY, (uint)vp.Width, (uint)vp.Height);
-                    gl.Clear(ClearBufferMask.DepthBufferBit);
-
-                    var previewAspect = (float)vp.Width / vp.Height;
-                    objectLayer.RenderCharacterPreview(previewCharacter, previewBackground, characterPreview.CameraPosition, characterPreview.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
-
-                    gl.Disable(EnableCap.ScissorTest);
-                    gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
-                }
+                    RenderCharacterPreviewRegion(vp, vp, size.X, size.Y);
             }
 
             if (options.ScreenshotPath != null && !screenshotTaken)
@@ -2912,6 +2911,32 @@ void main()
                         window.Close();
                 }
             }
+        }
+
+        private void RenderInlineUiViewport(UiViewportSlot slot, int viewportW, int viewportH)
+        {
+            if (!characterPreview.Visible || characterPreview.InlineElementId != slot.ElementId || previewCharacter == null || objectLayer == null)
+                return;
+
+            var clip = slot.Clip.Intersect(new UiRect(0, 0, viewportW, viewportH));
+            if (clip.Width <= 0 || clip.Height <= 0 || slot.Bounds.Width <= 0 || slot.Bounds.Height <= 0)
+                return;
+
+            RenderCharacterPreviewRegion(slot.Bounds, clip, viewportW, viewportH);
+        }
+
+        private void RenderCharacterPreviewRegion(UiRect bounds, UiRect clip, int viewportW, int viewportH)
+        {
+            gl.Enable(EnableCap.ScissorTest);
+            gl.Scissor(clip.X, viewportH - clip.Bottom, (uint)clip.Width, (uint)clip.Height);
+            gl.Viewport(bounds.X, viewportH - bounds.Bottom, (uint)bounds.Width, (uint)bounds.Height);
+            gl.Clear(ClearBufferMask.DepthBufferBit);
+
+            var previewAspect = (float)bounds.Width / Math.Max(1, bounds.Height);
+            objectLayer.RenderCharacterPreview(previewCharacter, previewBackground, characterPreview.CameraPosition, characterPreview.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
+
+            gl.Disable(EnableCap.ScissorTest);
+            gl.Viewport(0, 0, (uint)viewportW, (uint)viewportH);
         }
 
         private void WriteBurstTelemetryRow(double deltaTime)
