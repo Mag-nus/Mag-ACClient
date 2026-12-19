@@ -23,6 +23,23 @@ namespace Mag_ACClient.Render
         RightExamine
     }
 
+    public enum SelectionKeyAction
+    {
+        ClosestCompassItem,
+        NextCompassItem,
+        PreviousCompassItem,
+        ClosestItem,
+        NextItem,
+        PreviousItem,
+        ClosestMonster,
+        NextMonster,
+        PreviousMonster,
+        ClosestPlayer,
+        NextPlayer,
+        PreviousPlayer,
+        PreviousSelection
+    }
+
     public sealed class TerrainViewerOptions
     {
         public int BlockX;
@@ -174,6 +191,7 @@ namespace Mag_ACClient.Render
         public Action<HostPlayerInput> OnHostPlayerInput;
         public ViewerSweepHandler OnViewerSweep;
         public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
+        public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;
         public Action OnUseSelected;
     }
@@ -194,9 +212,19 @@ namespace Mag_ACClient.Render
         public Vector3 CameraForward => viewer.CameraForward;
         public double ElapsedSeconds => viewer.ElapsedSeconds;
         public bool IsFirstPerson => viewer.IsFirstPerson;
+        public bool InPortalSpace => viewer.InPortalSpace;
 
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);
+
+        public void SetPortalSpace(bool active) =>
+            viewer.SetPortalSpace(active);
+
+        public bool IsObjectAdmittedInScene(AnimatedObject obj) =>
+            viewer.IsObjectAdmittedInScene(obj);
+
+        public TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint) =>
+            viewer.ProjectTargetIndicator(worldCenter, worldRadius, tint);
 
         public void StreamWorldAround(uint cellId, Vector3 worldOrigin) =>
             viewer.StreamWorldAround(cellId, worldOrigin);
@@ -329,7 +357,18 @@ void main()
         private bool indoorOnly;
         private uint currentIndoorCell;
         private IndoorScene viewerIndoorScene;
+        private PortalVisibilityResult lastIndoorVisibility;
         private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
+        private bool inPortalSpace;
+        private AnimatedObject portalTunnel;
+        private Matrix4x4 lastView = Matrix4x4.Identity;
+        private Matrix4x4 lastProjection = Matrix4x4.Identity;
+        private int lastViewportW;
+        private int lastViewportH;
+
+        private const uint PortalTunnelSetupId = 0x02000306u;
+        private const uint PortalTunnelAnimId = 0x030005ACu;
+        private const float PortalTunnelFps = 40f;
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
@@ -388,6 +427,7 @@ void main()
         internal Vector3 CameraForward => Forward;
         internal double ElapsedSeconds => elapsedSeconds;
         internal bool IsFirstPerson => followCamera != null && followCamera.FirstPerson;
+        internal bool InPortalSpace => inPortalSpace;
 
         private int worldWidth;
         private int worldHeight;
@@ -696,6 +736,58 @@ void main()
                     case Key.Keypad5:
                         followCamera.ToggleLookDown();
                         break;
+                    case Key.Backspace:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestCompassItem);
+                        break;
+                    case Key.Minus:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousCompassItem);
+                        break;
+                    case Key.Equal:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextCompassItem);
+                        break;
+                    case Key.BackSlash:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestItem);
+                        break;
+                    case Key.LeftBracket:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousItem);
+                        break;
+                    case Key.RightBracket:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextItem);
+                        break;
+                    case Key.Apostrophe:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestMonster);
+                        break;
+                    case Key.L:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousMonster);
+                        break;
+                    case Key.Semicolon:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextMonster);
+                        break;
+                    case Key.Slash:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestPlayer);
+                        break;
+                    case Key.Comma:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousPlayer);
+                        break;
+                    case Key.Period:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextPlayer);
+                        break;
+                    case Key.P:
+                        if (!inPortalSpace)
+                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousSelection);
+                        break;
                 }
             }
         }
@@ -752,7 +844,7 @@ void main()
 
         private void UpdateClearColor()
         {
-            if (options.SkipWorldRender || indoorOnly)
+            if (options.SkipWorldRender || indoorOnly || inPortalSpace)
             {
                 gl.ClearColor(0f, 0f, 0f, 1f);
                 return;
@@ -760,6 +852,52 @@ void main()
 
             var fog = options.SkyObjects && options.Sky.FogEnd > 0f ? options.Sky.FogColor : new Vector3(0.45f, 0.62f, 0.85f);
             gl.ClearColor(fog.X, fog.Y, fog.Z, 1f);
+        }
+
+        internal void SetPortalSpace(bool active)
+        {
+            inPortalSpace = active;
+            if (active && portalTunnel == null && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelSetupId))
+            {
+                portalTunnel = new AnimatedObject(PortalTunnelSetupId) { IsLocalPlayer = true };
+                if (ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelAnimId))
+                {
+                    var anim = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Animation>(PortalTunnelAnimId);
+                    if (anim.PartFrames.Count > 0)
+                    {
+                        portalTunnel.Sequencer.Clear();
+                        portalTunnel.Sequencer.Append(new AnimSequenceNode(PortalTunnelAnimId, anim.PartFrames, anim.PosFrames, 0, -1, PortalTunnelFps, cyclic: true));
+                    }
+                }
+            }
+            if (worldInitialized)
+                UpdateClearColor();
+        }
+
+        internal bool IsObjectAdmittedInScene(AnimatedObject obj)
+        {
+            if (obj == null || inPortalSpace)
+                return false;
+
+            if (viewerIndoorScene == null)
+                return true;
+
+            var vis = lastIndoorVisibility;
+            if (indoorOnly)
+                return obj.Indoor && (obj.CellId == 0 || (vis != null && vis.ContainsCell(obj.CellId)));
+
+            if (obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
+                return obj.CellId == 0 || (vis != null && vis.ContainsCell(obj.CellId));
+
+            return vis == null || vis.SeesOutside;
+        }
+
+        internal TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint)
+        {
+            if (inPortalSpace || options.SkipWorldRender || lastViewportW <= 0 || lastViewportH <= 0)
+                return default;
+
+            return TargetIndicator.Project(worldCenter, worldRadius, in lastView, in lastProjection, lastViewportW, lastViewportH, tint);
         }
 
         internal void SetActiveScreen(IUiScreen screen, bool renderWorld, HudController activeHud)
@@ -1411,6 +1549,8 @@ void main()
 
             options.OnHostUpdate?.Invoke(deltaTime, hostContext);
             audioBackend?.SetListener(position, Forward, Up);
+            if (inPortalSpace)
+                portalTunnel?.Update(deltaTime);
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
@@ -1601,94 +1741,108 @@ void main()
             {
                 var aspect = size.X / (float)Math.Max(1, size.Y);
                 var vfov = GetVerticalFovRadians(aspect);
-                var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
-                var projection = Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 4000f);
-                var viewProjection = view * projection;
-                // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~16 km) are not clipped.
-                var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 16000f);
+                lastViewportW = size.X;
+                lastViewportH = size.Y;
 
-                PortalVisibilityResult indoorVis = null;
-                if (viewerIndoorScene != null)
-                    indoorVis = PortalVisibility.Compute(viewerIndoorScene, position, viewProjection);
-
-                var allEmitters = CollectAllEmitters();
-                var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
-                if (renderOutdoor)
+                if (inPortalSpace)
                 {
-                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
-
-                    gl.UseProgram(program);
-                    gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
-                    gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
-                    var forward = Forward;
-                    gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
-                    SetSkyUniforms();
-                    gl.ActiveTexture(TextureUnit.Texture1);
-                    gl.BindTexture(TextureTarget.Texture2D, detailTexture);
-
-                    // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
-                    var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
-                    fullCache.BeginFrame();
-                    coarseCache.BeginFrame();
-                    var planes = GetFrustumPlanes(viewProjection);
-                    var visible = new List<DrawBlock>();
-                    var culled = 0;
-                    var waiting = 0;
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    foreach (var block in blocks)
-                    {
-                        if (!InFrustum(planes, block))
-                            culled++;
-                        else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
-                            waiting++;
-                        else
-                            visible.Add(block);
-                    }
-
-                    fullCache.Flush();
-                    coarseCache.Flush();
-                    gl.ActiveTexture(TextureUnit.Texture0);
-
-                    foreach (var block in visible)
-                    {
-                        var cache = block.Coarse ? coarseCache : fullCache;
-                        gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
-                        gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
-                        gl.ActiveTexture(TextureUnit.Texture2);
-                        gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
-                        gl.ActiveTexture(TextureUnit.Texture0);
-                        gl.BindVertexArray(block.Vao);
-                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
-                    }
-
-                    if (options.Verbose && !reported)
-                    {
-                        reported = true;
-                        gl.Finish();
-                        Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
-                    }
-
-                    var outdoorAnimFilter = viewerIndoorScene != null
-                        ? (Func<AnimatedObject, bool>)(obj => !(obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId))))
-                        : null;
-                    objectLayer?.Render(viewProjection, position, options.Sky, false, outdoorAnimFilter);
-                    if (allEmitters != null)
-                    {
-                        var outdoorParticleFilter = viewerIndoorScene != null
-                            ? (Func<ParticleEmitter, bool>)(e => !(e.Indoor && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId))))
-                            : null;
-                        objectLayer?.RenderParticles(allEmitters, viewProjection, position, options.Sky, false, outdoorParticleFilter);
-                    }
-                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
+                    lastIndoorVisibility = null;
+                    objectLayer?.RenderPortalTunnel(portalTunnel, vfov, aspect);
                 }
-
-                if (viewerIndoorScene != null)
+                else
                 {
-                    // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before stamping outside portals and drawing the viewer's own rooms so terrain never covers basements.
-                    if (renderOutdoor)
-                        gl.Clear(ClearBufferMask.DepthBufferBit);
+                    var view = Matrix4x4.CreateLookAt(position, position + Forward, Up);
+                    var projection = Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 4000f);
+                    lastView = view;
+                    lastProjection = projection;
+                    var viewProjection = view * projection;
+                    // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~16 km) are not clipped.
+                    var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 16000f);
 
-                    objectLayer?.RenderViewerIndoorScene(viewProjection, position, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
+                    PortalVisibilityResult indoorVis = null;
+                    if (viewerIndoorScene != null)
+                        indoorVis = PortalVisibility.Compute(viewerIndoorScene, position, viewProjection);
+                    lastIndoorVisibility = indoorVis;
+
+                    var allEmitters = CollectAllEmitters();
+                    var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
+                    if (renderOutdoor)
+                    {
+                        objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
+
+                        gl.UseProgram(program);
+                        gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
+                        gl.Uniform3(eyeLocation, position.X, position.Y, position.Z);
+                        var forward = Forward;
+                        gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
+                        SetSkyUniforms();
+                        gl.ActiveTexture(TextureUnit.Texture1);
+                        gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+
+                        // Surfaces are merged when a visible block first needs them; a screenshot has one frame, so it gets them all at once.
+                        var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
+                        fullCache.BeginFrame();
+                        coarseCache.BeginFrame();
+                        var planes = GetFrustumPlanes(viewProjection);
+                        var visible = new List<DrawBlock>();
+                        var culled = 0;
+                        var waiting = 0;
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        foreach (var block in blocks)
+                        {
+                            if (!InFrustum(planes, block))
+                                culled++;
+                            else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
+                                waiting++;
+                            else
+                                visible.Add(block);
+                        }
+
+                        fullCache.Flush();
+                        coarseCache.Flush();
+                        gl.ActiveTexture(TextureUnit.Texture0);
+
+                        foreach (var block in visible)
+                        {
+                            var cache = block.Coarse ? coarseCache : fullCache;
+                            gl.Uniform1(detailEnabledLocation, hasDetail && !block.Coarse ? 1 : 0);
+                            gl.BindTexture(TextureTarget.Texture2DArray, cache.Array);
+                            gl.ActiveTexture(TextureUnit.Texture2);
+                            gl.BindTexture(TextureTarget.Texture1D, cache.SlotMap);
+                            gl.ActiveTexture(TextureUnit.Texture0);
+                            gl.BindVertexArray(block.Vao);
+                            gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
+                        }
+
+                        if (options.Verbose && !reported)
+                        {
+                            reported = true;
+                            gl.Finish();
+                            Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
+                        }
+
+                        var outdoorAnimFilter = viewerIndoorScene != null
+                            ? (Func<AnimatedObject, bool>)(obj => !(obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId))))
+                            : null;
+                        objectLayer?.Render(viewProjection, position, options.Sky, false, outdoorAnimFilter);
+                        if (allEmitters != null)
+                        {
+                            var outdoorParticleFilter = viewerIndoorScene != null
+                                ? (Func<ParticleEmitter, bool>)(e => !(e.Indoor && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId))))
+                                : null;
+                            objectLayer?.RenderParticles(allEmitters, viewProjection, position, options.Sky, false, outdoorParticleFilter);
+                        }
+                        objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
+                    }
+
+                    if (viewerIndoorScene != null)
+                    {
+                        // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before stamping outside portals and drawing the viewer's own rooms so terrain never covers basements.
+                        if (renderOutdoor)
+                            gl.Clear(ClearBufferMask.DepthBufferBit);
+
+                        objectLayer?.RenderViewerIndoorScene(viewProjection, position, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
+                    }
                 }
             }
 

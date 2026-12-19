@@ -59,10 +59,10 @@
       "name": "Portal space transition & overlay",
       "tier": 1,
       "wave": 1,
-      "verdict": "missing",
-      "evidence": "Wave 1 rendering audit (P0 #5)",
+      "verdict": "close",
+      "evidence": "Slice 1D-2: 3D portal tunnel (0x02000306 / 0x030005AC at 40 fps, CreatureMode camera (0.24, -2.7, 0.88)), audio wave 0x0A000316 (vol 0.3) + enter/exit UI sounds, 'In Portal Space' chat notice, HUD kept active on entry and ClientSession.IsTeleporting / PlayerTeleport, WorldPickerTests DAT verification",
       "gaps": [
-        "No 3D portal tunnel (0x02000306 / 0x030005AC at 40 fps), no EnterPortalMode/ExitPortalMode handling, no audio 0x0A000316, no load gate or portal HUD/spew state."
+        "Needs in-game visual verification by user on world entry and portal/recall travel."
       ]
     },
     {
@@ -128,12 +128,10 @@
       "name": "Camera & world input (3rd person, in-head, mouse-look, collision, picking)",
       "tier": 1,
       "wave": 1,
-      "verdict": "partial",
-      "evidence": "Slice 1A (8042e98) + Slice 1B: SmartBox::update_viewer 0x5C (IsViewer | PathClipped | FreeRotate | PerfectClip) 0.30 m sphere transition across outdoor buildings/scenery and indoor portals, ObjectInfo.ValidateWalkable outdoor IsViewer fix (0x0050DAE0), realized ViewerCellId tracking",
+      "verdict": "close",
+      "evidence": "Slices 1A-1D: SmartBox::update_viewer 0x5C 0.30 m sphere sweeps, realized ViewerCellId, two-tier posed GfxObj occluded WorldPicker (0x5384E0/0x53A320, UI-hidden post-win reject), retail SelectNext (0x560710) selection keys & 1s range watch, Vivid Targeting Indicator (0x06004C40..4B), WorldPickerTests & TargetIndicatorTests",
       "gaps": [
-        "World picking still uses unoccluded 0.85 m sphere (Slice 1D: mesh/BSP two-tier occluded picking).",
-        "Indoor portal-clipped rendering from realized ViewerCellId (Slice 1C).",
-        "No selection keys, Vivid Targeting Indicator, custom DAT cursors/hover, or AlignToSlope."
+        "Custom DAT cursors/hover (Wave 2/3), Camera.AlignToSlope, and user in-game feel verification."
       ]
     },
     {

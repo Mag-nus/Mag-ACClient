@@ -154,6 +154,7 @@ void main()
         private readonly Dictionary<(int X, int Y), BlockBucket> blockBuckets = new Dictionary<(int X, int Y), BlockBucket>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly List<AnimatedObject> staticAnimatedObjects = new List<AnimatedObject>();
+        private AnimatedObject portalTunnelObject;
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
@@ -210,6 +211,8 @@ void main()
                 CollectAnimatedTree(obj, liveSet);
             foreach (var obj in staticAnimatedObjects)
                 CollectAnimatedTree(obj, liveSet);
+            if (portalTunnelObject != null)
+                CollectAnimatedTree(portalTunnelObject, liveSet);
 
             List<AnimatedObject> stale = null;
             foreach (var cached in animatedCache.Keys)
@@ -672,6 +675,45 @@ void main()
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
+        }
+
+        /// <summary>
+        /// Draws the 3D retail Portal Space tunnel (0x02000306 / 0x030005AC) using retail's CreatureMode camera at (0.24, -2.7, 0.88) looking +Y.
+        /// </summary>
+        public void RenderPortalTunnel(AnimatedObject tunnel, float vfovRadians, float aspect)
+        {
+            if (tunnel == null || animatedBuilder == null)
+                return;
+
+            portalTunnelObject = tunnel;
+            var eyePos = new Vector3(0.24f, -2.7f, 0.88f);
+            var view = Matrix4x4.CreateLookAt(eyePos, eyePos + Vector3.UnitY, Vector3.UnitZ);
+            var proj = Matrix4x4.CreatePerspectiveFieldOfView(vfovRadians, aspect, 0.1f, 2000f);
+            var viewProj = view * proj;
+            var portalSky = new SkyState
+            {
+                AmbientLevel = 1f,
+                AmbientColor = Vector3.One,
+                SunVector = Vector3.Zero,
+                SunColor = Vector3.Zero,
+                FogStart = 0f,
+                FogEnd = 0f,
+                FogColor = Vector3.Zero
+            };
+
+            Begin(viewProj, eyePos, portalSky, skyPass: true, indoorOnly: false);
+            gl.Disable(EnableCap.CullFace);
+            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: false);
+
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: true);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.Uniform2(Location("uUvOffset"), 0f, 0f);
         }
 
         /// <summary>

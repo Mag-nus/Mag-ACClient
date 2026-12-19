@@ -328,6 +328,21 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// Transforms the SetupModel's retail SelectionSphere into world space (used for Vivid Targeting Indicator bounds and offscreen arrows).
+        /// </summary>
+        public (Vector3 Center, float Radius) GetWorldSelectionSphere()
+        {
+            var effScale = EffectiveScale;
+            if (setup?.SelectionSphere is Sphere sphere && sphere.Radius > 0f)
+            {
+                var center = Vector3.Transform(sphere.Origin * effScale, WorldOrientation) + WorldOrigin;
+                return (center, sphere.Radius * effScale);
+            }
+
+            return (WorldOrigin + new Vector3(0f, 0f, 0.8f * effScale), 0.5f * effScale);
+        }
+
+        /// <summary>
         /// Computes the world-space root origin and orientation of a child attached at <paramref name="location"/> via <see cref="SetupModel.HoldingLocations"/>.
         /// </summary>
         public (Vector3 Origin, Quaternion Orientation) GetChildWorldTransform(ParentLocation location, Vector3 rootOrigin, Quaternion rootOrientation, float rootScale)

@@ -226,6 +226,7 @@ namespace Mag_ACClient.UI
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
         public bool ShowExaminePanel { get; set; }
+        public TargetIndicatorState TargetIndicator { get; set; }
         public AppraisalData CurrentExamine { get; set; }
         public ItemIconSpec CurrentExamineIcon { get; set; }
         public VendorState Vendor { get; } = new VendorState();
@@ -1008,6 +1009,7 @@ namespace Mag_ACClient.UI
             }
 
             currentFontResolver = ResolveFont;
+            UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
             root.EmitDraws(list, getTextureSize, ResolveFont, new UiRect(0, 0, viewportWidth, viewportHeight));
         }
 

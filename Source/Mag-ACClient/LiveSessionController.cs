@@ -55,6 +55,8 @@ namespace Mag_ACClient
         private const PropertyFloat ExtraHealthRegenPool = (PropertyFloat)10010;
         private const PropertyFloat ExtraStaminaRegenPool = (PropertyFloat)10011;
         private const PropertyFloat ExtraManaRegenPool = (PropertyFloat)10012;
+        private const uint PortalSpaceWaveId = 0x0A000316u;
+        private const float PortalSpaceWaveVolume = 0.3f;
 
         private enum Phase
         {
@@ -92,7 +94,12 @@ namespace Mag_ACClient
         private float lastMouseTurnSpeed;
         private AnimatedObject attachedPlayerVisual;
         private uint selectedTargetId;
+        private uint previousSelectedTargetId;
         private uint lastQueriedHealthTargetId;
+        private double lastSelectionRangeCheck;
+        private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
+        private bool inPortalSpace;
+        private double portalAudioTimer;
         private TerrainViewerContext currentContext;
         private long lastCharacterVersion = -1;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
@@ -121,6 +128,7 @@ namespace Mag_ACClient
             viewerOptions.OnHostPlayerInput = OnHostPlayerInput;
             viewerOptions.OnViewerSweep = OnViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
+            viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
         }
@@ -300,26 +308,75 @@ namespace Mag_ACClient
             ResetHostInputTracking();
             attachedPlayerVisual = null;
             selectedTargetId = 0;
+            previousSelectedTargetId = 0;
+            lastQueriedHealthTargetId = 0;
+            openedCorpses.Clear();
             lastCharacterVersion = -1;
             lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
 
-            pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
-            {
-                WorldName = client.Session.Server?.Name ?? "Dereth",
-                StatusMessage = $"Entering Dereth as {slot.Name}...",
-                ConnectProgress = 1f,
-                PatchProgress = 1f,
-                ExitRequested = ctx.Close
-            };
-            ctx.SetScreen(pregame, renderWorld: false);
+            hud = CreateHudController(slot.Name);
+            ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+            EnterPortalSpace(ctx);
 
             if (options.Verbose)
                 Console.WriteLine($"Entering world as '{slot.Name}' (0x{slot.CharacterId:X8})...");
 
             enterTask = client.EnterWorldAsync(slot.CharacterId, shutdownCts.Token);
+        }
+
+        private HudController CreateHudController(string characterName) => new HudController(loadRetailLayouts: true, flags: options.Features)
+        {
+            CharacterName = characterName,
+            ChatSubmitted = line =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Chat.Submit(line);
+            },
+            ExamineTargetRequested = () => RequestExamine(selectedTargetId),
+            InventoryItemClicked = item =>
+            {
+                if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
+                    SelectTarget(item.ObjectId, known);
+                else
+                {
+                    if (selectedTargetId != item.ObjectId)
+                        previousSelectedTargetId = selectedTargetId;
+                    selectedTargetId = item.ObjectId;
+                    if (hud != null)
+                    {
+                        hud.TargetName = item.Name;
+                        hud.TargetHealthFraction = 1f;
+                    }
+                }
+                RequestExamine(item.ObjectId);
+            }
+        };
+
+        private void EnterPortalSpace(TerrainViewerContext ctx)
+        {
+            if (inPortalSpace)
+                return;
+
+            inPortalSpace = true;
+            portalAudioTimer = 0.0;
+            ClearSelection();
+            ctx.SetPortalSpace(true);
+            hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
+            ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_EnterPortal);
+            ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
+        }
+
+        private void ExitPortalSpace(TerrainViewerContext ctx)
+        {
+            if (!inPortalSpace)
+                return;
+
+            inPortalSpace = false;
+            ctx.SetPortalSpace(false);
+            ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_ExitPortal);
         }
 
         private void UpdateEnteringWorld(TerrainViewerContext ctx)
@@ -331,6 +388,7 @@ namespace Mag_ACClient
             enterTask = null;
             if (task.IsFaulted || task.IsCanceled)
             {
+                ExitPortalSpace(ctx);
                 ShowDisconnected(ctx, FormatTaskError("Enter world failed", task.Exception));
                 return;
             }
@@ -339,25 +397,15 @@ namespace Mag_ACClient
             inWorldSeconds = 0.0;
             screenshotRequested = false;
 
-            hud = new HudController(loadRetailLayouts: true, flags: options.Features)
+            var charName = client.Character.GetString(PropertyString.Name) ?? client.Objects.Player?.Name ?? "Character";
+            if (hud == null)
             {
-                CharacterName = client.Character.GetString(PropertyString.Name) ?? client.Objects.Player?.Name ?? "Character",
-                ChatSubmitted = line =>
-                {
-                    if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.Chat.Submit(line);
-                },
-                ExamineTargetRequested = () => RequestExamine(selectedTargetId),
-                InventoryItemClicked = item =>
-                {
-                    selectedTargetId = item.ObjectId;
-                    hud.TargetName = item.Name;
-                    hud.TargetHealthFraction = 1f;
-                    RequestExamine(item.ObjectId);
-                }
-            };
+                hud = CreateHudController(charName);
+                ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+            }
+            else
+                hud.CharacterName = charName;
 
-            ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
             DrainInboundMessages(ctx);
             client.Motion.Tick();
             client.Motion.CopySnapshots(physicsSnapshots);
@@ -368,6 +416,8 @@ namespace Mag_ACClient
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
             SyncLiveSky(ctx, force: true);
+            if (playerBodyInitialized && !client.Session.IsTeleporting)
+                ExitPortalSpace(ctx);
 
             if (options.Verbose)
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
@@ -387,6 +437,19 @@ namespace Mag_ACClient
             inWorldSeconds += dt;
             DrainInboundMessages(ctx);
             PollAppraisalResult();
+
+            if (client.Session.IsTeleporting)
+            {
+                EnterPortalSpace(ctx);
+                portalAudioTimer += dt;
+                if (portalAudioTimer >= 2.5)
+                {
+                    portalAudioTimer = 0.0;
+                    ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
+                }
+            }
+            else if (inPortalSpace && playerBodyInitialized)
+                ExitPortalSpace(ctx);
 
             client.Motion.Tick();
             client.Motion.CopySnapshots(physicsSnapshots);
@@ -410,6 +473,22 @@ namespace Mag_ACClient
             if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _))
                 ClearSelection();
 
+            if (selectedTargetId != 0 && inWorldSeconds - lastSelectionRangeCheck >= 1.0)
+            {
+                lastSelectionRangeCheck = inWorldSeconds;
+                if (client.Objects.TryGet(selectedTargetId, out var selObj)
+                    && selObj.Id != client.Objects.PlayerId
+                    && selObj.ContainerId == 0
+                    && selObj.WielderId != client.Objects.PlayerId
+                    && selObj.Position.IsInWorld)
+                {
+                    var targetPos = ResolveObjectOrigin(selObj);
+                    var playerIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
+                    if (!SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, targetPos, playerIndoor))
+                        ClearSelection();
+                }
+            }
+
             bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null);
             if (!hasPhysicsWorld)
                 bridge.UpdateInterpolators(dt, client.Objects.PlayerId);
@@ -424,6 +503,7 @@ namespace Mag_ACClient
             ctx.SyncAnimatedObjects(bridge.RootObjects);
             SyncLiveSky(ctx, force: false);
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
+            UpdateTargetIndicator(ctx);
 
             if (!screenshotRequested && options.ScreenshotAfterSeconds is double waitSec && !string.IsNullOrEmpty(options.ScreenshotAfterPath) && inWorldSeconds >= waitSec)
             {
@@ -502,6 +582,10 @@ namespace Mag_ACClient
                             var scriptId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
                             HandlePlayScriptIdMessage(ctx, objId, scriptId);
                         }
+                        break;
+
+                    case GameMessageOpcode.PlayerTeleport:
+                        EnterPortalSpace(ctx);
                         break;
 
                     case GameMessageOpcode.GameEvent:
@@ -847,12 +931,16 @@ namespace Mag_ACClient
 
         private void OnWorldClick(Vector3 rayOrigin, Vector3 rayDir, WorldClickKind kind)
         {
-            if (phase != Phase.InWorld || client == null || hud == null)
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
                 return;
 
             var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
-            var pickedId = PickWorldObject(rayOrigin, rayDir, excludeId, bridge.TrackedRootObjects);
+            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
             if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known))
+                return;
+
+            // Retail rejects PublicWeenieDesc UI-hidden (0x80) after winning the pick without falling through.
+            if (known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
                 return;
 
             SelectTarget(pickedId, known);
@@ -863,6 +951,71 @@ namespace Mag_ACClient
                 RequestExamine(pickedId);
         }
 
+        private void OnSelectionKey(SelectionKeyAction action)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || !playerBodyInitialized)
+                return;
+
+            var playerIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
+            var combatStance = lastPushedStance == MotionStance.SwordCombat
+                || lastPushedStance == MotionStance.TwoHandedSwordCombat
+                || lastPushedStance == MotionStance.TwoHandedStaffCombat
+                || lastPushedStance == MotionStance.BowCombat
+                || lastPushedStance == MotionStance.CrossbowCombat
+                || lastPushedStance == MotionStance.SlingCombat
+                || lastPushedStance == MotionStance.DualWieldCombat
+                || lastPushedStance == MotionStance.HandCombat;
+
+            var playerFlags = client.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            var foundId = SelectionController.ExecuteAction(
+                action,
+                client.Objects.ToArray(),
+                client.Objects.PlayerId,
+                playerBody.WorldOrigin,
+                playerIndoor,
+                combatStance,
+                selectedTargetId,
+                previousSelectedTargetId,
+                ResolveObjectOrigin,
+                openedCorpses,
+                playerFlags);
+
+            if (foundId != 0 && client.Objects.TryGet(foundId, out var known))
+                SelectTarget(foundId, known);
+        }
+
+        private Vector3 ResolveObjectOrigin(KnownObject obj)
+        {
+            if (physicsSnapshots.TryGetValue(obj.Id, out var snap))
+                return KnownObjectBridge.ToWorldOrigin(snap.Position);
+            return KnownObjectBridge.ToWorldOrigin(obj.Position);
+        }
+
+        private void UpdateTargetIndicator(TerrainViewerContext ctx)
+        {
+            if (hud == null)
+                return;
+
+            if (inPortalSpace
+                || selectedTargetId == 0
+                || client == null
+                || selectedTargetId == client.Objects.PlayerId
+                || !client.Character.HasOption(CharacterOptions1.VividTargetingIndicator)
+                || !client.Objects.TryGet(selectedTargetId, out var target)
+                || target.ContainerId != 0
+                || target.WielderId == client.Objects.PlayerId
+                || !bridge.TryGetVisual(selectedTargetId, out var visual)
+                || visual.NoDraw)
+            {
+                hud.TargetIndicator = default;
+                return;
+            }
+
+            var (center, radius) = visual.GetWorldSelectionSphere();
+            var tint = RadarColorToUi(target.Weenie.RadarColor ?? RadarColor.Default);
+            hud.TargetIndicator = ctx.ProjectTargetIndicator(center, radius, tint);
+        }
+
         private void SelectTarget(uint objectId, KnownObject known)
         {
             if (lastQueriedHealthTargetId != 0 && lastQueriedHealthTargetId != objectId)
@@ -871,7 +1024,10 @@ namespace Mag_ACClient
                 lastQueriedHealthTargetId = 0;
             }
 
+            if (selectedTargetId != objectId)
+                previousSelectedTargetId = selectedTargetId;
             selectedTargetId = objectId;
+            lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
 
             var isHealthTarget = objectId == client.Objects.PlayerId
@@ -894,11 +1050,14 @@ namespace Mag_ACClient
             if (lastQueriedHealthTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
                 client.Session.SendAction(new GameActionQueryHealth(0));
             lastQueriedHealthTargetId = 0;
+            if (selectedTargetId != 0)
+                previousSelectedTargetId = selectedTargetId;
             selectedTargetId = 0;
             if (hud != null)
             {
                 hud.TargetName = string.Empty;
                 hud.TargetHealthFraction = 0f;
+                hud.TargetIndicator = default;
             }
         }
 
@@ -940,6 +1099,8 @@ namespace Mag_ACClient
 
         private void ShowDisconnected(TerrainViewerContext ctx, string message)
         {
+            inPortalSpace = false;
+            ctx.SetPortalSpace(false);
             phase = Phase.Disconnected;
             if (options.Verbose)
                 Console.WriteLine(message);
@@ -1101,46 +1262,6 @@ namespace Mag_ACClient
             var ew = worldOrigin.X / 240f - 101.95f;
             var ns = worldOrigin.Y / 240f - 101.95f;
             return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{(ns >= 0f ? 'N' : 'S')}, {MathF.Abs(ew):F1}{(ew >= 0f ? 'E' : 'W')}");
-        }
-
-        public static uint PickWorldObject(Vector3 rayOrigin, Vector3 rayDir, uint excludeObjectId, IEnumerable<(uint ObjectId, AnimatedObject Visual)> candidates, float maxDistance = 80f)
-        {
-            uint bestId = 0;
-            var bestT = maxDistance;
-            foreach (var (id, vis) in candidates)
-            {
-                if (id == 0 || id == excludeObjectId || vis == null || vis.NoDraw)
-                    continue;
-
-                var scale = vis.Scale > 0.05f ? vis.Scale : 1f;
-                var center = vis.WorldOrigin + new Vector3(0f, 0f, 0.9f * scale);
-                var radius = 0.85f * scale;
-                var t = RaySphereDistance(rayOrigin, rayDir, center, radius);
-                if (t >= 0f && t < bestT)
-                {
-                    bestT = t;
-                    bestId = id;
-                }
-            }
-            return bestId;
-        }
-
-        public static float RaySphereDistance(Vector3 origin, Vector3 dir, Vector3 center, float radius)
-        {
-            var oc = origin - center;
-            var b = Vector3.Dot(oc, dir);
-            var c = Vector3.Dot(oc, oc) - radius * radius;
-            var disc = b * b - c;
-            if (disc < 0f)
-                return -1f;
-
-            var sqrt = MathF.Sqrt(disc);
-            var t = -b - sqrt;
-            if (t >= 0f)
-                return t;
-
-            t = -b + sqrt;
-            return t >= 0f ? t : -1f;
         }
 
         public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known)
