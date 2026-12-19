@@ -256,6 +256,35 @@ namespace Mag_ACClient.UI
             return desc != null ? FromElementDesc(desc, layout, 0) : null;
         }
 
+        /// <summary>
+        /// Finds a specific element anywhere in a retail <see cref="LayoutDesc"/>'s element tree (including nested floaty windows inside <c>0x21000005</c>) and materializes only that subtree.
+        /// </summary>
+        public static UiElement FromLayoutChild(uint layoutId, uint elementId)
+        {
+            if (elementId == 0 || DatManager.LanguageDat == null || !DatManager.LanguageDat.AllFiles.ContainsKey(layoutId))
+                return null;
+
+            var layout = DatManager.LanguageDat.ReadFromDat<LayoutDesc>(layoutId);
+            var desc = FindDescRecursive(layout.Elements.Values, elementId);
+            return desc != null ? FromElementDesc(desc, layout, 0) : null;
+        }
+
+        private static ElementDesc FindDescRecursive(IEnumerable<ElementDesc> nodes, uint elementId)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.ElementId == elementId)
+                    return node;
+                if (node.Children.Count > 0)
+                {
+                    var found = FindDescRecursive(node.Children.Values, elementId);
+                    if (found != null)
+                        return found;
+                }
+            }
+            return null;
+        }
+
         public static UiElement FromElementDesc(ElementDesc desc, LayoutDesc currentLayout = null, int depth = 0)
         {
             UiElement el = null;

@@ -17,7 +17,16 @@ namespace Mag_ACClient.UI
         Map = 5,
         Journal = 6,
         Options = 7,
-        Social = 8
+        Social = 8,
+        Vitae = 9
+    }
+
+    public enum HudPowerBarMode
+    {
+        None = 0,
+        Combat = 1,
+        AdvancedCombat = 2,
+        Jump = 3
     }
 
     public readonly record struct HudVitals(
@@ -143,11 +152,46 @@ namespace Mag_ACClient.UI
         private const uint TabOptionsId = 0x1000019Bu;
         private const uint TabInventoryId = 0x100001B1u;
         private const uint ToolbarExamineBtnId = 0x100001A5u;
+        private const uint ToolbarStancePeaceId = 0x10000192u;
+        private const uint ToolbarStanceMeleeId = 0x10000193u;
+        private const uint ToolbarStanceMissileId = 0x10000194u;
+        private const uint ToolbarStanceMagicId = 0x10000195u;
         private static readonly uint[] ToolbarShortcutSlotIds =
         {
             0x100001A7u, 0x100001A8u, 0x100001A9u, 0x100001AAu, 0x100001ABu,
             0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu
         };
+
+        // Retail Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C & SpellcastingPanel 0x10000061).
+        private const uint CombPanelRootId = 0x100006B5u;
+        private const uint CombatWindowPageId = 0x1000005Cu;
+        private const uint SpellcastingPageId = 0x10000061u;
+        private const uint CombatStateMelee = 0x10000003u;
+        private const uint CombatStateMissile = 0x10000004u;
+        private const uint CombatDesiredPowerId = 0x1000004Fu;
+        private const uint CombatActualPowerId = 0x10000050u;
+        private const uint CombatRecklessnessId = 0x100005EFu;
+        private const uint CombatOptAutoRepeatId = 0x10000053u;
+        private const uint CombatOptAutoTargetId = 0x10000054u;
+        private const uint CombatOptKeepInViewId = 0x10000055u;
+        private const uint CombatHeightHighId = 0x10000057u;
+        private const uint CombatHeightMediumId = 0x10000058u;
+        private const uint CombatHeightLowId = 0x10000059u;
+
+        // Retail Power Bar (<PBAR> 0x10000613).
+        private const uint PowerBarRootId = 0x10000613u;
+        private const uint PowerBarMeterId = 0x10000034u;
+        private const uint PowerBarTextId = 0x10000035u;
+        private const uint PowerBarRecklessnessId = 0x100005EEu;
+        private const uint PowerBarStateJump = 0x10000042u;
+        private const uint PowerBarStateAdvMelee = 0x10000043u;
+        private const uint PowerBarStateAdvOther = 0x10000044u;
+
+        // Retail Indicators (<INDI> 0x10000611) & Vitae panel (0x1000018A -> 0x100001C3).
+        private const uint IndicatorsRootId = 0x10000611u;
+        private const uint VitaeLampId = 0x100000F4u;
+        private const uint PanelsVitaeSlotId = 0x1000018Au;
+        private const uint VitaeMainTextId = 0x100001C3u;
 
         // Retail Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
         private const uint EnvPanelRootId = 0x100005FDu;
@@ -274,7 +318,35 @@ namespace Mag_ACClient.UI
         private UiElement targetItemManaEl;
         private UiElement targetStackEntryEl;
         private UiElement targetStackSliderEl;
+        private UiElement stancePeaceEl;
+        private UiElement stanceMeleeEl;
+        private UiElement stanceMissileEl;
+        private UiElement stanceMagicEl;
         private readonly UiElement[] toolbarShortcutEls = new UiElement[9];
+
+        private UiElement combPanel;
+        private UiElement combatWindowPage;
+        private UiElement spellcastingPage;
+        private UiElement combatDesiredPowerEl;
+        private UiElement combatActualPowerEl;
+        private UiElement combatRecklessnessEl;
+        private UiElement combatOptAutoRepeatEl;
+        private UiElement combatOptAutoTargetEl;
+        private UiElement combatOptKeepInViewEl;
+        private UiElement combatHighBtn;
+        private UiElement combatMedBtn;
+        private UiElement combatLowBtn;
+        private bool draggingPowerSlider;
+        private bool mouseChargingAttack;
+
+        private UiElement powerBarPanel;
+        private UiElement powerBarMeterEl;
+        private UiElement powerBarTextEl;
+        private UiElement powerBarRecklessnessEl;
+
+        private UiElement indicatorsPanel;
+        private UiElement vitaeLampEl;
+        private UiElement vitaeTextEl;
 
         private UiElement envPanel;
         private UiElement groundContainerPage;
@@ -326,6 +398,14 @@ namespace Mag_ACClient.UI
         private HudItemDragPayload? activeItemDrag;
         private HudUseTargetState? useTargetState;
         private uint selectedItemObjectId;
+        private bool chargingAttack;
+        private bool chargeFiredAuto;
+        private bool cosmeticAutoRepeatBar;
+        private double attackChargeStartTime;
+        private float attackChargeLevel;
+        private AttackHeight chargingAttackHeight = AttackHeight.Medium;
+        private HudPowerBarMode activePowerBarMode;
+        private float powerBarLevel;
 
         private readonly record struct PendingItemDrag(
             HudItemDragPayload Payload,
@@ -396,7 +476,26 @@ namespace Mag_ACClient.UI
         public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
         public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
         public Action<uint> UseTargetSelected { get; set; }
+        public Action CombatToggleRequested { get; set; }
+        public Action<AttackHeight, float> AttackRequested { get; set; }
+        public Action<float> DesiredAttackPowerChanged { get; set; }
+        public Action<CharacterOption, bool> CombatOptionToggled { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
+        public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
+        public bool AdvancedCombatUi { get; set; }
+        public bool RecklessnessTrained { get; set; }
+        public bool IsDualWieldStance { get; set; }
+        public bool AutoRepeatAttackOption { get; set; } = true;
+        public bool AutoTargetOption { get; set; } = true;
+        public bool KeepTargetInViewOption { get; set; }
+        public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
+        public float DesiredAttackPower { get; set; } = 0.5f;
+        public bool IsChargingAttack => chargingAttack;
+        public float AttackChargeLevel => attackChargeLevel;
+        public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
+        public float VitaeMultiplier { get; set; } = 1f;
+        public int VitaePenaltyPercent { get; private set; }
+        public string VitaePanelText { get; private set; } = "Your Vitae, or life force, is at full strength.";
         public ChatManager Chat { get; } = new ChatManager();
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLinesCompat;
         public string ChatInputText => Chat.InputText;
@@ -609,6 +708,11 @@ namespace Mag_ACClient.UI
                 for (var i = 0; i < ToolbarShortcutSlotIds.Length; i++)
                     toolbarShortcutEls[i] = toolbar.FindById(ToolbarShortcutSlotIds[i]);
 
+                stancePeaceEl = BindStanceIcon(toolbar, ToolbarStancePeaceId, "Peace Mode (~)");
+                stanceMeleeEl = BindStanceIcon(toolbar, ToolbarStanceMeleeId, "Melee Mode (~)");
+                stanceMissileEl = BindStanceIcon(toolbar, ToolbarStanceMissileId, "Missile Mode (~)");
+                stanceMagicEl = BindStanceIcon(toolbar, ToolbarStanceMagicId, "Magic Mode (~)");
+
                 BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
                 BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
                 BindTabClick(toolbar, TabMagicId, HudPanelTab.Spellbook);
@@ -667,6 +771,8 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Map, PanelsMapSlotId);
                     RegisterPanelPage(body, HudPanelTab.Options, PanelsOptionsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Social, PanelsSocialSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Vitae, PanelsVitaeSlotId);
+                    vitaeTextEl = body.FindById(VitaeMainTextId);
 
                     dockContent = body.FindById(PanelsInventorySlotId) ?? body;
                     dockContent.ClipChildren = true;
@@ -720,17 +826,11 @@ namespace Mag_ACClient.UI
             }
 
             // Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
-            var env = UiElement.FromLayoutElement(LayoutMainHud, EnvPanelRootId)
+            var env = UiElement.FromLayoutChild(LayoutMainHud, EnvPanelRootId)
                 ?? UiElement.FromLayoutElement(LayoutEnvironment, EnvPanelBaseRootId);
             if (env != null)
             {
                 envPanel = env;
-                env.AuthoredX = 180;
-                env.AuthoredY = 260;
-                env.LeftEdge = 2;
-                env.TopEdge = 2;
-                env.RightEdge = 1;
-                env.BottomEdge = 1;
                 env.ZLevel = 8;
                 env.Draggable = true;
                 env.Visible = false;
@@ -759,6 +859,88 @@ namespace Mag_ACClient.UI
                         groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
                 }
                 root.AddChild(env);
+            }
+
+            // Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C + SpellcastingPanel 0x10000061).
+            var comb = UiElement.FromLayoutChild(LayoutMainHud, CombPanelRootId);
+            if (comb != null)
+            {
+                combPanel = comb;
+                comb.ZLevel = 9;
+                comb.Draggable = true;
+                comb.Visible = false;
+                comb.ApplyFloatyLockState(LockUi);
+
+                combatWindowPage = comb.FindById(CombatWindowPageId);
+                spellcastingPage = comb.FindById(SpellcastingPageId);
+                if (spellcastingPage != null)
+                    spellcastingPage.Visible = false;
+
+                if (combatWindowPage != null)
+                {
+                    combatWindowPage.Visible = false;
+                    combatDesiredPowerEl = combatWindowPage.FindById(CombatDesiredPowerId);
+                    combatActualPowerEl = combatWindowPage.FindById(CombatActualPowerId);
+                    combatRecklessnessEl = combatWindowPage.FindById(CombatRecklessnessId);
+                    if (combatRecklessnessEl != null)
+                        combatRecklessnessEl.Visible = false;
+
+                    combatHighBtn = combatWindowPage.FindById(CombatHeightHighId);
+                    combatMedBtn = combatWindowPage.FindById(CombatHeightMediumId);
+                    combatLowBtn = combatWindowPage.FindById(CombatHeightLowId);
+                    AssignDefaultTooltip(combatWindowPage, CombatHeightHighId, "High Attack (hold to charge)");
+                    AssignDefaultTooltip(combatWindowPage, CombatHeightMediumId, "Medium Attack (hold to charge)");
+                    AssignDefaultTooltip(combatWindowPage, CombatHeightLowId, "Low Attack (hold to charge)");
+
+                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Auto-Repeat Attacks");
+                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto-Target");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep Combat Target in View");
+                }
+                root.AddChild(comb);
+            }
+
+            // Power / Accuracy / Jump Bar (<PBAR> 0x10000613).
+            var pbar = UiElement.FromLayoutChild(LayoutMainHud, PowerBarRootId);
+            if (pbar != null)
+            {
+                powerBarPanel = pbar;
+                pbar.ZLevel = 8;
+                pbar.Draggable = true;
+                pbar.Visible = false;
+                pbar.ApplyFloatyLockState(LockUi);
+
+                powerBarMeterEl = pbar.FindById(PowerBarMeterId);
+                powerBarTextEl = pbar.FindById(PowerBarTextId);
+                powerBarRecklessnessEl = pbar.FindById(PowerBarRecklessnessId);
+                if (powerBarRecklessnessEl != null)
+                    powerBarRecklessnessEl.Visible = false;
+                root.AddChild(pbar);
+            }
+
+            // Indicators Bar (<INDI> 0x10000611) — Vitae lamp (0x100000F4) now, enchantment lamps in Slice 3C.
+            var indi = UiElement.FromLayoutChild(LayoutMainHud, IndicatorsRootId);
+            if (indi != null)
+            {
+                indicatorsPanel = indi;
+                indi.ZLevel = 9;
+                indi.Draggable = true;
+                indi.ApplyFloatyLockState(LockUi);
+
+                vitaeLampEl = indi.FindById(VitaeLampId);
+                if (vitaeLampEl != null)
+                {
+                    vitaeLampEl.Clicked = _ =>
+                    {
+                        if (ShowPanelsDock && ActiveTab == HudPanelTab.Vitae)
+                            ShowPanelsDock = false;
+                        else
+                        {
+                            ShowPanelsDock = true;
+                            SelectTab(HudPanelTab.Vitae);
+                        }
+                    };
+                }
+                root.AddChild(indi);
             }
 
             // Floaty Examine panel 0x2100006B (root 0x100005F2, retail 310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
@@ -949,6 +1131,148 @@ namespace Mag_ACClient.UI
                 dockPanel.AddChild(btn);
             }
             root.AddChild(dockPanel);
+        }
+
+        private UiElement BindStanceIcon(UiElement toolbar, uint elementId, string tooltip)
+        {
+            var el = toolbar.FindById(elementId);
+            if (el != null)
+            {
+                if (string.IsNullOrEmpty(el.TooltipText))
+                    el.TooltipText = tooltip;
+                el.Clicked = _ => CombatToggleRequested?.Invoke();
+            }
+            return el;
+        }
+
+        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string tooltip)
+        {
+            var el = page.FindById(elementId);
+            if (el != null)
+            {
+                if (string.IsNullOrEmpty(el.TooltipText))
+                    el.TooltipText = tooltip;
+                el.Clicked = _ =>
+                {
+                    bool next;
+                    if (option == CharacterOption.AutoRepeatAttacks)
+                        next = AutoRepeatAttackOption = !AutoRepeatAttackOption;
+                    else if (option == CharacterOption.AutoTarget)
+                        next = AutoTargetOption = !AutoTargetOption;
+                    else
+                        next = KeepTargetInViewOption = !KeepTargetInViewOption;
+                    CombatOptionToggled?.Invoke(option, next);
+                };
+            }
+            return el;
+        }
+
+        public void BeginAttackCharge(AttackHeight height)
+        {
+            if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
+                return;
+            // Ignore OS key-repeat presses while already charging the same height (retail combat.rs:1530).
+            if (chargingAttack && chargingAttackHeight == height)
+                return;
+
+            SelectedAttackHeight = height;
+            chargingAttackHeight = height;
+            chargingAttack = true;
+            chargeFiredAuto = false;
+            cosmeticAutoRepeatBar = false;
+            attackChargeStartTime = hudElapsedSeconds;
+            attackChargeLevel = 0f;
+            activePowerBarMode = AdvancedCombatUi ? HudPowerBarMode.AdvancedCombat : HudPowerBarMode.Combat;
+            powerBarLevel = 0f;
+        }
+
+        public void ReleaseAttackCharge()
+        {
+            if (!chargingAttack)
+                return;
+
+            var height = chargingAttackHeight;
+            var level = attackChargeLevel;
+            var alreadyFired = chargeFiredAuto;
+            chargingAttack = false;
+            chargeFiredAuto = false;
+            mouseChargingAttack = false;
+
+            if (!alreadyFired)
+            {
+                if (AdvancedCombatUi)
+                    AttackRequested?.Invoke(height, Math.Clamp(level, 0.01f, 1f));
+                else
+                {
+                    // Classic quick-click or release fires at DesiredAttackPower (power override -1.0 -> requested slider value).
+                    AttackRequested?.Invoke(height, Math.Clamp(DesiredAttackPower, 0f, 1f));
+                }
+            }
+            if (activePowerBarMode == HudPowerBarMode.AdvancedCombat)
+            {
+                activePowerBarMode = HudPowerBarMode.None;
+                powerBarLevel = 0f;
+            }
+        }
+
+        public void CancelAttackCharge()
+        {
+            chargingAttack = false;
+            chargeFiredAuto = false;
+            cosmeticAutoRepeatBar = false;
+            mouseChargingAttack = false;
+            attackChargeLevel = 0f;
+            if (activePowerBarMode is HudPowerBarMode.Combat or HudPowerBarMode.AdvancedCombat)
+            {
+                activePowerBarMode = HudPowerBarMode.None;
+                powerBarLevel = 0f;
+            }
+        }
+
+        public void RestartAutoRepeatPowerBar()
+        {
+            if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
+                return;
+
+            cosmeticAutoRepeatBar = !AdvancedCombatUi;
+            attackChargeStartTime = hudElapsedSeconds;
+            attackChargeLevel = 0f;
+            powerBarLevel = 0f;
+            if (!AdvancedCombatUi)
+                activePowerBarMode = HudPowerBarMode.Combat;
+        }
+
+        public void StepDesiredAttackPower(int notchDelta)
+        {
+            const float Notch = 1f / 6f;
+            var next = Math.Clamp(DesiredAttackPower + notchDelta * Notch, 0f, 1f);
+            if (MathF.Abs(next - DesiredAttackPower) > 0.001f)
+            {
+                DesiredAttackPower = next;
+                DesiredAttackPowerChanged?.Invoke(next);
+            }
+        }
+
+        public void SetJumpPowerBar(bool active, float level)
+        {
+            if (active)
+            {
+                activePowerBarMode = HudPowerBarMode.Jump;
+                powerBarLevel = Math.Clamp(level, 0f, 1f);
+            }
+            else if (activePowerBarMode == HudPowerBarMode.Jump)
+            {
+                activePowerBarMode = HudPowerBarMode.None;
+                powerBarLevel = 0f;
+            }
+        }
+
+        public void UpdateVitae(float multiplier, int deathLevel, int characterLevel, long vitaeCpPool)
+        {
+            VitaeMultiplier = Math.Clamp(multiplier, 0f, 1f);
+            var (penalty, _, text) = CombatMessageFormatter.FormatVitaePanel(VitaeMultiplier, deathLevel, characterLevel, vitaeCpPool);
+            VitaePenaltyPercent = penalty;
+            VitaePanelText = text;
         }
 
         private static UiElement BindMeter(UiElement rootEl, uint meterId)
@@ -1495,6 +1819,22 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            if (chargingAttack)
+            {
+                var duration = IsDualWieldStance ? 0.8 : 1.0;
+                attackChargeLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, 1f);
+                powerBarLevel = attackChargeLevel;
+                if (!AdvancedCombatUi && !chargeFiredAuto && attackChargeLevel >= DesiredAttackPower)
+                {
+                    chargeFiredAuto = true;
+                    AttackRequested?.Invoke(chargingAttackHeight, Math.Clamp(DesiredAttackPower, 0f, 1f));
+                }
+            }
+            else if (cosmeticAutoRepeatBar && activePowerBarMode == HudPowerBarMode.Combat)
+            {
+                var duration = IsDualWieldStance ? 0.8 : 1.0;
+                powerBarLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, Math.Clamp(DesiredAttackPower, 0.05f, 1f));
+            }
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
                 screenNotices[i].RemainingSeconds -= dt;
@@ -1532,6 +1872,9 @@ namespace Mag_ACClient.UI
             ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
             ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"));
             ApplyPanelPos(envPanel, prefs.GetPanelPosition("Env"));
+            ApplyPanelPos(combPanel, prefs.GetPanelPosition("Comb"));
+            ApplyPanelPos(powerBarPanel, prefs.GetPanelPosition("PBar"));
+            ApplyPanelPos(indicatorsPanel, prefs.GetPanelPosition("Indi"));
         }
 
         public void SavePreferences(ClientPreferencesStore prefs)
@@ -1547,6 +1890,9 @@ namespace Mag_ACClient.UI
             SavePanelPos(prefs, "Radar", radarPanel);
             SavePanelPos(prefs, "Chat", chatPanel);
             SavePanelPos(prefs, "Env", envPanel);
+            SavePanelPos(prefs, "Comb", combPanel);
+            SavePanelPos(prefs, "PBar", powerBarPanel);
+            SavePanelPos(prefs, "Indi", indicatorsPanel);
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos)
@@ -1621,6 +1967,35 @@ namespace Mag_ACClient.UI
                 draggingStackSlider = true;
                 UpdateStackSplitFromSliderX(x);
                 return true;
+            }
+
+            // Combat panel desired-power slider & hold-to-charge High/Mid/Low buttons (<COMB> -> 0x1000005C).
+            if (combPanel != null && combPanel.Visible && combatWindowPage != null && combatWindowPage.Visible && combPanel.Bounds.Contains(x, y))
+            {
+                if (combatDesiredPowerEl != null && combatDesiredPowerEl.Visible && combatDesiredPowerEl.Bounds.Contains(x, y))
+                {
+                    draggingPowerSlider = true;
+                    UpdateDesiredPowerFromSliderX(x);
+                    return true;
+                }
+                if (combatHighBtn != null && combatHighBtn.Visible && combatHighBtn.Bounds.Contains(x, y))
+                {
+                    mouseChargingAttack = true;
+                    BeginAttackCharge(AttackHeight.High);
+                    return true;
+                }
+                if (combatMedBtn != null && combatMedBtn.Visible && combatMedBtn.Bounds.Contains(x, y))
+                {
+                    mouseChargingAttack = true;
+                    BeginAttackCharge(AttackHeight.Medium);
+                    return true;
+                }
+                if (combatLowBtn != null && combatLowBtn.Visible && combatLowBtn.Bounds.Contains(x, y))
+                {
+                    mouseChargingAttack = true;
+                    BeginAttackCharge(AttackHeight.Low);
+                    return true;
+                }
             }
 
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
@@ -1761,6 +2136,12 @@ namespace Mag_ACClient.UI
         public void HandleMouseUp()
         {
             draggingStackSlider = false;
+            draggingPowerSlider = false;
+            if (mouseChargingAttack)
+            {
+                ReleaseAttackCharge();
+                return;
+            }
 
             if (activeItemDrag.HasValue)
             {
@@ -1810,6 +2191,11 @@ namespace Mag_ACClient.UI
             if (draggingStackSlider)
             {
                 UpdateStackSplitFromSliderX(x);
+                return;
+            }
+            if (draggingPowerSlider)
+            {
+                UpdateDesiredPowerFromSliderX(x);
                 return;
             }
 
@@ -2187,6 +2573,7 @@ namespace Mag_ACClient.UI
             }
 
             SyncToolbarShortcuts();
+            SyncCombatAndIndicatorElements();
             SyncGroundContainerElements();
 
             if (dockPanel != null && RetailLayoutsLoaded)
@@ -2598,6 +2985,125 @@ namespace Mag_ACClient.UI
                 if ((item.EquipSlot & slotMask) != 0)
                     return item;
             return null;
+        }
+
+        private void UpdateDesiredPowerFromSliderX(int x)
+        {
+            if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)
+                return;
+
+            var frac = Math.Clamp((x - combatDesiredPowerEl.Bounds.X) / (float)combatDesiredPowerEl.Bounds.Width, 0f, 1f);
+            if (MathF.Abs(frac - DesiredAttackPower) > 0.001f)
+            {
+                DesiredAttackPower = frac;
+                DesiredAttackPowerChanged?.Invoke(frac);
+            }
+        }
+
+        private void SyncCombatAndIndicatorElements()
+        {
+            if (stancePeaceEl != null)
+                stancePeaceEl.Visible = CurrentCombatMode == CombatMode.NonCombat;
+            if (stanceMeleeEl != null)
+                stanceMeleeEl.Visible = CurrentCombatMode == CombatMode.Melee;
+            if (stanceMissileEl != null)
+                stanceMissileEl.Visible = CurrentCombatMode == CombatMode.Missile;
+            if (stanceMagicEl != null)
+                stanceMagicEl.Visible = CurrentCombatMode == CombatMode.Magic;
+
+            // Classic Combat Panel (<COMB> 0x100006B5 -> 0x1000005C) visible in Melee/Missile unless AdvancedCombatUi is on.
+            var showClassicCombat = !AdvancedCombatUi && (CurrentCombatMode == CombatMode.Melee || CurrentCombatMode == CombatMode.Missile);
+            if (combatWindowPage != null)
+            {
+                if (showClassicCombat)
+                {
+                    var state = CurrentCombatMode == CombatMode.Melee ? CombatStateMelee : CombatStateMissile;
+                    if (combatWindowPage.HasState(state))
+                        combatWindowPage.SetState(state);
+                }
+                combatWindowPage.Visible = showClassicCombat;
+                if (combatRecklessnessEl != null)
+                    combatRecklessnessEl.Visible = showClassicCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
+
+                if (combatActualPowerEl != null)
+                {
+                    var level = activePowerBarMode == HudPowerBarMode.Combat ? powerBarLevel : 0f;
+                    combatActualPowerEl.FillFraction = Math.Clamp(level, 0f, 1f);
+                    var fill = combatActualPowerEl.FindById(MeterFillId);
+                    if (fill != null)
+                        fill.FillFraction = Math.Clamp(level, 0f, 1f);
+                }
+
+                if (combatDesiredPowerEl != null)
+                {
+                    combatDesiredPowerEl.FillFraction = Math.Clamp(DesiredAttackPower, 0f, 1f);
+                    var thumb = combatDesiredPowerEl.FindById(1u);
+                    if (thumb != null)
+                    {
+                        var span = Math.Max(0, combatDesiredPowerEl.AuthoredWidth - thumb.AuthoredWidth);
+                        thumb.AuthoredX = (int)MathF.Round(span * Math.Clamp(DesiredAttackPower, 0f, 1f));
+                    }
+                }
+
+                SyncButtonSelected(combatHighBtn, SelectedAttackHeight == AttackHeight.High);
+                SyncButtonSelected(combatMedBtn, SelectedAttackHeight == AttackHeight.Medium);
+                SyncButtonSelected(combatLowBtn, SelectedAttackHeight == AttackHeight.Low);
+                SyncButtonSelected(combatOptAutoRepeatEl, AutoRepeatAttackOption);
+                SyncButtonSelected(combatOptAutoTargetEl, AutoTargetOption);
+                SyncButtonSelected(combatOptKeepInViewEl, KeepTargetInViewOption);
+            }
+
+            if (combPanel != null)
+                combPanel.Visible = (combatWindowPage != null && combatWindowPage.Visible)
+                    || (spellcastingPage != null && spellcastingPage.Visible);
+
+            // Floaty Power Bar (<PBAR> 0x10000613) handles AdvancedCombat & Jump (ignores plain Combat mode per retail powerbar.rs:126).
+            var showPbar = activePowerBarMode == HudPowerBarMode.AdvancedCombat || activePowerBarMode == HudPowerBarMode.Jump;
+            if (powerBarPanel != null)
+            {
+                powerBarPanel.Visible = showPbar;
+                if (showPbar)
+                {
+                    var state = activePowerBarMode == HudPowerBarMode.Jump
+                        ? PowerBarStateJump
+                        : CurrentCombatMode == CombatMode.Melee ? PowerBarStateAdvMelee : PowerBarStateAdvOther;
+                    if (powerBarPanel.HasState(state))
+                        powerBarPanel.SetState(state);
+                    if (powerBarRecklessnessEl != null)
+                        powerBarRecklessnessEl.Visible = activePowerBarMode == HudPowerBarMode.AdvancedCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
+                    if (powerBarMeterEl != null)
+                    {
+                        var clamped = Math.Clamp(powerBarLevel, 0f, 1f);
+                        powerBarMeterEl.FillFraction = clamped;
+                        var fill = powerBarMeterEl.FindById(MeterFillId);
+                        if (fill != null)
+                            fill.FillFraction = clamped;
+                    }
+                    if (powerBarTextEl != null)
+                        powerBarTextEl.Text = activePowerBarMode == HudPowerBarMode.Jump ? "Jump" : CurrentCombatMode == CombatMode.Missile ? "Accuracy" : "Power";
+                }
+            }
+
+            // Vitae lamp (<INDI> 0x100000F4) & Vitae panel text (0x100001C3).
+            if (vitaeLampEl != null)
+            {
+                var hasPenalty = VitaeMultiplier < 1f;
+                var state = hasPenalty ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (vitaeLampEl.HasState(state))
+                    vitaeLampEl.SetState(state);
+                vitaeLampEl.TooltipText = hasPenalty ? $"Vitae Penalty: {VitaePenaltyPercent}%" : "Vitae: Full Strength";
+            }
+            if (vitaeTextEl != null)
+                vitaeTextEl.Text = VitaePanelText;
+        }
+
+        private static void SyncButtonSelected(UiElement el, bool selected)
+        {
+            if (el == null)
+                return;
+            var state = selected ? UiElement.StateSelected : UiElement.StateNormal;
+            if (el.HasState(state))
+                el.SetState(state);
         }
 
         private void UpdateStackSplitFromSliderX(int x)

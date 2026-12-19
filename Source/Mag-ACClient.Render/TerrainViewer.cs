@@ -197,6 +197,10 @@ namespace Mag_ACClient.Render
         public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;
         public Action OnUseSelected;
+        public Action OnCombatToggle;
+        public Action OnCancelAttack;
+        public Action OnSelectLastAttacker;
+        public Action<AttackHeight, bool> OnAttackKey;
         public Action OnLogoffRequested;
     }
 
@@ -251,6 +255,9 @@ namespace Mag_ACClient.Render
 
         public (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(int x, int y) =>
             viewer.ScreenPointToWorldRay(x, y);
+
+        public void TrackWorldTarget(Vector3 playerWorld, Quaternion playerOrientation, Vector3 targetWorld, float dt) =>
+            viewer.TrackWorldTarget(playerWorld, playerOrientation, targetWorld, dt);
 
         public void StreamWorldAround(uint cellId, Vector3 worldOrigin) =>
             viewer.StreamWorldAround(cellId, worldOrigin);
@@ -483,6 +490,8 @@ void main()
         private bool autoRun;
         private bool toggleAutoRunPending;
         private bool cancelJumpPending;
+        private bool wasJumpHeld;
+        private double jumpChargeStartTime;
         private float mouseTurnSpeed;
         private double lastMouseTurnTime = -10.0;
         private int lastFwdDir;
@@ -620,6 +629,7 @@ void main()
                     autoRun = false;
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
+                    options.Hud?.CancelAttackCharge();
                 }
             };
             window.Run();
@@ -811,6 +821,7 @@ void main()
                 {
                     kb.KeyChar += (_, c) => ActiveScreen?.HandleChar(c);
                     kb.KeyDown += (_, key, _) => OnKeyDown(key);
+                    kb.KeyUp += (_, key, _) => OnKeyUp(key);
                 }
             }
         }
@@ -923,6 +934,12 @@ void main()
 
                 cancelJumpPending = true;
                 autoRun = false;
+                options.OnCancelAttack?.Invoke();
+                if (options.Hud != null && options.Hud.IsChargingAttack)
+                {
+                    options.Hud.CancelAttackCharge();
+                    return;
+                }
                 if (options.Hud != null && options.Hud.IsUseTargetMode)
                     options.Hud.CancelUseTargetMode();
                 else if (options.Hud != null && options.Hud.GroundContainer.IsOpen)
@@ -940,6 +957,46 @@ void main()
             {
                 switch (key)
                 {
+                    case Key.GraveAccent:
+                        if (!inPortalSpace)
+                            options.OnCombatToggle?.Invoke();
+                        break;
+                    case Key.PageUp:
+                        if (!inPortalSpace)
+                            options.Hud?.StepDesiredAttackPower(1);
+                        break;
+                    case Key.Insert:
+                        if (!inPortalSpace)
+                            options.Hud?.StepDesiredAttackPower(-1);
+                        break;
+                    case Key.PageDown:
+                        if (!inPortalSpace)
+                            options.OnAttackKey?.Invoke(AttackHeight.High, true);
+                        break;
+                    case Key.End:
+                        if (!inPortalSpace)
+                            options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
+                        break;
+                    case Key.Delete:
+                        if (!inPortalSpace)
+                            options.OnAttackKey?.Invoke(AttackHeight.Low, true);
+                        break;
+                    case Key.Home:
+                        if (!inPortalSpace)
+                            options.OnSelectLastAttacker?.Invoke();
+                        break;
+                    case Key.F5:
+                        ToggleDockTab(HudPanelTab.Spellbook);
+                        break;
+                    case Key.F10:
+                        ToggleDockTab(HudPanelTab.Map);
+                        break;
+                    case Key.F11:
+                        ToggleDockTab(HudPanelTab.Options);
+                        break;
+                    case Key.F12:
+                        ToggleDockTab(HudPanelTab.Inventory);
+                        break;
                     case Key.Q:
                         if (options.OnHostPlayerInput != null)
                             toggleAutoRunPending = true;
@@ -1021,6 +1078,56 @@ void main()
                         break;
                 }
             }
+        }
+
+        private void OnKeyUp(Key key)
+        {
+            if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.ChatFocused))
+                return;
+
+            switch (key)
+            {
+                case Key.PageDown:
+                    options.OnAttackKey?.Invoke(AttackHeight.High, false);
+                    break;
+                case Key.End:
+                    options.OnAttackKey?.Invoke(AttackHeight.Medium, false);
+                    break;
+                case Key.Delete:
+                    options.OnAttackKey?.Invoke(AttackHeight.Low, false);
+                    break;
+            }
+        }
+
+        private void ToggleDockTab(HudPanelTab tab)
+        {
+            if (options.Hud == null)
+                return;
+            if (options.Hud.ShowPanelsDock && options.Hud.ActiveTab == tab)
+                options.Hud.ShowPanelsDock = false;
+            else
+            {
+                options.Hud.ShowPanelsDock = true;
+                options.Hud.SelectTab(tab);
+            }
+        }
+
+        internal void TrackWorldTarget(Vector3 playerWorld, Quaternion playerOrientation, Vector3 targetWorld, float dt)
+        {
+            if (followCamera == null || rightDragActive || middleMouseDown)
+                return;
+
+            var delta = targetWorld - playerWorld;
+            var horizSq = delta.X * delta.X + delta.Y * delta.Y;
+            if (horizSq < 0.04f)
+                return;
+
+            var playerFwd = Vector3.Transform(Vector3.UnitY, playerOrientation);
+            var playerYaw = MathF.Atan2(playerFwd.X, playerFwd.Y);
+            var targetYaw = MathF.Atan2(delta.X, delta.Y);
+            var desiredOffset = MathF.IEEERemainder(targetYaw - playerYaw, MathF.Tau);
+            var blend = Math.Clamp(dt * 8f, 0f, 1f);
+            followCamera.YawOffset += MathF.IEEERemainder(desiredOffset - followCamera.YawOffset, MathF.Tau) * blend;
         }
 
         private void EnsureWorldInitialized()
@@ -2316,6 +2423,18 @@ void main()
                 else if (elapsedSeconds - lastMouseTurnTime > 0.2)
                     mouseTurnSpeed = 0f;
 
+                var jumpHeld = hasFocus && keyboard.IsKeyPressed(Key.Space);
+                if (jumpHeld && !wasJumpHeld)
+                    jumpChargeStartTime = elapsedSeconds;
+                wasJumpHeld = jumpHeld;
+                if (options.Hud != null)
+                {
+                    if (jumpHeld && !cancelJumpPending)
+                        options.Hud.SetJumpPowerBar(true, Math.Clamp((float)((elapsedSeconds - jumpChargeStartTime) / 1.0), 0f, 1f));
+                    else
+                        options.Hud.SetJumpPowerBar(false, 0f);
+                }
+
                 options.OnHostPlayerInput(new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
@@ -2328,7 +2447,7 @@ void main()
                     HoldRun = hasFocus && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight)),
                     HoldSidestep = hasFocus && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
                     ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
-                    JumpHeld = hasFocus && keyboard.IsKeyPressed(Key.Space),
+                    JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
                     MouseLookActive = hasFocus && (rightDragActive || middleMouseDown),
                     MouseLeftDown = hasFocus && leftMouseDown,

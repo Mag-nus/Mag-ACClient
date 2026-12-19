@@ -115,6 +115,9 @@ namespace Mag_ACClient
         private uint openGroundContainerId;
         private uint activeGroundContainerId;
         private bool inventorySyncDirty;
+        private string lastAttackerName;
+        private double lastAttackerTime = -100.0;
+        private float lastSentAttackPower = 0.5f;
         private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool)>();
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
@@ -138,6 +141,7 @@ namespace Mag_ACClient
         private bool lastPersistentAtDay;
         private bool? localDayOverride;
         private double inWorldSeconds;
+        private double lastFrameDt = 1.0 / 60.0;
         private bool screenshotRequested;
         private bool burstRequested;
         private bool closeAfterScreenshotFrame;
@@ -161,6 +165,10 @@ namespace Mag_ACClient
             viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
+            viewerOptions.OnCombatToggle = ToggleCombatMode;
+            viewerOptions.OnCancelAttack = CancelActiveCombatAttack;
+            viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
+            viewerOptions.OnAttackKey = OnAttackKey;
             viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
         }
 
@@ -219,6 +227,7 @@ namespace Mag_ACClient
                 return;
             }
 
+            lastFrameDt = Math.Clamp(dt, 0.0, 0.1);
             switch (phase)
             {
                 case Phase.Connecting:
@@ -565,6 +574,9 @@ namespace Mag_ACClient
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
             inventorySyncDirty = false;
+            lastAttackerName = null;
+            lastAttackerTime = -100.0;
+            lastSentAttackPower = 0.5f;
             while (pendingFeedback.TryDequeue(out _)) { }
             lastCharacterVersion = -1;
             lastSkySyncSeconds = -10.0;
@@ -659,6 +671,9 @@ namespace Mag_ACClient
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
             inventorySyncDirty = false;
+            lastAttackerName = null;
+            lastAttackerTime = -100.0;
+            lastSentAttackPower = 0.5f;
             while (pendingFeedback.TryDequeue(out _)) { }
             openedCorpses.Clear();
             lastCharacterVersion = -1;
@@ -790,6 +805,14 @@ namespace Mag_ACClient
                 {
                     if (hud?.UseTarget is HudUseTargetState ut)
                         RequestUseWithTarget(ut.SourceObjectId, targetId);
+                },
+                CombatToggleRequested = ToggleCombatMode,
+                AttackRequested = ExecuteCombatAttack,
+                DesiredAttackPowerChanged = OnDesiredAttackPowerChanged,
+                CombatOptionToggled = (opt, val) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetCharacterOption(opt, val);
                 }
             };
             controller.Chat.ExpandReplyLocally = false;
@@ -919,8 +942,10 @@ namespace Mag_ACClient
                     case TeleportEffect.PlayEnterPortalSound:
                         portalAudioTimer = 0.0;
                         ClearSelection();
+                        client?.Combat.CancelAttack();
                         hud?.CancelUseTargetMode();
                         hud?.CancelItemDrag();
+                        hud?.CancelAttackCharge();
                         hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
                         ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_EnterPortal);
                         ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
@@ -1256,12 +1281,87 @@ namespace Mag_ACClient
                         inventorySyncDirty = true;
                         break;
 
+                    case GameMessageOpcode.PlayerKilled:
+                        if (msg.TryRead(out GameMessagePlayerKilled pk)
+                            && pk.VictimId != client.Objects.PlayerId
+                            && pk.KillerId != client.Objects.PlayerId
+                            && !string.IsNullOrWhiteSpace(pk.Text))
+                            hud?.AddChatMessage(pk.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                        break;
+
                     case GameMessageOpcode.GameEvent:
                         switch (msg.EventType())
                         {
                             case GameEventType.UpdateHealth:
                                 if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hp.ObjectId == selectedTargetId && hud != null)
                                     hud.TargetHealthFraction = hp.Health;
+                                break;
+                            case GameEventType.AttackerNotification:
+                                if (msg.TryReadEvent(out GameEventAttackerNotification atk))
+                                {
+                                    var line = CombatMessageFormatter.FormatAttackerNotification(atk.DefenderName, atk.DamageType, atk.Percent, atk.Damage, atk.CriticalHit, atk.AttackConditions);
+                                    hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                }
+                                break;
+                            case GameEventType.DefenderNotification:
+                                if (msg.TryReadEvent(out GameEventDefenderNotification def))
+                                {
+                                    var line = CombatMessageFormatter.FormatDefenderNotification(def.AttackerName, def.DamageType, def.Percent, def.Damage, (uint)def.Location, def.CriticalHit, def.AttackConditions);
+                                    hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
+                                    RecordAttackerAndAutoTarget(def.AttackerName);
+                                }
+                                break;
+                            case GameEventType.EvasionAttackerNotification:
+                                if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk))
+                                    hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionAttacker(evAtk.DefenderName), ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                break;
+                            case GameEventType.EvasionDefenderNotification:
+                                if (msg.TryReadEvent(out GameEventEvasionDefenderNotification evDef))
+                                {
+                                    hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionDefender(evDef.AttackerName), ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
+                                    RecordAttackerAndAutoTarget(evDef.AttackerName);
+                                }
+                                break;
+                            case GameEventType.KillerNotification:
+                                if (msg.TryReadEvent(out GameEventKillerNotification killer) && !string.IsNullOrWhiteSpace(killer.Text))
+                                {
+                                    hud?.AddChatMessage(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                    hud?.AddScreenNotice(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast));
+                                }
+                                break;
+                            case GameEventType.VictimNotification:
+                                if (msg.TryReadEvent(out GameEventVictimNotification victim) && !string.IsNullOrWhiteSpace(victim.Text))
+                                {
+                                    hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                    hud?.AddScreenNotice(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Combat));
+                                    client.Combat.CancelAttack();
+                                    hud?.CancelAttackCharge();
+                                }
+                                break;
+                            case GameEventType.CombatCommenceAttack:
+                                // Retail stops cosmetic bar buildup when the swing actually commences; AttackDone restarts it for auto-repeat.
+                                if (hud != null && !hud.IsChargingAttack)
+                                    hud.CancelAttackCharge();
+                                break;
+                            case GameEventType.AttackDone:
+                                if (msg.TryReadEvent(out GameEventAttackDone atkDone))
+                                {
+                                    if (atkDone.Error != WeenieError.None)
+                                        hud?.CancelAttackCharge();
+                                    else if (client.Combat.RepeatsAttacks && client.Combat.IsAttackPending && hud != null)
+                                    {
+                                        if (!hud.AdvancedCombatUi
+                                            && MathF.Abs(hud.DesiredAttackPower - lastSentAttackPower) > 0.01f
+                                            && IsValidCombatTarget(selectedTargetId))
+                                        {
+                                            lastSentAttackPower = hud.DesiredAttackPower;
+                                            client.Combat.SendRepeatPowerUpdate(selectedTargetId, hud.SelectedAttackHeight, lastSentAttackPower);
+                                        }
+                                        hud.RestartAutoRepeatPowerBar();
+                                    }
+                                    else
+                                        hud?.CancelAttackCharge();
+                                }
                                 break;
                             case GameEventType.ViewContents:
                                 if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
@@ -1469,6 +1569,26 @@ namespace Mag_ACClient
                 PushMovementStats(ctx, vitals.Stamina, stance);
             }
 
+            hud.CurrentCombatMode = client.Combat.Mode;
+            hud.AdvancedCombatUi = client.Character.HasOption(CharacterOptions1.AdvancedCombatUI);
+            hud.AutoRepeatAttackOption = client.Character.HasOption(CharacterOptions1.AutoRepeatAttack);
+            hud.AutoTargetOption = client.Character.HasOption(CharacterOptions1.AutoTarget);
+            hud.KeepTargetInViewOption = client.Character.HasOption(CharacterOptions1.ViewCombatTarget);
+            hud.IsDualWieldStance = stance == MotionStance.DualWieldCombat;
+            hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
+
+            if (hud.KeepTargetInViewOption
+                && (client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
+                && selectedTargetId != 0
+                && selectedTargetId != client.Objects.PlayerId
+                && playerBodyInitialized
+                && client.Objects.TryGet(selectedTargetId, out var combatTarget)
+                && combatTarget.Position.IsInWorld
+                && ((combatTarget.Weenie.Type & ItemType.Creature) != 0 || combatTarget.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable)))
+            {
+                ctx.TrackWorldTarget(playerBody.WorldOrigin, playerBody.Orientation, ResolveObjectOrigin(combatTarget), (float)lastFrameDt);
+            }
+
             while (pendingFeedback.TryDequeue(out var fb))
             {
                 hud.AddChatMessage(fb.Text, fb.Color, ChatMessageType.System);
@@ -1503,6 +1623,12 @@ namespace Mag_ACClient
                 var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs, options.Features.EncumbranceStrengthBonus);
                 hud.BurdenPercent = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
                 hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
+
+                var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
+                var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;
+                var charLvl = client.Character.GetInt(PropertyInt.Level) ?? 1;
+                var vitaePool = client.Character.GetInt(PropertyInt.VitaeCpPool) ?? 0;
+                hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool);
 
                 SyncInventoryAndSpells();
             }
@@ -1869,6 +1995,8 @@ namespace Mag_ACClient
 
         private void ClearSelection()
         {
+            client?.Combat.CancelAttack();
+            hud?.CancelAttackCharge();
             if (lastQueriedHealthTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
                 client.Session.SendAction(new GameActionQueryHealth(0));
             lastQueriedHealthTargetId = 0;
@@ -1944,6 +2072,153 @@ namespace Mag_ACClient
                         EnqueueFeedback(res.Message);
                 }
             }, TaskScheduler.Default);
+        }
+
+        private void ToggleCombatMode()
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var error = client.Combat.ToggleMode();
+            if (!string.IsNullOrEmpty(error))
+            {
+                EnqueueFeedback(error);
+                return;
+            }
+
+            if (client.Combat.Mode == CombatMode.NonCombat)
+                hud?.CancelAttackCharge();
+            else if ((client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
+                && client.Character.HasOption(CharacterOptions1.AutoTarget))
+                TryAutoSelectCombatTarget();
+        }
+
+        private void CancelActiveCombatAttack()
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            client.Combat.CancelAttack();
+            hud?.CancelAttackCharge();
+        }
+
+        private void OnAttackKey(AttackHeight height, bool pressed)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
+                return;
+
+            if (pressed)
+                hud.BeginAttackCharge(height);
+            else
+                hud.ReleaseAttackCharge();
+        }
+
+        private void ExecuteCombatAttack(AttackHeight height, float power)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var mode = client.Combat.Mode;
+            if (mode != CombatMode.Melee && mode != CombatMode.Missile)
+                return;
+
+            if (!IsValidCombatTarget(selectedTargetId) && client.Character.HasOption(CharacterOptions1.AutoTarget))
+                TryAutoSelectCombatTarget();
+
+            lastSentAttackPower = power;
+            var task = mode == CombatMode.Missile
+                ? client.Combat.FireMissileAsync(selectedTargetId, height, power)
+                : client.Combat.AttackAsync(selectedTargetId, height, power);
+            WatchAttackTask(task);
+        }
+
+        private void OnDesiredAttackPowerChanged(float power)
+        {
+            // Retail applies slider changes on the next AttackDone while auto-repeating (combat.rs:1770-1781) rather than cancelling the in-flight swing.
+        }
+
+        private void WatchAttackTask(Task<AttackResult> task)
+        {
+            _ = task.ContinueWith((Task<AttackResult> t) =>
+            {
+                if (t.IsCompletedSuccessfully)
+                {
+                    var res = t.Result;
+                    if (res.Outcome == AttackOutcome.Declined && !string.IsNullOrEmpty(res.Message))
+                        EnqueueFeedback(res.Message);
+                }
+            }, TaskScheduler.Default);
+        }
+
+        private bool IsValidCombatTarget(uint objectId) =>
+            objectId != 0
+            && objectId != client?.Objects.PlayerId
+            && client != null
+            && client.Objects.TryGet(objectId, out var obj)
+            && (obj.Weenie.Type & ItemType.Creature) != 0;
+
+        private void RecordAttackerAndAutoTarget(string attackerName)
+        {
+            if (string.IsNullOrWhiteSpace(attackerName))
+                return;
+
+            lastAttackerName = attackerName;
+            lastAttackerTime = inWorldSeconds;
+            if (client != null
+                && (client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
+                && client.Character.HasOption(CharacterOptions1.AutoTarget)
+                && !IsValidCombatTarget(selectedTargetId))
+                TryAutoSelectCombatTarget();
+        }
+
+        private void SelectLastAttacker()
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || string.IsNullOrEmpty(lastAttackerName))
+                return;
+
+            var found = FindObjectByName(lastAttackerName);
+            if (found != null)
+                SelectTarget(found.Id, found);
+        }
+
+        private void TryAutoSelectCombatTarget()
+        {
+            if (client == null || IsValidCombatTarget(selectedTargetId))
+                return;
+
+            // Retail AutoTarget prefers last_attacker within 15s, else closest monster/compass creature (combat.rs:1059-1293).
+            if (!string.IsNullOrEmpty(lastAttackerName) && inWorldSeconds - lastAttackerTime < 15.0)
+            {
+                var attacker = FindObjectByName(lastAttackerName);
+                if (attacker != null)
+                {
+                    SelectTarget(attacker.Id, attacker);
+                    return;
+                }
+            }
+
+            OnSelectionKey(SelectionKeyAction.ClosestMonster);
+        }
+
+        private KnownObject FindObjectByName(string name)
+        {
+            KnownObject best = null;
+            var bestDistSq = float.MaxValue;
+            var origin = playerBodyInitialized ? playerBody.WorldOrigin : Vector3.Zero;
+            foreach (var obj in client.Objects.ToArray())
+            {
+                if (obj.Id == client.Objects.PlayerId || !obj.Position.IsInWorld)
+                    continue;
+                if (!string.Equals(obj.Name, name, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var dSq = Vector3.DistanceSquared(origin, ResolveObjectOrigin(obj));
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    best = obj;
+                }
+            }
+            return best;
         }
 
         private void RequestUse(uint objectId)
