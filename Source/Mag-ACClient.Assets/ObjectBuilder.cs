@@ -110,6 +110,11 @@ namespace Mag_ACClient.Assets
         public bool IsBuilding;
 
         /// <summary>
+        /// True when the polygon's Stippling bit (or SurfaceType.Stippled) enables tiled UV wrapping (D3DTADDRESS_WRAP); false uses CLAMP_TO_EDGE.
+        /// </summary>
+        public bool Tiled;
+
+        /// <summary>
         /// Optional pre-baked per-vertex static point lighting (3 floats RGB per vertex, matching retail calc_point_light) for indoor EnvCell meshes.
         /// </summary>
         public float[] BakedLights;
@@ -144,7 +149,7 @@ namespace Mag_ACClient.Assets
         private const float TileLength = 24f;
 
         private readonly TerrainBuilder terrain;
-        private readonly ConcurrentDictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new ConcurrentDictionary<uint, Dictionary<uint, List<float>>>();
+        private readonly ConcurrentDictionary<uint, Dictionary<(uint SurfaceId, bool Tiled), List<float>>> gfxMeshes = new ConcurrentDictionary<uint, Dictionary<(uint SurfaceId, bool Tiled), List<float>>>();
         private readonly ConcurrentDictionary<uint, DegradeBand[]> degradeBands = new ConcurrentDictionary<uint, DegradeBand[]>();
         private readonly ConcurrentDictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new ConcurrentDictionary<uint, ACE.DatLoader.FileTypes.Environment>();
         private readonly ConcurrentDictionary<uint, ObjectSurface> surfaces = new ConcurrentDictionary<uint, ObjectSurface>();
@@ -177,8 +182,11 @@ namespace Mag_ACClient.Assets
         public List<ObjectDraw> BuildGfxDraws(uint gfxId)
         {
             var draws = new List<ObjectDraw>();
-            foreach (var (surfaceId, vertices) in GetGfxMesh(gfxId))
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
+            foreach (var ((surfaceId, tiled), vertices) in GetGfxMesh(gfxId))
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
             return draws;
         }
 
@@ -197,10 +205,10 @@ namespace Mag_ACClient.Assets
                 return BuildGfxDraws(resolvedId);
 
             var draws = new List<ObjectDraw>();
-            foreach (var (surfaceId, vertices) in GetGfxMesh(resolvedId))
+            foreach (var ((surfaceId, tiled), vertices) in GetGfxMesh(resolvedId))
             {
                 var surface = GetSurface(surfaceId, textureMap, applyPalette ? compositePalette : null);
-                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray() });
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
             }
             return draws;
         }
@@ -265,11 +273,14 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public List<ObjectDraw> BuildModel(uint modelId)
         {
-            var groups = new Dictionary<uint, List<float>>();
+            var groups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             AddObject(groups, modelId, new Frame(Vector3.Zero, Quaternion.Identity), Vector3.Zero, 1f, false);
             var draws = new List<ObjectDraw>();
-            foreach (var (surfaceId, vertices) in groups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray() });
+            foreach (var ((surfaceId, tiled), vertices) in groups)
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
             return draws;
         }
 
@@ -286,9 +297,9 @@ namespace Mag_ACClient.Assets
             var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var infoId = blockPrefix | 0xFFFEu;
             var draws = new List<ObjectDraw>();
-            var outdoorGroups = new Dictionary<uint, List<float>>();
-            var buildingGroups = new Dictionary<uint, List<float>>();
-            var indoorGroups = new Dictionary<uint, List<float>>();
+            var outdoorGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
+            var buildingGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
+            var indoorGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
             var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var buildingCells = new HashSet<(int, int)>();
@@ -314,16 +325,25 @@ namespace Mag_ACClient.Assets
 
             AddScenery(outdoorGroups, blockX, blockY, geomOrigin, buildingCells, worldBlockOrigin);
 
-            foreach (var (surfaceId, vertices) in outdoorGroups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
-            foreach (var (surfaceId, vertices) in buildingGroups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true });
+            foreach (var ((surfaceId, tiled), vertices) in outdoorGroups)
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
+            foreach (var ((surfaceId, tiled), vertices) in buildingGroups)
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
 
             if (indoorGroups.Count > 0)
             {
                 var indoorDraws = new List<ObjectDraw>(indoorGroups.Count);
-                foreach (var (surfaceId, vertices) in indoorGroups)
-                    indoorDraws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true, IsBuilding = true });
+                foreach (var ((surfaceId, tiled), vertices) in indoorGroups)
+                {
+                    var surface = GetSurface(surfaceId);
+                    indoorDraws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = true, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+                }
                 BakeStaticPointLights(indoorDraws, Lights, worldBlockOrigin, localToBlock);
                 draws.AddRange(indoorDraws);
             }
@@ -339,8 +359,8 @@ namespace Mag_ACClient.Assets
             var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var infoId = blockPrefix | 0xFFFEu;
             var draws = new List<ObjectDraw>();
-            var outdoorGroups = new Dictionary<uint, List<float>>();
-            var buildingGroups = new Dictionary<uint, List<float>>();
+            var outdoorGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
+            var buildingGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             var dynList = new List<DynamicObject>();
             var lightList = new List<PointLight>();
             var animList = new List<AnimatedObject>();
@@ -367,10 +387,16 @@ namespace Mag_ACClient.Assets
 
             AddScenery(outdoorGroups, blockX, blockY, geomOrigin, buildingCells, worldBlockOrigin, dynList, animList, scriptList, lightList);
 
-            foreach (var (surfaceId, vertices) in outdoorGroups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
-            foreach (var (surfaceId, vertices) in buildingGroups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true });
+            foreach (var ((surfaceId, tiled), vertices) in outdoorGroups)
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
+            foreach (var ((surfaceId, tiled), vertices) in buildingGroups)
+            {
+                var surface = GetSurface(surfaceId);
+                draws.Add(new ObjectDraw { Surface = surface, Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true, Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled) });
+            }
 
             var buildings = includeBuildings ? BuildBlockBuildings(blockX, blockY, localToBlock) : null;
             return new BuiltObjectBlock
@@ -587,20 +613,24 @@ namespace Mag_ACClient.Assets
                 Origin = geomOrigin + cell.Position.Origin
             };
 
-            var groups = new Dictionary<uint, List<float>>();
+            var groups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             AddEnvCellGeometry(groups, cell, geomOrigin, cellData.Portals);
 
             foreach (var stab in cell.StaticObjects)
                 AddObject(groups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
 
-            foreach (var (surfaceId, vertices) in groups)
+            foreach (var ((surfaceId, tiled), vertices) in groups)
+            {
+                var surface = GetSurface(surfaceId);
                 cellData.Draws.Add(new ObjectDraw
                 {
-                    Surface = GetSurface(surfaceId),
+                    Surface = surface,
                     Vertices = vertices.ToArray(),
                     Indoor = true,
-                    IsBuilding = true
+                    IsBuilding = true,
+                    Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
                 });
+            }
 
             return cellData;
         }
@@ -774,7 +804,7 @@ namespace Mag_ACClient.Assets
             return area.Length() * 0.5f;
         }
 
-        private void AddEnvCells(Dictionary<uint, List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin, Vector3 worldBlockOrigin)
+        private void AddEnvCells(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin, Vector3 worldBlockOrigin)
         {
             if (info.NumCells == 0)
                 return;
@@ -834,7 +864,7 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void AddEnvCellGeometry(Dictionary<uint, List<float>> groups, EnvCell cell, Vector3 blockOrigin, List<IndoorPortalPoly> portalsOut = null)
+        private void AddEnvCellGeometry(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, EnvCell cell, Vector3 blockOrigin, List<IndoorPortalPoly> portalsOut = null)
         {
             if (!environments.TryGetValue(cell.EnvironmentId, out var env))
             {
@@ -848,7 +878,7 @@ namespace Mag_ACClient.Assets
                 return;
 
             var portalPolys = cellStruct.Portals.Count > 0 ? new HashSet<ushort>(cellStruct.Portals) : null;
-            var localMesh = new Dictionary<uint, List<float>>();
+            var localMesh = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             foreach (var (polyId, polygon) in cellStruct.Polygons)
             {
                 if (portalPolys != null && portalPolys.Contains(polyId))
@@ -891,15 +921,15 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            foreach (var (surfaceId, local) in localMesh)
+            foreach (var (key, local) in localMesh)
             {
                 // Retail DrawEnvCell skips untextured surfaces ((type & 6) == 0), removing untextured filler slabs.
-                var surf = GetSurface(surfaceId);
+                var surf = GetSurface(key.SurfaceId);
                 if (!surf.Flags.HasFlag(SurfaceType.Base1Image) && !surf.Flags.HasFlag(SurfaceType.Base1ClipMap))
                     continue;
 
-                if (!groups.TryGetValue(surfaceId, out var list))
-                    groups[surfaceId] = list = new List<float>();
+                if (!groups.TryGetValue(key, out var list))
+                    groups[key] = list = new List<float>();
 
                 for (var i = 0; i < local.Count; i += ObjectDraw.FloatsPerVertex)
                 {
@@ -913,7 +943,7 @@ namespace Mag_ACClient.Assets
         }
 
         private void AddObject(
-            Dictionary<uint, List<float>> groups,
+            Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups,
             uint modelId,
             Frame frame,
             Vector3 blockOrigin,
@@ -1028,15 +1058,15 @@ namespace Mag_ACClient.Assets
                     }
 
                     // Single-level non-billboarded degrade (or sky model): bake directly into the static batch.
-                    foreach (var (surfaceId, local) in GetGfxMesh(firstId))
-                        if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(surfaceId))
-                            EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                    foreach (var (key, local) in GetGfxMesh(firstId))
+                        if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(key.SurfaceId))
+                            EmitTransformed(groups, key, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
                     continue;
                 }
 
-                foreach (var (surfaceId, local) in GetGfxMesh(gfxId))
-                    if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(surfaceId))
-                        EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                foreach (var (key, local) in GetGfxMesh(gfxId))
+                    if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(key.SurfaceId))
+                        EmitTransformed(groups, key, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
             }
         }
 
@@ -1046,10 +1076,10 @@ namespace Mag_ACClient.Assets
             return !flags.HasFlag(SurfaceType.Base1Image) && !flags.HasFlag(SurfaceType.Base1ClipMap);
         }
 
-        private static void EmitTransformed(Dictionary<uint, List<float>> groups, uint surfaceId, List<float> local, Vector3 scale, Vector3 partOrigin, Quaternion partOrientation, float objectScale, Frame frame, Vector3 blockOrigin)
+        private static void EmitTransformed(Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups, (uint SurfaceId, bool Tiled) key, List<float> local, Vector3 scale, Vector3 partOrigin, Quaternion partOrientation, float objectScale, Frame frame, Vector3 blockOrigin)
         {
-            if (!groups.TryGetValue(surfaceId, out var list))
-                groups[surfaceId] = list = new List<float>();
+            if (!groups.TryGetValue(key, out var list))
+                groups[key] = list = new List<float>();
 
             var nonUniform = MathF.Abs(scale.X - scale.Y) > 1e-5f || MathF.Abs(scale.Y - scale.Z) > 1e-5f;
             var invScale = nonUniform
@@ -1095,7 +1125,7 @@ namespace Mag_ACClient.Assets
         /// (which ports the retail client's), kept off the roads, steep ground and the cells of buildings.
         /// </summary>
         private void AddScenery(
-            Dictionary<uint, List<float>> groups,
+            Dictionary<(uint SurfaceId, bool Tiled), List<float>> groups,
             int blockX,
             int blockY,
             Vector3 blockOrigin,
@@ -1395,12 +1425,12 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// The triangles of a graphics object by surface, in its own space; a polygon with a surface on its back also gives the reversed triangle with that surface.
         /// </summary>
-        private Dictionary<uint, List<float>> GetGfxMesh(uint gfxId)
+        private Dictionary<(uint SurfaceId, bool Tiled), List<float>> GetGfxMesh(uint gfxId)
         {
             if (gfxMeshes.TryGetValue(gfxId, out var existing))
                 return existing;
 
-            var mesh = new Dictionary<uint, List<float>>();
+            var mesh = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             if (DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
             {
                 var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
@@ -1417,24 +1447,26 @@ namespace Mag_ACClient.Assets
             return gfxMeshes.GetOrAdd(gfxId, mesh);
         }
 
-        private static void AddPolygonSides(Dictionary<uint, List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon)
+        private static void AddPolygonSides(Dictionary<(uint SurfaceId, bool Tiled), List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon)
         {
+            var posTiled = ((int)polygon.Stippling & (int)StipplingType.Positive) != 0;
+            var negTiled = ((int)polygon.Stippling & (int)StipplingType.Negative) != 0;
             switch (polygon.SidesType)
             {
                 case CullMode.None:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true, posTiled);
                     break;
                 case CullMode.Clockwise:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
                     if (polygon.NegSurface >= 0)
-                        AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.NegSurface, polygon.NegUVIndices, true);
+                        AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.NegSurface, polygon.NegUVIndices, true, negTiled);
                     break;
                 case CullMode.CounterClockwise:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, true, posTiled);
                     break;
                 default:
-                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false);
+                    AddPolygon(mesh, vertexArray, surfaceIds, polygon, polygon.PosSurface, polygon.PosUVIndices, false, posTiled);
                     break;
             }
         }
@@ -1456,14 +1488,14 @@ namespace Mag_ACClient.Assets
             return result;
         }
 
-        private static void AddPolygon(Dictionary<uint, List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon, short surfaceIndex, List<byte> uvIndices, bool back)
+        private static void AddPolygon(Dictionary<(uint SurfaceId, bool Tiled), List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon, short surfaceIndex, List<byte> uvIndices, bool back, bool tiled)
         {
             if (surfaceIndex < 0 || surfaceIndex >= surfaceIds.Count || polygon.VertexIds.Count < 3)
                 return;
 
-            var surfaceId = surfaceIds[surfaceIndex];
-            if (!mesh.TryGetValue(surfaceId, out var list))
-                mesh[surfaceId] = list = new List<float>();
+            var key = (surfaceIds[surfaceIndex], tiled);
+            if (!mesh.TryGetValue(key, out var list))
+                mesh[key] = list = new List<float>();
 
             void Add(int corner)
             {

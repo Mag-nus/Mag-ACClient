@@ -528,6 +528,41 @@ namespace Mag_ACClient.Assets.Tests
                 }
         }
 
+        [TestMethod]
+        public void ObjectDraws_FollowPolygonStipplingForClampedFacesAndTiledWalls()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not present in workspace.");
+
+            DatManager.Initialize(dats, keepOpen: true, loadCell: true);
+            var objects = new ObjectBuilder(new TerrainBuilder());
+
+            var headDraws = objects.BuildGfxDraws(0x0100005Au);
+            Assert.IsTrue(headDraws.Count > 0);
+            foreach (var d in headDraws)
+                Assert.IsFalse(d.Tiled, "Non-stippled character face surfaces must clamp to edge to prevent seam bleed.");
+
+            var skyDomeDraws = objects.BuildModel(0x010015F2u);
+            Assert.IsTrue(skyDomeDraws.Count > 0);
+            foreach (var d in skyDomeDraws)
+                Assert.IsFalse(d.Tiled, "Non-stippled sky dome surfaces must clamp to edge.");
+
+            var starDraws = objects.BuildModel(0x010015EFu);
+            Assert.IsTrue(starDraws.Count > 0);
+            foreach (var d in starDraws)
+                Assert.IsTrue(d.Tiled, "Stippled star layer must wrap (Repeat).");
+
+            var cloudDraws = objects.BuildModel(0x01004C37u);
+            Assert.IsTrue(cloudDraws.Count > 0);
+            foreach (var d in cloudDraws)
+                Assert.IsTrue(d.Tiled, "Stippled cloud deck must wrap (Repeat).");
+
+            var tavern = objects.BuildIndoorScene(0xA9B40162u, localToBlock: true);
+            Assert.IsNotNull(tavern);
+            Assert.IsTrue(tavern.Cells[0xA9B40162u].Draws.Exists(d => d.Tiled), "Stippled EnvCell walls/floors must wrap (Repeat).");
+        }
+
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)
         {
             var region = new RegionDesc

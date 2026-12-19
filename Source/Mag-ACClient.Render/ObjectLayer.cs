@@ -187,6 +187,7 @@ void main()
             public bool IsLuminous;
             public bool HasBakedLights;
             public bool UseDetail;
+            public bool Tiled;
             public float AlphaTestRef;
         }
 
@@ -235,7 +236,6 @@ void main()
             public readonly List<(OutdoorBuildingPortal Portal, uint Vao, uint Vbo, int Count)> Portals = new List<(OutdoorBuildingPortal, uint, uint, int)>();
         }
 
-        private const uint StarLayerModelId = 0x010015EF;
         private const float ViewerLightFalloff = 10f;
         private const float ViewerLightIntensity = 2.25f;
         private const float ViewerLightHeight = 2f;
@@ -300,6 +300,7 @@ void main()
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
         private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount, long UnusedSinceFrame)> textures = new Dictionary<ObjectSurface, (uint, int, long)>();
+        private readonly Dictionary<uint, bool> textureWrap = new Dictionary<uint, bool>();
         private readonly List<ObjectSurface> unusedTextureScratch = new List<ObjectSurface>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
@@ -921,7 +922,10 @@ void main()
             {
                 var surface = unusedTextureScratch[i];
                 if (textures.Remove(surface, out var entry))
+                {
+                    textureWrap.Remove(entry.Handle);
                     gl.DeleteTexture(entry.Handle);
+                }
             }
         }
 
@@ -1300,6 +1304,7 @@ void main()
                 IsLuminous = flags.HasFlag(SurfaceType.Luminous),
                 HasBakedLights = hasBaked,
                 UseDetail = (draw.IsBuilding || draw.Indoor) && !blend && !flags.HasFlag(SurfaceType.Luminous),
+                Tiled = draw.Tiled || flags.HasFlag(SurfaceType.Stippled),
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
             };
         }
@@ -2628,11 +2633,13 @@ void main()
             gl.Uniform1(uEmissiveLoc, emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive));
             gl.Uniform1(uDiffuseLoc, diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse));
             gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
-            if (piece != null)
+            var wantWrap = draw.Tiled || (piece != null && piece.TexVelocity != Vector2.Zero);
+            if (!textureWrap.TryGetValue(draw.Texture, out var isWrap) || isWrap != wantWrap)
             {
-                var wrap = piece.TexVelocity == Vector2.Zero && piece.ModelId != StarLayerModelId ? TextureWrapMode.ClampToEdge : TextureWrapMode.Repeat;
+                var wrap = wantWrap ? TextureWrapMode.Repeat : TextureWrapMode.ClampToEdge;
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)wrap);
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)wrap);
+                textureWrap[draw.Texture] = wantWrap;
             }
             gl.BindVertexArray(draw.Vao);
             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
@@ -2648,8 +2655,9 @@ void main()
             gl.GenerateMipmap(TextureTarget.Texture2D);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            textureWrap[id] = false;
             SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
             return id;
         }
@@ -2691,6 +2699,7 @@ void main()
             foreach (var texEntry in textures.Values)
                 gl.DeleteTexture(texEntry.Handle);
             textures.Clear();
+            textureWrap.Clear();
             if (detailTexture != 0)
             {
                 gl.DeleteTexture(detailTexture);
