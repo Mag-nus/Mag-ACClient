@@ -34,7 +34,7 @@ namespace Mag_ACClient.Cli
         public bool Stop { get; private set; }
 
         /// <summary>
-        /// For /quit: the time between one session's logout and the next, or null for the launch delay.
+        /// For /quit: the time between one session's logout and the next, or null for half the launch delay.
         /// </summary>
         public TimeSpan? Delay { get; private set; }
 

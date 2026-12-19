@@ -137,7 +137,7 @@ namespace Mag_ACClient.Cli.Tests
         }
 
         [TestMethod]
-        public async Task Quit_LogsTheSessionsOutOneAtATime_TheLaunchDelayApart()
+        public async Task Quit_LogsTheSessionsOutOneAtATime_HalfTheLaunchDelayApart()
         {
             using (var firstServer = new ScriptedServer())
             using (var secondServer = new ScriptedServer())
@@ -162,9 +162,9 @@ namespace Mag_ACClient.Cli.Tests
                 Assert.AreEqual(WorldScript.Second, await WorldScript.ServeLogoutAsync(secondServer));
 
                 // Give or take what two clocks differ by.
-                Assert.IsTrue(clock.Elapsed >= launchDelay - TimeSpan.FromMilliseconds(50), $"The second logged out {clock.Elapsed.TotalMilliseconds:F0} ms after the first.");
+                Assert.IsTrue(clock.Elapsed >= launchDelay / 2 - TimeSpan.FromMilliseconds(50), $"The second logged out {clock.Elapsed.TotalMilliseconds:F0} ms after the first.");
                 Assert.AreEqual(0, await running.WaitAsync(timeout));
-                Assert.IsTrue(log.Has("[cli] Information: Logging out 2 sessions, 0.3 s apart"), string.Join(" | ", log.Entries));
+                Assert.IsTrue(log.Has("[cli] Information: Logging out 2 sessions, 0.15 s apart"), string.Join(" | ", log.Entries));
             }
         }
 

@@ -199,7 +199,7 @@ acclient's are in `Mag-ACClient.Core`. Here scripts use them; in the TUI they ar
 | `/script -account <name> <file>` | Either of those, for one account's session |
 | `/script -character <name> <file>` | Either, for the session playing that character |
 | `/logout` | Logs a session out as the retail client does, waits for the server's answer and closes the connection. With `-account` or `-character`, that session; with neither, every session, as `/quit` does |
-| `/quit [seconds]` | Logs every session out, one at a time in the order they started, then the process ends. The time between logouts is the launch delay, or the seconds given. Typed again, it changes that time for the sessions left |
+| `/quit [seconds]` | Logs every session out, one at a time in the order they started, then the process ends. The time between logouts is half the launch delay, or the seconds given. Typed again, it changes that time for the sessions left |
 
 - None of these words is an acclient command or a channel's name, so they can't hide one.
 - A name with spaces goes in double quotes, as on the command line.

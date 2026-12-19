@@ -39,7 +39,7 @@ The log is set up in serilog.json: the one in the working directory, or else the
 
 While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
 /script and /logout are for every session, or for one named with -account <name> or -character <name>.
-/quit logs the sessions out one at a time, the launch delay apart or the seconds given apart. Typed again, it changes that time.";
+/quit logs the sessions out one at a time, half the launch delay apart or the seconds given apart. Typed again, it changes that time.";
 
         private static async Task<int> Main(string[] args)
         {
