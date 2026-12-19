@@ -116,7 +116,7 @@ namespace ACE.Physics.Common
 
             var dist = checkPos.Radius;
 
-            if (movement.LengthSquared() <= dist * dist)
+            if (dpPos <= 0.0f)
                 dist *= -1.0f;
 
             return (dist - dpPos) / dpMove;

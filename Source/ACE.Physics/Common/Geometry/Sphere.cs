@@ -336,11 +336,11 @@ namespace ACE.Physics.Common
 
                 var collisionOffset = checkOffset * (float)collisionTime - checkOffset;
                 var oldDisp = collisionOffset + checkPos.Center - center;
-                var invRad = 1.0f / radsum;
+                var invRad = 1.0f / (radsum + PhysicsGlobals.Epsilon);
                 var collisionNormal = oldDisp * invRad;
 
                 collisions.SetCollisionNormal(collisionNormal);
-                path.AddOffsetToCheckPos(oldDisp);
+                path.AddOffsetToCheckPos(collisionOffset);
 
                 return TransitionState.Adjusted;
             }

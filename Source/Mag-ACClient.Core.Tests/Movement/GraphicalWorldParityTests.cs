@@ -228,6 +228,51 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void SweepViewer_AgainstIndoorWallSettlesWithoutOscillation()
+        {
+            var physics = RequirePhysics();
+            var clock = new ManualTimeProvider();
+            var queue = new RecordingQueue(new ListLogger());
+            var table = new ObjectTable(ObjectTracking.All);
+            using var world = new CharacterWorld(queue, physics, new CharacterState(), table, clock, manualTick: true);
+            var motion = new Motion(world);
+
+            var cellId = 0xA9B40154u;
+            var origin = new Vector3(107.4f, 29.6f, 94.0f);
+            table.Reset(Character);
+            world.EnterWorld(Character);
+            SendBoth(table, world, CreateMessage(Character, new WorldPosition(cellId, origin, Quaternion.Identity)));
+            clock.Advance(0.05);
+            motion.Tick();
+
+            var pivotLocal = origin + new Vector3(0f, 0f, 1.5f);
+            var alpha = 10f * 0.45f / 60f;
+            foreach (var yawDeg in new[] { -20f, -10f, 0f, 10f, 20f })
+            {
+                var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yawDeg * MathF.PI / 180f);
+                var soughtLocal = pivotLocal + Vector3.Transform(new Vector3(0f, -2.75f, 0.825f), heading);
+                var realized = soughtLocal;
+                var maxJump = 0f;
+                for (var frame = 0; frame < 30; frame++)
+                {
+                    var blended = frame == 0 ? soughtLocal : Vector3.Lerp(realized, soughtLocal, alpha);
+                    Assert.IsTrue(motion.SweepViewerLocal(cellId, pivotLocal, blended, heading, 0.3f, out var nextLocal, out var nextCell));
+                    Assert.IsTrue((nextCell & 0xFFFFu) >= 0x0100u, $"yaw={yawDeg}: camera escaped indoor cell to 0x{nextCell:X8}.");
+                    if (frame >= 10)
+                    {
+                        var jump = Vector3.Distance(nextLocal, realized);
+                        if (jump > maxJump)
+                            maxJump = jump;
+                    }
+                    realized = nextLocal;
+                }
+
+                Assert.IsTrue(maxJump < 0.02f, $"yaw={yawDeg}: camera oscillated against wall (maxJump={maxJump:F4} m).");
+                Assert.IsTrue(Vector3.Distance(realized, pivotLocal) < 2.70f, $"yaw={yawDeg}: wall should pull camera closer than full 2.75 m.");
+            }
+        }
+
+        [TestMethod]
         public void ShadowCaptureReplay_MatchesRetailEoRBaseline()
         {
             var capturePath = FindShadowCapture();
