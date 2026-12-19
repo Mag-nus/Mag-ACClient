@@ -21,6 +21,7 @@ using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Assets;
 using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
+using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
@@ -36,6 +37,7 @@ namespace Mag_ACClient
         public string Password { get; init; } = string.Empty;
         public string CharacterName { get; init; }
         public int? CharacterIndex { get; init; }
+        public string DatsFolder { get; init; } = "Dats";
         public ClientFeatureFlags Features { get; init; } = ClientFeatureFlags.CreateRetail();
         public double? ScreenshotAfterSeconds { get; init; }
         public string ScreenshotAfterPath { get; init; }
@@ -67,6 +69,7 @@ namespace Mag_ACClient
         private readonly CancellationTokenSource shutdownCts = new CancellationTokenSource();
         private readonly KnownObjectBridge bridge = new KnownObjectBridge();
         private readonly PhysicsBody playerBody = new PhysicsBody();
+        private readonly Dictionary<uint, WorldObjectSnapshot> physicsSnapshots = new Dictionary<uint, WorldObjectSnapshot>();
 
         private GameClient client;
         private Phase phase = Phase.Connecting;
@@ -82,9 +85,11 @@ namespace Mag_ACClient
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
         private ushort lastPlayerForceSeq;
-        private WorldPosition ownPosition;
-        private WorldPosition forcedPosition;
-        private ObjectSequences ownSequences;
+        private HostPlayerInput lastHostInput;
+        private bool hadHostFocus = true;
+        private bool jumpCancelledWhileHeld;
+        private MotionCommand lastMouseTurnCmd = MotionCommand.Invalid;
+        private float lastMouseTurnSpeed;
         private AnimatedObject attachedPlayerVisual;
         private uint selectedTargetId;
         private uint lastQueriedHealthTargetId;
@@ -109,7 +114,8 @@ namespace Mag_ACClient
             viewerOptions.OnHostLoad = OnLoad;
             viewerOptions.OnHostUpdate = OnUpdate;
             viewerOptions.OnHostClosing = OnClosing;
-            viewerOptions.OnMovementSync = OnMovementSync;
+            viewerOptions.OnHostPlayerInput = OnHostPlayerInput;
+            viewerOptions.OnViewerSweep = OnViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
@@ -129,6 +135,9 @@ namespace Mag_ACClient
             ctx.SetScreen(pregame, renderWorld: false);
 
             var dats = ReadDatIterations();
+            var clientPhysics = DatManager.PortalDat != null && DatManager.CellDat != null
+                ? ClientPhysics.FromDatabases(options.DatsFolder, DatManager.PortalDat, DatManager.CellDat)
+                : null;
             var clientOptions = new GameClientOptions
             {
                 Session = new ClientSessionOptions
@@ -144,7 +153,9 @@ namespace Mag_ACClient
                     Dats = dats,
                     LoginCompleteDelay = TimeSpan.FromSeconds(1.5)
                 },
-                ObjectTracking = ObjectTracking.All
+                ObjectTracking = ObjectTracking.All,
+                Physics = clientPhysics,
+                ManualPhysicsTick = clientPhysics != null
             };
 
             if (options.Verbose)
@@ -281,9 +292,8 @@ namespace Mag_ACClient
 
             phase = Phase.EnteringWorld;
             playerBodyInitialized = false;
-            ownPosition = default;
-            forcedPosition = default;
-            ownSequences = default;
+            physicsSnapshots.Clear();
+            ResetHostInputTracking();
             attachedPlayerVisual = null;
             selectedTargetId = 0;
             lastCharacterVersion = -1;
@@ -342,15 +352,13 @@ namespace Mag_ACClient
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
             ctx.UpdateSky(0, 0.5f);
             DrainInboundMessages(ctx);
+            client.Motion.Tick();
+            client.Motion.CopySnapshots(physicsSnapshots);
 
-            if (ownPosition.IsInWorld)
-                SnapPlayerBody(ctx, ownPosition, ownSequences.Teleport, ownSequences.ForcePosition);
+            if (physicsSnapshots.TryGetValue(client.Objects.PlayerId, out var playerSnap))
+                SnapPlayerBody(ctx, playerSnap.Position, playerSnap.TeleportSequence, playerSnap.ForcePositionSequence, playerSnap.Grounded);
             else if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
-            {
-                ownPosition = player.Position;
-                ownSequences = player.Physics.Sequences;
-                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, ownSequences.ForcePosition);
-            }
+                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
             if (options.Verbose)
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
@@ -371,28 +379,31 @@ namespace Mag_ACClient
             DrainInboundMessages(ctx);
             PollAppraisalResult();
 
+            client.Motion.Tick();
+            client.Motion.CopySnapshots(physicsSnapshots);
+
             var allObjects = client.Objects.ToArray();
             var player = client.Objects.Player;
-            if (ownPosition.IsInWorld)
+            var hasPhysicsWorld = client.Motion.IsAvailable;
+
+            if (hasPhysicsWorld && physicsSnapshots.TryGetValue(client.Objects.PlayerId, out var playerSnap))
             {
-                if (!playerBodyInitialized || ownSequences.Teleport != lastPlayerTeleportSeq)
-                    SnapPlayerBody(ctx, ownPosition, ownSequences.Teleport, ownSequences.ForcePosition);
-                else if (ownSequences.ForcePosition != lastPlayerForceSeq && forcedPosition.IsInWorld)
-                    ApplyForcedPlayerPosition(ctx, forcedPosition, ownSequences.ForcePosition);
+                if (!playerBodyInitialized || playerSnap.TeleportSequence != lastPlayerTeleportSeq)
+                    SnapPlayerBody(ctx, playerSnap.Position, playerSnap.TeleportSequence, playerSnap.ForcePositionSequence, playerSnap.Grounded);
+                else if (playerSnap.ForcePositionSequence != lastPlayerForceSeq)
+                    ApplyForcedPlayerPosition(ctx, playerSnap.Position, playerSnap.ForcePositionSequence, playerSnap.Grounded);
+                else
+                    playerBody.SyncFromWorld(playerSnap.ResolvedCellId, playerSnap.Position.Frame.Origin, playerSnap.Position.Frame.Orientation, playerSnap.Grounded);
             }
-            else if (player != null && player.Position.IsInWorld)
-            {
-                ownPosition = player.Position;
-                ownSequences = player.Physics.Sequences;
-                if (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq)
-                    SnapPlayerBody(ctx, player.Position, player.TeleportSequence, ownSequences.ForcePosition);
-            }
+            else if (!hasPhysicsWorld && player != null && player.Position.IsInWorld && (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq))
+                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
             if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _))
                 ClearSelection();
 
-            bridge.Sync(allObjects);
-            bridge.UpdateInterpolators(dt, client.Objects.PlayerId);
+            bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null);
+            if (!hasPhysicsWorld)
+                bridge.UpdateInterpolators(dt, client.Objects.PlayerId);
 
             if (playerBodyInitialized && bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual) && !ReferenceEquals(playerVisual, attachedPlayerVisual))
             {
@@ -412,12 +423,12 @@ namespace Mag_ACClient
             }
         }
 
-        private void SnapPlayerBody(TerrainViewerContext ctx, WorldPosition pos, ushort teleportSeq, ushort forceSeq)
+        private void SnapPlayerBody(TerrainViewerContext ctx, WorldPosition pos, ushort teleportSeq, ushort forceSeq, bool grounded)
         {
             playerBodyInitialized = true;
             lastPlayerTeleportSeq = teleportSeq;
             lastPlayerForceSeq = forceSeq;
-            playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded: true);
+            playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             bridge.TryGetVisual(client.Objects.PlayerId, out var visual);
             attachedPlayerVisual = visual;
@@ -425,12 +436,12 @@ namespace Mag_ACClient
             ctx.ResetPlayerMovementAndCamera(playerBody);
         }
 
-        private void ApplyForcedPlayerPosition(TerrainViewerContext ctx, WorldPosition pos, ushort forceSeq)
+        private void ApplyForcedPlayerPosition(TerrainViewerContext ctx, WorldPosition pos, ushort forceSeq, bool grounded)
         {
             var prevWorld = playerBody.WorldOrigin;
             var wasIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
             lastPlayerForceSeq = forceSeq;
-            playerBody.ApplyForcedPosition(pos.Cell, pos.Frame.Origin);
+            playerBody.SyncFromWorld(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
             ctx.SyncPlayerPosition(playerBody);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
@@ -452,51 +463,6 @@ namespace Mag_ACClient
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
                 {
-                    case GameMessageOpcode.ObjectCreate:
-                        if (msg.TryRead(out GameMessageObjectCreate created) && created.ObjectId == client.Session.CharacterId && created.Physics.Position is WorldPosition startPos)
-                        {
-                            ownPosition = startPos;
-                            ownSequences = created.Physics.Sequences;
-                        }
-                        break;
-
-                    case GameMessageOpcode.UpdatePosition:
-                        if (msg.TryRead(out GameMessageUpdatePosition posUpdate) && posUpdate.ObjectId == client.Session.CharacterId && posUpdate.InstanceSequence == ownSequences.Instance)
-                        {
-                            var forced = ObjectSequences.IsNewer(ownSequences.ForcePosition, posUpdate.ForcePositionSequence);
-                            if (forced)
-                                ownSequences = ownSequences with { ForcePosition = posUpdate.ForcePositionSequence };
-                            var teleportOlder = ObjectSequences.IsNewer(posUpdate.TeleportSequence, ownSequences.Teleport);
-                            if (forced && !teleportOlder)
-                            {
-                                ownPosition = new WorldPosition(posUpdate.Position.Cell, posUpdate.Position.Frame.Origin, ownPosition.Frame.Orientation);
-                                forcedPosition = ownPosition;
-                                ownSequences = ownSequences with { Position = posUpdate.PositionSequence };
-                            }
-                            else if (!teleportOlder && ObjectSequences.IsNewer(ownSequences.Position, posUpdate.PositionSequence))
-                            {
-                                ownSequences = ownSequences with { Position = posUpdate.PositionSequence };
-                                if (ObjectSequences.IsNewer(ownSequences.Teleport, posUpdate.TeleportSequence))
-                                {
-                                    ownPosition = posUpdate.Position;
-                                    ownSequences = ownSequences with { Teleport = posUpdate.TeleportSequence };
-                                }
-                            }
-                        }
-                        break;
-
-                    case GameMessageOpcode.Motion:
-                        if (msg.TryRead(out GameMessageMovementEvent movEvent) && movEvent.ObjectId == client.Session.CharacterId && movEvent.InstanceSequence == ownSequences.Instance)
-                        {
-                            if (ObjectSequences.IsNewer(ownSequences.Movement, movEvent.MovementSequence))
-                            {
-                                ownSequences = ownSequences with { Movement = movEvent.MovementSequence };
-                                if (!ObjectSequences.IsNewer(movEvent.ServerControlSequence, ownSequences.ServerControl))
-                                    ownSequences = ownSequences with { ServerControl = movEvent.ServerControlSequence };
-                            }
-                        }
-                        break;
-
                     case GameMessageOpcode.Sound:
                         if (data.Length >= 16)
                         {
@@ -607,7 +573,16 @@ namespace Mag_ACClient
                 if (obj.Weenie.RadarBehavior is not RadarBehavior rb || rb == RadarBehavior.Undefined || rb == RadarBehavior.ShowNever)
                     continue;
 
-                var objOrigin = KnownObjectBridge.ToWorldOrigin(obj.Position);
+                Vector3 objOrigin;
+                if (client.Motion.IsAvailable)
+                {
+                    if (!physicsSnapshots.TryGetValue(obj.Id, out var objSnap))
+                        continue;
+                    objOrigin = KnownObjectBridge.ToWorldOrigin(objSnap.Position);
+                }
+                else
+                    objOrigin = KnownObjectBridge.ToWorldOrigin(obj.Position);
+
                 var dx = objOrigin.X - playerOrigin.X;
                 var dy = objOrigin.Y - playerOrigin.Y;
                 if (dx * dx + dy * dy > 100f * 100f)
@@ -702,54 +677,104 @@ namespace Mag_ACClient
             }
         }
 
-        private void OnMovementSync(MovementSyncEvent sync, PhysicsBody body)
+        private void ResetHostInputTracking()
         {
-            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld)
+            lastHostInput = default;
+            hadHostFocus = true;
+            jumpCancelledWhileHeld = false;
+            lastMouseTurnCmd = MotionCommand.Invalid;
+            lastMouseTurnSpeed = 0f;
+        }
+
+        private bool OnViewerSweep(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
+        {
+            if (phase == Phase.InWorld && client != null && client.Motion.IsAvailable)
+                return client.Motion.SweepViewer(pivotWorld, soughtWorld, soughtOrientation, radius, out realizedWorld, out realizedCellId);
+
+            realizedWorld = soughtWorld;
+            realizedCellId = 0;
+            return false;
+        }
+
+        private void OnHostPlayerInput(HostPlayerInput input)
+        {
+            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld || !client.Motion.IsAvailable)
                 return;
 
-            var grounded = body.InContact && body.OnWalkable;
-            var wp = new WorldPosition(body.CellId, body.Origin, body.Orientation);
-            if (sync.SendJump)
+            if (!input.HasKeyboardFocus)
             {
-                var jumpWp = new WorldPosition(sync.JumpCellId, sync.JumpOrigin, sync.JumpOrientation);
-                client.Session.SendAction(new GameActionJump(
-                    sync.JumpExtent,
-                    sync.JumpLocalVelocity,
-                    jumpWp,
-                    ownSequences.Instance,
-                    ownSequences.ServerControl,
-                    ownSequences.Teleport,
-                    ownSequences.ForcePosition));
-            }
-            if (sync.SendMoveToState)
-            {
-                var raw = new RawMotionState
+                if (hadHostFocus)
                 {
-                    CurrentHoldKey = sync.RawHoldKey != HoldKey.None ? sync.RawHoldKey : null,
-                    CurrentStyle = sync.Stance != MotionStance.NonCombat ? sync.Stance : null,
-                    ForwardCommand = sync.RawForwardCommand != MotionCommand.Ready && sync.RawForwardCommand != MotionCommand.Invalid ? sync.RawForwardCommand : null,
-                    SidestepCommand = sync.RawSidestepCommand != MotionCommand.Invalid ? sync.RawSidestepCommand : null,
-                    TurnCommand = sync.RawTurnCommand != MotionCommand.Invalid ? sync.RawTurnCommand : null,
-                    TurnSpeed = sync.RawTurnCommand != MotionCommand.Invalid && MathF.Abs(sync.RawTurnSpeed - 1.0f) > 1e-5f ? sync.RawTurnSpeed : null
-                };
-                client.Session.SendAction(new GameActionMoveToState(
-                    raw,
-                    wp,
-                    ownSequences.Instance,
-                    ownSequences.ServerControl,
-                    ownSequences.Teleport,
-                    ownSequences.ForcePosition,
-                    grounded,
-                    sync.IsLongJump));
+                    client.Motion.SetMouseLeft(false);
+                    client.Motion.SetMouseLook(false, MotionCommand.Invalid, 0f, false);
+                    client.Motion.LoseKeyboardFocus();
+                    ResetHostInputTracking();
+                    hadHostFocus = false;
+                }
+                return;
             }
-            if (sync.SendPositionReport)
-                client.Session.SendAction(new GameActionAutonomousPosition(
-                    wp,
-                    ownSequences.Instance,
-                    ownSequences.ServerControl,
-                    ownSequences.Teleport,
-                    ownSequences.ForcePosition,
-                    grounded));
+
+            hadHostFocus = true;
+
+            if (input.CancelJumpPressed)
+            {
+                client.Motion.CancelJump();
+                if (input.JumpHeld)
+                    jumpCancelledWhileHeld = true;
+            }
+
+            if (input.HoldRun != lastHostInput.HoldRun)
+                client.Motion.SetKey(MotionCommand.HoldRun, input.HoldRun);
+            if (input.HoldSidestep != lastHostInput.HoldSidestep)
+                client.Motion.SetKey(MotionCommand.HoldSidestep, input.HoldSidestep);
+
+            if (input.WalkForward != lastHostInput.WalkForward)
+                client.Motion.SetKey(MotionCommand.WalkForward, input.WalkForward);
+            if (input.WalkBackwards != lastHostInput.WalkBackwards)
+                client.Motion.SetKey(MotionCommand.WalkBackwards, input.WalkBackwards);
+            if (input.TurnLeft != lastHostInput.TurnLeft)
+                client.Motion.SetKey(MotionCommand.TurnLeft, input.TurnLeft);
+            if (input.TurnRight != lastHostInput.TurnRight)
+                client.Motion.SetKey(MotionCommand.TurnRight, input.TurnRight);
+            if (input.SideStepLeft != lastHostInput.SideStepLeft)
+                client.Motion.SetKey(MotionCommand.SideStepLeft, input.SideStepLeft);
+            if (input.SideStepRight != lastHostInput.SideStepRight)
+                client.Motion.SetKey(MotionCommand.SideStepRight, input.SideStepRight);
+
+            if (input.ToggleAutoRunPressed)
+                client.Motion.SetKey(MotionCommand.AutoRun, true);
+
+            var run = client.Character.HasOption(CharacterOptions1.ToggleRun) ^ input.HoldRun;
+            var mouseTurnCmd = input.MouseLookActive && MathF.Abs(input.MouseTurnSpeed) >= 0.02f
+                ? (input.MouseTurnSpeed > 0f ? MotionCommand.TurnRight : MotionCommand.TurnLeft)
+                : MotionCommand.Invalid;
+            var mouseTurnMag = mouseTurnCmd != MotionCommand.Invalid ? Math.Clamp(MathF.Abs(input.MouseTurnSpeed), 0.02f, 1.5f) : 0f;
+
+            if (input.MouseLookActive != lastHostInput.MouseLookActive
+                || mouseTurnCmd != lastMouseTurnCmd
+                || MathF.Abs(mouseTurnMag - lastMouseTurnSpeed) > 1e-3f)
+            {
+                client.Motion.SetMouseLook(input.MouseLookActive, mouseTurnCmd, mouseTurnMag, run);
+                lastMouseTurnCmd = mouseTurnCmd;
+                lastMouseTurnSpeed = mouseTurnMag;
+            }
+
+            if (input.MouseLeftDown != lastHostInput.MouseLeftDown)
+                client.Motion.SetMouseLeft(input.MouseLeftDown);
+
+            if (input.JumpHeld && !lastHostInput.JumpHeld)
+            {
+                jumpCancelledWhileHeld = false;
+                client.Motion.BeginJump();
+            }
+            else if (!input.JumpHeld && lastHostInput.JumpHeld)
+            {
+                if (!jumpCancelledWhileHeld)
+                    client.Motion.CompleteJump();
+                jumpCancelledWhileHeld = false;
+            }
+
+            lastHostInput = input;
         }
 
         private void OnWorldClick(Vector3 rayOrigin, Vector3 rayDir, WorldClickKind kind)

@@ -26,5 +26,10 @@ namespace Mag_ACClient.Core
         /// Clients share one.
         /// </summary>
         public ClientPhysics Physics { get; init; }
+
+        /// <summary>
+        /// When true, the caller steps <see cref="GameClient.Motion"/> on its own frame loop instead of starting a background timer.
+        /// </summary>
+        public bool ManualPhysicsTick { get; init; }
     }
 }

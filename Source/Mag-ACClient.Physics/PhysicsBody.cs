@@ -23,6 +23,12 @@ namespace Mag_ACClient.Physics
         public bool GravityEnabled { get; set; } = true;
         public bool EdgeSlide { get; set; } = true;
         public bool Sledding { get; set; }
+        public bool UseFixed30HzGate { get; set; }
+        public bool UseAcePhysicsWorld { get; set; }
+        public uint SetupModelId { get; set; }
+
+        private float quantumRemainder;
+        private ACE.Physics.Common.PhysicsObj aceBody;
 
         public bool OnWalkable { get; private set; }
         public bool InContact { get; private set; }
@@ -40,9 +46,23 @@ namespace Mag_ACClient.Physics
             Origin = origin;
             Orientation = Quaternion.Normalize(orientation);
             Velocity = Vector3.Zero;
+            quantumRemainder = 0f;
             OnWalkable = grounded;
             InContact = grounded;
             ContactPlaneNormal = Vector3.UnitZ;
+            aceBody = null;
+        }
+
+        /// <summary>
+        /// Synchronizes this proxy body directly from an authoritative <c>ACE.Physics</c> object snapshot.
+        /// </summary>
+        public void SyncFromWorld(uint cellId, Vector3 origin, Quaternion orientation, bool grounded)
+        {
+            CellId = cellId;
+            Origin = origin;
+            Orientation = Quaternion.Normalize(orientation);
+            OnWalkable = grounded;
+            InContact = grounded;
         }
 
         /// <summary>
@@ -54,6 +74,7 @@ namespace Mag_ACClient.Physics
             Origin = origin;
             Velocity = Vector3.Zero;
             ContactPlaneNormal = Vector3.UnitZ;
+            aceBody = null;
         }
 
         /// <summary>
@@ -89,18 +110,28 @@ namespace Mag_ACClient.Physics
             if (dt <= PhysicsConstants.Epsilon || dt > PhysicsConstants.HugeQuantum)
                 return;
 
-            var remaining = dt;
+            var remaining = dt + quantumRemainder;
+            if (UseFixed30HzGate && remaining < PhysicsConstants.MinQuantum)
+            {
+                quantumRemainder = remaining;
+                return;
+            }
+
             if (remaining > PhysicsConstants.MaxQuantum)
             {
-                while (remaining > PhysicsConstants.MinQuantum)
+                while (remaining >= PhysicsConstants.MinQuantum)
                 {
                     var q = MathF.Min(remaining, PhysicsConstants.MaxQuantum);
                     StepQuantum(q, world, desiredHorizontalVelocity);
                     remaining -= q;
                 }
+                quantumRemainder = remaining;
             }
             else
+            {
+                quantumRemainder = 0f;
                 StepQuantum(remaining, world, desiredHorizontalVelocity);
+            }
         }
 
         private void StepQuantum(float q, IWorldCollision world, Vector3 desiredHorizontalVelocity)
@@ -113,6 +144,7 @@ namespace Mag_ACClient.Physics
                 Orientation = Quaternion.Normalize(Quaternion.Concatenate(Orientation, deltaRot));
             }
 
+            var accel = Vector3.Zero;
             if (OnWalkable)
             {
                 if (desiredHorizontalVelocity != Vector3.Zero)
@@ -127,20 +159,24 @@ namespace Mag_ACClient.Physics
                 }
             }
             else if (GravityEnabled)
-                Velocity += new Vector3(0f, 0f, PhysicsConstants.Gravity * q);
+                accel = new Vector3(0f, 0f, PhysicsConstants.Gravity);
+
+            var prevOrigin = Origin;
+            var candidate = Origin + Velocity * q + 0.5f * accel * (q * q);
+            Velocity += accel * q;
 
             var speedSq = Velocity.LengthSquared();
             if (speedSq > PhysicsConstants.MaxVelocitySq)
                 Velocity *= PhysicsConstants.MaxVelocity / MathF.Sqrt(speedSq);
-
-            var prevOrigin = Origin;
-            var candidate = Origin + Velocity * q;
 
             if (world == null)
             {
                 Origin = candidate;
                 return;
             }
+
+            if (UseAcePhysicsWorld && world is DatWorldCollision datWorld && TryStepWithAceWorld(datWorld, candidate))
+                return;
 
             if (DatWorldCollision.IsIndoor(CellId))
                 ResolveIndoor(world, prevOrigin, candidate);
@@ -179,7 +215,7 @@ namespace Mag_ACClient.Physics
                 return;
             }
 
-            var groundZ = sample.Height;
+            var groundZ = sample.Height - sample.WaterDepth;
             var walkable = sample.Normal.Z >= PhysicsConstants.FloorZ;
             var stepUp = OnWalkable ? StepUpHeight * Scale : PhysicsConstants.DefaultStepHeight;
 
@@ -199,22 +235,24 @@ namespace Mag_ACClient.Physics
 
                 if (!walkable && dz > -PhysicsConstants.Epsilon)
                 {
-                    // Steep slope: slide horizontally along the cliff line (normal x lastContactNormal) if EdgeSlide is enabled.
+                    // Retail cliff_slide (VA 0x50B1A0): slide normal = Normalize(Up x (badNormal x lastContactNormal)).
                     if (EdgeSlide)
                     {
-                        var slideDir = Vector3.Cross(sample.Normal, ContactPlaneNormal);
-                        slideDir.Z = 0f;
-                        var lenSq = slideDir.LengthSquared();
-                        if (lenSq > 1e-6f)
+                        var lineDir = Vector3.Cross(sample.Normal, ContactPlaneNormal);
+                        var slideNormal = Vector3.Cross(Vector3.UnitZ, lineDir);
+                        var normLenSq = slideNormal.LengthSquared();
+                        if (normLenSq > PhysicsConstants.EpsilonSq)
                         {
-                            slideDir /= MathF.Sqrt(lenSq);
-                            var projected = slideDir * Vector3.Dot(candidate - prevOrigin, slideDir);
-                            var (slideCell, slideWrapped) = DatWorldCollision.WrapOutdoorCell(CellId, prevOrigin + projected);
-                            var slideSample = world.SampleGround((int)(slideCell >> 24), (int)(slideCell >> 16 & 0xFF), slideWrapped.X, slideWrapped.Y);
-                            if (!slideSample.LandblockEntirelyWater && slideSample.Normal.Z >= PhysicsConstants.FloorZ && slideSample.Height - prevOrigin.Z <= stepUp)
+                            slideNormal /= MathF.Sqrt(normLenSq);
+                            var disp = candidate - prevOrigin;
+                            var adjusted = disp - slideNormal * MathF.Abs(Vector3.Dot(disp, slideNormal));
+                            var (slideCell, slideWrapped) = DatWorldCollision.WrapOutdoorCell(CellId, prevOrigin + adjusted);
+                            var slideSample = world.SampleGround((int)(slideCell >> 24), (int)((slideCell >> 16) & 0xFF), slideWrapped.X, slideWrapped.Y);
+                            var slideGroundZ = slideSample.Height - slideSample.WaterDepth;
+                            if (!slideSample.LandblockEntirelyWater && slideSample.Normal.Z >= PhysicsConstants.FloorZ && slideGroundZ - prevOrigin.Z <= stepUp)
                             {
                                 CellId = slideCell;
-                                Origin = new Vector3(slideWrapped.X, slideWrapped.Y, slideSample.Height);
+                                Origin = new Vector3(slideWrapped.X, slideWrapped.Y, slideGroundZ);
                                 ContactPlaneNormal = slideSample.Normal;
                                 return;
                             }
@@ -266,7 +304,8 @@ namespace Mag_ACClient.Physics
         private void ResolveIndoor(IWorldCollision world, Vector3 prevOrigin, Vector3 candidate)
         {
             var pos = candidate;
-            var grounded = false;
+            var walkable = false;
+            var contact = false;
             var contactNormal = Vector3.UnitZ;
             var stepUp = OnWalkable ? StepUpHeight * Scale : PhysicsConstants.DefaultStepHeight;
 
@@ -282,7 +321,8 @@ namespace Mag_ACClient.Physics
                     if (lift <= stepUp + Radius)
                     {
                         pos.Z += lift;
-                        grounded = true;
+                        walkable = true;
+                        contact = true;
                         contactNormal = hit.Normal;
                         if (Velocity.Z < 0f)
                             Velocity = new Vector3(Velocity.X, Velocity.Y, 0f);
@@ -293,6 +333,12 @@ namespace Mag_ACClient.Physics
                     var pen = MathF.Max(0f, hit.Penetration - PhysicsConstants.Epsilon);
                     if (pen > 0f)
                         pos += hit.Normal * pen;
+                    if (hit.Normal.Z > PhysicsConstants.LandingZ)
+                    {
+                        contact = true;
+                        if (!walkable)
+                            contactNormal = hit.Normal;
+                    }
                     var vn = Vector3.Dot(Velocity, hit.Normal);
                     if (vn < 0f)
                         Velocity -= hit.Normal * vn;
@@ -310,10 +356,69 @@ namespace Mag_ACClient.Physics
             }
 
             Origin = pos;
-            InContact = grounded;
-            OnWalkable = grounded;
-            if (grounded)
+            InContact = contact;
+            OnWalkable = walkable;
+            if (contact)
                 ContactPlaneNormal = contactNormal;
+        }
+
+        private bool TryStepWithAceWorld(DatWorldCollision datWorld, Vector3 candidateOrigin)
+        {
+            var aceWorld = datWorld.GetOrCreatePhysicsWorld();
+            if (aceWorld == null)
+                return false;
+
+            if (aceBody == null)
+            {
+                var setupId = SetupModelId != 0 ? SetupModelId : 0x02000001u;
+                aceBody = ACE.Physics.Common.PhysicsObj.MakeObject(aceWorld, setupId, 0x50000001u, dynamic: true);
+                if (aceBody.PartArray == null)
+                {
+                    aceBody = null;
+                    return false;
+                }
+                var state = ACE.Entity.Enum.PhysicsState.PathClipped;
+                if (GravityEnabled)
+                    state |= ACE.Entity.Enum.PhysicsState.Gravity;
+                if (EdgeSlide)
+                    state |= ACE.Entity.Enum.PhysicsState.EdgeSlide;
+                if (Sledding)
+                    state |= ACE.Entity.Enum.PhysicsState.Sledding;
+                aceBody.SetState(state, sendEvent: false);
+                aceBody.SetScaleStatic(Scale);
+                aceBody.EnterWorld(new ACE.Entity.WorldPosition(CellId, Origin, Orientation));
+            }
+
+            if (aceBody.CurCell == null)
+                return false;
+
+            var oldPos = new ACE.Entity.WorldPosition(CellId, Origin, Orientation);
+            var newPos = new ACE.Entity.WorldPosition(CellId, candidateOrigin, Orientation);
+            aceBody.SetVelocity(Velocity, sendEvent: false);
+            var trans = aceBody.FindTransition(oldPos, newPos, adminMove: false);
+            if (trans == null)
+                return false;
+
+            try
+            {
+                if (!aceBody.SetPositionInternal(trans))
+                    return false;
+
+                CellId = aceBody.Position.Cell;
+                Origin = aceBody.Position.Frame.Origin;
+                InContact = (aceBody.TransientState & ACE.Physics.Common.TransientStateFlags.Contact) != 0;
+                OnWalkable = (aceBody.TransientState & ACE.Physics.Common.TransientStateFlags.OnWalkable) != 0;
+                if (InContact)
+                    ContactPlaneNormal = aceBody.ContactPlane.Normal;
+                Velocity = aceBody.Velocity;
+                if (OnWalkable && Velocity.Z < 0f)
+                    Velocity = new Vector3(Velocity.X, Velocity.Y, 0f);
+                return true;
+            }
+            finally
+            {
+                ACE.Physics.Common.Transition.Release(trans);
+            }
         }
     }
 }

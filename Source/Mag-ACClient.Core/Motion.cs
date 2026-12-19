@@ -1,11 +1,34 @@
 using System;
+using System.Collections.Generic;
+using System.Numerics;
 
+using ACE.DatLoader.Entity;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core
 {
+    /// <summary>
+    /// Authoritative physics pose and worked-out animation state for one world-placed object in <see cref="Motion"/>.
+    /// </summary>
+    public readonly record struct WorldObjectSnapshot(
+        uint ObjectId,
+        WorldPosition Position,
+        uint ResolvedCellId,
+        bool Grounded,
+        ushort TeleportSequence,
+        ushort ForcePositionSequence,
+        bool HasMotionState,
+        MotionStance Stance,
+        MotionCommand ForwardCommand,
+        float ForwardSpeed,
+        MotionCommand SidestepCommand,
+        float SidestepSpeed,
+        MotionCommand TurnCommand,
+        float TurnSpeed,
+        AnimationFrame StaticAnimFrame);
+
     /// <summary>
     /// Moves the character about, as the retail client's movement keys do.
     /// It takes the dat files (<see cref="GameClientOptions.Physics"/>). Without them the character stands where the server puts it, and everything here
@@ -111,6 +134,91 @@ namespace Mag_ACClient.Core
 
             return world != null && world.Jump(power);
         }
+
+        /// <summary>
+        /// Advances the client's 30 Hz physics world on the caller's frame loop when <see cref="GameClientOptions.ManualPhysicsTick"/> is enabled.
+        /// </summary>
+        public bool Tick() => world != null && world.Tick();
+
+        /// <summary>
+        /// Forwards a raw keyboard command (<see cref="MotionCommand.WalkForward"/>, <see cref="MotionCommand.HoldRun"/>, <see cref="MotionCommand.HoldSidestep"/>, <see cref="MotionCommand.AutoRun"/>, etc.) directly to <c>CommandInterpreter</c>.
+        /// </summary>
+        public bool SetKey(MotionCommand command, bool pressed) =>
+            world != null && world.Do(commands =>
+            {
+                commands.HandleKeyboardCommand((uint)command, pressed);
+                return true;
+            });
+
+        /// <summary>
+        /// Begins charging an interactive jump while the jump key is held.
+        /// </summary>
+        public bool BeginJump() => world != null && world.Do(commands => commands.CommenceJump(1.0f));
+
+        /// <summary>
+        /// Releases an interactive jump with the charge accumulated so far.
+        /// </summary>
+        public bool CompleteJump() =>
+            world != null && world.Do(commands =>
+            {
+                commands.DoJump();
+                return true;
+            });
+
+        /// <summary>
+        /// Cancels an in-progress jump charge (e.g. when Escape is pressed).
+        /// </summary>
+        public bool CancelJump() =>
+            world != null && world.Do(commands =>
+            {
+                if (!commands.JumpPending)
+                    return false;
+
+                commands.FinishJump();
+                commands.ApplyCurrentMovement();
+                commands.SendMovementEvent();
+                return true;
+            });
+
+        /// <summary>
+        /// Updates interactive mouse-look state and mouse body-turn steering on <c>CommandInterpreter</c>.
+        /// </summary>
+        public bool SetMouseLook(bool active, MotionCommand turnCommand, float speed, bool run) =>
+            world != null && world.SetMouseLook(active, turnCommand, speed, run);
+
+        public bool SetMouseLeft(bool pressed) =>
+            world != null && world.Do(commands => commands.HandleSelectLeft(pressed));
+
+        /// <summary>
+        /// Releases held keyboard and mouse-walk commands when chat or another window takes focus, preserving server-controlled approaches.
+        /// </summary>
+        public bool LoseKeyboardFocus() =>
+            world != null && world.Do(commands =>
+            {
+                if (commands.MouseLeftDown)
+                    commands.HandleSelectLeft(false);
+                commands.LoseKeyboardFocus();
+                return true;
+            });
+
+        /// <summary>
+        /// Runs retail <c>SmartBox::update_viewer</c> (<c>0x5C</c> viewer + perfect-clip sphere sweep) against the live physics world.
+        /// </summary>
+        public bool SweepViewer(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
+        {
+            if (world != null)
+                return world.SweepViewer(pivotWorld, soughtWorld, soughtOrientation, radius, out realizedWorld, out realizedCellId);
+
+            realizedWorld = soughtWorld;
+            realizedCellId = 0;
+            return false;
+        }
+
+        /// <summary>
+        /// Copies the current 30 Hz physics poses and worked-out motion states of all resident world objects.
+        /// </summary>
+        public void CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination) =>
+            world?.CopySnapshots(destination);
 
         private static bool HandleKey(CharacterCommands commands, MotionCommand command, bool start)
         {

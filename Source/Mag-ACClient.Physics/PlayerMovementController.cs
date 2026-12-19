@@ -16,6 +16,28 @@ namespace Mag_ACClient.Physics
         public float MouseTurnSpeed; // Signed turn speed from right/middle drag (rad/s multiplier, 0 = none)
     }
 
+    /// <summary>
+    /// Raw keyboard and mouse input snapshot forwarded from <c>TerrainViewer</c> to an external <c>CommandInterpreter</c> host.
+    /// </summary>
+    public struct HostPlayerInput
+    {
+        public bool HasKeyboardFocus;
+        public bool WalkForward;
+        public bool WalkBackwards;
+        public bool TurnLeft;
+        public bool TurnRight;
+        public bool SideStepLeft;
+        public bool SideStepRight;
+        public bool HoldRun;
+        public bool HoldSidestep;
+        public bool ToggleAutoRunPressed;
+        public bool JumpHeld;
+        public bool CancelJumpPressed;
+        public bool MouseLookActive;
+        public bool MouseLeftDown;
+        public float MouseTurnSpeed;
+    }
+
     public readonly struct MovementSyncEvent
     {
         public bool SendMoveToState { get; init; }

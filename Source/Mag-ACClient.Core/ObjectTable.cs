@@ -230,6 +230,8 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.ObjectCreate:
                 case GameMessageOpcode.ObjectDelete:
                 case GameMessageOpcode.UpdatePosition:
+                case GameMessageOpcode.PositionAndMovement:
+                case GameMessageOpcode.VectorUpdate:
                 case GameMessageOpcode.PickupEvent:
                 case GameMessageOpcode.InventoryRemoveObject:
                 case GameMessageOpcode.SetStackSize:
@@ -429,6 +431,16 @@ namespace Mag_ACClient.Core
                     if (message.TryRead(out GameMessageUpdatePosition update))
                         OnMoved(update, message, now);
                     break;
+
+                case GameMessageOpcode.PositionAndMovement:
+                    if (message.TryRead(out GameMessagePositionAndMovement posAndMove))
+                        OnPositionAndMovement(posAndMove, message, now);
+                    break;
+
+                case GameMessageOpcode.VectorUpdate:
+                    if (message.TryRead(out GameMessageVectorUpdate vector))
+                        OnVectorChanged(vector, message, now);
+                    break;
             }
         }
 
@@ -549,6 +561,37 @@ namespace Mag_ACClient.Core
             // What the player's own character does of itself is the client's to say: the server's word of it sets the numbers and nothing else.
             var isOwnDoing = update.IsAutonomous && update.ObjectId == playerId;
             objects[update.ObjectId] = existing.AfterMotion(update.Movement, update.MovementSequence, update.ServerControlSequence, isOwnDoing);
+        }
+
+        private void OnPositionAndMovement(in GameMessagePositionAndMovement update, ArrivedMessage message, double now)
+        {
+            var objectId = update.Position.ObjectId;
+            var instance = update.Position.InstanceSequence;
+            if (!objects.TryGetValue(objectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, instance))
+            {
+                Wait(objectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence != instance)
+                return;
+
+            OnMoved(update.Position, message, now);
+            existing = objects[objectId];
+            var isOwnDoing = update.IsAutonomous && objectId == playerId;
+            objects[objectId] = existing.AfterMotion(update.Movement, update.MovementSequence, update.ServerControlSequence, isOwnDoing);
+        }
+
+        private void OnVectorChanged(in GameMessageVectorUpdate update, ArrivedMessage message, double now)
+        {
+            if (!objects.TryGetValue(update.ObjectId, out var existing) || ObjectSequences.IsNewer(existing.InstanceSequence, update.InstanceSequence))
+            {
+                Wait(update.ObjectId, message, now);
+                return;
+            }
+
+            if (existing.InstanceSequence == update.InstanceSequence && ObjectSequences.IsNewer(existing.VectorSequence, update.VectorSequence))
+                objects[update.ObjectId] = existing.WithVectors(update.Velocity, update.Omega, update.VectorSequence, update.ObjectId == playerId);
         }
 
         /// <summary>

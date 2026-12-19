@@ -25,6 +25,17 @@ namespace Mag_ACClient
             public ushort? LastActionStamp;
             public uint ParentId;
             public ParentLocation ParentLocation;
+            public bool DrivenByPhysics;
+            public bool LostCellHidden;
+            public MotionStance LastSnapStance;
+            public MotionCommand LastSnapFwd;
+            public float LastSnapFwdSpeed;
+            public MotionCommand LastSnapSide;
+            public float LastSnapSideSpeed;
+            public MotionCommand LastSnapTurn;
+            public float LastSnapTurnSpeed;
+            public bool HasSnapMotion;
+            public ACE.DatLoader.Entity.AnimationFrame LastStaticFrame;
         }
 
         private readonly Dictionary<uint, Tracked> tracked = new Dictionary<uint, Tracked>();
@@ -34,7 +45,7 @@ namespace Mag_ACClient
             get
             {
                 foreach (var entry in tracked.Values)
-                    if (entry.ParentId == 0)
+                    if (entry.ParentId == 0 && !entry.LostCellHidden)
                         yield return entry.Visual;
             }
         }
@@ -44,7 +55,7 @@ namespace Mag_ACClient
             get
             {
                 foreach (var (id, entry) in tracked)
-                    if (entry.ParentId == 0)
+                    if (entry.ParentId == 0 && !entry.LostCellHidden)
                         yield return (id, entry.Visual);
             }
         }
@@ -107,9 +118,9 @@ namespace Mag_ACClient
         }
 
         /// <summary>
-        /// Syncs the tracked visual objects against the current <paramref name="objects"/> snapshot and wires parent/child attachments.
+        /// Syncs the tracked visual objects against the current <paramref name="objects"/> snapshot and optional authoritative <paramref name="physicsSnapshots"/>.
         /// </summary>
-        public void Sync(IEnumerable<KnownObject> objects)
+        public void Sync(IEnumerable<KnownObject> objects, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots = null)
         {
             var seen = new HashSet<uint>();
             foreach (var obj in objects)
@@ -120,6 +131,11 @@ namespace Mag_ACClient
                     continue;
 
                 seen.Add(obj.Id);
+                WorldObjectSnapshot physSnap = default;
+                var hasPhysics = physicsSnapshots != null && physicsSnapshots.TryGetValue(obj.Id, out physSnap);
+                var isNew = false;
+                var motionChanged = false;
+
                 if (!tracked.TryGetValue(obj.Id, out var entry))
                 {
                     var visual = new AnimatedObject(setupId, obj.Physics.MotionTableId ?? 0, ToAppearanceSpec(obj.Appearance));
@@ -131,7 +147,7 @@ namespace Mag_ACClient
                         LastMotion = obj.Motion
                     };
                     tracked[obj.Id] = entry;
-                    ApplyMotion(entry, obj.Motion);
+                    isNew = true;
                 }
                 else
                 {
@@ -143,25 +159,53 @@ namespace Mag_ACClient
                     if (!Nullable.Equals(entry.LastMotion, obj.Motion))
                     {
                         entry.LastMotion = obj.Motion;
-                        ApplyMotion(entry, obj.Motion);
+                        motionChanged = true;
                     }
                 }
 
                 entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
                 entry.Visual.Translucency = obj.Physics.Translucency ?? 0f;
-                entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.Hidden);
+                entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.Hidden) || obj.State.HasFlag(PhysicsState.NoDraw);
                 entry.ParentId = obj.ParentId;
                 entry.ParentLocation = obj.ParentLocation;
 
-                if (obj.Position.IsInWorld)
+                if (hasPhysics)
                 {
+                    entry.DrivenByPhysics = true;
+                    entry.LostCellHidden = false;
+                    entry.Visual.Indoor = (physSnap.ResolvedCellId & 0xFFFF) >= 0x0100;
+                    entry.Visual.WorldOrigin = ToWorldOrigin(physSnap.Position);
+                    entry.Visual.WorldOrientation = physSnap.Position.Frame.Orientation;
+
+                    if (physSnap.HasMotionState && entry.Visual.Motion != null)
+                        ApplySnapshotMotion(entry, physSnap);
+                    else if (physSnap.StaticAnimFrame != null && !ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
+                    {
+                        entry.LastStaticFrame = physSnap.StaticAnimFrame;
+                        entry.Visual.Sequencer.SetPlacementFrames(physSnap.StaticAnimFrame.Frames);
+                    }
+                }
+                else if (physicsSnapshots != null && obj.ParentId == 0)
+                {
+                    // Object targets an unloaded cell (CurCell == null in CharacterWorld): park out of frame until resident.
+                    entry.DrivenByPhysics = true;
+                    entry.LostCellHidden = true;
+                }
+                else if (obj.Position.IsInWorld)
+                {
+                    entry.DrivenByPhysics = false;
+                    entry.LostCellHidden = false;
                     entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
                     entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
                     entry.Interpolator.Velocity = entry.Visual.Motion != null
                         ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Frame.Orientation)
-                        : (obj.Physics.Velocity ?? Vector3.Zero);
-                    entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? (obj.Physics.AngularVelocity ?? Vector3.Zero);
+                        : obj.Velocity;
+                    entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? obj.AngularVelocity;
                 }
+
+                // Apply packet motion after snapshot stance/forward updates so one-shot actions splice onto the current stance.
+                if (isNew || motionChanged)
+                    ApplyMotion(entry, obj.Motion, applyContinuous: !hasPhysics);
             }
 
             var removed = new List<uint>();
@@ -185,22 +229,25 @@ namespace Mag_ACClient
         public void Update(double dt)
         {
             foreach (var entry in tracked.Values)
-                if (entry.ParentId == 0)
+                if (entry.ParentId == 0 && !entry.LostCellHidden)
                 {
-                    entry.Interpolator.Update((float)dt);
-                    entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
-                    entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
+                    if (!entry.DrivenByPhysics)
+                    {
+                        entry.Interpolator.Update((float)dt);
+                        entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
+                        entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
+                    }
                     entry.Visual.Update(dt);
                 }
         }
 
         /// <summary>
-        /// Advances position/orientation interpolation for remote root entities without ticking animation (caller ticks <see cref="AnimatedObject.Update"/> once per frame).
+        /// Advances position/orientation interpolation for non-physics-driven remote root entities without ticking animation.
         /// </summary>
         public void UpdateInterpolators(double dt, uint excludeObjectId = 0)
         {
             foreach (var (id, entry) in tracked)
-                if (entry.ParentId == 0 && id != excludeObjectId)
+                if (entry.ParentId == 0 && !entry.DrivenByPhysics && !entry.LostCellHidden && id != excludeObjectId)
                 {
                     entry.Interpolator.Update((float)dt);
                     entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
@@ -208,7 +255,39 @@ namespace Mag_ACClient
                 }
         }
 
-        private static void ApplyMotion(Tracked entry, MovementData? motionData)
+        private static void ApplySnapshotMotion(Tracked entry, in WorldObjectSnapshot snap)
+        {
+            var changed = !entry.HasSnapMotion
+                || entry.LastSnapStance != snap.Stance
+                || entry.LastSnapFwd != snap.ForwardCommand
+                || MathF.Abs(entry.LastSnapFwdSpeed - snap.ForwardSpeed) > 1e-4f
+                || entry.LastSnapSide != snap.SidestepCommand
+                || MathF.Abs(entry.LastSnapSideSpeed - snap.SidestepSpeed) > 1e-4f
+                || entry.LastSnapTurn != snap.TurnCommand
+                || MathF.Abs(entry.LastSnapTurnSpeed - snap.TurnSpeed) > 1e-4f;
+            if (!changed)
+                return;
+
+            entry.HasSnapMotion = true;
+            entry.LastSnapStance = snap.Stance;
+            entry.LastSnapFwd = snap.ForwardCommand;
+            entry.LastSnapFwdSpeed = snap.ForwardSpeed;
+            entry.LastSnapSide = snap.SidestepCommand;
+            entry.LastSnapSideSpeed = snap.SidestepSpeed;
+            entry.LastSnapTurn = snap.TurnCommand;
+            entry.LastSnapTurnSpeed = snap.TurnSpeed;
+
+            entry.Visual.Motion.ApplyInterpretedState(
+                snap.Stance,
+                snap.ForwardCommand,
+                snap.ForwardSpeed,
+                snap.SidestepCommand,
+                snap.SidestepSpeed,
+                snap.TurnCommand,
+                snap.TurnSpeed);
+        }
+
+        private static void ApplyMotion(Tracked entry, MovementData? motionData, bool applyContinuous)
         {
             if (entry.Visual.Motion == null || motionData is not MovementData motion || motion.Type != MovementType.Invalid)
                 return;
@@ -226,6 +305,21 @@ namespace Mag_ACClient
                     actions.Add((a.Command, a.Speed));
                     entry.LastActionStamp = a.Sequence;
                 }
+            }
+
+            if (!applyContinuous)
+            {
+                if (actions != null)
+                    entry.Visual.Motion.ApplyInterpretedState(
+                        entry.HasSnapMotion ? entry.LastSnapStance : (state.CurrentStyle ?? MotionStance.NonCombat),
+                        entry.HasSnapMotion ? entry.LastSnapFwd : (state.ForwardCommand ?? MotionCommand.Ready),
+                        entry.HasSnapMotion ? entry.LastSnapFwdSpeed : (state.ForwardSpeed ?? 1f),
+                        entry.HasSnapMotion ? entry.LastSnapSide : (state.SidestepCommand ?? MotionCommand.Invalid),
+                        entry.HasSnapMotion ? entry.LastSnapSideSpeed : (state.SidestepSpeed ?? 1f),
+                        entry.HasSnapMotion ? entry.LastSnapTurn : (state.TurnCommand ?? MotionCommand.Invalid),
+                        entry.HasSnapMotion ? entry.LastSnapTurnSpeed : (state.TurnSpeed ?? 1f),
+                        actions);
+                return;
             }
 
             entry.Visual.Motion.ApplyInterpretedState(

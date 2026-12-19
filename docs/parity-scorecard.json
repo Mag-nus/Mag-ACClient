@@ -113,7 +113,7 @@
         "DefaultScripts & DefaultAnimations never run (torches, hearths, portals, flaming weapons static).",
         "Server PlacementId/AnimationFrame ignored (held items stuck in Resting 0x65); PhysicsState.NoDraw ignored.",
         "PhysicsScriptRunner.Hooks disconnected (no materialize/fade) & ParticleEmitter.PartIndex ignored (attaches to root).",
-        "Remote MoveTo*/TurnTo* entities frozen in Ready; AnimatedObject locked to degrade level 0; non-cyclic anims snap back instead of holding last frame; PFID_P8 palette indexing & precedence bugs."
+        "AnimatedObject locked to degrade level 0; non-cyclic anims snap back instead of holding last frame; PFID_P8 palette indexing & precedence bugs."
       ]
     },
     {
@@ -121,12 +121,10 @@
       "name": "Movement & physics (walk/run/jump/turn, slopes, collision, rollbacks)",
       "tier": 1,
       "wave": 1,
-      "verdict": "partial",
-      "evidence": "Slice 1A done (character Run/Jump/Burden/Stance/ToggleRun wired, ForcePosition rollbacks, pre-flight Jump & standing long jump, Shift-while-moving MoveToState, key-stack opposition, 0-stamina rules); Slice 1B remaining",
+      "verdict": "close",
+      "evidence": "Slice 1A (8042e98) + upstream ACE.Physics merge (7a8426a) + Slice 1B: 30 Hz CharacterWorld/CommandInterpreter DAT CSequence root motion, CellBSP/PhysicsBSP/building/scenery/resident collision, MoveTo/TurnTo/InterpolationManager/StickyManager/ConstraintManager, 0xF619 PositionAndMovement & 0xF74E VectorUpdate, ObjDesc part swaps, lost-cell hiding, and EoR shadow-replay parity test passing (17/17 Physics.Tests, 4/4 GraphicalWorldParityTests)",
       "gaps": [
-        "No outdoor static building/object/scenery/resident collision; indoor uses drawing polygons & vertex AABB instead of PhysicsPolygons/PhysicsBSP/CellBSP + multi-cell doorway straddling.",
-        "MoveTo/TurnTo, 0xF619, and 0xF74E dropped; teleport destination placement.",
-        "No 30 Hz physics gate; remote locomotion lacks retail InterpolationManager/StickyManager/ConstraintManager."
+        "Additional indoor/dungeon & combat live shadow-capture trials as Waves 2-3 land."
       ]
     },
     {
@@ -135,10 +133,10 @@
       "tier": 1,
       "wave": 1,
       "verdict": "partial",
-      "evidence": "Slice 1A done (retail stiffness & rotation smoothing, collision-after-lerp, LookDown/InHead/Numpad/multiplicative zoom, retail FOV/clip 0.1..4000, right-drag body steering & cursor lock, retail keys, double-click Use, right-click Examine, self-select, QueryHealth(0), ChatFocused fix)",
+      "evidence": "Slice 1A (8042e98) + Slice 1B: SmartBox::update_viewer 0x5C (IsViewer | PathClipped | FreeRotate | PerfectClip) 0.30 m sphere transition across outdoor buildings/scenery and indoor portals, ObjectInfo.ValidateWalkable outdoor IsViewer fix (0x0050DAE0), realized ViewerCellId tracking",
       "gaps": [
         "World picking still uses unoccluded 0.85 m sphere (Slice 1D: mesh/BSP two-tier occluded picking).",
-        "Camera collision outdoors ignores buildings and indoors never crosses portals (Slice 1B/1C).",
+        "Indoor portal-clipped rendering from realized ViewerCellId (Slice 1C).",
         "No selection keys, Vivid Targeting Indicator, custom DAT cursors/hover, or AlignToSlope."
       ]
     },

@@ -274,6 +274,7 @@ namespace Mag_ACClient
                     Password = password ?? string.Empty,
                     CharacterName = characterName,
                     CharacterIndex = characterIndex,
+                    DatsFolder = dats,
                     Features = options.Features,
                     ScreenshotAfterSeconds = screenshotAfterSec,
                     ScreenshotAfterPath = screenshotAfterPath,

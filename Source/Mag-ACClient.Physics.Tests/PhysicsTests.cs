@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Numerics;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Physics;
@@ -320,6 +323,158 @@ namespace Mag_ACClient.Physics.Tests
             Assert.AreEqual(new Vector3(48, 49, 0), body.Origin);
             Assert.AreEqual(Vector3.Zero, body.Velocity);
             Assert.AreEqual(1f, MathF.Abs(Quaternion.Dot(heading, body.Orientation)), 1e-5f);
+        }
+
+        [TestMethod]
+        public void WrapOutdoorCell_AppliesEpsilonBeforeFloorWithoutUpperEdgeClamp()
+        {
+            // Retail adjust_to_outside (0x5AAC70): |x| < 0.0002 zeroes before floor so -0.0001 stays in block 0xA9 rather than wrapping to 0xA8 at 191.9999.
+            var (nearZeroCell, nearZeroOrigin) = DatWorldCollision.WrapOutdoorCell(0xA9B40001u, new Vector3(-0.0001f, -0.0001f, 5f));
+            Assert.AreEqual(0xA9B40001u, nearZeroCell);
+            Assert.AreEqual(0f, nearZeroOrigin.X, 1e-6f);
+            Assert.AreEqual(0f, nearZeroOrigin.Y, 1e-6f);
+
+            // Upper block edge (191.9999) is not clamped back inside [0, 191.9998].
+            var (upperCell, upperOrigin) = DatWorldCollision.WrapOutdoorCell(0xA9B40001u, new Vector3(191.9999f, 50f, 5f));
+            Assert.AreEqual(0xA9u, upperCell >> 24);
+            Assert.AreEqual(191.9999f, upperOrigin.X, 1e-5f);
+        }
+
+        [TestMethod]
+        public void PhysicsBody_Preserves30HzRemainderExactGravityWadingAndLandingZ()
+        {
+            var world = new FakeWorld();
+            var gated = new PhysicsBody { UseFixed30HzGate = true };
+            gated.Teleport(0xA9B40001u, new Vector3(50f, 50f, 10f), Quaternion.Identity, grounded: false);
+
+            // Two 16 ms frames (< 1/30 s total = 32 ms < 33.33 ms): neither advances yet, third frame crosses MinQuantum and steps 48 ms at once.
+            gated.Step(0.016f, world);
+            Assert.AreEqual(10f, gated.Origin.Z, 1e-6f);
+            gated.Step(0.016f, world);
+            Assert.AreEqual(10f, gated.Origin.Z, 1e-6f);
+            gated.Step(0.016f, world);
+            var q = 0.048f;
+            var expectedZ = 10f + 0.5f * PhysicsConstants.Gravity * q * q;
+            var expectedVz = PhysicsConstants.Gravity * q;
+            Assert.AreEqual(expectedZ, gated.Origin.Z, 1e-4f);
+            Assert.AreEqual(expectedVz, gated.Velocity.Z, 1e-4f);
+
+            // Water wading subtracts WaterDepth from surface height.
+            var wadingWorld = new FakeWorld
+            {
+                GroundFunc = (_, _, _, _) => new GroundSample
+                {
+                    Height = 10f,
+                    Normal = Vector3.UnitZ,
+                    Water = WaterType.PartiallyWater,
+                    WaterDepth = 0.4f
+                }
+            };
+            var wader = new PhysicsBody();
+            wader.Teleport(0xA9B40001u, new Vector3(50f, 50f, 10f), Quaternion.Identity, grounded: true);
+            wader.Step(0.05f, wadingWorld, new Vector3(1f, 0f, 0f));
+            Assert.AreEqual(9.6f, wader.Origin.Z, 1e-4f);
+
+            // Steep indoor slope (LandingZ < normal.Z < FloorZ): sets InContact without OnWalkable.
+            var steepNormal = Vector3.Normalize(new Vector3(0.9f, 0f, 0.4f));
+            var steepWorld = new FakeWorld
+            {
+                IndoorFunc = (_, center, radius) => new List<SphereHit>
+                {
+                    new SphereHit
+                    {
+                        Hit = true,
+                        Normal = steepNormal,
+                        Penetration = radius * 0.5f,
+                        ContactPoint = center - steepNormal * (radius * 0.5f)
+                    }
+                }
+            };
+            var climber = new PhysicsBody();
+            climber.Teleport(0x00660100u, new Vector3(0f, 0f, 1f), Quaternion.Identity, grounded: false);
+            climber.Step(0.05f, steepWorld);
+            Assert.IsTrue(climber.InContact);
+            Assert.IsFalse(climber.OnWalkable);
+        }
+
+        [TestMethod]
+        public void FollowCamera_TracksRealizedViewerCellIdAndFrameRotatedPivot()
+        {
+            var body = new PhysicsBody();
+            var rot90 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI * 0.5f);
+            body.Teleport(0xA9B40024u, new Vector3(96f, 96f, 80.005f), rot90, grounded: true);
+
+            Vector3 capturedPivot = default;
+            var cam = new FollowCamera
+            {
+                CustomViewerSweep = (Vector3 pivot, Vector3 sought, Quaternion _, float _, out Vector3 realized, out uint cellId) =>
+                {
+                    capturedPivot = pivot;
+                    realized = Vector3.Lerp(pivot, sought, 0.75f);
+                    cellId = 0xA9B4001Cu;
+                    return true;
+                }
+            };
+
+            cam.Update(body, null, 0f);
+            Assert.AreEqual(0xA9B4001Cu, cam.ViewerCellId);
+            Assert.AreEqual(body.WorldOrigin.Z + FollowCamera.PivotOffset.Z, capturedPivot.Z, 1e-4f);
+            Assert.AreEqual(FollowCamera.DefaultThirdPersonOffset.Length() * 0.75f, cam.DistanceToPivot, 1e-3f);
+        }
+
+        [TestMethod]
+        public void DatWorldCollision_ResolvesIndoorCellsBspWallsAndViewerSweep()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("EoR Dats folder was not found.");
+
+            EnsureDatsInitialized(dats);
+            var collision = new DatWorldCollision();
+
+            // Outdoor Holtburg hill sample and cell lookup.
+            var sample = collision.SampleGround(0xA9, 0xB4, 96f, 96f);
+            Assert.AreEqual(80f, sample.Height, 0.1f);
+            var outdoorCell = collision.ResolveCell(0xA9B40024u, new Vector3(96f, 93.25f, 82.33f), 0.3f);
+            Assert.AreEqual(0xA9B4u, outdoorCell >> 16);
+            Assert.IsFalse(DatWorldCollision.IsIndoor(outdoorCell));
+
+            // Indoor dungeon 0x00660100: room PhysicsBSP walls clip a 40 m viewer sweep.
+            var clipped = collision.SweepViewer(
+                0x00660100u,
+                new Vector3(0f, 0f, 1.5f),
+                new Vector3(40f, 0f, 1.5f),
+                Quaternion.Identity,
+                PhysicsConstants.ViewerSphereRadius,
+                out var realizedLocal,
+                out var realizedCell);
+            Assert.IsTrue(clipped, "Viewer sweep across 40 m in dungeon 0x00660100 must clip against room geometry.");
+            Assert.IsTrue(realizedLocal.X < 40f);
+            Assert.IsTrue(DatWorldCollision.IsIndoor(realizedCell));
+        }
+
+        private static string FindDatsFolder()
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
+            {
+                var direct = Path.Combine(dir.FullName, "Dats");
+                if (File.Exists(Path.Combine(direct, "client_portal.dat")) && File.Exists(Path.Combine(direct, "client_cell_1.dat")))
+                    return direct;
+
+                var resources = Path.Combine(dir.FullName, "resources", "Dats");
+                if (File.Exists(Path.Combine(resources, "client_portal.dat")) && File.Exists(Path.Combine(resources, "client_cell_1.dat")))
+                    return resources;
+            }
+            return null;
+        }
+
+        private static void EnsureDatsInitialized(string folder)
+        {
+            if (DatManager.PortalDat != null && DatManager.CellDat != null)
+                return;
+
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            DatManager.Initialize(folder, true);
         }
     }
 }

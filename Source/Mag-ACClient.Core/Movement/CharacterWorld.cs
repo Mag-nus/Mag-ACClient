@@ -47,7 +47,16 @@ namespace Mag_ACClient.Core.Movement
         private readonly ObjectTable table;
         private readonly TimeProvider timeProvider;
         private readonly long startTimestamp;
+        private readonly bool manualTick;
         private readonly Lock gate = new Lock();
+
+        private const double MouseTurnSendInterval = 0.5;
+
+        private static readonly ACE.Physics.Common.Sphere[] ViewerSpheres =
+        {
+            new ACE.Physics.Common.Sphere(Vector3.Zero, 0.3f)
+        };
+        private const ObjectInfoState ViewerTransitionFlags = ObjectInfoState.IsViewer | ObjectInfoState.PathClipped | ObjectInfoState.FreeRotate | ObjectInfoState.PerfectClip;
 
         private readonly Dictionary<uint, Landblock> landblocks = new Dictionary<uint, Landblock>();
         private readonly Dictionary<uint, WorldObject> objects = new Dictionary<uint, WorldObject>();
@@ -64,15 +73,18 @@ namespace Mag_ACClient.Core.Movement
         private bool runsByItself;
         private double? jumpAt;
         private double lastSweep;
+        private MotionCommand activeMouseTurn = MotionCommand.Invalid;
+        private double lastMouseTurnSentAt = double.NegativeInfinity;
         private bool hasFailed;
 
-        public CharacterWorld(IActionQueue session, ClientPhysics physics, CharacterState character, ObjectTable table, TimeProvider timeProvider)
+        public CharacterWorld(IActionQueue session, ClientPhysics physics, CharacterState character, ObjectTable table, TimeProvider timeProvider, bool manualTick = false)
         {
             this.session = session;
             this.physics = physics;
             this.character = character;
             this.table = table;
             this.timeProvider = timeProvider;
+            this.manualTick = manualTick;
             startTimestamp = timeProvider.GetTimestamp();
         }
 
@@ -119,9 +131,17 @@ namespace Mag_ACClient.Core.Movement
                 Clear();
 
                 characterId = newCharacterId;
-                world = new PhysicsWorld(physics.Data, PhysicsRole.Client) { CurrentTime = Now, LandblockSource = GetLandblock };
+                world = new PhysicsWorld(physics.Data, PhysicsRole.Client)
+                {
+                    CurrentTime = Now,
+                    LandblockSource = GetLandblock,
+                    UpdateAllParts = manualTick
+                };
                 abilities = new CharacterAbilities(character, physics.Skills);
-                commands = new CharacterCommands(world, session, character, Combat);
+                commands = new CharacterCommands(world, session, character, Combat)
+                {
+                    UseMouseTurning = manualTick
+                };
             }
         }
 
@@ -222,6 +242,222 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// Advances the 30 Hz physics world on the caller's frame loop when <c>ManualPhysicsTick</c> is active.
+        /// </summary>
+        public bool Tick()
+        {
+            bool stepped;
+            lock (gate)
+                stepped = StepLocked();
+
+            FlushUnlessClosed();
+            return stepped;
+        }
+
+        public bool SetMouseLook(bool active, MotionCommand turnCommand, float speed, bool run)
+        {
+            bool changed;
+            lock (gate)
+            {
+                if (player == null || commands == null)
+                    return false;
+
+                var wasActive = commands.MouseLookActive;
+                if (!active && !wasActive && activeMouseTurn == MotionCommand.Invalid)
+                    return false;
+
+                if (active != wasActive)
+                {
+                    if (active)
+                    {
+                        commands.MouseLookActive = true;
+                        commands.MovePlayer((uint)MotionCommand.MouseLook, true, 1.0f, true, run);
+                        commands.SendMovementEvent();
+                    }
+                    else
+                    {
+                        if (commands.MouseLeftDown)
+                            commands.MovePlayer((uint)MotionCommand.WalkForward, false, 1.0f, true, run);
+                        commands.StopDrift();
+                        activeMouseTurn = MotionCommand.Invalid;
+                        commands.MouseLookActive = false;
+                        commands.MovePlayer((uint)MotionCommand.MouseLook, false, 1.0f, true, run);
+                        commands.SendMovementEvent();
+                    }
+                }
+
+                if (active)
+                {
+                    var nextTurn = (turnCommand == MotionCommand.TurnLeft || turnCommand == MotionCommand.TurnRight) && speed >= 0.02f
+                        ? turnCommand
+                        : MotionCommand.Invalid;
+
+                    if (nextTurn != MotionCommand.Invalid)
+                    {
+                        var switched = nextTurn != activeMouseTurn;
+                        if (switched && activeMouseTurn != MotionCommand.Invalid)
+                            commands.StopDrift();
+
+                        commands.MovePlayer((uint)nextTurn, true, speed, true, run);
+                        activeMouseTurn = nextTurn;
+
+                        var now = world.CurrentTime;
+                        if (switched || now - lastMouseTurnSentAt >= MouseTurnSendInterval)
+                        {
+                            lastMouseTurnSentAt = now;
+                            commands.SendMovementEvent();
+                        }
+                    }
+                    else if (activeMouseTurn != MotionCommand.Invalid)
+                    {
+                        commands.StopDrift();
+                        activeMouseTurn = MotionCommand.Invalid;
+                        commands.SendMovementEvent();
+                    }
+                }
+
+                changed = true;
+            }
+
+            FlushUnlessClosed();
+            return changed;
+        }
+
+        public bool SweepViewer(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
+        {
+            realizedWorld = soughtWorld;
+            realizedCellId = 0;
+
+            lock (gate)
+            {
+                if (player == null || player.CurCell == null)
+                    return false;
+
+                var playerPos = player.Position;
+                var playerBlockOrigin = new Vector3((playerPos.Cell >> 24) * WorldPosition.LandblockLength, ((playerPos.Cell >> 16) & 0xFF) * WorldPosition.LandblockLength, 0f);
+                var beginPos = new WorldPosition(playerPos.Cell, new WorldFrame(pivotWorld - playerBlockOrigin, soughtOrientation));
+                var startCell = (playerPos.Cell & 0xFFFF) >= 0x100
+                    ? ResolveViewerCell(player.CurCell, ref beginPos) ?? player.CurCell
+                    : player.CurCell;
+
+                var startBlockOrigin = new Vector3((beginPos.Cell >> 24) * WorldPosition.LandblockLength, ((beginPos.Cell >> 16) & 0xFF) * WorldPosition.LandblockLength, 0f);
+                var endPos = new WorldPosition(beginPos.Cell, new WorldFrame(soughtWorld - startBlockOrigin, soughtOrientation));
+                ACE.Physics.Common.Sphere[] spheres;
+                if (MathF.Abs(radius - 0.3f) < 1e-5f)
+                    spheres = ViewerSpheres;
+                else
+                {
+                    spheres = new[]
+                    {
+                        new ACE.Physics.Common.Sphere(Vector3.Zero, radius)
+                    };
+                }
+
+                var trans = Transition.MakeTransition();
+                try
+                {
+                    trans.InitObject(player, ViewerTransitionFlags);
+                    trans.InitSphere(1, spheres, 1.0f);
+                    trans.InitPath(startCell, beginPos, endPos);
+                    if (trans.FindValidPosition())
+                    {
+                        var cur = trans.SpherePath.CurPos;
+                        realizedCellId = trans.SpherePath.CurCell?.Id ?? cur.Cell;
+                        realizedWorld = ToWorldOrigin(cur);
+                        return true;
+                    }
+                }
+                finally
+                {
+                    Transition.Release(trans);
+                }
+
+                var fallbackPos = endPos;
+                var fallbackCell = ResolveViewerCell(startCell, ref fallbackPos);
+                if (fallbackCell != null)
+                {
+                    realizedCellId = fallbackCell.Id;
+                    realizedWorld = ToWorldOrigin(fallbackPos);
+                    return true;
+                }
+
+                realizedCellId = 0;
+                realizedWorld = ToWorldOrigin(playerPos);
+                return true;
+            }
+        }
+
+        private ObjCell ResolveViewerCell(ObjCell originCell, ref WorldPosition pos)
+        {
+            if ((pos.Cell & 0xFFFF) < 0x100)
+            {
+                LandDefs.AdjustToOutside(ref pos);
+                return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
+            }
+
+            var env = originCell as EnvCell ?? world.GetLandCell(pos.Cell) as EnvCell;
+            if (env == null)
+                return null;
+
+            var child = env.FindVisibleChildCell(pos.Frame.Origin, searchCells: true);
+            if (child != null)
+            {
+                var blockOffset = WorldPosition.GetBlockOffset(pos.Cell, child.Id);
+                pos = new WorldPosition(child.Id, new WorldFrame(pos.Frame.Origin - blockOffset, pos.Frame.Orientation));
+                return child;
+            }
+
+            if (!env.SeenOutside)
+                return null;
+
+            LandDefs.AdjustToOutside(ref pos);
+            return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
+        }
+
+        public void CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination)
+        {
+            ArgumentNullException.ThrowIfNull(destination);
+
+            lock (gate)
+            {
+                destination.Clear();
+                foreach (var (id, entry) in objects)
+                {
+                    var body = entry.Body;
+                    if (entry.HolderId != 0 || body.CurCell == null)
+                        continue;
+
+                    var state = body.InqInterpretedMotionState();
+                    var staticFrame = state == null ? body.PartArray?.Sequence?.GetCurrAnimFrame() : null;
+                    destination[id] = new WorldObjectSnapshot(
+                        id,
+                        body.Position,
+                        body.CurCell.Id,
+                        IsOnGround(body),
+                        (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.Teleport],
+                        (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.ForcePosition],
+                        state != null,
+                        state != null ? (MotionStance)state.CurrentStyle : MotionStance.NonCombat,
+                        state != null ? (MotionCommand)state.ForwardCommand : MotionCommand.Ready,
+                        state != null ? state.ForwardSpeed : 1f,
+                        state != null ? (MotionCommand)state.SideStepCommand : MotionCommand.Invalid,
+                        state != null ? state.SideStepSpeed : 1f,
+                        state != null ? (MotionCommand)state.TurnCommand : MotionCommand.Invalid,
+                        state != null ? state.TurnSpeed : 1f,
+                        staticFrame);
+                }
+            }
+        }
+
+        private static Vector3 ToWorldOrigin(in WorldPosition pos)
+        {
+            var bx = (int)(pos.Cell >> 24);
+            var by = (int)((pos.Cell >> 16) & 0xFF);
+            var o = pos.Frame.Origin;
+            return new Vector3(bx * WorldPosition.LandblockLength + o.X, by * WorldPosition.LandblockLength + o.Y, o.Z);
+        }
+
+        /// <summary>
         /// One frame: the objects move on, and then the server is told of it if it is time to.
         /// retail: SmartBox::UseTime
         /// </summary>
@@ -233,12 +469,28 @@ namespace Mag_ACClient.Core.Movement
 
             try
             {
-                if (player == null)
-                    return;
+                StepLocked();
+            }
+            finally
+            {
+                gate.Exit();
+            }
+
+            FlushUnlessClosed();
+        }
+
+        private bool StepLocked()
+        {
+            try
+            {
+                if (player == null || world == null)
+                    return false;
 
                 var now = Now;
                 world.CurrentTime = now;
-                world.UpdateObjects();
+                var stepped = world.UpdateObjects();
+                if (!stepped)
+                    return false;
 
                 if (jumpAt is double jumpTime && now >= jumpTime)
                 {
@@ -259,17 +511,14 @@ namespace Mag_ACClient.Core.Movement
 
                 if (now - lastSweep >= SweepInterval)
                     ForgetWhatIsOutOfView(now);
+
+                return true;
             }
             catch (Exception e)
             {
                 Failed(e);
+                return false;
             }
-            finally
-            {
-                gate.Exit();
-            }
-
-            FlushUnlessClosed();
         }
 
         private void FlushUnlessClosed()
@@ -307,6 +556,8 @@ namespace Mag_ACClient.Core.Movement
             player = null;
             characterId = 0;
             jumpAt = null;
+            activeMouseTurn = MotionCommand.Invalid;
+            lastMouseTurnSentAt = double.NegativeInfinity;
             lastPlace = default;
             hasFailed = false;
             objects.Clear();
@@ -351,6 +602,15 @@ namespace Mag_ACClient.Core.Movement
                         return OnPosition(moved, update);
                     break;
 
+                case GameMessageOpcode.PositionAndMovement:
+                    if (message.TryRead(out GameMessagePositionAndMovement posAndMove) && TryFind(posAndMove.Position.ObjectId, posAndMove.Position.InstanceSequence, message, now, out var actor))
+                    {
+                        var teleported = OnPosition(actor, posAndMove.Position);
+                        OnMotion(actor, posAndMove.MovementSequence, posAndMove.ServerControlSequence, posAndMove.IsAutonomous, posAndMove.Movement);
+                        return teleported;
+                    }
+                    break;
+
                 case GameMessageOpcode.Motion:
                     if (message.TryRead(out GameMessageMovementEvent motion) && TryFind(motion.ObjectId, motion.InstanceSequence, message, now, out var mover))
                         OnMotion(mover, motion.MovementSequence, motion.ServerControlSequence, motion.IsAutonomous, motion.Movement);
@@ -364,6 +624,11 @@ namespace Mag_ACClient.Core.Movement
                 case GameMessageOpcode.VectorUpdate:
                     if (message.TryRead(out GameMessageVectorUpdate vector) && TryFind(vector.ObjectId, vector.InstanceSequence, message, now, out var thrown))
                         OnVector(thrown, vector.Velocity, vector.Omega, vector.VectorSequence);
+                    break;
+
+                case GameMessageOpcode.ObjDescEvent:
+                    if (message.TryRead(out GameMessageObjDescEvent desc) && TryFind(desc.ObjectId, desc.InstanceSequence, message, now, out var dressed))
+                        OnAppearance(dressed, desc.Appearance, desc.AppearanceSequence);
                     break;
 
                 case GameMessageOpcode.PickupEvent:
@@ -473,6 +738,9 @@ namespace Mag_ACClient.Core.Movement
             if (body.PartArray == null)
                 return null;
 
+            if (created.Appearance.AnimPartChanges is { Count: > 0 })
+                ApplyAppearance(body, created.Appearance);
+
             var weenie = created.ObjectId == characterId
                 ? new CharacterWeenie(created.ObjectId, created.Weenie, abilities)
                 : new DescribedWeenie(created.ObjectId, created.Weenie);
@@ -548,7 +816,8 @@ namespace Mag_ACClient.Core.Movement
             commands.PlayerArrived(place, isNewLand, stood: false);
             ReportPlace();
 
-            frames ??= timeProvider.CreateTimer(OnFrame, null, framePeriod, framePeriod);
+            if (!manualTick)
+                frames ??= timeProvider.CreateTimer(OnFrame, null, framePeriod, framePeriod);
         }
 
         /// <summary>
@@ -583,8 +852,43 @@ namespace Mag_ACClient.Core.Movement
 
             OnState(existing, description.State, sequences.State);
             OnVector(existing, description.Velocity ?? Vector3.Zero, description.AngularVelocity ?? Vector3.Zero, sequences.Vector);
+            OnAppearance(existing, created.Appearance, sequences.Appearance);
 
             return teleported;
+        }
+
+        private void OnAppearance(WorldObject target, in ObjectAppearance appearance, ushort sequence)
+        {
+            if (target.Body.NewerEvent(PhysicsTimeStamp.ObjDesc, sequence))
+                ApplyAppearance(target.Body, appearance);
+        }
+
+        private void ApplyAppearance(PhysicsObj body, in ObjectAppearance appearance)
+        {
+            var changes = appearance.AnimPartChanges;
+            if (changes == null || changes.Count == 0 || body.PartArray == null)
+                return;
+
+            List<ACE.DatLoader.Entity.AnimationPartChange> valid = null;
+            var allFiles = world.Data.PortalDat.AllFiles;
+            for (var i = 0; i < changes.Count; i++)
+            {
+                if (!allFiles.ContainsKey(changes[i].PartId))
+                    continue;
+
+                valid ??= new List<ACE.DatLoader.Entity.AnimationPartChange>(changes.Count);
+                valid.Add(new ACE.DatLoader.Entity.AnimationPartChange
+                {
+                    PartIndex = changes[i].PartIndex,
+                    PartID = changes[i].PartId
+                });
+            }
+
+            if (valid == null)
+                return;
+
+            body.PartArray.SetPart(valid);
+            body.CacheHasPhysicsBsp();
         }
 
         /// <summary>

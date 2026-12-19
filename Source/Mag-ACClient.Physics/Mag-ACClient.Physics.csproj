@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\ACE.DatLoader\ACE.DatLoader.csproj" />
     <ProjectReference Include="..\ACE.Entity\ACE.Entity.csproj" />
+    <ProjectReference Include="..\ACE.Physics\ACE.Physics.csproj" />
   </ItemGroup>
 
 </Project>

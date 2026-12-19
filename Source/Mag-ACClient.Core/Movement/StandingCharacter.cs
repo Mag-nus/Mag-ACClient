@@ -99,12 +99,20 @@ namespace Mag_ACClient.Core.Movement
 
                     case GameMessageOpcode.Motion:
                         if (message.TryRead(out GameMessageMovementEvent motion))
-                            OnMotion(motion);
+                            OnMotion(motion.InstanceSequence, motion.MovementSequence, motion.ServerControlSequence);
 
                         return false;
 
                     case GameMessageOpcode.UpdatePosition:
                         return message.TryRead(out GameMessageUpdatePosition update) && OnPosition(update);
+
+                    case GameMessageOpcode.PositionAndMovement:
+                        if (!message.TryRead(out GameMessagePositionAndMovement posAndMove))
+                            return false;
+
+                        var teleported = OnPosition(posAndMove.Position);
+                        OnMotion(posAndMove.Position.InstanceSequence, posAndMove.MovementSequence, posAndMove.ServerControlSequence);
+                        return teleported;
 
                     default:
                         return false;
@@ -131,15 +139,15 @@ namespace Mag_ACClient.Core.Movement
         /// The motion itself isn't followed.
         /// retail: CPhysics::SetObjectMovement
         /// </summary>
-        private void OnMotion(in GameMessageMovementEvent motion)
+        private void OnMotion(ushort instanceSequence, ushort movementSequence, ushort serverControlSequence)
         {
-            if (motion.InstanceSequence != sequences.Instance || !ObjectSequences.IsNewer(sequences.Movement, motion.MovementSequence))
+            if (instanceSequence != sequences.Instance || !ObjectSequences.IsNewer(sequences.Movement, movementSequence))
                 return;
 
-            sequences = sequences with { Movement = motion.MovementSequence };
+            sequences = sequences with { Movement = movementSequence };
 
-            if (!ObjectSequences.IsNewer(motion.ServerControlSequence, sequences.ServerControl))
-                sequences = sequences with { ServerControl = motion.ServerControlSequence };
+            if (!ObjectSequences.IsNewer(serverControlSequence, sequences.ServerControl))
+                sequences = sequences with { ServerControl = serverControlSequence };
         }
 
         /// <summary>

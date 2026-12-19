@@ -61,7 +61,7 @@ namespace Mag_ACClient.Core
 
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
-                options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider));
+                options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider, options.ManualPhysicsTick));
 
             Chat = new Chat(Session, Character, this.timeProvider);
             Inventory = new Inventory(Session, Objects);

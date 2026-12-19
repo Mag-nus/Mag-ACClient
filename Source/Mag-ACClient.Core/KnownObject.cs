@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
@@ -43,6 +44,16 @@ namespace Mag_ACClient.Core
         public ushort PositionSequence { get; private set; }
 
         public ushort TeleportSequence { get; private set; }
+
+        /// <summary>
+        /// The object's linear velocity in metres per second, as last set by creation or VectorUpdate (0xF74E).
+        /// </summary>
+        public Vector3 Velocity { get; private set; }
+
+        /// <summary>
+        /// The object's angular velocity in radians per second, as last set by creation or VectorUpdate (0xF74E).
+        /// </summary>
+        public Vector3 AngularVelocity { get; private set; }
 
         /// <summary>
         /// The object's physics state now: whether it is hidden, ethereal and so on.
@@ -108,6 +119,8 @@ namespace Mag_ACClient.Core
 
         internal ushort AppearanceSequence { get; private set; }
 
+        internal ushort VectorSequence { get; private set; }
+
         internal static KnownObject From(in GameMessageObjectCreate created)
         {
             var parentId = created.Physics.ParentId ?? 0;
@@ -123,6 +136,8 @@ namespace Mag_ACClient.Core
                 InstanceSequence = created.Physics.Sequences.Instance,
                 PositionSequence = created.Physics.Sequences.Position,
                 TeleportSequence = created.Physics.Sequences.Teleport,
+                Velocity = ClampVelocity(created.Physics.Velocity ?? Vector3.Zero),
+                AngularVelocity = created.Physics.AngularVelocity ?? Vector3.Zero,
                 State = created.Physics.State,
                 Motion = created.Physics.Movement,
                 ParentId = parentId,
@@ -131,6 +146,7 @@ namespace Mag_ACClient.Core
                 MovementSequence = created.Physics.Sequences.Movement,
                 ServerControlSequence = created.Physics.Sequences.ServerControl,
                 AppearanceSequence = created.Physics.Sequences.Appearance,
+                VectorSequence = created.Physics.Sequences.Vector,
                 ContainerId = created.Weenie.ContainerId ?? 0,
                 WielderId = created.Weenie.WielderId ?? 0,
                 WieldLocation = created.Weenie.CurrentLocation ?? EquipMask.None,
@@ -284,7 +300,36 @@ namespace Mag_ACClient.Core
                 again.StateSequence = sequences.State;
             }
 
+            if (ObjectSequences.IsNewer(VectorSequence, sequences.Vector))
+            {
+                again.VectorSequence = sequences.Vector;
+                if (!isPlayer)
+                {
+                    again.Velocity = ClampVelocity(physics.Velocity ?? Vector3.Zero);
+                    again.AngularVelocity = physics.AngularVelocity ?? Vector3.Zero;
+                }
+            }
+
             return again;
+        }
+
+        internal KnownObject WithVectors(Vector3 velocity, Vector3 angularVelocity, ushort sequence, bool isPlayer)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            changed.VectorSequence = sequence;
+            if (!isPlayer)
+            {
+                changed.Velocity = ClampVelocity(velocity);
+                changed.AngularVelocity = angularVelocity;
+            }
+            return changed;
+        }
+
+        private static Vector3 ClampVelocity(Vector3 velocity)
+        {
+            const float MaxSpeed = 50f;
+            var lenSq = velocity.LengthSquared();
+            return lenSq > MaxSpeed * MaxSpeed ? velocity * (MaxSpeed / MathF.Sqrt(lenSq)) : velocity;
         }
 
         internal KnownObject WithAppearance(ObjectAppearance appearance, ushort sequence)

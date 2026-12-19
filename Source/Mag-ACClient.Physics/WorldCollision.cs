@@ -3,9 +3,16 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using ACE.DatLoader;
-using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Physics.Common;
+
+using AceEnvCell = ACE.Physics.Common.EnvCell;
+using AcePolygon = ACE.Physics.Common.Polygon;
+using AceSphere = ACE.Physics.Common.Sphere;
+using AceWaterType = ACE.Physics.Common.WaterType;
+using DatEnvCell = ACE.DatLoader.FileTypes.EnvCell;
 
 namespace Mag_ACClient.Physics
 {
@@ -34,7 +41,7 @@ namespace Mag_ACClient.Physics
     }
 
     /// <summary>
-    /// Collision queries against outdoor terrain and indoor EnvCell geometry.
+    /// Collision queries against outdoor terrain, static/scenery/building geometry, and indoor EnvCells.
     /// </summary>
     public interface IWorldCollision
     {
@@ -42,68 +49,96 @@ namespace Mag_ACClient.Physics
         uint ResolveCell(uint currentCellId, Vector3 origin, float radius);
         List<SphereHit> CollideIndoorSphere(uint cellId, Vector3 origin, float radius);
         bool RaycastWorld(uint startCellId, Vector3 from, Vector3 to, float radius, out float hitFraction);
+
+        bool SweepViewer(uint playerCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
+        {
+            realizedCellId = playerCellId;
+            if (RaycastWorld(playerCellId, pivotLocal, soughtLocal, radius, out var hitFrac))
+            {
+                realizedLocal = Vector3.Lerp(pivotLocal, soughtLocal, hitFrac);
+                return true;
+            }
+            realizedLocal = soughtLocal;
+            return false;
+        }
     }
 
     /// <summary>
-    /// DAT-backed <see cref="IWorldCollision"/> reading CellLandblock, LandblockInfo, EnvCell, Environment, and RegionDesc.
+    /// DAT-backed <see cref="IWorldCollision"/> built on top of <see cref="PhysicsWorld"/> (CellBSP, PhysicsBSP, buildings, statics, scenery, and PerfectClip viewer transitions).
     /// </summary>
     public sealed class DatWorldCollision : IWorldCollision
     {
+        private const ObjectInfoState ViewerFlags = ObjectInfoState.IsViewer | ObjectInfoState.PathClipped | ObjectInfoState.FreeRotate | ObjectInfoState.PerfectClip;
+        private static readonly AceSphere[] DefaultViewerSpheres =
+        {
+            new AceSphere(Vector3.Zero, PhysicsConstants.ViewerSphereRadius)
+        };
+
         private readonly Dictionary<uint, CellLandblock> landblocks = new Dictionary<uint, CellLandblock>();
-        private readonly Dictionary<uint, LandblockInfo> landblockInfos = new Dictionary<uint, LandblockInfo>();
-        private readonly Dictionary<uint, EnvCell> envCells = new Dictionary<uint, EnvCell>();
-        private readonly Dictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new Dictionary<uint, ACE.DatLoader.FileTypes.Environment>();
+        private readonly Dictionary<uint, Landblock> physicsLandblocks = new Dictionary<uint, Landblock>();
+        private PhysicsWorld physicsWorld;
+        private PhysicsObj viewerProbe;
+        private PhysicsObj rayProbe;
 
         public static bool IsIndoor(uint cellId) => (cellId & 0xFFFFu) >= 0x0100u;
 
         /// <summary>
-        /// Wraps an outdoor landblock-local origin into [0, 192) and computes the outdoor cell id (retail adjust_to_outside).
+        /// Retail LandDefs::adjust_to_outside (VA 0x5AAC70): zeroes near-zero XY before floor-wrapping across landblocks, without upper-edge clamping.
         /// </summary>
         public static (uint CellId, Vector3 Origin) WrapOutdoorCell(uint cellId, Vector3 origin)
         {
+            var adjustedCell = cellId;
+            var adjustedOrigin = origin;
+            if (LandDefs.AdjustToOutside(ref adjustedCell, ref adjustedOrigin))
+                return (adjustedCell, adjustedOrigin);
+
+            // Off-map fallback clamps to the 255x255 landblock grid so offline free-cam never resolves cell 0.
             var blockX = (int)(cellId >> 24);
-            var blockY = (int)(cellId >> 16 & 0xFF);
-
-            while (origin.X < 0f && blockX > 0)
-            {
-                origin.X += PhysicsConstants.BlockLength;
-                blockX--;
-            }
-            while (origin.X >= PhysicsConstants.BlockLength && blockX < 254)
-            {
-                origin.X -= PhysicsConstants.BlockLength;
-                blockX++;
-            }
-            while (origin.Y < 0f && blockY > 0)
-            {
-                origin.Y += PhysicsConstants.BlockLength;
-                blockY--;
-            }
-            while (origin.Y >= PhysicsConstants.BlockLength && blockY < 254)
-            {
-                origin.Y -= PhysicsConstants.BlockLength;
-                blockY++;
-            }
-
-            if (MathF.Abs(origin.X) < PhysicsConstants.Epsilon)
-                origin.X = 0f;
-            if (MathF.Abs(origin.Y) < PhysicsConstants.Epsilon)
-                origin.Y = 0f;
-
-            origin.X = Math.Clamp(origin.X, 0f, PhysicsConstants.BlockLength - PhysicsConstants.Epsilon);
-            origin.Y = Math.Clamp(origin.Y, 0f, PhysicsConstants.BlockLength - PhysicsConstants.Epsilon);
-
-            var cx = Math.Clamp((int)(origin.X / PhysicsConstants.CellLength), 0, PhysicsConstants.CellsPerSide - 1);
-            var cy = Math.Clamp((int)(origin.Y / PhysicsConstants.CellLength), 0, PhysicsConstants.CellsPerSide - 1);
-            var lcell = (uint)(1 + cx * PhysicsConstants.CellsPerSide + cy);
-            return ((uint)(blockX << 24 | blockY << 16) | lcell, origin);
+            var blockY = (int)((cellId >> 16) & 0xFF);
+            var globalX = Math.Clamp(blockX * PhysicsConstants.CellsPerSide + (int)MathF.Floor(origin.X / PhysicsConstants.CellLength), 0, LandDefs.LandLength - 1);
+            var globalY = Math.Clamp(blockY * PhysicsConstants.CellsPerSide + (int)MathF.Floor(origin.Y / PhysicsConstants.CellLength), 0, LandDefs.LandLength - 1);
+            var newBlockX = globalX / PhysicsConstants.CellsPerSide;
+            var newBlockY = globalY / PhysicsConstants.CellsPerSide;
+            origin.X -= (newBlockX - blockX) * PhysicsConstants.BlockLength;
+            origin.Y -= (newBlockY - blockY) * PhysicsConstants.BlockLength;
+            var lcell = (uint)LandDefs.LcoordToGid(globalX, globalY);
+            return (lcell, origin);
         }
 
         public static Vector3 ToWorldSpace(uint cellId, Vector3 localOrigin)
         {
             var blockX = (int)(cellId >> 24);
-            var blockY = (int)(cellId >> 16 & 0xFF);
+            var blockY = (int)((cellId >> 16) & 0xFF);
             return new Vector3(blockX * PhysicsConstants.BlockLength + localOrigin.X, blockY * PhysicsConstants.BlockLength + localOrigin.Y, localOrigin.Z);
+        }
+
+        internal PhysicsWorld GetOrCreatePhysicsWorld()
+        {
+            if (physicsWorld != null)
+                return physicsWorld;
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                return null;
+
+            physicsWorld = new PhysicsWorld(new PhysicsData(DatManager.PortalDat, DatManager.CellDat), PhysicsRole.Client)
+            {
+                LandblockSource = LoadSafeLandblock
+            };
+            return physicsWorld;
+        }
+
+        private Landblock LoadSafeLandblock(uint landblockId)
+        {
+            if (physicsLandblocks.TryGetValue(landblockId, out var cached))
+                return cached;
+
+            if (DatManager.CellDat == null || !DatManager.CellDat.AllFiles.ContainsKey(landblockId))
+                return null;
+
+            // Added before PostInit so scenery and cross-cell lookups during PostInit find this landblock instead of recursing.
+            var lb = physicsWorld.CreateLandblock(landblockId);
+            physicsLandblocks.Add(landblockId, lb);
+            lb.PostInit();
+            return lb;
         }
 
         public GroundSample SampleGround(int blockX, int blockY, float localX, float localY)
@@ -164,57 +199,20 @@ namespace Mag_ACClient.Physics
 
         public uint ResolveCell(uint currentCellId, Vector3 origin, float radius)
         {
-            var blockPrefix = currentCellId & 0xFFFF0000u;
-            var info = GetLandblockInfo(blockPrefix | 0xFFFEu);
-            if (info == null || info.NumCells == 0)
-                return currentCellId;
+            var world = GetOrCreatePhysicsWorld();
+            if (world == null)
+                return IsIndoor(currentCellId) ? currentCellId : WrapOutdoorCell(currentCellId, origin).CellId;
 
-            if (IsIndoor(currentCellId))
-            {
-                var cell = GetEnvCell(currentCellId);
-                if (cell == null)
-                    return currentCellId;
+            Span<AceSphere> spheres = stackalloc AceSphere[1];
+            spheres[0] = new AceSphere(origin, MathF.Max(0.01f, radius));
+            var cellArray = new CellArray();
+            cellArray.SetDynamic();
+            var curPos = new WorldPosition(currentCellId, new WorldFrame(origin, Quaternion.Identity));
+            var resolved = ObjCell.FindCellList(world, curPos, 1, spheres, cellArray, wantCell: true, path: null);
+            if (resolved != null)
+                return resolved.Id;
 
-                if (PointInsideCell(cell, origin, radius))
-                    return currentCellId;
-
-                foreach (var portal in cell.CellPortals)
-                {
-                    if (portal.OtherCellId == 0xFFFF)
-                        continue;
-
-                    var otherId = blockPrefix | portal.OtherCellId;
-                    var other = GetEnvCell(otherId);
-                    if (other != null && PointInsideCell(other, origin, radius))
-                        return otherId;
-                }
-
-                // Exited through an outdoor portal back to the landblock.
-                foreach (var portal in cell.CellPortals)
-                    if (portal.OtherCellId == 0xFFFF)
-                    {
-                        var (outdoorId, _) = WrapOutdoorCell(blockPrefix | 1u, origin);
-                        return outdoorId;
-                    }
-
-                return currentCellId;
-            }
-
-            // Outdoors: test cells referenced by building portals.
-            var cutoff = 0x0100u + info.NumCells;
-            foreach (var building in info.Buildings)
-                foreach (var portal in building.Portals)
-                {
-                    if (portal.OtherCellId < 0x0100 || portal.OtherCellId >= cutoff)
-                        continue;
-
-                    var candidateId = blockPrefix | portal.OtherCellId;
-                    var candidate = GetEnvCell(candidateId);
-                    if (candidate != null && PointInsideCell(candidate, origin, 0f))
-                        return candidateId;
-                }
-
-            return currentCellId;
+            return IsIndoor(currentCellId) ? currentCellId : WrapOutdoorCell(currentCellId, origin).CellId;
         }
 
         public List<SphereHit> CollideIndoorSphere(uint cellId, Vector3 origin, float radius)
@@ -223,128 +221,189 @@ namespace Mag_ACClient.Physics
             if (!IsIndoor(cellId))
                 return hits;
 
-            var cell = GetEnvCell(cellId);
-            if (cell == null)
+            var world = GetOrCreatePhysicsWorld();
+            if (world?.GetLandCell(cellId) is not AceEnvCell env || env.CellStructure?.PhysicsBsp == null)
                 return hits;
 
-            var env = GetEnvironment(cell.EnvironmentId);
-            if (env == null || !env.Cells.TryGetValue(cell.CellStructure, out var cellStruct))
-                return hits;
-
-            var invRot = Quaternion.Inverse(cell.Position.Orientation);
-            var localCenter = Vector3.Transform(origin - cell.Position.Origin, invRot);
-            var portalPolys = cellStruct.Portals.Count > 0 ? new HashSet<ushort>(cellStruct.Portals) : null;
-
-            foreach (var (polyId, poly) in cellStruct.Polygons)
-            {
-                if (portalPolys != null && portalPolys.Contains(polyId))
-                    continue;
-                if (poly.VertexIds.Count < 3)
-                    continue;
-
-                var v0 = cellStruct.VertexArray.Vertices[(ushort)poly.VertexIds[0]].Origin;
-                var v1 = cellStruct.VertexArray.Vertices[(ushort)poly.VertexIds[1]].Origin;
-                var v2 = cellStruct.VertexArray.Vertices[(ushort)poly.VertexIds[2]].Origin;
-                var localNormal = Vector3.Cross(v1 - v0, v2 - v0);
-                var lenSq = localNormal.LengthSquared();
-                if (lenSq < 1e-10f)
-                    continue;
-                localNormal /= MathF.Sqrt(lenSq);
-
-                var dist = Vector3.Dot(localCenter - v0, localNormal);
-                if (dist < -radius || dist >= radius)
-                    continue;
-
-                var projected = localCenter - localNormal * dist;
-                if (!PointInPolygon(projected, cellStruct.VertexArray, poly, localNormal, radius))
-                    continue;
-
-                var worldNormal = Vector3.Normalize(Vector3.Transform(localNormal, cell.Position.Orientation));
-                var worldContact = Vector3.Transform(projected, cell.Position.Orientation) + cell.Position.Origin;
-                hits.Add(new SphereHit
-                {
-                    Hit = true,
-                    Normal = worldNormal,
-                    Penetration = radius - dist,
-                    ContactPoint = worldContact
-                });
-            }
-
+            var invRot = Quaternion.Inverse(env.Pos.Frame.Orientation);
+            var localCenter = Vector3.Transform(origin - env.Pos.Frame.Origin, invRot);
+            var localSphere = new AceSphere(localCenter, radius);
+            CollectBspSphereHits(env.CellStructure.PhysicsBsp.RootNode, localSphere, env.Pos.Frame, hits);
             return hits;
         }
+
+        public bool SweepViewer(uint playerCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
+            => SweepProbe(playerCellId, pivotLocal, soughtLocal, soughtOrientation, radius, sightRay: false, out realizedLocal, out realizedCellId);
 
         public bool RaycastWorld(uint startCellId, Vector3 from, Vector3 to, float radius, out float hitFraction)
         {
             hitFraction = 1f;
-            var steps = Math.Max(4, (int)MathF.Ceiling(Vector3.Distance(from, to) / MathF.Max(radius, 0.25f)));
-            var blockX = (int)(startCellId >> 24);
-            var blockY = (int)(startCellId >> 16 & 0xFF);
-            var indoor = IsIndoor(startCellId);
+            var totalDist = Vector3.Distance(from, to);
+            if (totalDist <= PhysicsConstants.Epsilon)
+                return false;
 
-            for (var i = 1; i <= steps; i++)
+            if (SweepProbe(startCellId, from, to, Quaternion.Identity, radius, sightRay: true, out var realized, out _))
             {
-                var t = i / (float)steps;
-                var p = Vector3.Lerp(from, to, t);
-                if (indoor)
-                {
-                    var hits = CollideIndoorSphere(startCellId, p, radius);
-                    if (hits.Count > 0)
-                    {
-                        hitFraction = MathF.Max(0f, (i - 1) / (float)steps);
-                        return true;
-                    }
-                }
-                else
-                {
-                    var (wrappedCell, wrappedPos) = WrapOutdoorCell(startCellId, p);
-                    var ground = SampleGround((int)(wrappedCell >> 24), (int)(wrappedCell >> 16 & 0xFF), wrappedPos.X, wrappedPos.Y);
-                    if (wrappedPos.Z < ground.Height + radius)
-                    {
-                        hitFraction = MathF.Max(0f, (i - 1) / (float)steps);
-                        return true;
-                    }
-                }
+                hitFraction = Math.Clamp(Vector3.Distance(from, realized) / totalDist, 0f, 1f);
+                return hitFraction < 0.9999f;
             }
 
             return false;
         }
 
-        private bool PointInsideCell(EnvCell cell, Vector3 worldLocalOrigin, float margin)
+        private bool SweepProbe(uint playerCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, bool sightRay, out Vector3 realizedLocal, out uint realizedCellId)
         {
-            var env = GetEnvironment(cell.EnvironmentId);
-            if (env == null || !env.Cells.TryGetValue(cell.CellStructure, out var cellStruct))
+            realizedLocal = soughtLocal;
+            realizedCellId = playerCellId;
+
+            var world = GetOrCreatePhysicsWorld();
+            if (world == null)
                 return false;
 
-            var local = Vector3.Transform(worldLocalOrigin - cell.Position.Origin, Quaternion.Inverse(cell.Position.Orientation));
-            var min = new Vector3(float.MaxValue);
-            var max = new Vector3(float.MinValue);
-            foreach (var v in cellStruct.VertexArray.Vertices.Values)
+            var rawStartCell = world.GetLandCell(playerCellId);
+            if (rawStartCell == null)
+                return false;
+
+            var beginPos = new WorldPosition(playerCellId, new WorldFrame(pivotLocal, soughtOrientation));
+            var startCell = IsIndoor(playerCellId)
+                ? ResolveViewerCell(world, rawStartCell, ref beginPos) ?? rawStartCell
+                : rawStartCell;
+
+            var startOffset = WorldPosition.GetBlockOffset(playerCellId, beginPos.Cell);
+            var endPos = new WorldPosition(beginPos.Cell, new WorldFrame(soughtLocal - startOffset, soughtOrientation));
+
+            // Non-zero Id ensures ObjCell.FindObjCollisions does not skip DAT buildings and scenery (whose Id is 0).
+            var probe = sightRay
+                ? (rayProbe ??= PhysicsObj.MakeObject(world, 0, 0xFFFFFFFE, dynamic: true, sightObj: true))
+                : (viewerProbe ??= PhysicsObj.MakeObject(world, 0, 0xFFFFFFFF, dynamic: true));
+            AceSphere[] spheres;
+            if (MathF.Abs(radius - PhysicsConstants.ViewerSphereRadius) < 1e-5f)
+                spheres = DefaultViewerSpheres;
+            else
             {
-                min = Vector3.Min(min, v.Origin);
-                max = Vector3.Max(max, v.Origin);
+                spheres = new[]
+                {
+                    new AceSphere(Vector3.Zero, MathF.Max(0.01f, radius))
+                };
             }
 
-            return local.X >= min.X - margin && local.X <= max.X + margin
-                && local.Y >= min.Y - margin && local.Y <= max.Y + margin
-                && local.Z >= min.Z - margin && local.Z <= max.Z + margin;
+            var trans = Transition.MakeTransition();
+            try
+            {
+                trans.InitObject(probe, ViewerFlags);
+                trans.InitSphere(1, spheres, 1f);
+                trans.InitPath(startCell, beginPos, endPos);
+                if (trans.FindValidPosition())
+                {
+                    var cur = trans.SpherePath.CurPos;
+                    realizedCellId = trans.SpherePath.CurCell?.Id ?? cur.Cell;
+                    var blockOffset = WorldPosition.GetBlockOffset(cur.Cell, playerCellId);
+                    realizedLocal = cur.Frame.Origin - blockOffset;
+                    return Vector3.DistanceSquared(realizedLocal, soughtLocal) > PhysicsConstants.EpsilonSq;
+                }
+            }
+            finally
+            {
+                Transition.Release(trans);
+            }
+
+            if (sightRay)
+                return false;
+
+            var fallbackPos = endPos;
+            var fallbackCell = ResolveViewerCell(world, startCell, ref fallbackPos);
+            if (fallbackCell != null)
+            {
+                realizedCellId = fallbackCell.Id;
+                var blockOffset = WorldPosition.GetBlockOffset(fallbackPos.Cell, playerCellId);
+                realizedLocal = fallbackPos.Frame.Origin - blockOffset;
+                return Vector3.DistanceSquared(realizedLocal, soughtLocal) > PhysicsConstants.EpsilonSq;
+            }
+
+            realizedCellId = 0;
+            realizedLocal = pivotLocal;
+            return Vector3.DistanceSquared(realizedLocal, soughtLocal) > PhysicsConstants.EpsilonSq;
         }
 
-        private static bool PointInPolygon(Vector3 point, CVertexArray vertices, Polygon poly, Vector3 normal, float tolerance)
+        private static ObjCell ResolveViewerCell(PhysicsWorld world, ObjCell originCell, ref WorldPosition pos)
         {
-            var count = poly.VertexIds.Count;
-            for (var i = 0; i < count; i++)
+            if (!IsIndoor(pos.Cell))
             {
-                var a = vertices.Vertices[(ushort)poly.VertexIds[i]].Origin;
-                var b = vertices.Vertices[(ushort)poly.VertexIds[(i + 1) % count]].Origin;
-                var edge = b - a;
-                var edgeNormal = Vector3.Cross(normal, edge);
-                var len = edgeNormal.Length();
-                if (len < 1e-6f)
-                    continue;
-                if (Vector3.Dot(point - a, edgeNormal / len) < -tolerance)
-                    return false;
+                LandDefs.AdjustToOutside(ref pos);
+                return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
             }
-            return true;
+
+            var env = originCell as AceEnvCell ?? world.GetLandCell(pos.Cell) as AceEnvCell;
+            if (env == null)
+                return null;
+
+            var child = env.FindVisibleChildCell(pos.Frame.Origin, searchCells: true);
+            if (child != null)
+            {
+                var blockOffset = WorldPosition.GetBlockOffset(pos.Cell, child.Id);
+                pos = new WorldPosition(child.Id, new WorldFrame(pos.Frame.Origin - blockOffset, pos.Frame.Orientation));
+                return child;
+            }
+
+            if (!env.SeenOutside)
+                return null;
+
+            LandDefs.AdjustToOutside(ref pos);
+            return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
+        }
+
+        private static void CollectBspSphereHits(BspNode node, in AceSphere localSphere, in WorldFrame cellFrame, List<SphereHit> hits)
+        {
+            if (node == null)
+                return;
+
+            if (node.Sphere.Radius > 0f)
+            {
+                var rSum = localSphere.Radius + node.Sphere.Radius;
+                if (Vector3.DistanceSquared(localSphere.Center, node.Sphere.Center) - rSum * rSum >= PhysicsConstants.Epsilon)
+                    return;
+            }
+
+            if (node.IsLeaf)
+            {
+                if (node.Polygons.Length == 0)
+                    return;
+
+                foreach (var poly in node.Polygons)
+                {
+                    Vector3 contact = Vector3.Zero;
+                    if (!poly.PolygonHitsSpherePrecise(localSphere, ref contact))
+                        continue;
+
+                    var signedDist = Vector3.Dot(localSphere.Center, poly.Plane.Normal) + poly.Plane.D;
+                    var worldNormal = Vector3.Normalize(Vector3.Transform(poly.Plane.Normal, cellFrame.Orientation));
+                    var worldContact = Vector3.Transform(contact, cellFrame.Orientation) + cellFrame.Origin;
+                    hits.Add(new SphereHit
+                    {
+                        Hit = true,
+                        Normal = worldNormal,
+                        Penetration = MathF.Max(0f, localSphere.Radius - signedDist),
+                        ContactPoint = worldContact
+                    });
+                }
+                return;
+            }
+
+            var dist = Vector3.Dot(node.SplittingPlane.Normal, localSphere.Center) + node.SplittingPlane.D;
+            var reach = localSphere.Radius - PhysicsConstants.Epsilon;
+            if (dist >= reach)
+            {
+                CollectBspSphereHits(node.PosNode, localSphere, cellFrame, hits);
+                return;
+            }
+            if (dist <= -reach)
+            {
+                CollectBspSphereHits(node.NegNode, localSphere, cellFrame, hits);
+                return;
+            }
+
+            CollectBspSphereHits(node.PosNode, localSphere, cellFrame, hits);
+            CollectBspSphereHits(node.NegNode, localSphere, cellFrame, hits);
         }
 
         private float GetHeight(int globalCellX, int globalCellY)
@@ -353,7 +412,7 @@ namespace Mag_ACClient.Physics
             var blockY = Math.Clamp(globalCellY / PhysicsConstants.CellsPerSide, 0, 254);
             var lx = globalCellX - blockX * PhysicsConstants.CellsPerSide;
             var ly = globalCellY - blockY * PhysicsConstants.CellsPerSide;
-            var lb = GetLandblock((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
+            var lb = GetLandblock((uint)((blockX << 24) | (blockY << 16) | 0xFFFF));
             if (lb == null)
                 return 0f;
 
@@ -365,7 +424,7 @@ namespace Mag_ACClient.Physics
         {
             depth = 0f;
             blockAllWater = false;
-            var lb = GetLandblock((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
+            var lb = GetLandblock((uint)((blockX << 24) | (blockY << 16) | 0xFFFF));
             if (lb == null)
                 return WaterType.NotWater;
 
@@ -390,8 +449,9 @@ namespace Mag_ACClient.Physics
 
             if (waterCount > 0)
             {
-                var nearestX = u >= 0.5f ? cellX + 1 : cellX;
-                var nearestY = v >= 0.5f ? cellY + 1 : cellY;
+                // Retail calc_water_depth (VA 0x532330): West on X midpoint equality, South on Y midpoint equality.
+                var nearestX = u > 0.5f ? cellX + 1 : cellX;
+                var nearestY = v > 0.5f ? cellY + 1 : cellY;
                 depth = IsWaterTerrain(lb.Terrain[nearestX * 9 + nearestY]) ? PhysicsConstants.WaterDepthPartially : PhysicsConstants.WaterDepthSolid;
                 return WaterType.PartiallyWater;
             }
@@ -421,39 +481,11 @@ namespace Mag_ACClient.Physics
             if (landblocks.TryGetValue(id, out var lb))
                 return lb;
 
-            lb = DatManager.CellDat.AllFiles.ContainsKey(id) ? DatManager.CellDat.ReadFromDat<CellLandblock>(id) : null;
+            lb = DatManager.CellDat != null && DatManager.CellDat.AllFiles.ContainsKey(id)
+                ? DatManager.CellDat.ReadFromDat<CellLandblock>(id)
+                : null;
             landblocks[id] = lb;
             return lb;
-        }
-
-        private LandblockInfo GetLandblockInfo(uint id)
-        {
-            if (landblockInfos.TryGetValue(id, out var info))
-                return info;
-
-            info = DatManager.CellDat.AllFiles.ContainsKey(id) ? DatManager.CellDat.ReadFromDat<LandblockInfo>(id) : null;
-            landblockInfos[id] = info;
-            return info;
-        }
-
-        private EnvCell GetEnvCell(uint id)
-        {
-            if (envCells.TryGetValue(id, out var cell))
-                return cell;
-
-            cell = DatManager.CellDat.AllFiles.ContainsKey(id) ? DatManager.CellDat.ReadFromDat<EnvCell>(id) : null;
-            envCells[id] = cell;
-            return cell;
-        }
-
-        private ACE.DatLoader.FileTypes.Environment GetEnvironment(uint id)
-        {
-            if (environments.TryGetValue(id, out var env))
-                return env;
-
-            env = DatManager.PortalDat.AllFiles.ContainsKey(id) ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Environment>(id) : null;
-            environments[id] = env;
-            return env;
         }
     }
 }

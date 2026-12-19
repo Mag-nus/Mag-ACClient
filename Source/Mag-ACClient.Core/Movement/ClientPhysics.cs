@@ -104,5 +104,15 @@ namespace Mag_ACClient.Core.Movement
 
             return new ClientPhysics(folder, new PhysicsData(portal, cell));
         }
+
+        /// <summary>
+        /// Wraps already-opened portal and cell DAT databases so a graphical host shares one pair of readers.
+        /// </summary>
+        public static ClientPhysics FromDatabases(string folder, PortalDatDatabase portal, CellDatDatabase cell)
+        {
+            ArgumentNullException.ThrowIfNull(portal);
+            ArgumentNullException.ThrowIfNull(cell);
+            return new ClientPhysics(folder ?? string.Empty, new PhysicsData(portal, cell));
+        }
     }
 }

@@ -171,6 +171,8 @@ namespace Mag_ACClient.Render
         public Action<double, TerrainViewerContext> OnHostUpdate;
         public Action OnHostClosing;
         public Action<MovementSyncEvent, PhysicsBody> OnMovementSync;
+        public Action<HostPlayerInput> OnHostPlayerInput;
+        public ViewerSweepHandler OnViewerSweep;
         public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
         public Action OnExamineSelected;
         public Action OnUseSelected;
@@ -349,6 +351,7 @@ void main()
         private float yaw;
         private float pitch;
         private Vector2 lastMouse;
+        private bool leftMouseDown;
         private bool rightMouseDown;
         private bool rightDragActive;
         private bool middleMouseDown;
@@ -359,6 +362,7 @@ void main()
         private bool windowFocused = true;
         private bool runByDefault = true;
         private bool autoRun;
+        private bool toggleAutoRunPending;
         private bool cancelJumpPending;
         private float mouseTurnSpeed;
         private double lastMouseTurnTime = -10.0;
@@ -519,10 +523,11 @@ void main()
                         var (mx, my) = ToFramebufferPoint(m.Position);
                         if (button == MouseButton.Left)
                         {
-                            if (ActiveScreen != null && ActiveScreen.HandleMouseDown(mx, my))
+                            if (ActiveScreen != null && (ActiveScreen.HandleMouseDown(mx, my) || ActiveScreen.ContainsPoint(mx, my)))
                                 return;
 
-                            if (!options.SkipWorldRender && options.OnWorldClick != null)
+                            leftMouseDown = true;
+                            if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightDragActive || middleMouseDown))
                             {
                                 var isDouble = elapsedSeconds - lastLeftClickTime <= 0.35
                                     && Vector2.DistanceSquared(m.Position, lastLeftClickPos) <= 36f;
@@ -559,7 +564,10 @@ void main()
                     mouse.MouseUp += (m, button) =>
                     {
                         if (button == MouseButton.Left)
+                        {
+                            leftMouseDown = false;
                             ActiveScreen?.HandleMouseUp();
+                        }
                         else if (button == MouseButton.Right)
                         {
                             var wasClick = rightMouseDown && !rightDragActive;
@@ -654,7 +662,10 @@ void main()
                 switch (key)
                 {
                     case Key.Q:
-                        autoRun = !autoRun;
+                        if (options.OnHostPlayerInput != null)
+                            toggleAutoRunPending = true;
+                        else
+                            autoRun = !autoRun;
                         break;
                     case Key.E:
                         options.OnExamineSelected?.Invoke();
@@ -787,6 +798,13 @@ void main()
             }
 
             var features = options.Features ?? ClientFeatureFlags.CreateRetail();
+            if (options.OnHostPlayerInput == null)
+            {
+                body.UseFixed30HzGate = true;
+                body.UseAcePhysicsWorld = true;
+                if (visual != null)
+                    body.SetupModelId = visual.SetupId;
+            }
             worldCollision ??= new DatWorldCollision();
             playerController ??= new PlayerMovementController
             {
@@ -795,6 +813,7 @@ void main()
                 LiveRunRateReissue = features.LiveRunRateReissue
             };
             followCamera ??= new FollowCamera();
+            followCamera.CustomViewerSweep = options.OnViewerSweep;
             followCamera.Update(body, worldCollision, 0f);
             position = followCamera.Position;
         }
@@ -1237,6 +1256,39 @@ void main()
         private void OnUpdate(double deltaTime)
         {
             elapsedSeconds += deltaTime;
+            var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var chatFocused = options.Hud != null && options.Hud.ChatFocused;
+
+            if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
+            {
+                var hasFocus = !chatFocused && windowFocused;
+                if (!hasFocus)
+                    mouseTurnSpeed = 0f;
+                else if (elapsedSeconds - lastMouseTurnTime > 0.2)
+                    mouseTurnSpeed = 0f;
+
+                options.OnHostPlayerInput(new HostPlayerInput
+                {
+                    HasKeyboardFocus = hasFocus,
+                    WalkForward = hasFocus && (keyboard.IsKeyPressed(Key.W) || keyboard.IsKeyPressed(Key.Up)),
+                    WalkBackwards = hasFocus && (keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || keyboard.IsKeyPressed(Key.X)),
+                    TurnLeft = hasFocus && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left)),
+                    TurnRight = hasFocus && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right)),
+                    SideStepLeft = hasFocus && keyboard.IsKeyPressed(Key.Z),
+                    SideStepRight = hasFocus && keyboard.IsKeyPressed(Key.C),
+                    HoldRun = hasFocus && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight)),
+                    HoldSidestep = hasFocus && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
+                    ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
+                    JumpHeld = hasFocus && keyboard.IsKeyPressed(Key.Space),
+                    CancelJumpPressed = cancelJumpPending,
+                    MouseLookActive = hasFocus && (rightDragActive || middleMouseDown),
+                    MouseLeftDown = hasFocus && leftMouseDown,
+                    MouseTurnSpeed = hasFocus && (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                });
+                toggleAutoRunPending = false;
+                cancelJumpPending = false;
+            }
+
             options.OnHostUpdate?.Invoke(deltaTime, hostContext);
             audioBackend?.SetListener(position, Forward, Up);
             objectLayer?.Update((float)deltaTime);
@@ -1249,14 +1301,35 @@ void main()
                 if (options.OnHostUpdate != null && !runner.IsActive)
                     options.ScriptRunners.RemoveAt(i);
             }
-            if (input == null || input.Keyboards.Count == 0 || options.SkipWorldRender)
+            if (keyboard == null || options.SkipWorldRender)
                 return;
-
-            var keyboard = input.Keyboards[0];
-            var chatFocused = options.Hud != null && options.Hud.ChatFocused;
 
             if (options.PlayerBody != null && playerController != null && followCamera != null)
             {
+                if (options.OnHostPlayerInput != null)
+                {
+                    if (!chatFocused && windowFocused)
+                        ApplyCameraNumpadControls(keyboard, (float)deltaTime);
+
+                    if (options.PlayerVisual != null)
+                    {
+                        options.PlayerVisual.WorldOrigin = options.PlayerBody.WorldOrigin;
+                        options.PlayerVisual.WorldOrientation = options.PlayerBody.Orientation;
+                        options.PlayerVisual.Indoor = DatWorldCollision.IsIndoor(options.PlayerBody.CellId);
+                    }
+
+                    followCamera.CustomViewerSweep = options.OnViewerSweep;
+                    followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
+                    var streamCell = followCamera.ViewerCellId != 0 ? followCamera.ViewerCellId : options.PlayerBody.CellId;
+                    if (options.EnableDynamicStreaming || options.OnHostUpdate != null)
+                        StreamWorldAround(streamCell, followCamera.Position);
+
+                    if (options.PlayerVisual != null)
+                        options.PlayerVisual.NoDraw = followCamera.HideLocalRig;
+                    position = followCamera.Position;
+                    return;
+                }
+
                 MovementInput moveInput;
                 if (chatFocused || !windowFocused)
                 {
@@ -1285,21 +1358,7 @@ void main()
                     var shift = keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight);
                     var run = runByDefault ^ shift;
 
-                    // Held numpad camera orbit, tilt (Num 8 raises camera/pitches down; Num 2 lowers), and zoom (Num - closer, Num + farther).
-                    var dtF = (float)deltaTime;
-                    var camRate = (followCamera.AdjustmentSpeed / 40f) * dtF;
-                    if (keyboard.IsKeyPressed(Key.Keypad4))
-                        followCamera.YawOffset += 1.6f * camRate;
-                    if (keyboard.IsKeyPressed(Key.Keypad6))
-                        followCamera.YawOffset -= 1.6f * camRate;
-                    if (keyboard.IsKeyPressed(Key.Keypad8))
-                        followCamera.AdjustPitch(-1.2f * camRate);
-                    if (keyboard.IsKeyPressed(Key.Keypad2))
-                        followCamera.AdjustPitch(1.2f * camRate);
-                    if (keyboard.IsKeyPressed(Key.KeypadSubtract))
-                        followCamera.ZoomStep(-6f * camRate);
-                    if (keyboard.IsKeyPressed(Key.KeypadAdd))
-                        followCamera.ZoomStep(6f * camRate);
+                    ApplyCameraNumpadControls(keyboard, (float)deltaTime);
 
                     if (elapsedSeconds - lastMouseTurnTime > 0.2)
                         mouseTurnSpeed = 0f;
@@ -1328,10 +1387,11 @@ void main()
                         options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, sync.ForwardCommand, sync.ForwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
                 }
 
-                if (options.EnableDynamicStreaming || options.OnHostUpdate != null)
-                    StreamWorldAround(options.PlayerBody.CellId, options.PlayerBody.WorldOrigin);
-
                 followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
+                var offlineStreamCell = followCamera.ViewerCellId != 0 ? followCamera.ViewerCellId : options.PlayerBody.CellId;
+                if (options.EnableDynamicStreaming || options.OnHostUpdate != null)
+                    StreamWorldAround(offlineStreamCell, followCamera.Position);
+
                 if (options.PlayerVisual != null)
                     options.PlayerVisual.NoDraw = followCamera.HideLocalRig;
                 position = followCamera.Position;
@@ -1357,6 +1417,26 @@ void main()
                 position += Vector3.UnitZ * speed;
             if (keyboard.IsKeyPressed(Key.Q))
                 position -= Vector3.UnitZ * speed;
+        }
+
+        private void ApplyCameraNumpadControls(IKeyboard keyboard, float dt)
+        {
+            if (followCamera == null)
+                return;
+
+            var camRate = (followCamera.AdjustmentSpeed / 40f) * dt;
+            if (keyboard.IsKeyPressed(Key.Keypad4))
+                followCamera.YawOffset += 1.6f * camRate;
+            if (keyboard.IsKeyPressed(Key.Keypad6))
+                followCamera.YawOffset -= 1.6f * camRate;
+            if (keyboard.IsKeyPressed(Key.Keypad8))
+                followCamera.AdjustPitch(-1.2f * camRate);
+            if (keyboard.IsKeyPressed(Key.Keypad2))
+                followCamera.AdjustPitch(1.2f * camRate);
+            if (keyboard.IsKeyPressed(Key.KeypadSubtract))
+                followCamera.ZoomStep(-6f * camRate);
+            if (keyboard.IsKeyPressed(Key.KeypadAdd))
+                followCamera.ZoomStep(6f * camRate);
         }
 
         private static int ResolveAxis(bool pos, bool neg, ref bool wasPos, ref bool wasNeg, ref int lastDir)
