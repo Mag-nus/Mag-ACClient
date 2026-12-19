@@ -59,13 +59,20 @@ namespace Mag_ACClient.UI
             public bool PassToChildren;
             public uint? ImageTextureId;
             public uint? ImageDrawMode;
+            public uint[] AnimationFrames;
+            public float? AnimationDuration;
+            public bool AnimationLoops;
             public uint? AlphaMaskTextureId;
             public bool? Visible;
             public bool? BlocksClicks;
             public float? Alpha;
             public bool? DrawAfterChildren;
             public float? MeterPosition;
+            public float? MeterTargetPosition;
             public uint? MeterDirection;
+            public bool? MeterMoveFill;
+            public float? MeterAnimRate;
+            public uint[] MeterFrameTextures;
             public uint? ItemSlotTemplateId;
             public int? ItemListColumns;
             public int? ItemListSlotCount;
@@ -124,7 +131,15 @@ namespace Mag_ACClient.UI
         public float TooltipDelay { get; set; } = 0.25f;
         public float Alpha { get; set; } = 1f;
         public float FillFraction { get; set; } = 1f;
+        public float? MeterTargetFraction { get; set; }
+        public float MeterAnimRate { get; set; }
+        public bool MeterMoveFill { get; set; }
+        public uint[] MeterFrameTextures { get; set; }
         public uint FillDirection { get; set; } = MeterDirectionLeft;
+        public uint[] AnimationFrames { get; private set; }
+        public float AnimationDuration { get; private set; }
+        public bool AnimationLoops { get; private set; }
+        private double animationElapsed;
         public uint ItemSlotTemplateId { get; set; }
         public int ItemListColumns { get; set; }
         public int ItemListSlotCount { get; set; }
@@ -784,18 +799,27 @@ namespace Mag_ACClient.UI
             if (state.PassToChildren)
                 target.PassToChildren = true;
 
+            var hasAnim = false;
             foreach (var media in state.Media)
             {
                 if (media.Type == MediaType.Image && media.File != 0)
                 {
                     target.ImageTextureId = media.File;
                     target.ImageDrawMode = media.DrawMode;
+                    target.AnimationFrames = null;
+                    target.AnimationDuration = null;
+                    target.AnimationLoops = false;
                 }
                 else if (media.Type == MediaType.Animation && media.Frames != null && media.Frames.Count > 0 && media.Frames[0] != 0)
                 {
                     target.ImageTextureId = media.Frames[0];
                     target.ImageDrawMode = media.DrawMode;
+                    target.AnimationFrames = media.Frames.ToArray();
+                    target.AnimationDuration = media.Duration > 0f ? media.Duration : 1f;
+                    hasAnim = true;
                 }
+                else if (media.Type == MediaType.Jump && hasAnim)
+                    target.AnimationLoops = true;
                 else if (media.Type == MediaType.Alpha && media.File != 0)
                 {
                     // MediaType.Alpha is a mouse hit-test cutout mask only, never drawn.
@@ -820,8 +844,22 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x53u, out var pDrawAfter))
                 target.DrawAfterChildren = pDrawAfter.ValueBool;
 
+            if (state.Properties.TryGetValue(0x66u, out var pMeterTarget))
+                target.MeterTargetPosition = pMeterTarget.ValueFloat;
+
+            if (state.Properties.TryGetValue(0x68u, out var pMeterMoveFill))
+                target.MeterMoveFill = pMeterMoveFill.ValueBool;
+
             if (state.Properties.TryGetValue(0x69u, out var pMeterPos))
                 target.MeterPosition = pMeterPos.ValueFloat;
+
+            if (state.Properties.TryGetValue(0x6Au, out var pMeterRateA) && pMeterRateA.ValueFloat > 0f)
+                target.MeterAnimRate = pMeterRateA.ValueFloat;
+            else if (state.Properties.TryGetValue(0x6Bu, out var pMeterRateB) && pMeterRateB.ValueFloat > 0f)
+                target.MeterAnimRate = pMeterRateB.ValueFloat;
+
+            if (state.Properties.TryGetValue(0x6Du, out var pMeterFrames))
+                target.MeterFrameTextures = ExtractDataFileArray(pMeterFrames);
 
             if (state.Properties.TryGetValue(0x6Fu, out var pMeterDir))
                 target.MeterDirection = pMeterDir.ValueEnum != 0 ? pMeterDir.ValueEnum : (uint)pMeterDir.ValueInt;
@@ -943,6 +981,20 @@ namespace Mag_ACClient.UI
                 ImageTextureId = sv.ImageTextureId.Value;
             if (sv.ImageDrawMode.HasValue)
                 ImageDrawMode = sv.ImageDrawMode.Value;
+            if (sv.AnimationFrames != null)
+            {
+                AnimationFrames = sv.AnimationFrames;
+                AnimationDuration = sv.AnimationDuration ?? 1f;
+                AnimationLoops = sv.AnimationLoops;
+                animationElapsed = 0.0;
+            }
+            else if (sv.ImageTextureId.HasValue)
+            {
+                AnimationFrames = null;
+                AnimationDuration = 0f;
+                AnimationLoops = false;
+                animationElapsed = 0.0;
+            }
             if (sv.AlphaMaskTextureId.HasValue)
                 AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
             if (sv.Visible.HasValue)
@@ -955,6 +1007,14 @@ namespace Mag_ACClient.UI
                 DrawAfterChildren = sv.DrawAfterChildren.Value;
             if (sv.MeterPosition.HasValue)
                 FillFraction = sv.MeterPosition.Value;
+            if (sv.MeterTargetPosition.HasValue)
+                MeterTargetFraction = sv.MeterTargetPosition.Value;
+            if (sv.MeterAnimRate.HasValue)
+                MeterAnimRate = sv.MeterAnimRate.Value;
+            if (sv.MeterMoveFill.HasValue)
+                MeterMoveFill = sv.MeterMoveFill.Value;
+            if (sv.MeterFrameTextures != null)
+                MeterFrameTextures = sv.MeterFrameTextures;
             if (sv.MeterDirection.HasValue && sv.MeterDirection.Value != 0)
                 FillDirection = sv.MeterDirection.Value;
             if (sv.ItemSlotTemplateId.HasValue)
@@ -1187,6 +1247,112 @@ namespace Mag_ACClient.UI
             }
         }
 
+        /// <summary>
+        /// Advances retail MediaType.Animation frame loops and smooth UIElement_Meter target fills across this subtree.
+        /// </summary>
+        public void UpdateAnimations(double dt)
+        {
+            if (dt <= 0.0 || !Visible)
+                return;
+
+            if (AnimationFrames != null && AnimationFrames.Length > 1 && AnimationDuration > 0f)
+            {
+                animationElapsed += dt;
+                if (AnimationLoops)
+                    animationElapsed %= AnimationDuration;
+                else if (animationElapsed > AnimationDuration)
+                    animationElapsed = AnimationDuration;
+
+                var t = Math.Clamp((float)(animationElapsed / AnimationDuration), 0f, 1f);
+                var idx = Math.Clamp((int)((AnimationFrames.Length - 1) * t + 0.5f), 0, AnimationFrames.Length - 1);
+                var frameTex = AnimationFrames[idx];
+                if (frameTex != 0)
+                    ImageTextureId = frameTex;
+            }
+
+            if (MeterTargetFraction.HasValue && MeterAnimRate > 0f)
+            {
+                var target = Math.Clamp(MeterTargetFraction.Value, 0f, 1f);
+                var delta = target - FillFraction;
+                var maxStep = (float)(MeterAnimRate * dt);
+                FillFraction = MathF.Abs(delta) <= maxStep ? target : FillFraction + MathF.Sign(delta) * maxStep;
+            }
+
+            if (MeterFrameTextures != null && MeterFrameTextures.Length > 0)
+            {
+                var idx = Math.Clamp((int)((MeterFrameTextures.Length - 1) * Math.Clamp(FillFraction, 0f, 1f) + 0.5f), 0, MeterFrameTextures.Length - 1);
+                if (MeterFrameTextures[idx] != 0)
+                    ImageTextureId = MeterFrameTextures[idx];
+            }
+
+            for (var i = 0; i < Children.Count; i++)
+                Children[i].UpdateAnimations(dt);
+        }
+
+        /// <summary>
+        /// Updates a button's retail visual state (Disabled, Pressed, Hover, Selected, or Normal) when those states exist on the element.
+        /// </summary>
+        public void SyncButtonState(bool enabled, bool hovered, bool pressed, bool selected = false)
+        {
+            Enabled = enabled;
+            uint targetState;
+            if (!enabled)
+            {
+                if (HasState(StateDisabled))
+                    targetState = StateDisabled;
+                else if (selected && HasState(StateSelected))
+                    targetState = StateSelected;
+                else if (HasState(StateNormal))
+                    targetState = StateNormal;
+                else
+                    return;
+            }
+            else if (pressed && selected && HasState(StateSelectedPressed))
+                targetState = StateSelectedPressed;
+            else if (pressed && HasState(StatePressed))
+                targetState = StatePressed;
+            else if (hovered && selected && HasState(StateSelectedHover))
+                targetState = StateSelectedHover;
+            else if (hovered && HasState(StateHover))
+                targetState = StateHover;
+            else if (selected && HasState(StateSelected))
+                targetState = StateSelected;
+            else if (HasState(StateNormal))
+                targetState = StateNormal;
+            else
+                return;
+
+            if (StateId != targetState)
+                SetState(targetState);
+        }
+
+        /// <summary>
+        /// Reads string parts for <paramref name="stringId"/> from <paramref name="tableId"/> in the loaded language DAT, or null if absent.
+        /// </summary>
+        public static IReadOnlyList<string> ResolveStringTableParts(uint tableId, uint stringId)
+        {
+            if (DatManager.LanguageDat == null || !DatManager.LanguageDat.AllFiles.ContainsKey(tableId))
+                return null;
+
+            var table = DatManager.LanguageDat.ReadFromDat<StringTable>(tableId);
+            if (table?.StringTableData == null)
+                return null;
+
+            for (var i = 0; i < table.StringTableData.Count; i++)
+                if (table.StringTableData[i].Id == stringId)
+                    return table.StringTableData[i].Strings;
+            return null;
+        }
+
+        public static string ResolveStringTableText(uint tableId, uint stringId, string fallback = null)
+        {
+            var parts = ResolveStringTableParts(tableId, stringId);
+            if (parts == null || parts.Count == 0)
+                return fallback;
+
+            return string.Concat(parts);
+        }
+
         private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
         {
             // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break by UiReadOrder.
@@ -1194,10 +1360,34 @@ namespace Mag_ACClient.UI
             {
                 var childClip = effectiveClip;
                 if (child.ElementId == 2u && FillFraction < 1f)
+                {
+                    if (MeterMoveFill)
+                    {
+                        var savedBounds = child.Bounds;
+                        child.Bounds = ComputeMeterMovedBounds(savedBounds, FillFraction, FillDirection);
+                        childClip = effectiveClip.Intersect(savedBounds);
+                        if (!childClip.IsEmpty)
+                            child.EmitDraws(list, getTextureSize, getFont, childClip);
+                        child.Bounds = savedBounds;
+                        continue;
+                    }
                     childClip = effectiveClip.Intersect(ComputeMeterClip(child.Bounds, FillFraction, FillDirection));
+                }
                 if (!childClip.IsEmpty)
                     child.EmitDraws(list, getTextureSize, getFont, childClip);
             }
+        }
+
+        private static UiRect ComputeMeterMovedBounds(UiRect rect, float fraction, uint direction)
+        {
+            var l = Math.Clamp(fraction, 0f, 1f);
+            return direction switch
+            {
+                MeterDirectionTop => new UiRect(rect.X, rect.Y - (int)(rect.Height * (1f - l)), rect.Width, rect.Height),
+                MeterDirectionRight => new UiRect(rect.X + (int)(rect.Width * (1f - l)), rect.Y, rect.Width, rect.Height),
+                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(rect.Height * (1f - l)), rect.Width, rect.Height),
+                _ => new UiRect(rect.X - (int)(rect.Width * (1f - l)), rect.Y, rect.Width, rect.Height)
+            };
         }
 
         // Retail UIElement_Meter::DrawChildren (acclient.c:172694): clips fill rect in direction 1=L, 2=T, 3=R, 4=B.

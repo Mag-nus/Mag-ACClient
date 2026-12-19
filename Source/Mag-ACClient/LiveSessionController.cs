@@ -99,6 +99,10 @@ namespace Mag_ACClient
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
         private string latestAnnouncement = string.Empty;
+        private long dddTotalBytes;
+        private long dddReceivedBytes;
+        private string enteringCharacterName;
+        private bool enterSwitchedToPortal;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
@@ -182,14 +186,29 @@ namespace Mag_ACClient
         {
             currentContext = ctx;
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
+            StartConnection(ctx);
+        }
+
+        private void StartConnection(TerrainViewerContext ctx)
+        {
+            DisposeClient();
+            loginTask = null;
+            createTask = null;
+            enterTask = null;
+            logoffTask = null;
+            deleteTask = null;
+            charGen = null;
+            latestAnnouncement = string.Empty;
+            dddTotalBytes = 0;
+            dddReceivedBytes = 0;
+
             pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
             {
                 WorldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth",
-                StatusMessage = $"Connecting to {options.Host}:{options.Port}...",
-                ConnectProgress = 0.35f,
-                PatchProgress = 0f,
                 ExitRequested = ctx.Close
             };
+            pregame.SetConnectProgress(0.25f);
+            pregame.SetPatchState(DataPatchPhase.Idle);
             ctx.SetScreen(pregame, renderWorld: false);
 
             var dats = ReadDatIterations();
@@ -224,6 +243,16 @@ namespace Mag_ACClient
             loginTask = client.LogInAsync(shutdownCts.Token);
         }
 
+        private void DisposeClient()
+        {
+            var old = client;
+            if (old == null)
+                return;
+
+            client = null;
+            _ = old.DisposeAsync().AsTask().ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
+        }
+
         private void OnUpdate(double dt, TerrainViewerContext ctx)
         {
             if (closeAfterScreenshotFrame)
@@ -237,7 +266,7 @@ namespace Mag_ACClient
             switch (phase)
             {
                 case Phase.Connecting:
-                    UpdateConnecting(ctx);
+                    UpdateConnecting(dt, ctx);
                     break;
                 case Phase.CharacterSelect:
                     UpdateCharacterSelect(dt, ctx);
@@ -254,11 +283,15 @@ namespace Mag_ACClient
                 case Phase.LoggingOff:
                     UpdateLoggingOff(dt, ctx);
                     break;
+                case Phase.Disconnected:
+                    pregame?.Update(dt);
+                    break;
             }
         }
 
-        private void UpdateConnecting(TerrainViewerContext ctx)
+        private void UpdateConnecting(double dt, TerrainViewerContext ctx)
         {
+            pregame?.Update(dt);
             DrainPregameMessages(ctx);
             if (phase != Phase.Connecting)
                 return;
@@ -270,13 +303,12 @@ namespace Mag_ACClient
             {
                 if (pregame != null && client != null)
                 {
-                    if (client.Session.State == ClientSessionState.LoggingIn && pregame.ConnectProgress < 0.85f)
-                        pregame.ConnectProgress = 0.5f;
+                    if (client.Session.State == ClientSessionState.LoggingIn && pregame.ConnectProgress < 0.75f)
+                        pregame.SetConnectProgress(0.6f);
                     else if (client.Session.State == ClientSessionState.CharacterSelect)
                     {
-                        pregame.StatusMessage = "Loading characters...";
-                        pregame.ConnectProgress = 1f;
-                        pregame.PatchProgress = 1f;
+                        pregame.SetConnectProgress(1f);
+                        pregame.SetPatchState(DataPatchPhase.Done);
                     }
                     if (!string.IsNullOrEmpty(latestAnnouncement))
                         pregame.WorldAnnouncement = latestAnnouncement;
@@ -341,6 +373,7 @@ namespace Mag_ACClient
             {
                 var task = deleteTask;
                 deleteTask = null;
+                pregame?.DismissModal();
                 if (!task.IsFaulted && !task.IsCanceled)
                     EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
                 else
@@ -348,6 +381,11 @@ namespace Mag_ACClient
             }
 
             DrainPregameMessages(ctx);
+            if (phase != Phase.CharacterSelect)
+                return;
+
+            if (client == null || client.Session.State == ClientSessionState.Closed)
+                ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
         }
 
         private void BeginCharacterCreate(TerrainViewerContext ctx)
@@ -427,6 +465,8 @@ namespace Mag_ACClient
             {
                 EnterCharacterSelect(ctx, updated, allowAutoEnter: false);
                 pregame?.SelectCharacterById(created.Id);
+                if (pregame?.SelectedCharacter is CharacterSlotInfo newSlot && !newSlot.PendingDelete)
+                    BeginEnterWorld(ctx, newSlot);
             }
             else
                 ShowDisconnected(ctx, "Character created, but character list was unavailable.");
@@ -445,6 +485,7 @@ namespace Mag_ACClient
                     case GameMessageOpcode.CharacterRestoreResponse:
                         if (pregame != null && msg.TryRead(out GameMessageCharacterCreateResponse resp))
                         {
+                            pregame.DismissModal();
                             if (resp.Response == CharacterGenerationVerificationResponse.Ok && resp.Character is CharacterIdentity restored)
                                 pregame.MarkCharacterRestored(restored.Id);
                             else
@@ -464,34 +505,41 @@ namespace Mag_ACClient
                     case GameMessageOpcode.DDD_Interrogation:
                         if (pregame != null)
                         {
-                            pregame.StatusMessage = "Connected!";
-                            pregame.ConnectProgress = 1f;
-                            pregame.PatchStatusMessage = "Checking DAT files...";
-                            pregame.PatchProgress = 0.35f;
+                            pregame.SetConnectProgress(1f);
+                            pregame.SetPatchState(DataPatchPhase.LookingForData);
                         }
                         break;
 
                     case GameMessageOpcode.DDD_BeginDDD:
+                        dddReceivedBytes = 0;
+                        dddTotalBytes = data.Length >= 8 ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) : 0;
                         if (pregame != null)
                         {
-                            pregame.ConnectProgress = 1f;
-                            pregame.PatchStatusMessage = "Downloading DAT updates...";
-                            pregame.PatchProgress = 0.65f;
+                            pregame.SetConnectProgress(1f);
+                            pregame.SetPatchState(DataPatchPhase.Patching, 0, dddTotalBytes);
+                        }
+                        break;
+
+                    case GameMessageOpcode.DDD_DataMessage:
+                        dddReceivedBytes += Math.Max(0, data.Length - 4);
+                        if (pregame != null)
+                        {
+                            pregame.SetConnectProgress(1f);
+                            pregame.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes));
                         }
                         break;
 
                     case GameMessageOpcode.DDD_EndDDD:
                         if (pregame != null)
                         {
-                            pregame.ConnectProgress = 1f;
-                            pregame.PatchStatusMessage = "DAT files up to date.";
-                            pregame.PatchProgress = 1f;
+                            pregame.SetConnectProgress(1f);
+                            pregame.SetPatchState(DataPatchPhase.Done);
                         }
                         break;
 
                     case GameMessageOpcode.DDD_ErrorMessage:
                         if (pregame != null)
-                            pregame.PatchStatusMessage = "DAT update error.";
+                            pregame.SetPatchState(DataPatchPhase.Error);
                         break;
 
                     case GameMessageOpcode.CharacterError:
@@ -499,7 +547,9 @@ namespace Mag_ACClient
                         {
                             var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var msgText = FormatCharacterError(err);
-                            if (phase == Phase.CharacterCreate && charGen != null)
+                            if (IsFatalCharacterError(err))
+                                ShowDisconnected(ctx, msgText);
+                            else if (phase == Phase.CharacterCreate && charGen != null)
                                 charGen.ShowError("Character Error", msgText);
                             else
                                 pregame?.ShowDialog("Character Error", msgText);
@@ -652,11 +702,17 @@ namespace Mag_ACClient
             return $"This account has been banned from Asheron's Call.{duration}{reason}";
         }
 
+        /// <summary>
+        /// Retail gmUIFlow::RecvNotice_CharacterError split between fatal errors (Disconnected screen) and recoverable errors (MessageDialog).
+        /// </summary>
+        public static bool IsFatalCharacterError(CharacterError error) => (uint)error is 1u or 3u or 4u or 8u or 9u or 10u or 14u or 21u or 24u;
+
         private void BeginRestoreCharacter(CharacterSlotInfo slot)
         {
             if (client == null || client.Session.State != ClientSessionState.CharacterSelect)
                 return;
 
+            pregame?.ShowWait();
             client.Session.Send(new GameMessageCharacterRestore(slot.CharacterId, string.Empty, string.Empty));
         }
 
@@ -665,6 +721,7 @@ namespace Mag_ACClient
             if (deleteTask != null || client == null)
                 return;
 
+            pregame?.ShowWait();
             deleteTask = client.DeleteCharacterAsync(slot.CharacterId, shutdownCts.Token);
         }
 
@@ -705,15 +762,16 @@ namespace Mag_ACClient
                 ? preferences.PersistentAtDay
                 : null;
 
-            hud = CreateHudController(slot.Name);
-            ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+            enteringCharacterName = slot.Name;
+            enterSwitchedToPortal = false;
+            hud = null;
             teleportAnim.Reset();
             logoffFadePending = false;
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
             earlyStreamStarted = false;
             portalFrameTimesMs.Clear();
-            StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
+            pregame?.ShowWait(PregameController.GetRetailString(PregameController.StrEnteringWorld, "Entering World"));
 
             if (options.Verbose)
                 Console.WriteLine($"Entering world as '{slot.Name}' (0x{slot.CharacterId:X8})...");
@@ -1141,13 +1199,26 @@ namespace Mag_ACClient
 
         private void UpdateEnteringWorld(double dt, TerrainViewerContext ctx)
         {
-            if (!earlyStreamStarted && client != null && client.Objects.Player is KnownObject earlyPlayer && earlyPlayer.Position.IsInWorld)
+            if (!enterSwitchedToPortal && client != null && (client.Objects.Player != null || client.Session.IsTeleporting || client.Session.State == ClientSessionState.InWorld))
             {
-                earlyStreamStarted = true;
-                ctx.StreamWorldAround(earlyPlayer.Position.Cell, KnownObjectBridge.ToWorldOrigin(earlyPlayer.Position));
+                enterSwitchedToPortal = true;
+                hud = CreateHudController(enteringCharacterName ?? "Character");
+                ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+                StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
             }
 
-            StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true);
+            if (enterSwitchedToPortal)
+            {
+                if (!earlyStreamStarted && client != null && client.Objects.Player is KnownObject earlyPlayer && earlyPlayer.Position.IsInWorld)
+                {
+                    earlyStreamStarted = true;
+                    ctx.StreamWorldAround(earlyPlayer.Position.Cell, KnownObjectBridge.ToWorldOrigin(earlyPlayer.Position));
+                }
+                StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true);
+            }
+            else
+                pregame?.Update(dt);
+
             if (enterTask == null || !enterTask.IsCompleted)
                 return;
 
@@ -1155,7 +1226,8 @@ namespace Mag_ACClient
             enterTask = null;
             if (task.IsFaulted || task.IsCanceled)
             {
-                TeardownWorldState(ctx);
+                if (enterSwitchedToPortal)
+                    TeardownWorldState(ctx);
                 DrainPregameMessages(ctx);
                 if (phase == Phase.Disconnected)
                     return;
@@ -1163,8 +1235,17 @@ namespace Mag_ACClient
                 var message = FormatLoginRejection("Enter world failed", task.Exception);
                 if (client != null && client.Session.State == ClientSessionState.CharacterSelect && client.Session.Characters is GameMessageCharacterList charList)
                 {
-                    EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
-                    pregame?.ShowDialog("Character Error", message);
+                    if (!enterSwitchedToPortal && pregame != null)
+                    {
+                        phase = Phase.CharacterSelect;
+                        pregame.DismissModal();
+                        pregame.ShowDialog("Character Error", message);
+                    }
+                    else
+                    {
+                        EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
+                        pregame?.ShowDialog("Character Error", message);
+                    }
                     return;
                 }
                 ShowDisconnected(ctx, message);
@@ -1176,11 +1257,13 @@ namespace Mag_ACClient
             screenshotRequested = false;
             burstRequested = false;
 
-            var charName = client.Character.GetString(PropertyString.Name) ?? client.Objects.Player?.Name ?? "Character";
+            var charName = client.Character.GetString(PropertyString.Name) ?? client.Objects.Player?.Name ?? enteringCharacterName ?? "Character";
             if (hud == null)
             {
+                enterSwitchedToPortal = true;
                 hud = CreateHudController(charName);
                 ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+                StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
             }
             else
                 hud.CharacterName = charName;
@@ -3250,19 +3333,30 @@ namespace Mag_ACClient
         private void ShowDisconnected(TerrainViewerContext ctx, string message)
         {
             TeardownWorldState(ctx);
+            DisposeClient();
             ctx.SetCharacterPreview(default);
             charGen = null;
+            loginTask = null;
             createTask = null;
+            enterTask = null;
+            logoffTask = null;
+            deleteTask = null;
+            latestAnnouncement = string.Empty;
+            dddTotalBytes = 0;
+            dddReceivedBytes = 0;
             phase = Phase.Disconnected;
             if (options.Verbose)
                 Console.WriteLine(message);
 
             pregame = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: true, flags: options.Features)
             {
-                StatusMessage = message,
+                StatusMessage = string.IsNullOrWhiteSpace(message)
+                    ? PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!")
+                    : message,
                 ConnectProgress = 0f,
                 PatchProgress = 0f,
-                ExitRequested = ctx.Close
+                ExitRequested = ctx.Close,
+                ReconnectRequested = () => StartConnection(ctx)
             };
             ctx.SetScreen(pregame, renderWorld: false);
         }

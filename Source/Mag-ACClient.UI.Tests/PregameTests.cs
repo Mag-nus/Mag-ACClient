@@ -1,6 +1,9 @@
 using System;
+using System.IO;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
@@ -8,6 +11,41 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class PregameTests
     {
+        private static bool TryLoadRetailDats()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            if (DatManager.LanguageDat != null)
+                return true;
+
+            var dir = AppContext.BaseDirectory;
+            for (var i = 0; i < 8 && dir != null; i++)
+            {
+                var candidate = Path.Combine(dir, "Dats");
+                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")) && File.Exists(Path.Combine(candidate, "client_portal.dat")))
+                {
+                    DatManager.Initialize(candidate, loadCell: false);
+                    return DatManager.LanguageDat != null;
+                }
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+
+            var candidates = new[]
+            {
+                @"D:\Programming\Asheron's Call\Dats\EoR",
+                @"D:\Games\Asheron's Call",
+                @"C:\Turbine\Asheron's Call"
+            };
+            foreach (var fallback in candidates)
+            {
+                if (File.Exists(Path.Combine(fallback, "client_local_English.dat")) && File.Exists(Path.Combine(fallback, "client_portal.dat")))
+                {
+                    DatManager.Initialize(fallback, loadCell: false);
+                    return DatManager.LanguageDat != null;
+                }
+            }
+            return false;
+        }
+
         [TestMethod]
         public void FormatDeleteCountdown_FormatsHoursMinutesAndSeconds()
         {
@@ -18,7 +56,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void Update_DecrementsPendingDeleteCountdownWithoutClearingPendingDelete()
+        public void Update_SortsPendingDeleteToBottomAndDecrementsCountdownWithoutClearingPendingDelete()
         {
             var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
             pregame.SetCharacters(new[]
@@ -28,25 +66,33 @@ namespace Mag_ACClient.UI.Tests
                 new CharacterSlotInfo(3u, "Cora", 2, SecondsGreyedOut: 0)
             });
 
-            Assert.IsTrue(pregame.SortedCharacters[0].PendingDelete);
+            // Retail sorts active characters first, then pending-delete characters at the bottom, selecting the first active character.
+            Assert.AreEqual("Cora", pregame.SortedCharacters[0].Name);
+            Assert.IsFalse(pregame.SortedCharacters[0].PendingDelete);
+            Assert.AreEqual("Aldric", pregame.SortedCharacters[1].Name);
             Assert.IsTrue(pregame.SortedCharacters[1].PendingDelete);
-            Assert.IsFalse(pregame.SortedCharacters[2].PendingDelete);
+            Assert.AreEqual("Bryn", pregame.SortedCharacters[2].Name);
+            Assert.IsTrue(pregame.SortedCharacters[2].PendingDelete);
+            Assert.AreEqual(0, pregame.SelectedRowIndex);
 
             pregame.Update(0.5);
-            Assert.AreEqual(5u, pregame.SortedCharacters[0].SecondsGreyedOut);
+            Assert.AreEqual(5u, pregame.SortedCharacters[1].SecondsGreyedOut);
 
             pregame.Update(2.6); // total 3.1s -> decrements by 3
-            Assert.AreEqual(2u, pregame.SortedCharacters[0].SecondsGreyedOut);
+            Assert.AreEqual(2u, pregame.SortedCharacters[1].SecondsGreyedOut);
 
             // Even after countdown elapses, pending-delete remains active until MarkCharacterRestored or a fresh CharacterList.
             pregame.Update(5.0);
-            Assert.AreEqual(0u, pregame.SortedCharacters[0].SecondsGreyedOut);
-            Assert.IsTrue(pregame.SortedCharacters[0].PendingDelete);
+            Assert.AreEqual(0u, pregame.SortedCharacters[1].SecondsGreyedOut);
             Assert.IsTrue(pregame.SortedCharacters[1].PendingDelete);
+            Assert.IsTrue(pregame.SortedCharacters[2].PendingDelete);
 
+            // Restoring Aldric clears PendingDelete and re-sorts it alphabetically ahead of Cora.
             pregame.MarkCharacterRestored(1u);
+            Assert.AreEqual("Aldric", pregame.SortedCharacters[0].Name);
             Assert.IsFalse(pregame.SortedCharacters[0].PendingDelete);
             Assert.AreEqual(0u, pregame.SortedCharacters[0].SecondsGreyedOut);
+            Assert.AreEqual(0, pregame.SelectedRowIndex);
         }
 
         [TestMethod]
@@ -88,7 +134,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void CharacterSelect_KeyboardNavigationAndErrorDialogLifecycle()
+        public void CharacterSelect_KeyboardNavigationCreditsExitConfirmAndErrorDialogLifecycle()
         {
             var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
             pregame.SetCharacters(new[]
@@ -106,12 +152,183 @@ namespace Mag_ACClient.UI.Tests
             pregame.HandleChar('\x1E'); // Wrap to last
             Assert.AreEqual(2, pregame.SelectedRowIndex);
 
+            // Credits overlay opens and dismisses on Escape.
+            pregame.ShowCredits();
+            Assert.IsTrue(pregame.IsShowingCredits);
+            pregame.HandleChar('\x1B');
+            Assert.IsFalse(pregame.IsShowingCredits);
+
+            // Escape on Character Select opens Exit Confirmation instead of exiting immediately.
+            var exited = false;
+            pregame.ExitRequested = () => exited = true;
+            pregame.HandleChar('\x1B');
+            Assert.IsTrue(pregame.HasActiveModal);
+            Assert.IsFalse(exited);
+            pregame.HandleChar('\x1B'); // Cancel exit
+            Assert.IsFalse(pregame.HasActiveModal);
+            Assert.IsFalse(exited);
+
+            pregame.HandleChar('\x1B');
+            pregame.HandleChar('\r'); // Confirm Yes
+            Assert.IsFalse(pregame.HasActiveModal);
+            Assert.IsTrue(exited);
+
             var dismissed = false;
             pregame.ShowDialog("Character Error", "Server could not delete your character.", () => dismissed = true);
             Assert.IsTrue(pregame.HasActiveModal);
             pregame.HandleChar('\r');
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsTrue(dismissed);
+
+            // WaitDialog cannot be dismissed by Escape or Enter.
+            pregame.ShowWait("Entering World");
+            Assert.IsTrue(pregame.HasActiveModal);
+            pregame.HandleChar('\x1B');
+            pregame.HandleChar('\r');
+            Assert.IsTrue(pregame.HasActiveModal);
+            pregame.DismissModal();
+            Assert.IsFalse(pregame.HasActiveModal);
+        }
+
+        [TestMethod]
+        public void DisconnectedScreen_ReconnectHotkeyAndQuitWork()
+        {
+            var reconnected = false;
+            var exited = false;
+            var disc = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: false)
+            {
+                ReconnectRequested = () => reconnected = true,
+                ExitRequested = () => exited = true
+            };
+
+            Assert.IsTrue(disc.HandleChar('r'));
+            Assert.IsTrue(reconnected);
+            Assert.IsFalse(exited);
+
+            Assert.IsTrue(disc.HandleChar('\x1B'));
+            Assert.IsTrue(exited);
+        }
+
+        [TestMethod]
+        public void RetailDataPatch_Animates15FrameMetersAndDrivesRetailStringStates()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true);
+            Assert.IsTrue(login.RetailLayoutsLoaded);
+
+            var connectMeter = login.FindElement(0x1000041Eu);
+            var connectFill = connectMeter?.FindById(0x00000002u);
+            var connectText = login.FindElement(0x10000420u);
+            var patchText = login.FindElement(0x10000421u);
+            Assert.IsNotNull(connectMeter);
+            Assert.IsNotNull(connectFill);
+            Assert.IsNotNull(connectText);
+            Assert.IsNotNull(patchText);
+
+            // Retail 0x10000422 base and child 2 both have 15-frame looping MediaType.Animation.
+            Assert.IsNotNull(connectFill.AnimationFrames);
+            Assert.AreEqual(15, connectFill.AnimationFrames.Length);
+            Assert.IsTrue(connectFill.AnimationLoops);
+            var frame0 = connectFill.ImageTextureId;
+            login.Update(0.5);
+            Assert.AreNotEqual(frame0, connectFill.ImageTextureId, "15-frame meter animation must advance across Update(dt).");
+            login.Update(0.5);
+            Assert.AreEqual(frame0, connectFill.ImageTextureId, "Looping MediaType.Jump animation must wrap back to frame 0 after 1.0s.");
+
+            // Connect progress drives retail states 0x1 -> 0x1000003B -> 0x1000003C on 0x10000420.
+            login.SetConnectProgress(0f);
+            Assert.AreEqual(PregameController.StateConnectDefault, connectText.StateId);
+            Assert.AreEqual("Connect progress", connectText.Text);
+            login.SetConnectProgress(0.5f);
+            Assert.AreEqual(PregameController.StateConnecting, connectText.StateId);
+            Assert.AreEqual("Connecting...", connectText.Text);
+            login.SetConnectProgress(1f);
+            Assert.AreEqual(PregameController.StateConnected, connectText.StateId);
+            Assert.AreEqual("Connected!", connectText.Text);
+
+            // Patch phases resolve retail StringTable 0x23000002 entries.
+            var drawList = new UiDrawList();
+            login.SetPatchState(DataPatchPhase.LookingForData);
+            login.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("Looking for data to patch...", patchText.Text);
+
+            login.SetPatchState(DataPatchPhase.Progress, completedBytes: 512 * 1024, totalBytes: 1024 * 1024);
+            login.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("50% of 1024K complete...", patchText.Text);
+
+            login.SetPatchState(DataPatchPhase.Done);
+            login.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("Patching Done!", patchText.Text);
+        }
+
+        [TestMethod]
+        public void RetailCharSelect_LoadsRetailDialogsAndButtonHoverPressDisabledStates()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var cs = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            Assert.IsTrue(cs.RetailLayoutsLoaded);
+            cs.SetCharacters(new[]
+            {
+                new CharacterSlotInfo(1u, "Aldric", 0, SecondsGreyedOut: 120),
+                new CharacterSlotInfo(2u, "Bryn", 1)
+            }, allowedSlots: 11);
+
+            var drawList = new UiDrawList();
+            cs.Layout(800, 600);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            var enterBtn = cs.FindElement(0x100003A2u);
+            var deleteBtn = cs.FindElement(0x1000039Fu);
+            var restoreBtn = cs.FindElement(0x1000039Eu);
+            var creditsBtn = cs.FindElement(0x100003A3u);
+            Assert.IsNotNull(enterBtn);
+            Assert.IsNotNull(deleteBtn);
+            Assert.IsNotNull(restoreBtn);
+            Assert.IsNotNull(creditsBtn);
+
+            // Active character "Bryn" selected by default -> Enter & Delete enabled, Restore hidden.
+            Assert.IsTrue(enterBtn.Enabled);
+            Assert.IsTrue(deleteBtn.Visible && deleteBtn.Enabled);
+            Assert.IsFalse(restoreBtn.Visible);
+
+            // Hover & press Enter button transitions its retail visual state.
+            cs.HandleMouseMove(enterBtn.Bounds.X + 20, enterBtn.Bounds.Y + 20);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StateHover, enterBtn.StateId);
+
+            cs.HandleMouseDown(enterBtn.Bounds.X + 20, enterBtn.Bounds.Y + 20);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StatePressed, enterBtn.StateId);
+
+            // Moving off before mouse-up cancels click without firing EnterWorldRequested.
+            var entered = false;
+            cs.EnterWorldRequested = _ => entered = true;
+            cs.HandleMouseMove(0, 0);
+            cs.HandleMouseUp();
+            Assert.IsFalse(entered);
+
+            // Selecting pending-delete character disables Enter and swaps Delete -> Restore.
+            cs.SelectedRowIndex = 1;
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(enterBtn.Enabled);
+            Assert.AreEqual(UiElement.StateDisabled, enterBtn.StateId);
+            Assert.IsFalse(deleteBtn.Visible);
+            Assert.IsTrue(restoreBtn.Visible && restoreBtn.Enabled);
+
+            // Clicking Credits opens Credits overlay; retail 0x2100003C dialogs render cleanly.
+            cs.HandleMouseDown(creditsBtn.Bounds.X + 10, creditsBtn.Bounds.Y + 10);
+            cs.HandleMouseUp();
+            Assert.IsTrue(cs.IsShowingCredits);
+            cs.HideCredits();
+
+            cs.RequestExitConfirmation();
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(cs.HasActiveModal);
+            Assert.IsTrue(drawList.Quads.Count > 10);
         }
     }
 }

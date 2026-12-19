@@ -248,16 +248,91 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(CharGenPage.Appearance, ctrl.CurrentPage);
         }
 
+        [TestMethod]
+        public void RealEorDats_CharGenMountsRetail0x21000038PagesInlineViewportsAndControls()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
+                DatManager.Initialize(dats, loadCell: false);
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            var ctrl = new CharGenController(model, targetSlot: 0, loadRetailLayouts: true);
+            Assert.IsTrue(ctrl.RetailLayoutsLoaded, "Expected retail layout 0x21000038 to mount.");
+
+            var drawList = new UiDrawList();
+            ctrl.Layout(800, 600);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            // Heritage page visible, others hidden; Heritage art state matches Aluvian (0x10000021).
+            Assert.IsTrue(ctrl.FindElement(0x100003D1u).Visible);
+            Assert.IsFalse(ctrl.FindElement(0x100003D2u).Visible);
+            Assert.AreEqual(0x10000021u, ctrl.FindElement(0x100003BEu).StateId);
+
+            // Profession page renders attribute values and lock state toggle.
+            ctrl.GoToPage(CharGenPage.Profession);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(ctrl.FindElement(0x100003D2u).Visible);
+            var strRow = ctrl.FindElement(0x100003E6u);
+            Assert.AreEqual(model.GetAttribute(CharGenAttr.Strength).ToString(), strRow.FindById(0x100002EFu).Text);
+            Assert.IsTrue(strRow.FindById(0x100002EEu).Visible);
+
+            // Appearance page emits inline 3D viewport 0x100003BB and smooth zoom lerp.
+            ctrl.GoToPage(CharGenPage.Appearance);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(1, drawList.Viewports.Count);
+            Assert.AreEqual(CharGenController.AppearanceViewportElementId, drawList.Viewports[0].ElementId);
+            var preview = ctrl.GetPreviewState();
+            Assert.IsTrue(preview.Visible);
+            Assert.AreEqual(CharGenController.AppearanceViewportElementId, preview.InlineElementId);
+
+            var zoomInBtn = ctrl.FindElement(0x10000325u);
+            ctrl.HandleMouseDown(zoomInBtn.Bounds.X + 10, zoomInBtn.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            Assert.IsTrue(ctrl.IsZoomedIn);
+            ctrl.Update(0.3);
+            Assert.AreEqual(0.5f, ctrl.ZoomFactor, 0.05f);
+            ctrl.Update(0.4);
+            Assert.AreEqual(1f, ctrl.ZoomFactor, 1e-4f);
+
+            // Summary page emits inline 3D viewport 0x10000406 and supports multi-word typing and full backspace.
+            ctrl.GoToPage(CharGenPage.Summary);
+            foreach (var ch in "Kai Ren")
+                ctrl.HandleChar(ch);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(1, drawList.Viewports.Count);
+            Assert.AreEqual(CharGenController.SummaryViewportElementId, drawList.Viewports[0].ElementId);
+            Assert.AreEqual("Kai Ren_", ctrl.FindElement(0x10000402u).Text);
+            for (var i = 0; i < 7; i++)
+                ctrl.HandleChar('\b');
+            Assert.AreEqual(string.Empty, model.Name);
+
+            // Olthoi hides Profession, Skills, and Town tabs.
+            model.SetHeritage(CharGenModel.HeritageOlthoi);
+            ctrl.GoToPage(CharGenPage.Heritage);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(ctrl.FindElement(0x100003F0u).Visible);
+            Assert.IsFalse(ctrl.FindElement(0x100003F1u).Visible);
+            Assert.IsFalse(ctrl.FindElement(0x100003F3u).Visible);
+        }
+
         private static string FindDatsFolder()
         {
             var dir = AppContext.BaseDirectory;
             for (var i = 0; i < 8 && dir != null; i++)
             {
                 var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_portal.dat")))
+                if (File.Exists(Path.Combine(candidate, "client_portal.dat")) && File.Exists(Path.Combine(candidate, "client_local_English.dat")))
                     return candidate;
                 dir = Directory.GetParent(dir)?.FullName;
             }
+            foreach (var fallback in new[] { @"D:\Games\Asheron's Call", @"D:\Programming\Asheron's Call\Dats\EoR", @"C:\Turbine\Asheron's Call" })
+                if (File.Exists(Path.Combine(fallback, "client_portal.dat")) && File.Exists(Path.Combine(fallback, "client_local_English.dat")))
+                    return fallback;
             return null;
         }
     }

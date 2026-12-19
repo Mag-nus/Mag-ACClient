@@ -2521,6 +2521,8 @@ void main()
             }
 
             options.OnHostUpdate?.Invoke(deltaTime, hostContext);
+            if (ActiveScreen is CharGenController activeCharGen)
+                activeCharGen.Update(deltaTime);
             audioBackend?.SetListener(position, Forward, Up);
             if (inPortalSpace)
                 portalTunnel?.Update(deltaTime);
@@ -2872,9 +2874,9 @@ void main()
             {
                 ActiveScreen.Layout(size.X, size.Y);
                 ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
-                uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());
+                uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
             }
 
             if (characterPreview.Visible && characterPreview.InlineElementId == 0 && previewCharacter != null && objectLayer != null)
