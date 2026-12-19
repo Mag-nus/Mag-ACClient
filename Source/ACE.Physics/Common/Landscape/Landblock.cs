@@ -430,13 +430,18 @@ namespace ACE.Physics.Common
                 if (building == null)
                     continue;
 
-                var position = new WorldPosition(Id, info.Frame.ToWorldFrame());
+                // the cell is looked for with an adjusted copy; the building keeps the dat's frame
+                var frame = info.Frame.ToWorldFrame();
+
+                var position = new WorldPosition(Id, frame);
                 LandDefs.AdjustToOutside(ref position);
 
                 var cell = GetLandCell(position.Cell);
 
                 if (cell == null)
                     continue;
+
+                position.Frame = frame;
 
                 building.SetInitialFrame(position.Frame);
 
@@ -458,9 +463,16 @@ namespace ACE.Physics.Common
             foreach (var info in Info.Objects)
             {
                 var obj = PhysicsObj.MakeObject(World, info.Id, 0, false);
+
+                if (obj == null)
+                    continue;
+
                 obj.DatObject = true;
 
-                var position = new WorldPosition(Id, info.Frame.ToWorldFrame());
+                // the cell is looked for with an adjusted copy; the object keeps the dat's frame
+                var frame = info.Frame.ToWorldFrame();
+
+                var position = new WorldPosition(Id, frame);
                 LandDefs.AdjustToOutside(ref position);
 
                 var cell = GetLandCell(position.Cell);
@@ -471,7 +483,7 @@ namespace ACE.Physics.Common
                     continue;
                 }
 
-                obj.AddObjToCell(cell, position.Frame);
+                obj.AddObjToCell(cell, frame);
 
                 StaticObjects.Add(obj);
             }
@@ -503,8 +515,18 @@ namespace ACE.Physics.Common
                 var terrainType = terrain >> 2 & 0x1F;
                 var sceneType = terrain >> 11;
 
-                var sceneInfo = (int)region.TerrainInfo.TerrainTypes[terrainType].SceneTypes[sceneType];
-                var scenes = region.SceneInfo.SceneTypes[sceneInfo].Scenes;
+                // a terrain word that names what the region does not have gets no scenery
+                var terrainTypes = region.TerrainInfo.TerrainTypes;
+
+                if (terrainType >= terrainTypes.Count || sceneType >= terrainTypes[terrainType].SceneTypes.Count)
+                    continue;
+
+                var sceneInfo = terrainTypes[terrainType].SceneTypes[sceneType];
+
+                if (sceneInfo >= (uint)region.SceneInfo.SceneTypes.Count)
+                    continue;
+
+                var scenes = region.SceneInfo.SceneTypes[(int)sceneInfo].Scenes;
 
                 if (scenes.Count == 0)
                     continue;
@@ -548,9 +570,12 @@ namespace ACE.Physics.Common
                         var pos = new WorldPosition(Id, WorldFrame.Identity);
                         pos.Frame.Origin = loc;
 
-                        LandDefs.AdjustToOutside(ref pos);
+                        // the cell is looked for with an adjusted copy; the point stays as it was worked out
+                        var cellId = Id;
+                        var adjusted = loc;
+                        LandDefs.AdjustToOutside(ref cellId, ref adjusted);
 
-                        var cell = GetLandCell(pos.Cell);
+                        var cell = GetLandCell(cellId);
 
                         if (cell == null || cell.HasBuilding)
                             continue;
@@ -571,6 +596,10 @@ namespace ACE.Physics.Common
                             pos.Frame = ScenePlacement.RotateObj(obj, globalCellX, globalCellY, j, pos.Frame.Origin);
 
                         var physicsObj = PhysicsObj.MakeObject(World, obj.ObjId, 0, false);
+
+                        if (physicsObj == null)
+                            continue;
+
                         physicsObj.DatObject = true;
                         physicsObj.SetInitialFrame(pos.Frame);
 

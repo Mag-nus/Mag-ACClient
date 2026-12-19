@@ -10,8 +10,8 @@ namespace ACE.Physics.Common
 {
     public struct Sphere : IEquatable<Sphere>
     {
-        private const float ThresholdMed = 1.0f / 3.0f;
-        private const float ThresholdHigh = 2.0f / 3.0f;
+        private const double ThresholdMed = 0.333333;
+        private const double ThresholdHigh = 0.666667;
 
         public Vector3 Center;
         public float Radius;
@@ -49,11 +49,14 @@ namespace ACE.Physics.Common
             if (distSq > radsum * radsum)
                 return Quadrant.None;
 
+            if (Math.Abs(center.Z) > radsum)
+                return Quadrant.None;
+
             var hitLoc = targetPos.LocalToLocal(attackPos, Vector3.Zero);
 
-            var quadrant = hitLoc.X <= 0.0f ? Quadrant.Left : Quadrant.Right;
+            var quadrant = hitLoc.X >= 0.0f ? Quadrant.Right : Quadrant.Left;
 
-            quadrant |= hitLoc.Y > 0.0f ? Quadrant.Front : Quadrant.Back;
+            quadrant |= hitLoc.Y >= 0.0f ? Quadrant.Front : Quadrant.Back;
 
             if (attackHeight < targetHeight * ThresholdMed)
                 quadrant |= Quadrant.Low;
@@ -123,9 +126,9 @@ namespace ACE.Physics.Common
 
             var cDist = Math.Sqrt(nonCollideB);
             if (similar - cDist < 0)
-                return -1 * (cDist + similar) / distSq;
+                return (cDist + similar) / distSq;
             else
-                return -1 * (similar - cDist) / distSq;
+                return (similar - cDist) / distSq;
         }
 
         public readonly bool Intersects(in Sphere sphere)
@@ -329,7 +332,9 @@ namespace ACE.Physics.Common
             {
                 var blockOffset = WorldPosition.GetBlockOffset(path.CurPos.Cell, path.CheckPos.Cell);
                 var checkOffset = checkPos.Center - gCenter + blockOffset;
-                var collisionTime = FindTimeOfCollision(checkOffset, globalOffset, radsum + PhysicsGlobals.Epsilon);
+                radsum += PhysicsGlobals.Epsilon;
+
+                var collisionTime = FindTimeOfCollision(checkOffset, globalOffset, radsum);
 
                 if (collisionTime < PhysicsGlobals.Epsilon || collisionTime > 1.0f)
                     return TransitionState.Collided;
@@ -340,7 +345,7 @@ namespace ACE.Physics.Common
                 var collisionNormal = oldDisp * invRad;
 
                 collisions.SetCollisionNormal(collisionNormal);
-                path.AddOffsetToCheckPos(oldDisp);
+                path.AddOffsetToCheckPos(collisionOffset);
 
                 return TransitionState.Adjusted;
             }
