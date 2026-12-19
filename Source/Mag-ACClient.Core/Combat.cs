@@ -42,6 +42,8 @@ namespace Mag_ACClient.Core
         private uint selectedId;
         private float? selectedHealth;
         private int kills;
+        private long commenceCount;
+        private long doneCount;
 
         internal Combat(ClientSession session, ObjectTable objects, CharacterState character)
         {
@@ -116,6 +118,16 @@ namespace Mag_ACClient.Core
         public int Kills => Volatile.Read(ref kills);
 
         /// <summary>
+        /// Increments on each server CombatCommenceAttack (0x01B8) event.
+        /// </summary>
+        public long CommenceCount => Volatile.Read(ref commenceCount);
+
+        /// <summary>
+        /// Increments on each server AttackDone (0x01A7) event.
+        /// </summary>
+        public long DoneCount => Volatile.Read(ref doneCount);
+
+        /// <summary>
         /// The creature the client last asked the server to keep it told about, or 0.
         /// </summary>
         public uint SelectedId
@@ -184,6 +196,30 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Toggles between peace mode and the default combat mode for what the character wields.
+        /// retail: ClientCombatSystem::ToggleCombatMode (`~` key and toolbar stance button)
+        /// </summary>
+        public string ToggleMode()
+        {
+            if (Mode != CombatMode.NonCombat)
+                return SetMode(CombatMode.NonCombat);
+
+            var target = GetDefaultMode();
+            if (target == CombatMode.NonCombat)
+            {
+                string heldName = null;
+                foreach (var item in objects.GetWielded(objects.PlayerId))
+                    if ((item.WieldLocation & EquipMask.Held) != 0)
+                        heldName = item.Name;
+                return heldName != null
+                    ? $"You can't enter combat mode while wielding the {heldName}"
+                    : "You can't enter combat mode right now";
+            }
+
+            return SetMode(target);
+        }
+
+        /// <summary>
         /// Changes the character's combat mode, and tells the server.
         /// Returns null, or what the retail client tells its player when it won't.
         /// The retail client also puts the change off while its character is still moving into place.
@@ -195,6 +231,7 @@ namespace Mag_ACClient.Core
             if (newMode != CombatMode.NonCombat && newMode != CombatMode.Melee && newMode != CombatMode.Missile && newMode != CombatMode.Magic)
                 throw new ArgumentOutOfRangeException(nameof(newMode));
 
+            bool cancelActive;
             lock (gate)
             {
                 if (newMode == mode)
@@ -206,8 +243,13 @@ namespace Mag_ACClient.Core
                 if (session.IsTeleporting)
                     return "You can't enter combat mode while in portal space";
 
+                cancelActive = pending != null || repeating;
+                repeating = false;
                 mode = newMode;
             }
+
+            if (cancelActive)
+                session.SendAction(new GameActionCancelAttack());
 
             session.SendAction(new GameActionChangeCombatMode(newMode));
             return null;
@@ -250,6 +292,40 @@ namespace Mag_ACClient.Core
             }
 
             session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, power));
+            return request.Task;
+        }
+
+        /// <summary>
+        /// Fires a targeted missile attack with full busy/auto-repeat tracking matching melee attacks.
+        /// retail: ClientCombatSystem::ExecuteAttack -> GameActionTargetedMissileAttack (0x000A)
+        /// </summary>
+        public Task<AttackResult> FireMissileAsync(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 0.5f)
+        {
+            if (!(accuracyLevel >= 0 && accuracyLevel <= 1))
+                throw new ArgumentOutOfRangeException(nameof(accuracyLevel));
+
+            TaskCompletionSource<AttackResult> request;
+            var repeats = RepeatsAttacks;
+
+            lock (gate)
+            {
+                if (mode != CombatMode.Missile)
+                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in missile mode."));
+
+                if (!objects.TryGet(targetId, out var target) || (target.Weenie.Type & ItemType.Creature) == 0)
+                    return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
+
+                if (pending != null)
+                    return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
+
+                request = pending = new TaskCompletionSource<AttackResult>(async);
+                awaitingDone = true;
+                repeating = repeats;
+                hits = 0;
+                evaded = 0;
+            }
+
+            session.SendAction(new GameActionTargetedMissileAttack(targetId, height, accuracyLevel));
             return request.Task;
         }
 
@@ -352,6 +428,15 @@ namespace Mag_ACClient.Core
 
                     break;
 
+                case GameEventType.CombatCommenceAttack:
+                    lock (gate)
+                    {
+                        if (pending != null || repeating)
+                            awaitingDone = true;
+                    }
+                    Interlocked.Increment(ref commenceCount);
+                    break;
+
                 case GameEventType.AttackDone:
                     if (message.TryReadEvent(out GameEventAttackDone done))
                         OnAttackDone(done.Error);
@@ -385,6 +470,8 @@ namespace Mag_ACClient.Core
                 selectedId = 0;
                 selectedHealth = null;
                 kills = 0;
+                commenceCount = 0;
+                doneCount = 0;
             }
         }
 
@@ -393,6 +480,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void OnAttackDone(WeenieError error)
         {
+            Interlocked.Increment(ref doneCount);
             TaskCompletionSource<AttackResult> request;
             bool cancel;
             int landed;
@@ -448,6 +536,27 @@ namespace Mag_ACClient.Core
         public void FireMissile(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 1.0f)
         {
             session.SendAction(new GameActionTargetedMissileAttack(targetId, height, Math.Clamp(accuracyLevel, 0f, 1f)));
+        }
+
+        /// <summary>
+        /// Re-sends the attack action with an updated desired-power slider value on AttackDone while auto-repeating (retail combat.rs:1770-1781).
+        /// </summary>
+        public void SendRepeatPowerUpdate(uint targetId, AttackHeight height, float power)
+        {
+            CombatMode currentMode;
+            lock (gate)
+            {
+                if (pending == null || !repeating || awaitingDone)
+                    return;
+                currentMode = mode;
+                awaitingDone = true;
+            }
+
+            var clamped = Math.Clamp(power, 0f, 1f);
+            if (currentMode == CombatMode.Melee)
+                session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, clamped));
+            else if (currentMode == CombatMode.Missile)
+                session.SendAction(new GameActionTargetedMissileAttack(targetId, height, clamped));
         }
 
         /// <summary>

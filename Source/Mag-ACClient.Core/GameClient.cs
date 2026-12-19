@@ -158,6 +158,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Updates a single character option on the server and immediately reflects it in <see cref="Character"/>.
+        /// retail: PlayerModule::SetOption -> GameActionSetSingleCharacterOption (0x0005)
+        /// </summary>
+        public void SetCharacterOption(ACE.Entity.Enum.CharacterOption option, bool value)
+        {
+            Session.SendAction(new GameActionSetSingleCharacterOption(option, value));
+            Character.SetOption(option, value);
+        }
+
+        /// <summary>
         /// Sets a toolbar shortcut slot on the server and updates <see cref="Character"/>.
         /// retail: PlayerModule::AddShortCut -> GameActionAddShortCut (0x019C)
         /// </summary>

@@ -56,6 +56,8 @@ namespace Mag_ACClient.Core
 
         private uint characterId;
         private GameEventPlayerDescription? description;
+        private CharacterOptions1? options1Override;
+        private CharacterOptions2? options2Override;
         private long version;
         private long staleUpdates;
 
@@ -174,7 +176,7 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return description?.Options.Options1 ?? DefaultOptions1;
+                    return options1Override ?? description?.Options.Options1 ?? DefaultOptions1;
             }
         }
 
@@ -187,8 +189,32 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return description?.Options.Options2 ?? DefaultOptions2;
+                    return options2Override ?? description?.Options.Options2 ?? DefaultOptions2;
             }
+        }
+
+        internal void SetOption(CharacterOption option, bool value)
+        {
+            var opt1 = option.GetCharacterOptions1Attribute();
+            var opt2 = option.GetCharacterOptions2Attribute();
+            if (opt1 == null && opt2 == null)
+                return;
+
+            lock (gate)
+            {
+                if (opt1 != null)
+                {
+                    var cur = options1Override ?? description?.Options.Options1 ?? DefaultOptions1;
+                    options1Override = value ? cur | opt1.Option : cur & ~opt1.Option;
+                }
+                if (opt2 != null)
+                {
+                    var cur = options2Override ?? description?.Options.Options2 ?? DefaultOptions2;
+                    options2Override = value ? cur | opt2.Option : cur & ~opt2.Option;
+                }
+            }
+
+            Interlocked.Increment(ref version);
         }
 
         /// <summary>
@@ -296,6 +322,8 @@ namespace Mag_ACClient.Core
             {
                 characterId = newCharacterId;
                 description = null;
+                options1Override = null;
+                options2Override = null;
                 sequences.Clear();
                 ClearValues();
             }
@@ -407,6 +435,8 @@ namespace Mag_ACClient.Core
                     return;
 
                 description = described;
+                options1Override = null;
+                options2Override = null;
                 ClearValues();
 
                 foreach (var pair in described.Ints ?? [])
