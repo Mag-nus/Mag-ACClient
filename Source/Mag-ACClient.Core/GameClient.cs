@@ -254,6 +254,92 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Sets or clears the inscription text on an inscribable item (0x00BF).
+        /// retail: Item_SetInscription
+        /// </summary>
+        public void SetInscription(uint objectId, string text)
+        {
+            if (objectId == 0)
+                return;
+
+            Session.SendAction(new GameActionSetInscription(objectId, text ?? string.Empty));
+        }
+
+        /// <summary>
+        /// Purchases one or more items from a vendor (0x005F).
+        /// retail: Vendor_Buy
+        /// </summary>
+        public void BuyFromVendor(uint vendorId, IReadOnlyList<ItemProfile> items, uint alternateCurrencyId = 0)
+        {
+            if (vendorId == 0 || items == null || items.Count == 0)
+                return;
+
+            Session.SendAction(new GameActionBuy(vendorId, items, alternateCurrencyId));
+        }
+
+        /// <summary>
+        /// Sells one or more items to a vendor (0x0060).
+        /// retail: Vendor_Sell
+        /// </summary>
+        public void SellToVendor(uint vendorId, IReadOnlyList<ItemProfile> items)
+        {
+            if (vendorId == 0 || items == null || items.Count == 0)
+                return;
+
+            Session.SendAction(new GameActionSell(vendorId, items));
+        }
+
+        /// <summary>
+        /// Requests a book's metadata and page list (0x00AA).
+        /// retail: Book_Data
+        /// </summary>
+        public void RequestBookData(uint bookId)
+        {
+            if (bookId != 0)
+                Session.SendAction(new GameActionBookData(bookId));
+        }
+
+        /// <summary>
+        /// Requests the text of a 0-based page of a book (0x00AE).
+        /// retail: Book_PageData
+        /// </summary>
+        public void RequestBookPage(uint bookId, int pageIndex)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                Session.SendAction(new GameActionBookPageData(bookId, pageIndex));
+        }
+
+        /// <summary>
+        /// Appends a new blank page to an editable book (0x00AC).
+        /// retail: Book_AddPage
+        /// </summary>
+        public void AddBookPage(uint bookId)
+        {
+            if (bookId != 0)
+                Session.SendAction(new GameActionBookAddPage(bookId));
+        }
+
+        /// <summary>
+        /// Deletes a 0-based page from an editable book (0x00AD).
+        /// retail: Book_DeletePage
+        /// </summary>
+        public void DeleteBookPage(uint bookId, int pageIndex)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                Session.SendAction(new GameActionBookDeletePage(bookId, pageIndex));
+        }
+
+        /// <summary>
+        /// Saves edited text for a 0-based page of a book (0x00AB).
+        /// retail: Book_ModifyPage
+        /// </summary>
+        public void ModifyBookPage(uint bookId, int pageIndex, string text)
+        {
+            if (bookId != 0 && pageIndex >= 0)
+                Session.SendAction(new GameActionBookModifyPage(bookId, pageIndex, text ?? string.Empty));
+        }
+
+        /// <summary>
         /// Examines an object, and returns what the server tells about it.
         /// How much that is depends on how well the character's appraisal goes; <see cref="GameEventIdentifyObjectResponse.Success"/> says whether it did.
         /// A server may not answer for an object it doesn't know, so pass a way to give up.

@@ -13,7 +13,6 @@ namespace Mag_ACClient.Core
     /// The character's trade with another player: who it is with, what each side offers, and who has accepted.
     /// The server says all of it, and the client keeps it because accepting sends the whole trade back for the server to check against its own.
     /// It is what the retail client's trade holds, which isn't always what its trade window shows.
-    /// Opening a trade, offering items and declining aren't here yet.
     /// retail: ClientTradeSystem, Trade
     /// </summary>
     public sealed class Trade
@@ -34,11 +33,17 @@ namespace Mag_ACClient.Core
         private bool isInitiator;
         private bool accepted;
         private bool partnerAccepted;
+        private long version;
+        private long acceptanceClearedVersion;
 
         internal Trade(ClientSession session)
         {
             this.session = session;
         }
+
+        public long Version => Interlocked.Read(ref version);
+
+        public long AcceptanceClearedVersion => Interlocked.Read(ref acceptanceClearedVersion);
 
         /// <summary>
         /// Who the character is trading with, or 0 when no trade is open.
@@ -91,6 +96,94 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Opens a secure trade negotiation with another player (0x01F6).
+        /// retail: ClientTradeSystem::OpenTradeNegotiations
+        /// </summary>
+        public bool Open(uint targetPartnerId)
+        {
+            if (targetPartnerId == 0 || targetPartnerId == session.CharacterId || session.State != ClientSessionState.InWorld)
+                return false;
+
+            lock (gate)
+            {
+                if (partnerId != 0)
+                    return false;
+            }
+
+            session.SendAction(new GameActionOpenTradeNegotiations(targetPartnerId));
+            return true;
+        }
+
+        /// <summary>
+        /// Closes the current secure trade negotiation (0x01F7).
+        /// retail: ClientTradeSystem::CloseTradeNegotiations
+        /// </summary>
+        public bool Close()
+        {
+            lock (gate)
+            {
+                if (partnerId == 0 || session.State != ClientSessionState.InWorld)
+                    return false;
+            }
+
+            session.SendAction(new GameActionCloseTradeNegotiations());
+            return true;
+        }
+
+        /// <summary>
+        /// Offers an owned item in the current trade at the given slot (0x01F8).
+        /// retail: ClientTradeSystem::AddToTrade
+        /// </summary>
+        public bool AddItem(uint objectId, uint slot = 0)
+        {
+            if (objectId == 0)
+                return false;
+
+            lock (gate)
+            {
+                if (partnerId == 0 || session.State != ClientSessionState.InWorld || ownItems.Contains(objectId) || partnerItems.Contains(objectId))
+                    return false;
+            }
+
+            session.SendAction(new GameActionAddToTrade(objectId, slot));
+            return true;
+        }
+
+        /// <summary>
+        /// Withdraws acceptance of the current trade without closing it (0x01FB).
+        /// retail: ClientTradeSystem::DeclineTrade
+        /// </summary>
+        public bool Decline()
+        {
+            lock (gate)
+            {
+                if (partnerId == 0 || session.State != ClientSessionState.InWorld)
+                    return false;
+                accepted = false;
+            }
+
+            session.SendAction(new GameActionDeclineTrade());
+            Interlocked.Increment(ref version);
+            return true;
+        }
+
+        /// <summary>
+        /// Clears all offered items from both sides of the trade (0x0204).
+        /// retail: ClientTradeSystem::ResetTrade
+        /// </summary>
+        public bool ResetTrade()
+        {
+            lock (gate)
+            {
+                if (partnerId == 0 || session.State != ClientSessionState.InWorld)
+                    return false;
+            }
+
+            session.SendAction(new GameActionResetTrade());
+            return true;
+        }
+
+        /// <summary>
         /// Accepts what the two sides offer, and returns whether there was a trade to accept.
         /// The trade goes through when both have accepted, and the server says so.
         /// The retail client's trade window first compares its own lists with the trade's, and tells the server when they differ.
@@ -116,6 +209,7 @@ namespace Mag_ACClient.Core
             }
 
             session.SendAction(new GameActionAcceptTrade(trade));
+            Interlocked.Increment(ref version);
             return true;
         }
 
@@ -157,6 +251,8 @@ namespace Mag_ACClient.Core
                         else if (update.Side == TradeSide.Partner)
                             Add(partnerItems, ownItems, update.ItemId, update.Position);
 
+                        accepted = false;
+                        partnerAccepted = false;
                         break;
 
                     // retail: ClientTradeSystem::Handle_Trade__Recv_RemoveFromTrade
@@ -166,6 +262,8 @@ namespace Mag_ACClient.Core
                         else if (update.Side == TradeSide.Partner)
                             partnerItems.Remove(update.ItemId);
 
+                        accepted = false;
+                        partnerAccepted = false;
                         break;
 
                     // retail: ClientTradeSystem::Handle_Trade__Recv_AcceptTrade
@@ -201,9 +299,12 @@ namespace Mag_ACClient.Core
                     // Nothing the trade holds changes: in the retail client only the trade window empties.
                     // retail: ClientTradeSystem::Handle_Trade__Recv_ClearTradeAcceptance
                     case TradeUpdateKind.AcceptanceCleared:
+                        Interlocked.Increment(ref acceptanceClearedVersion);
                         break;
                 }
             }
+
+            Interlocked.Increment(ref version);
         }
 
         /// <summary>
@@ -219,6 +320,8 @@ namespace Mag_ACClient.Core
                 stamp = 0;
                 isInitiator = false;
             }
+
+            Interlocked.Increment(ref version);
         }
 
         /// <summary>
