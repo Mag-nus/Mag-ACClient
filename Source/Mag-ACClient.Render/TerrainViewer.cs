@@ -694,6 +694,15 @@ void main()
                 return;
             }
 
+            if (options.Hud != null && options.Hud.HasActiveConfirmation)
+            {
+                if (key == Key.Enter)
+                    options.Hud.HandleChar('\r');
+                else if (key == Key.Escape)
+                    options.Hud.HandleChar('\x1B');
+                return;
+            }
+
             if (options.Hud != null && options.Hud.ChatFocused)
             {
                 if (key == Key.Enter)
@@ -1587,6 +1596,11 @@ void main()
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
             var (mx, my) = ToFramebufferPoint(point);
+            if (options.Hud != null)
+            {
+                var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                options.Hud.ShiftHeld = kb != null && (kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight));
+            }
             ActiveScreen?.HandleMouseMove(mx, my);
 
             if (rightMouseDown && !rightDragActive && Vector2.DistanceSquared(point, rightPressPos) >= 16f)
@@ -1639,7 +1653,7 @@ void main()
         {
             elapsedSeconds += deltaTime;
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-            var chatFocused = options.Hud != null && options.Hud.ChatFocused;
+            var chatFocused = options.Hud != null && (options.Hud.ChatFocused || options.Hud.HasActiveConfirmation);
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {

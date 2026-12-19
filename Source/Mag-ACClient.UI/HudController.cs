@@ -33,6 +33,16 @@ namespace Mag_ACClient.UI
 
     public readonly record struct RadarBlip(float DeltaX, float DeltaY, UiColor Color);
 
+    public readonly record struct HudConfirmationRequest(ConfirmationType Type, uint ContextId, string Text);
+
+    public sealed class HudScreenNotice
+    {
+        public string Text { get; init; }
+        public UiColor Color { get; init; }
+        public double RemainingSeconds { get; set; }
+        public double TotalSeconds { get; init; }
+    }
+
     /// <summary>
     /// Mounts the retail End-of-Retail floaty HUD LayoutDescs (Vitals 0x2100006C, Radar 0x21000074, Chat 0x2100006F, Toolbar 0x21000070, Panels 0x2100006E)
     /// and binds live game state and input to their child elements.
@@ -206,6 +216,17 @@ namespace Mag_ACClient.UI
         private UiElement draggingElement;
         private int dragOffsetX;
         private int dragOffsetY;
+        private UiElement hoveredElement;
+        private uint hoveredSavedState;
+        private UiElement pressedElement;
+        private uint pressedSavedState;
+        private int lastMouseX;
+        private int lastMouseY;
+        private double hoverIdleSeconds;
+        private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
+        private readonly List<HudConfirmationRequest> confirmationQueue = new List<HudConfirmationRequest>();
+        private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
+        private bool draggedThisGesture;
         private int chatScroll;
         private int viewportWidth = 1280;
         private int viewportHeight = 720;
@@ -215,7 +236,17 @@ namespace Mag_ACClient.UI
         public ClientFeatureFlags Flags { get; }
         public bool RetailLayoutsLoaded { get; }
         public bool LockUi { get; set; } = true;
+        public bool ShiftHeld { get; set; }
+        public bool ShowTooltips { get; set; } = true;
+        public float DefaultTooltipDelay { get; set; } = 0.25f;
+        public string WorldHoverTooltip { get; set; }
         public bool ChatFocused { get; set; }
+        public bool HasActiveConfirmation => confirmationQueue.Count > 0;
+        public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
+        public string ActiveTooltipText { get; private set; }
+        public Action<ConfirmationType, uint, bool> ConfirmationResponded { get; set; }
+        public Action LockUiChanged { get; set; }
+        public Action LayoutChanged { get; set; }
         public string CharacterName { get; set; } = "Character";
         public int BurdenPercent { get; set; }
         public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
@@ -252,7 +283,8 @@ namespace Mag_ACClient.UI
                 AuthoredWidth = 800,
                 AuthoredHeight = 600,
                 RightEdge = 1,
-                BottomEdge = 1
+                BottomEdge = 1,
+                MouseVisible = false
             };
 
             if (loadRetailLayouts && TryMountRetailHud())
@@ -327,15 +359,9 @@ namespace Mag_ACClient.UI
                 if (radarLockBtn != null)
                 {
                     radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
-                    radarLockBtn.Clicked = _ =>
-                    {
-                        LockUi = !LockUi;
-                        radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
-                        root.ApplyFloatyLockState(LockUi);
-                        var drag = radar.FindById(RadarDragId);
-                        if (drag != null)
-                            drag.Visible = !LockUi;
-                    };
+                    if (string.IsNullOrEmpty(radarLockBtn.TooltipText))
+                        radarLockBtn.TooltipText = "Lock / Unlock UI";
+                    radarLockBtn.Clicked = _ => SetLockUi(!LockUi);
                 }
                 var disc = radar.FindById(RadarDiscId);
                 if (disc != null)
@@ -411,7 +437,18 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
                 var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
                 if (examineBtn != null)
+                {
+                    if (string.IsNullOrEmpty(examineBtn.TooltipText))
+                        examineBtn.TooltipText = "Examine Selected (E)";
                     examineBtn.Clicked = _ => ExamineTargetRequested?.Invoke();
+                }
+                AssignDefaultTooltip(toolbar, TabInventoryId, "Inventory");
+                AssignDefaultTooltip(toolbar, TabCharId, "Character / Paperdoll");
+                AssignDefaultTooltip(toolbar, TabMagicId, "Spellbook");
+                AssignDefaultTooltip(toolbar, TabJournalId, "Quest Journal");
+                AssignDefaultTooltip(toolbar, TabMapId, "Map");
+                AssignDefaultTooltip(toolbar, TabOptionsId, "Options");
+                AssignDefaultTooltip(toolbar, TabSocialId, "Social / Fellowship");
                 root.AddChild(toolbar);
             }
 
@@ -864,14 +901,177 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        public void SetLockUi(bool locked)
+        {
+            RestoreHoverState();
+            LockUi = locked;
+            if (radarLockBtn != null)
+                radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
+            root.ApplyFloatyLockState(LockUi);
+            var drag = radarPanel?.FindById(RadarDragId);
+            if (drag != null)
+                drag.Visible = !LockUi;
+            LockUiChanged?.Invoke();
+        }
+
+        public void AddScreenNotice(string text, UiColor? color = null, double durationSeconds = 5.0)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            var dur = Math.Max(0.5, durationSeconds);
+            screenNotices.Add(new HudScreenNotice
+            {
+                Text = text.Trim(),
+                Color = color ?? new UiColor(255, 232, 145, 255),
+                RemainingSeconds = dur,
+                TotalSeconds = dur
+            });
+            while (screenNotices.Count > 5)
+                screenNotices.RemoveAt(0);
+        }
+
+        public void ShowConfirmation(ConfirmationType type, uint contextId, string text) =>
+            confirmationQueue.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim()));
+
+        public void CancelConfirmation(ConfirmationType type, uint contextId)
+        {
+            for (var i = confirmationQueue.Count - 1; i >= 0; i--)
+                if (confirmationQueue[i].Type == type && (contextId == 0 || confirmationQueue[i].ContextId == contextId))
+                    confirmationQueue.RemoveAt(i);
+        }
+
+        public void RespondToConfirmation(bool accepted)
+        {
+            if (confirmationQueue.Count == 0)
+                return;
+
+            var req = confirmationQueue[0];
+            confirmationQueue.RemoveAt(0);
+            ConfirmationResponded?.Invoke(req.Type, req.ContextId, accepted);
+        }
+
+        /// <summary>
+        /// Advances tooltip hover delay/expiry (delay..delay+10s) and screen-notice fade timers.
+        /// </summary>
+        public void Update(double dt)
+        {
+            if (dt <= 0.0)
+                return;
+
+            for (var i = screenNotices.Count - 1; i >= 0; i--)
+            {
+                screenNotices[i].RemainingSeconds -= dt;
+                if (screenNotices[i].RemainingSeconds <= 0.0)
+                    screenNotices.RemoveAt(i);
+            }
+
+            if (draggingElement != null || pressedElement != null || HasActiveConfirmation || !ShowTooltips)
+            {
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+                return;
+            }
+
+            hoverIdleSeconds += dt;
+            var tipElement = FindTooltipElement(hoveredElement);
+            var tipText = tipElement != null ? tipElement.TooltipText : hoveredElement == null ? WorldHoverTooltip : null;
+            var delay = tipElement != null ? tipElement.TooltipDelay : DefaultTooltipDelay;
+            if (!string.IsNullOrEmpty(tipText) && hoverIdleSeconds >= delay && hoverIdleSeconds <= delay + 10.0)
+                ActiveTooltipText = tipText;
+            else
+                ActiveTooltipText = null;
+        }
+
+        public void ApplyPreferences(ClientPreferencesStore prefs)
+        {
+            if (prefs == null)
+                return;
+
+            ShowTooltips = prefs.ShowTooltips;
+            DefaultTooltipDelay = prefs.TooltipDelay;
+            SetLockUi(prefs.LockUi);
+            ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"));
+            ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
+            ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"));
+        }
+
+        public void SavePreferences(ClientPreferencesStore prefs)
+        {
+            if (prefs == null)
+                return;
+
+            prefs.LockUi = LockUi;
+            prefs.ShowTooltips = ShowTooltips;
+            prefs.TooltipDelay = DefaultTooltipDelay;
+            SavePanelPos(prefs, "Vitals", vitalsPanel);
+            SavePanelPos(prefs, "Radar", radarPanel);
+            SavePanelPos(prefs, "Chat", chatPanel);
+        }
+
+        private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos)
+        {
+            if (panel == null || pos == null)
+                return;
+
+            var maxX = Math.Max(0, viewportWidth - Math.Max(panel.Bounds.Width, panel.AuthoredWidth));
+            var maxY = Math.Max(0, viewportHeight - Math.Max(panel.Bounds.Height, panel.AuthoredHeight));
+            panel.LeftEdge = 1;
+            panel.TopEdge = 1;
+            panel.RightEdge = 0;
+            panel.BottomEdge = 0;
+            panel.AuthoredX = Math.Clamp(pos.Value.X, 0, maxX);
+            panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
+            userMovedPanels.Add(panel);
+        }
+
+        private void SavePanelPos(ClientPreferencesStore prefs, string key, UiElement panel)
+        {
+            if (panel != null && userMovedPanels.Contains(panel) && panel.Bounds.Width > 0)
+                prefs.SetPanelPosition(key, panel.Bounds.X, panel.Bounds.Y);
+        }
+
+        private static void AssignDefaultTooltip(UiElement parent, uint elementId, string text)
+        {
+            var el = parent.FindById(elementId);
+            if (el != null && string.IsNullOrEmpty(el.TooltipText))
+                el.TooltipText = text;
+        }
+
+        private static UiElement FindTooltipElement(UiElement start)
+        {
+            for (var cur = start; cur != null; cur = cur.Parent)
+                if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.TooltipText))
+                    return cur;
+            return null;
+        }
+
         public bool ContainsPoint(int x, int y)
         {
+            if (HasActiveConfirmation)
+                return true;
+
             var hit = root.HitTest(x, y);
             return hit != null && hit != root;
         }
 
         public bool HandleMouseDown(int x, int y)
         {
+            lastMouseX = x;
+            lastMouseY = y;
+            hoverIdleSeconds = 0.0;
+            ActiveTooltipText = null;
+
+            if (HasActiveConfirmation)
+            {
+                ComputeConfirmationRects(out _, out var yesRect, out var noRect);
+                if (yesRect.Contains(x, y))
+                    RespondToConfirmation(true);
+                else if (noRect.Contains(x, y))
+                    RespondToConfirmation(false);
+                return true;
+            }
+
             var hit = root.HitTest(x, y);
             if (hit == null || hit == root)
             {
@@ -888,51 +1088,149 @@ namespace Mag_ACClient.UI
             for (var cur = hit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
-                    cur.Clicked(cur);
+                    if (cur.HasPressedState)
+                    {
+                        RestoreHoverState();
+                        pressedElement = cur;
+                        pressedSavedState = cur.StateId;
+                        var pressedState = cur.StateId >= UiElement.StateSelected && cur.StateId <= UiElement.StateSelectedPressed
+                            ? UiElement.StateSelectedPressed
+                            : UiElement.StatePressed;
+                        if (cur.HasState(pressedState))
+                            cur.SetState(pressedState);
+                    }
+                    else
+                        cur.Clicked(cur);
                     break;
                 }
 
-            if (!LockUi)
-            {
+            if (!LockUi && pressedElement == null)
                 for (var cur = hit; cur != null; cur = cur.Parent)
                     if (cur.Draggable)
                     {
                         draggingElement = cur;
+                        draggedThisGesture = false;
                         dragOffsetX = x - cur.Bounds.X;
                         dragOffsetY = y - cur.Bounds.Y;
                         break;
                     }
-            }
             return true;
         }
 
         public void HandleMouseUp()
         {
+            var finishedDrag = draggingElement != null && draggedThisGesture;
             draggingElement = null;
+            draggedThisGesture = false;
+            if (finishedDrag)
+                LayoutChanged?.Invoke();
+
+            if (pressedElement == null)
+                return;
+
+            var target = pressedElement;
+            var savedState = pressedSavedState;
+            pressedElement = null;
+            if (target.HasState(savedState))
+                target.SetState(savedState);
+            if (target.Visible && target.Enabled && target.Bounds.Contains(lastMouseX, lastMouseY))
+                target.Clicked?.Invoke(target);
         }
 
         public void HandleMouseMove(int x, int y)
         {
-            if (draggingElement == null)
-                return;
-
-            var dx = (x - dragOffsetX) - draggingElement.Bounds.X;
-            var dy = (y - dragOffsetY) - draggingElement.Bounds.Y;
-            if (draggingElement.LeftEdge == 3)
+            if (Math.Abs(x - lastMouseX) >= 2 || Math.Abs(y - lastMouseY) >= 2)
             {
-                draggingElement.AuthoredX = draggingElement.Bounds.X;
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+            }
+            lastMouseX = x;
+            lastMouseY = y;
+
+            if (draggingElement != null)
+            {
+                var targetX = x - dragOffsetX;
+                var targetY = y - dragOffsetY;
+                if (ShiftHeld)
+                {
+                    targetX = (int)Math.Round(targetX / 10.0) * 10;
+                    targetY = (int)Math.Round(targetY / 10.0) * 10;
+                }
+
+                var maxX = Math.Max(0, viewportWidth - draggingElement.Bounds.Width);
+                var maxY = Math.Max(0, viewportHeight - draggingElement.Bounds.Height);
+                targetX = Math.Clamp(targetX, 0, maxX);
+                targetY = Math.Clamp(targetY, 0, maxY);
+
                 draggingElement.LeftEdge = 1;
                 draggingElement.RightEdge = 0;
-            }
-            if (draggingElement.TopEdge == 3)
-            {
-                draggingElement.AuthoredY = draggingElement.Bounds.Y;
                 draggingElement.TopEdge = 1;
                 draggingElement.BottomEdge = 0;
+                draggingElement.AuthoredX = targetX;
+                draggingElement.AuthoredY = targetY;
+                userMovedPanels.Add(draggingElement);
+                draggedThisGesture = true;
+                Layout(viewportWidth, viewportHeight);
+                return;
             }
-            draggingElement.AuthoredX += dx;
-            draggingElement.AuthoredY += dy;
-            Layout(viewportWidth, viewportHeight);
+
+            if (pressedElement != null)
+            {
+                var inside = pressedElement.Bounds.Contains(x, y);
+                var isSelected = pressedSavedState >= UiElement.StateSelected && pressedSavedState <= UiElement.StateSelectedPressed;
+                var targetState = inside
+                    ? (isSelected ? UiElement.StateSelectedPressed : UiElement.StatePressed)
+                    : (isSelected ? UiElement.StateSelectedHover : UiElement.StateHover);
+                if (pressedElement.HasState(targetState))
+                    pressedElement.SetState(targetState);
+                else if (!inside && pressedElement.HasState(pressedSavedState))
+                    pressedElement.SetState(pressedSavedState);
+                return;
+            }
+
+            if (HasActiveConfirmation)
+                return;
+
+            var hit = root.HitTest(x, y);
+            if (hit == root)
+                hit = null;
+            var hoverTarget = FindHoverTarget(hit);
+            if (!ReferenceEquals(hoverTarget, hoveredElement))
+            {
+                RestoreHoverState();
+                hoveredElement = hoverTarget;
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+                if (hoveredElement != null)
+                {
+                    var hoverState = hoveredElement.StateId >= UiElement.StateSelected && hoveredElement.StateId <= UiElement.StateSelectedPressed
+                        ? UiElement.StateSelectedHover
+                        : UiElement.StateHover;
+                    if (hoveredElement.HasState(hoverState))
+                    {
+                        hoveredSavedState = hoveredElement.StateId;
+                        hoveredElement.SetState(hoverState);
+                    }
+                    else
+                        hoveredSavedState = 0;
+                }
+            }
+        }
+
+        private static UiElement FindHoverTarget(UiElement leaf)
+        {
+            for (var cur = leaf; cur != null; cur = cur.Parent)
+                if (cur.HasState(UiElement.StateHover) || cur.HasState(UiElement.StateSelectedHover) || cur.Clicked != null)
+                    return cur;
+            return leaf;
+        }
+
+        private void RestoreHoverState()
+        {
+            if (hoveredElement != null && hoveredSavedState != 0 && hoveredElement.HasState(hoveredSavedState))
+                hoveredElement.SetState(hoveredSavedState);
+            hoveredElement = null;
+            hoveredSavedState = 0;
         }
 
         public bool HandleScroll(int x, int y, int delta)
@@ -952,6 +1250,15 @@ namespace Mag_ACClient.UI
 
         public bool HandleChar(char c)
         {
+            if (HasActiveConfirmation)
+            {
+                if (c == '\r' || c == '\n')
+                    RespondToConfirmation(true);
+                else if (c == '\x1B')
+                    RespondToConfirmation(false);
+                return true;
+            }
+
             if (!ChatFocused)
                 return false;
 
@@ -1009,8 +1316,93 @@ namespace Mag_ACClient.UI
             }
 
             currentFontResolver = ResolveFont;
+            var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
             UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
-            root.EmitDraws(list, getTextureSize, ResolveFont, new UiRect(0, 0, viewportWidth, viewportHeight));
+            root.EmitDraws(list, getTextureSize, ResolveFont, fullClip);
+
+            var overlayFont = ResolveFont(DefaultFontId);
+            DrawScreenNotices(list, overlayFont, fullClip);
+            if (HasActiveConfirmation)
+                DrawConfirmationModal(list, overlayFont, fullClip);
+            else if (!string.IsNullOrEmpty(ActiveTooltipText))
+                DrawTooltip(list, overlayFont, fullClip);
+        }
+
+        private void DrawScreenNotices(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (screenNotices.Count == 0 || font == null)
+                return;
+
+            var y = 74;
+            for (var i = 0; i < screenNotices.Count; i++)
+            {
+                var n = screenNotices[i];
+                var alpha = n.RemainingSeconds < 1.0 ? (float)Math.Clamp(n.RemainingSeconds, 0.0, 1.0) : 1f;
+                var (measuredW, measuredH) = font.Measure(n.Text, Math.Max(120, viewportWidth - 60), oneLine: true);
+                var textW = Math.Min(viewportWidth - 40, Math.Max(120, measuredW + 20));
+                var x = (viewportWidth - textW) / 2;
+                var rect = new UiRect(x, y, textW, Math.Max(font.LineHeight, measuredH) + 8);
+                list.AddSolid(rect, new UiColor(12, 14, 20, (byte)(185 * alpha)), fullClip);
+                font.EmitText(list, n.Text, rect.X + 8, rect.Y + 4, rect.Width - 16, n.Color.WithAlpha(alpha), UiColor.Black.WithAlpha(alpha), rect, horizontalJustification: 1, oneLine: true);
+                y += rect.Height + 4;
+            }
+        }
+
+        private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (font == null || string.IsNullOrEmpty(ActiveTooltipText))
+                return;
+
+            const int Pad = 6;
+            const int MaxWrapWidth = 256;
+            var (measuredW, measuredH) = font.Measure(ActiveTooltipText, MaxWrapWidth, oneLine: false);
+            var tipW = Math.Min(MaxWrapWidth + Pad * 2, Math.Max(60, measuredW + Pad * 2));
+            var tipH = Math.Max(font.LineHeight, measuredH) + Pad * 2;
+            var tx = Math.Clamp(lastMouseX + 14, 4, Math.Max(4, viewportWidth - tipW - 4));
+            var ty = Math.Clamp(lastMouseY + 18, 4, Math.Max(4, viewportHeight - tipH - 4));
+            var box = new UiRect(tx, ty, tipW, tipH);
+
+            list.AddSolid(box, new UiColor(18, 18, 26, 238), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 1), new UiColor(175, 152, 96, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), new UiColor(175, 152, 96, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
+            list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
+            font.EmitText(list, ActiveTooltipText, box.X + Pad, box.Y + Pad, box.Width - Pad * 2, new UiColor(248, 236, 192, 255), null, box, oneLine: false);
+        }
+
+        private void ComputeConfirmationRects(out UiRect box, out UiRect yesRect, out UiRect noRect)
+        {
+            var boxW = Math.Min(420, Math.Max(260, viewportWidth - 40));
+            var boxH = 148;
+            var bx = (viewportWidth - boxW) / 2;
+            var by = (viewportHeight - boxH) / 2;
+            box = new UiRect(bx, by, boxW, boxH);
+            yesRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
+            noRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
+        }
+
+        private void DrawConfirmationModal(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (confirmationQueue.Count == 0)
+                return;
+
+            var req = confirmationQueue[0];
+            list.AddSolid(fullClip, new UiColor(0, 0, 0, 145), fullClip);
+            ComputeConfirmationRects(out var box, out var yesRect, out var noRect);
+
+            list.AddSolid(box, new UiColor(24, 22, 30, 248), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 2), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Bottom - 2, box.Width, 2), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, 2, box.Height), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(box.Right - 2, box.Y, 2, box.Height), new UiColor(168, 145, 92, 255), fullClip);
+
+            font?.EmitText(list, "Confirmation", box.X + 14, box.Y + 12, box.Width - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
+            font?.EmitText(list, req.Text, box.X + 14, box.Y + 40, box.Width - 28, UiColor.White, null, new UiRect(box.X + 14, box.Y + 40, box.Width - 28, box.Height - 86), oneLine: false);
+
+            list.AddSolid(yesRect, new UiColor(52, 98, 62, 255), box);
+            list.AddSolid(noRect, new UiColor(92, 48, 52, 255), box);
+            font?.EmitText(list, "Yes", yesRect.X + 26, yesRect.Y + 6, yesRect.Width - 8, UiColor.White, null, yesRect, oneLine: true);
+            font?.EmitText(list, "No", noRect.X + 30, noRect.Y + 6, noRect.Width - 8, UiColor.White, null, noRect, oneLine: true);
         }
 
         public UiElement FindElement(uint elementId) => root.FindById(elementId);

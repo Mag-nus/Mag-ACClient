@@ -139,10 +139,10 @@
       "name": "In-world HUD whole screen (vitals, radar, chat, toolbar, dock)",
       "tier": 1,
       "wave": 2,
-      "verdict": "partial",
-      "evidence": "M5/M7 EoR floaty layouts mounted (0x2100006C..74)",
+      "verdict": "close",
+      "evidence": "Slice 2C-1: UiElement MouseVisible pass-through & Hover/Pressed/MouseUp button lifecycle, retail 0x49/0x4B/0x50 hover tooltips (delay + 10s expiry, UiFont.Measure), gmSpewBoxUI 5s fading screen notices, queued server confirmation dialogs (0x0274/0x0276 -> 0x0275), Shift-10px drag snap & viewport clamping, retail UserPreferences.ini persistence (ClientPreferencesStore), and HudParityTests (+5 tests)",
       "gaps": [
-        "Pixel-verified EoR A/B comparison across resolutions, drag/resize/snap persistence, tooltips, screen notices, and confirmation dialogs."
+        "Pixel-verified EoR A/B comparison across resolutions and user in-game verification of tooltips, drag snap/persistence, and confirmation dialogs."
       ]
     },
     {

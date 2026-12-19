@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
@@ -43,6 +44,10 @@ namespace Mag_ACClient
         public string ScreenshotAfterPath { get; init; }
         public bool ExitAfterScreenshot { get; init; }
         public bool Verbose { get; init; }
+        public string PreferencesPath { get; init; } = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Mag-ACClient",
+            ClientPreferencesStore.FileName);
     }
 
     /// <summary>
@@ -80,6 +85,7 @@ namespace Mag_ACClient
         private PregameController pregame;
         private CharGenController charGen;
         private HudController hud;
+        private ClientPreferencesStore preferences;
 
         private Task<GameMessageCharacterList> loginTask;
         private Task<CharacterIdentity> createTask;
@@ -143,6 +149,7 @@ namespace Mag_ACClient
         private void OnLoad(TerrainViewerContext ctx)
         {
             currentContext = ctx;
+            preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
             pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
             {
                 WorldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth",
@@ -514,6 +521,7 @@ namespace Mag_ACClient
 
         private void TeardownWorldState(TerrainViewerContext ctx)
         {
+            SaveCurrentPreferences();
             ExitPortalSpace(ctx, playSound: false);
             ctx.ResetWorld();
             bridge.Clear();
@@ -633,10 +641,36 @@ namespace Mag_ACClient
             enterTask = client.EnterWorldAsync(slot.CharacterId, shutdownCts.Token);
         }
 
-        private HudController CreateHudController(string characterName) => new HudController(loadRetailLayouts: true, flags: options.Features)
+        private HudController CreateHudController(string characterName)
         {
-            CharacterName = characterName,
-            ChatSubmitted = line =>
+            var controller = new HudController(loadRetailLayouts: true, flags: options.Features)
+            {
+                CharacterName = characterName,
+                ConfirmationResponded = (type, contextId, accepted) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.Session.SendAction(new GameActionConfirmationResponse(type, contextId, accepted));
+                },
+                ExamineTargetRequested = () => RequestExamine(selectedTargetId),
+                InventoryItemClicked = item =>
+                {
+                    if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
+                        SelectTarget(item.ObjectId, known);
+                    else
+                    {
+                        if (selectedTargetId != item.ObjectId)
+                            previousSelectedTargetId = selectedTargetId;
+                        selectedTargetId = item.ObjectId;
+                        if (hud != null)
+                        {
+                            hud.TargetName = item.Name;
+                            hud.TargetHealthFraction = 1f;
+                        }
+                    }
+                    RequestExamine(item.ObjectId);
+                }
+            };
+            controller.ChatSubmitted = line =>
             {
                 var trimmed = line?.Trim();
                 if (string.Equals(trimmed, "/logoff", StringComparison.OrdinalIgnoreCase)
@@ -647,28 +681,39 @@ namespace Mag_ACClient
                     BeginLogoff(currentContext);
                     return;
                 }
+                if (string.Equals(trimmed, "@lockui", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "/lockui", StringComparison.OrdinalIgnoreCase))
+                {
+                    controller.SetLockUi(!controller.LockUi);
+                    controller.AddScreenNotice(controller.LockUi ? "UI Locked" : "UI Unlocked");
+                    return;
+                }
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
                     client.Chat.Submit(line);
-            },
-            ExamineTargetRequested = () => RequestExamine(selectedTargetId),
-            InventoryItemClicked = item =>
+            };
+            if (preferences != null)
             {
-                if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
-                    SelectTarget(item.ObjectId, known);
-                else
-                {
-                    if (selectedTargetId != item.ObjectId)
-                        previousSelectedTargetId = selectedTargetId;
-                    selectedTargetId = item.ObjectId;
-                    if (hud != null)
-                    {
-                        hud.TargetName = item.Name;
-                        hud.TargetHealthFraction = 1f;
-                    }
-                }
-                RequestExamine(item.ObjectId);
+                controller.ApplyPreferences(preferences);
+                controller.LockUiChanged = SaveCurrentPreferences;
+                controller.LayoutChanged = SaveCurrentPreferences;
             }
-        };
+            return controller;
+        }
+
+        private void SaveCurrentPreferences()
+        {
+            if (preferences == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
+                return;
+
+            hud?.SavePreferences(preferences);
+            try
+            {
+                preferences.Save(options.PreferencesPath);
+            }
+            catch (IOException)
+            {
+            }
+        }
 
         private void EnterPortalSpace(TerrainViewerContext ctx)
         {
@@ -772,6 +817,7 @@ namespace Mag_ACClient
             }
 
             inWorldSeconds += dt;
+            hud.Update(dt);
             DrainInboundMessages(ctx);
             if (phase != Phase.InWorld)
                 return;
@@ -953,13 +999,25 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.GameEvent:
-                        if (msg.EventType() == GameEventType.UpdateHealth && msg.TryReadEvent(out GameEventUpdateHealth hp))
+                        switch (msg.EventType())
                         {
-                            if (hp.ObjectId == selectedTargetId && hud != null)
-                                hud.TargetHealthFraction = hp.Health;
+                            case GameEventType.UpdateHealth:
+                                if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hp.ObjectId == selectedTargetId && hud != null)
+                                    hud.TargetHealthFraction = hp.Health;
+                                break;
+                            case GameEventType.CharacterConfirmationRequest:
+                                if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
+                                    hud?.ShowConfirmation(confirmReq.Type, confirmReq.ContextId, confirmReq.Text);
+                                break;
+                            case GameEventType.CharacterConfirmationDone:
+                                if (msg.TryReadEvent(out GameEventCharacterConfirmationDone confirmDone))
+                                    hud?.CancelConfirmation(confirmDone.Type, confirmDone.ContextId);
+                                break;
+                            default:
+                                if (data.Length > 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == TreasureMapState.GameEventId)
+                                    hud?.ApplyTreasureMapEvent(data.Slice(16));
+                                break;
                         }
-                        else if (data.Length > 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == TreasureMapState.GameEventId)
-                            hud?.ApplyTreasureMapEvent(data.Slice(16));
                         break;
                 }
             }
@@ -1483,6 +1541,7 @@ namespace Mag_ACClient
 
         private void OnClosing()
         {
+            SaveCurrentPreferences();
             shutdownCts.Cancel();
             if (client == null)
                 return;

@@ -15,8 +15,10 @@ namespace Mag_ACClient.UI
     public sealed class UiElement
     {
         public const uint StateNormal = 1u;
+        public const uint StateHover = 2u;
         public const uint StatePressed = 3u;
         public const uint StateSelected = 6u;
+        public const uint StateSelectedHover = 7u;
         public const uint StateSelectedPressed = 8u;
         public const uint StateDisabled = 0xDu;
         public const uint ItemListElementType = 0x10000031u;
@@ -61,6 +63,9 @@ namespace Mag_ACClient.UI
             public int? MarginRight;
             public int? MarginTop;
             public int? MarginBottom;
+            public string TooltipText;
+            public bool? TooltipEnabled;
+            public float? TooltipDelay;
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
@@ -79,9 +84,13 @@ namespace Mag_ACClient.UI
 
         public bool Visible { get; set; } = true;
         public bool Enabled { get; set; } = true;
+        public bool MouseVisible { get; set; } = true;
         public bool ClipChildren { get; set; }
         public bool Draggable { get; set; }
         public bool DrawAfterChildren { get; set; }
+        public string TooltipText { get; set; }
+        public bool TooltipEnabled { get; set; } = true;
+        public float TooltipDelay { get; set; } = 0.25f;
         public float Alpha { get; set; } = 1f;
         public float FillFraction { get; set; } = 1f;
         public uint FillDirection { get; set; } = MeterDirectionLeft;
@@ -131,6 +140,8 @@ namespace Mag_ACClient.UI
             child.Parent = this;
             Children.Add(child);
         }
+
+        public bool HasState(uint stateId) => stateVisuals.ContainsKey(stateId);
 
         public void SetState(uint stateId)
         {
@@ -486,6 +497,9 @@ namespace Mag_ACClient.UI
             MarginRight = 0;
             MarginTop = 0;
             MarginBottom = 0;
+            TooltipText = null;
+            TooltipEnabled = true;
+            TooltipDelay = 0.25f;
 
             ApplyVisual(baseVisual);
 
@@ -602,6 +616,18 @@ namespace Mag_ACClient.UI
 
             if (state.Properties.TryGetValue(0x22u, out var pOutlineColor) && pOutlineColor.ValueColor != 0)
                 target.TextOutlineColor = FromArgb(pOutlineColor.ValueColor);
+
+            // Retail tooltip properties: 0x49 StringInfo text, 0x4B enabled, 0x50 per-element delay seconds.
+            if (state.Properties.TryGetValue(0x49u, out var pTip) && pTip.PropertyType == BasePropertyType.StringInfo && pTip.ValueString != null)
+            {
+                var tip = ResolveStringInfo(pTip.ValueString);
+                if (!string.IsNullOrEmpty(tip))
+                    target.TooltipText = tip;
+            }
+            if (state.Properties.TryGetValue(0x4Bu, out var pTipOn))
+                target.TooltipEnabled = pTipOn.ValueBool;
+            if (state.Properties.TryGetValue(0x50u, out var pTipDelay) && pTipDelay.ValueFloat >= 0f)
+                target.TooltipDelay = pTipDelay.ValueFloat;
         }
 
         private void ApplyVisual(StateVisual sv)
@@ -652,6 +678,12 @@ namespace Mag_ACClient.UI
                 MarginTop = sv.MarginTop.Value;
             if (sv.MarginBottom.HasValue)
                 MarginBottom = sv.MarginBottom.Value;
+            if (sv.TooltipText != null)
+                TooltipText = sv.TooltipText;
+            if (sv.TooltipEnabled.HasValue)
+                TooltipEnabled = sv.TooltipEnabled.Value;
+            if (sv.TooltipDelay.HasValue)
+                TooltipDelay = sv.TooltipDelay.Value;
         }
 
         /// <summary>
@@ -747,7 +779,7 @@ namespace Mag_ACClient.UI
                     return hit;
             }
 
-            return Bounds.Contains(x, y) ? this : null;
+            return MouseVisible && Bounds.Contains(x, y) ? this : null;
         }
 
         public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
