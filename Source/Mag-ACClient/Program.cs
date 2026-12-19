@@ -64,7 +64,7 @@ namespace Mag_ACClient
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 2]");
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 8]");
                 Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z]");
                 return;
             }
@@ -273,7 +273,7 @@ namespace Mag_ACClient
                 if (string.IsNullOrEmpty(password) && !string.IsNullOrEmpty(passwordFile))
                     password = File.ReadAllText(passwordFile).Trim();
                 if (!radiusSpecified)
-                    options.Radius = 2;
+                    options.Radius = 8;
 
                 var live = new LiveSessionController(new LiveSessionOptions
                 {

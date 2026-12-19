@@ -73,9 +73,12 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(0.2f, wrapped.FogColor.Y, 1e-4f);
 
             var defaultIndoor = SkyState.DefaultIndoorFog;
-            Assert.AreEqual(0f, defaultIndoor.FogStart, 1e-4f);
-            Assert.AreEqual(1000f, defaultIndoor.FogEnd, 1e-4f);
-            Assert.AreEqual(Vector3.One, defaultIndoor.FogColor);
+            Assert.IsFalse(defaultIndoor.FogEnabled);
+            Assert.AreEqual(400f, defaultIndoor.FogStart, 1e-4f);
+            Assert.AreEqual(2000f, defaultIndoor.FogEnd, 1e-4f);
+            Assert.AreEqual(0xAA / 255f, defaultIndoor.FogColor.X, 1e-4f);
+            Assert.AreEqual(0xAA / 255f, defaultIndoor.FogColor.Y, 1e-4f);
+            Assert.AreEqual(0xAA / 255f, defaultIndoor.FogColor.Z, 1e-4f);
         }
 
         [TestMethod]
@@ -464,6 +467,65 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(0xFFFFDD44u, composite[192]);
             Assert.AreEqual(0xFFFFDD44u, composite[255]);
             Assert.AreEqual(0xFF111111u, composite[256]);
+        }
+
+        [TestMethod]
+        public void BakeStaticPointLights_MatchesRetailCalcPointLightWithNoEightLightCap()
+        {
+            // Single vertex at (0,0,0) with normal +Z; place 12 lights at (0,0,2) with intensity 0.5, falloff 10 (range 13).
+            // Exact retail calc_point_light per light:
+            //   dist = 2, d2 = 4 (> 1 -> denom = 8), ndot = (2 + 1) * (2/3) = 2
+            //   s = (1 - 2/13) * 0.5 * (2 / 8) = (11/13) * 0.125 = 0.10576923
+            // 12 lights with color (0.05, 0.04, 0.02) accumulate 12 * min(s * c, c) without any 8-light cap.
+            var draw = new ObjectDraw
+            {
+                Vertices = new float[] { 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f },
+                Indoor = true
+            };
+            var lights = new List<PointLight>();
+            for (var i = 0; i < 12; i++)
+                lights.Add(new PointLight
+                {
+                    Position = new Vector3(192f, 192f, 2f),
+                    Color = new Vector3(0.05f, 0.04f, 0.02f),
+                    Intensity = 0.5f,
+                    Falloff = 10f
+                });
+
+            ObjectBuilder.BakeStaticPointLights(new[] { draw }, lights, new Vector3(192f, 192f, 0f), localToBlock: true);
+
+            Assert.IsNotNull(draw.BakedLights);
+            Assert.AreEqual(3, draw.BakedLights.Length);
+            var expectedS = (1f - 2f / 13f) * 0.5f * (2f / 8f);
+            Assert.AreEqual(12f * expectedS * 0.05f, draw.BakedLights[0], 1e-4f);
+            Assert.AreEqual(12f * expectedS * 0.04f, draw.BakedLights[1], 1e-4f);
+            Assert.AreEqual(12f * expectedS * 0.02f, draw.BakedLights[2], 1e-4f);
+        }
+
+        [TestMethod]
+        public void OutdoorPayloadHasNoPointLights_AndIndoorCellsHaveBakedLightsAndBuildingDetail()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not present in workspace.");
+
+            DatManager.Initialize(dats, keepOpen: true, loadCell: true);
+            var terrain = new TerrainBuilder();
+            var textures = terrain.GetTextures();
+            Assert.IsNotNull(textures.BuildingDetail);
+            Assert.AreEqual(4f, textures.BuildingDetailTiling, 1e-4f);
+
+            var objects = new ObjectBuilder(terrain);
+            var payload = objects.BuildBlockPayload(0xA9, 0xB4, includeBuildings: true, localToBlock: true);
+            Assert.AreEqual(0, payload.Lights.Count, "Retail outdoors uses sun + ambient only (zero outdoor point lights).");
+            Assert.IsTrue(payload.Draws.Exists(d => d.IsBuilding) || payload.DynamicObjects.Exists(d => d.IsBuilding), "Expected Holtburg building geometry marked IsBuilding for detail texturing.");
+            Assert.IsNotNull(payload.Buildings);
+            foreach (var cell in payload.Buildings.Cells.Values)
+                foreach (var draw in cell.Draws)
+                {
+                    Assert.IsNotNull(draw.BakedLights, "Expected indoor EnvCell draws to carry pre-baked static vertex lights.");
+                    Assert.AreEqual(draw.VertexCount * 3, draw.BakedLights.Length);
+                }
         }
 
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)

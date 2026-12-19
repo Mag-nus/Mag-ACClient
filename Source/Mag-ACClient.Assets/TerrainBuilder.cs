@@ -52,6 +52,14 @@ namespace Mag_ACClient.Assets
         public int DetailWidth;
         public int DetailHeight;
         public float DetailTiling;
+
+        /// <summary>
+        /// Retail Building/Environment multiplicative detail texture (TerrainDesc[1]/[2], 0x05001787, tiling 4 in EoR).
+        /// </summary>
+        public byte[] BuildingDetail;
+        public int BuildingDetailWidth;
+        public int BuildingDetailHeight;
+        public float BuildingDetailTiling;
     }
     /// <summary>
     /// The sides of a block that face a block of finer detail, which the block's edge is stitched to.
@@ -127,15 +135,33 @@ namespace Mag_ACClient.Assets
                 MergedSize = size,
                 MergedLodSize = Math.Max(8, size / 4)
             };
-            // The retail client takes the landscape's detail texture and tiling from the first terrain description.
-            var detail = texMerge.TerrainDesc[0].TerrainTex;
-            if (detail.DetailTexGID != 0)
+            // The retail client takes the landscape's detail texture from row 0 and building/environment detail from row 1/2.
+            if (texMerge.TerrainDesc.Count > 0)
             {
-                var texture = ReadTexture(detail.DetailTexGID);
-                textures.Detail = TextureDecoder.ToRgba(texture);
-                textures.DetailWidth = texture.Width;
-                textures.DetailHeight = texture.Height;
-                textures.DetailTiling = detail.DetailTexTiling;
+                var detail = texMerge.TerrainDesc[0].TerrainTex;
+                if (detail.DetailTexGID != 0)
+                {
+                    var texture = ReadTexture(detail.DetailTexGID);
+                    textures.Detail = TextureDecoder.ToRgba(texture);
+                    textures.DetailWidth = texture.Width;
+                    textures.DetailHeight = texture.Height;
+                    textures.DetailTiling = detail.DetailTexTiling;
+                }
+            }
+
+            if (texMerge.TerrainDesc.Count > 1)
+            {
+                var bldDetail = texMerge.TerrainDesc[1].TerrainTex;
+                if (bldDetail.DetailTexGID == 0 && texMerge.TerrainDesc.Count > 2)
+                    bldDetail = texMerge.TerrainDesc[2].TerrainTex;
+                if (bldDetail.DetailTexGID != 0)
+                {
+                    var texture = ReadTexture(bldDetail.DetailTexGID);
+                    textures.BuildingDetail = TextureDecoder.ToRgba(texture);
+                    textures.BuildingDetailWidth = texture.Width;
+                    textures.BuildingDetailHeight = texture.Height;
+                    textures.BuildingDetailTiling = bldDetail.DetailTexTiling > 0 ? bldDetail.DetailTexTiling : 4f;
+                }
             }
 
             return textures;
@@ -209,7 +235,8 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            var rescale = Use2005TextureRescaling;
+            // Coarse LOD surfaces (MergeSize / 4) always rescale their tiling step so distant blocks match full-detail tiling instead of 4x cropping.
+            var rescale = Use2005TextureRescaling || coarse;
             Tile(destination, size, baseTex.rgba, baseTex.width, baseTex.height, (int)baseTex.tiling, rescale);
 
             if (overlayTex != null)

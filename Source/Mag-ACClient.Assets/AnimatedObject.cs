@@ -72,6 +72,7 @@ namespace Mag_ACClient.Assets
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
         public uint[] CompositePalette => compositePalette;
+        public IReadOnlyCollection<LightInfo> SetupLights => setup != null && setup.Lights.Count > 0 ? setup.Lights.Values : null;
 
         public AnimatedObject(
             uint setupId,

@@ -635,8 +635,8 @@ void main()
                 Console.WriteLine($"gl framebuffer: depth {depthBits} bits, stencil {stencilBits} bits");
                 Console.WriteLine($"sky state: ambient {options.Sky.AmbientLevel} {options.Sky.AmbientColor}, sun {options.Sky.SunVector} {options.Sky.SunColor}, fog {options.Sky.FogStart}-{options.Sky.FogEnd} {options.Sky.FogColor}");
             }
-            var fog = options.SkyObjects && options.Sky.FogEnd > 0f ? options.Sky.FogColor : new Vector3(0.45f, 0.62f, 0.85f);
-            gl.ClearColor(fog.X, fog.Y, fog.Z, 1f);
+            // Retail always clears the framebuffer to opaque black; sky dome and fog cover the viewport.
+            gl.ClearColor(0f, 0f, 0f, 1f);
 
             // A screenshot is drawn into a buffer of exactly the size asked for: a window is clamped to the screen and its decorations.
             if (options.ScreenshotPath != null)
@@ -676,7 +676,7 @@ void main()
                     indoorOrigin = StreamIndoorCell(initialCell);
 
                 StreamTerrainAndObjects(options.BlockX, options.BlockY, (initialCell & 0xFFFF) >= 0x0100);
-                if (!indoorOnly && options.Sky.FogEnd > 0f)
+                if (!indoorOnly && options.Sky.FogEnabled && options.Sky.FogEnd > 0f)
                     retainedIndoorFog = options.Sky;
                 var loaded = clock.ElapsedMilliseconds;
                 if (objectLayer != null)
@@ -1031,6 +1031,8 @@ void main()
             {
                 objectLayer = new ObjectLayer(gl, options.Trilinear);
                 objectLayer.SetObjectBuilder(objectBuilder);
+                if (textures.BuildingDetail != null)
+                    objectLayer.SetDetailTexture(textures.BuildingDetailWidth, textures.BuildingDetailHeight, textures.BuildingDetail, textures.BuildingDetailTiling);
             }
 
             if (options.ScreenshotPath == null)
@@ -1065,14 +1067,7 @@ void main()
 
         private void UpdateClearColor()
         {
-            if (options.SkipWorldRender || indoorOnly || inPortalSpace)
-            {
-                gl.ClearColor(0f, 0f, 0f, 1f);
-                return;
-            }
-
-            var fog = options.SkyObjects && options.Sky.FogEnd > 0f ? options.Sky.FogColor : new Vector3(0.45f, 0.62f, 0.85f);
-            gl.ClearColor(fog.X, fog.Y, fog.Z, 1f);
+            gl.ClearColor(0f, 0f, 0f, 1f);
         }
 
         internal void SetPortalSpace(bool active)
@@ -2014,7 +2009,7 @@ void main()
                 return;
 
             options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
-            if (!indoorOnly && options.Sky.FogEnd > 0f)
+            if (!indoorOnly && options.Sky.FogEnabled && options.Sky.FogEnd > 0f)
                 retainedIndoorFog = options.Sky;
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
                 RebuildSkyObjects(dayGroup, timeOfDay);
@@ -2560,6 +2555,9 @@ void main()
                     }
                     lastIndoorVisibility = indoorVis;
 
+                    Vector3? playerRelPos = options.PlayerBody != null
+                        ? renderOrigin.ToRelative(options.PlayerBody.CellId, options.PlayerBody.Origin)
+                        : null;
                     var allEmitters = CollectAllEmitters();
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                     if (renderOutdoor)
@@ -2643,14 +2641,14 @@ void main()
                             skipBuildingCells = skipBuildingCellsScratch;
                         }
 
-                        // Draw outdoor static shells before building portal interiors, then after-sky, then dynamic objects (doors, players, NPCs) so closed doors never z-fight doorway portals.
+                        // Draw outdoor static shells before building portal interiors, then dynamic objects, translucency, particles, and after-sky weather last so rain/snow overlays everything outdoors.
                         objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
-                        objectLayer?.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters);
-                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
+                        objectLayer?.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos);
                         objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         if (allEmitters != null)
                             objectLayer?.RenderParticles(allEmitters, viewProjection, Vector3.Zero, options.Sky, false, outdoorParticleFilter, cameraOrigin: renderOrigin);
+                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
                     }
 
                     if (viewerIndoorScene != null)
@@ -2659,7 +2657,7 @@ void main()
                         if (renderOutdoor)
                             gl.Clear(ClearBufferMask.DepthBufferBit);
 
-                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
+                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
                     }
                 }
             }
@@ -2888,7 +2886,7 @@ void main()
             gl.Uniform3(sunVectorLocation, sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
             gl.Uniform3(sunColorLocation, sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(ambientLocation, ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(fogRangeLocation, sky.FogStart, sky.FogEnd);
+            gl.Uniform2(fogRangeLocation, sky.FogStart, sky.FogEnabled ? sky.FogEnd : 0f);
             gl.Uniform3(fogColorLocation, sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
         }
 
@@ -2976,6 +2974,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
             return id;
         }
 

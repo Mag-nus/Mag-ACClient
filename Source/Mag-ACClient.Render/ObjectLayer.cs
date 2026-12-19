@@ -50,6 +50,7 @@ namespace Mag_ACClient.Render
 layout(location = 0) in vec3 aPosition;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUv;
+layout(location = 3) in vec3 aBakedLight;
 uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform vec3 uEye;
@@ -60,6 +61,8 @@ uniform vec2 uFogRange;
 uniform vec2 uUvOffset;
 uniform bool uForceFarDepth;
 uniform bool uUseSun;
+uniform bool uUseStaticLights;
+uniform int uDynamicLightCount;
 uniform int uLightCount;
 uniform vec3 uLightPos[32];
 uniform vec3 uLightColor[32];
@@ -67,33 +70,56 @@ uniform float uLightIntensity[32];
 uniform float uLightFalloff[32];
 out float vFog;
 out vec3 vSun;
-out vec3 vEmissiveLight;
+out vec3 vBakedLight;
+out vec3 vDynLight;
 out vec3 vAmbient;
 out vec2 vUv;
 void main()
 {
     vec3 world = (uModel * vec4(aPosition, 1.0)).xyz;
-    vec3 normal = normalize(transpose(inverse(mat3(uModel))) * aNormal);
+    vec3 nraw = transpose(inverse(mat3(uModel))) * aNormal;
+    float nlen = length(nraw);
+    vec3 normal = nlen > 1e-6 ? nraw / nlen : vec3(0.0, 0.0, 1.0);
     vSun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
-    // Retail calc_point_light for EnvCells: range = falloff * 1.3, wrapped normal (N.L + 0.5) / 1.5, 1/d^2 past 1 m, per-channel cap at light color, applied as emissive.
-    vEmissiveLight = vec3(0.0);
-    for (int i = 0; i < uLightCount; i++)
+
+    // Hardware D3DLIGHT_POINT dynamic lights (viewer light + indoor spawned animated lights): range = falloff * 1.5, 1/dist attenuation, max(N.L, 0).
+    vDynLight = vec3(0.0);
+    for (int i = 0; i < uDynamicLightCount; i++)
     {
         vec3 delta = uLightPos[i] - world;
         float dist = length(delta);
-        float range = uLightFalloff[i] * 1.3;
+        float range = uLightFalloff[i] * 1.5;
         if (dist < range)
         {
-            float ndotl = dist > 0.001 ? dot(normal, delta / dist) : 1.0;
-            float wrap = (ndotl + 0.5) / 1.5;
-            if (wrap > 0.0)
+            float ndotl = dist > 0.001 ? max(dot(normal, delta / dist), 0.0) : 1.0;
+            float atten = dist > 0.001 ? 1.0 / dist : 1.0;
+            vDynLight += uLightColor[i] * (uLightIntensity[i] * atten * ndotl);
+        }
+    }
+
+    // Baked static EnvCell vertex lights (no 8-light cap); dynamic/unbaked indoor meshes also evaluate PVS static lights with calc_point_light.
+    vBakedLight = aBakedLight;
+    if (uUseStaticLights)
+    {
+        for (int i = uDynamicLightCount; i < uLightCount; i++)
+        {
+            vec3 delta = uLightPos[i] - world;
+            float dist = length(delta);
+            float range = uLightFalloff[i] * 1.3;
+            if (dist < range)
             {
-                float invD2 = dist > 1.0 ? 1.0 / (dist * dist) : 1.0;
-                float s = (1.0 - dist / range) * uLightIntensity[i] * wrap * invD2;
-                vEmissiveLight += min(uLightColor[i] * s, uLightColor[i]);
+                float ndotl = dist > 0.001 ? dot(normal, delta / dist) : 1.0;
+                float wrap = (ndotl + 0.5) / 1.5;
+                if (wrap > 0.0)
+                {
+                    float invD2 = dist > 1.0 ? 1.0 / (dist * dist) : 1.0;
+                    float s = (1.0 - dist / range) * uLightIntensity[i] * wrap * invD2;
+                    vBakedLight += min(uLightColor[i] * s, uLightColor[i]);
+                }
             }
         }
     }
+
     vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
@@ -105,10 +131,14 @@ void main()
         private const string FragmentShader = @"#version 330 core
 in float vFog;
 in vec3 vSun;
-in vec3 vEmissiveLight;
+in vec3 vBakedLight;
+in vec3 vDynLight;
 in vec3 vAmbient;
 in vec2 vUv;
 uniform sampler2D uTexture;
+uniform sampler2D uDetail;
+uniform float uDetailTiling;
+uniform bool uDetailEnabled;
 uniform vec3 uFogColor;
 uniform float uAlpha;
 uniform bool uClip;
@@ -126,9 +156,16 @@ void main()
         texel.a = max(texel.r, max(texel.g, texel.b));
     if (uClip && texel.a < uAlphaTestRef)
         discard;
-    // The fixed-function material (ambient 1): emissive + point-light emissive + ambient + diffuse * sun.
-    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vEmissiveLight + vAmbient + uDiffuse * vSun, 0.0, 1.0);
-    vec3 color = uFogEnabled ? mix(uFogColor, texel.rgb * light, vFog) : texel.rgb * light;
+    // Retail fixed-function material: emissive + baked static lights + ambient + diffuse * (sun + hardware dynamic lights).
+    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vBakedLight + vAmbient + uDiffuse * (vSun + vDynLight), 0.0, 1.0);
+    vec3 baseColor = texel.rgb * light;
+    // Retail Building/Environment detail pass (D3DBLEND_DESTCOLOR, D3DBLEND_INVSRCALPHA): dst * (detail.rgb + (1 - detail.a)).
+    if (uDetailEnabled)
+    {
+        vec4 detail = texture(uDetail, vUv * uDetailTiling);
+        baseColor = clamp(baseColor * (detail.rgb + vec3(1.0 - detail.a)), 0.0, 1.0);
+    }
+    vec3 color = uFogEnabled ? mix(uFogColor, baseColor, vFog) : baseColor;
     oColor = vec4(color, uAlpha * texel.a);
 }";
 
@@ -148,6 +185,8 @@ void main()
             public bool BaseDepthWrite;
             public bool HasAdditive;
             public bool IsLuminous;
+            public bool HasBakedLights;
+            public bool UseDetail;
             public float AlphaTestRef;
         }
 
@@ -192,13 +231,15 @@ void main()
         {
             public BlockBuildingScene Scene;
             public readonly Dictionary<uint, UploadedIndoorCell> Cells = new Dictionary<uint, UploadedIndoorCell>();
+            public readonly Dictionary<int, HashSet<uint>> BuildingCells = new Dictionary<int, HashSet<uint>>();
             public readonly List<(OutdoorBuildingPortal Portal, uint Vao, uint Vbo, int Count)> Portals = new List<(OutdoorBuildingPortal, uint, uint, int)>();
         }
 
         private const uint StarLayerModelId = 0x010015EF;
-        private const float ViewerLightRange = 15f;
-        private const float ViewerLightFalloff = ViewerLightRange / 1.3f;
-        private const int MaxActiveLights = 8;
+        private const float ViewerLightFalloff = 10f;
+        private const float ViewerLightIntensity = 2.25f;
+        private const float ViewerLightHeight = 2f;
+        private const int MaxDynamicLights = 8;
         private const int MaxShaderLights = 32;
         private const long TextureEvictDelayFrames = 180;
         private const int MaxTextureDeletesPerFrame = 8;
@@ -216,8 +257,13 @@ void main()
         private readonly int uUvOffsetLoc;
         private readonly int uForceFarDepthLoc;
         private readonly int uUseSunLoc;
+        private readonly int uUseStaticLightsLoc;
+        private readonly int uDynamicLightCountLoc;
         private readonly int uLightCountLoc;
         private readonly int uTextureLoc;
+        private readonly int uDetailLoc;
+        private readonly int uDetailTilingLoc;
+        private readonly int uDetailEnabledLoc;
         private readonly int uFogColorLoc;
         private readonly int uAlphaLoc;
         private readonly int uClipLoc;
@@ -231,6 +277,8 @@ void main()
         private readonly int[] uLightColorLoc = new int[MaxShaderLights];
         private readonly int[] uLightIntensityLoc = new int[MaxShaderLights];
         private readonly int[] uLightFalloffLoc = new int[MaxShaderLights];
+        private uint detailTexture;
+        private float detailTiling = 4f;
         private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
         private readonly Dictionary<uint, UploadedIndoorCell> indoorCellCache = new Dictionary<uint, UploadedIndoorCell>();
@@ -258,8 +306,11 @@ void main()
         private readonly List<PointLight> staticPointLights = new List<PointLight>();
         private readonly List<PointLight> pointLights = new List<PointLight>();
         private readonly List<(PointLight Light, float DistSq)> lightScratch = new List<(PointLight, float)>();
-        private readonly List<PointLight> activeLightBuffer = new List<PointLight>(MaxActiveLights);
+        private readonly List<PointLight> activeLightBuffer = new List<PointLight>(MaxShaderLights);
         private readonly List<PointLight> pvsLightScratch = new List<PointLight>();
+        private readonly List<(int BlockX, int BlockY, BlockBucket Bucket, Vector3 Offset, float DistSq)> translucentBucketScratch = new List<(int, int, BlockBucket, Vector3, float)>();
+        private readonly List<(DynamicObject Obj, Vector3 Pos, float DistSq)> translucentDynamicScratch = new List<(DynamicObject, Vector3, float)>();
+        private readonly List<(AnimatedObject Obj, Vector3 Origin, float DistSq)> translucentAnimatedScratch = new List<(AnimatedObject, Vector3, float)>();
         private readonly List<(uint GfxId, int Mode, bool Indoor, Vector3 RenderPos, Quaternion Orientation, float Scale, float Trans, Vector3 Target, float DistSq)> particleBatchScratch = new List<(uint, int, bool, Vector3, Quaternion, float, float, Vector3, float)>();
         private readonly HashSet<AnimatedObject> liveAnimScratch = new HashSet<AnimatedObject>();
         private readonly List<AnimatedObject> staleAnimScratch = new List<AnimatedObject>();
@@ -521,8 +572,38 @@ void main()
                 outdoorBuildingCellIds.Add(cellId);
             }
 
+            var buildingQueue = new Queue<uint>();
             foreach (var portal in scene.Portals)
             {
+                if (!uploaded.BuildingCells.TryGetValue(portal.BuildingIndex, out var cellSet))
+                {
+                    cellSet = new HashSet<uint>();
+                    uploaded.BuildingCells[portal.BuildingIndex] = cellSet;
+                }
+                if (uploaded.Cells.ContainsKey(portal.OtherCellId) && cellSet.Add(portal.OtherCellId))
+                    buildingQueue.Enqueue(portal.OtherCellId);
+                if (portal.StabCells != null)
+                    foreach (var stabId in portal.StabCells)
+                        if (uploaded.Cells.ContainsKey(stabId) && cellSet.Add(stabId))
+                            buildingQueue.Enqueue(stabId);
+
+                while (buildingQueue.Count > 0)
+                {
+                    var cid = buildingQueue.Dequeue();
+                    if (!scene.Cells.TryGetValue(cid, out var cellData))
+                        continue;
+
+                    foreach (var cp in cellData.Portals)
+                    {
+                        if (cp.IsOutdoorExit)
+                            continue;
+
+                        var nextId = scene.BlockPrefix | cp.OtherCellIndex;
+                        if (uploaded.Cells.ContainsKey(nextId) && cellSet.Add(nextId))
+                            buildingQueue.Enqueue(nextId);
+                    }
+                }
+
                 if (portal.WorldVertices == null || portal.WorldVertices.Length < 3)
                     continue;
 
@@ -870,7 +951,7 @@ void main()
         /// <summary>
         /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with dynamic retail DIDDegrade LOD selection, billboard alignment, and per-particle transparency.
         /// </summary>
-        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null, RenderOrigin? cameraOrigin = null)
+        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null)
         {
             if (animatedBuilder == null || emitters == null)
                 return;
@@ -910,7 +991,7 @@ void main()
                 return;
 
             batch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
-            Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly, cameraOrigin: cameraOrigin);
+            Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightOrigin, visibleCellFilter: visibleCellFilter);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.Blend);
@@ -1008,8 +1089,13 @@ void main()
             uUvOffsetLoc = gl.GetUniformLocation(program, "uUvOffset");
             uForceFarDepthLoc = gl.GetUniformLocation(program, "uForceFarDepth");
             uUseSunLoc = gl.GetUniformLocation(program, "uUseSun");
+            uUseStaticLightsLoc = gl.GetUniformLocation(program, "uUseStaticLights");
+            uDynamicLightCountLoc = gl.GetUniformLocation(program, "uDynamicLightCount");
             uLightCountLoc = gl.GetUniformLocation(program, "uLightCount");
             uTextureLoc = gl.GetUniformLocation(program, "uTexture");
+            uDetailLoc = gl.GetUniformLocation(program, "uDetail");
+            uDetailTilingLoc = gl.GetUniformLocation(program, "uDetailTiling");
+            uDetailEnabledLoc = gl.GetUniformLocation(program, "uDetailEnabled");
             uFogColorLoc = gl.GetUniformLocation(program, "uFogColor");
             uAlphaLoc = gl.GetUniformLocation(program, "uAlpha");
             uClipLoc = gl.GetUniformLocation(program, "uClip");
@@ -1026,6 +1112,29 @@ void main()
                 uLightIntensityLoc[i] = gl.GetUniformLocation(program, $"uLightIntensity[{i}]");
                 uLightFalloffLoc[i] = gl.GetUniformLocation(program, $"uLightFalloff[{i}]");
             }
+        }
+
+        public void SetDetailTexture(int width, int height, byte[] rgba, float tiling)
+        {
+            if (detailTexture != 0)
+            {
+                gl.DeleteTexture(detailTexture);
+                detailTexture = 0;
+            }
+            if (rgba == null || width <= 0 || height <= 0)
+                return;
+
+            detailTiling = tiling > 0f ? tiling : 4f;
+            detailTexture = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+            fixed (byte* p = rgba)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+            gl.GenerateMipmap(TextureTarget.Texture2D);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
         }
 
         public void Add(ObjectDraw draw) => Add(draw, null);
@@ -1062,17 +1171,54 @@ void main()
             if (draw.VertexCount == 0)
                 return null;
 
+            var hasBaked = draw.BakedLights != null && draw.BakedLights.Length == draw.VertexCount * 3;
             var vao = gl.GenVertexArray();
             var vbo = gl.GenBuffer();
             gl.BindVertexArray(vao);
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
-            fixed (float* p = draw.Vertices)
-                gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(draw.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
+            if (hasBaked)
+            {
+                const int BakedFloatsPerVertex = ObjectDraw.FloatsPerVertex + 3;
+                var packed = new float[draw.VertexCount * BakedFloatsPerVertex];
+                var srcVerts = draw.Vertices;
+                var baked = draw.BakedLights;
+                for (var i = 0; i < draw.VertexCount; i++)
+                {
+                    var s = i * ObjectDraw.FloatsPerVertex;
+                    var b = i * 3;
+                    var d = i * BakedFloatsPerVertex;
+                    packed[d] = srcVerts[s];
+                    packed[d + 1] = srcVerts[s + 1];
+                    packed[d + 2] = srcVerts[s + 2];
+                    packed[d + 3] = srcVerts[s + 3];
+                    packed[d + 4] = srcVerts[s + 4];
+                    packed[d + 5] = srcVerts[s + 5];
+                    packed[d + 6] = srcVerts[s + 6];
+                    packed[d + 7] = srcVerts[s + 7];
+                    packed[d + 8] = baked[b];
+                    packed[d + 9] = baked[b + 1];
+                    packed[d + 10] = baked[b + 2];
+                }
+                fixed (float* p = packed)
+                    gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(packed.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
 
-            var stride = (uint)(ObjectDraw.FloatsPerVertex * sizeof(float));
-            Attribute(0, 3, 0, stride);
-            Attribute(1, 3, 3, stride);
-            Attribute(2, 2, 6, stride);
+                var stride = (uint)(BakedFloatsPerVertex * sizeof(float));
+                Attribute(0, 3, 0, stride);
+                Attribute(1, 3, 3, stride);
+                Attribute(2, 2, 6, stride);
+                Attribute(3, 3, 8, stride);
+            }
+            else
+            {
+                fixed (float* p = draw.Vertices)
+                    gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(draw.Vertices.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
+
+                var stride = (uint)(ObjectDraw.FloatsPerVertex * sizeof(float));
+                Attribute(0, 3, 0, stride);
+                Attribute(1, 3, 3, stride);
+                Attribute(2, 2, 6, stride);
+                gl.DisableVertexAttribArray(3);
+            }
 
             uint texture;
             if (textures.TryGetValue(draw.Surface, out var texEntry))
@@ -1152,6 +1298,8 @@ void main()
                 BaseDepthWrite = alphaTest || !blend,
                 HasAdditive = hasAdditive,
                 IsLuminous = flags.HasFlag(SurfaceType.Luminous),
+                HasBakedLights = hasBaked,
+                UseDetail = (draw.IsBuilding || draw.Indoor) && !blend && !flags.HasFlag(SurfaceType.Luminous),
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
             };
         }
@@ -1272,19 +1420,46 @@ void main()
                 DrawList(staticDraws, translucent, null);
             }
 
-            foreach (var ((bx, by), bucket) in blockBuckets)
+            if (translucent)
             {
-                var list = translucent ? bucket.TranslucentDraws : bucket.OpaqueDraws;
-                if (list.Count == 0)
-                    continue;
+                translucentBucketScratch.Clear();
+                foreach (var ((bx, by), bucket) in blockBuckets)
+                {
+                    if (bucket.TranslucentDraws.Count == 0)
+                        continue;
 
-                var offset = cameraRelative ? renderOrigin.BlockOffset(bx, by) : Vector3.Zero;
-                if (frustumPlanes != null && !BoxInFrustum(frustumPlanes, bucket.Min + offset, bucket.Max + offset))
-                    continue;
+                    var offset = cameraRelative ? renderOrigin.BlockOffset(bx, by) : Vector3.Zero;
+                    if (frustumPlanes != null && !BoxInFrustum(frustumPlanes, bucket.Min + offset, bucket.Max + offset))
+                        continue;
 
-                var model = cameraRelative ? Matrix4x4.CreateTranslation(offset) : Matrix4x4.Identity;
-                gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                DrawList(list, translucent, null);
+                    var center = (bucket.Min + bucket.Max) * 0.5f + offset;
+                    translucentBucketScratch.Add((bx, by, bucket, offset, Vector3.DistanceSquared(center, eye)));
+                }
+                translucentBucketScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                for (var i = 0; i < translucentBucketScratch.Count; i++)
+                {
+                    var (_, _, bucket, offset, _) = translucentBucketScratch[i];
+                    var model = cameraRelative ? Matrix4x4.CreateTranslation(offset) : Matrix4x4.Identity;
+                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                    DrawList(bucket.TranslucentDraws, true, null);
+                }
+            }
+            else
+            {
+                foreach (var ((bx, by), bucket) in blockBuckets)
+                {
+                    var list = bucket.OpaqueDraws;
+                    if (list.Count == 0)
+                        continue;
+
+                    var offset = cameraRelative ? renderOrigin.BlockOffset(bx, by) : Vector3.Zero;
+                    if (frustumPlanes != null && !BoxInFrustum(frustumPlanes, bucket.Min + offset, bucket.Max + offset))
+                        continue;
+
+                    var model = cameraRelative ? Matrix4x4.CreateTranslation(offset) : Matrix4x4.Identity;
+                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                    DrawList(list, false, null);
+                }
             }
 
             var identity = Matrix4x4.Identity;
@@ -1441,7 +1616,8 @@ void main()
             int viewportW,
             int viewportH,
             PortalVisibilityResult visibility,
-            IEnumerable<ParticleEmitter> indoorEmitters = null)
+            IEnumerable<ParticleEmitter> indoorEmitters = null,
+            Vector3? playerRelPos = null)
         {
             if (uploadedIndoorCells.Count == 0 || visibility == null || visibility.VisibleCells.Count == 0)
                 return;
@@ -1455,16 +1631,18 @@ void main()
                 SunColor = sky.SunColor,
                 FogStart = fogState.FogStart,
                 FogEnd = fogState.FogEnd,
-                FogColor = fogState.FogColor
+                FogColor = fogState.FogColor,
+                FogEnabled = fogState.FogEnabled
             };
 
-            // Collect lights only from the cells reached by portal traversal (prevents cross-room light bleed).
+            // Collect lights from the viewer cell's full static PVS (not frustum-clipped portals) so off-screen/overhead lights never pop.
             pvsLightScratch.Clear();
-            foreach (var (cellId, _) in visibility.VisibleCells)
-                if (uploadedIndoorCells.TryGetValue(cellId, out var cell))
-                    pvsLightScratch.AddRange(cell.Lights);
+            foreach (var cell in uploadedIndoorCells.Values)
+                pvsLightScratch.AddRange(cell.Lights);
 
-            Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLightScratch, includeViewerLight: true, cameraOrigin: cameraOrigin);
+            var viewerLightPos = (playerRelPos ?? Vector3.Zero) + new Vector3(0f, 0f, ViewerLightHeight);
+            Func<uint, bool> pvsCellFilter = cellId => cellId == 0 || uploadedIndoorCells.ContainsKey(cellId);
+            Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLightScratch, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: pvsCellFilter);
             var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY));
 
             // Retail PView::DrawCells: after clearing depth for a SeenOutside interior, stamp visible outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
@@ -1548,7 +1726,7 @@ void main()
             gl.Disable(EnableCap.CullFace);
 
             if (indoorEmitters != null)
-                RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, indoorOnly, e => e.Indoor && (e.CellId == 0 || visibility.ContainsCell(e.CellId)), pvsLightScratch, cameraOrigin);
+                RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, indoorOnly, e => e.Indoor && (e.CellId == 0 || visibility.ContainsCell(e.CellId)), pvsLightScratch, cameraOrigin, viewerLightPos, pvsCellFilter);
         }
 
         /// <summary>
@@ -1563,7 +1741,8 @@ void main()
             int viewportW,
             int viewportH,
             IReadOnlySet<uint> skipCells = null,
-            IEnumerable<ParticleEmitter> indoorEmitters = null)
+            IEnumerable<ParticleEmitter> indoorEmitters = null,
+            Vector3? playerRelPos = null)
         {
             if (uploadedBlockBuildings.Count == 0 || viewportW <= 0 || viewportH <= 0)
                 return;
@@ -1580,8 +1759,11 @@ void main()
                 SunColor = sky.SunColor,
                 FogStart = fogState.FogStart,
                 FogEnd = fogState.FogEnd,
-                FogColor = fogState.FogColor
+                FogColor = fogState.FogColor,
+                FogEnabled = fogState.FogEnabled
             };
+
+            var viewerLightPos = (playerRelPos ?? Vector3.Zero) + new Vector3(0f, 0f, ViewerLightHeight);
 
             var stencilRef = 0;
             var usedStencil = false;
@@ -1641,7 +1823,7 @@ void main()
                 }
 
                 // Group openings per building so Pass B resets depth once across all visible doorways/windows without clobbering sibling portals.
-                foreach (var group in visibleBuildings.Values)
+                foreach (var (buildingIndex, group) in visibleBuildings)
                 {
                     if (++stencilRef > 255)
                     {
@@ -1653,11 +1835,24 @@ void main()
 
                     usedStencil = true;
                     pvsLights.Clear();
-                    foreach (var cellId in group.CellOrder)
-                        if (block.Cells.TryGetValue(cellId, out var c))
-                            pvsLights.AddRange(c.Lights);
+                    var buildingPvs = block.BuildingCells.TryGetValue(buildingIndex, out var fullCells) && fullCells.Count > 0 ? fullCells : null;
+                    if (buildingPvs != null)
+                    {
+                        foreach (var cellId in buildingPvs)
+                            if (block.Cells.TryGetValue(cellId, out var c))
+                                pvsLights.AddRange(c.Lights);
+                    }
+                    else
+                    {
+                        foreach (var cellId in group.CellOrder)
+                            if (block.Cells.TryGetValue(cellId, out var c))
+                                pvsLights.AddRange(c.Lights);
+                    }
 
-                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin);
+                    Func<uint, bool> buildingCellFilter = buildingPvs != null
+                        ? cellId => cellId != 0 && buildingPvs.Contains(cellId)
+                        : cellId => cellId != 0 && group.CellRects.ContainsKey(cellId);
+                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: buildingCellFilter);
                     gl.Enable(EnableCap.StencilTest);
                     gl.Enable(EnableCap.ScissorTest);
 
@@ -1746,7 +1941,7 @@ void main()
                     gl.Disable(EnableCap.CullFace);
 
                     if (indoorEmitters != null)
-                        RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, e => e.Indoor && e.CellId != 0 && group.CellRects.ContainsKey(e.CellId), pvsLights, cameraOrigin);
+                        RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, e => e.Indoor && e.CellId != 0 && group.CellRects.ContainsKey(e.CellId), pvsLights, cameraOrigin, viewerLightPos, buildingCellFilter);
                 }
             }
 
@@ -1821,21 +2016,52 @@ void main()
                 return;
 
             var cellOffset = cameraRelative ? renderOrigin.Local : Vector3.Zero;
-            foreach (var obj in objects)
+            if (translucent)
             {
-                var pos = cameraRelative
-                    ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
-                    : obj.WorldOrigin;
-                var (band, target) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
-                if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
-                    continue;
-
-                var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
-                gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                foreach (var draw in meshDraws)
+                translucentDynamicScratch.Clear();
+                for (var i = 0; i < objects.Count; i++)
                 {
-                    draw.Indoor = obj.Indoor;
-                    DrawOne(draw, translucent, null);
+                    var obj = objects[i];
+                    var pos = cameraRelative
+                        ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
+                        : obj.WorldOrigin;
+                    translucentDynamicScratch.Add((obj, pos, Vector3.DistanceSquared(pos, eye)));
+                }
+                translucentDynamicScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                for (var i = 0; i < translucentDynamicScratch.Count; i++)
+                {
+                    var (obj, pos, _) = translucentDynamicScratch[i];
+                    var (band, target) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
+                    if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
+                        continue;
+
+                    var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                    foreach (var draw in meshDraws)
+                    {
+                        draw.Indoor = obj.Indoor;
+                        DrawOne(draw, true, null, useDetailOverride: (obj.IsBuilding || obj.Indoor) && !draw.BaseBlend && !draw.IsLuminous);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var obj in objects)
+                {
+                    var pos = cameraRelative
+                        ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
+                        : obj.WorldOrigin;
+                    var (band, target) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
+                    if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
+                        continue;
+
+                    var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                    foreach (var draw in meshDraws)
+                    {
+                        draw.Indoor = obj.Indoor;
+                        DrawOne(draw, false, null, useDetailOverride: (obj.IsBuilding || obj.Indoor) && !draw.BaseBlend && !draw.IsLuminous);
+                    }
                 }
             }
 
@@ -1899,43 +2125,84 @@ void main()
             return Matrix4x4.CreateScale(scale) * rot * Matrix4x4.CreateTranslation(origin);
         }
 
-        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null)
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null)
         {
             cameraRelative = cameraOrigin.HasValue;
             renderOrigin = cameraOrigin ?? default;
             var shaderEye = cameraRelative ? Vector3.Zero : eye;
             var ambient = indoorOnly ? new Vector3(0.2f) : sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
             gl.UseProgram(program);
+            gl.VertexAttrib3(3, 0f, 0f, 0f);
             gl.UniformMatrix4(uViewProjLoc, 1, false, (float*)&viewProjection);
             gl.Uniform3(uEyeLoc, shaderEye.X, shaderEye.Y, shaderEye.Z);
             gl.Uniform3(uSunVectorLoc, indoorOnly ? 0f : sky.SunVector.X, indoorOnly ? 0f : sky.SunVector.Y, indoorOnly ? 0f : sky.SunVector.Z);
             gl.Uniform3(uSunColorLoc, sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(uAmbientLoc, ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(uFogRangeLoc, sky.FogStart, skyPass ? 0f : sky.FogEnd);
+            gl.Uniform2(uFogRangeLoc, sky.FogStart, skyPass || !sky.FogEnabled ? 0f : sky.FogEnd);
             gl.Uniform3(uFogColorLoc, sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
             gl.Uniform1(uTextureLoc, 0);
+            gl.Uniform1(uDetailLoc, 1);
+            gl.Uniform1(uDetailTilingLoc, detailTiling);
+            gl.Uniform1(uDetailEnabledLoc, 0);
+            if (detailTexture != 0)
+            {
+                gl.ActiveTexture(TextureUnit.Texture1);
+                gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+            }
             gl.ActiveTexture(TextureUnit.Texture0);
             skyMode = skyPass;
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
             gl.Uniform2(uUvOffsetLoc, 0f, 0f);
             gl.Uniform1(uForceFarDepthLoc, 0);
-            activeLightCount = 0;
-            if (!skyPass)
+            activeDynamicLightCount = 0;
+            activeTotalLightCount = 0;
+
+            // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors uses hardware D3DLIGHT_POINT dynamic lights + baked/PVS static lights.
+            if (!skyPass && (indoorOnly || includeViewerLight || overrideLights != null))
             {
-                var sourceLights = overrideLights ?? pointLights;
                 activeLightBuffer.Clear();
                 if (indoorOnly || includeViewerLight)
+                {
                     activeLightBuffer.Add(new PointLight
                     {
-                        Position = shaderEye + new Vector3(0f, 0f, 2f),
+                        Position = viewerLightOrigin ?? (shaderEye + new Vector3(0f, 0f, ViewerLightHeight)),
                         Color = Vector3.One,
-                        Intensity = 2.25f,
+                        Intensity = ViewerLightIntensity,
                         Falloff = ViewerLightFalloff
                     });
 
-                var remaining = MaxActiveLights - activeLightBuffer.Count;
-                if (remaining > 0 && sourceLights.Count > 0)
+                    // Collect hardware dynamic point lights from live indoor animated objects and their held children (e.g. torches, glowing creatures/items).
+                    if (animatedObjects.Count > 0)
+                    {
+                        lightScratch.Clear();
+                        for (var i = 0; i < animatedObjects.Count; i++)
+                        {
+                            var obj = animatedObjects[i];
+                            if (!obj.Indoor || obj.NoDraw || obj.Sequencer.Hooks.NoDraw)
+                                continue;
+                            if (visibleCellFilter != null && !visibleCellFilter(obj.CellId))
+                                continue;
+
+                            var rootRel = ResolveAnimatedOrigin(obj);
+                            CollectAnimatedDynamicLights(obj, rootRel, obj.WorldOrientation, shaderEye);
+                        }
+                        if (lightScratch.Count > 0)
+                        {
+                            lightScratch.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+                            var dynTake = Math.Min(MaxDynamicLights - activeLightBuffer.Count, lightScratch.Count);
+                            for (var i = 0; i < dynTake; i++)
+                                activeLightBuffer.Add(lightScratch[i].Light);
+                        }
+                    }
+                }
+
+                activeDynamicLightCount = activeLightBuffer.Count;
+
+                // Append static PVS lights for unbaked indoor meshes (players, NPCs, doors, particles); baked EnvCell geometry skips these slots.
+                var sourceLights = overrideLights ?? (indoorOnly ? pointLights : null);
+                var remaining = MaxShaderLights - activeDynamicLightCount;
+                if (remaining > 0 && sourceLights != null && sourceLights.Count > 0)
                 {
                     lightScratch.Clear();
                     for (var i = 0; i < sourceLights.Count; i++)
@@ -1953,8 +2220,8 @@ void main()
                         activeLightBuffer.Add(lightScratch[i].Light);
                 }
 
-                activeLightCount = activeLightBuffer.Count;
-                for (var i = 0; i < activeLightCount; i++)
+                activeTotalLightCount = activeLightBuffer.Count;
+                for (var i = 0; i < activeTotalLightCount; i++)
                 {
                     var light = activeLightBuffer[i];
                     gl.Uniform3(uLightPosLoc[i], light.Position.X, light.Position.Y, light.Position.Z);
@@ -1967,7 +2234,8 @@ void main()
         }
 
         private bool skyMode;
-        private int activeLightCount;
+        private int activeDynamicLightCount;
+        private int activeTotalLightCount;
         private Vector3 eye;
         private bool cameraRelative;
         private RenderOrigin renderOrigin;
@@ -1982,25 +2250,88 @@ void main()
                 : renderOrigin.ToRelativeWorld(obj.WorldOrigin);
         }
 
+        private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, Vector3 shaderEye)
+        {
+            if (obj == null || obj.NoDraw || obj.Sequencer.Hooks.NoDraw)
+                return;
+
+            if (obj.SetupLights != null)
+                foreach (var info in obj.SetupLights)
+                {
+                    if (info.Falloff <= 0f || info.Intensity <= 0f)
+                        continue;
+
+                    var lPos = rootOrigin + Vector3.Transform(info.ViewerSpaceLocation.Origin, rootOrientation);
+                    var distSq = Vector3.DistanceSquared(lPos, shaderEye);
+                    var maxRange = info.Falloff * 1.5f + 32f;
+                    if (distSq <= maxRange * maxRange)
+                    {
+                        var c = info.Color;
+                        lightScratch.Add((new PointLight
+                        {
+                            Position = lPos,
+                            Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
+                            Intensity = info.Intensity,
+                            Falloff = info.Falloff
+                        }, distSq));
+                    }
+                }
+
+            foreach (var attached in obj.Children)
+            {
+                var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
+                CollectAnimatedDynamicLights(attached.Child, childOrigin, childRot, shaderEye);
+            }
+        }
+
         private void DrawIndoorAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter, Dictionary<uint, ScreenRect> cellRects, int viewportW, int viewportH)
         {
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
 
-            foreach (var obj in objects)
+            if (translucent)
             {
-                if (filter != null && !filter(obj))
-                    continue;
-
-                if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                translucentAnimatedScratch.Clear();
+                for (var i = 0; i < objects.Count; i++)
                 {
-                    gl.Enable(EnableCap.ScissorTest);
-                    ApplyScissor(rect, viewportW, viewportH);
+                    var obj = objects[i];
+                    if (filter != null && !filter(obj))
+                        continue;
+                    var origin = ResolveAnimatedOrigin(obj);
+                    translucentAnimatedScratch.Add((obj, origin, Vector3.DistanceSquared(origin, eye)));
                 }
-                else
-                    gl.Disable(EnableCap.ScissorTest);
+                translucentAnimatedScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                for (var i = 0; i < translucentAnimatedScratch.Count; i++)
+                {
+                    var (obj, origin, _) = translucentAnimatedScratch[i];
+                    if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                    {
+                        gl.Enable(EnableCap.ScissorTest);
+                        ApplyScissor(rect, viewportW, viewportH);
+                    }
+                    else
+                        gl.Disable(EnableCap.ScissorTest);
 
-                DrawAnimatedObject(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation, translucent);
+                    DrawAnimatedObject(obj, origin, obj.WorldOrientation, true);
+                }
+            }
+            else
+            {
+                foreach (var obj in objects)
+                {
+                    if (filter != null && !filter(obj))
+                        continue;
+
+                    if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                    {
+                        gl.Enable(EnableCap.ScissorTest);
+                        ApplyScissor(rect, viewportW, viewportH);
+                    }
+                    else
+                        gl.Disable(EnableCap.ScissorTest);
+
+                    DrawAnimatedObject(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation, false);
+                }
             }
 
             var identity = Matrix4x4.Identity;
@@ -2014,16 +2345,41 @@ void main()
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
 
-            foreach (var obj in objects)
+            if (translucent)
             {
-                if (filter != null && !filter(obj))
-                    continue;
+                translucentAnimatedScratch.Clear();
+                for (var i = 0; i < objects.Count; i++)
+                {
+                    var obj = objects[i];
+                    if (filter != null && !filter(obj))
+                        continue;
 
-                var rootOrigin = ResolveAnimatedOrigin(obj);
-                if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
-                    continue;
+                    var rootOrigin = ResolveAnimatedOrigin(obj);
+                    if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
+                        continue;
 
-                DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, translucent);
+                    translucentAnimatedScratch.Add((obj, rootOrigin, Vector3.DistanceSquared(rootOrigin, eye)));
+                }
+                translucentAnimatedScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                for (var i = 0; i < translucentAnimatedScratch.Count; i++)
+                {
+                    var (obj, rootOrigin, _) = translucentAnimatedScratch[i];
+                    DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, true);
+                }
+            }
+            else
+            {
+                foreach (var obj in objects)
+                {
+                    if (filter != null && !filter(obj))
+                        continue;
+
+                    var rootOrigin = ResolveAnimatedOrigin(obj);
+                    if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
+                        continue;
+
+                    DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, false);
+                }
             }
 
             var identity = Matrix4x4.Identity;
@@ -2046,13 +2402,14 @@ void main()
             return true;
         }
 
-        private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent)
+        private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent, float inheritedFadeAlpha = 1f)
         {
             var hooks = obj.Sequencer.Hooks;
             if (obj.NoDraw || hooks.NoDraw)
                 return;
 
-            var localFadeTrans = 1f - Math.Clamp(obj.LocalFadeAlpha, 0f, 1f);
+            var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
+            var localFadeTrans = 1f - effectiveFade;
             var objTranslucency = Math.Clamp(MathF.Max(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), localFadeTrans), 0f, 1f);
             if (objTranslucency >= 1f)
                 return;
@@ -2114,7 +2471,7 @@ void main()
             foreach (var attached in obj.Children)
             {
                 var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                DrawAnimatedObject(attached.Child, childOrigin, childRot, translucent);
+                DrawAnimatedObject(attached.Child, childOrigin, childRot, translucent, effectiveFade);
             }
         }
 
@@ -2193,7 +2550,7 @@ void main()
                 DrawOne(draw, translucent, skyAfter);
         }
 
-        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null)
+        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null, bool? useDetailOverride = null)
         {
             var surface = draw.Surface;
             var piece = draw.Piece;
@@ -2219,12 +2576,12 @@ void main()
                 }
             }
 
-            // Retail GameSky::UseTime (0x508010): scheduled sky transparency overrides surface additive/translucency with straight alpha blending.
+            // Retail GameSky::UseTime (0x508010): scheduled sky transparency enables alpha blending while preserving additive dst when flagged.
             if (piece != null && piece.Transparent >= 0f)
             {
                 alpha = Math.Clamp(1f - piece.Transparent * 0.01f, 0f, 1f);
                 src = BlendingFactor.SrcAlpha;
-                dst = BlendingFactor.OneMinusSrcAlpha;
+                dst = draw.HasAdditive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha;
                 blend = true;
                 alphaTest = false;
             }
@@ -2243,7 +2600,14 @@ void main()
 
             if (piece != null)
             {
-                var origin = piece.DropWeather ? new Vector3(eye.X, eye.Y, eye.Z - 120f) : eye;
+                // Retail GameSky::Draw: non-weather sky sits at the viewer landblock origin (0,0,0), keeping the star layer's Z=0 rim below elevated terrain horizons; weather follows viewer XY at fixed Z=-120 unless bit 3 pins viewer Z.
+                Vector3 origin;
+                if (piece.IsWeather)
+                    origin = piece.DropWeather
+                        ? (cameraRelative ? new Vector3(0f, 0f, -120f - renderOrigin.Local.Z) : new Vector3(eye.X, eye.Y, -120f))
+                        : eye;
+                else
+                    origin = cameraRelative ? -renderOrigin.Local : new Vector3(MathF.Floor(eye.X / RenderOrigin.BlockLength) * RenderOrigin.BlockLength, MathF.Floor(eye.Y / RenderOrigin.BlockLength) * RenderOrigin.BlockLength, 0f);
                 var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(origin);
                 gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
                 var uvOffset = piece.TexVelocity != Vector2.Zero && texTotals.TryGetValue(piece.ModelId, out var t) ? t : Vector2.Zero;
@@ -2251,7 +2615,10 @@ void main()
             }
 
             gl.Uniform1(uUseSunLoc, draw.Indoor ? 0 : 1);
-            gl.Uniform1(uLightCountLoc, skyMode ? 0 : activeLightCount);
+            gl.Uniform1(uDynamicLightCountLoc, skyMode ? 0 : activeDynamicLightCount);
+            gl.Uniform1(uLightCountLoc, skyMode ? 0 : activeTotalLightCount);
+            gl.Uniform1(uUseStaticLightsLoc, !skyMode && draw.Indoor && !draw.HasBakedLights ? 1 : 0);
+            gl.Uniform1(uDetailEnabledLoc, !skyMode && (useDetailOverride ?? draw.UseDetail) && detailTexture != 0 ? 1 : 0);
             gl.Uniform1(uBlackKeyLoc, surface.BlackKey ? 1 : 0);
             gl.Uniform1(uAlphaLoc, alpha);
             gl.Uniform1(uClipLoc, alphaTest ? 1 : 0);
@@ -2283,6 +2650,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
             return id;
         }
 
@@ -2323,6 +2691,11 @@ void main()
             foreach (var texEntry in textures.Values)
                 gl.DeleteTexture(texEntry.Handle);
             textures.Clear();
+            if (detailTexture != 0)
+            {
+                gl.DeleteTexture(detailTexture);
+                detailTexture = 0;
+            }
 
             gl.DeleteProgram(program);
         }

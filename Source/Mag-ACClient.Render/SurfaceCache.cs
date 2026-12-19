@@ -38,6 +38,10 @@ namespace Mag_ACClient.Render
     /// </summary>
     public sealed unsafe class SurfaceCache : IDisposable
     {
+        private const TextureParameterName TextureMaxAnisotropy = (TextureParameterName)0x84FE;
+        private const GetPName MaxTextureMaxAnisotropy = (GetPName)0x84FF;
+        private const float MaxAnisotropy = 16f;
+
         private readonly GL gl;
         private readonly int size;
         private readonly int mipLevels;
@@ -95,6 +99,7 @@ namespace Mag_ACClient.Render
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+            ApplyAnisotropicFiltering(gl, TextureTarget.Texture2DArray);
 
             SlotMap = gl.GenTexture();
             gl.BindTexture(TextureTarget.Texture1D, SlotMap);
@@ -429,6 +434,16 @@ namespace Mag_ACClient.Render
             }
 
             return best;
+        }
+
+        internal static void ApplyAnisotropicFiltering(GL gl, TextureTarget target)
+        {
+            while (gl.GetError() != GLEnum.NoError)
+            {
+            }
+            gl.GetFloat(MaxTextureMaxAnisotropy, out var maxSupported);
+            if (gl.GetError() == GLEnum.NoError && maxSupported > 1f)
+                gl.TexParameter(target, TextureMaxAnisotropy, MathF.Min(maxSupported, MaxAnisotropy));
         }
 
         public void Dispose()

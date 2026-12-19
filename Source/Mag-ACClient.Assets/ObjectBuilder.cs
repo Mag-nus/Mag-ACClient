@@ -85,6 +85,7 @@ namespace Mag_ACClient.Assets
         public Quaternion WorldOrientation;
         public Vector3 Scale;
         public bool Indoor;
+        public bool IsBuilding;
         public DegradeBand[] Bands;
     }
 
@@ -102,6 +103,17 @@ namespace Mag_ACClient.Assets
         /// True for EnvCell geometry and static objects inside EnvCells, which retail lights with point lights and no sun (useSunlightSet(0)).
         /// </summary>
         public bool Indoor;
+
+        /// <summary>
+        /// True for building shells and EnvCell geometry eligible for retail multiplicative detail texturing (0x05001787).
+        /// </summary>
+        public bool IsBuilding;
+
+        /// <summary>
+        /// Optional pre-baked per-vertex static point lighting (3 floats RGB per vertex, matching retail calc_point_light) for indoor EnvCell meshes.
+        /// </summary>
+        public float[] BakedLights;
+
         public int VertexCount => Vertices.Length / FloatsPerVertex;
     }
 
@@ -275,6 +287,7 @@ namespace Mag_ACClient.Assets
             var infoId = blockPrefix | 0xFFFEu;
             var draws = new List<ObjectDraw>();
             var outdoorGroups = new Dictionary<uint, List<float>>();
+            var buildingGroups = new Dictionary<uint, List<float>>();
             var indoorGroups = new Dictionary<uint, List<float>>();
             var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
             var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
@@ -282,12 +295,13 @@ namespace Mag_ACClient.Assets
             if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
+                // Retail outdoors uses sun + ambient only; static point lights belong strictly to indoor EnvCells.
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: false, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(outdoorGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: true, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
+                    AddObject(buildingGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: false, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, isBuilding: true);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -302,8 +316,17 @@ namespace Mag_ACClient.Assets
 
             foreach (var (surfaceId, vertices) in outdoorGroups)
                 draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
-            foreach (var (surfaceId, vertices) in indoorGroups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true });
+            foreach (var (surfaceId, vertices) in buildingGroups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true });
+
+            if (indoorGroups.Count > 0)
+            {
+                var indoorDraws = new List<ObjectDraw>(indoorGroups.Count);
+                foreach (var (surfaceId, vertices) in indoorGroups)
+                    indoorDraws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true, IsBuilding = true });
+                BakeStaticPointLights(indoorDraws, Lights, worldBlockOrigin, localToBlock);
+                draws.AddRange(indoorDraws);
+            }
 
             return draws;
         }
@@ -317,6 +340,7 @@ namespace Mag_ACClient.Assets
             var infoId = blockPrefix | 0xFFFEu;
             var draws = new List<ObjectDraw>();
             var outdoorGroups = new Dictionary<uint, List<float>>();
+            var buildingGroups = new Dictionary<uint, List<float>>();
             var dynList = new List<DynamicObject>();
             var lightList = new List<PointLight>();
             var animList = new List<AnimatedObject>();
@@ -329,11 +353,11 @@ namespace Mag_ACClient.Assets
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: false, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(outdoorGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: true, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
+                    AddObject(buildingGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: false, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList, isBuilding: true);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -345,6 +369,8 @@ namespace Mag_ACClient.Assets
 
             foreach (var (surfaceId, vertices) in outdoorGroups)
                 draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
+            foreach (var (surfaceId, vertices) in buildingGroups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false, IsBuilding = true });
 
             var buildings = includeBuildings ? BuildBlockBuildings(blockX, blockY, localToBlock) : null;
             return new BuiltObjectBlock
@@ -399,19 +425,33 @@ namespace Mag_ACClient.Assets
                     visible.Add(otherCellId);
             }
 
+            var cellLightsCache = new Dictionary<uint, List<PointLight>>();
+            var newlyBuilt = new List<(uint Id, EnvCell EnvCell, IndoorCellData Data)>();
             foreach (var index in visible)
             {
                 var id = blockPrefix | index;
                 if (existingCells != null && existingCells.TryGetValue(id, out var reused))
                 {
                     scene.Cells[id] = reused;
+                    cellLightsCache[id] = reused.Lights;
                     continue;
                 }
                 if (!DatManager.CellDat.AllFiles.ContainsKey(id))
                     continue;
 
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
-                scene.Cells[id] = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
+                var built = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
+                scene.Cells[id] = built;
+                cellLightsCache[id] = built.Lights;
+                newlyBuilt.Add((id, cell, built));
+            }
+
+            // Bake each newly built cell using its own invariant PVS (self + VisibleCells + portal neighbors) so caching never drops lights behind doorways.
+            for (var i = 0; i < newlyBuilt.Count; i++)
+            {
+                var (id, cell, data) = newlyBuilt[i];
+                var pvsLights = GatherCellPvsLights(id, cell, blockPrefix, cutoff, worldBlockOrigin, cellLightsCache);
+                BakeStaticPointLights(data.Draws, pvsLights, worldBlockOrigin, localToBlock);
             }
 
             return scene;
@@ -475,10 +515,67 @@ namespace Mag_ACClient.Assets
                         queue.Enqueue(other);
             }
 
+            var cellLightsCache = new Dictionary<uint, List<PointLight>>(loadedCells.Count);
             foreach (var (idx, cell) in loadedCells)
-                scene.Cells[blockPrefix | idx] = BuildIndoorCellData(blockPrefix | idx, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
+            {
+                var id = blockPrefix | idx;
+                var built = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
+                scene.Cells[id] = built;
+                cellLightsCache[id] = built.Lights;
+            }
+
+            // Bake each building cell using only its own PVS lights so adjacent buildings in the same landblock never bleed light into each other.
+            foreach (var (idx, cell) in loadedCells)
+            {
+                var id = blockPrefix | idx;
+                var pvsLights = GatherCellPvsLights(id, cell, blockPrefix, cutoff, worldBlockOrigin, cellLightsCache);
+                BakeStaticPointLights(scene.Cells[id].Draws, pvsLights, worldBlockOrigin, localToBlock);
+            }
 
             return scene.Cells.Count > 0 ? scene : null;
+        }
+
+        private List<PointLight> GatherCellPvsLights(uint cellId, EnvCell cell, uint blockPrefix, uint cutoff, Vector3 worldBlockOrigin, Dictionary<uint, List<PointLight>> cellLightsCache)
+        {
+            var result = new List<PointLight>();
+            var visited = new HashSet<uint> { cellId };
+            if (cellLightsCache.TryGetValue(cellId, out var selfLights) && selfLights.Count > 0)
+                result.AddRange(selfLights);
+
+            foreach (var otherIdx in cell.VisibleCells)
+                if (otherIdx >= 0x0100 && otherIdx < cutoff)
+                    AppendCachedOrReadCellLights(blockPrefix | otherIdx, worldBlockOrigin, visited, cellLightsCache, result);
+
+            foreach (var portal in cell.CellPortals)
+            {
+                var otherIdx = ((ushort)portal.Flags & 4) != 0 ? (ushort)0xFFFF : portal.OtherCellId;
+                if (otherIdx >= 0x0100 && otherIdx < cutoff)
+                    AppendCachedOrReadCellLights(blockPrefix | otherIdx, worldBlockOrigin, visited, cellLightsCache, result);
+            }
+
+            return result;
+        }
+
+        private static void AppendCachedOrReadCellLights(uint otherId, Vector3 worldBlockOrigin, HashSet<uint> visited, Dictionary<uint, List<PointLight>> cellLightsCache, List<PointLight> target)
+        {
+            if (!visited.Add(otherId))
+                return;
+
+            if (!cellLightsCache.TryGetValue(otherId, out var lights))
+            {
+                lights = new List<PointLight>();
+                if (DatManager.CellDat.AllFiles.ContainsKey(otherId))
+                {
+                    var otherCell = DatManager.CellDat.ReadFromDat<EnvCell>(otherId);
+                    foreach (var stab in otherCell.StaticObjects)
+                        if (stab.Id >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(stab.Id))
+                            CollectSetupLights(DatManager.PortalDat.ReadFromDat<SetupModel>(stab.Id), stab.Frame, worldBlockOrigin, lights);
+                }
+                cellLightsCache[otherId] = lights;
+            }
+
+            if (lights.Count > 0)
+                target.AddRange(lights);
         }
 
         private IndoorCellData BuildIndoorCellData(uint cellId, EnvCell cell, Vector3 geomOrigin, Vector3 worldBlockOrigin, int blockX, int blockY)
@@ -501,10 +598,94 @@ namespace Mag_ACClient.Assets
                 {
                     Surface = GetSurface(surfaceId),
                     Vertices = vertices.ToArray(),
-                    Indoor = true
+                    Indoor = true,
+                    IsBuilding = true
                 });
 
             return cellData;
+        }
+
+        /// <summary>
+        /// Retail calc_point_light static vertex light baking for indoor EnvCells: evaluates all static lights in range
+        /// (no 8-light cap) using wrapped lambert (N.d + dist*0.5)*(2/3) and inverse-cube falloff past 1 m, clamped to [0, 1].
+        /// </summary>
+        public static void BakeStaticPointLights(IReadOnlyList<ObjectDraw> draws, IReadOnlyList<PointLight> lights, Vector3 worldBlockOrigin, bool localToBlock)
+        {
+            if (draws == null || draws.Count == 0)
+                return;
+
+            var lightOriginOffset = localToBlock ? worldBlockOrigin : Vector3.Zero;
+            var lightCount = lights?.Count ?? 0;
+
+            for (var d = 0; d < draws.Count; d++)
+            {
+                var draw = draws[d];
+                var vertCount = draw.VertexCount;
+                if (vertCount == 0)
+                    continue;
+
+                var baked = new float[vertCount * 3];
+                if (lightCount > 0)
+                {
+                    var verts = draw.Vertices;
+                    for (var v = 0; v < vertCount; v++)
+                    {
+                        var vi = v * ObjectDraw.FloatsPerVertex;
+                        var px = verts[vi];
+                        var py = verts[vi + 1];
+                        var pz = verts[vi + 2];
+                        var nx = verts[vi + 3];
+                        var ny = verts[vi + 4];
+                        var nz = verts[vi + 5];
+                        var nLenSq = nx * nx + ny * ny + nz * nz;
+                        if (nLenSq > 1e-12f && MathF.Abs(nLenSq - 1f) > 1e-4f)
+                        {
+                            var invLen = 1f / MathF.Sqrt(nLenSq);
+                            nx *= invLen;
+                            ny *= invLen;
+                            nz *= invLen;
+                        }
+
+                        var r = 0f;
+                        var g = 0f;
+                        var b = 0f;
+                        for (var li = 0; li < lightCount; li++)
+                        {
+                            var light = lights[li];
+                            var range = light.Falloff * 1.3f;
+                            if (range <= 0f || light.Intensity <= 0f)
+                                continue;
+
+                            var dx = (light.Position.X - lightOriginOffset.X) - px;
+                            var dy = (light.Position.Y - lightOriginOffset.Y) - py;
+                            var dz = (light.Position.Z - lightOriginOffset.Z) - pz;
+                            var d2 = dx * dx + dy * dy + dz * dz;
+                            if (d2 >= range * range)
+                                continue;
+
+                            var dist = MathF.Sqrt(d2);
+                            if (dist <= 1e-6f)
+                                continue;
+
+                            var ndot = (nx * dx + ny * dy + nz * dz + dist * 0.5f) * (2f / 3f);
+                            if (ndot <= 0f)
+                                continue;
+
+                            var denom = d2 > 1f ? d2 * dist : dist;
+                            var s = (1f - dist / range) * light.Intensity * (ndot / denom);
+                            r += MathF.Min(s * light.Color.X, light.Color.X);
+                            g += MathF.Min(s * light.Color.Y, light.Color.Y);
+                            b += MathF.Min(s * light.Color.Z, light.Color.Z);
+                        }
+
+                        var bi = v * 3;
+                        baked[bi] = MathF.Min(r, 1f);
+                        baked[bi + 1] = MathF.Min(g, 1f);
+                        baked[bi + 2] = MathF.Min(b, 1f);
+                    }
+                }
+                draw.BakedLights = baked;
+            }
         }
 
         private void CollectBuildingPortals(List<OutdoorBuildingPortal> target, BuildInfo building, int buildingIndex, uint blockPrefix, uint cutoff, Vector3 blockOrigin)
@@ -747,7 +928,8 @@ namespace Mag_ACClient.Assets
             Vector3? worldBlockOrigin = null,
             int blockX = 0,
             int blockY = 0,
-            List<PointLight> lightsTarget = null)
+            List<PointLight> lightsTarget = null,
+            bool isBuilding = false)
         {
             var worldOriginBase = worldBlockOrigin ?? blockOrigin;
             var shouldCollectLights = collectLights ?? indoor;
@@ -839,6 +1021,7 @@ namespace Mag_ACClient.Assets
                             WorldOrientation = worldOrientation,
                             Scale = scale * objectScale,
                             Indoor = indoor,
+                            IsBuilding = isBuilding,
                             Bands = bands
                         });
                         continue;

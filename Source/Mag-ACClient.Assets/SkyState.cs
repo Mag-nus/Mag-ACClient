@@ -27,6 +27,7 @@ namespace Mag_ACClient.Assets
         public float FogStart;
         public float FogEnd;
         public Vector3 FogColor;
+        public bool FogEnabled = true;
 
         /// <summary>
         /// The client's own lighting before any sky has been set (landscape lighting constructed with ambient 0.4 and sun (1.2, 0, 0.5)).
@@ -34,7 +35,7 @@ namespace Mag_ACClient.Assets
         public static SkyState Default => new SkyState();
 
         /// <summary>
-        /// Default D3D9 fog retained on a fresh enclosed dungeon login (enabled white linear fog from 0 to 1000 m).
+        /// Retail D3D9 default indoor fog state before any exterior sky has drawn (0x00AAAAAA, 400..2000 m, disabled).
         /// </summary>
         public static SkyState DefaultIndoorFog => new SkyState
         {
@@ -42,9 +43,10 @@ namespace Mag_ACClient.Assets
             AmbientColor = Vector3.One,
             SunVector = -Vector3.UnitZ,
             SunColor = Vector3.One,
-            FogStart = 0f,
-            FogEnd = 1000f,
-            FogColor = Vector3.One
+            FogStart = 400f,
+            FogEnd = 2000f,
+            FogColor = new Vector3(0xAA / 255f),
+            FogEnabled = false
         };
 
         /// <summary>
@@ -122,14 +124,18 @@ namespace Mag_ACClient.Assets
                 state.FogStart = Lerp(fa.MinWorldFog, fb.MinWorldFog, fogF);
                 state.FogEnd = Lerp(fa.MaxWorldFog, fb.MaxWorldFog, fogF);
                 state.FogColor = LerpColor(fa.WorldFogColor, fb.WorldFogColor, fogF);
+                state.FogEnabled = true;
             }
-            else if (previousFog != null && previousFog.FogEnd > 0f)
+            else if (previousFog != null && previousFog.FogEnabled && previousFog.FogEnd > 0f)
             {
                 // Retail keeps the last drawn device fog across intervals where either keyframe disables fog.
                 state.FogStart = previousFog.FogStart;
                 state.FogEnd = previousFog.FogEnd;
                 state.FogColor = previousFog.FogColor;
+                state.FogEnabled = true;
             }
+            else
+                state.FogEnabled = false;
             return state;
         }
 
@@ -146,7 +152,8 @@ namespace Mag_ACClient.Assets
                 SunColor = LerpColor(sunColor, sunColor, 0),
                 FogStart = fogStart,
                 FogEnd = fogEnd,
-                FogColor = fogColor
+                FogColor = fogColor,
+                FogEnabled = fogEnd > 0f
             };
         }
 
