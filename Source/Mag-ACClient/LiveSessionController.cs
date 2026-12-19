@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -111,6 +112,10 @@ namespace Mag_ACClient
         private uint selectedTargetId;
         private uint previousSelectedTargetId;
         private uint lastQueriedHealthTargetId;
+        private uint openGroundContainerId;
+        private uint activeGroundContainerId;
+        private bool inventorySyncDirty;
+        private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool)>();
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
         private readonly List<RadarBlip> radarBlipsScratch = new List<RadarBlip>();
@@ -557,6 +562,10 @@ namespace Mag_ACClient
             selectedTargetId = 0;
             previousSelectedTargetId = 0;
             lastQueriedHealthTargetId = 0;
+            openGroundContainerId = 0;
+            activeGroundContainerId = 0;
+            inventorySyncDirty = false;
+            while (pendingFeedback.TryDequeue(out _)) { }
             lastCharacterVersion = -1;
             lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
@@ -647,6 +656,10 @@ namespace Mag_ACClient
             selectedTargetId = 0;
             previousSelectedTargetId = 0;
             lastQueriedHealthTargetId = 0;
+            openGroundContainerId = 0;
+            activeGroundContainerId = 0;
+            inventorySyncDirty = false;
+            while (pendingFeedback.TryDequeue(out _)) { }
             openedCorpses.Clear();
             lastCharacterVersion = -1;
             lastSkySyncSeconds = -10.0;
@@ -698,9 +711,85 @@ namespace Mag_ACClient
                         {
                             hud.TargetName = item.Name;
                             hud.TargetHealthFraction = 1f;
+                            hud.SetSelectedItemDetails(item.ObjectId, item.StackCount, item.ManaFraction);
                         }
                     }
+                    if (hud != null && hud.ShowExaminePanel)
+                        RequestExamine(item.ObjectId);
+                },
+                ItemRightClicked = item =>
+                {
+                    if (item == null)
+                        return;
+                    if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
+                        SelectTarget(item.ObjectId, known);
                     RequestExamine(item.ObjectId);
+                },
+                ItemActivated = item =>
+                {
+                    if (item != null)
+                        RequestUse(item.ObjectId);
+                },
+                GroundContainerClosed = containerId =>
+                {
+                    openGroundContainerId = 0;
+                    activeGroundContainerId = 0;
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.Inventory.CloseGroundContainer(containerId);
+                },
+                GroundContainerSubPackSelected = subPackId =>
+                {
+                    if (openGroundContainerId == 0 || subPackId == 0)
+                        return;
+                    activeGroundContainerId = subPackId;
+                    if (subPackId != openGroundContainerId && client != null && client.Session.State == ClientSessionState.InWorld)
+                        _ = client.ItemUse.UseAsync(subPackId, shutdownCts.Token);
+                    inventorySyncDirty = true;
+                },
+                ShortcutActivated = OnShortcutActivated,
+                ShortcutRemoved = slotIndex =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    {
+                        client.RemoveShortcut((uint)slotIndex);
+                        inventorySyncDirty = true;
+                    }
+                },
+                ItemDroppedOnShortcut = (payload, slotIndex) =>
+                {
+                    if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
+                        return;
+                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex == slotIndex)
+                        return;
+                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0)
+                        client.RemoveShortcut((uint)payload.SourceSlotIndex);
+
+                    // Retail shifts an occupied shortcut target one slot to the right when space exists.
+                    var existing = client.Character.GetShortcuts();
+                    var displaced = Array.Find(existing, s => s.Index == (uint)slotIndex);
+                    if (displaced.ObjectId != 0 || displaced.SpellId != 0)
+                    {
+                        for (uint next = (uint)slotIndex + 1; next < 9; next++)
+                        {
+                            if (!Array.Exists(existing, s => s.Index == next))
+                            {
+                                client.AddShortcut(next, displaced.ObjectId, displaced.SpellId);
+                                break;
+                            }
+                        }
+                    }
+
+                    client.AddShortcut((uint)slotIndex, payload.Item.ObjectId, payload.Item.SpellId);
+                    inventorySyncDirty = true;
+                },
+                ItemDroppedOnContainer = OnItemDroppedOnContainer,
+                ItemDroppedOnItem = OnItemDroppedOnItem,
+                ItemDroppedOnPaperdoll = OnItemDroppedOnPaperdoll,
+                ItemDroppedOnWorld = OnItemDroppedOnWorld,
+                UseTargetSelected = targetId =>
+                {
+                    if (hud?.UseTarget is HudUseTargetState ut)
+                        RequestUseWithTarget(ut.SourceObjectId, targetId);
                 }
             };
             controller.Chat.ExpandReplyLocally = false;
@@ -830,6 +919,8 @@ namespace Mag_ACClient
                     case TeleportEffect.PlayEnterPortalSound:
                         portalAudioTimer = 0.0;
                         ClearSelection();
+                        hud?.CancelUseTargetMode();
+                        hud?.CancelItemDrag();
                         hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
                         ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_EnterPortal);
                         ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
@@ -1160,12 +1251,49 @@ namespace Mag_ACClient
                         }
                         break;
 
+                    case GameMessageOpcode.InventoryRemoveObject:
+                    case GameMessageOpcode.SetStackSize:
+                        inventorySyncDirty = true;
+                        break;
+
                     case GameMessageOpcode.GameEvent:
                         switch (msg.EventType())
                         {
                             case GameEventType.UpdateHealth:
                                 if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hp.ObjectId == selectedTargetId && hud != null)
                                     hud.TargetHealthFraction = hp.Health;
+                                break;
+                            case GameEventType.ViewContents:
+                                if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
+                                {
+                                    var isSubPack = openGroundContainerId != 0
+                                        && client.Objects.TryGet(viewed.ContainerId, out var vcObj)
+                                        && vcObj.ContainerId == openGroundContainerId;
+                                    if (!isSubPack)
+                                    {
+                                        if (openGroundContainerId != 0 && openGroundContainerId != viewed.ContainerId)
+                                            client.Inventory.CloseGroundContainer(openGroundContainerId);
+                                        openGroundContainerId = viewed.ContainerId;
+                                    }
+                                    activeGroundContainerId = viewed.ContainerId;
+                                    openedCorpses.Add(viewed.ContainerId);
+                                    inventorySyncDirty = true;
+                                }
+                                break;
+                            case GameEventType.CloseGroundContainer:
+                                if (msg.TryReadEvent(out GameEventCloseGroundContainer closed)
+                                    && (closed.ContainerId == openGroundContainerId || closed.ContainerId == 0))
+                                {
+                                    openGroundContainerId = 0;
+                                    activeGroundContainerId = 0;
+                                    hud?.CloseGroundContainer(notify: false);
+                                }
+                                break;
+                            case GameEventType.InventoryPutObjInContainer:
+                            case GameEventType.WieldObject:
+                            case GameEventType.InventoryPutObjectIn3D:
+                            case GameEventType.InventoryServerSaveFailed:
+                                inventorySyncDirty = true;
                                 break;
                             case GameEventType.CharacterConfirmationRequest:
                                 if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
@@ -1341,8 +1469,27 @@ namespace Mag_ACClient
                 PushMovementStats(ctx, vitals.Stamina, stance);
             }
 
-            if (charVer != lastCharacterVersion || now - lastInventorySyncTime >= 0.5)
+            while (pendingFeedback.TryDequeue(out var fb))
             {
+                hud.AddChatMessage(fb.Text, fb.Color, ChatMessageType.System);
+                if (fb.Notice)
+                    hud.AddScreenNotice(fb.Text, fb.Color);
+            }
+
+            if (openGroundContainerId != 0)
+            {
+                if (!client.Objects.TryGet(openGroundContainerId, out var gc)
+                    || (gc.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(gc)) > 8.5f * 8.5f))
+                {
+                    openGroundContainerId = 0;
+                    activeGroundContainerId = 0;
+                    hud.CloseGroundContainer(notify: true);
+                }
+            }
+
+            if (inventorySyncDirty || charVer != lastCharacterVersion || now - lastInventorySyncTime >= 0.5)
+            {
+                inventorySyncDirty = false;
                 lastCharacterVersion = charVer;
                 lastInventorySyncTime = now;
 
@@ -1355,6 +1502,7 @@ namespace Mag_ACClient
                 var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
                 var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs, options.Features.EncumbranceStrengthBonus);
                 hud.BurdenPercent = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
+                hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
 
                 SyncInventoryAndSpells();
             }
@@ -1379,18 +1527,89 @@ namespace Mag_ACClient
             if (playerId == 0)
                 return;
 
-            var invEntries = new List<HudItemEntry>();
-            foreach (var item in client.Objects.GetContents(playerId))
-                invEntries.Add(ToHudItemEntry(item, item.Id == selectedTargetId));
-            hud.SetInventoryItems(invEntries);
+            var mainItems = new List<HudItemEntry>();
+            var mainContents = client.Objects.GetContainerItems(playerId);
+            for (var i = 0; i < mainContents.Count; i++)
+                mainItems.Add(ToHudItemEntry(mainContents[i], mainContents[i].Id == selectedTargetId, i));
+
+            var packs = new List<HudItemEntry>();
+            var packContents = new Dictionary<uint, IReadOnlyList<HudItemEntry>>();
+            var subPacks = client.Objects.GetSubContainers(playerId);
+            for (var i = 0; i < subPacks.Count; i++)
+            {
+                var pack = subPacks[i];
+                var itemsInPack = client.Objects.GetContainerItems(pack.Id);
+                var list = new List<HudItemEntry>(itemsInPack.Count);
+                for (var j = 0; j < itemsInPack.Count; j++)
+                    list.Add(ToHudItemEntry(itemsInPack[j], itemsInPack[j].Id == selectedTargetId, j));
+                packContents[pack.Id] = list;
+                packs.Add(ToHudItemEntry(pack, pack.Id == selectedTargetId, i, itemsInPack.Count));
+            }
+            hud.SetInventoryContents(playerId, mainItems, packs, packContents);
 
             var equippedEntries = new List<HudItemEntry>();
             foreach (var item in client.Objects.GetWielded(playerId))
                 equippedEntries.Add(ToHudItemEntry(item, item.Id == selectedTargetId));
             hud.SetEquippedItems(equippedEntries);
 
-            var spellIds = client.Character.GetSpells();
+            if (openGroundContainerId != 0 && client.Objects.TryGet(openGroundContainerId, out var rootGc))
+            {
+                var gcSubs = client.Objects.GetSubContainers(openGroundContainerId);
+                if (activeGroundContainerId != openGroundContainerId && !gcSubs.Exists(s => s.Id == activeGroundContainerId))
+                    activeGroundContainerId = openGroundContainerId;
+                var activeId = activeGroundContainerId != 0 ? activeGroundContainerId : openGroundContainerId;
+                var subEntries = new List<HudItemEntry>(gcSubs.Count);
+                for (var i = 0; i < gcSubs.Count; i++)
+                {
+                    var subItems = client.Objects.GetContainerItems(gcSubs[i].Id);
+                    subEntries.Add(ToHudItemEntry(gcSubs[i], gcSubs[i].Id == selectedTargetId, i, subItems.Count));
+                }
+
+                var gcItems = client.Objects.GetContainerItems(activeId);
+                var itemEntries = new List<HudItemEntry>(gcItems.Count);
+                for (var i = 0; i < gcItems.Count; i++)
+                    itemEntries.Add(ToHudItemEntry(gcItems[i], gcItems[i].Id == selectedTargetId, i));
+
+                var rootEntry = ToHudItemEntry(rootGc, rootGc.Id == selectedTargetId, 0, client.Objects.GetContainerItems(openGroundContainerId).Count);
+                hud.SetGroundContainer(openGroundContainerId, rootEntry, activeId, subEntries, itemEntries);
+            }
+
             var spellTable = DatManager.PortalDat?.SpellTable;
+            var shortcuts = client.Character.GetShortcuts();
+            var hudShortcuts = new List<HudShortcutEntry>(shortcuts.Length);
+            foreach (var sc in shortcuts)
+            {
+                if (sc.Index >= 9)
+                    continue;
+                if (sc.ObjectId != 0 && client.Objects.TryGet(sc.ObjectId, out var scObj))
+                {
+                    var w = scObj.Weenie;
+                    hudShortcuts.Add(new HudShortcutEntry
+                    {
+                        SlotIndex = (int)sc.Index,
+                        ObjectId = sc.ObjectId,
+                        Name = w.Name ?? $"Item 0x{sc.ObjectId:X8}",
+                        Icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                        StackCount = Math.Max(1, (int)scObj.StackSize)
+                    });
+                }
+                else if (sc.SpellId != 0 && spellTable != null && spellTable.Spells.TryGetValue(sc.SpellId & 0xFFFFu, out var sb))
+                {
+                    hudShortcuts.Add(new HudShortcutEntry
+                    {
+                        SlotIndex = (int)sc.Index,
+                        SpellId = sc.SpellId,
+                        Name = sb.Name ?? $"Spell {sc.SpellId}",
+                        Icon = new ItemIconSpec(sb.Icon)
+                    });
+                }
+            }
+            hud.SetToolbarShortcuts(hudShortcuts);
+
+            if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selectedObj))
+                hud.SetSelectedItemDetails(selectedObj.Id, Math.Max(1, (int)selectedObj.StackSize), updateManaFraction: false);
+
+            var spellIds = client.Character.GetSpells();
             if (spellTable != null && spellIds.Length > 0)
             {
                 var spells = new List<SpellbookEntry>(spellIds.Length);
@@ -1537,6 +1756,14 @@ namespace Mag_ACClient
             if (known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
                 return;
 
+            if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
+            {
+                var sourceId = hud.UseTarget.Value.SourceObjectId;
+                hud.CancelUseTargetMode();
+                RequestUseWithTarget(sourceId, pickedId);
+                return;
+            }
+
             SelectTarget(pickedId, known);
 
             if (kind == WorldClickKind.Use)
@@ -1623,6 +1850,7 @@ namespace Mag_ACClient
             selectedTargetId = objectId;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
+            hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize));
 
             var isHealthTarget = objectId == client.Objects.PlayerId
                 || known.Weenie.Type == ItemType.Creature
@@ -1651,8 +1879,71 @@ namespace Mag_ACClient
             {
                 hud.TargetName = string.Empty;
                 hud.TargetHealthFraction = 0f;
+                hud.SetSelectedItemDetails(0, 0);
                 hud.TargetIndicator = default;
             }
+        }
+
+        private void EnqueueFeedback(string text, bool isError = true, bool notice = false)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            var color = isError
+                ? ChatManager.GetChannelColor(ChatMessageType.Combat)
+                : ChatManager.GetChannelColor(ChatMessageType.System);
+            pendingFeedback.Enqueue((text, color, notice));
+        }
+
+        private void WatchInventoryTask(Task<InventoryResult> task)
+        {
+            _ = task.ContinueWith(t =>
+            {
+                inventorySyncDirty = true;
+                if (t.IsCompletedSuccessfully)
+                {
+                    var res = t.Result;
+                    if (res.Outcome == InventoryOutcome.Busy)
+                        EnqueueFeedback("You can only move or use one item at a time");
+                    else if (res.Outcome == InventoryOutcome.Refused && res.Error != WeenieError.None)
+                        EnqueueFeedback($"Action refused ({res.Error}).");
+                }
+            }, TaskScheduler.Default);
+        }
+
+        private void WatchEquipTask(Task<EquipResult> task)
+        {
+            _ = task.ContinueWith((Task<EquipResult> t) =>
+            {
+                inventorySyncDirty = true;
+                if (t.IsCompletedSuccessfully)
+                {
+                    var res = t.Result;
+                    if (res.Outcome != InventoryOutcome.Moved)
+                    {
+                        if (!string.IsNullOrEmpty(res.Message))
+                            EnqueueFeedback(res.Message);
+                        else if (res.Outcome == InventoryOutcome.Busy)
+                            EnqueueFeedback("You can only move or use one item at a time");
+                        else if (res.Error != WeenieError.None)
+                            EnqueueFeedback($"Could not equip item ({res.Error}).");
+                    }
+                }
+            }, TaskScheduler.Default);
+        }
+
+        private void WatchUseTask(Task<UseResult> task)
+        {
+            _ = task.ContinueWith((Task<UseResult> t) =>
+            {
+                inventorySyncDirty = true;
+                if (t.IsCompletedSuccessfully)
+                {
+                    var res = t.Result;
+                    if (!res.Succeeded && !string.IsNullOrEmpty(res.Message))
+                        EnqueueFeedback(res.Message);
+                }
+            }, TaskScheduler.Default);
         }
 
         private void RequestUse(uint objectId)
@@ -1660,7 +1951,221 @@ namespace Mag_ACClient
             if (objectId == 0 || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            _ = client.ItemUse.UseAsync(objectId, shutdownCts.Token);
+            var plan = client.ItemUse.InspectUse(objectId, openGroundContainerId);
+            switch (plan.Action)
+            {
+                case RetailUseAction.PickUp:
+                    WatchInventoryTask(client.Inventory.PickUpAsync(objectId));
+                    break;
+
+                case RetailUseAction.Unequip:
+                    WatchEquipTask(client.Inventory.UnequipAsync(objectId));
+                    break;
+
+                case RetailUseAction.Wear:
+                case RetailUseAction.Wield:
+                case RetailUseAction.WieldLeft:
+                    WatchEquipTask(client.Inventory.AutoEquipAsync(
+                        objectId,
+                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft,
+                        allowShieldWithAnyWeapon: options.Features.AllowShieldWithAnyWeapon,
+                        allowTrinketSwitching: options.Features.AllowTrinketSwitching));
+                    break;
+
+                case RetailUseAction.UseWithTarget:
+                    if (client.Objects.TryGet(objectId, out var known) && hud != null)
+                    {
+                        var w = known.Weenie;
+                        var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
+                        hud.BeginUseTargetMode(objectId, known.Name, icon);
+                        hud.AddScreenNotice($"Select a target for {known.Name}...", durationSeconds: 3.0);
+                    }
+                    break;
+
+                case RetailUseAction.Use:
+                    WatchUseTask(client.ItemUse.UseAsync(objectId, shutdownCts.Token));
+                    break;
+
+                default:
+                    if (!string.IsNullOrEmpty(plan.RefusalReason))
+                        EnqueueFeedback(plan.RefusalReason);
+                    break;
+            }
+        }
+
+        private void RequestUseWithTarget(uint sourceObjectId, uint targetObjectId)
+        {
+            if (sourceObjectId == 0 || targetObjectId == 0 || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var refusal = client.ItemUse.ValidateTarget(sourceObjectId, targetObjectId);
+            if (!string.IsNullOrEmpty(refusal))
+            {
+                EnqueueFeedback(refusal);
+                return;
+            }
+
+            WatchUseTask(client.ItemUse.UseAsync(sourceObjectId, targetObjectId, shutdownCts.Token));
+        }
+
+        private void OnShortcutActivated(int slotIndex)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            foreach (var sc in client.Character.GetShortcuts())
+                if (sc.Index == (uint)slotIndex)
+                {
+                    if (sc.ObjectId != 0)
+                    {
+                        if (hud != null && hud.IsUseTargetMode)
+                        {
+                            var sourceId = hud.UseTarget.Value.SourceObjectId;
+                            hud.CancelUseTargetMode();
+                            RequestUseWithTarget(sourceId, sc.ObjectId);
+                        }
+                        else
+                            RequestUse(sc.ObjectId);
+                    }
+                    return;
+                }
+        }
+
+        private bool IsObjectOwnedByPlayer(uint objectId)
+        {
+            var playerId = client?.Objects.PlayerId ?? 0u;
+            if (playerId == 0 || objectId == 0)
+                return false;
+            if (objectId == playerId)
+                return true;
+            if (!client.Objects.TryGet(objectId, out var obj))
+                return false;
+            if (obj.ContainerId == playerId || obj.WielderId == playerId)
+                return true;
+            return obj.ContainerId != 0 && client.Objects.TryGet(obj.ContainerId, out var pack) && pack.ContainerId == playerId;
+        }
+
+        private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || targetContainerId == 0)
+                return;
+            if (client.Combat.IsAttackInProgress)
+            {
+                EnqueueFeedback("You cannot move or use an item while attacking");
+                return;
+            }
+
+            var itemId = payload.Item.ObjectId;
+            var isSplit = payload.SplitAmount > 0 && payload.SplitAmount < payload.Item.StackCount;
+            var adjustedSlot = Math.Max(0, targetSlotIndex);
+            // Moving a whole stack downward within the same container shifts indices left by 1 once removed.
+            if (!isSplit && payload.SourceContainerId == targetContainerId && payload.SourceSlotIndex >= 0 && payload.SourceSlotIndex < adjustedSlot)
+                adjustedSlot--;
+
+            var slot = (uint)adjustedSlot;
+            if (isSplit)
+                WatchInventoryTask(client.Inventory.SplitToContainerAsync(itemId, targetContainerId, slot, payload.SplitAmount));
+            else
+                WatchInventoryTask(client.Inventory.PutInContainerAsync(itemId, targetContainerId, slot));
+        }
+
+        private void OnItemDroppedOnItem(HudItemDragPayload payload, HudItemEntry targetItem)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || targetItem == null)
+                return;
+            if (client.Combat.IsAttackInProgress)
+            {
+                EnqueueFeedback("You cannot move or use an item while attacking");
+                return;
+            }
+
+            if (client.Objects.TryGet(payload.Item.ObjectId, out var srcObj)
+                && client.Objects.TryGet(targetItem.ObjectId, out var dstObj)
+                && Inventory.CanMergeStacks(srcObj, dstObj, out var mergeCount))
+            {
+                var amount = payload.SplitAmount > 0 ? Math.Min(payload.SplitAmount, mergeCount) : mergeCount;
+                WatchInventoryTask(client.Inventory.MergeAsync(srcObj.Id, dstObj.Id, amount));
+                return;
+            }
+
+            if (targetItem.ContainerId != 0)
+                OnItemDroppedOnContainer(payload, targetItem.ContainerId, targetItem.SlotIndex);
+        }
+
+        private void OnItemDroppedOnPaperdoll(HudItemDragPayload payload, EquipMask targetMask)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
+                return;
+            if (client.Combat.IsAttackInProgress)
+            {
+                EnqueueFeedback("You cannot move or use an item while attacking");
+                return;
+            }
+
+            EquipMask? requested = targetMask != EquipMask.None ? targetMask : null;
+            WatchEquipTask(client.Inventory.AutoEquipAsync(
+                payload.Item.ObjectId,
+                targetSlot: requested,
+                preferLeftHand: targetMask == EquipMask.Shield,
+                allowShieldWithAnyWeapon: options.Features.AllowShieldWithAnyWeapon,
+                allowTrinketSwitching: options.Features.AllowTrinketSwitching,
+                splitAmount: payload.SplitAmount));
+        }
+
+        private void OnItemDroppedOnWorld(HudItemDragPayload payload, int screenX, int screenY)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
+                return;
+            if (client.Combat.IsAttackInProgress)
+            {
+                EnqueueFeedback("You cannot move or use an item while attacking");
+                return;
+            }
+
+            var itemId = payload.Item.ObjectId;
+            if (!IsObjectOwnedByPlayer(itemId))
+            {
+                EnqueueFeedback("You must own that item before dropping or giving it.");
+                return;
+            }
+
+            var isSplit = payload.SplitAmount > 0 && payload.SplitAmount < payload.Item.StackCount;
+            var amount = isSplit ? payload.SplitAmount : Math.Max(1, payload.Item.StackCount);
+
+            if (currentContext != null)
+            {
+                var (rayOrigin, rayDir) = currentContext.ScreenPointToWorldRay(screenX, screenY);
+                var excludeId = currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
+                var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext.IsObjectAdmittedInScene, excludeId);
+                if (pickedId != 0 && client.Objects.TryGet(pickedId, out var target) && !target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+                {
+                    if (pickedId == client.Objects.PlayerId)
+                    {
+                        OnItemDroppedOnContainer(payload, client.Objects.PlayerId, 0);
+                        return;
+                    }
+                    if (pickedId == openGroundContainerId)
+                    {
+                        OnItemDroppedOnContainer(payload, openGroundContainerId, 0);
+                        return;
+                    }
+                    if (client.Objects.TryGet(itemId, out var srcObj) && Inventory.CanMergeStacks(srcObj, target, out var mergeCount))
+                    {
+                        WatchInventoryTask(client.Inventory.MergeAsync(itemId, pickedId, Math.Min(amount, mergeCount)));
+                        return;
+                    }
+                    if (target.Weenie.Type == ItemType.Creature)
+                    {
+                        WatchInventoryTask(client.Inventory.GiveAsync(pickedId, itemId, amount));
+                        return;
+                    }
+                }
+            }
+
+            if (isSplit)
+                WatchInventoryTask(client.Inventory.SplitTo3DAsync(itemId, payload.SplitAmount));
+            else
+                WatchInventoryTask(client.Inventory.DropAsync(itemId));
         }
 
         private void RequestExamine(uint objectId)
@@ -1915,18 +2420,31 @@ namespace Mag_ACClient
             return data;
         }
 
-        private static HudItemEntry ToHudItemEntry(KnownObject item, bool selected)
+        private static HudItemEntry ToHudItemEntry(KnownObject item, bool selected, int slotIndex = 0, int containedItemCount = 0)
         {
             var w = item.Weenie;
+            var isContainer = ObjectTable.IsContainerObject(item);
+            var structure = w.MaxStructure is ushort maxS && maxS > 0 && w.Structure is ushort curS
+                ? Math.Clamp(curS / (float)maxS, 0f, 1f)
+                : 1f;
             return new HudItemEntry
             {
                 ObjectId = item.Id,
                 Name = w.Name ?? $"Item 0x{item.Id:X8}",
                 Icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                 StackCount = Math.Max(1, (int)item.StackSize),
+                MaxStackSize = w.MaxStackSize ?? 0,
+                WeenieClassId = w.ClassId,
                 Burden = w.Burden ?? 0,
                 Value = (int)item.Value,
                 EquipSlot = item.WieldLocation,
+                ValidLocations = w.ValidLocations ?? EquipMask.None,
+                IsContainer = isContainer,
+                ItemsCapacity = w.ItemsCapacity ?? 0,
+                ItemCount = containedItemCount,
+                StructureFraction = structure,
+                ContainerId = item.ContainerId,
+                SlotIndex = slotIndex,
                 Selected = selected
             };
         }

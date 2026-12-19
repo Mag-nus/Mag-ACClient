@@ -27,9 +27,18 @@ namespace Mag_ACClient.UI
         public const uint ItemSlotOccupiedState = 0x1000001Du;
         public const uint ItemSlotIconChildId = 0x1000033Bu;
         public const uint ItemSlotSelectedChildId = 0x10000342u;
+        public const uint ItemSlotTextId = 0x10000344u;
         public const uint ItemSlotCapacityBarId = 0x10000347u;
         public const uint ItemSlotStructureBarId = 0x10000348u;
+        public const uint ItemSlotGhostId = 0x10000349u;
+        public const uint ItemSlotNumeralId = 0x1000034Au;
         public const uint ItemSlotOpenContainerId = 0x10000450u;
+        public const uint ItemSlotDragAcceptId = 0x1000045Au;
+        public const uint ItemSlotQuantityId = 0x100004F5u;
+        public const uint DragAcceptStateNone = 0x1000003Fu;
+        public const uint DragAcceptStateAccept = 0x10000040u;
+        public const uint DragAcceptStateRefuse = 0x10000041u;
+        public const uint DragAcceptStateIntoContainer = 0x10000046u;
 
         // Retail UIElement_Meter fill directions (attribute 0x6F).
         public const uint MeterDirectionLeft = 1u;
@@ -447,9 +456,31 @@ namespace Mag_ACClient.UI
             HideChild(slot, ItemSlotStructureBarId);
             HideChild(slot, ItemSlotSelectedChildId);
             HideChild(slot, ItemSlotOpenContainerId);
+            HideChild(slot, ItemSlotGhostId);
+            HideChild(slot, ItemSlotNumeralId);
+            HideChild(slot, ItemSlotDragAcceptId);
+            HideChild(slot, ItemSlotQuantityId);
+            var text = slot.FindById(ItemSlotTextId);
+            if (text != null)
+            {
+                text.Text = string.Empty;
+                text.Visible = false;
+            }
+            slot.TooltipText = null;
         }
 
-        public static void SetItemSlotContent(UiElement slot, uint iconTextureId, bool selected = false, bool openContainer = false)
+        public static void SetItemSlotContent(
+            UiElement slot,
+            uint iconTextureId,
+            bool selected = false,
+            bool openContainer = false,
+            int stackCount = 0,
+            float? capacityFraction = null,
+            float? structureFraction = null,
+            bool ghosted = false,
+            int shortcutNumeral = 0,
+            uint dragAcceptState = 0,
+            string tooltip = null)
         {
             var icon = slot.FindById(ItemSlotIconChildId);
             if (icon != null)
@@ -458,14 +489,67 @@ namespace Mag_ACClient.UI
                 icon.ImageTextureId = iconTextureId;
             }
 
-            HideChild(slot, ItemSlotCapacityBarId);
-            HideChild(slot, ItemSlotStructureBarId);
+            SetSlotBar(slot, ItemSlotCapacityBarId, capacityFraction.HasValue && capacityFraction.Value > 0f, capacityFraction ?? 0f);
+            SetSlotBar(slot, ItemSlotStructureBarId, structureFraction.HasValue && structureFraction.Value < 1f, structureFraction ?? 1f);
+
             var sel = slot.FindById(ItemSlotSelectedChildId);
             if (sel != null)
                 sel.Visible = selected;
             var open = slot.FindById(ItemSlotOpenContainerId);
             if (open != null)
                 open.Visible = openContainer;
+            var ghost = slot.FindById(ItemSlotGhostId);
+            if (ghost != null)
+                ghost.Visible = ghosted;
+
+            var countText = stackCount > 1 ? stackCount.ToString() : string.Empty;
+            var textEl = slot.FindById(ItemSlotTextId);
+            if (textEl != null)
+            {
+                textEl.Text = countText;
+                textEl.Visible = stackCount > 1;
+            }
+            HideChild(slot, ItemSlotQuantityId);
+
+            var numeral = slot.FindById(ItemSlotNumeralId);
+            if (numeral != null)
+            {
+                numeral.Visible = shortcutNumeral > 0;
+                if (shortcutNumeral > 0)
+                    numeral.Text = shortcutNumeral.ToString();
+            }
+
+            var dragEl = slot.FindById(ItemSlotDragAcceptId);
+            if (dragEl != null)
+            {
+                if (dragAcceptState != 0 && dragAcceptState != DragAcceptStateNone)
+                {
+                    dragEl.Visible = true;
+                    if (dragEl.HasState(dragAcceptState))
+                        dragEl.SetState(dragAcceptState);
+                }
+                else
+                    dragEl.Visible = false;
+            }
+
+            slot.TooltipText = tooltip;
+        }
+
+        private static void SetSlotBar(UiElement slot, uint barId, bool visible, float fraction)
+        {
+            var bar = slot.FindById(barId);
+            if (bar == null)
+                return;
+
+            bar.Visible = visible;
+            if (!visible)
+                return;
+
+            var clamped = Math.Clamp(fraction, 0f, 1f);
+            bar.FillFraction = clamped;
+            var fill = bar.FindById(2u);
+            if (fill != null)
+                fill.FillFraction = clamped;
         }
 
         private static void HideChild(UiElement parent, uint id)

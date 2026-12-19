@@ -51,6 +51,7 @@ namespace Mag_ACClient.UI
     {
         public const uint LayoutMainHud = 0x21000005u;
         public const uint LayoutVitals = 0x2100006Cu;
+        public const uint LayoutEnvironment = 0x2100006Du;
         public const uint LayoutChat = 0x2100006Fu;
         public const uint LayoutRadar = 0x21000074u;
         public const uint LayoutToolbar = 0x21000070u;
@@ -142,6 +143,20 @@ namespace Mag_ACClient.UI
         private const uint TabOptionsId = 0x1000019Bu;
         private const uint TabInventoryId = 0x100001B1u;
         private const uint ToolbarExamineBtnId = 0x100001A5u;
+        private static readonly uint[] ToolbarShortcutSlotIds =
+        {
+            0x100001A7u, 0x100001A8u, 0x100001A9u, 0x100001AAu, 0x100001ABu,
+            0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu
+        };
+
+        // Retail Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
+        private const uint EnvPanelRootId = 0x100005FDu;
+        private const uint EnvPanelBaseRootId = 0x100005FCu;
+        private const uint GroundContainerPageId = 0x1000005Du;
+        private const uint GroundContainerTopId = 0x10000064u;
+        private const uint GroundContainerSubPacksId = 0x10000067u;
+        private const uint GroundContainerCloseBtnId = 0x10000068u;
+        private const uint GroundContainerItemGridId = 0x1000006Au;
 
         private const uint PanelsRootId = 0x100005FEu;
         private const uint PanelsBodyId = 0x10000180u;
@@ -158,8 +173,54 @@ namespace Mag_ACClient.UI
         private const uint InventoryItemGridId = 0x100001C6u;
         private const uint InventoryGridScrollbarId = 0x100001C7u;
         private const uint InventoryTopContainerId = 0x100001C9u;
+        private const uint InventorySidePacksId = 0x100001CAu;
         private const uint InventoryBurdenTextId = 0x100001D8u;
         private const uint InventoryBurdenMeterId = 0x100001D9u;
+        private const uint PaperdollPanelId = 0x100001CDu;
+        private const uint PaperdollViewportId = 0x100001D5u;
+        private const uint PaperdollDragMaskId = 0x100001D6u;
+        private const uint PaperdollSlotsCheckboxId = 0x100005BEu;
+
+        private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
+
+        // Retail gmPaperDollUI 24 EquipMask slots (Dereth core/rules/src/slots.rs:234-259).
+        private static readonly (uint ElementId, EquipMask Mask, string Label)[] PaperdollSlotDefinitions =
+        {
+            (0x100001DAu, EquipMask.NeckWear, "Necklace"),
+            (0x100001DBu, EquipMask.WristWearLeft, "Left Bracelet"),
+            (0x100001DCu, EquipMask.FingerWearLeft, "Left Ring"),
+            (0x100001DDu, EquipMask.WristWearRight, "Right Bracelet"),
+            (0x100001DEu, EquipMask.FingerWearRight, "Right Ring"),
+            (0x100001DFu, WeaponReadySlotMask, "Weapon"),
+            (0x100001E0u, EquipMask.MissileAmmo, "Ammunition"),
+            (0x100001E1u, EquipMask.Shield, "Shield / Offhand"),
+            (0x100001E2u, EquipMask.ChestWear, "Shirt"),
+            (0x100001E3u, EquipMask.UpperLegWear, "Pants"),
+            (0x1000058Eu, EquipMask.TrinketOne, "Trinket"),
+            (0x10000595u, EquipMask.SigilOne, "Blue Aetheria"),
+            (0x10000596u, EquipMask.SigilTwo, "Yellow Aetheria"),
+            (0x10000597u, EquipMask.SigilThree, "Red Aetheria"),
+            (0x100005ABu, EquipMask.HeadWear, "Head"),
+            (0x100005ACu, EquipMask.ChestArmor, "Chest Armor"),
+            (0x100005ADu, EquipMask.AbdomenArmor, "Abdomen Armor"),
+            (0x100005AEu, EquipMask.UpperArmArmor, "Upper Arms"),
+            (0x100005AFu, EquipMask.LowerArmArmor, "Lower Arms"),
+            (0x100005B0u, EquipMask.HandWear, "Hands"),
+            (0x100005B1u, EquipMask.UpperLegArmor, "Upper Legs"),
+            (0x100005B2u, EquipMask.LowerLegArmor, "Lower Legs"),
+            (0x100005B3u, EquipMask.FootWear, "Feet"),
+            (0x100005E9u, EquipMask.Cloak, "Cloak")
+        };
+
+        private static readonly uint[] PaperdollBodySlotIds =
+        {
+            0x100005ABu, 0x100005ACu, 0x100005ADu, 0x100005AEu, 0x100005AFu, 0x100005B0u, 0x100005B1u, 0x100005B2u, 0x100005B3u
+        };
+
+        private static readonly uint[] PaperdollAetheriaSlotIds =
+        {
+            0x10000595u, 0x10000596u, 0x10000597u
+        };
 
         // Retail gmPaperDollUI::PostInit hides the 9 body-armor slot overlays (toggled by the Slots checkbox) and 3 Aetheria sigil slots by default.
         private static readonly uint[] DefaultHiddenPaperDollSlots =
@@ -175,7 +236,11 @@ namespace Mag_ACClient.UI
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
+        private readonly List<HudItemEntry> sidePacks = new List<HudItemEntry>();
+        private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
         private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
+        private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
+        private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[9];
         private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
         private readonly UiElement root;
 
@@ -206,6 +271,17 @@ namespace Mag_ACClient.UI
         private UiElement toolbarPanel;
         private UiElement targetNameEl;
         private UiElement targetHealthEl;
+        private UiElement targetItemManaEl;
+        private UiElement targetStackEntryEl;
+        private UiElement targetStackSliderEl;
+        private readonly UiElement[] toolbarShortcutEls = new UiElement[9];
+
+        private UiElement envPanel;
+        private UiElement groundContainerPage;
+        private UiElement groundTopEl;
+        private UiElement groundSubPacksEl;
+        private UiElement groundItemsEl;
+        private int groundScrollRow;
 
         private UiElement dockPanel;
         private UiElement panelsBody;
@@ -216,7 +292,14 @@ namespace Mag_ACClient.UI
         private UiElement invBurdenTextEl;
         private UiElement invBurdenMeterEl;
         private UiElement invTopContainerEl;
+        private UiElement invSidePacksEl;
         private UiElement invItemGridEl;
+        private int invScrollRow;
+        private UiElement paperdollPanelEl;
+        private UiElement paperdollViewportEl;
+        private UiElement paperdollDragMaskEl;
+        private UiElement paperdollSlotsCheckboxEl;
+        private readonly List<(UiElement SlotList, EquipMask Mask, string Label)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
         private UiElement examinePanel;
         private UiElement examineTitleEl;
         private UiElement examineIconEl;
@@ -235,6 +318,28 @@ namespace Mag_ACClient.UI
         private int lastMouseX;
         private int lastMouseY;
         private double hoverIdleSeconds;
+        private double hudElapsedSeconds;
+        private double lastItemClickTime = -10.0;
+        private uint lastItemClickObjectId;
+        private bool draggingStackSlider;
+        private PendingItemDrag? pendingItemDrag;
+        private HudItemDragPayload? activeItemDrag;
+        private HudUseTargetState? useTargetState;
+        private uint selectedItemObjectId;
+
+        private readonly record struct PendingItemDrag(
+            HudItemDragPayload Payload,
+            int StartX,
+            int StartY);
+
+        private readonly record struct ItemSlotHit(
+            HudItemDragSource Source,
+            UiElement SlotElement,
+            HudItemEntry Item,
+            uint ContainerId,
+            int SlotIndex,
+            EquipMask EquipMask,
+            bool IsDropOnlyMask = false);
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
         private readonly List<HudConfirmationRequest> confirmationQueue = new List<HudConfirmationRequest>();
         private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
@@ -279,13 +384,39 @@ namespace Mag_ACClient.UI
         public Action<string> ChatSubmitted { get; set; }
         public Action ExamineTargetRequested { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
+        public Action<HudItemEntry> ItemRightClicked { get; set; }
+        public Action<HudItemEntry> ItemActivated { get; set; }
+        public Action<uint> GroundContainerClosed { get; set; }
+        public Action<uint> GroundContainerSubPackSelected { get; set; }
+        public Action<int> ShortcutActivated { get; set; }
+        public Action<int> ShortcutRemoved { get; set; }
+        public Action<HudItemDragPayload, uint, int> ItemDroppedOnContainer { get; set; }
+        public Action<HudItemDragPayload, HudItemEntry> ItemDroppedOnItem { get; set; }
+        public Action<HudItemDragPayload, EquipMask> ItemDroppedOnPaperdoll { get; set; }
+        public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
+        public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
+        public Action<uint> UseTargetSelected { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public ChatManager Chat { get; } = new ChatManager();
         public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLinesCompat;
         public string ChatInputText => Chat.InputText;
         public bool ChatMaximized => chatMaximized;
+        public uint MainPackId { get; private set; }
+        public uint ActiveInventoryContainerId { get; set; }
         public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
+        public IReadOnlyList<HudItemEntry> SidePacks => sidePacks;
         public IReadOnlyDictionary<EquipMask, HudItemEntry> EquippedItems => equippedItems;
+        public IReadOnlyList<HudShortcutEntry> ToolbarShortcuts => toolbarShortcuts;
+        public HudGroundContainerState GroundContainer { get; } = new HudGroundContainerState();
+        public bool ShowPaperdollBodySlots { get; set; }
+        public int AetheriaSlotsMask { get; set; }
+        public float? TargetItemManaFraction { get; set; }
+        public int SelectedItemStackCount { get; private set; }
+        public int SelectedStackSplitAmount { get; set; } = 1;
+        public HudUseTargetState? UseTarget => useTargetState;
+        public bool IsUseTargetMode => useTargetState.HasValue;
+        public bool IsDraggingItem => activeItemDrag.HasValue;
+        public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
 
         public HudController(bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
@@ -463,12 +594,20 @@ namespace Mag_ACClient.UI
                 toolbar.PopulateItemListSlots();
 
                 HideById(toolbar, TargetGlowId);
-                HideById(toolbar, TargetItemManaId);
-                HideById(toolbar, TargetStackEntryId);
-                HideById(toolbar, TargetStackSliderId);
-
                 targetNameEl = toolbar.FindById(TargetNameId);
                 targetHealthEl = toolbar.FindById(TargetHealthId);
+                targetItemManaEl = toolbar.FindById(TargetItemManaId);
+                targetStackEntryEl = toolbar.FindById(TargetStackEntryId);
+                targetStackSliderEl = toolbar.FindById(TargetStackSliderId);
+                if (targetItemManaEl != null)
+                    targetItemManaEl.Visible = false;
+                if (targetStackEntryEl != null)
+                    targetStackEntryEl.Visible = false;
+                if (targetStackSliderEl != null)
+                    targetStackSliderEl.Visible = false;
+
+                for (var i = 0; i < ToolbarShortcutSlotIds.Length; i++)
+                    toolbarShortcutEls[i] = toolbar.FindById(ToolbarShortcutSlotIds[i]);
 
                 BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
                 BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
@@ -544,15 +683,29 @@ namespace Mag_ACClient.UI
                     invBurdenTextEl = dockContent.FindById(InventoryBurdenTextId);
                     invBurdenMeterEl = dockContent.FindById(InventoryBurdenMeterId);
                     invTopContainerEl = dockContent.FindById(InventoryTopContainerId);
+                    invSidePacksEl = dockContent.FindById(InventorySidePacksId);
                     invItemGridEl = dockContent.FindById(InventoryItemGridId);
                     if (invItemGridEl != null)
+                        invItemGridEl.Scrolled = (_, delta) => ScrollInventoryGrid(delta);
+
+                    paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
+                    paperdollViewportEl = paperdollPanelEl.FindById(PaperdollViewportId);
+                    paperdollDragMaskEl = paperdollPanelEl.FindById(PaperdollDragMaskId);
+                    paperdollSlotsCheckboxEl = paperdollPanelEl.FindById(PaperdollSlotsCheckboxId);
+                    if (paperdollSlotsCheckboxEl != null)
                     {
-                        for (var i = 0; i < invItemGridEl.Children.Count; i++)
-                        {
-                            var slotIndex = i;
-                            invItemGridEl.Children[i].Clicked = _ => OnInventorySlotClicked(slotIndex);
-                        }
+                        if (string.IsNullOrEmpty(paperdollSlotsCheckboxEl.TooltipText))
+                            paperdollSlotsCheckboxEl.TooltipText = "Toggle armor body slots";
+                        paperdollSlotsCheckboxEl.Clicked = _ => SetShowPaperdollBodySlots(!ShowPaperdollBodySlots);
                     }
+                    paperdollSlots.Clear();
+                    foreach (var (slotId, mask, label) in PaperdollSlotDefinitions)
+                    {
+                        var slotList = paperdollPanelEl.FindById(slotId);
+                        if (slotList != null)
+                            paperdollSlots.Add((slotList, mask, label));
+                    }
+                    ApplyPaperdollSlotVisibility();
 
                     var spellbookContent = body.FindById(SpellbookPageContentId);
                     if (spellbookContent != null)
@@ -564,6 +717,48 @@ namespace Mag_ACClient.UI
                     mapPanel = body.FindById(PanelsMapSlotId);
                 }
                 root.AddChild(panels);
+            }
+
+            // Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
+            var env = UiElement.FromLayoutElement(LayoutMainHud, EnvPanelRootId)
+                ?? UiElement.FromLayoutElement(LayoutEnvironment, EnvPanelBaseRootId);
+            if (env != null)
+            {
+                envPanel = env;
+                env.AuthoredX = 180;
+                env.AuthoredY = 260;
+                env.LeftEdge = 2;
+                env.TopEdge = 2;
+                env.RightEdge = 1;
+                env.BottomEdge = 1;
+                env.ZLevel = 8;
+                env.Draggable = true;
+                env.Visible = false;
+                env.ApplyFloatyLockState(LockUi);
+                env.PopulateItemListSlots();
+
+                groundContainerPage = env.FindById(GroundContainerPageId);
+                if (groundContainerPage != null)
+                {
+                    // Hide sibling environment pages (vendor, salvage, slumlord) until their own slices mount them.
+                    var containerParent = groundContainerPage.Parent;
+                    if (containerParent != null)
+                        foreach (var sibling in containerParent.Children)
+                            sibling.Visible = sibling == groundContainerPage;
+
+                    if (groundContainerPage.AuthoredWidth > 0 && groundContainerPage.AuthoredHeight > 0)
+                        env.ResizeAuthored(groundContainerPage.AuthoredWidth, groundContainerPage.AuthoredHeight);
+
+                    groundTopEl = groundContainerPage.FindById(GroundContainerTopId);
+                    groundSubPacksEl = groundContainerPage.FindById(GroundContainerSubPacksId);
+                    groundItemsEl = groundContainerPage.FindById(GroundContainerItemGridId);
+                    if (groundItemsEl != null)
+                        groundItemsEl.Scrolled = (_, delta) => ScrollGroundGrid(delta);
+                    var groundCloseBtn = groundContainerPage.FindById(GroundContainerCloseBtnId);
+                    if (groundCloseBtn != null)
+                        groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
+                }
+                root.AddChild(env);
             }
 
             // Floaty Examine panel 0x2100006B (root 0x100005F2, retail 310x400 with 8-piece borders, title bar, close button, and 3 examine pages).
@@ -869,17 +1064,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void OnInventorySlotClicked(int slotIndex)
-        {
-            if (slotIndex < 0 || slotIndex >= inventoryItems.Count)
-                return;
-
-            for (var i = 0; i < inventoryItems.Count; i++)
-                inventoryItems[i].Selected = i == slotIndex;
-
-            InventoryItemClicked?.Invoke(inventoryItems[slotIndex]);
-        }
-
         public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast, string senderName = null)
         {
             if (string.IsNullOrEmpty(text))
@@ -1014,14 +1198,223 @@ namespace Mag_ACClient.UI
         {
             inventoryItems.Clear();
             inventoryItems.AddRange(items);
+            invScrollRow = ClampGridScrollRow(invScrollRow, GetActiveInventoryItems().Count, invItemGridEl);
+        }
+
+        public void SetInventoryContents(
+            uint mainPackId,
+            IEnumerable<HudItemEntry> mainItems,
+            IEnumerable<HudItemEntry> packs,
+            IReadOnlyDictionary<uint, IReadOnlyList<HudItemEntry>> packContents)
+        {
+            MainPackId = mainPackId;
+            inventoryItems.Clear();
+            if (mainItems != null)
+                inventoryItems.AddRange(mainItems);
+
+            sidePacks.Clear();
+            if (packs != null)
+                sidePacks.AddRange(packs);
+
+            sidePackContents.Clear();
+            if (packContents != null)
+                foreach (var (packId, list) in packContents)
+                    sidePackContents[packId] = new List<HudItemEntry>(list);
+
+            if (ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId && !sidePackContents.ContainsKey(ActiveInventoryContainerId))
+                ActiveInventoryContainerId = MainPackId;
+
+            invScrollRow = ClampGridScrollRow(invScrollRow, GetActiveInventoryItems().Count, invItemGridEl);
+        }
+
+        public void SelectInventoryContainer(uint containerId)
+        {
+            if (containerId == 0 || containerId == MainPackId)
+                ActiveInventoryContainerId = MainPackId;
+            else if (sidePackContents.ContainsKey(containerId) || sidePacks.Exists(p => p.ObjectId == containerId))
+                ActiveInventoryContainerId = containerId;
+            else
+                return;
+
+            invScrollRow = 0;
         }
 
         public void SetEquippedItems(IEnumerable<HudItemEntry> items)
         {
             equippedItems.Clear();
+            equippedItemList.Clear();
             foreach (var item in items)
                 if (item != null && item.EquipSlot != EquipMask.None)
+                {
+                    equippedItemList.Add(item);
                     equippedItems[item.EquipSlot] = item;
+                }
+        }
+
+        public void SetGroundContainer(
+            uint rootContainerId,
+            HudItemEntry rootItem,
+            uint activeContainerId,
+            IEnumerable<HudItemEntry> subContainers,
+            IEnumerable<HudItemEntry> items)
+        {
+            var changedContainer = GroundContainer.RootContainerId != rootContainerId || GroundContainer.ActiveContainerId != activeContainerId;
+            GroundContainer.RootContainerId = rootContainerId;
+            GroundContainer.RootContainer = rootItem;
+            GroundContainer.ActiveContainerId = activeContainerId != 0 ? activeContainerId : rootContainerId;
+            GroundContainer.SubContainers.Clear();
+            if (subContainers != null)
+                GroundContainer.SubContainers.AddRange(subContainers);
+            GroundContainer.Items.Clear();
+            if (items != null)
+                GroundContainer.Items.AddRange(items);
+            if (changedContainer)
+                groundScrollRow = 0;
+            else
+                groundScrollRow = ClampGridScrollRow(groundScrollRow, GroundContainer.Items.Count, groundItemsEl);
+        }
+
+        public void CloseGroundContainer(bool notify = false)
+        {
+            var closedId = GroundContainer.RootContainerId;
+            GroundContainer.Clear();
+            groundScrollRow = 0;
+            if (envPanel != null)
+                envPanel.Visible = false;
+            if (notify && closedId != 0)
+                GroundContainerClosed?.Invoke(closedId);
+        }
+
+        public void SetToolbarShortcuts(IEnumerable<HudShortcutEntry> shortcuts)
+        {
+            Array.Clear(toolbarShortcuts);
+            if (shortcuts == null)
+                return;
+
+            foreach (var entry in shortcuts)
+                if (entry != null && entry.SlotIndex >= 0 && entry.SlotIndex < toolbarShortcuts.Length)
+                    toolbarShortcuts[entry.SlotIndex] = entry;
+        }
+
+        public void ActivateShortcut(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= toolbarShortcuts.Length)
+                return;
+            if (toolbarShortcuts[slotIndex] != null)
+                ShortcutActivated?.Invoke(slotIndex);
+        }
+
+        public void SetSelectedItemDetails(uint objectId, int stackCount, float? manaFraction = null, bool updateManaFraction = true)
+        {
+            var changedItem = selectedItemObjectId != objectId;
+            var clampedCount = Math.Max(0, stackCount);
+            var changedStack = SelectedItemStackCount != clampedCount;
+            selectedItemObjectId = objectId;
+            SelectedItemStackCount = clampedCount;
+            if (updateManaFraction || changedItem)
+                TargetItemManaFraction = manaFraction;
+            if (SelectedItemStackCount < 2)
+                SelectedStackSplitAmount = 1;
+            else if (changedItem || changedStack || SelectedStackSplitAmount < 1 || SelectedStackSplitAmount > SelectedItemStackCount)
+                SelectedStackSplitAmount = SelectedItemStackCount;
+        }
+
+        public void BeginUseTargetMode(uint sourceObjectId, string sourceName, ItemIconSpec sourceIcon)
+        {
+            pendingItemDrag = null;
+            activeItemDrag = null;
+            useTargetState = new HudUseTargetState(sourceObjectId, sourceName ?? "Item", sourceIcon);
+        }
+
+        public void CancelUseTargetMode()
+        {
+            useTargetState = null;
+        }
+
+        public void CancelItemDrag()
+        {
+            pendingItemDrag = null;
+            activeItemDrag = null;
+            draggingStackSlider = false;
+        }
+
+        public void SetShowPaperdollBodySlots(bool show)
+        {
+            ShowPaperdollBodySlots = show;
+            ApplyPaperdollSlotVisibility();
+        }
+
+        private void ApplyPaperdollSlotVisibility()
+        {
+            if (paperdollPanelEl == null)
+                return;
+
+            if (paperdollViewportEl != null)
+                paperdollViewportEl.Visible = !ShowPaperdollBodySlots;
+            if (paperdollDragMaskEl != null)
+                paperdollDragMaskEl.Visible = !ShowPaperdollBodySlots;
+
+            foreach (var bodySlotId in PaperdollBodySlotIds)
+            {
+                var slotEl = paperdollPanelEl.FindById(bodySlotId);
+                if (slotEl != null)
+                    slotEl.Visible = ShowPaperdollBodySlots;
+            }
+
+            for (var i = 0; i < PaperdollAetheriaSlotIds.Length; i++)
+            {
+                var slotEl = paperdollPanelEl.FindById(PaperdollAetheriaSlotIds[i]);
+                if (slotEl != null)
+                    slotEl.Visible = (AetheriaSlotsMask & (1 << i)) != 0;
+            }
+
+            if (paperdollSlotsCheckboxEl != null)
+            {
+                var state = ShowPaperdollBodySlots ? UiElement.StateSelected : UiElement.StateNormal;
+                if (paperdollSlotsCheckboxEl.HasState(state))
+                    paperdollSlotsCheckboxEl.SetState(state);
+            }
+        }
+
+        public IReadOnlyList<HudItemEntry> GetActiveInventoryItems()
+        {
+            if (ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId && sidePackContents.TryGetValue(ActiveInventoryContainerId, out var packItems))
+                return packItems;
+            return inventoryItems;
+        }
+
+        private void ScrollInventoryGrid(int delta)
+        {
+            var items = GetActiveInventoryItems();
+            invScrollRow = ClampGridScrollRow(invScrollRow - delta, items.Count, invItemGridEl);
+        }
+
+        private void ScrollGroundGrid(int delta)
+        {
+            groundScrollRow = ClampGridScrollRow(groundScrollRow - delta, GroundContainer.Items.Count, groundItemsEl);
+        }
+
+        private static int GetGridColumns(UiElement grid)
+        {
+            if (grid == null)
+                return 6;
+            if (grid.ItemListColumns > 0)
+                return grid.ItemListColumns;
+            if (grid.Children.Count > 0 && grid.Children[0].AuthoredWidth > 0)
+                return Math.Max(1, grid.AuthoredWidth / grid.Children[0].AuthoredWidth);
+            return 6;
+        }
+
+        private static int ClampGridScrollRow(int row, int itemCount, UiElement grid)
+        {
+            if (grid == null || grid.Children.Count == 0)
+                return 0;
+
+            var cols = GetGridColumns(grid);
+            var visibleRows = Math.Max(1, grid.Children.Count / cols);
+            var totalRows = Math.Max(1, (itemCount + cols - 1) / cols);
+            var maxScroll = Math.Max(0, totalRows - visibleRows);
+            return Math.Clamp(row, 0, maxScroll);
         }
 
         public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
@@ -1101,6 +1494,7 @@ namespace Mag_ACClient.UI
             if (dt <= 0.0)
                 return;
 
+            hudElapsedSeconds += dt;
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
                 screenNotices[i].RemainingSeconds -= dt;
@@ -1108,7 +1502,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || pressedElement != null || HasActiveConfirmation || !ShowTooltips)
+            if (draggingElement != null || pressedElement != null || activeItemDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -1137,6 +1531,7 @@ namespace Mag_ACClient.UI
             ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"));
             ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
             ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"));
+            ApplyPanelPos(envPanel, prefs.GetPanelPosition("Env"));
         }
 
         public void SavePreferences(ClientPreferencesStore prefs)
@@ -1151,6 +1546,7 @@ namespace Mag_ACClient.UI
             SavePanelPos(prefs, "Vitals", vitalsPanel);
             SavePanelPos(prefs, "Radar", radarPanel);
             SavePanelPos(prefs, "Chat", chatPanel);
+            SavePanelPos(prefs, "Env", envPanel);
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos)
@@ -1219,6 +1615,57 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            // Stack splitter slider interaction when a stack >= 2 is selected.
+            if (targetStackSliderEl != null && targetStackSliderEl.Visible && SelectedItemStackCount >= 2 && targetStackSliderEl.Bounds.Contains(x, y))
+            {
+                draggingStackSlider = true;
+                UpdateStackSplitFromSliderX(x);
+                return true;
+            }
+
+            // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
+            if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
+            {
+                ChatFocused = false;
+                if (IsUseTargetMode && slotHit.Item != null)
+                {
+                    var targetId = slotHit.Item.ObjectId;
+                    CancelUseTargetMode();
+                    UseTargetSelected?.Invoke(targetId);
+                    return true;
+                }
+
+                if (slotHit.Source == HudItemDragSource.SidePack && slotHit.SlotIndex == -1)
+                {
+                    // Main pack icon clicked: switch view back to main pack.
+                    SelectInventoryContainer(MainPackId);
+                    return true;
+                }
+
+                if (slotHit.Source == HudItemDragSource.GroundSubPack && slotHit.SlotIndex == -1 && GroundContainer.RootContainerId != 0)
+                {
+                    // Ground container root icon clicked: switch view back to root container.
+                    GroundContainerSubPackSelected?.Invoke(GroundContainer.RootContainerId);
+                    return true;
+                }
+
+                if (slotHit.Item != null)
+                {
+                    var split = slotHit.Item.ObjectId == selectedItemObjectId && SelectedItemStackCount >= 2 && SelectedStackSplitAmount < slotHit.Item.StackCount
+                        ? SelectedStackSplitAmount
+                        : 0;
+                    var payload = new HudItemDragPayload(
+                        slotHit.Item,
+                        slotHit.Source,
+                        slotHit.ContainerId,
+                        slotHit.SlotIndex,
+                        slotHit.EquipMask,
+                        split);
+                    pendingItemDrag = new PendingItemDrag(payload, x, y);
+                    return true;
+                }
+            }
+
             var hit = root.HitTest(x, y);
             if (hit == null || hit == root)
             {
@@ -1282,8 +1729,56 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        public bool HandleRightClick(int x, int y)
+        {
+            lastMouseX = x;
+            lastMouseY = y;
+            if (IsUseTargetMode)
+            {
+                CancelUseTargetMode();
+                return true;
+            }
+            if (activeItemDrag.HasValue || pendingItemDrag.HasValue)
+            {
+                activeItemDrag = null;
+                pendingItemDrag = null;
+                return true;
+            }
+
+            if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
+            {
+                SelectHudItem(slotHit.Item);
+                if (ItemRightClicked != null)
+                    ItemRightClicked(slotHit.Item);
+                else
+                    InventoryItemClicked?.Invoke(slotHit.Item);
+                return true;
+            }
+
+            return ContainsPoint(x, y);
+        }
+
         public void HandleMouseUp()
         {
+            draggingStackSlider = false;
+
+            if (activeItemDrag.HasValue)
+            {
+                var payload = activeItemDrag.Value;
+                activeItemDrag = null;
+                pendingItemDrag = null;
+                ResolveItemDrop(payload, lastMouseX, lastMouseY);
+                return;
+            }
+
+            if (pendingItemDrag.HasValue)
+            {
+                var clicked = pendingItemDrag.Value.Payload;
+                pendingItemDrag = null;
+                HandleItemSlotClick(clicked);
+                return;
+            }
+
             var finishedDrag = draggingElement != null && draggedThisGesture;
             draggingElement = null;
             draggedThisGesture = false;
@@ -1311,6 +1806,23 @@ namespace Mag_ACClient.UI
             }
             lastMouseX = x;
             lastMouseY = y;
+
+            if (draggingStackSlider)
+            {
+                UpdateStackSplitFromSliderX(x);
+                return;
+            }
+
+            if (pendingItemDrag.HasValue && !activeItemDrag.HasValue)
+            {
+                var dx = x - pendingItemDrag.Value.StartX;
+                var dy = y - pendingItemDrag.Value.StartY;
+                if (dx * dx + dy * dy >= 25)
+                    activeItemDrag = pendingItemDrag.Value.Payload;
+            }
+
+            if (activeItemDrag.HasValue)
+                return;
 
             if (draggingElement != null)
             {
@@ -1476,10 +1988,58 @@ namespace Mag_ACClient.UI
 
             var overlayFont = ResolveFont(DefaultFontId);
             DrawScreenNotices(list, overlayFont, fullClip);
+            if (activeItemDrag.HasValue)
+                DrawDraggedItemOverlay(list, overlayFont, fullClip);
+            else if (useTargetState.HasValue)
+                DrawUseTargetCursorOverlay(list, overlayFont, fullClip);
+
             if (HasActiveConfirmation)
                 DrawConfirmationModal(list, overlayFont, fullClip);
             else if (!string.IsNullOrEmpty(ActiveTooltipText))
                 DrawTooltip(list, overlayFont, fullClip);
+        }
+
+        private void DrawDraggedItemOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (!activeItemDrag.HasValue)
+                return;
+
+            var drag = activeItemDrag.Value;
+            var iconId = ResolveIcon(drag.Item.Icon);
+            var size = ItemIconComposite.IconSize;
+            var dest = new UiRect(lastMouseX - size / 2, lastMouseY - size / 2, size, size);
+            if (iconId != 0)
+                list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White.WithAlpha(0.92f), fullClip);
+            else
+                list.AddSolid(dest, new UiColor(64, 72, 92, 220), fullClip);
+
+            var count = drag.SplitAmount > 0 ? drag.SplitAmount : drag.Item.StackCount;
+            if (count > 1 && font != null)
+                font.EmitText(list, count.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, size, UiColor.White, UiColor.Black, fullClip, oneLine: true);
+        }
+
+        private void DrawUseTargetCursorOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (!useTargetState.HasValue)
+                return;
+
+            var target = useTargetState.Value;
+            var label = $"Use {target.SourceName} on...";
+            var x = Math.Clamp(lastMouseX + 16, 4, Math.Max(4, viewportWidth - 220));
+            var y = Math.Clamp(lastMouseY + 14, 4, Math.Max(4, viewportHeight - 36));
+            var textW = font != null ? font.Measure(label, 210, oneLine: true).Width : 120;
+            var boxW = Math.Min(230, textW + 34);
+            var box = new UiRect(x, y, boxW, 24);
+            list.AddSolid(box, new UiColor(20, 26, 36, 232), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 1), new UiColor(220, 196, 108, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), new UiColor(220, 196, 108, 255), fullClip);
+            list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), new UiColor(220, 196, 108, 255), fullClip);
+            list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), new UiColor(220, 196, 108, 255), fullClip);
+
+            var iconId = ResolveIcon(target.SourceIcon);
+            if (iconId != 0)
+                list.AddImage(iconId, new UiRect(box.X + 3, box.Y + 3, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, box);
+            font?.EmitText(list, label, box.X + 24, box.Y + 4, box.Width - 28, new UiColor(255, 238, 170, 255), UiColor.Black, box, oneLine: true);
         }
 
         private void DrawScreenNotices(UiDrawList list, UiFont font, UiRect fullClip)
@@ -1592,12 +2152,42 @@ namespace Mag_ACClient.UI
             var hasTarget = !string.IsNullOrEmpty(TargetName);
             if (targetNameEl != null)
                 targetNameEl.Text = hasTarget ? TargetName : string.Empty;
+
+            var showSplitter = hasTarget && SelectedItemStackCount >= 2;
+            var showItemMana = hasTarget && !showSplitter && TargetItemManaFraction.HasValue;
             if (targetHealthEl != null)
             {
-                targetHealthEl.Visible = hasTarget;
+                targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana;
                 var fill = targetHealthEl.FindById(MeterFillId) ?? targetHealthEl;
                 fill.FillFraction = Math.Clamp(TargetHealthFraction, 0f, 1f);
             }
+            if (targetItemManaEl != null)
+            {
+                targetItemManaEl.Visible = showItemMana;
+                if (showItemMana)
+                {
+                    var fill = targetItemManaEl.FindById(MeterFillId) ?? targetItemManaEl;
+                    fill.FillFraction = Math.Clamp(TargetItemManaFraction.Value, 0f, 1f);
+                }
+            }
+            if (targetStackEntryEl != null)
+            {
+                targetStackEntryEl.Visible = showSplitter;
+                if (showSplitter)
+                    targetStackEntryEl.Text = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
+            }
+            if (targetStackSliderEl != null)
+            {
+                targetStackSliderEl.Visible = showSplitter;
+                if (showSplitter && SelectedItemStackCount > 1)
+                {
+                    var frac = (Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) - 1f) / (SelectedItemStackCount - 1f);
+                    targetStackSliderEl.FillFraction = frac;
+                }
+            }
+
+            SyncToolbarShortcuts();
+            SyncGroundContainerElements();
 
             if (dockPanel != null && RetailLayoutsLoaded)
             {
@@ -1727,35 +2317,538 @@ namespace Mag_ACClient.UI
 
         private void SyncInventoryElements()
         {
+            ApplyPaperdollSlotVisibility();
+
             if (invTitleEl != null)
                 invTitleEl.Text = $"Inventory of {CharacterName}";
+
+            var viewingSidePack = ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId;
+            var activePack = viewingSidePack ? sidePacks.Find(p => p.ObjectId == ActiveInventoryContainerId) : null;
             if (invContentsEl != null)
-                invContentsEl.Text = "Contents of Back-pack";
+                invContentsEl.Text = activePack != null ? $"Contents of {activePack.Name}" : "Contents of Back-pack";
             if (invBurdenTextEl != null)
                 invBurdenTextEl.Text = $"{Math.Clamp(BurdenPercent, 0, 300)}%";
             if (invBurdenMeterEl != null)
                 invBurdenMeterEl.FillFraction = Math.Clamp(BurdenPercent / 300f, 0f, 1f);
 
+            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
+            var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+
             if (invTopContainerEl != null && invTopContainerEl.Children.Count > 0)
             {
+                var mainSlot = invTopContainerEl.Children[0];
                 var mainPackIcon = ResolveIcon(new ItemIconSpec(0, IsPlayer: true));
-                UiElement.SetItemSlotContent(invTopContainerEl.Children[0], mainPackIcon, selected: true, openContainer: true);
+                var dragAccept = ReferenceEquals(mainSlot, dragHoverEl) ? UiElement.DragAcceptStateIntoContainer : 0u;
+                UiElement.SetItemSlotContent(
+                    mainSlot,
+                    mainPackIcon,
+                    selected: !viewingSidePack,
+                    openContainer: !viewingSidePack,
+                    capacityFraction: inventoryItems.Count > 0 ? Math.Clamp(inventoryItems.Count / 102f, 0f, 1f) : null,
+                    dragAcceptState: dragAccept,
+                    tooltip: "Main Backpack");
             }
 
+            if (invSidePacksEl != null && invSidePacksEl.Children.Count > 0)
+            {
+                for (var i = 0; i < invSidePacksEl.Children.Count; i++)
+                {
+                    var slot = invSidePacksEl.Children[i];
+                    if (i < sidePacks.Count)
+                    {
+                        var pack = sidePacks[i];
+                        var isOpen = pack.ObjectId == ActiveInventoryContainerId;
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && pack.ObjectId != draggedId ? UiElement.DragAcceptStateIntoContainer : 0u;
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(pack.Icon),
+                            selected: pack.Selected || isOpen,
+                            openContainer: isOpen,
+                            capacityFraction: pack.CapacityFraction,
+                            ghosted: pack.ObjectId == draggedId,
+                            dragAcceptState: dragAccept,
+                            tooltip: pack.Name);
+                    }
+                    else
+                    {
+                        UiElement.ResetItemSlotEmpty(slot);
+                        if (ReferenceEquals(slot, dragHoverEl) && activeItemDrag.HasValue && activeItemDrag.Value.Item.IsContainer)
+                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                    }
+                }
+            }
+
+            var activeItems = GetActiveInventoryItems();
             if (invItemGridEl != null && invItemGridEl.Children.Count > 0)
             {
+                var cols = GetGridColumns(invItemGridEl);
+                var startIndex = invScrollRow * cols;
                 for (var i = 0; i < invItemGridEl.Children.Count; i++)
                 {
                     var slot = invItemGridEl.Children[i];
-                    if (i < inventoryItems.Count)
+                    var itemIdx = startIndex + i;
+                    if (itemIdx < activeItems.Count)
                     {
-                        var item = inventoryItems[i];
-                        UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), item.Selected);
+                        var item = activeItems[itemIdx];
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId
+                            ? (item.IsContainer ? UiElement.DragAcceptStateIntoContainer : UiElement.DragAcceptStateAccept)
+                            : 0u;
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(item.Icon),
+                            selected: item.Selected,
+                            openContainer: false,
+                            stackCount: item.StackCount,
+                            capacityFraction: item.CapacityFraction,
+                            structureFraction: item.StructureFraction,
+                            ghosted: item.ObjectId == draggedId,
+                            dragAcceptState: dragAccept,
+                            tooltip: FormatItemTooltip(item));
+                    }
+                    else
+                    {
+                        UiElement.ResetItemSlotEmpty(slot);
+                        if (ReferenceEquals(slot, dragHoverEl))
+                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                    }
+                }
+            }
+
+            foreach (var (slotList, mask, label) in paperdollSlots)
+            {
+                if (!slotList.Visible || slotList.Children.Count == 0)
+                    continue;
+
+                var slot = slotList.Children[0];
+                var worn = FindEquippedForSlot(mask);
+                if (worn != null)
+                {
+                    var dragAccept = ReferenceEquals(slot, dragHoverEl) && worn.ObjectId != draggedId ? UiElement.DragAcceptStateAccept : 0u;
+                    UiElement.SetItemSlotContent(
+                        slot,
+                        ResolveIcon(worn.Icon),
+                        selected: worn.Selected,
+                        stackCount: worn.StackCount,
+                        structureFraction: worn.StructureFraction,
+                        ghosted: worn.ObjectId == draggedId,
+                        dragAcceptState: dragAccept,
+                        tooltip: FormatItemTooltip(worn));
+                }
+                else
+                {
+                    UiElement.ResetItemSlotEmpty(slot);
+                    slot.TooltipText = label;
+                    if (ReferenceEquals(slot, dragHoverEl))
+                        ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                }
+            }
+        }
+
+        private void SyncGroundContainerElements()
+        {
+            if (envPanel == null)
+                return;
+
+            envPanel.Visible = GroundContainer.IsOpen;
+            if (!GroundContainer.IsOpen || groundContainerPage == null)
+                return;
+
+            groundContainerPage.Visible = true;
+            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
+            var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+
+            if (groundTopEl != null && groundTopEl.Children.Count > 0)
+            {
+                var topSlot = groundTopEl.Children[0];
+                var rootItem = GroundContainer.RootContainer;
+                var isRootOpen = GroundContainer.ActiveContainerId == GroundContainer.RootContainerId;
+                var dragAccept = ReferenceEquals(topSlot, dragHoverEl) ? UiElement.DragAcceptStateIntoContainer : 0u;
+                if (rootItem != null)
+                    UiElement.SetItemSlotContent(
+                        topSlot,
+                        ResolveIcon(rootItem.Icon),
+                        selected: isRootOpen,
+                        openContainer: isRootOpen,
+                        capacityFraction: rootItem.CapacityFraction,
+                        dragAcceptState: dragAccept,
+                        tooltip: rootItem.Name);
+                else
+                    UiElement.SetItemSlotContent(topSlot, 0, selected: isRootOpen, openContainer: isRootOpen, dragAcceptState: dragAccept, tooltip: "Container");
+            }
+
+            if (groundSubPacksEl != null && groundSubPacksEl.Children.Count > 0)
+            {
+                for (var i = 0; i < groundSubPacksEl.Children.Count; i++)
+                {
+                    var slot = groundSubPacksEl.Children[i];
+                    if (i < GroundContainer.SubContainers.Count)
+                    {
+                        var sub = GroundContainer.SubContainers[i];
+                        var isOpen = sub.ObjectId == GroundContainer.ActiveContainerId;
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && sub.ObjectId != draggedId ? UiElement.DragAcceptStateIntoContainer : 0u;
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(sub.Icon),
+                            selected: sub.Selected || isOpen,
+                            openContainer: isOpen,
+                            capacityFraction: sub.CapacityFraction,
+                            ghosted: sub.ObjectId == draggedId,
+                            dragAcceptState: dragAccept,
+                            tooltip: sub.Name);
                     }
                     else
                         UiElement.ResetItemSlotEmpty(slot);
                 }
             }
+
+            if (groundItemsEl != null && groundItemsEl.Children.Count > 0)
+            {
+                var cols = GetGridColumns(groundItemsEl);
+                var startIndex = groundScrollRow * cols;
+                for (var i = 0; i < groundItemsEl.Children.Count; i++)
+                {
+                    var slot = groundItemsEl.Children[i];
+                    var itemIdx = startIndex + i;
+                    if (itemIdx < GroundContainer.Items.Count)
+                    {
+                        var item = GroundContainer.Items[itemIdx];
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId ? UiElement.DragAcceptStateAccept : 0u;
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(item.Icon),
+                            selected: item.Selected,
+                            stackCount: item.StackCount,
+                            capacityFraction: item.CapacityFraction,
+                            structureFraction: item.StructureFraction,
+                            ghosted: item.ObjectId == draggedId,
+                            dragAcceptState: dragAccept,
+                            tooltip: FormatItemTooltip(item));
+                    }
+                    else
+                    {
+                        UiElement.ResetItemSlotEmpty(slot);
+                        if (ReferenceEquals(slot, dragHoverEl))
+                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                    }
+                }
+            }
+        }
+
+        private void SyncToolbarShortcuts()
+        {
+            var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
+            var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+
+            for (var i = 0; i < toolbarShortcutEls.Length; i++)
+            {
+                var host = toolbarShortcutEls[i];
+                if (host == null || host.Children.Count == 0)
+                    continue;
+
+                var slot = host.Children[0];
+                var entry = toolbarShortcuts[i];
+                if (entry != null)
+                {
+                    var dragAccept = ReferenceEquals(slot, dragHoverEl) ? UiElement.DragAcceptStateAccept : 0u;
+                    UiElement.SetItemSlotContent(
+                        slot,
+                        ResolveIcon(entry.Icon),
+                        stackCount: entry.StackCount,
+                        ghosted: activeItemDrag.HasValue && activeItemDrag.Value.Source == HudItemDragSource.ToolbarShortcut && activeItemDrag.Value.SourceSlotIndex == i && entry.ObjectId == draggedId,
+                        shortcutNumeral: i + 1,
+                        dragAcceptState: dragAccept,
+                        tooltip: $"{i + 1}: {entry.Name}");
+                }
+                else
+                {
+                    UiElement.ResetItemSlotEmpty(slot);
+                    var numeral = slot.FindById(UiElement.ItemSlotNumeralId);
+                    if (numeral != null)
+                    {
+                        numeral.Visible = true;
+                        numeral.Text = (i + 1).ToString();
+                    }
+                    if (ReferenceEquals(slot, dragHoverEl))
+                        ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                }
+            }
+        }
+
+        private static void ShowEmptySlotDragAccept(UiElement slot, uint state)
+        {
+            var dragEl = slot.FindById(UiElement.ItemSlotDragAcceptId);
+            if (dragEl == null)
+                return;
+
+            dragEl.Visible = true;
+            if (dragEl.HasState(state))
+                dragEl.SetState(state);
+        }
+
+        private static string FormatItemTooltip(HudItemEntry item)
+        {
+            if (item == null)
+                return null;
+            return item.StackCount > 1 ? $"{item.Name} ({item.StackCount})" : item.Name;
+        }
+
+        private HudItemEntry FindEquippedForSlot(EquipMask slotMask)
+        {
+            foreach (var item in equippedItemList)
+                if ((item.EquipSlot & slotMask) != 0)
+                    return item;
+            return null;
+        }
+
+        private void UpdateStackSplitFromSliderX(int x)
+        {
+            if (targetStackSliderEl == null || SelectedItemStackCount < 2 || targetStackSliderEl.Bounds.Width <= 0)
+                return;
+
+            var frac = Math.Clamp((x - targetStackSliderEl.Bounds.X) / (float)targetStackSliderEl.Bounds.Width, 0f, 1f);
+            SelectedStackSplitAmount = Math.Clamp(1 + (int)MathF.Round(frac * (SelectedItemStackCount - 1)), 1, SelectedItemStackCount);
+        }
+
+        private void SelectHudItem(HudItemEntry selected)
+        {
+            var targetId = selected?.ObjectId ?? 0u;
+            foreach (var item in inventoryItems)
+                item.Selected = item.ObjectId == targetId;
+            foreach (var pack in sidePacks)
+                pack.Selected = pack.ObjectId == targetId;
+            foreach (var list in sidePackContents.Values)
+                foreach (var item in list)
+                    item.Selected = item.ObjectId == targetId;
+            foreach (var item in equippedItemList)
+                item.Selected = item.ObjectId == targetId;
+            foreach (var item in GroundContainer.Items)
+                item.Selected = item.ObjectId == targetId;
+            foreach (var sub in GroundContainer.SubContainers)
+                sub.Selected = sub.ObjectId == targetId;
+
+            if (selected != null)
+                SetSelectedItemDetails(selected.ObjectId, selected.StackCount, selected.ManaFraction);
+        }
+
+        private void HandleItemSlotClick(HudItemDragPayload clicked)
+        {
+            var item = clicked.Item;
+            if (item == null)
+                return;
+
+            if (clicked.Source == HudItemDragSource.ToolbarShortcut)
+            {
+                ShortcutActivated?.Invoke(clicked.SourceSlotIndex);
+                return;
+            }
+
+            if (clicked.Source == HudItemDragSource.SidePack)
+            {
+                SelectInventoryContainer(item.ObjectId);
+                SelectHudItem(item);
+                InventoryItemClicked?.Invoke(item);
+                return;
+            }
+
+            if (clicked.Source == HudItemDragSource.GroundSubPack)
+            {
+                GroundContainerSubPackSelected?.Invoke(item.ObjectId);
+                SelectHudItem(item);
+                InventoryItemClicked?.Invoke(item);
+                return;
+            }
+
+            var isDouble = hudElapsedSeconds - lastItemClickTime <= 0.35 && lastItemClickObjectId == item.ObjectId;
+            lastItemClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+            lastItemClickObjectId = item.ObjectId;
+
+            SelectHudItem(item);
+            if (isDouble)
+                ItemActivated?.Invoke(item);
+            else
+                InventoryItemClicked?.Invoke(item);
+        }
+
+        private void ResolveItemDrop(HudItemDragPayload payload, int x, int y)
+        {
+            if (TryFindItemSlotAt(x, y, out var target))
+            {
+                switch (target.Source)
+                {
+                    case HudItemDragSource.ToolbarShortcut:
+                        ItemDroppedOnShortcut?.Invoke(payload, target.SlotIndex);
+                        return;
+
+                    case HudItemDragSource.Paperdoll:
+                        ItemDroppedOnPaperdoll?.Invoke(payload, target.EquipMask);
+                        return;
+
+                    case HudItemDragSource.SidePack:
+                        if (target.SlotIndex == -1)
+                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, 0);
+                        else if (payload.Item.IsContainer)
+                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, Math.Max(0, target.SlotIndex));
+                        else if (target.Item != null && target.Item.ObjectId != payload.Item.ObjectId)
+                            ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, 0);
+                        return;
+
+                    case HudItemDragSource.GroundSubPack:
+                        var groundDest = target.SlotIndex == -1
+                            ? GroundContainer.RootContainerId
+                            : target.Item != null ? target.Item.ObjectId : GroundContainer.RootContainerId;
+                        if (groundDest != 0)
+                            ItemDroppedOnContainer?.Invoke(payload, groundDest, 0);
+                        return;
+
+                    case HudItemDragSource.InventoryGrid:
+                    case HudItemDragSource.GroundContainer:
+                        if (target.Source == HudItemDragSource.InventoryGrid && payload.Item.IsContainer)
+                            return;
+                        if (target.Item != null && target.Item.ObjectId != payload.Item.ObjectId)
+                        {
+                            if (target.Item.IsContainer)
+                                ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, 0);
+                            else
+                                ItemDroppedOnItem?.Invoke(payload, target.Item);
+                        }
+                        else if (target.ContainerId != 0)
+                            ItemDroppedOnContainer?.Invoke(payload, target.ContainerId, Math.Max(0, target.SlotIndex));
+                        return;
+                }
+            }
+
+            if (!ContainsPoint(x, y))
+            {
+                if (payload.Source == HudItemDragSource.ToolbarShortcut)
+                    ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+                else
+                    ItemDroppedOnWorld?.Invoke(payload, x, y);
+            }
+            else if (payload.Source == HudItemDragSource.ToolbarShortcut)
+                ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
+        }
+
+        private bool TryFindItemSlotAt(int x, int y, out ItemSlotHit hit)
+        {
+            hit = default;
+
+            // 1. Toolbar shortcut slots (always visible on top).
+            if (toolbarPanel != null && toolbarPanel.Visible && toolbarPanel.Bounds.Contains(x, y))
+            {
+                for (var i = 0; i < toolbarShortcutEls.Length; i++)
+                {
+                    var host = toolbarShortcutEls[i];
+                    if (host == null || !host.Visible || host.Children.Count == 0)
+                        continue;
+                    var slot = host.Children[0];
+                    if (!slot.Bounds.Contains(x, y))
+                        continue;
+
+                    var sc = toolbarShortcuts[i];
+                    var item = sc != null
+                        ? new HudItemEntry { ObjectId = sc.ObjectId, SpellId = sc.SpellId, Name = sc.Name, Icon = sc.Icon, StackCount = sc.StackCount }
+                        : null;
+                    hit = new ItemSlotHit(HudItemDragSource.ToolbarShortcut, slot, item, 0, i, EquipMask.None);
+                    return true;
+                }
+            }
+
+            // 2. Ground container (<ENVP> -> 0x1000005D).
+            if (envPanel != null && envPanel.Visible && GroundContainer.IsOpen && envPanel.Bounds.Contains(x, y))
+            {
+                if (groundTopEl != null && groundTopEl.Visible && groundTopEl.Children.Count > 0 && groundTopEl.Children[0].Bounds.Contains(x, y))
+                {
+                    hit = new ItemSlotHit(HudItemDragSource.GroundSubPack, groundTopEl.Children[0], GroundContainer.RootContainer, GroundContainer.RootContainerId, -1, EquipMask.None);
+                    return true;
+                }
+                if (groundSubPacksEl != null && groundSubPacksEl.Visible)
+                {
+                    for (var i = 0; i < groundSubPacksEl.Children.Count; i++)
+                    {
+                        var slot = groundSubPacksEl.Children[i];
+                        if (!slot.Bounds.Contains(x, y))
+                            continue;
+                        var sub = i < GroundContainer.SubContainers.Count ? GroundContainer.SubContainers[i] : null;
+                        hit = new ItemSlotHit(HudItemDragSource.GroundSubPack, slot, sub, GroundContainer.RootContainerId, i, EquipMask.None);
+                        return true;
+                    }
+                }
+                if (groundItemsEl != null && groundItemsEl.Visible)
+                {
+                    var cols = GetGridColumns(groundItemsEl);
+                    var startIndex = groundScrollRow * cols;
+                    for (var i = 0; i < groundItemsEl.Children.Count; i++)
+                    {
+                        var slot = groundItemsEl.Children[i];
+                        if (!slot.Bounds.Contains(x, y))
+                            continue;
+                        var itemIdx = startIndex + i;
+                        var item = itemIdx < GroundContainer.Items.Count ? GroundContainer.Items[itemIdx] : null;
+                        hit = new ItemSlotHit(HudItemDragSource.GroundContainer, slot, item, GroundContainer.ActiveContainerId, itemIdx, EquipMask.None);
+                        return true;
+                    }
+                }
+            }
+
+            // 3. Dock inventory + side packs + 24 paperdoll slots (only when Inventory page is open).
+            if (dockPanel != null && dockPanel.Visible && dockContent != null && dockContent.Visible && dockPanel.Bounds.Contains(x, y))
+            {
+                if (invTopContainerEl != null && invTopContainerEl.Visible && invTopContainerEl.Children.Count > 0 && invTopContainerEl.Children[0].Bounds.Contains(x, y))
+                {
+                    hit = new ItemSlotHit(HudItemDragSource.SidePack, invTopContainerEl.Children[0], null, MainPackId, -1, EquipMask.None);
+                    return true;
+                }
+
+                if (invSidePacksEl != null && invSidePacksEl.Visible)
+                {
+                    for (var i = 0; i < invSidePacksEl.Children.Count; i++)
+                    {
+                        var slot = invSidePacksEl.Children[i];
+                        if (!slot.Bounds.Contains(x, y))
+                            continue;
+                        var pack = i < sidePacks.Count ? sidePacks[i] : null;
+                        hit = new ItemSlotHit(HudItemDragSource.SidePack, slot, pack, MainPackId, i, EquipMask.None);
+                        return true;
+                    }
+                }
+
+                if (invItemGridEl != null && invItemGridEl.Visible)
+                {
+                    var activeItems = GetActiveInventoryItems();
+                    var activeContainer = ActiveInventoryContainerId != 0 ? ActiveInventoryContainerId : MainPackId;
+                    var cols = GetGridColumns(invItemGridEl);
+                    var startIndex = invScrollRow * cols;
+                    for (var i = 0; i < invItemGridEl.Children.Count; i++)
+                    {
+                        var slot = invItemGridEl.Children[i];
+                        if (!slot.Bounds.Contains(x, y))
+                            continue;
+                        var itemIdx = startIndex + i;
+                        var item = itemIdx < activeItems.Count ? activeItems[itemIdx] : null;
+                        hit = new ItemSlotHit(HudItemDragSource.InventoryGrid, slot, item, activeContainer, itemIdx, EquipMask.None);
+                        return true;
+                    }
+                }
+
+                foreach (var (slotList, mask, _) in paperdollSlots)
+                {
+                    if (!slotList.Visible || slotList.Children.Count == 0)
+                        continue;
+                    var slot = slotList.Children[0];
+                    if (!slot.Bounds.Contains(x, y))
+                        continue;
+                    hit = new ItemSlotHit(HudItemDragSource.Paperdoll, slot, FindEquippedForSlot(mask), 0, 0, mask);
+                    return true;
+                }
+
+                if (paperdollDragMaskEl != null && paperdollDragMaskEl.Visible && paperdollDragMaskEl.Bounds.Contains(x, y))
+                {
+                    hit = new ItemSlotHit(HudItemDragSource.Paperdoll, paperdollDragMaskEl, null, 0, 0, EquipMask.None, IsDropOnlyMask: true);
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void DrawActiveDockPanel(UiElement el, UiDrawList list, UiRect clip)

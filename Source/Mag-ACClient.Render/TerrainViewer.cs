@@ -249,6 +249,9 @@ namespace Mag_ACClient.Render
         public TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint) =>
             viewer.ProjectTargetIndicator(worldCenter, worldRadius, tint);
 
+        public (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(int x, int y) =>
+            viewer.ScreenPointToWorldRay(x, y);
+
         public void StreamWorldAround(uint cellId, Vector3 worldOrigin) =>
             viewer.StreamWorldAround(cellId, worldOrigin);
 
@@ -616,6 +619,7 @@ void main()
                 {
                     autoRun = false;
                     EndMouseLook();
+                    options.Hud?.CancelItemDrag();
                 }
             };
             window.Run();
@@ -741,6 +745,11 @@ void main()
 
                         if (button == MouseButton.Right)
                         {
+                            if (options.Hud != null && (options.Hud.IsUseTargetMode || options.Hud.IsDraggingItem || options.Hud.ContainsPoint(mx, my)))
+                            {
+                                options.Hud.HandleRightClick(mx, my);
+                                return;
+                            }
                             if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
                                 return;
 
@@ -889,6 +898,11 @@ void main()
                     options.Hud.Chat.SelectTab((int)(key - Key.Number0));
                     return;
                 }
+                if (!altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
+                {
+                    options.Hud.ActivateShortcut((int)(key - Key.Number1));
+                    return;
+                }
             }
 
             if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)
@@ -909,7 +923,11 @@ void main()
 
                 cancelJumpPending = true;
                 autoRun = false;
-                if (options.Hud != null && options.Hud.ShowExaminePanel)
+                if (options.Hud != null && options.Hud.IsUseTargetMode)
+                    options.Hud.CancelUseTargetMode();
+                else if (options.Hud != null && options.Hud.GroundContainer.IsOpen)
+                    options.Hud.CloseGroundContainer(notify: true);
+                else if (options.Hud != null && options.Hud.ShowExaminePanel)
                     options.Hud.ShowExaminePanel = false;
                 else if (options.Hud != null && options.Hud.ShowPanelsDock)
                     options.Hud.ShowPanelsDock = false;
@@ -2140,7 +2158,7 @@ void main()
             return deg * MathF.PI / 180f;
         }
 
-        private (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float fbX, float fbY)
+        internal (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(float fbX, float fbY)
         {
             var size = window.FramebufferSize;
             var w = Math.Max(1f, size.X);
