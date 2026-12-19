@@ -121,6 +121,7 @@ namespace Mag_ACClient
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
+        private bool? localDayOverride;
         private double inWorldSeconds;
         private bool screenshotRequested;
         private bool closeAfterScreenshotFrame;
@@ -540,6 +541,7 @@ namespace Mag_ACClient
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
+            localDayOverride = null;
             hud = null;
         }
 
@@ -630,6 +632,9 @@ namespace Mag_ACClient
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
+            localDayOverride = preferences != null && preferences.GetString("Render", "PersistentAtDay", null) != null
+                ? preferences.PersistentAtDay
+                : null;
 
             hud = CreateHudController(slot.Name);
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
@@ -646,6 +651,7 @@ namespace Mag_ACClient
             var controller = new HudController(loadRetailLayouts: true, flags: options.Features)
             {
                 CharacterName = characterName,
+                LocalEchoSubmittedChat = false,
                 ConfirmationResponded = (type, contextId, accepted) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -670,26 +676,18 @@ namespace Mag_ACClient
                     RequestExamine(item.ObjectId);
                 }
             };
+            controller.Chat.ExpandReplyLocally = false;
             controller.ChatSubmitted = line =>
             {
                 var trimmed = line?.Trim();
-                if (string.Equals(trimmed, "/logoff", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(trimmed, "@logoff", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(trimmed, "/logout", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(trimmed, "@logout", StringComparison.OrdinalIgnoreCase))
-                {
-                    BeginLogoff(currentContext);
+                if (TryHandleLocalSlashCommand(controller, trimmed))
                     return;
-                }
-                if (string.Equals(trimmed, "@lockui", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(trimmed, "/lockui", StringComparison.OrdinalIgnoreCase))
-                {
-                    controller.SetLockUi(!controller.LockUi);
-                    controller.AddScreenNotice(controller.LockUi ? "UI Locked" : "UI Unlocked");
-                    return;
-                }
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
-                    client.Chat.Submit(line);
+                {
+                    var result = client.Chat.Submit(line);
+                    if (!string.IsNullOrEmpty(result.Message))
+                        controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                }
             };
             if (preferences != null)
             {
@@ -698,6 +696,78 @@ namespace Mag_ACClient
                 controller.LayoutChanged = SaveCurrentPreferences;
             }
             return controller;
+        }
+
+        private bool TryHandleLocalSlashCommand(HudController controller, string trimmed)
+        {
+            if (string.IsNullOrEmpty(trimmed) || (trimmed[0] != '@' && trimmed[0] != '/'))
+                return false;
+
+            var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var cmd = parts[0].Substring(1).ToLowerInvariant();
+            switch (cmd)
+            {
+                case "logoff":
+                case "logout":
+                    BeginLogoff(currentContext);
+                    return true;
+
+                case "lockui":
+                    controller.SetLockUi(!controller.LockUi);
+                    controller.AddScreenNotice(controller.LockUi ? "UI Locked" : "UI Unlocked");
+                    return true;
+
+                case "loc":
+                    controller.AddChatMessage(
+                        $"Location: {controller.CoordinatesText} (Cell 0x{playerBody.CellId:X8}, World {playerBody.WorldOrigin.X:F1}, {playerBody.WorldOrigin.Y:F1}, {playerBody.WorldOrigin.Z:F1})",
+                        ChatManager.GetChannelColor(ChatMessageType.Broadcast),
+                        ChatMessageType.Broadcast);
+                    return true;
+
+                case "day":
+                    localDayOverride = !(localDayOverride ?? lastPersistentAtDay);
+                    if (preferences != null)
+                        preferences.PersistentAtDay = localDayOverride.Value;
+                    SaveCurrentPreferences();
+                    if (currentContext != null)
+                        SyncLiveSky(currentContext, force: true);
+                    controller.AddScreenNotice(localDayOverride.Value ? "Persistent Daytime Lighting: ON" : "Persistent Daytime Lighting: OFF");
+                    return true;
+
+                case "timestamps":
+                    controller.Chat.ShowTimestamps = !controller.Chat.ShowTimestamps;
+                    SaveCurrentPreferences();
+                    controller.AddChatMessage(
+                        $"Chat timestamps {(controller.Chat.ShowTimestamps ? "enabled" : "disabled")}.",
+                        ChatManager.GetChannelColor(ChatMessageType.System),
+                        ChatMessageType.System);
+                    return true;
+
+                case "tab":
+                    if (parts.Length >= 2 && int.TryParse(parts[1], out var tabIdx) && tabIdx >= 0 && tabIdx < ChatManager.TabCount)
+                    {
+                        controller.Chat.SelectTab(tabIdx);
+                        return true;
+                    }
+                    controller.AddChatMessage("Usage: @tab <0-4>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+
+                case "filter":
+                    if (parts.Length >= 3 && int.TryParse(parts[1], out var fTab) && Enum.TryParse<ChatMessageType>(parts[2], ignoreCase: true, out var chType) && fTab >= 0 && fTab < ChatManager.TabCount)
+                    {
+                        var enabled = controller.Chat.ToggleTabChannel(fTab, chType);
+                        controller.AddChatMessage(
+                            $"Tab {fTab} ({controller.Chat.Tabs[fTab].Name}): {chType} {(enabled ? "ON" : "OFF")}.",
+                            ChatManager.GetChannelColor(ChatMessageType.System),
+                            ChatMessageType.System);
+                        return true;
+                    }
+                    controller.AddChatMessage("Usage: @filter <0-4> <ChannelName>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+
+                default:
+                    return false;
+            }
         }
 
         private void SaveCurrentPreferences()
@@ -932,9 +1002,10 @@ namespace Mag_ACClient
                 ArrivedMessage arrived = msg;
                 if (ChatMessage.TryRead(arrived, out var chat))
                 {
-                    var (line, color) = FormatChatMessage(chat);
+                    var resolvedType = ResolveChatMessageType(chat);
+                    var (line, color) = FormatChatMessage(chat, resolvedType);
                     if (!string.IsNullOrEmpty(line))
-                        hud?.AddChatMessage(line, color);
+                        hud?.AddChatMessage(line, color, resolvedType, chat.SenderName);
                     continue;
                 }
 
@@ -1104,7 +1175,7 @@ namespace Mag_ACClient
                 return;
 
             var firstSync = lastSkyDayGroup < 0;
-            var persistentAtDay = client.Character.HasOption(CharacterOptions2.PersistentAtDay);
+            var persistentAtDay = localDayOverride ?? client.Character.HasOption(CharacterOptions2.PersistentAtDay);
             var serverTime = client.Session.Connection.ServerTime;
             if (!force && !(firstSync && serverTime.HasValue) && lastSkySyncSeconds >= 0.0 && persistentAtDay == lastPersistentAtDay && inWorldSeconds - lastSkySyncSeconds < 0.5)
                 return;
@@ -1777,7 +1848,44 @@ namespace Mag_ACClient
             return null;
         }
 
-        private static (string Line, UiColor Color) FormatChatMessage(ChatMessage chat)
+        private static ChatMessageType ResolveChatMessageType(ChatMessage chat)
+        {
+            if (chat.Type is ChatMessageType explicitType)
+                return explicitType;
+
+            if (chat.Kind == ChatKind.Transient)
+                return (ChatMessageType)ChatManager.TransientNoticeChannel;
+
+            if (chat.Kind == ChatKind.Room)
+                return chat.RoomType switch
+                {
+                    ChatType.Allegiance => ChatMessageType.Allegiance,
+                    ChatType.General => (ChatMessageType)27,
+                    ChatType.Trade => (ChatMessageType)28,
+                    ChatType.LFG => (ChatMessageType)29,
+                    ChatType.Roleplay => (ChatMessageType)30,
+                    ChatType.Society or ChatType.SocietyCelHan or ChatType.SocietyEldWeb or ChatType.SocietyRadBlo => (ChatMessageType)32,
+                    ChatType.Olthoi => (ChatMessageType)33,
+                    _ => ChatMessageType.Channel
+                };
+
+            if (chat.Kind == ChatKind.Channel)
+            {
+                if ((chat.Channel & Channel.Abuse) != 0)
+                    return ChatMessageType.Abuse;
+                if ((chat.Channel & Channel.Help) != 0)
+                    return ChatMessageType.Help;
+                if ((chat.Channel & Channel.Fellow) != 0)
+                    return ChatMessageType.Fellowship;
+                if ((chat.Channel & (Channel.Vassals | Channel.Patron | Channel.Monarch | Channel.AllegianceBroadcast)) != 0)
+                    return ChatMessageType.Allegiance;
+                return ChatMessageType.Channel;
+            }
+
+            return ChatMessageType.Broadcast;
+        }
+
+        private static (string Line, UiColor Color) FormatChatMessage(ChatMessage chat, ChatMessageType chatType)
         {
             if (chat == null)
                 return (null, UiColor.White);
@@ -1785,24 +1893,16 @@ namespace Mag_ACClient
             if (chat.Kind == ChatKind.Error)
             {
                 if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveEnteredThe_Channel && !string.IsNullOrEmpty(chat.Text))
-                    return ($"You have entered the {chat.Text} channel.", new UiColor(160, 220, 255, 255));
+                    return ($"You have entered the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
                 if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveLeftThe_Channel && !string.IsNullOrEmpty(chat.Text))
-                    return ($"You have left the {chat.Text} channel.", new UiColor(160, 220, 255, 255));
+                    return ($"You have left the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
                 if (string.IsNullOrEmpty(chat.Text))
-                    return (chat.Error.Error != 0 ? chat.Error.Error.ToString() : null, new UiColor(255, 110, 110, 255));
+                    return (chat.Error.Error != 0 ? chat.Error.Error.ToString() : null, ChatManager.GetChannelColor(ChatMessageType.Combat));
             }
 
-            var color = chat.Type switch
-            {
-                ChatMessageType.Tell => new UiColor(255, 255, 110, 255),
-                ChatMessageType.OutgoingTell => new UiColor(160, 220, 255, 255),
-                ChatMessageType.Combat or ChatMessageType.CombatEnemy => new UiColor(255, 130, 110, 255),
-                ChatMessageType.CombatSelf => new UiColor(255, 195, 110, 255),
-                ChatMessageType.Magic => new UiColor(190, 165, 255, 255),
-                ChatMessageType.Emote => new UiColor(175, 215, 240, 255),
-                ChatMessageType.WorldBroadcast or ChatMessageType.Broadcast => new UiColor(240, 210, 120, 255),
-                _ => chat.Kind == ChatKind.Error ? new UiColor(255, 110, 110, 255) : new UiColor(235, 235, 235, 255)
-            };
+            var color = chat.Kind == ChatKind.Error && chatType == ChatMessageType.Broadcast
+                ? ChatManager.GetChannelColor(ChatMessageType.Combat)
+                : ChatManager.GetChannelColor(chatType);
 
             var text = chat.Text?.TrimEnd('\r', '\n');
             if (string.IsNullOrEmpty(text))

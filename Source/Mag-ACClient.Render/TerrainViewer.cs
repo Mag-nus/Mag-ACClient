@@ -705,13 +705,51 @@ void main()
 
             if (options.Hud != null && options.Hud.ChatFocused)
             {
-                if (key == Key.Enter)
-                    options.Hud.HandleChar('\r');
-                else if (key == Key.Backspace)
-                    options.Hud.HandleChar('\b');
-                else if (key == Key.Escape)
-                    options.Hud.ChatFocused = false;
+                switch (key)
+                {
+                    case Key.Enter:
+                        options.Hud.HandleChatKey(ChatEditKey.Enter);
+                        break;
+                    case Key.Backspace:
+                        options.Hud.HandleChatKey(ChatEditKey.Backspace);
+                        break;
+                    case Key.Delete:
+                        options.Hud.HandleChatKey(ChatEditKey.Delete);
+                        break;
+                    case Key.Left:
+                        options.Hud.HandleChatKey(ChatEditKey.Left);
+                        break;
+                    case Key.Right:
+                        options.Hud.HandleChatKey(ChatEditKey.Right);
+                        break;
+                    case Key.Home:
+                        options.Hud.HandleChatKey(ChatEditKey.Home);
+                        break;
+                    case Key.End:
+                        options.Hud.HandleChatKey(ChatEditKey.End);
+                        break;
+                    case Key.Up:
+                        options.Hud.HandleChatKey(ChatEditKey.Up);
+                        break;
+                    case Key.Down:
+                        options.Hud.HandleChatKey(ChatEditKey.Down);
+                        break;
+                    case Key.Escape:
+                        options.Hud.HandleChatKey(ChatEditKey.Escape);
+                        break;
+                }
                 return;
+            }
+
+            if (options.Hud != null && !options.SkipWorldRender)
+            {
+                var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var altHeld = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
+                if (altHeld && key >= Key.Number0 && key <= Key.Number4)
+                {
+                    options.Hud.Chat.SelectTab((int)(key - Key.Number0));
+                    return;
+                }
             }
 
             if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)

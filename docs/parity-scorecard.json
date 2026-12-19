@@ -150,10 +150,10 @@
       "name": "Chat windows, tabs, channels, links & slash commands",
       "tier": 1,
       "wave": 2,
-      "verdict": "partial",
-      "evidence": "Single chat window with bottom-up wrapping in HudController",
+      "verdict": "close",
+      "evidence": "Slice 2C-2: ChatManager with exact 34-entry retail EoR color table (0..33), 5 filtered tabs (Main + Combat/Tells/Allegiance/Channels, Alt+0..4 & tab strip + unread lamps/arrow), Maximize resize/restore, <Tell:>/<Examine:> markup stripping & clickable tell links, transient channel 26 -> ScreenNotice, full 255-char caret input editor & 100-line history, Core.Chat refusal reporting, local slash commands (@loc/@day/@timestamps/@tab/@filter/@lockui/@logoff), and ChatManagerTests (+5 tests)",
       "gaps": [
-        "Multiple chat windows/tabs, full retail channel colors, clickable links/tells, input history, and local slash commands."
+        "Floating independent chat windows (0x2100005B) and talk-focus target dropdown (0x10000014) deferred as polish; needs user in-game verification."
       ]
     },
     {

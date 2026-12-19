@@ -1,0 +1,125 @@
+using System;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity.Enum;
+
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.UI.Tests
+{
+    [TestClass]
+    public class ChatManagerTests
+    {
+        [TestMethod]
+        public void GetChannelColor_MatchesRetailEor34EntryPalette()
+        {
+            Assert.AreEqual(new UiColor(0x80, 0xFF, 0x7F, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Broadcast));
+            Assert.AreEqual(new UiColor(0xFF, 0xFF, 0xFF, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Speech));
+            Assert.AreEqual(new UiColor(0xFF, 0xFF, 0x3F, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Tell));
+            Assert.AreEqual(new UiColor(0xD2, 0xD2, 0x64, 0xFF), ChatManager.GetChannelColor(ChatMessageType.OutgoingTell));
+            Assert.AreEqual(new UiColor(0xFF, 0x7F, 0xFF, 0xFF), ChatManager.GetChannelColor(ChatMessageType.System));
+            Assert.AreEqual(new UiColor(0xFF, 0x3F, 0x3F, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Combat));
+            Assert.AreEqual(new UiColor(0x3F, 0xBF, 0xFF, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Magic));
+            Assert.AreEqual(new UiColor(0xD2, 0xD2, 0xC8, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Emote));
+            Assert.AreEqual(new UiColor(0x3F, 0xDC, 0xDC, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Advancement));
+            Assert.AreEqual(new UiColor(0xEE, 0x92, 0x1E, 0xFF), ChatManager.GetChannelColor(ChatMessageType.Allegiance));
+            Assert.AreEqual(new UiColor(0xF5, 0x75, 0x72, 0xFF), ChatManager.GetChannelColor(ChatMessageType.CombatSelf));
+            Assert.AreEqual(new UiColor(0xFF, 0x00, 0x00, 0xFF), ChatManager.GetChannelColor(ChatManager.TransientNoticeChannel));
+        }
+
+        [TestMethod]
+        public void ParseMarkup_StripsTellAndExamineTagsAndExtractsTarget()
+        {
+            var (display, target) = ChatManager.ParseMarkup(@"<Tell:IIDString:50001234:Aldric>Aldric<\Tell> tells you, ""Meet at Holtburg""");
+            Assert.AreEqual(@"Aldric tells you, ""Meet at Holtburg""", display);
+            Assert.AreEqual("Aldric", target);
+
+            var (examText, examTarget) = ChatManager.ParseMarkup(@"You picked up <Examine:IIDString:80000010:Pyreal>Pyreal<\Examine>.");
+            Assert.AreEqual("You picked up Pyreal.", examText);
+            Assert.IsNull(examTarget);
+        }
+
+        [TestMethod]
+        public void MultiTabFiltering_RoutesChannelsTracksUnreadAndDropsTransient26()
+        {
+            var chat = new ChatManager();
+            chat.AddMessage("Hit drudge for 42!", ChatMessageType.Combat);
+            chat.AddMessage(@"<Tell:IIDString:1:Bryn>Bryn<\Tell> tells you, ""hi""", ChatMessageType.Tell);
+            chat.AddMessage("Overhead notice", (ChatMessageType)ChatManager.TransientNoticeChannel);
+
+            // Main receives Combat + Tell, drops transient 26.
+            Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
+            // Combat tab (1) received only Combat and is marked unread.
+            Assert.AreEqual(1, chat.Tabs[1].Lines.Count);
+            Assert.IsTrue(chat.Tabs[1].HasUnread);
+            // Tells tab (2) received only Tell and captured LastTellSender.
+            Assert.AreEqual(1, chat.Tabs[2].Lines.Count);
+            Assert.IsTrue(chat.Tabs[2].HasUnread);
+            Assert.AreEqual("Bryn", chat.LastTellSender);
+
+            chat.SelectTab(2);
+            Assert.IsFalse(chat.Tabs[2].HasUnread);
+        }
+
+        [TestMethod]
+        public void InputEditor_SupportsCaretMovementHistory255CapAndReplyExpansion()
+        {
+            var chat = new ChatManager();
+            chat.AddMessage("Hello", ChatMessageType.Tell, senderName: "Cassia");
+
+            foreach (var c in "abde")
+                chat.InsertChar(c);
+            chat.MoveLeft();
+            chat.MoveLeft();
+            chat.InsertChar('c');
+            Assert.AreEqual("abcde", chat.InputText);
+            Assert.AreEqual("abc|de", chat.FormatInputWithCaret(focused: true));
+
+            chat.Delete();
+            Assert.AreEqual("abce", chat.InputText);
+            chat.MoveHome();
+            chat.InsertChar('X');
+            chat.MoveEnd();
+            chat.Backspace();
+            Assert.AreEqual("Xabc", chat.InputText);
+
+            Assert.AreEqual("Xabc", chat.Submit());
+            Assert.AreEqual(string.Empty, chat.InputText);
+
+            // @r reply expansion uses LastTellSender.
+            foreach (var c in "@r on my way")
+                chat.InsertChar(c);
+            Assert.AreEqual("@t Cassia, on my way", chat.Submit());
+
+            // Up/Down history recall.
+            chat.HistoryUp();
+            Assert.AreEqual("@r on my way", chat.InputText);
+            chat.HistoryUp();
+            Assert.AreEqual("Xabc", chat.InputText);
+            chat.HistoryDown();
+            Assert.AreEqual("@r on my way", chat.InputText);
+            chat.HistoryDown();
+            Assert.AreEqual(string.Empty, chat.InputText);
+
+            // 255-char hard cap.
+            for (var i = 0; i < 270; i++)
+                chat.InsertChar('z');
+            Assert.AreEqual(ChatManager.MaxInputLength, chat.InputText.Length);
+        }
+
+        [TestMethod]
+        public void HudController_Transient26RoutesToScreenNoticeAndTimestampsFormat()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.Chat.ShowTimestamps = true;
+
+            hud.AddChatMessage("Portal recall!", type: (ChatMessageType)ChatManager.TransientNoticeChannel);
+            Assert.AreEqual(1, hud.ScreenNotices.Count);
+            Assert.AreEqual("Portal recall!", hud.ScreenNotices[0].Text);
+            Assert.AreEqual(0, hud.Chat.Tabs[0].Lines.Count);
+
+            hud.Chat.AddMessage("Hello Dereth", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 3));
+            Assert.AreEqual("[09:05:03] Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+        }
+    }
+}

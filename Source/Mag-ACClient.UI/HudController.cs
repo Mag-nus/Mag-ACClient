@@ -120,7 +120,12 @@ namespace Mag_ACClient.UI
         private const uint ChatLogTextId = 0x10000011u;
         private const uint ChatScrollbarId = 0x10000012u;
         private const uint ChatEntryId = 0x10000016u;
+        private const uint ChatSendBtnId = 0x10000019u;
+        private const uint ChatMaximizeBtnId = 0x1000046Fu;
+        private const uint ChatMaximizeStateExpanded = 0x10000047u;
+        private const uint ChatMaximizeStateRestored = 0x10000048u;
         private const uint ChatUnreadArrowId = 0x1000048Cu;
+        private static readonly uint[] ChatLampButtonIds = { 0x10000522u, 0x10000523u, 0x10000524u, 0x10000525u };
 
         private const uint ToolbarRootId = 0x10000602u;
         private const uint TargetNameId = 0x1000019Fu;
@@ -164,8 +169,9 @@ namespace Mag_ACClient.UI
         };
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
-        private readonly List<(string Text, UiColor Color)> chatLines = new List<(string, UiColor)>();
-        private readonly StringBuilder chatInput = new StringBuilder();
+        private readonly List<(string Text, UiColor Color)> chatLinesCompat = new List<(string, UiColor)>();
+        private readonly List<(UiRect Rect, string TellTarget)> visibleTellLinks = new List<(UiRect, string)>();
+        private readonly List<(UiRect Rect, int TabIndex)> visibleChatTabButtons = new List<(UiRect, int)>();
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
@@ -189,7 +195,13 @@ namespace Mag_ACClient.UI
         private UiElement radarLockBtn;
 
         private UiElement chatPanel;
+        private UiElement chatLogEl;
         private UiElement chatInputBox;
+        private UiElement chatUnreadArrow;
+        private UiElement chatMaximizeBtn;
+        private bool chatMaximized;
+        private int chatSavedY;
+        private int chatSavedHeight;
 
         private UiElement toolbarPanel;
         private UiElement targetNameEl;
@@ -227,7 +239,6 @@ namespace Mag_ACClient.UI
         private readonly List<HudConfirmationRequest> confirmationQueue = new List<HudConfirmationRequest>();
         private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
         private bool draggedThisGesture;
-        private int chatScroll;
         private int viewportWidth = 1280;
         private int viewportHeight = 720;
         private Func<uint, UiFont> currentFontResolver;
@@ -241,6 +252,7 @@ namespace Mag_ACClient.UI
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
         public bool ChatFocused { get; set; }
+        public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
         public string ActiveTooltipText { get; private set; }
@@ -268,8 +280,10 @@ namespace Mag_ACClient.UI
         public Action ExamineTargetRequested { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
-        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLines;
-        public string ChatInputText => chatInput.ToString();
+        public ChatManager Chat { get; } = new ChatManager();
+        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLinesCompat;
+        public string ChatInputText => Chat.InputText;
+        public bool ChatMaximized => chatMaximized;
         public IReadOnlyList<HudItemEntry> InventoryItems => inventoryItems;
         public IReadOnlyDictionary<EquipMask, HudItemEntry> EquippedItems => equippedItems;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
@@ -386,15 +400,43 @@ namespace Mag_ACClient.UI
                 chat.ClipChildren = true;
                 chat.Draggable = true;
                 chat.ApplyFloatyLockState(LockUi);
-                chat.Scrolled = (_, delta) => chatScroll = Math.Clamp(chatScroll + delta, 0, Math.Max(0, chatLines.Count - 1));
+                chat.Scrolled = (_, delta) => Chat.ScrollActiveTab(delta);
 
-                HideById(chat, ChatUnreadArrowId);
-                ShowScrollbar(chat, ChatScrollbarId);
-                var logEl = chat.FindById(ChatLogTextId);
-                if (logEl != null)
+                chatUnreadArrow = chat.FindById(ChatUnreadArrowId);
+                if (chatUnreadArrow != null)
                 {
-                    logEl.ClipChildren = true;
-                    logEl.CustomDraw = DrawChatLog;
+                    chatUnreadArrow.Visible = false;
+                    chatUnreadArrow.Clicked = _ => Chat.JumpActiveTabToBottom();
+                    if (string.IsNullOrEmpty(chatUnreadArrow.TooltipText))
+                        chatUnreadArrow.TooltipText = "Jump to latest chat";
+                }
+                chatMaximizeBtn = chat.FindById(ChatMaximizeBtnId);
+                if (chatMaximizeBtn != null)
+                {
+                    chatMaximizeBtn.Clicked = _ => ToggleChatMaximize();
+                    if (string.IsNullOrEmpty(chatMaximizeBtn.TooltipText))
+                        chatMaximizeBtn.TooltipText = "Expand / Collapse Chat";
+                }
+                var sendBtn = chat.FindById(ChatSendBtnId);
+                if (sendBtn != null)
+                    sendBtn.Clicked = _ => SubmitCurrentChatInput();
+                for (var i = 0; i < ChatLampButtonIds.Length; i++)
+                {
+                    var tabIdx = i + 1;
+                    var lamp = chat.FindById(ChatLampButtonIds[i]);
+                    if (lamp != null)
+                    {
+                        lamp.Clicked = _ => Chat.SelectTab(Chat.ActiveTabIndex == tabIdx ? 0 : tabIdx);
+                        if (string.IsNullOrEmpty(lamp.TooltipText))
+                            lamp.TooltipText = $"Chat Tab {tabIdx} ({Chat.Tabs[tabIdx].Name})";
+                    }
+                }
+                ShowScrollbar(chat, ChatScrollbarId);
+                chatLogEl = chat.FindById(ChatLogTextId);
+                if (chatLogEl != null)
+                {
+                    chatLogEl.ClipChildren = true;
+                    chatLogEl.CustomDraw = DrawChatLog;
                 }
 
                 chatInputBox = chat.FindById(ChatEntryId);
@@ -651,7 +693,7 @@ namespace Mag_ACClient.UI
                 BackgroundColor = new UiColor(12, 14, 18, 195),
                 BorderColor = new UiColor(120, 105, 72, 230),
                 CustomDraw = DrawChatLog,
-                Scrolled = (_, delta) => chatScroll = Math.Clamp(chatScroll + delta, 0, Math.Max(0, chatLines.Count - 1))
+                Scrolled = (_, delta) => Chat.ScrollActiveTab(delta)
             };
             chatInputBox = new UiElement
             {
@@ -838,22 +880,122 @@ namespace Mag_ACClient.UI
             InventoryItemClicked?.Invoke(inventoryItems[slotIndex]);
         }
 
-        public void AddChatMessage(string text, UiColor? color = null)
+        public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast, string senderName = null)
         {
             if (string.IsNullOrEmpty(text))
                 return;
 
-            var c = color ?? new UiColor(230, 230, 230, 255);
-            var lines = text.Replace("\r", string.Empty).Split('\n');
-            foreach (var raw in lines)
+            if ((int)type == ChatManager.TransientNoticeChannel)
             {
-                if (string.IsNullOrWhiteSpace(raw) && lines.Length > 1)
-                    continue;
-                chatLines.Add((raw, c));
-                if (chatLines.Count > 200)
-                    chatLines.RemoveAt(0);
+                var (clean, _) = ChatManager.ParseMarkup(text);
+                AddScreenNotice(clean, color ?? ChatManager.GetChannelColor(type));
+                return;
             }
-            chatScroll = 0;
+
+            Chat.AddMessage(text, type, color, senderName);
+            chatLinesCompat.Clear();
+            foreach (var entry in Chat.Tabs[0].Lines)
+                chatLinesCompat.Add((entry.Text, entry.Color));
+        }
+
+        public void ToggleChatMaximize()
+        {
+            if (chatPanel == null)
+                return;
+
+            const int ExpandedHeight = 260;
+            if (!chatMaximized)
+            {
+                chatSavedY = chatPanel.AuthoredY;
+                chatSavedHeight = chatPanel.AuthoredHeight;
+                chatMaximized = true;
+                var newH = Math.Max(ExpandedHeight, chatSavedHeight);
+                var deltaH = newH - chatSavedHeight;
+                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, newH);
+
+                // Retail gmMainChatUI::OnMaximizeButton grows down only when in upper half with room; otherwise shifts up clamped to viewport.
+                var growDown = chatPanel.Bounds.Y + newH < viewportHeight && chatPanel.Bounds.Y < viewportHeight / 2;
+                if (!growDown)
+                    chatPanel.AuthoredY = Math.Max(0, chatSavedY - deltaH);
+            }
+            else
+            {
+                chatMaximized = false;
+                var restoreH = chatSavedHeight > 0 ? chatSavedHeight : 100;
+                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, restoreH);
+                chatPanel.AuthoredY = chatSavedY;
+            }
+
+            if (chatMaximizeBtn != null)
+            {
+                var state = chatMaximized ? ChatMaximizeStateExpanded : ChatMaximizeStateRestored;
+                if (chatMaximizeBtn.HasState(state))
+                    chatMaximizeBtn.SetState(state);
+            }
+            Layout(viewportWidth, viewportHeight);
+        }
+
+        public bool HandleChatKey(ChatEditKey key)
+        {
+            if (HasActiveConfirmation)
+            {
+                if (key == ChatEditKey.Enter)
+                    RespondToConfirmation(true);
+                else if (key == ChatEditKey.Escape)
+                    RespondToConfirmation(false);
+                return true;
+            }
+
+            if (!ChatFocused)
+                return false;
+
+            switch (key)
+            {
+                case ChatEditKey.Enter:
+                    SubmitCurrentChatInput();
+                    return true;
+                case ChatEditKey.Escape:
+                    ChatFocused = false;
+                    return true;
+                case ChatEditKey.Backspace:
+                    Chat.Backspace();
+                    return true;
+                case ChatEditKey.Delete:
+                    Chat.Delete();
+                    return true;
+                case ChatEditKey.Left:
+                    Chat.MoveLeft();
+                    return true;
+                case ChatEditKey.Right:
+                    Chat.MoveRight();
+                    return true;
+                case ChatEditKey.Home:
+                    Chat.MoveHome();
+                    return true;
+                case ChatEditKey.End:
+                    Chat.MoveEnd();
+                    return true;
+                case ChatEditKey.Up:
+                    Chat.HistoryUp();
+                    return true;
+                case ChatEditKey.Down:
+                    Chat.HistoryDown();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private void SubmitCurrentChatInput()
+        {
+            var submitted = Chat.Submit();
+            ChatFocused = false;
+            if (!string.IsNullOrWhiteSpace(submitted))
+            {
+                if (LocalEchoSubmittedChat)
+                    AddChatMessage("> " + submitted, ChatManager.GetChannelColor(ChatMessageType.OutgoingTell), ChatMessageType.OutgoingTell);
+                ChatSubmitted?.Invoke(submitted);
+            }
         }
 
         public void SetRadarBlips(IEnumerable<RadarBlip> blips)
@@ -990,6 +1132,7 @@ namespace Mag_ACClient.UI
 
             ShowTooltips = prefs.ShowTooltips;
             DefaultTooltipDelay = prefs.TooltipDelay;
+            Chat.ShowTimestamps = prefs.ShowChatTimestamps;
             SetLockUi(prefs.LockUi);
             ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"));
             ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
@@ -1004,6 +1147,7 @@ namespace Mag_ACClient.UI
             prefs.LockUi = LockUi;
             prefs.ShowTooltips = ShowTooltips;
             prefs.TooltipDelay = DefaultTooltipDelay;
+            prefs.ShowChatTimestamps = Chat.ShowTimestamps;
             SavePanelPos(prefs, "Vitals", vitalsPanel);
             SavePanelPos(prefs, "Radar", radarPanel);
             SavePanelPos(prefs, "Chat", chatPanel);
@@ -1028,7 +1172,10 @@ namespace Mag_ACClient.UI
         private void SavePanelPos(ClientPreferencesStore prefs, string key, UiElement panel)
         {
             if (panel != null && userMovedPanels.Contains(panel) && panel.Bounds.Width > 0)
-                prefs.SetPanelPosition(key, panel.Bounds.X, panel.Bounds.Y);
+            {
+                var saveY = ReferenceEquals(panel, chatPanel) && chatMaximized ? chatSavedY : panel.Bounds.Y;
+                prefs.SetPanelPosition(key, panel.Bounds.X, saveY);
+            }
         }
 
         private static void AssignDefaultTooltip(UiElement parent, uint elementId, string text)
@@ -1077,6 +1224,24 @@ namespace Mag_ACClient.UI
             {
                 ChatFocused = false;
                 return false;
+            }
+
+            if (ReferenceEquals(hit, chatLogEl) || ReferenceEquals(hit, chatPanel))
+            {
+                foreach (var (tabRect, tabIndex) in visibleChatTabButtons)
+                    if (tabRect.Contains(x, y))
+                    {
+                        Chat.SelectTab(tabIndex);
+                        return true;
+                    }
+
+                foreach (var (linkRect, tellTarget) in visibleTellLinks)
+                    if (linkRect.Contains(x, y))
+                    {
+                        Chat.BeginTell(tellTarget);
+                        ChatFocused = true;
+                        return true;
+                    }
             }
 
             if (hit != chatInputBox)
@@ -1263,27 +1428,14 @@ namespace Mag_ACClient.UI
                 return false;
 
             if (c == '\r' || c == '\n')
-            {
-                var line = chatInput.ToString();
-                chatInput.Clear();
-                ChatFocused = false;
-                if (!string.IsNullOrWhiteSpace(line))
-                {
-                    AddChatMessage("> " + line, new UiColor(160, 220, 255, 255));
-                    ChatSubmitted?.Invoke(line);
-                }
-                return true;
-            }
-
+                return HandleChatKey(ChatEditKey.Enter);
             if (c == '\b')
-            {
-                if (chatInput.Length > 0)
-                    chatInput.Length--;
-                return true;
-            }
+                return HandleChatKey(ChatEditKey.Backspace);
+            if (c == '\x1B')
+                return HandleChatKey(ChatEditKey.Escape);
 
-            if (!char.IsControl(c) && chatInput.Length < 180)
-                chatInput.Append(c);
+            if (!char.IsControl(c))
+                Chat.InsertChar(c);
             return true;
         }
 
@@ -1301,6 +1453,8 @@ namespace Mag_ACClient.UI
             Func<ItemIconSpec, uint> iconResolver = null)
         {
             list.Clear();
+            visibleTellLinks.Clear();
+            visibleChatTabButtons.Clear();
             currentIconResolver = iconResolver;
             SyncLiveElements();
             Layout(viewportWidth, viewportHeight);
@@ -1431,7 +1585,9 @@ namespace Mag_ACClient.UI
                 radarCoords.Text = CoordinatesText;
 
             if (chatInputBox != null)
-                chatInputBox.Text = ChatFocused ? chatInput + "_" : chatInput.ToString();
+                chatInputBox.Text = Chat.FormatInputWithCaret(ChatFocused);
+            if (chatUnreadArrow != null)
+                chatUnreadArrow.Visible = Chat.ActiveTab.ScrollOffset > 0 && Chat.ActiveTab.HasUnread;
 
             var hasTarget = !string.IsNullOrEmpty(TargetName);
             if (targetNameEl != null)
@@ -1743,33 +1899,75 @@ namespace Mag_ACClient.UI
 
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
         {
+            visibleTellLinks.Clear();
+            visibleChatTabButtons.Clear();
+
             var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
-            if (font == null || chatLines.Count == 0)
+            if (font == null)
                 return;
 
+            // Compact tab strip along the top edge of the chat log for direct switching & unread indicators.
+            const int TabStripH = 16;
+            var tx = el.Bounds.X + 2;
+            for (var t = 0; t < Chat.Tabs.Count; t++)
+            {
+                var tab = Chat.Tabs[t];
+                var label = t == 0 ? "Main" : $"{t}:{tab.Name}";
+                var pillW = Math.Max(34, font.Measure(label, 120, oneLine: true).Width + 8);
+                if (tx + pillW > el.Bounds.Right - 2)
+                    break;
+
+                var pillRect = new UiRect(tx, el.Bounds.Y + 1, pillW, TabStripH - 2);
+                var active = t == Chat.ActiveTabIndex;
+                var bg = active
+                    ? new UiColor(84, 68, 38, 220)
+                    : tab.HasUnread ? new UiColor(58, 72, 42, 215) : new UiColor(22, 24, 32, 185);
+                var fg = active
+                    ? new UiColor(255, 238, 175, 255)
+                    : tab.HasUnread ? new UiColor(175, 255, 160, 255) : new UiColor(185, 185, 185, 225);
+                list.AddSolid(pillRect, bg, clip);
+                font.EmitText(list, label, pillRect.X + 4, pillRect.Y + 1, pillRect.Width - 6, fg, null, pillRect, oneLine: true);
+                var clippedPill = pillRect.Intersect(clip);
+                if (!clippedPill.IsEmpty)
+                    visibleChatTabButtons.Add((clippedPill, t));
+                tx += pillW + 3;
+            }
+
+            var activeTab = Chat.ActiveTab;
+            if (activeTab.Lines.Count == 0)
+                return;
+
+            var logTop = el.Bounds.Y + TabStripH + 2;
             var lineH = Math.Max(12, font.LineHeight);
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            var availableH = Math.Max(0, el.Bounds.Height - 4);
-            var end = Math.Max(0, chatLines.Count - chatScroll);
+            var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
+            var end = Math.Max(0, activeTab.Lines.Count - activeTab.ScrollOffset);
 
             // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
-            var visible = new List<(string Text, UiColor Color, int Height)>();
+            var visible = new List<(ChatEntry Entry, int Height)>();
             var usedH = 0;
             for (var i = end - 1; i >= 0; i--)
             {
-                var (text, color) = chatLines[i];
-                var h = Math.Max(lineH, font.Measure(text, maxW).Height);
+                var entry = activeTab.Lines[i];
+                var h = Math.Max(lineH, font.Measure(entry.Text, maxW).Height);
                 if (visible.Count > 0 && usedH + h > availableH)
                     break;
-                visible.Add((text, color, h));
+                visible.Add((entry, h));
                 usedH += h;
             }
 
-            var y = el.Bounds.Y + 2;
+            var y = logTop;
+            var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, Math.Max(0, el.Bounds.Bottom - logTop)));
             for (var i = visible.Count - 1; i >= 0; i--)
             {
-                var (text, color, h) = visible[i];
-                font.EmitText(list, text, el.Bounds.X + 4, y, maxW, color, null, clip);
+                var (entry, h) = visible[i];
+                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip);
+                if (!string.IsNullOrEmpty(entry.TellTarget))
+                {
+                    var clippedLink = new UiRect(el.Bounds.X + 4, y, maxW, h).Intersect(logClip);
+                    if (!clippedLink.IsEmpty)
+                        visibleTellLinks.Add((clippedLink, entry.TellTarget));
+                }
                 y += h;
             }
         }
