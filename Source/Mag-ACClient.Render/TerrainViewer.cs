@@ -940,7 +940,9 @@ void main()
                     options.Hud.CancelAttackCharge();
                     return;
                 }
-                if (options.Hud != null && options.Hud.IsUseTargetMode)
+                if (options.Hud != null && (options.Hud.IsDraggingItem || options.Hud.IsDraggingSpell))
+                    options.Hud.CancelItemDrag();
+                else if (options.Hud != null && options.Hud.IsUseTargetMode)
                     options.Hud.CancelUseTargetMode();
                 else if (options.Hud != null && options.Hud.GroundContainer.IsOpen)
                     options.Hud.CloseGroundContainer(notify: true);
@@ -963,23 +965,48 @@ void main()
                         break;
                     case Key.PageUp:
                         if (!inPortalSpace)
-                            options.Hud?.StepDesiredAttackPower(1);
+                        {
+                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                                options.Hud.StepSpellBarTab(1);
+                            else
+                                options.Hud?.StepDesiredAttackPower(1);
+                        }
                         break;
                     case Key.Insert:
                         if (!inPortalSpace)
-                            options.Hud?.StepDesiredAttackPower(-1);
+                        {
+                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                                options.Hud.StepSpellBarTab(-1);
+                            else
+                                options.Hud?.StepDesiredAttackPower(-1);
+                        }
                         break;
                     case Key.PageDown:
                         if (!inPortalSpace)
-                            options.OnAttackKey?.Invoke(AttackHeight.High, true);
+                        {
+                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                                options.Hud.StepSpellBarSelection(1);
+                            else
+                                options.OnAttackKey?.Invoke(AttackHeight.High, true);
+                        }
                         break;
                     case Key.End:
                         if (!inPortalSpace)
-                            options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
+                        {
+                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                                options.Hud.CastSelectedSpell();
+                            else
+                                options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
+                        }
                         break;
                     case Key.Delete:
                         if (!inPortalSpace)
-                            options.OnAttackKey?.Invoke(AttackHeight.Low, true);
+                        {
+                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                                options.Hud.StepSpellBarSelection(-1);
+                            else
+                                options.OnAttackKey?.Invoke(AttackHeight.Low, true);
+                        }
                         break;
                     case Key.Home:
                         if (!inPortalSpace)
@@ -1083,6 +1110,9 @@ void main()
         private void OnKeyUp(Key key)
         {
             if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.ChatFocused))
+                return;
+
+            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
                 return;
 
             switch (key)

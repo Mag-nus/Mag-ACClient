@@ -135,6 +135,8 @@ namespace Mag_ACClient
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastInventorySyncTime = -10.0;
+        private double lastEnchantSyncTime = -10.0;
+        private double lastServerPacketTime;
         private double lastSkySyncSeconds = -10.0;
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
@@ -579,6 +581,8 @@ namespace Mag_ACClient
             lastSentAttackPower = 0.5f;
             while (pendingFeedback.TryDequeue(out _)) { }
             lastCharacterVersion = -1;
+            lastEnchantSyncTime = -10.0;
+            lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
@@ -677,6 +681,8 @@ namespace Mag_ACClient
             while (pendingFeedback.TryDequeue(out _)) { }
             openedCorpses.Clear();
             lastCharacterVersion = -1;
+            lastEnchantSyncTime = -10.0;
+            lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
@@ -813,6 +819,48 @@ namespace Mag_ACClient
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.SetCharacterOption(opt, val);
+                },
+                SpellbookFilterChanged = mask =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetSpellbookFilter(mask);
+                },
+                SpellAddedToBar = (spellId, barIndex, insertIndex) =>
+                {
+                    if (client == null || client.Session.State != ClientSessionState.InWorld || barIndex < 0 || barIndex >= CharacterState.SpellBarCount)
+                        return;
+                    var pos = insertIndex >= 0 ? (uint)insertIndex : (uint)client.Character.GetSpellBar(barIndex).Length;
+                    client.AddSpellFavorite(spellId, pos, (uint)barIndex);
+                    inventorySyncDirty = true;
+                },
+                SpellRemovedFromBar = (spellId, barIndex) =>
+                {
+                    if (client == null || client.Session.State != ClientSessionState.InWorld || barIndex < 0 || barIndex >= CharacterState.SpellBarCount)
+                        return;
+                    client.RemoveSpellFavorite(spellId, (uint)barIndex);
+                    inventorySyncDirty = true;
+                },
+                SpellRemoveRequested = spellId =>
+                {
+                    if (client == null || client.Session.State != ClientSessionState.InWorld)
+                        return;
+                    client.RemoveSpell(spellId);
+                    inventorySyncDirty = true;
+                },
+                SpellCastRequested = RequestCastSpell,
+                SpellRightClicked = ExamineSpell,
+                SpellDroppedOnShortcut = (spellId, slotIndex) =>
+                {
+                    if (client == null || client.Session.State != ClientSessionState.InWorld || slotIndex < 0 || slotIndex >= 9)
+                        return;
+                    client.AddShortcut((uint)slotIndex, 0, spellId);
+                    inventorySyncDirty = true;
+                },
+                EndowmentUseRequested = RequestUseEndowment,
+                DesiredComponentLevelChanged = (wcid, amount) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetDesiredComponentLevel(wcid, amount);
                 }
             };
             controller.Chat.ExpandReplyLocally = false;
@@ -1206,6 +1254,7 @@ namespace Mag_ACClient
         {
             while (client.Messages.TryRead(out var msg))
             {
+                lastServerPacketTime = inWorldSeconds;
                 ArrivedMessage arrived = msg;
                 if (ChatMessage.TryRead(arrived, out var chat))
                 {
@@ -1574,6 +1623,8 @@ namespace Mag_ACClient
             hud.AutoRepeatAttackOption = client.Character.HasOption(CharacterOptions1.AutoRepeatAttack);
             hud.AutoTargetOption = client.Character.HasOption(CharacterOptions1.AutoTarget);
             hud.KeepTargetInViewOption = client.Character.HasOption(CharacterOptions1.ViewCombatTarget);
+            hud.ShowSpellDurations = client.Character.HasOption(CharacterOptions1.SpellDuration);
+            hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
             hud.IsDualWieldStance = stance == MotionStance.DualWieldCombat;
             hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
 
@@ -1631,6 +1682,13 @@ namespace Mag_ACClient
                 hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool);
 
                 SyncInventoryAndSpells();
+                SyncEnchantments();
+                lastEnchantSyncTime = now;
+            }
+            else if (now - lastEnchantSyncTime >= 0.25)
+            {
+                SyncEnchantments();
+                lastEnchantSyncTime = now;
             }
         }
 
@@ -1736,26 +1794,175 @@ namespace Mag_ACClient
                 hud.SetSelectedItemDetails(selectedObj.Id, Math.Max(1, (int)selectedObj.StackSize), updateManaFraction: false);
 
             var spellIds = client.Character.GetSpells();
-            if (spellTable != null && spellIds.Length > 0)
+            if (spellTable != null)
             {
                 var spells = new List<SpellbookEntry>(spellIds.Length);
                 foreach (var spellId in spellIds)
                 {
-                    if (spellTable.Spells.TryGetValue(spellId, out var sb))
+                    if (spellTable.Spells.TryGetValue(spellId & 0xFFFFu, out var sb))
                     {
                         spells.Add(new SpellbookEntry
                         {
                             SpellId = spellId,
                             Name = sb.Name ?? $"Spell {spellId}",
+                            Description = sb.Desc ?? string.Empty,
                             School = sb.School,
+                            Level = SpellFormulaResolver.GetSpellLevel(sb),
                             IconId = sb.Icon,
-                            ManaCost = sb.BaseMana
+                            ManaCost = sb.BaseMana,
+                            DisplayOrder = sb.DisplayOrder,
+                            Bitfield = sb.Bitfield,
+                            TargetType = SpellFormulaResolver.GetSpellTargetType(sb)
                         });
                     }
                 }
-                spells.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                spells.Sort((a, b) =>
+                {
+                    var cmp = a.DisplayOrder.CompareTo(b.DisplayOrder);
+                    return cmp != 0 ? cmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                });
                 hud.SetSpellbookEntries(spells);
             }
+
+            hud.SpellbookFilterMask = client.Character.SpellbookFilters;
+            hud.SetSpellBars(client.Character.GetSpellBars());
+            SyncSpellComponentsAndEndowment(playerId, spellTable);
+        }
+
+        private void SyncSpellComponentsAndEndowment(uint playerId, ACE.DatLoader.FileTypes.SpellTable spellTable)
+        {
+            var desired = client.Character.GetDesiredComponents();
+            var ownedByWcid = new Dictionary<uint, (string Name, ItemIconSpec Icon, int Count, uint SampleId)>();
+
+            void ScanContainer(IReadOnlyList<KnownObject> items)
+            {
+                foreach (var obj in items)
+                {
+                    if ((obj.Weenie.Type & ItemType.SpellComponents) == 0)
+                        continue;
+
+                    var wcid = obj.Weenie.ClassId;
+                    var stack = Math.Max(1, (int)obj.StackSize);
+                    if (ownedByWcid.TryGetValue(wcid, out var cur))
+                        ownedByWcid[wcid] = (cur.Name, cur.Icon, cur.Count + stack, cur.SampleId);
+                    else
+                    {
+                        var w = obj.Weenie;
+                        var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
+                        ownedByWcid[wcid] = (w.Name ?? $"Component {wcid}", icon, stack, obj.Id);
+                    }
+                }
+            }
+
+            ScanContainer(client.Objects.GetContainerItems(playerId));
+            foreach (var pack in client.Objects.GetSubContainers(playerId))
+                ScanContainer(client.Objects.GetContainerItems(pack.Id));
+
+            var compEntries = new List<SpellComponentEntry>(ownedByWcid.Count);
+            foreach (var (wcid, info) in ownedByWcid)
+            {
+                compEntries.Add(new SpellComponentEntry
+                {
+                    WeenieClassId = wcid,
+                    Name = info.Name,
+                    Category = ClassifyComponentCategory(info.Name),
+                    Icon = info.Icon,
+                    OwnedCount = info.Count,
+                    DesiredCount = (int)desired.GetValueOrDefault(wcid),
+                    SampleObjectId = info.SampleId
+                });
+            }
+            hud.SetSpellComponents(compEntries);
+
+            HudEndowmentInfo? endowment = null;
+            if (spellTable != null)
+            {
+                foreach (var item in client.Objects.GetWielded(playerId))
+                {
+                    if ((item.WieldLocation & EquipMask.Held) == 0
+                        || (item.Weenie.Type & ItemType.Caster) == 0
+                        || item.Weenie.SpellId is not ushort endowSpellId
+                        || endowSpellId == 0)
+                        continue;
+                    if (!spellTable.Spells.TryGetValue(endowSpellId, out var endowSpell))
+                        continue;
+
+                    var w = item.Weenie;
+                    endowment = new HudEndowmentInfo(
+                        item.Id,
+                        w.Name ?? "Caster",
+                        endowSpellId,
+                        endowSpell.Name ?? $"Spell {endowSpellId}",
+                        endowSpell.Icon,
+                        new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                        SpellFormulaResolver.GetSpellTargetType(endowSpell),
+                        (endowSpell.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0);
+                    break;
+                }
+            }
+            hud.CurrentEndowment = endowment;
+        }
+
+        private void SyncEnchantments()
+        {
+            if (hud == null || client == null)
+                return;
+
+            var spellTable = DatManager.PortalDat?.SpellTable;
+            if (spellTable == null)
+            {
+                hud.SetActiveEnchantments(Array.Empty<HudEnchantmentEntry>());
+                return;
+            }
+
+            var nowElapsed = client.ElapsedSeconds;
+            var timed = client.Character.GetTimedEnchantments();
+            var active = new List<HudEnchantmentEntry>(timed.Length);
+            foreach (var (ench, receivedAt) in timed)
+            {
+                // Retail EffectsPanel omits vitae and cooldowns (spellId >= 0x8000 or Cooldown flag).
+                if ((ench.StatModType & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0 || ench.SpellId >= 0x8000)
+                    continue;
+                if (!spellTable.Spells.TryGetValue(ench.SpellId, out var sb))
+                    continue;
+
+                double? remaining = ench.Duration < 0.0
+                    ? null
+                    : Math.Max(0.0, (receivedAt + ench.StartTime + ench.Duration) - nowElapsed);
+                active.Add(new HudEnchantmentEntry
+                {
+                    SpellId = ench.SpellId,
+                    Layer = ench.Layer,
+                    Name = sb.Name ?? $"Spell {ench.SpellId}",
+                    Description = sb.Desc ?? string.Empty,
+                    IconId = sb.Icon,
+                    RemainingSeconds = remaining,
+                    IsBeneficial = (sb.Bitfield & SpellFormulaResolver.SpellFlagBeneficial) != 0
+                });
+            }
+            hud.SetActiveEnchantments(active);
+        }
+
+        private static uint ClassifyComponentCategory(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return 3;
+
+            var table = DatManager.PortalDat?.SpellComponentsTable;
+            if (table != null)
+                foreach (var comp in table.SpellComponents.Values)
+                    if (string.Equals(comp.Name, name, StringComparison.OrdinalIgnoreCase))
+                        return comp.Category < 7 ? comp.Category : 3u;
+
+            if (name.Contains("Scarab", StringComparison.OrdinalIgnoreCase))
+                return 0;
+            if (name.Contains("Taper", StringComparison.OrdinalIgnoreCase))
+                return 5;
+            if (name.Contains("Talisman", StringComparison.OrdinalIgnoreCase))
+                return 4;
+            if (name.Contains("Pea", StringComparison.OrdinalIgnoreCase))
+                return 6;
+            return 3;
         }
 
         private void ResetHostInputTracking()
@@ -2134,7 +2341,7 @@ namespace Mag_ACClient
 
         private void OnDesiredAttackPowerChanged(float power)
         {
-            // Retail applies slider changes on the next AttackDone while auto-repeating (combat.rs:1770-1781) rather than cancelling the in-flight swing.
+            // Retail applies slider changes on the next AttackDone while auto-repeating rather than cancelling the in-flight swing.
         }
 
         private void WatchAttackTask(Task<AttackResult> task)
@@ -2186,7 +2393,7 @@ namespace Mag_ACClient
             if (client == null || IsValidCombatTarget(selectedTargetId))
                 return;
 
-            // Retail AutoTarget prefers last_attacker within 15s, else closest monster/compass creature (combat.rs:1059-1293).
+            // Retail AutoTarget prefers last_attacker within 15s, else closest monster/compass creature.
             if (!string.IsNullOrEmpty(lastAttackerName) && inWorldSeconds - lastAttackerTime < 15.0)
             {
                 var attacker = FindObjectByName(lastAttackerName);
@@ -2302,8 +2509,105 @@ namespace Mag_ACClient
                         else
                             RequestUse(sc.ObjectId);
                     }
+                    else if (sc.SpellId != 0)
+                        RequestCastSpell(sc.SpellId);
                     return;
                 }
+        }
+
+        private void RequestCastSpell(uint spellId)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var spellTable = DatManager.PortalDat?.SpellTable;
+            if (spellTable == null || !spellTable.Spells.TryGetValue(spellId & 0xFFFFu, out var sb))
+                return;
+
+            // Server verifies component possession (accounting for Foci and Infused augmentations); client validates target compatibility and casts on the shared UseDone queue.
+            if ((sb.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0)
+            {
+                var selfId = client.Objects.PlayerId;
+                WatchUseTask(selfId != 0
+                    ? client.ItemUse.CastTargetedSpellAsync(selfId, spellId, shutdownCts.Token)
+                    : client.ItemUse.CastUntargetedSpellAsync(spellId, shutdownCts.Token));
+                return;
+            }
+
+            var targetType = SpellFormulaResolver.GetFormulaTargetType(sb.Formula);
+            if (targetType == ItemType.None)
+            {
+                WatchUseTask(client.ItemUse.CastUntargetedSpellAsync(spellId, shutdownCts.Token));
+                return;
+            }
+
+            if (selectedTargetId == 0 || !client.Objects.TryGet(selectedTargetId, out var target))
+            {
+                EnqueueFeedback("You must select a target for that spell.");
+                return;
+            }
+
+            // Retail REDIRECTABLE_ITEM_ENCHANTMENT_TARGET (MeleeWeapon | Armor | Clothing | MissileWeapon | Caster).
+            const ItemType RedirectableGear = (ItemType)0x00008107u;
+            if ((targetType & RedirectableGear) == 0 && target.Id == client.Objects.PlayerId)
+            {
+                EnqueueFeedback("You cannot cast that spell on yourself.");
+                return;
+            }
+
+            if (target.StackSize >= 2)
+            {
+                EnqueueFeedback("You cannot cast a spell on a stack of items.");
+                return;
+            }
+
+            var isPlayer = target.Id == client.Objects.PlayerId || target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player);
+            var typeMismatch = (targetType & target.Weenie.Type) == 0 && !((targetType & RedirectableGear) != 0 && isPlayer);
+            var notAttackable = (target.Weenie.Type & ItemType.Creature) != 0 && !isPlayer && !target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+            if (typeMismatch || notAttackable)
+            {
+                EnqueueFeedback($"That spell cannot be cast on {target.Name}.");
+                return;
+            }
+
+            EnqueueFeedback($"Casting {sb.Name}");
+            WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, spellId, shutdownCts.Token));
+        }
+
+        private void RequestUseEndowment()
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
+                return;
+
+            if (endow.IsSelfTargeted && client.Objects.PlayerId != 0)
+                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, client.Objects.PlayerId, shutdownCts.Token));
+            else if (endow.TargetType != ItemType.None && selectedTargetId != 0)
+                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, selectedTargetId, shutdownCts.Token));
+            else
+                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, shutdownCts.Token));
+        }
+
+        private void ExamineSpell(uint spellId)
+        {
+            var spellTable = DatManager.PortalDat?.SpellTable;
+            if (hud == null || spellTable == null || !spellTable.Spells.TryGetValue(spellId & 0xFFFFu, out var sb))
+                return;
+
+            var level = SpellFormulaResolver.GetSpellLevel(sb);
+            var words = DatManager.PortalDat?.SpellComponentsTable != null
+                ? ACE.DatLoader.FileTypes.SpellComponentsTable.GetSpellWords(DatManager.PortalDat.SpellComponentsTable, sb.Formula)
+                : string.Empty;
+            var desc = string.IsNullOrWhiteSpace(words)
+                ? $"{sb.School} (Level {level}, {sb.BaseMana} Mana)\n\n{sb.Desc}"
+                : $"{sb.School} (Level {level}, {sb.BaseMana} Mana)\nWords: {words}\n\n{sb.Desc}";
+
+            hud.CurrentExamine = new AppraisalData
+            {
+                Name = sb.Name ?? $"Spell {spellId}",
+                Description = desc
+            };
+            hud.CurrentExamineIcon = new ItemIconSpec(sb.Icon);
+            hud.ShowExaminePanel = true;
         }
 
         private bool IsObjectOwnedByPlayer(uint objectId)

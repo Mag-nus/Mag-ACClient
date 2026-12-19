@@ -1,0 +1,181 @@
+using System;
+using System.IO;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.Entity.Enum;
+
+using Mag_ACClient.Assets;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.UI.Tests
+{
+    [TestClass]
+    public class Slice3CMagicUiTests
+    {
+        private static bool TryLoadRetailDats()
+        {
+            if (DatManager.LanguageDat != null)
+                return true;
+
+            var candidates = new[]
+            {
+                @"D:\Programming\Asheron's Call\Dats\EoR",
+                @"C:\Turbine\Asheron's Call"
+            };
+            foreach (var dir in candidates)
+            {
+                if (File.Exists(Path.Combine(dir, "client_local_English.dat")) && File.Exists(Path.Combine(dir, "client_portal.dat")))
+                {
+                    DatManager.Initialize(dir, loadCell: false);
+                    return DatManager.LanguageDat != null;
+                }
+            }
+            return false;
+        }
+
+        [TestMethod]
+        public void SpellFormulaResolver_LevelsTargetsFiltersAndDurations_MatchRetail()
+        {
+            // Scarab-to-level table (Lead=1 .. Platinum/Dark=7, Mana=8).
+            Assert.AreEqual(1u, SpellFormulaResolver.GetSpellLevel(new SpellBase { Formula = new() { 1u, 12u, 25u, 36u, 50u } }));
+            Assert.AreEqual(6u, SpellFormulaResolver.GetSpellLevel(new SpellBase { Formula = new() { 110u, 12u, 25u, 36u, 50u } }));
+            Assert.AreEqual(7u, SpellFormulaResolver.GetSpellLevel(new SpellBase { Formula = new() { 192u, 12u, 25u, 36u, 50u } }));
+            Assert.AreEqual(8u, SpellFormulaResolver.GetSpellLevel(new SpellBase { Formula = new() { 193u, 12u, 25u, 36u, 50u } }));
+
+            // Retail formula target-component resolution.
+            Assert.AreEqual(ItemType.Creature, SpellFormulaResolver.GetFormulaTargetType(new uint[] { 1, 12, 25, 36, 0x31 }));
+            Assert.AreEqual(SpellFormulaResolver.ItemEnchantableTarget, SpellFormulaResolver.GetFormulaTargetType(new uint[] { 1, 12, 25, 36, 0x39 }));
+            Assert.AreEqual(SpellFormulaResolver.PortalMagicTarget, SpellFormulaResolver.GetFormulaTargetType(new uint[] { 1, 12, 25, 36, 0x3B }));
+            Assert.AreEqual(ItemType.None, SpellFormulaResolver.GetFormulaTargetType(new uint[] { 1, 12, 25, 36, 0x3A }));
+            Assert.AreEqual(ItemType.None, SpellFormulaResolver.GetFormulaTargetType(new uint[] { 1, 12, 25 }));
+
+            // Intersection filter (school AND level).
+            var mask = SpellBookFilterOptions.War | SpellBookFilterOptions.Void | SpellBookFilterOptions.Level7 | SpellBookFilterOptions.Level8;
+            Assert.IsTrue(SpellFormulaResolver.AcceptsFilter(mask, MagicSchool.WarMagic, 7));
+            Assert.IsTrue(SpellFormulaResolver.AcceptsFilter(mask, MagicSchool.VoidMagic, 8));
+            Assert.IsFalse(SpellFormulaResolver.AcceptsFilter(mask, MagicSchool.LifeMagic, 7));
+            Assert.IsFalse(SpellFormulaResolver.AcceptsFilter(mask, MagicSchool.WarMagic, 6));
+
+            // Duration formatting (m:ss, h:mm:ss, truncated to whole seconds, blank for permanent or disabled).
+            Assert.AreEqual("0:00", SpellFormulaResolver.FormatEnchantmentDuration(0.9));
+            Assert.AreEqual("0:45", SpellFormulaResolver.FormatEnchantmentDuration(45.9));
+            Assert.AreEqual("12:05", SpellFormulaResolver.FormatEnchantmentDuration(725.0));
+            Assert.AreEqual("1:05:30", SpellFormulaResolver.FormatEnchantmentDuration(3930.0));
+            Assert.AreEqual(string.Empty, SpellFormulaResolver.FormatEnchantmentDuration(null));
+            Assert.AreEqual(string.Empty, SpellFormulaResolver.FormatEnchantmentDuration(45.0, showDuration: false));
+        }
+
+        [TestMethod]
+        public void RetailHud_SpellbookSpellbarIndicatorsAndEffects_WorkEndToEnd()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            Assert.IsTrue(hud.RetailLayoutsLoaded);
+            hud.Layout(1280, 720);
+
+            var spells = new[]
+            {
+                new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt VII", Description = "Hurls fire.", School = MagicSchool.WarMagic, Level = 7, IconId = 0x0600137Au, ManaCost = 35, DisplayOrder = 10 },
+                new SpellbookEntry { SpellId = 1002, Name = "Strength Self VIII", Description = "Increases strength.", School = MagicSchool.CreatureEnchantment, Level = 8, IconId = 0x0600137Bu, ManaCost = 70, DisplayOrder = 20, Bitfield = SpellFormulaResolver.SpellFlagBeneficial | SpellFormulaResolver.SpellFlagSelfTargeted },
+                new SpellbookEntry { SpellId = 1003, Name = "Corrosion VIII", Description = "Erodes armor.", School = MagicSchool.VoidMagic, Level = 8, IconId = 0x0600137Cu, ManaCost = 45, DisplayOrder = 30 }
+            };
+            hud.SetSpellbookEntries(spells);
+
+            var bars = new uint[8][];
+            for (var i = 0; i < 8; i++)
+                bars[i] = Array.Empty<uint>();
+            bars[0] = new uint[] { 1001, 1002 };
+            bars[7] = new uint[] { 1003 };
+            hud.SetSpellBars(bars);
+
+            var drawList = new UiDrawList();
+            hud.CurrentCombatMode = CombatMode.Magic;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            // Magic mode shows <COMB> -> 0x10000061 (SpellcastingPanel) and hides CombatWindow (0x1000005C).
+            Assert.IsTrue(hud.FindElement(0x100006B5u).Visible);
+            Assert.IsTrue(hud.FindElement(0x10000061u).Visible);
+            Assert.IsFalse(hud.FindElement(0x1000005Cu).Visible);
+            Assert.AreEqual(1001u, hud.SelectedSpellBarSpellId);
+            Assert.AreEqual("Flame Bolt VII", hud.FindElement(0x1000048Bu).Text);
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x100000B2u).StateId);
+
+            // Step selection & cast button invoke SpellCastRequested.
+            uint castSpell = 0;
+            hud.SpellCastRequested = id => castSpell = id;
+            hud.StepSpellBarSelection(1);
+            Assert.AreEqual(1002u, hud.SelectedSpellBarSpellId);
+            hud.CastSelectedSpell();
+            Assert.AreEqual(1002u, castSpell);
+
+            // Step tab wraps 0 -> 7 (0x100005C2 / 0x100005C3) and selects tab 7's spell.
+            hud.StepSpellBarTab(-1);
+            Assert.AreEqual(7, hud.ActiveSpellBarIndex);
+            Assert.AreEqual(1003u, hud.SelectedSpellBarSpellId);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(hud.FindElement(0x100005C3u).Visible);
+            Assert.IsFalse(hud.FindElement(0x100000AAu).Visible);
+
+            // Endowment icon (0x100000B1) shows when CurrentEndowment is set.
+            var endowEl = hud.FindElement(0x100000B1u);
+            Assert.IsNotNull(endowEl);
+            Assert.IsFalse(endowEl.Visible);
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Strength Self VIII", 0x0600137Bu, new ItemIconSpec(0x06001111u), ItemType.None, true);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(endowEl.Visible);
+
+            // Spellbook filter buttons toggle SpellbookFilterMask and fire SpellbookFilterChanged.
+            SpellBookFilterOptions? emittedMask = null;
+            hud.SpellbookFilterChanged = m => emittedMask = m;
+            var voidBtn = hud.FindElement(0x100005C0u);
+            Assert.IsNotNull(voidBtn);
+            voidBtn.Clicked(voidBtn);
+            Assert.IsTrue(emittedMask.HasValue);
+            Assert.AreEqual(SpellBookFilterOptions.None, emittedMask.Value & SpellBookFilterOptions.Void);
+
+            // Local spell delete confirmation routes to SpellRemoveRequested, NOT server ConfirmationResponded.
+            uint removedSpell = 0;
+            bool serverConfirmCalled = false;
+            hud.SpellRemoveRequested = id => removedSpell = id;
+            hud.ConfirmationResponded = (_, _, _) => serverConfirmCalled = true;
+            hud.SelectedSpellbookSpellId = 1001u;
+            var delBtn = hud.FindElement(0x100002A5u);
+            Assert.IsNotNull(delBtn);
+            delBtn.Clicked(delBtn);
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(true);
+            Assert.AreEqual(1001u, removedSpell);
+            Assert.IsFalse(serverConfirmCalled);
+
+            // All 6 <INDI> lamps update to exact retail states and open EffectsPanels (0x10000184 / 0x10000185).
+            hud.SecondsSinceLastServerPacket = 1.0;
+            hud.BurdenPercent = 150;
+            hud.SetActiveEnchantments(new[]
+            {
+                new HudEnchantmentEntry { SpellId = 1002, Name = "Strength Self VIII", Description = "Increases strength.", IconId = 0x0600137Bu, RemainingSeconds = 120.0, IsBeneficial = true },
+                new HudEnchantmentEntry { SpellId = 1003, Name = "Corrosion VIII", Description = "Erodes armor.", IconId = 0x0600137Cu, RemainingSeconds = 45.0, IsBeneficial = false }
+            });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            Assert.AreEqual(0x11u, hud.FindElement(0x100000F8u).StateId, "Link <= 5s -> Good (0x11)");
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x100000F5u).StateId, "Buffs lamp active");
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x100000F6u).StateId, "Debuffs lamp active");
+            Assert.AreEqual(0x0Fu, hud.FindElement(0x100000F7u).StateId, "Burden 100..199% -> Over (0x0F)");
+            Assert.AreEqual(UiElement.StateDisabled, hud.FindElement(0x100000F3u).StateId, "MiniGame inactive -> 0x0D");
+
+            // Clicking Buffs lamp opens 0x10000184 and shows SELECT A SPELL in 0x10000126.
+            var buffsLamp = hud.FindElement(0x100000F5u);
+            buffsLamp.Clicked(buffsLamp);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Buffs, hud.ActiveTab);
+            var buffsPanel = hud.FindElement(0x10000184u);
+            Assert.IsTrue(buffsPanel.Visible);
+            Assert.AreEqual("SELECT A SPELL", buffsPanel.FindById(0x10000126u).Text);
+        }
+    }
+}

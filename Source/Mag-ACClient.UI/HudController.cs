@@ -18,7 +18,9 @@ namespace Mag_ACClient.UI
         Journal = 6,
         Options = 7,
         Social = 8,
-        Vitae = 9
+        Vitae = 9,
+        Buffs = 10,
+        Debuffs = 11
     }
 
     public enum HudPowerBarMode
@@ -42,7 +44,12 @@ namespace Mag_ACClient.UI
 
     public readonly record struct RadarBlip(float DeltaX, float DeltaY, UiColor Color);
 
-    public readonly record struct HudConfirmationRequest(ConfirmationType Type, uint ContextId, string Text);
+    public readonly record struct HudConfirmationRequest(
+        ConfirmationType Type,
+        uint ContextId,
+        string Text,
+        bool IsLocal = false,
+        Action<bool> LocalCallback = null);
 
     public sealed class HudScreenNotice
     {
@@ -187,11 +194,74 @@ namespace Mag_ACClient.UI
         private const uint PowerBarStateAdvMelee = 0x10000043u;
         private const uint PowerBarStateAdvOther = 0x10000044u;
 
-        // Retail Indicators (<INDI> 0x10000611) & Vitae panel (0x1000018A -> 0x100001C3).
+        // Retail Indicators (<INDI> 0x10000611), Effects panels (0x10000184/185), & Vitae panel (0x1000018A -> 0x100001C3).
         private const uint IndicatorsRootId = 0x10000611u;
+        private const uint MiniGameLampId = 0x100000F3u;
         private const uint VitaeLampId = 0x100000F4u;
+        private const uint BuffsLampId = 0x100000F5u;
+        private const uint DebuffsLampId = 0x100000F6u;
+        private const uint BurdenLampId = 0x100000F7u;
+        private const uint LinkLampId = 0x100000F8u;
+        private const uint BurdenStateUnder = 0x0Eu;
+        private const uint BurdenStateOver = 0x0Fu;
+        private const uint BurdenStateWayOver = 0x10u;
+        private const uint LinkStateGood = 0x11u;
+        private const uint LinkStateYellow = 0x12u;
+        private const uint LinkStateWarn = 0x13u;
+        private const uint LinkStateDead = 0x14u;
+        private const uint PanelsBuffsSlotId = 0x10000184u;
+        private const uint PanelsDebuffsSlotId = 0x10000185u;
+        private const uint EffectsListBoxId = 0x10000123u;
+        private const uint EffectsInfoTextId = 0x10000126u;
         private const uint PanelsVitaeSlotId = 0x1000018Au;
         private const uint VitaeMainTextId = 0x100001C3u;
+
+        // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
+        private const uint SpellbookListId = 0x10000295u;
+        private const uint SpellbookDeleteBtnId = 0x100002A5u;
+        private const uint SpellComponentListId = 0x10000464u;
+        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookSchoolButtons =
+        {
+            (0x10000298u, SpellBookFilterOptions.Creature, "Creature Enchantment"),
+            (0x10000299u, SpellBookFilterOptions.Item, "Item Enchantment"),
+            (0x1000029Au, SpellBookFilterOptions.Life, "Life Magic"),
+            (0x1000029Bu, SpellBookFilterOptions.War, "War Magic"),
+            (0x100005C0u, SpellBookFilterOptions.Void, "Void Magic")
+        };
+        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookLevelButtons =
+        {
+            (0x1000029Cu, SpellBookFilterOptions.Level1, "Level 1 Spells"),
+            (0x1000029Du, SpellBookFilterOptions.Level2, "Level 2 Spells"),
+            (0x1000029Eu, SpellBookFilterOptions.Level3, "Level 3 Spells"),
+            (0x1000029Fu, SpellBookFilterOptions.Level4, "Level 4 Spells"),
+            (0x100002A0u, SpellBookFilterOptions.Level5, "Level 5 Spells"),
+            (0x100002A1u, SpellBookFilterOptions.Level6, "Level 6 Spells"),
+            (0x100002A2u, SpellBookFilterOptions.Level7, "Level 7 Spells"),
+            (0x1000054Eu, SpellBookFilterOptions.Level8, "Level 8 Spells")
+        };
+        private static readonly string[] ComponentCategoryNames =
+        {
+            "Scarabs", "Herbs", "Gems", "Alchemical", "Talismans", "Tapers", "Peas"
+        };
+        private const uint SpellcastingPanelId = 0x100000A2u;
+        private const uint SpellcastingBackgroundId = 0x100000A0u;
+        private const uint SpellcastingCaptionId = 0x1000048Bu;
+        private const uint SpellcastingCastBtnId = 0x100000B2u;
+        private const uint SpellcastingEndowmentId = 0x100000B1u;
+        private const uint SpellcastingEndowmentUnderlayId = 0x10000452u;
+        private const uint SpellcastingEndowmentOverlayId = 0x10000453u;
+        private const uint SpellcastingEndowmentSelectedId = 0x10000454u;
+        private const uint SpellcastingSubMenuListId = 0x100000B6u;
+        private static readonly uint[] SpellbarTabButtonIds =
+        {
+            0x100000A3u, 0x100000A4u, 0x100000A5u, 0x100000A6u,
+            0x100000A7u, 0x100000A8u, 0x100000A9u, 0x100005C2u
+        };
+        private static readonly uint[] SpellbarTabPageIds =
+        {
+            0x100000AAu, 0x100000ABu, 0x100000ACu, 0x100000ADu,
+            0x100000AEu, 0x100000AFu, 0x100000B0u, 0x100005C3u
+        };
 
         // Retail Ground Container (<ENVP> 0x100005FD -> ExternalContainerPanel 0x1000005D).
         private const uint EnvPanelRootId = 0x100005FDu;
@@ -227,7 +297,7 @@ namespace Mag_ACClient.UI
 
         private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
 
-        // Retail gmPaperDollUI 24 EquipMask slots (Dereth core/rules/src/slots.rs:234-259).
+        // Retail gmPaperDollUI 24 EquipMask slots.
         private static readonly (uint ElementId, EquipMask Mask, string Label)[] PaperdollSlotDefinitions =
         {
             (0x100001DAu, EquipMask.NeckWear, "Necklace"),
@@ -286,6 +356,15 @@ namespace Mag_ACClient.UI
         private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
         private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[9];
         private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
+        private readonly Dictionary<uint, SpellbookEntry> spellbookById = new Dictionary<uint, SpellbookEntry>();
+        private readonly List<SpellComponentEntry> spellComponents = new List<SpellComponentEntry>();
+        private readonly List<uint>[] spellBars = CreateEmptySpellBars();
+        private readonly List<HudEnchantmentEntry> beneficialEnchantments = new List<HudEnchantmentEntry>();
+        private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
+        private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiRect, uint, int)>();
+        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int)>();
+        private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
@@ -345,8 +424,35 @@ namespace Mag_ACClient.UI
         private UiElement powerBarRecklessnessEl;
 
         private UiElement indicatorsPanel;
+        private UiElement linkLampEl;
+        private UiElement buffsLampEl;
+        private UiElement debuffsLampEl;
         private UiElement vitaeLampEl;
+        private UiElement burdenLampEl;
+        private UiElement miniGameLampEl;
         private UiElement vitaeTextEl;
+        private UiElement buffsListEl;
+        private UiElement buffsInfoEl;
+        private UiElement debuffsListEl;
+        private UiElement debuffsInfoEl;
+
+        private UiElement spellbookPanelEl;
+        private UiElement spellbookListEl;
+        private UiElement spellbookDeleteBtn;
+        private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
+        private UiElement spellComponentListEl;
+
+        private UiElement spellcastingPanelEl;
+        private UiElement spellcastingBackgroundEl;
+        private UiElement spellcastingCaptionEl;
+        private UiElement spellcastingCastBtn;
+        private UiElement spellcastingEndowmentEl;
+        private UiElement spellcastingEndowmentUnderlayEl;
+        private UiElement spellcastingEndowmentOverlayEl;
+        private UiElement spellcastingEndowmentSelectedEl;
+        private readonly UiElement[] spellbarTabButtons = new UiElement[8];
+        private readonly UiElement[] spellbarTabPages = new UiElement[8];
+        private readonly UiElement[] spellbarTabLists = new UiElement[8];
 
         private UiElement envPanel;
         private UiElement groundContainerPage;
@@ -396,8 +502,22 @@ namespace Mag_ACClient.UI
         private bool draggingStackSlider;
         private PendingItemDrag? pendingItemDrag;
         private HudItemDragPayload? activeItemDrag;
+        private PendingSpellDrag? pendingSpellDrag;
+        private HudSpellDragPayload? activeSpellDrag;
         private HudUseTargetState? useTargetState;
         private uint selectedItemObjectId;
+        private int spellbookScrollOffset;
+        private int componentScrollOffset;
+        private int spellbarScrollOffset;
+        private int buffsScrollOffset;
+        private int debuffsScrollOffset;
+        private uint selectedBuffSpellId;
+        private uint selectedDebuffSpellId;
+        private double lastSpellbookClickTime = -10.0;
+        private uint lastSpellbookClickSpellId;
+        private double lastSpellbarClickTime = -10.0;
+        private uint lastSpellbarClickSpellId;
+        private double lastEndowmentClickTime = -10.0;
         private bool chargingAttack;
         private bool chargeFiredAuto;
         private bool cosmeticAutoRepeatBar;
@@ -409,6 +529,11 @@ namespace Mag_ACClient.UI
 
         private readonly record struct PendingItemDrag(
             HudItemDragPayload Payload,
+            int StartX,
+            int StartY);
+
+        private readonly record struct PendingSpellDrag(
+            HudSpellDragPayload Payload,
             int StartX,
             int StartY);
 
@@ -461,6 +586,16 @@ namespace Mag_ACClient.UI
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
+        public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
+        public uint SelectedSpellbookSpellId { get; set; }
+        public int ActiveSpellBarIndex { get; private set; }
+        public uint SelectedSpellBarSpellId { get; private set; }
+        public bool EndowmentSelected { get; private set; }
+        public HudEndowmentInfo? CurrentEndowment { get; set; }
+        public bool ShowSpellDurations { get; set; } = true;
+        public bool MiniGameActive { get; set; }
+        public double SecondsSinceLastServerPacket { get; set; }
+        public bool IsDraggingSpell => activeSpellDrag.HasValue;
         public Action<string> ChatSubmitted { get; set; }
         public Action ExamineTargetRequested { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
@@ -476,6 +611,15 @@ namespace Mag_ACClient.UI
         public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
         public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
         public Action<uint> UseTargetSelected { get; set; }
+        public Action<SpellBookFilterOptions> SpellbookFilterChanged { get; set; }
+        public Action<uint, int, int> SpellAddedToBar { get; set; }
+        public Action<uint, int> SpellRemovedFromBar { get; set; }
+        public Action<uint> SpellRemoveRequested { get; set; }
+        public Action<uint> SpellCastRequested { get; set; }
+        public Action<uint> SpellRightClicked { get; set; }
+        public Action<uint, int> SpellDroppedOnShortcut { get; set; }
+        public Action EndowmentUseRequested { get; set; }
+        public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
         public Action CombatToggleRequested { get; set; }
         public Action<AttackHeight, float> AttackRequested { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
@@ -517,6 +661,9 @@ namespace Mag_ACClient.UI
         public bool IsDraggingItem => activeItemDrag.HasValue;
         public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
+        public IReadOnlyList<SpellComponentEntry> SpellComponents => spellComponents;
+        public IReadOnlyList<HudEnchantmentEntry> BeneficialEnchantments => beneficialEnchantments;
+        public IReadOnlyList<HudEnchantmentEntry> HarmfulEnchantments => harmfulEnchantments;
 
         public HudController(bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
         {
@@ -772,7 +919,32 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Options, PanelsOptionsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Social, PanelsSocialSlotId);
                     RegisterPanelPage(body, HudPanelTab.Vitae, PanelsVitaeSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Buffs, PanelsBuffsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Debuffs, PanelsDebuffsSlotId);
                     vitaeTextEl = body.FindById(VitaeMainTextId);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Buffs, out var buffsPage))
+                    {
+                        buffsListEl = buffsPage.FindById(EffectsListBoxId);
+                        buffsInfoEl = buffsPage.FindById(EffectsInfoTextId);
+                        if (buffsListEl != null)
+                        {
+                            buffsListEl.ClipChildren = true;
+                            buffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(beneficialEnchantments, isBeneficial: true, el, list, clip);
+                            buffsListEl.Scrolled = (_, delta) => buffsScrollOffset = Math.Max(0, buffsScrollOffset - delta);
+                        }
+                    }
+                    if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
+                    {
+                        debuffsListEl = debuffsPage.FindById(EffectsListBoxId);
+                        debuffsInfoEl = debuffsPage.FindById(EffectsInfoTextId);
+                        if (debuffsListEl != null)
+                        {
+                            debuffsListEl.ClipChildren = true;
+                            debuffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(harmfulEnchantments, isBeneficial: false, el, list, clip);
+                            debuffsListEl.Scrolled = (_, delta) => debuffsScrollOffset = Math.Max(0, debuffsScrollOffset - delta);
+                        }
+                    }
 
                     dockContent = body.FindById(PanelsInventorySlotId) ?? body;
                     dockContent.ClipChildren = true;
@@ -813,11 +985,39 @@ namespace Mag_ACClient.UI
                     }
                     ApplyPaperdollSlotVisibility();
 
-                    var spellbookContent = body.FindById(SpellbookPageContentId);
-                    if (spellbookContent != null)
+                    var magicPage = body.FindById(PanelsMagicSlotId);
+                    if (magicPage != null)
                     {
-                        spellbookContent.ClipChildren = true;
-                        spellbookContent.PostCustomDraw = DrawSpellbookList;
+                        spellbookPanelEl = magicPage.FindById(SpellbookPageContentId);
+                        if (spellbookPanelEl != null)
+                        {
+                            spellbookFilterButtons.Clear();
+                            foreach (var (btnId, bit, tip) in SpellbookSchoolButtons)
+                                BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
+                            foreach (var (btnId, bit, tip) in SpellbookLevelButtons)
+                                BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
+
+                            spellbookDeleteBtn = spellbookPanelEl.FindById(SpellbookDeleteBtnId);
+                            if (spellbookDeleteBtn != null)
+                            {
+                                if (string.IsNullOrEmpty(spellbookDeleteBtn.TooltipText))
+                                    spellbookDeleteBtn.TooltipText = "Remove selected spell from spellbook";
+                                spellbookDeleteBtn.Clicked = _ => RequestDeleteSelectedSpell();
+                            }
+
+                            spellbookListEl = spellbookPanelEl.FindById(SpellbookListId) ?? spellbookPanelEl;
+                            spellbookListEl.ClipChildren = true;
+                            spellbookListEl.PostCustomDraw = DrawSpellbookList;
+                            spellbookListEl.Scrolled = (_, delta) => ScrollSpellbook(delta);
+                        }
+
+                        spellComponentListEl = magicPage.FindById(SpellComponentListId);
+                        if (spellComponentListEl != null)
+                        {
+                            spellComponentListEl.ClipChildren = true;
+                            spellComponentListEl.CustomDraw = DrawSpellComponentsList;
+                            spellComponentListEl.Scrolled = (_, delta) => ScrollSpellComponents(delta);
+                        }
                     }
 
                     mapPanel = body.FindById(PanelsMapSlotId);
@@ -874,7 +1074,54 @@ namespace Mag_ACClient.UI
                 combatWindowPage = comb.FindById(CombatWindowPageId);
                 spellcastingPage = comb.FindById(SpellcastingPageId);
                 if (spellcastingPage != null)
+                {
                     spellcastingPage.Visible = false;
+                    spellcastingPanelEl = spellcastingPage.FindById(SpellcastingPanelId) ?? spellcastingPage;
+                    spellcastingBackgroundEl = spellcastingPage.FindById(SpellcastingBackgroundId) ?? comb.FindById(SpellcastingBackgroundId);
+                    spellcastingCaptionEl = spellcastingPage.FindById(SpellcastingCaptionId) ?? comb.FindById(SpellcastingCaptionId);
+                    spellcastingCastBtn = spellcastingPage.FindById(SpellcastingCastBtnId) ?? comb.FindById(SpellcastingCastBtnId);
+                    if (spellcastingCastBtn != null)
+                        spellcastingCastBtn.Clicked = _ => CastSelectedSpell();
+
+                    spellcastingEndowmentEl = spellcastingPage.FindById(SpellcastingEndowmentId) ?? comb.FindById(SpellcastingEndowmentId);
+                    if (spellcastingEndowmentEl != null)
+                    {
+                        spellcastingEndowmentUnderlayEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentUnderlayId);
+                        spellcastingEndowmentOverlayEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentOverlayId);
+                        spellcastingEndowmentSelectedEl = spellcastingEndowmentEl.FindById(SpellcastingEndowmentSelectedId);
+                        spellcastingEndowmentEl.MouseVisible = true;
+                        spellcastingEndowmentEl.Visible = false;
+                        spellcastingEndowmentEl.Clicked = _ => HandleEndowmentClick();
+                    }
+
+                    for (var i = 0; i < SpellbarTabButtonIds.Length; i++)
+                    {
+                        var tabIdx = i;
+                        var tabBtn = spellcastingPage.FindById(SpellbarTabButtonIds[i]) ?? comb.FindById(SpellbarTabButtonIds[i]);
+                        spellbarTabButtons[i] = tabBtn;
+                        if (tabBtn != null)
+                        {
+                            if (string.IsNullOrEmpty(tabBtn.TooltipText))
+                                tabBtn.TooltipText = $"Spell Bar Tab {i + 1}";
+                            tabBtn.Clicked = _ => SelectSpellBarTab(tabIdx);
+                        }
+
+                        var tabPage = spellcastingPage.FindById(SpellbarTabPageIds[i]) ?? comb.FindById(SpellbarTabPageIds[i]);
+                        spellbarTabPages[i] = tabPage;
+                        if (tabPage != null)
+                        {
+                            tabPage.Visible = i == ActiveSpellBarIndex;
+                            var listEl = tabPage.FindById(SpellcastingSubMenuListId);
+                            spellbarTabLists[i] = listEl;
+                            if (listEl != null)
+                            {
+                                listEl.ClipChildren = true;
+                                listEl.PostCustomDraw = (el, list, clip) => DrawSpellbarStrip(tabIdx, el, list, clip);
+                                listEl.Scrolled = (_, delta) => ScrollSpellbar(delta);
+                            }
+                        }
+                    }
+                }
 
                 if (combatWindowPage != null)
                 {
@@ -917,7 +1164,7 @@ namespace Mag_ACClient.UI
                 root.AddChild(pbar);
             }
 
-            // Indicators Bar (<INDI> 0x10000611) — Vitae lamp (0x100000F4) now, enchantment lamps in Slice 3C.
+            // Indicators Bar (<INDI> 0x10000611) — Link, Buffs, Debuffs, Vitae, Burden, MiniGame lamps.
             var indi = UiElement.FromLayoutChild(LayoutMainHud, IndicatorsRootId);
             if (indi != null)
             {
@@ -926,20 +1173,20 @@ namespace Mag_ACClient.UI
                 indi.Draggable = true;
                 indi.ApplyFloatyLockState(LockUi);
 
+                linkLampEl = indi.FindById(LinkLampId);
+                buffsLampEl = indi.FindById(BuffsLampId);
+                if (buffsLampEl != null)
+                    buffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Buffs);
+                debuffsLampEl = indi.FindById(DebuffsLampId);
+                if (debuffsLampEl != null)
+                    debuffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Debuffs);
                 vitaeLampEl = indi.FindById(VitaeLampId);
                 if (vitaeLampEl != null)
-                {
-                    vitaeLampEl.Clicked = _ =>
-                    {
-                        if (ShowPanelsDock && ActiveTab == HudPanelTab.Vitae)
-                            ShowPanelsDock = false;
-                        else
-                        {
-                            ShowPanelsDock = true;
-                            SelectTab(HudPanelTab.Vitae);
-                        }
-                    };
-                }
+                    vitaeLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Vitae);
+                burdenLampEl = indi.FindById(BurdenLampId);
+                if (burdenLampEl != null)
+                    burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Paperdoll);
+                miniGameLampEl = indi.FindById(MiniGameLampId);
                 root.AddChild(indi);
             }
 
@@ -1171,7 +1418,7 @@ namespace Mag_ACClient.UI
         {
             if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
                 return;
-            // Ignore OS key-repeat presses while already charging the same height (retail combat.rs:1530).
+            // Ignore OS key-repeat presses while already charging the same height.
             if (chargingAttack && chargingAttackHeight == height)
                 return;
 
@@ -1659,6 +1906,8 @@ namespace Mag_ACClient.UI
         {
             pendingItemDrag = null;
             activeItemDrag = null;
+            pendingSpellDrag = null;
+            activeSpellDrag = null;
             draggingStackSlider = false;
         }
 
@@ -1744,7 +1993,277 @@ namespace Mag_ACClient.UI
         public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
         {
             spellbookEntries.Clear();
-            spellbookEntries.AddRange(spells);
+            spellbookById.Clear();
+            if (spells != null)
+                foreach (var entry in spells)
+                    if (entry != null)
+                    {
+                        spellbookEntries.Add(entry);
+                        spellbookById[entry.SpellId & 0xFFFFu] = entry;
+                    }
+
+            if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
+                SelectedSpellbookSpellId = 0;
+            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, Math.Max(0, GetFilteredSpellbookEntries().Count - 1));
+            ReconcileSpellbarSelection();
+        }
+
+        public void SetSpellBars(uint[][] bars)
+        {
+            for (var i = 0; i < spellBars.Length; i++)
+            {
+                spellBars[i].Clear();
+                if (bars != null && i < bars.Length && bars[i] != null)
+                    spellBars[i].AddRange(bars[i]);
+            }
+
+            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, GetDrawableSpellBar(ActiveSpellBarIndex).Count - 1));
+            ReconcileSpellbarSelection();
+        }
+
+        public IReadOnlyList<uint> GetSpellBar(int tabIndex) =>
+            tabIndex >= 0 && tabIndex < spellBars.Length ? spellBars[tabIndex] : Array.Empty<uint>();
+
+        public void SetSpellComponents(IEnumerable<SpellComponentEntry> components)
+        {
+            spellComponents.Clear();
+            if (components != null)
+                spellComponents.AddRange(components);
+            componentScrollOffset = Math.Clamp(componentScrollOffset, 0, Math.Max(0, spellComponents.Count));
+        }
+
+        public void SetActiveEnchantments(IEnumerable<HudEnchantmentEntry> enchantments)
+        {
+            beneficialEnchantments.Clear();
+            harmfulEnchantments.Clear();
+            if (enchantments != null)
+                foreach (var entry in enchantments)
+                {
+                    if (entry == null)
+                        continue;
+                    if (entry.IsBeneficial)
+                        beneficialEnchantments.Add(entry);
+                    else
+                        harmfulEnchantments.Add(entry);
+                }
+
+            beneficialEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            harmfulEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+
+            if (selectedBuffSpellId != 0 && !beneficialEnchantments.Exists(e => e.SpellId == selectedBuffSpellId))
+                selectedBuffSpellId = 0;
+            if (selectedDebuffSpellId != 0 && !harmfulEnchantments.Exists(e => e.SpellId == selectedDebuffSpellId))
+                selectedDebuffSpellId = 0;
+        }
+
+        public void SelectSpellBarTab(int tabIndex)
+        {
+            if (tabIndex < 0 || tabIndex >= spellBars.Length)
+                return;
+
+            ActiveSpellBarIndex = tabIndex;
+            spellbarScrollOffset = 0;
+            EndowmentSelected = false;
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            SelectedSpellBarSpellId = drawable.Count > 0 ? drawable[0] : 0u;
+        }
+
+        public void StepSpellBarTab(int delta)
+        {
+            var next = (ActiveSpellBarIndex + delta) % spellBars.Length;
+            if (next < 0)
+                next += spellBars.Length;
+            SelectSpellBarTab(next);
+        }
+
+        public void StepSpellBarSelection(int delta)
+        {
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            var hasEndow = CurrentEndowment.HasValue;
+            if (drawable.Count == 0)
+            {
+                EndowmentSelected = hasEndow;
+                SelectedSpellBarSpellId = 0;
+                return;
+            }
+
+            // Include Endowment as slot -1 before the spellbar rows when a caster endowment is present.
+            var total = drawable.Count + (hasEndow ? 1 : 0);
+            var cur = EndowmentSelected && hasEndow
+                ? 0
+                : drawable.FindIndex(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu)) is int found && found >= 0
+                    ? found + (hasEndow ? 1 : 0)
+                    : -1;
+            var next = cur < 0
+                ? (delta >= 0 ? 0 : total - 1)
+                : (cur + delta + total) % total;
+
+            if (hasEndow && next == 0)
+            {
+                EndowmentSelected = true;
+                return;
+            }
+
+            EndowmentSelected = false;
+            var spellIdx = next - (hasEndow ? 1 : 0);
+            SelectedSpellBarSpellId = drawable[spellIdx];
+            if (spellIdx < spellbarScrollOffset)
+                spellbarScrollOffset = spellIdx;
+        }
+
+        public void CastSelectedSpell()
+        {
+            if (EndowmentSelected && CurrentEndowment.HasValue)
+            {
+                EndowmentUseRequested?.Invoke();
+                return;
+            }
+
+            var spellId = SelectedSpellBarSpellId;
+            if (spellId == 0)
+            {
+                var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+                if (drawable.Count > 0)
+                    spellId = SelectedSpellBarSpellId = drawable[0];
+            }
+
+            if (spellId != 0)
+                SpellCastRequested?.Invoke(spellId);
+        }
+
+        public void CastSpellBarQuickSlot(int slotIndex)
+        {
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            if (slotIndex < 0 || slotIndex >= drawable.Count)
+                return;
+
+            EndowmentSelected = false;
+            SelectedSpellBarSpellId = drawable[slotIndex];
+            SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
+        }
+
+        private void ToggleIndicatorPanel(HudPanelTab tab)
+        {
+            if (ShowPanelsDock && ActiveTab == tab)
+                ShowPanelsDock = false;
+            else
+            {
+                ShowPanelsDock = true;
+                SelectTab(tab);
+            }
+        }
+
+        private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit, string tooltip)
+        {
+            var btn = panel.FindById(elementId);
+            if (btn == null)
+                return;
+
+            if (string.IsNullOrEmpty(btn.TooltipText))
+                btn.TooltipText = tooltip;
+            btn.Clicked = _ =>
+            {
+                SpellbookFilterMask ^= bit;
+                spellbookScrollOffset = 0;
+                SpellbookFilterChanged?.Invoke(SpellbookFilterMask);
+            };
+            spellbookFilterButtons.Add((btn, bit));
+        }
+
+        private void RequestDeleteSelectedSpell()
+        {
+            if (SelectedSpellbookSpellId == 0 || !spellbookById.TryGetValue(SelectedSpellbookSpellId & 0xFFFFu, out var entry))
+                return;
+
+            var spellId = entry.SpellId;
+            ShowLocalConfirmation($"Are you sure you want to delete {entry.Name} from your spellbook?", accepted =>
+            {
+                if (accepted)
+                    SpellRemoveRequested?.Invoke(spellId);
+            });
+        }
+
+        private void HandleEndowmentClick()
+        {
+            if (!CurrentEndowment.HasValue)
+                return;
+
+            var isDouble = hudElapsedSeconds - lastEndowmentClickTime <= 0.35;
+            lastEndowmentClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+            EndowmentSelected = true;
+            if (isDouble)
+                EndowmentUseRequested?.Invoke();
+        }
+
+        private List<SpellbookEntry> GetFilteredSpellbookEntries()
+        {
+            var filtered = new List<SpellbookEntry>(spellbookEntries.Count);
+            foreach (var spell in spellbookEntries)
+            {
+                if (SpellbookFilter != MagicSchool.None && spell.School != SpellbookFilter)
+                    continue;
+                if (!SpellFormulaResolver.AcceptsFilter(SpellbookFilterMask, spell.School, spell.Level))
+                    continue;
+                filtered.Add(spell);
+            }
+            return filtered;
+        }
+
+        private List<uint> GetDrawableSpellBar(int tabIndex)
+        {
+            var result = new List<uint>();
+            if (tabIndex < 0 || tabIndex >= spellBars.Length)
+                return result;
+
+            foreach (var rawId in spellBars[tabIndex])
+                if (spellbookById.ContainsKey(rawId & 0xFFFFu))
+                    result.Add(rawId);
+            return result;
+        }
+
+        private void ReconcileSpellbarSelection()
+        {
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            if (EndowmentSelected && !CurrentEndowment.HasValue)
+                EndowmentSelected = false;
+
+            if (drawable.Count == 0)
+            {
+                SelectedSpellBarSpellId = 0;
+                if (CurrentEndowment.HasValue)
+                    EndowmentSelected = true;
+                return;
+            }
+
+            if (SelectedSpellBarSpellId != 0 && drawable.Exists(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu)))
+                return;
+
+            SelectedSpellBarSpellId = drawable[0];
+        }
+
+        private void ScrollSpellbook(int delta)
+        {
+            var count = GetFilteredSpellbookEntries().Count;
+            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset - delta, 0, Math.Max(0, count - 1));
+        }
+
+        private void ScrollSpellComponents(int delta)
+        {
+            componentScrollOffset = Math.Clamp(componentScrollOffset - delta, 0, Math.Max(0, spellComponents.Count + ComponentCategoryNames.Length - 1));
+        }
+
+        private void ScrollSpellbar(int delta)
+        {
+            var count = GetDrawableSpellBar(ActiveSpellBarIndex).Count;
+            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset - delta, 0, Math.Max(0, count - 1));
+        }
+
+        private static List<uint>[] CreateEmptySpellBars()
+        {
+            var bars = new List<uint>[8];
+            for (var i = 0; i < bars.Length; i++)
+                bars[i] = new List<uint>();
+            return bars;
         }
 
         /// <summary>
@@ -1793,10 +2312,13 @@ namespace Mag_ACClient.UI
         public void ShowConfirmation(ConfirmationType type, uint contextId, string text) =>
             confirmationQueue.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim()));
 
+        public void ShowLocalConfirmation(string text, Action<bool> callback) =>
+            confirmationQueue.Add(new HudConfirmationRequest(ConfirmationType.Undefined, 0, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(), IsLocal: true, LocalCallback: callback));
+
         public void CancelConfirmation(ConfirmationType type, uint contextId)
         {
             for (var i = confirmationQueue.Count - 1; i >= 0; i--)
-                if (confirmationQueue[i].Type == type && (contextId == 0 || confirmationQueue[i].ContextId == contextId))
+                if (!confirmationQueue[i].IsLocal && confirmationQueue[i].Type == type && (contextId == 0 || confirmationQueue[i].ContextId == contextId))
                     confirmationQueue.RemoveAt(i);
         }
 
@@ -1807,6 +2329,12 @@ namespace Mag_ACClient.UI
 
             var req = confirmationQueue[0];
             confirmationQueue.RemoveAt(0);
+            if (req.IsLocal)
+            {
+                req.LocalCallback?.Invoke(accepted);
+                return;
+            }
+
             ConfirmationResponded?.Invoke(req.Type, req.ContextId, accepted);
         }
 
@@ -1842,7 +2370,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || pressedElement != null || activeItemDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (draggingElement != null || pressedElement != null || activeItemDrag.HasValue || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -1851,7 +2379,8 @@ namespace Mag_ACClient.UI
 
             hoverIdleSeconds += dt;
             var tipElement = FindTooltipElement(hoveredElement);
-            var tipText = tipElement != null ? tipElement.TooltipText : hoveredElement == null ? WorldHoverTooltip : null;
+            var tipText = ResolveDynamicTooltip(lastMouseX, lastMouseY)
+                ?? (tipElement != null ? tipElement.TooltipText : hoveredElement == null ? WorldHoverTooltip : null);
             var delay = tipElement != null ? tipElement.TooltipDelay : DefaultTooltipDelay;
             if (!string.IsNullOrEmpty(tipText) && hoverIdleSeconds >= delay && hoverIdleSeconds <= delay + 10.0)
                 ActiveTooltipText = tipText;
@@ -1998,6 +2527,80 @@ namespace Mag_ACClient.UI
                 }
             }
 
+            // Spellbar slot clicks / drags (<COMB> -> 0x10000061 -> 0x100000B6).
+            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
+            {
+                foreach (var (rect, spellId, slotIdx) in visibleSpellbarSlots)
+                {
+                    if (!rect.Contains(x, y))
+                        continue;
+
+                    ChatFocused = false;
+                    var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                    var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: true, ActiveSpellBarIndex, slotIdx);
+                    pendingSpellDrag = new PendingSpellDrag(payload, x, y);
+                    return true;
+                }
+            }
+
+            // Spellbook rows, Component desired-level buttons, and Effects panel rows inside dock panel.
+            if (dockPanel != null && dockPanel.Visible && dockPanel.Bounds.Contains(x, y))
+            {
+                if (ActiveTab == HudPanelTab.Spellbook)
+                {
+                    foreach (var (rect, spellId) in visibleSpellbookRows)
+                    {
+                        if (!rect.Contains(x, y))
+                            continue;
+
+                        ChatFocused = false;
+                        var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                        var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: false, -1, -1);
+                        pendingSpellDrag = new PendingSpellDrag(payload, x, y);
+                        return true;
+                    }
+
+                    foreach (var (rowRect, minusRect, plusRect, wcid, desired) in visibleComponentRows)
+                    {
+                        if (!rowRect.Contains(x, y))
+                            continue;
+
+                        ChatFocused = false;
+                        var step = ShiftHeld ? 1 : 10;
+                        if (minusRect.Contains(x, y))
+                        {
+                            var next = Math.Max(0, desired - step);
+                            UpdateLocalComponentDesired(wcid, next);
+                            DesiredComponentLevelChanged?.Invoke(wcid, (uint)next);
+                            return true;
+                        }
+                        if (plusRect.Contains(x, y))
+                        {
+                            var next = Math.Min(5000, desired + step);
+                            UpdateLocalComponentDesired(wcid, next);
+                            DesiredComponentLevelChanged?.Invoke(wcid, (uint)next);
+                            return true;
+                        }
+                        return true;
+                    }
+                }
+                else if (ActiveTab == HudPanelTab.Buffs || ActiveTab == HudPanelTab.Debuffs)
+                {
+                    foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
+                    {
+                        if (!rect.Contains(x, y))
+                            continue;
+
+                        ChatFocused = false;
+                        if (isBeneficial)
+                            selectedBuffSpellId = selectedBuffSpellId == spellId ? 0u : spellId;
+                        else
+                            selectedDebuffSpellId = selectedDebuffSpellId == spellId ? 0u : spellId;
+                        return true;
+                    }
+                }
+            }
+
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
             if (TryFindItemSlotAt(x, y, out var slotHit) && !slotHit.IsDropOnlyMask)
             {
@@ -2113,11 +2716,39 @@ namespace Mag_ACClient.UI
                 CancelUseTargetMode();
                 return true;
             }
-            if (activeItemDrag.HasValue || pendingItemDrag.HasValue)
+            if (activeItemDrag.HasValue || pendingItemDrag.HasValue || activeSpellDrag.HasValue || pendingSpellDrag.HasValue)
             {
                 activeItemDrag = null;
                 pendingItemDrag = null;
+                activeSpellDrag = null;
+                pendingSpellDrag = null;
                 return true;
+            }
+
+            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
+            {
+                if (spellcastingEndowmentEl != null && spellcastingEndowmentEl.Visible && spellcastingEndowmentEl.Bounds.Contains(x, y) && CurrentEndowment.HasValue)
+                {
+                    SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
+                    return true;
+                }
+                foreach (var (rect, spellId, _) in visibleSpellbarSlots)
+                    if (rect.Contains(x, y))
+                    {
+                        SpellRightClicked?.Invoke(spellId);
+                        return true;
+                    }
+            }
+
+            if (dockPanel != null && dockPanel.Visible && ActiveTab == HudPanelTab.Spellbook)
+            {
+                foreach (var (rect, spellId) in visibleSpellbookRows)
+                    if (rect.Contains(x, y))
+                    {
+                        SelectedSpellbookSpellId = spellId;
+                        SpellRightClicked?.Invoke(spellId);
+                        return true;
+                    }
             }
 
             if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
@@ -2140,6 +2771,23 @@ namespace Mag_ACClient.UI
             if (mouseChargingAttack)
             {
                 ReleaseAttackCharge();
+                return;
+            }
+
+            if (activeSpellDrag.HasValue)
+            {
+                var spellPayload = activeSpellDrag.Value;
+                activeSpellDrag = null;
+                pendingSpellDrag = null;
+                ResolveSpellDrop(spellPayload, lastMouseX, lastMouseY);
+                return;
+            }
+
+            if (pendingSpellDrag.HasValue)
+            {
+                var clickedSpell = pendingSpellDrag.Value.Payload;
+                pendingSpellDrag = null;
+                HandleSpellClick(clickedSpell);
                 return;
             }
 
@@ -2198,6 +2846,17 @@ namespace Mag_ACClient.UI
                 UpdateDesiredPowerFromSliderX(x);
                 return;
             }
+
+            if (pendingSpellDrag.HasValue && !activeSpellDrag.HasValue)
+            {
+                var dx = x - pendingSpellDrag.Value.StartX;
+                var dy = y - pendingSpellDrag.Value.StartY;
+                if (dx * dx + dy * dy >= 25)
+                    activeSpellDrag = pendingSpellDrag.Value.Payload;
+            }
+
+            if (activeSpellDrag.HasValue)
+                return;
 
             if (pendingItemDrag.HasValue && !activeItemDrag.HasValue)
             {
@@ -2353,6 +3012,10 @@ namespace Mag_ACClient.UI
             list.Clear();
             visibleTellLinks.Clear();
             visibleChatTabButtons.Clear();
+            visibleSpellbookRows.Clear();
+            visibleSpellbarSlots.Clear();
+            visibleComponentRows.Clear();
+            visibleEffectRows.Clear();
             currentIconResolver = iconResolver;
             SyncLiveElements();
             Layout(viewportWidth, viewportHeight);
@@ -2374,7 +3037,9 @@ namespace Mag_ACClient.UI
 
             var overlayFont = ResolveFont(DefaultFontId);
             DrawScreenNotices(list, overlayFont, fullClip);
-            if (activeItemDrag.HasValue)
+            if (activeSpellDrag.HasValue)
+                DrawDraggedSpellOverlay(list, fullClip);
+            else if (activeItemDrag.HasValue)
                 DrawDraggedItemOverlay(list, overlayFont, fullClip);
             else if (useTargetState.HasValue)
                 DrawUseTargetCursorOverlay(list, overlayFont, fullClip);
@@ -2383,6 +3048,20 @@ namespace Mag_ACClient.UI
                 DrawConfirmationModal(list, overlayFont, fullClip);
             else if (!string.IsNullOrEmpty(ActiveTooltipText))
                 DrawTooltip(list, overlayFont, fullClip);
+        }
+
+        private void DrawDraggedSpellOverlay(UiDrawList list, UiRect fullClip)
+        {
+            if (!activeSpellDrag.HasValue)
+                return;
+
+            var drag = activeSpellDrag.Value;
+            var size = ItemIconComposite.IconSize;
+            var dest = new UiRect(lastMouseX - size / 2, lastMouseY - size / 2, size, size);
+            if (drag.IconId != 0)
+                list.AddImage(drag.IconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White.WithAlpha(0.92f), fullClip);
+            else
+                list.AddSolid(dest, new UiColor(58, 48, 96, 225), fullClip);
         }
 
         private void DrawDraggedItemOverlay(UiDrawList list, UiFont font, UiRect fullClip)
@@ -3054,10 +3733,13 @@ namespace Mag_ACClient.UI
             }
 
             if (combPanel != null)
+            {
+                SyncSpellcastingElements();
                 combPanel.Visible = (combatWindowPage != null && combatWindowPage.Visible)
                     || (spellcastingPage != null && spellcastingPage.Visible);
+            }
 
-            // Floaty Power Bar (<PBAR> 0x10000613) handles AdvancedCombat & Jump (ignores plain Combat mode per retail powerbar.rs:126).
+            // Floaty Power Bar (<PBAR> 0x10000613) handles AdvancedCombat & Jump (ignores plain Combat mode per retail).
             var showPbar = activePowerBarMode == HudPowerBarMode.AdvancedCombat || activePowerBarMode == HudPowerBarMode.Jump;
             if (powerBarPanel != null)
             {
@@ -3084,7 +3766,122 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            // Vitae lamp (<INDI> 0x100000F4) & Vitae panel text (0x100001C3).
+            SyncIndicatorAndSpellbookElements();
+        }
+
+        private void SyncSpellcastingElements()
+        {
+            if (spellcastingPage == null)
+                return;
+
+            var showMagic = CurrentCombatMode == CombatMode.Magic;
+            spellcastingPage.Visible = showMagic;
+            if (!showMagic)
+                return;
+
+            for (var i = 0; i < spellbarTabButtons.Length; i++)
+            {
+                var active = i == ActiveSpellBarIndex;
+                SyncButtonSelected(spellbarTabButtons[i], active);
+                if (spellbarTabPages[i] != null)
+                    spellbarTabPages[i].Visible = active;
+            }
+
+            if (spellcastingEndowmentEl != null)
+            {
+                var hasEndow = CurrentEndowment.HasValue;
+                spellcastingEndowmentEl.Visible = hasEndow;
+                if (hasEndow)
+                {
+                    var endow = CurrentEndowment.Value;
+                    if (spellcastingEndowmentUnderlayEl != null)
+                        spellcastingEndowmentUnderlayEl.ImageTextureId = endow.SpellIconId;
+                    if (spellcastingEndowmentOverlayEl != null)
+                        spellcastingEndowmentOverlayEl.ImageTextureId = ResolveIcon(endow.ItemIcon);
+                    if (spellcastingEndowmentSelectedEl != null)
+                        spellcastingEndowmentSelectedEl.Visible = EndowmentSelected;
+                    spellcastingEndowmentEl.TooltipText = $"{endow.ItemName} ({endow.SpellName})\nDouble-click to cast this spell";
+                }
+            }
+
+            var hasAnySpell = CurrentEndowment.HasValue;
+            if (!hasAnySpell)
+                for (var i = 0; i < spellBars.Length; i++)
+                    if (GetDrawableSpellBar(i).Count > 0)
+                    {
+                        hasAnySpell = true;
+                        break;
+                    }
+
+            string caption = string.Empty;
+            string castTip;
+            var castEnabled = false;
+            if (EndowmentSelected && CurrentEndowment.HasValue)
+            {
+                caption = CurrentEndowment.Value.SpellName;
+                castTip = $"USE the {CurrentEndowment.Value.ItemName}";
+                castEnabled = true;
+            }
+            else if (SelectedSpellBarSpellId != 0 && spellbookById.TryGetValue(SelectedSpellBarSpellId & 0xFFFFu, out var selSpell))
+            {
+                caption = selSpell.Name;
+                castTip = $"CAST {selSpell.Name}";
+                castEnabled = true;
+            }
+            else
+                castTip = hasAnySpell ? "Select a spell to cast" : "You have no spells ready to cast";
+
+            if (spellcastingCaptionEl != null)
+                spellcastingCaptionEl.Text = caption;
+            if (spellcastingCastBtn != null)
+            {
+                var state = castEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (spellcastingCastBtn.HasState(state))
+                    spellcastingCastBtn.SetState(state);
+                spellcastingCastBtn.TooltipText = castTip;
+            }
+        }
+
+        private void SyncIndicatorAndSpellbookElements()
+        {
+            if (linkLampEl != null)
+            {
+                var silence = SecondsSinceLastServerPacket;
+                uint linkState;
+                if (silence <= 5.0)
+                    linkState = LinkStateGood;
+                else if (silence <= 20.0)
+                    linkState = LinkStateYellow;
+                else if (silence <= 40.0)
+                    linkState = ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : LinkStateWarn;
+                else
+                    linkState = LinkStateDead;
+
+                if (linkLampEl.HasState(linkState))
+                    linkLampEl.SetState(linkState);
+                linkLampEl.TooltipText = silence <= 5.0 ? "Connection: Good" : $"Connection silence: {silence:F0}s";
+            }
+
+            if (buffsLampEl != null)
+            {
+                var state = beneficialEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (buffsLampEl.HasState(state))
+                    buffsLampEl.SetState(state);
+                buffsLampEl.TooltipText = beneficialEnchantments.Count > 0
+                    ? $"Beneficial Enchantments ({beneficialEnchantments.Count})"
+                    : "No Beneficial Enchantments";
+            }
+
+            if (debuffsLampEl != null)
+            {
+                var state = harmfulEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (debuffsLampEl.HasState(state))
+                    debuffsLampEl.SetState(state);
+                debuffsLampEl.TooltipText = harmfulEnchantments.Count > 0
+                    ? $"Harmful Enchantments ({harmfulEnchantments.Count})"
+                    : "No Harmful Enchantments";
+            }
+
             if (vitaeLampEl != null)
             {
                 var hasPenalty = VitaeMultiplier < 1f;
@@ -3093,8 +3890,170 @@ namespace Mag_ACClient.UI
                     vitaeLampEl.SetState(state);
                 vitaeLampEl.TooltipText = hasPenalty ? $"Vitae Penalty: {VitaePenaltyPercent}%" : "Vitae: Full Strength";
             }
+
+            if (burdenLampEl != null)
+            {
+                var state = BurdenPercent >= 200 ? BurdenStateWayOver : BurdenPercent >= 100 ? BurdenStateOver : BurdenStateUnder;
+                if (burdenLampEl.HasState(state))
+                    burdenLampEl.SetState(state);
+                burdenLampEl.TooltipText = $"Burden: {BurdenPercent}%";
+            }
+
+            if (miniGameLampEl != null)
+            {
+                var state = MiniGameActive ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (miniGameLampEl.HasState(state))
+                    miniGameLampEl.SetState(state);
+            }
+
             if (vitaeTextEl != null)
                 vitaeTextEl.Text = VitaePanelText;
+
+            SyncEffectsInfoText(buffsInfoEl, beneficialEnchantments, selectedBuffSpellId);
+            SyncEffectsInfoText(debuffsInfoEl, harmfulEnchantments, selectedDebuffSpellId);
+
+            foreach (var (btn, bit) in spellbookFilterButtons)
+                SyncButtonSelected(btn, (SpellbookFilterMask & bit) != 0);
+
+            if (spellbookDeleteBtn != null)
+            {
+                var state = SelectedSpellbookSpellId != 0 ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (spellbookDeleteBtn.HasState(state))
+                    spellbookDeleteBtn.SetState(state);
+            }
+        }
+
+        private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
+        {
+            if (infoEl == null)
+                return;
+
+            if (list.Count == 0)
+            {
+                infoEl.Text = "NO SPELLS";
+                return;
+            }
+
+            var selected = selectedId != 0 ? list.Find(e => e.SpellId == selectedId) : null;
+            if (selected == null)
+            {
+                infoEl.Text = "SELECT A SPELL";
+                return;
+            }
+
+            infoEl.Text = string.IsNullOrEmpty(selected.Description)
+                ? selected.Name
+                : $"{selected.Name}\n\n{selected.Description}";
+        }
+
+        private string ResolveDynamicTooltip(int x, int y)
+        {
+            foreach (var (rect, spellId, _) in visibleSpellbarSlots)
+                if (rect.Contains(x, y) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+                    return sb.ManaCost > 0 ? $"{sb.Name} ({sb.ManaCost} Mana)" : sb.Name;
+
+            foreach (var (rect, spellId) in visibleSpellbookRows)
+                if (rect.Contains(x, y) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+                    return sb.ManaCost > 0 ? $"{sb.Name} (L{sb.Level}, {sb.ManaCost} Mana)" : $"{sb.Name} (L{sb.Level})";
+
+            foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
+                if (rect.Contains(x, y))
+                {
+                    var list = isBeneficial ? beneficialEnchantments : harmfulEnchantments;
+                    var eff = list.Find(e => e.SpellId == spellId);
+                    if (eff != null)
+                    {
+                        var dur = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
+                        return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
+                    }
+                }
+
+            return null;
+        }
+
+        private void HandleSpellClick(HudSpellDragPayload clicked)
+        {
+            if (clicked.FromSpellbar)
+            {
+                var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= 0.35 && lastSpellbarClickSpellId == clicked.SpellId;
+                lastSpellbarClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                lastSpellbarClickSpellId = clicked.SpellId;
+                EndowmentSelected = false;
+                SelectedSpellBarSpellId = clicked.SpellId;
+                if (isDouble)
+                    SpellCastRequested?.Invoke(clicked.SpellId);
+                return;
+            }
+
+            var isBookDouble = hudElapsedSeconds - lastSpellbookClickTime <= 0.35 && lastSpellbookClickSpellId == clicked.SpellId;
+            lastSpellbookClickTime = isBookDouble ? -10.0 : hudElapsedSeconds;
+            lastSpellbookClickSpellId = clicked.SpellId;
+            SelectedSpellbookSpellId = clicked.SpellId;
+            // Retail SpellbookPanel double-click adds the spell to the active spellbar tab if not already present there.
+            if (isBookDouble && !spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == (clicked.SpellId & 0xFFFFu)))
+                SpellAddedToBar?.Invoke(clicked.SpellId, ActiveSpellBarIndex, -1);
+        }
+
+        private void ResolveSpellDrop(HudSpellDragPayload payload, int x, int y)
+        {
+            // 1. Dropped onto a toolbar shortcut slot 1..9.
+            if (TryFindItemSlotAt(x, y, out var shortcutHit) && shortcutHit.Source == HudItemDragSource.ToolbarShortcut)
+            {
+                SpellDroppedOnShortcut?.Invoke(payload.SpellId, shortcutHit.SlotIndex);
+                return;
+            }
+
+            // 2. Dropped onto the SpellcastingPanel (<COMB> -> 0x10000061): tab button, spell slot, or background.
+            if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible && combPanel.Bounds.Contains(x, y))
+            {
+                var baseId = payload.SpellId & 0xFFFFu;
+                for (var i = 0; i < spellbarTabButtons.Length; i++)
+                    if (spellbarTabButtons[i] != null && spellbarTabButtons[i].Visible && spellbarTabButtons[i].Bounds.Contains(x, y))
+                    {
+                        if (payload.FromSpellbar && payload.SourceBarIndex == i)
+                            return;
+                        if (payload.FromSpellbar)
+                            SpellRemovedFromBar?.Invoke(payload.SpellId, payload.SourceBarIndex);
+                        if (!spellBars[i].Exists(id => (id & 0xFFFFu) == baseId))
+                            SpellAddedToBar?.Invoke(payload.SpellId, i, -1);
+                        return;
+                    }
+
+                foreach (var (rect, _, slotIdx) in visibleSpellbarSlots)
+                    if (rect.Contains(x, y))
+                    {
+                        if (!payload.FromSpellbar && spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == baseId))
+                            return;
+                        var insertIdx = x >= rect.X + rect.Width / 2 ? slotIdx + 1 : slotIdx;
+                        if (payload.FromSpellbar && payload.SourceBarIndex == ActiveSpellBarIndex && payload.SourceSlotIndex < insertIdx)
+                            insertIdx--;
+                        SpellAddedToBar?.Invoke(payload.SpellId, ActiveSpellBarIndex, Math.Max(0, insertIdx));
+                        return;
+                    }
+
+                var activeList = spellbarTabLists[ActiveSpellBarIndex];
+                if ((activeList != null && activeList.Visible && activeList.Bounds.Contains(x, y))
+                    || (spellcastingBackgroundEl != null && spellcastingBackgroundEl.Visible && spellcastingBackgroundEl.Bounds.Contains(x, y)))
+                {
+                    if (!spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == baseId))
+                        SpellAddedToBar?.Invoke(payload.SpellId, ActiveSpellBarIndex, -1);
+                    return;
+                }
+            }
+
+            // 3. Dragging a spell off the spellbar removes it from that bar (retail 0x01E4).
+            if (payload.FromSpellbar && payload.SourceBarIndex >= 0 && payload.SourceBarIndex < spellBars.Length)
+                SpellRemovedFromBar?.Invoke(payload.SpellId, payload.SourceBarIndex);
+        }
+
+        private void UpdateLocalComponentDesired(uint wcid, int desired)
+        {
+            foreach (var comp in spellComponents)
+                if (comp.WeenieClassId == wcid)
+                {
+                    comp.DesiredCount = desired;
+                    break;
+                }
         }
 
         private static void SyncButtonSelected(UiElement el, bool selected)
@@ -3433,18 +4392,185 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
-            var y = el.Bounds.Y + 4;
-            foreach (var spell in spellbookEntries)
+            var filtered = GetFilteredSpellbookEntries();
+            var start = Math.Clamp(spellbookScrollOffset, 0, Math.Max(0, filtered.Count - 1));
+            const int RowH = 22;
+            var y = el.Bounds.Y + 2;
+            for (var i = start; i < filtered.Count; i++)
             {
-                if (SpellbookFilter != MagicSchool.None && spell.School != SpellbookFilter)
-                    continue;
-                if (y + 24 > el.Bounds.Bottom)
+                if (y + RowH > el.Bounds.Bottom)
                     break;
 
+                var spell = filtered[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(76, 66, 36, 210), clip);
+
                 if (spell.IconId != 0)
-                    list.AddImage(spell.IconId, new UiRect(el.Bounds.X + 4, y, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                font.EmitText(list, spell.Name, el.Bounds.X + 28, y + 3, Math.Max(0, el.Bounds.Width - 34), UiColor.White, UiColor.Black, clip);
-                y += 24;
+                    list.AddImage(spell.IconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                font.EmitText(list, spell.Name, rowRect.X + 26, y + 3, Math.Max(0, rowRect.Width - 30), textColor, UiColor.Black, clip, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSpellbookRows.Add((clipped, spell.SpellId));
+                y += RowH;
+            }
+        }
+
+        private void DrawSpellComponentsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null)
+                return;
+
+            // Flatten into retail's 7 component categories (header + sorted component rows).
+            var flat = new List<(bool IsHeader, string Title, SpellComponentEntry Comp)>();
+            for (var cat = 0; cat < ComponentCategoryNames.Length; cat++)
+            {
+                var catItems = spellComponents.FindAll(c => c.Category == (uint)cat);
+                if (catItems.Count == 0)
+                    continue;
+
+                catItems.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                flat.Add((true, ComponentCategoryNames[cat], null));
+                foreach (var c in catItems)
+                    flat.Add((false, null, c));
+            }
+
+            if (flat.Count == 0)
+            {
+                font.EmitText(list, "No spell components carried.", el.Bounds.X + 6, el.Bounds.Y + 6, Math.Max(0, el.Bounds.Width - 12), new UiColor(195, 195, 195, 230), UiColor.Black, clip, oneLine: true);
+                return;
+            }
+
+            var start = Math.Clamp(componentScrollOffset, 0, Math.Max(0, flat.Count - 1));
+            const int RowH = 22;
+            var y = el.Bounds.Y + 2;
+            for (var i = start; i < flat.Count; i++)
+            {
+                if (y + RowH > el.Bounds.Bottom)
+                    break;
+
+                var item = flat[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                if (item.IsHeader)
+                {
+                    list.AddSolid(rowRect, new UiColor(42, 38, 28, 215), clip);
+                    font.EmitText(list, item.Title, rowRect.X + 4, y + 3, Math.Max(0, rowRect.Width - 8), new UiColor(245, 222, 145, 255), UiColor.Black, clip, oneLine: true);
+                }
+                else
+                {
+                    var comp = item.Comp;
+                    var iconId = ResolveIcon(comp.Icon);
+                    if (iconId != 0)
+                        list.AddImage(iconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+
+                    var plusRect = new UiRect(rowRect.Right - 16, y + 2, 14, RowH - 4);
+                    var desiredX = plusRect.X - 36;
+                    var minusRect = new UiRect(desiredX - 16, y + 2, 14, RowH - 4);
+                    var ownedX = minusRect.X - 36;
+                    var nameW = Math.Max(20, ownedX - (rowRect.X + 26) - 4);
+
+                    font.EmitText(list, comp.Name, rowRect.X + 26, y + 3, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
+                    var lowStock = comp.DesiredCount > 0 && comp.OwnedCount < comp.DesiredCount;
+                    var ownedColor = lowStock ? new UiColor(255, 130, 120, 255) : new UiColor(180, 235, 180, 255);
+                    font.EmitText(list, comp.OwnedCount.ToString(), ownedX, y + 3, 34, ownedColor, UiColor.Black, clip, oneLine: true);
+
+                    list.AddSolid(minusRect, new UiColor(48, 44, 38, 220), clip);
+                    font.EmitText(list, "-", minusRect.X + 4, minusRect.Y, minusRect.Width, UiColor.White, null, clip, oneLine: true);
+                    font.EmitText(list, comp.DesiredCount.ToString(), desiredX, y + 3, 34, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
+                    list.AddSolid(plusRect, new UiColor(48, 44, 38, 220), clip);
+                    font.EmitText(list, "+", plusRect.X + 3, plusRect.Y, plusRect.Width, UiColor.White, null, clip, oneLine: true);
+
+                    var clippedRow = rowRect.Intersect(clip);
+                    if (!clippedRow.IsEmpty)
+                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount));
+                }
+                y += RowH;
+            }
+        }
+
+        private void DrawSpellbarStrip(int tabIndex, UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (tabIndex != ActiveSpellBarIndex)
+                return;
+
+            var drawable = GetDrawableSpellBar(tabIndex);
+            if (drawable.Count == 0)
+                return;
+
+            const int SlotSize = 32;
+            const int Step = 34;
+            var start = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, drawable.Count - 1));
+            var x = el.Bounds.X + 2;
+            var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - SlotSize) / 2);
+            for (var i = start; i < drawable.Count; i++)
+            {
+                if (x + SlotSize > el.Bounds.Right)
+                    break;
+
+                var spellId = drawable[i];
+                var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                var dest = new UiRect(x, y, SlotSize, SlotSize);
+                var iconId = entry?.IconId ?? 0u;
+                var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == tabIndex && activeSpellDrag.Value.SourceSlotIndex == i;
+                var tint = isDragged ? UiColor.White.WithAlpha(0.45f) : UiColor.White;
+                if (iconId != 0)
+                    list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
+                else
+                    list.AddSolid(dest, new UiColor(48, 42, 74, 220), clip);
+
+                if (!EndowmentSelected && (SelectedSpellBarSpellId & 0xFFFFu) == (spellId & 0xFFFFu))
+                    list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+
+                var clipped = dest.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSpellbarSlots.Add((clipped, spellId, i));
+                x += Step;
+            }
+        }
+
+        private void DrawEffectsList(List<HudEnchantmentEntry> entries, bool isBeneficial, UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null || entries.Count == 0)
+                return;
+
+            var scroll = isBeneficial ? buffsScrollOffset : debuffsScrollOffset;
+            var selectedId = isBeneficial ? selectedBuffSpellId : selectedDebuffSpellId;
+            var start = Math.Clamp(scroll, 0, Math.Max(0, entries.Count - 1));
+            const int RowH = 22;
+            var y = el.Bounds.Y + 2;
+            for (var i = start; i < entries.Count; i++)
+            {
+                if (y + RowH > el.Bounds.Bottom)
+                    break;
+
+                var eff = entries[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = selectedId == eff.SpellId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                if (eff.IconId != 0)
+                    list.AddImage(eff.IconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+
+                var durText = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
+                var durW = string.IsNullOrEmpty(durText) ? 0 : Math.Max(42, font.Measure(durText, 72, oneLine: true).Width + 4);
+                var nameW = Math.Max(20, rowRect.Width - 28 - durW);
+                var nameColor = selected
+                    ? new UiColor(255, 240, 175, 255)
+                    : isBeneficial ? new UiColor(210, 245, 215, 255) : new UiColor(255, 185, 185, 255);
+                font.EmitText(list, eff.Name, rowRect.X + 26, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                if (!string.IsNullOrEmpty(durText))
+                    font.EmitText(list, durText, rowRect.Right - durW, y + 3, durW - 2, new UiColor(235, 220, 165, 255), UiColor.Black, clip, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleEffectRows.Add((clipped, eff.SpellId, isBeneficial));
+                y += RowH;
             }
         }
 
