@@ -82,6 +82,34 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
+    /// One exterior doorway/window portal opening on a landblock building (extracted from the building model's DrawingBSP BSPPortal nodes).
+    /// </summary>
+    public sealed class OutdoorBuildingPortal
+    {
+        public int BuildingIndex;
+        public int PortalIndex;
+        public uint OtherCellId;
+        public int OtherPortalIndex;
+        public bool ExactMatch;
+        public bool OutgoingFromPositiveSide;
+        public HashSet<uint> StabCells;
+        public Vector3[] WorldVertices;
+        public Vector3 PlaneNormal;
+        public float PlaneD;
+        public Vector3 Center;
+    }
+
+    /// <summary>
+    /// Resident building portal openings and reachable interior EnvCells for one outdoor landblock, drawn through stencil-masked doorway portals.
+    /// </summary>
+    public sealed class BlockBuildingScene
+    {
+        public uint BlockPrefix;
+        public List<OutdoorBuildingPortal> Portals = new List<OutdoorBuildingPortal>();
+        public Dictionary<uint, IndoorCellData> Cells = new Dictionary<uint, IndoorCellData>();
+    }
+
+    /// <summary>
     /// Static world or EnvCell object placement whose SetupModel carries a persistent DefaultScript (e.g. torches, hearths, lanterns, fountains).
     /// </summary>
     public sealed class StaticScriptPlacement
@@ -152,24 +180,81 @@ namespace Mag_ACClient.Assets
 
         public static PortalVisibilityResult Compute(IndoorScene scene, Vector3 eye, in Matrix4x4 viewProjection)
         {
-            var result = new PortalVisibilityResult();
             if (scene == null || !scene.Cells.TryGetValue(scene.RootCellId, out _))
-                return result;
+                return new PortalVisibilityResult();
 
+            var result = TraversePortals(scene.Cells, scene.BlockPrefix, scene.RootCellId, -1, null, ScreenRect.Full, eye, in viewProjection);
+
+            // Open-air SeenOutside cells (courtyards/balconies) with no explicit outdoor portal polygons still see the landscape.
+            if (scene.RootSeenOutside && !result.SeesOutside)
+            {
+                var hasAnyOutdoorPortal = false;
+                foreach (var cell in scene.Cells.Values)
+                {
+                    foreach (var p in cell.Portals)
+                        if (p.IsOutdoorExit)
+                        {
+                            hasAnyOutdoorPortal = true;
+                            break;
+                        }
+                    if (hasAnyOutdoorPortal)
+                        break;
+                }
+
+                if (!hasAnyOutdoorPortal)
+                {
+                    result.SeesOutside = true;
+                    result.OutdoorViewRect = ScreenRect.Full;
+                }
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// Computes portal-clipped indoor cell visibility starting from a building's exterior doorway/window opening.
+        /// </summary>
+        public static PortalVisibilityResult ComputeFromEntry(
+            IReadOnlyDictionary<uint, IndoorCellData> cells,
+            uint blockPrefix,
+            uint entryCellId,
+            int entryPortalIndex,
+            IReadOnlySet<uint> allowedCells,
+            ScreenRect entryView,
+            Vector3 eye,
+            in Matrix4x4 viewProjection)
+        {
+            if (cells == null || entryView.IsEmpty || !cells.ContainsKey(entryCellId))
+                return new PortalVisibilityResult();
+
+            return TraversePortals(cells, blockPrefix, entryCellId, entryPortalIndex, allowedCells, entryView, eye, in viewProjection);
+        }
+
+        private static PortalVisibilityResult TraversePortals(
+            IReadOnlyDictionary<uint, IndoorCellData> cells,
+            uint blockPrefix,
+            uint rootCellId,
+            int rootEntryPortal,
+            IReadOnlySet<uint> allowedCells,
+            ScreenRect rootView,
+            Vector3 eye,
+            in Matrix4x4 viewProjection)
+        {
+            var result = new PortalVisibilityResult();
             var cellOrder = new List<uint>();
             var cellViews = new Dictionary<uint, ScreenRect>();
             var expandedViews = new Dictionary<uint, ScreenRect>();
             var pending = new PriorityQueue<(uint CellId, int EntryPortal, ScreenRect View, int Depth), (float DistSq, int Seq)>();
             var seq = 0;
 
-            cellOrder.Add(scene.RootCellId);
-            cellViews[scene.RootCellId] = ScreenRect.Full;
-            pending.Enqueue((scene.RootCellId, -1, ScreenRect.Full, 0), (0f, seq++));
+            cellOrder.Add(rootCellId);
+            cellViews[rootCellId] = rootView;
+            pending.Enqueue((rootCellId, rootEntryPortal, rootView, 0), (0f, seq++));
 
             while (pending.Count > 0)
             {
                 var (cellId, entryPortal, view, depth) = pending.Dequeue();
-                if (depth >= MaxTraversalDepth || !scene.Cells.TryGetValue(cellId, out var cell))
+                if (depth >= MaxTraversalDepth || !cells.TryGetValue(cellId, out var cell))
                     continue;
 
                 if (expandedViews.TryGetValue(cellId, out var prevExpanded) && prevExpanded.Contains(view))
@@ -208,8 +293,10 @@ namespace Mag_ACClient.Assets
                         continue;
                     }
 
-                    var otherCellId = scene.BlockPrefix | portal.OtherCellIndex;
-                    if (!scene.Cells.TryGetValue(otherCellId, out var otherCell))
+                    var otherCellId = blockPrefix | portal.OtherCellIndex;
+                    if (allowedCells != null && !allowedCells.Contains(otherCellId))
+                        continue;
+                    if (!cells.TryGetValue(otherCellId, out var otherCell))
                         continue;
 
                     // Retail PView::OtherPortalClip (0x5A6510): intersect with reciprocal opening when ExactMatch is clear.
@@ -245,29 +332,6 @@ namespace Mag_ACClient.Assets
 
             foreach (var cellId in cellOrder)
                 result.VisibleCells.Add((cellId, cellViews[cellId]));
-
-            // Open-air SeenOutside cells (courtyards/balconies) with no explicit outdoor portal polygons still see the landscape.
-            if (scene.RootSeenOutside && !result.SeesOutside)
-            {
-                var hasAnyOutdoorPortal = false;
-                foreach (var cell in scene.Cells.Values)
-                {
-                    foreach (var p in cell.Portals)
-                        if (p.IsOutdoorExit)
-                        {
-                            hasAnyOutdoorPortal = true;
-                            break;
-                        }
-                    if (hasAnyOutdoorPortal)
-                        break;
-                }
-
-                if (!hasAnyOutdoorPortal)
-                {
-                    result.SeesOutside = true;
-                    result.OutdoorViewRect = ScreenRect.Full;
-                }
-            }
 
             return result;
         }

@@ -15,6 +15,7 @@ namespace Mag_ACClient.Core
     public readonly record struct WorldObjectSnapshot(
         uint ObjectId,
         WorldPosition Position,
+        WorldPosition PreviousPosition,
         uint ResolvedCellId,
         bool Grounded,
         ushort TeleportSequence,
@@ -214,11 +215,21 @@ namespace Mag_ACClient.Core
             return false;
         }
 
+        public bool SweepViewerLocal(uint pivotCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
+        {
+            if (world != null)
+                return world.SweepViewerLocal(pivotCellId, pivotLocal, soughtLocal, soughtOrientation, radius, out realizedLocal, out realizedCellId);
+
+            realizedLocal = soughtLocal;
+            realizedCellId = 0;
+            return false;
+        }
+
         /// <summary>
-        /// Copies the current 30 Hz physics poses and worked-out motion states of all resident world objects.
+        /// Copies the current 30 Hz physics poses and worked-out motion states of all resident world objects and returns the matching sub-tick interpolation fraction [0, 1].
         /// </summary>
-        public void CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination) =>
-            world?.CopySnapshots(destination);
+        public float CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination) =>
+            world != null ? world.CopySnapshots(destination) : 1f;
 
         private static bool HandleKey(CharacterCommands commands, MotionCommand command, bool start)
         {

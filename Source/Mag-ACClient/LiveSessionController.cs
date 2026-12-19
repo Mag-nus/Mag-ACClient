@@ -42,6 +42,9 @@ namespace Mag_ACClient
         public ClientFeatureFlags Features { get; init; } = ClientFeatureFlags.CreateRetail();
         public double? ScreenshotAfterSeconds { get; init; }
         public string ScreenshotAfterPath { get; init; }
+        public double? BurstAfterSeconds { get; init; }
+        public int BurstFrameCount { get; init; }
+        public string BurstOutputDirectory { get; init; }
         public bool ExitAfterScreenshot { get; init; }
         public bool Verbose { get; init; }
         public string PreferencesPath { get; init; } = Path.Combine(
@@ -110,7 +113,9 @@ namespace Mag_ACClient
         private uint lastQueriedHealthTargetId;
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
+        private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
         private bool inPortalSpace;
+        private bool logoffFadePending;
         private double portalAudioTimer;
         private TerrainViewerContext currentContext;
         private long lastCharacterVersion = -1;
@@ -124,6 +129,7 @@ namespace Mag_ACClient
         private bool? localDayOverride;
         private double inWorldSeconds;
         private bool screenshotRequested;
+        private bool burstRequested;
         private bool closeAfterScreenshotFrame;
 
         public LiveSessionController(LiveSessionOptions options)
@@ -140,6 +146,7 @@ namespace Mag_ACClient
             viewerOptions.OnHostClosing = OnClosing;
             viewerOptions.OnHostPlayerInput = OnHostPlayerInput;
             viewerOptions.OnViewerSweep = OnViewerSweep;
+            viewerOptions.OnLocalViewerSweep = OnLocalViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
             viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
@@ -214,13 +221,13 @@ namespace Mag_ACClient
                     UpdateCharacterCreate(ctx);
                     break;
                 case Phase.EnteringWorld:
-                    UpdateEnteringWorld(ctx);
+                    UpdateEnteringWorld(dt, ctx);
                     break;
                 case Phase.InWorld:
                     UpdateInWorld(dt, ctx);
                     break;
                 case Phase.LoggingOff:
-                    UpdateLoggingOff(ctx);
+                    UpdateLoggingOff(dt, ctx);
                     break;
             }
         }
@@ -495,12 +502,14 @@ namespace Mag_ACClient
                 return;
 
             phase = Phase.LoggingOff;
+            logoffFadePending = true;
             hud?.AddChatMessage("Logging off...", new UiColor(240, 220, 150, 255));
             logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
         }
 
-        private void UpdateLoggingOff(TerrainViewerContext ctx)
+        private void UpdateLoggingOff(double dt, TerrainViewerContext ctx)
         {
+            StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true, logOffDue: logoffFadePending);
             if (logoffTask == null || !logoffTask.IsCompleted)
                 return;
 
@@ -523,7 +532,10 @@ namespace Mag_ACClient
         private void TeardownWorldState(TerrainViewerContext ctx)
         {
             SaveCurrentPreferences();
-            ExitPortalSpace(ctx, playSound: false);
+            teleportAnim.Reset();
+            logoffFadePending = false;
+            inPortalSpace = false;
+            ctx.SetPortalTransition(false, null, 0f);
             ctx.ResetWorld();
             bridge.Clear();
             physicsSnapshots.Clear();
@@ -638,7 +650,9 @@ namespace Mag_ACClient
 
             hud = CreateHudController(slot.Name);
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
-            EnterPortalSpace(ctx);
+            teleportAnim.Reset();
+            logoffFadePending = false;
+            StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
 
             if (options.Verbose)
                 Console.WriteLine($"Entering world as '{slot.Name}' (0x{slot.CharacterId:X8})...");
@@ -785,33 +799,60 @@ namespace Mag_ACClient
             }
         }
 
-        private void EnterPortalSpace(TerrainViewerContext ctx)
+        private void StepPortalTransition(TerrainViewerContext ctx, double dt, bool worldLoadingOrTeleporting, bool logOffDue = false)
         {
-            if (inPortalSpace)
-                return;
+            var inputs = new TeleportInputs
+            {
+                WorldTeleportInProgress = worldLoadingOrTeleporting,
+                LogOffDue = logOffDue,
+                GameViewDistance = ctx.GameViewDistance,
+                PortalAnimFrame = ctx.PortalAnimFrame
+            };
+            teleportAnim.Update(ctx.ElapsedSeconds, in inputs);
 
-            inPortalSpace = true;
-            portalAudioTimer = 0.0;
-            ClearSelection();
-            ctx.SetPortalSpace(true);
-            hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
-            ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_EnterPortal);
-            ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
+            foreach (var effect in teleportAnim.TakeEffects())
+            {
+                switch (effect)
+                {
+                    case TeleportEffect.PlayEnterPortalSound:
+                        portalAudioTimer = 0.0;
+                        ClearSelection();
+                        hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
+                        ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_EnterPortal);
+                        ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
+                        break;
+                    case TeleportEffect.StartPortalAnimation:
+                        ctx.StartPortalTunnelAnimation();
+                        break;
+                    case TeleportEffect.ClearPortalAnimation:
+                        ctx.ClearPortalTunnelAnimation();
+                        break;
+                    case TeleportEffect.PlayExitPortalSound:
+                        ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_ExitPortal);
+                        break;
+                    case TeleportEffect.SetLogOffStarted:
+                        logoffFadePending = false;
+                        break;
+                }
+            }
+
+            inPortalSpace = teleportAnim.PortalSpaceVisible;
+            if (inPortalSpace && dt > 0.0)
+            {
+                portalAudioTimer += dt;
+                if (portalAudioTimer >= 2.5)
+                {
+                    portalAudioTimer = 0.0;
+                    ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
+                }
+            }
+
+            ctx.SetPortalTransition(teleportAnim.PortalSpaceVisible, teleportAnim.ViewDistanceOverride, (float)teleportAnim.RotationAngleDegrees);
         }
 
-        private void ExitPortalSpace(TerrainViewerContext ctx, bool playSound = true)
+        private void UpdateEnteringWorld(double dt, TerrainViewerContext ctx)
         {
-            if (!inPortalSpace)
-                return;
-
-            inPortalSpace = false;
-            ctx.SetPortalSpace(false);
-            if (playSound)
-                ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_ExitPortal);
-        }
-
-        private void UpdateEnteringWorld(TerrainViewerContext ctx)
-        {
+            StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true);
             if (enterTask == null || !enterTask.IsCompleted)
                 return;
 
@@ -838,6 +879,7 @@ namespace Mag_ACClient
             phase = Phase.InWorld;
             inWorldSeconds = 0.0;
             screenshotRequested = false;
+            burstRequested = false;
 
             var charName = client.Character.GetString(PropertyString.Name) ?? client.Objects.Player?.Name ?? "Character";
             if (hud == null)
@@ -858,8 +900,6 @@ namespace Mag_ACClient
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
             SyncLiveSky(ctx, force: true);
-            if (playerBodyInitialized && !client.Session.IsTeleporting)
-                ExitPortalSpace(ctx);
 
             if (options.Verbose)
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
@@ -886,28 +926,20 @@ namespace Mag_ACClient
                 return;
             }
 
-            inWorldSeconds += dt;
+            if (!inPortalSpace && teleportAnim.State == TeleportAnimState.Off)
+                inWorldSeconds += dt;
             hud.Update(dt);
             DrainInboundMessages(ctx);
             if (phase != Phase.InWorld)
                 return;
             PollAppraisalResult();
 
-            if (client.Session.IsTeleporting)
-            {
-                EnterPortalSpace(ctx);
-                portalAudioTimer += dt;
-                if (portalAudioTimer >= 2.5)
-                {
-                    portalAudioTimer = 0.0;
-                    ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
-                }
-            }
-            else if (inPortalSpace && playerBodyInitialized)
-                ExitPortalSpace(ctx);
+            var waitForTerrain = teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingTerrainMerges;
+            var loadingOrTeleporting = client.Session.IsTeleporting || !playerBodyInitialized || waitForTerrain;
+            StepPortalTransition(ctx, dt, loadingOrTeleporting);
 
             client.Motion.Tick();
-            client.Motion.CopySnapshots(physicsSnapshots);
+            var interpAlpha = client.Motion.CopySnapshots(physicsSnapshots);
 
             var allObjects = client.Objects.ToArray();
             var player = client.Objects.Player;
@@ -920,7 +952,12 @@ namespace Mag_ACClient
                 else if (playerSnap.ForcePositionSequence != lastPlayerForceSeq)
                     ApplyForcedPlayerPosition(ctx, playerSnap.Position, playerSnap.ForcePositionSequence, playerSnap.Grounded);
                 else
-                    playerBody.SyncFromWorld(playerSnap.ResolvedCellId, playerSnap.Position.Frame.Origin, playerSnap.Position.Frame.Orientation, playerSnap.Grounded);
+                {
+                    var (_, interpLocal, interpRot) = KnownObjectBridge.InterpolateCellPose(playerSnap.PreviousPosition, playerSnap.Position, interpAlpha);
+                    var dxBlock = ((int)(playerSnap.Position.Cell >> 24) - (int)(playerSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
+                    var dyBlock = ((int)(playerSnap.Position.Cell >> 16 & 0xFFu) - (int)(playerSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
+                    playerBody.SyncFromWorld(playerSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot, playerSnap.Grounded);
+                }
             }
             else if (!hasPhysicsWorld && player != null && player.Position.IsInWorld && (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq))
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
@@ -944,7 +981,7 @@ namespace Mag_ACClient
                 }
             }
 
-            bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null);
+            bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
             if (!hasPhysicsWorld)
                 bridge.UpdateInterpolators(dt, client.Objects.PlayerId);
 
@@ -966,6 +1003,12 @@ namespace Mag_ACClient
                 ctx.RequestScreenshot(options.ScreenshotAfterPath);
                 if (options.ExitAfterScreenshot)
                     closeAfterScreenshotFrame = true;
+            }
+
+            if (!burstRequested && options.BurstAfterSeconds is double burstWait && options.BurstFrameCount > 0 && !string.IsNullOrEmpty(options.BurstOutputDirectory) && inWorldSeconds >= burstWait)
+            {
+                burstRequested = true;
+                ctx.StartCaptureBurst(options.BurstOutputDirectory, options.BurstFrameCount, options.ExitAfterScreenshot);
             }
         }
 
@@ -1041,7 +1084,7 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.PlayerTeleport:
-                        EnterPortalSpace(ctx);
+                        StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
                         break;
 
                     case GameMessageOpcode.AccountBoot:
@@ -1337,6 +1380,16 @@ namespace Mag_ACClient
                 return client.Motion.SweepViewer(pivotWorld, soughtWorld, soughtOrientation, radius, out realizedWorld, out realizedCellId);
 
             realizedWorld = soughtWorld;
+            realizedCellId = 0;
+            return false;
+        }
+
+        private bool OnLocalViewerSweep(uint pivotCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
+        {
+            if (phase == Phase.InWorld && client != null && client.Motion.IsAvailable)
+                return client.Motion.SweepViewerLocal(pivotCellId, pivotLocal, soughtLocal, soughtOrientation, radius, out realizedLocal, out realizedCellId);
+
+            realizedLocal = soughtLocal;
             realizedCellId = 0;
             return false;
         }

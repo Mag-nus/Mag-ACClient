@@ -18,6 +18,15 @@ namespace Mag_ACClient.Physics
         out Vector3 realizedWorld,
         out uint realizedCellId);
 
+    public delegate bool LocalViewerSweepHandler(
+        uint pivotCellId,
+        Vector3 pivotLocal,
+        Vector3 soughtLocal,
+        Quaternion soughtOrientation,
+        float radius,
+        out Vector3 realizedLocal,
+        out uint realizedCellId);
+
     /// <summary>
     /// Retail third-person, first-person (In-Head), and look-down follow camera
     /// (pivot 1.5 m, default offset (0, -2.75, 0.825), stiffness 0.45, sphere pull-in 0.3 m).
@@ -36,6 +45,8 @@ namespace Mag_ACClient.Physics
         public const float MaxDistance = 10.0f;
         public const float LocalRigHideDistance = 0.20f;
         public const float LocalRigFadeDistance = 0.45f;
+        public const float SettleDistance = 0.0004f;
+        public const float SettleRotation = 0.0002f;
 
         private bool initialized;
         private CameraMode mode = CameraMode.Follow;
@@ -65,11 +76,13 @@ namespace Mag_ACClient.Physics
         public float PitchOffset { get; private set; } = MathF.Atan2(-DefaultThirdPersonOffset.Z, -DefaultThirdPersonOffset.Y);
         public float YawOffset { get; set; }
         public Vector3 Position { get; private set; }
+        public Vector3 LocalPosition { get; private set; }
         public Vector3 Forward { get; private set; } = Vector3.UnitY;
         public Vector3 Up { get; private set; } = Vector3.UnitZ;
         public float DistanceToPivot { get; private set; } = DefaultThirdPersonOffset.Length();
         public uint ViewerCellId { get; private set; }
         public ViewerSweepHandler CustomViewerSweep { get; set; }
+        public LocalViewerSweepHandler LocalViewerSweep { get; set; }
 
         /// <summary>
         /// Retail rig fade: hidden at <= 0.20 m, linear fade between 0.20 m and 0.45 m, opaque at >= 0.45 m.
@@ -122,8 +135,9 @@ namespace Mag_ACClient.Physics
             if (target == null)
                 return;
 
-            Position = target.WorldOrigin;
             ViewerCellId = target.CellId;
+            LocalPosition = target.Origin;
+            Position = DatWorldCollision.ToWorldSpace(ViewerCellId, LocalPosition);
             realizedOrientation = target.Orientation;
             Forward = Vector3.Transform(Vector3.UnitY, realizedOrientation);
             Up = Vector3.UnitZ;
@@ -182,13 +196,13 @@ namespace Mag_ACClient.Physics
 
         public void Update(PhysicsBody target, IWorldCollision world, float dt)
         {
-            var pivot = target.WorldOrigin + Vector3.Transform(PivotOffset * target.Scale, target.Orientation);
+            var pivotLocal = target.Origin + Vector3.Transform(PivotOffset * target.Scale, target.Orientation);
             var yawRot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, YawOffset);
             var heading = mode == CameraMode.FirstPerson
                 ? target.Orientation
                 : Quaternion.Normalize(Quaternion.Concatenate(target.Orientation, yawRot));
 
-            Vector3 soughtPos;
+            Vector3 soughtLocal;
             Vector3 soughtDir;
             var immediateTranslation = false;
 
@@ -197,91 +211,118 @@ namespace Mag_ACClient.Physics
                 immediateTranslation = true;
                 var localDir = new Vector3(0f, MathF.Cos(PitchOffset), MathF.Sin(PitchOffset));
                 soughtDir = Vector3.Normalize(Vector3.Transform(localDir, target.Orientation));
-                soughtPos = pivot + soughtDir * (InHeadForwardOffset * target.Scale);
+                soughtLocal = pivotLocal + soughtDir * (InHeadForwardOffset * target.Scale);
             }
             else if (mode == CameraMode.LookDown)
             {
                 // Retail LookDown places offset (0, -2.0, 0.75) in the downward-tilted view frame, lifting the camera above the player.
                 soughtDir = Vector3.Normalize(Vector3.Transform(LookDownLocalDir, heading));
                 var lookFrame = DirectionToOrientation(soughtDir);
-                soughtPos = pivot + Vector3.Transform(LookDownOffset * target.Scale, lookFrame);
+                soughtLocal = pivotLocal + Vector3.Transform(LookDownOffset * target.Scale, lookFrame);
             }
             else
             {
                 var cosPitch = MathF.Cos(PitchOffset);
                 var sinPitch = MathF.Sin(PitchOffset);
                 var localOffset = new Vector3(0f, -Distance * cosPitch, -Distance * sinPitch);
-                soughtPos = pivot + Vector3.Transform(localOffset, heading);
-                var toPivot = pivot - soughtPos;
+                soughtLocal = pivotLocal + Vector3.Transform(localOffset, heading);
+                var toPivot = pivotLocal - soughtLocal;
                 soughtDir = toPivot.LengthSquared() > 1e-6f ? Vector3.Normalize(toPivot) : Vector3.Transform(Vector3.UnitY, heading);
             }
 
             var soughtQuat = DirectionToOrientation(soughtDir);
+            var prevLocal = initialized ? RebaseToBlock(LocalPosition, ViewerCellId, target.CellId) : soughtLocal;
 
-            // Retail blends realized -> sought FIRST with min(1, 10 * stiffness * dt), then resolves camera collision.
-            Vector3 blendedPos;
+            // Retail blends realized -> sought in cell-local space with min(1, 10 * stiffness * dt), applies the settle deadband, then resolves collision.
+            Vector3 blendedLocal;
+            Quaternion blendedOrientation;
             if (!initialized || immediateTranslation || dt <= 0f || Stiffness > 0.9998f)
             {
-                blendedPos = soughtPos;
-                realizedOrientation = soughtQuat;
+                blendedLocal = soughtLocal;
+                blendedOrientation = soughtQuat;
                 initialized = true;
             }
             else
             {
                 var alpha = Math.Clamp(10f * Stiffness * dt, 0f, 1f);
-                blendedPos = Vector3.DistanceSquared(Position, soughtPos) < 1.6e-7f
-                    ? soughtPos
-                    : Vector3.Lerp(Position, soughtPos, alpha);
-                realizedOrientation = MathF.Abs(Quaternion.Dot(realizedOrientation, soughtQuat)) > 0.9999998f
-                    ? soughtQuat
-                    : Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
+                blendedLocal = Vector3.Lerp(prevLocal, soughtLocal, alpha);
+                blendedOrientation = Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
+                if (Vector3.DistanceSquared(blendedLocal, prevLocal) < SettleDistance * SettleDistance
+                    && CloseRotation(blendedOrientation, realizedOrientation, SettleRotation))
+                {
+                    blendedLocal = prevLocal;
+                    blendedOrientation = realizedOrientation;
+                }
             }
 
-            ViewerCellId = target.CellId;
+            realizedOrientation = blendedOrientation;
+            var resolvedCell = target.CellId;
+            var resolvedLocal = blendedLocal;
             if (mode != CameraMode.FirstPerson)
             {
-                if (CustomViewerSweep != null)
+                if (LocalViewerSweep != null)
                 {
-                    if (CustomViewerSweep(pivot, blendedPos, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
+                    if (LocalViewerSweep(target.CellId, pivotLocal, blendedLocal, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
                     {
-                        blendedPos = realizedWorld;
+                        resolvedLocal = realizedLocal;
                         if (realizedCell != 0)
-                            ViewerCellId = realizedCell;
+                            resolvedCell = realizedCell;
+                    }
+                }
+                else if (CustomViewerSweep != null)
+                {
+                    var pivotWorld = DatWorldCollision.ToWorldSpace(target.CellId, pivotLocal);
+                    var blendedWorld = DatWorldCollision.ToWorldSpace(target.CellId, blendedLocal);
+                    if (CustomViewerSweep(pivotWorld, blendedWorld, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
+                    {
+                        if (realizedCell != 0)
+                            resolvedCell = realizedCell;
+                        resolvedLocal = realizedWorld - DatWorldCollision.ToWorldSpace(resolvedCell, Vector3.Zero);
                     }
                 }
                 else if (world != null)
                 {
-                    var blockOrigin = DatWorldCollision.ToWorldSpace(target.CellId, Vector3.Zero);
                     var hit = world.SweepViewer(
                         target.CellId,
-                        pivot - blockOrigin,
-                        blendedPos - blockOrigin,
+                        pivotLocal,
+                        blendedLocal,
                         soughtQuat,
                         PhysicsConstants.ViewerSphereRadius,
                         out var realizedLocal,
                         out var realizedCell);
                     if (hit)
-                        blendedPos = blockOrigin + realizedLocal;
+                        resolvedLocal = realizedLocal;
                     if (realizedCell != 0)
-                        ViewerCellId = realizedCell;
+                    {
+                        resolvedLocal = RebaseToBlock(resolvedLocal, target.CellId, realizedCell);
+                        resolvedCell = realizedCell;
+                    }
                 }
             }
 
-            Position = blendedPos;
-            DistanceToPivot = Vector3.Distance(Position, pivot);
-
-            if (mode == CameraMode.Follow)
-            {
-                var toPivot = pivot - Position;
-                if (toPivot.LengthSquared() > 1e-6f)
-                    Forward = Vector3.Normalize(toPivot);
-                else
-                    Forward = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, realizedOrientation));
-            }
-            else
-                Forward = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, realizedOrientation));
-
+            ViewerCellId = resolvedCell;
+            LocalPosition = resolvedLocal;
+            Position = DatWorldCollision.ToWorldSpace(ViewerCellId, LocalPosition);
+            DistanceToPivot = Vector3.Distance(RebaseToBlock(LocalPosition, ViewerCellId, target.CellId), pivotLocal);
+            Forward = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, realizedOrientation));
             Up = Vector3.UnitZ;
+        }
+
+        private static bool CloseRotation(Quaternion a, Quaternion b, float tolerance)
+        {
+            if (Quaternion.Dot(a, b) < 0f)
+                b = -b;
+            return MathF.Abs(a.X - b.X) < tolerance
+                && MathF.Abs(a.Y - b.Y) < tolerance
+                && MathF.Abs(a.Z - b.Z) < tolerance
+                && MathF.Abs(a.W - b.W) < tolerance;
+        }
+
+        private static Vector3 RebaseToBlock(Vector3 local, uint fromCell, uint toCell)
+        {
+            var dx = ((int)(fromCell >> 24) - (int)(toCell >> 24)) * PhysicsConstants.BlockLength;
+            var dy = ((int)(fromCell >> 16 & 0xFFu) - (int)(toCell >> 16 & 0xFFu)) * PhysicsConstants.BlockLength;
+            return new Vector3(local.X + dx, local.Y + dy, local.Z);
         }
 
         private static Quaternion DirectionToOrientation(Vector3 forward)

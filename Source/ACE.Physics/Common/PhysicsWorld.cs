@@ -44,6 +44,11 @@ namespace ACE.Physics.Common
         public double CurrentTime { get; set; }
 
         /// <summary>
+        /// The world time at which objects last stepped.
+        /// </summary>
+        public double LastUpdate => lastUpdate;
+
+        /// <summary>
         /// Whether landblocks grow their scenery: the trees and rocks that the terrain places.
         /// </summary>
         public bool UseSceneFiles { get; set; } = true;

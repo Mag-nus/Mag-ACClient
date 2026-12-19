@@ -10,6 +10,37 @@ using Mag_ACClient.Assets;
 namespace Mag_ACClient.Render
 {
     /// <summary>
+    /// Camera reference origin decomposed into exact integer landblock coordinates plus cell-local offset [0..192),
+    /// keeping all GPU vertex and matrix math near the origin so float32 never loses precision at large Dereth world coordinates.
+    /// </summary>
+    public readonly record struct RenderOrigin(int BlockX, int BlockY, Vector3 Local)
+    {
+        public const float BlockLength = TerrainBuilder.BlockLength;
+
+        public static RenderOrigin FromCell(uint cellId, Vector3 local) =>
+            new RenderOrigin((int)(cellId >> 24), (int)(cellId >> 16 & 0xFFu), local);
+
+        public static RenderOrigin FromWorld(Vector3 world)
+        {
+            var bx = (int)MathF.Floor(world.X / BlockLength);
+            var by = (int)MathF.Floor(world.Y / BlockLength);
+            return new RenderOrigin(bx, by, new Vector3(world.X - bx * BlockLength, world.Y - by * BlockLength, world.Z));
+        }
+
+        public Vector3 BlockOffset(int blockX, int blockY) =>
+            new Vector3((blockX - BlockX) * BlockLength - Local.X, (blockY - BlockY) * BlockLength - Local.Y, -Local.Z);
+
+        public Vector3 ToRelative(int blockX, int blockY, Vector3 local) =>
+            new Vector3((blockX - BlockX) * BlockLength + (local.X - Local.X), (blockY - BlockY) * BlockLength + (local.Y - Local.Y), local.Z - Local.Z);
+
+        public Vector3 ToRelative(uint cellId, Vector3 local) =>
+            ToRelative((int)(cellId >> 24), (int)(cellId >> 16 & 0xFFu), local);
+
+        public Vector3 ToRelativeWorld(Vector3 world) =>
+            new Vector3((world.X - BlockX * BlockLength) - Local.X, (world.Y - BlockY * BlockLength) - Local.Y, world.Z - Local.Z);
+    }
+
+    /// <summary>
     /// Draws the static objects of the landblocks (placed objects and buildings): one vertex buffer per surface and landblock, lit per vertex like the ground
     /// and fogged the same way, opaque surfaces first and then the translucent ones.
     /// </summary>
@@ -27,6 +58,7 @@ uniform vec3 uSunColor;
 uniform vec3 uAmbient;
 uniform vec2 uFogRange;
 uniform vec2 uUvOffset;
+uniform bool uForceFarDepth;
 uniform bool uUseSun;
 uniform int uLightCount;
 uniform vec3 uLightPos[32];
@@ -66,6 +98,8 @@ void main()
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
     gl_Position = uViewProj * vec4(world, 1.0);
+    if (uForceFarDepth)
+        gl_Position.z = gl_Position.w * 0.999999;
 }";
 
         private const string FragmentShader = @"#version 330 core
@@ -119,6 +153,7 @@ void main()
         private sealed class AnimatedEntry
         {
             public int Version;
+            public bool IsLocalPlayer;
             public AnimatedPartEntry[] Parts;
         }
 
@@ -137,9 +172,17 @@ void main()
             public readonly Dictionary<int, (uint Vao, uint Vbo, int Count)> PortalMeshes = new Dictionary<int, (uint, uint, int)>();
         }
 
+        private sealed class UploadedBlockBuildings
+        {
+            public BlockBuildingScene Scene;
+            public readonly Dictionary<uint, UploadedIndoorCell> Cells = new Dictionary<uint, UploadedIndoorCell>();
+            public readonly List<(OutdoorBuildingPortal Portal, uint Vao, uint Vbo, int Count)> Portals = new List<(OutdoorBuildingPortal, uint, uint, int)>();
+        }
+
         private const uint StarLayerModelId = 0x010015EF;
         private const float ViewerLightRange = 15f;
         private const float ViewerLightFalloff = ViewerLightRange / 1.3f;
+        private const int MaxActiveLights = 8;
 
         private readonly GL gl;
         private readonly bool trilinear;
@@ -147,7 +190,10 @@ void main()
         private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
         private readonly Dictionary<uint, UploadedIndoorCell> uploadedIndoorCells = new Dictionary<uint, UploadedIndoorCell>();
+        private readonly Dictionary<(int X, int Y), UploadedBlockBuildings> uploadedBlockBuildings = new Dictionary<(int X, int Y), UploadedBlockBuildings>();
+        private readonly HashSet<uint> outdoorBuildingCellIds = new HashSet<uint>();
         private readonly List<Draw> skyDraws = new List<Draw>();
+        private readonly List<(uint ModelId, int Start, int Count)> skyPieceRanges = new List<(uint, int, int)>();
         private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
         private readonly List<DynamicObject> staticDynamicObjects = new List<DynamicObject>();
         private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
@@ -160,11 +206,15 @@ void main()
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
-        private readonly Dictionary<ObjectSurface, uint> textures = new Dictionary<ObjectSurface, uint>();
+        private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount)> textures = new Dictionary<ObjectSurface, (uint, int)>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
         private readonly Dictionary<uint, Vector2> texVelocities = new Dictionary<uint, Vector2>();
         private readonly List<PointLight> staticPointLights = new List<PointLight>();
         private readonly List<PointLight> pointLights = new List<PointLight>();
+        private readonly List<(PointLight Light, float DistSq)> lightScratch = new List<(PointLight, float)>();
+        private readonly List<PointLight> activeLightBuffer = new List<PointLight>(MaxActiveLights);
+        private int viewerIndoorBlockX;
+        private int viewerIndoorBlockY;
 
         public void SetPointLights(IEnumerable<PointLight> lights)
         {
@@ -287,11 +337,103 @@ void main()
         }
 
         /// <summary>
+        /// Uploads and replaces the portal-clipped building interiors belonging to one outdoor landblock.
+        /// </summary>
+        public void SetBlockBuildings(int blockX, int blockY, BlockBuildingScene scene, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            RemoveBlockBuildings(blockX, blockY);
+            if (scene == null || scene.Portals.Count == 0 || scene.Cells.Count == 0)
+                return;
+
+            var uploaded = new UploadedBlockBuildings { Scene = scene };
+            foreach (var (cellId, cell) in scene.Cells)
+            {
+                var cellGpu = new UploadedIndoorCell();
+                foreach (var d in cell.Draws)
+                {
+                    var created = CreateDraw(d, null);
+                    if (created != null)
+                        cellGpu.Draws.Add(created);
+                }
+
+                foreach (var obj in cell.DynamicObjects)
+                {
+                    cellGpu.DynamicObjects.Add(obj);
+                    RegisterSharedGfx(obj, buildGfx);
+                }
+
+                cellGpu.Lights.AddRange(cell.Lights);
+                uploaded.Cells[cellId] = cellGpu;
+                outdoorBuildingCellIds.Add(cellId);
+            }
+
+            foreach (var portal in scene.Portals)
+            {
+                if (portal.WorldVertices == null || portal.WorldVertices.Length < 3)
+                    continue;
+
+                var mesh = UploadPortalPolygon(portal.WorldVertices);
+                if (mesh.Count > 0)
+                    uploaded.Portals.Add((portal, mesh.Vao, mesh.Vbo, mesh.Count));
+            }
+
+            if (uploaded.Portals.Count == 0)
+            {
+                DeleteBlockBuildings(uploaded);
+                RebuildOutdoorBuildingCellIds();
+                return;
+            }
+
+            uploadedBlockBuildings[(blockX, blockY)] = uploaded;
+        }
+
+        /// <summary>
+        /// Frees all GPU buffers belonging to a landblock's outdoor building interiors.
+        /// </summary>
+        public void RemoveBlockBuildings(int blockX, int blockY)
+        {
+            if (!uploadedBlockBuildings.Remove((blockX, blockY), out var old))
+                return;
+
+            DeleteBlockBuildings(old);
+            RebuildOutdoorBuildingCellIds();
+        }
+
+        /// <summary>
+        /// True when <paramref name="cellId"/> belongs to a resident outdoor building interior rendered through doorway portals.
+        /// </summary>
+        public bool ContainsOutdoorBuildingCell(uint cellId) => cellId != 0 && outdoorBuildingCellIds.Contains(cellId);
+
+        private void DeleteBlockBuildings(UploadedBlockBuildings uploaded)
+        {
+            foreach (var cell in uploaded.Cells.Values)
+                DeleteDraws(cell.Draws);
+            foreach (var (_, vao, vbo, _) in uploaded.Portals)
+            {
+                gl.DeleteVertexArray(vao);
+                gl.DeleteBuffer(vbo);
+            }
+        }
+
+        private void RebuildOutdoorBuildingCellIds()
+        {
+            outdoorBuildingCellIds.Clear();
+            foreach (var block in uploadedBlockBuildings.Values)
+                foreach (var cellId in block.Cells.Keys)
+                    outdoorBuildingCellIds.Add(cellId);
+        }
+
+        /// <summary>
         /// Replaces the viewer's resident indoor scene with per-cell GPU meshes, portal depth-stamp polygons, dynamic objects, and lights.
         /// </summary>
         public void SetViewerIndoorScene(IndoorScene scene, Func<uint, List<ObjectDraw>> buildGfx)
         {
             ClearUploadedIndoorCells();
+            if (scene != null)
+            {
+                viewerIndoorBlockX = (int)(scene.BlockPrefix >> 24);
+                viewerIndoorBlockY = (int)(scene.BlockPrefix >> 16 & 0xFFu);
+            }
 
             if (scene != null)
                 foreach (var (cellId, cell) in scene.Cells)
@@ -387,9 +529,55 @@ void main()
         {
             DeleteDraws(skyDraws);
             skyDraws.Clear();
+            skyPieceRanges.Clear();
             texVelocities.Clear();
             if (resetScroll)
                 texTotals.Clear();
+        }
+
+        /// <summary>
+        /// Updates per-piece sky parameters in place when the active sky model sequence matches the currently uploaded buffers, avoiding GPU buffer churn.
+        /// </summary>
+        public bool TryUpdateSkyPieces(IReadOnlyList<SkyPiece> pieces)
+        {
+            if (pieces == null || pieces.Count != skyPieceRanges.Count)
+                return false;
+
+            for (var i = 0; i < pieces.Count; i++)
+                if (pieces[i].ModelId != skyPieceRanges[i].ModelId)
+                    return false;
+
+            texVelocities.Clear();
+            for (var i = 0; i < pieces.Count; i++)
+            {
+                var piece = pieces[i];
+                var (_, start, count) = skyPieceRanges[i];
+                for (var j = 0; j < count; j++)
+                    skyDraws[start + j].Piece = piece;
+
+                if (piece.TexVelocity != Vector2.Zero)
+                {
+                    texTotals.TryAdd(piece.ModelId, Vector2.Zero);
+                    texVelocities[piece.ModelId] = piece.TexVelocity;
+                }
+            }
+
+            return true;
+        }
+
+        public void BeginSkyPiece(uint modelId)
+        {
+            skyPieceRanges.Add((modelId, skyDraws.Count, 0));
+        }
+
+        public void EndSkyPiece()
+        {
+            if (skyPieceRanges.Count == 0)
+                return;
+
+            var last = skyPieceRanges.Count - 1;
+            var (modelId, start, _) = skyPieceRanges[last];
+            skyPieceRanges[last] = (modelId, start, skyDraws.Count - start);
         }
 
         private void RebuildBlockLists()
@@ -415,6 +603,16 @@ void main()
             {
                 gl.DeleteVertexArray(draw.Vao);
                 gl.DeleteBuffer(draw.Vbo);
+                if (draw.Surface != null && textures.TryGetValue(draw.Surface, out var texEntry))
+                {
+                    if (texEntry.RefCount <= 1)
+                    {
+                        gl.DeleteTexture(texEntry.Handle);
+                        textures.Remove(draw.Surface);
+                    }
+                    else
+                        textures[draw.Surface] = (texEntry.Handle, texEntry.RefCount - 1);
+                }
             }
         }
 
@@ -444,12 +642,14 @@ void main()
         /// <summary>
         /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with dynamic retail DIDDegrade LOD selection, billboard alignment, and per-particle transparency.
         /// </summary>
-        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null)
+        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null, RenderOrigin? cameraOrigin = null)
         {
             if (animatedBuilder == null || emitters == null)
                 return;
 
-            var batch = new List<(uint GfxId, int Mode, bool Indoor, ParticleInstance Particle, Vector3 Target, float DistSq)>();
+            var eyePos = cameraOrigin.HasValue ? Vector3.Zero : eye;
+            var cellOriginLocal = cameraOrigin?.Local ?? Vector3.Zero;
+            var batch = new List<(uint GfxId, int Mode, bool Indoor, Vector3 RenderPos, Quaternion Orientation, float Scale, float Trans, Vector3 Target, float DistSq)>();
             foreach (var emitter in emitters)
             {
                 if (filter != null && !filter(emitter))
@@ -468,11 +668,12 @@ void main()
                     if (p.CurrentTrans >= 1f)
                         continue;
 
-                    var (band, target) = SelectDegradeBand(bands, p.WorldOrigin, eye, p.CurrentScale, emitter.Indoor);
+                    var renderPos = cameraOrigin.HasValue ? cameraOrigin.Value.ToRelativeWorld(p.WorldOrigin) : p.WorldOrigin;
+                    var (band, target) = SelectDegradeBand(bands, renderPos, eyePos, p.CurrentScale, emitter.Indoor, cellOriginLocal);
                     if (band.GfxId == 0)
                         continue;
 
-                    batch.Add((band.GfxId, band.Mode, emitter.Indoor, p, target, Vector3.DistanceSquared(p.WorldOrigin, eye)));
+                    batch.Add((band.GfxId, band.Mode, emitter.Indoor, renderPos, p.WorldOrientation, p.CurrentScale, p.CurrentTrans, target, Vector3.DistanceSquared(renderPos, eyePos)));
                 }
             }
 
@@ -480,20 +681,20 @@ void main()
                 return;
 
             batch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
-            Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly);
+            Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly, cameraOrigin: cameraOrigin);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
 
-            foreach (var (gfxId, mode, indoor, p, target, _) in batch)
+            foreach (var (gfxId, mode, indoor, renderPos, orientation, scale, trans, target, _) in batch)
             {
                 if (!sharedGfxDraws.TryGetValue(gfxId, out var meshDraws) || meshDraws.Count == 0)
                     continue;
 
-                var model = BuildBillboardMatrix(p.WorldOrigin, p.WorldOrientation, new Vector3(p.CurrentScale), mode, target);
+                var model = BuildBillboardMatrix(renderPos, orientation, new Vector3(scale), mode, target);
                 gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
-                var alpha = Math.Clamp(1f - p.CurrentTrans, 0f, 1f);
+                var alpha = Math.Clamp(1f - trans, 0f, 1f);
                 foreach (var draw in meshDraws)
                 {
                     draw.Indoor = indoor;
@@ -615,8 +816,17 @@ void main()
             Attribute(1, 3, 3, stride);
             Attribute(2, 2, 6, stride);
 
-            if (!textures.TryGetValue(draw.Surface, out var texture))
-                textures[draw.Surface] = texture = Upload(draw.Surface);
+            uint texture;
+            if (textures.TryGetValue(draw.Surface, out var texEntry))
+            {
+                texture = texEntry.Handle;
+                textures[draw.Surface] = (texture, texEntry.RefCount + 1);
+            }
+            else
+            {
+                texture = Upload(draw.Surface);
+                textures[draw.Surface] = (texture, 1);
+            }
 
             return new Draw { Vao = vao, Vbo = vbo, Count = draw.VertexCount, Surface = draw.Surface, Texture = texture, Piece = piece, Indoor = draw.Indoor };
         }
@@ -642,12 +852,12 @@ void main()
         /// <summary>
         /// The sky objects drawn either before (<paramref name="after"/> = false) or after (<paramref name="after"/> = true) the landscape, without depth.
         /// </summary>
-        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after)
+        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after, RenderOrigin? cameraOrigin = null)
         {
             if (skyDraws.Count == 0)
                 return;
 
-            Begin(viewProjection, eye, sky, true);
+            Begin(viewProjection, eye, sky, true, cameraOrigin: cameraOrigin);
             gl.Disable(EnableCap.DepthTest);
             // Retail GameSky::Draw keeps back-face culling enabled so dual-winding cloud meshes never double-blend.
             gl.Enable(EnableCap.CullFace);
@@ -668,19 +878,93 @@ void main()
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             DrawList(draws, false, null);
-            DrawDynamic(dynamicObjects, false, eye);
+            DrawDynamic(dynamicObjects, false);
             DrawAnimatedList(staticAnimatedObjects, false, animatedFilter);
             DrawAnimatedList(animatedObjects, false, animatedFilter);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
             DrawList(draws, true, null);
-            DrawDynamic(dynamicObjects, true, eye);
+            DrawDynamic(dynamicObjects, true);
             DrawAnimatedList(staticAnimatedObjects, true, animatedFilter);
             DrawAnimatedList(animatedObjects, true, animatedFilter);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
+        }
+
+        public void RenderOutdoorStaticOpaque(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky, Func<AnimatedObject, bool> animatedFilter = null, Vector4[] frustumPlanes = null)
+        {
+            if (draws.Count == 0 && dynamicObjects.Count == 0 && staticAnimatedObjects.Count == 0)
+                return;
+
+            Begin(viewProjection, Vector3.Zero, sky, false, false, cameraOrigin: cameraOrigin);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            DrawOutdoorStaticBuckets(false);
+            DrawDynamic(dynamicObjects, false);
+            DrawAnimatedList(staticAnimatedObjects, false, animatedFilter, frustumPlanes);
+            gl.Disable(EnableCap.CullFace);
+        }
+
+        public void RenderOutdoorDynamicOpaque(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky, Func<AnimatedObject, bool> animatedFilter = null, Vector4[] frustumPlanes = null)
+        {
+            if (animatedObjects.Count == 0)
+                return;
+
+            Begin(viewProjection, Vector3.Zero, sky, false, false, cameraOrigin: cameraOrigin);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            DrawAnimatedList(animatedObjects, false, animatedFilter, frustumPlanes);
+            gl.Disable(EnableCap.CullFace);
+        }
+
+        public void RenderOutdoorTranslucent(Matrix4x4 viewProjection, RenderOrigin cameraOrigin, SkyState sky, Func<AnimatedObject, bool> animatedFilter = null, Vector4[] frustumPlanes = null)
+        {
+            if (draws.Count == 0 && dynamicObjects.Count == 0 && animatedObjects.Count == 0 && staticAnimatedObjects.Count == 0)
+                return;
+
+            Begin(viewProjection, Vector3.Zero, sky, false, false, cameraOrigin: cameraOrigin);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            DrawOutdoorStaticBuckets(true);
+            DrawDynamic(dynamicObjects, true);
+            DrawAnimatedList(staticAnimatedObjects, true, animatedFilter, frustumPlanes);
+            DrawAnimatedList(animatedObjects, true, animatedFilter, frustumPlanes);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+            gl.Disable(EnableCap.CullFace);
+        }
+
+        private void DrawOutdoorStaticBuckets(bool translucent)
+        {
+            if (staticDraws.Count > 0)
+            {
+                var staticModel = cameraRelative ? Matrix4x4.CreateTranslation(renderOrigin.ToRelativeWorld(Vector3.Zero)) : Matrix4x4.Identity;
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&staticModel);
+                DrawList(staticDraws, translucent, null);
+            }
+
+            foreach (var ((bx, by), bucket) in blockBuckets)
+            {
+                if (bucket.Draws.Count == 0)
+                    continue;
+
+                var model = cameraRelative ? Matrix4x4.CreateTranslation(renderOrigin.BlockOffset(bx, by)) : Matrix4x4.Identity;
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
+                DrawList(bucket.Draws, translucent, null);
+            }
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+        }
+
+        public void ClearPortalTunnel()
+        {
+            portalTunnelObject = null;
+            PruneAnimatedCache();
         }
 
         /// <summary>
@@ -691,6 +975,21 @@ void main()
             previewCharacterObject = null;
             previewBackgroundObject = null;
             PruneAnimatedCache();
+        }
+
+        /// <summary>
+        /// Right-handed OpenGL perspective projection mapping [near, far] to NDC [-1, +1] (full depth buffer precision).
+        /// </summary>
+        public static Matrix4x4 CreateOpenGlPerspective(float fovY, float aspect, float near, float far)
+        {
+            var yScale = 1f / MathF.Tan(fovY * 0.5f);
+            var xScale = yScale / aspect;
+            var range = near - far;
+            return new Matrix4x4(
+                xScale, 0f, 0f, 0f,
+                0f, yScale, 0f, 0f,
+                0f, 0f, (far + near) / range, -1f,
+                0f, 0f, 2f * far * near / range, 0f);
         }
 
         /// <summary>
@@ -705,7 +1004,7 @@ void main()
             previewBackgroundObject = background;
 
             var view = Matrix4x4.CreateLookAt(cameraPos, cameraPos + Vector3.UnitY, Vector3.UnitZ);
-            var proj = Matrix4x4.CreatePerspectiveFieldOfView(vfovRadians, Math.Max(0.1f, aspect), 0.1f, 200f);
+            var proj = CreateOpenGlPerspective(vfovRadians, Math.Max(0.1f, aspect), 0.1f, 200f);
             var viewProj = view * proj;
             var previewSky = new SkyState
             {
@@ -719,7 +1018,7 @@ void main()
             };
 
             var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, headingDegrees * (MathF.PI / 180f));
-            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false);
+            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>());
             gl.Enable(EnableCap.DepthTest);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
@@ -739,33 +1038,37 @@ void main()
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            gl.Uniform1(Location("uForceFarDepth"), 0);
         }
 
         /// <summary>
-        /// Draws the 3D retail Portal Space tunnel (0x02000306 / 0x030005AC) using retail's CreatureMode camera at (0.24, -2.7, 0.88) looking +Y.
+        /// Draws the 3D retail Portal Space tunnel (0x02000306 / 0x030005AC) using retail's CreatureMode camera at (0.24, -2.7, 0.88) looking +Y,
+        /// rolled by <paramref name="rollDegrees"/> around +Y with retail CreatureMode directional light (0.3, -1.9, 0.65) intensity 2.0.
         /// </summary>
-        public void RenderPortalTunnel(AnimatedObject tunnel, float vfovRadians, float aspect)
+        public void RenderPortalTunnel(AnimatedObject tunnel, float vfovRadians, float aspect, float zNear = 0.1f, float rollDegrees = 0f)
         {
             if (tunnel == null || animatedBuilder == null)
                 return;
 
             portalTunnelObject = tunnel;
             var eyePos = new Vector3(0.24f, -2.7f, 0.88f);
-            var view = Matrix4x4.CreateLookAt(eyePos, eyePos + Vector3.UnitY, Vector3.UnitZ);
-            var proj = Matrix4x4.CreatePerspectiveFieldOfView(vfovRadians, aspect, 0.1f, 2000f);
+            var rollRad = rollDegrees * (MathF.PI / 180f);
+            var up = new Vector3(-MathF.Sin(rollRad), 0f, MathF.Cos(rollRad));
+            var view = Matrix4x4.CreateLookAt(eyePos, eyePos + Vector3.UnitY, up);
+            var proj = CreateOpenGlPerspective(vfovRadians, aspect, MathF.Max(0.0002f, zNear), 2000f);
             var viewProj = view * proj;
             var portalSky = new SkyState
             {
-                AmbientLevel = 1f,
+                AmbientLevel = 0.3f,
                 AmbientColor = Vector3.One,
-                SunVector = Vector3.Zero,
-                SunColor = Vector3.Zero,
+                SunVector = Vector3.Normalize(new Vector3(0.3f, -1.9f, 0.65f)) * 2f,
+                SunColor = Vector3.One,
                 FogStart = 0f,
                 FogEnd = 0f,
                 FogColor = Vector3.Zero
             };
 
-            Begin(viewProj, eyePos, portalSky, skyPass: true, indoorOnly: false);
+            Begin(viewProj, eyePos, portalSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>());
             gl.Disable(EnableCap.CullFace);
             DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: false);
 
@@ -778,6 +1081,7 @@ void main()
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            gl.Uniform1(Location("uForceFarDepth"), 0);
         }
 
         /// <summary>
@@ -786,7 +1090,7 @@ void main()
         /// </summary>
         public void RenderViewerIndoorScene(
             Matrix4x4 viewProjection,
-            Vector3 eye,
+            RenderOrigin cameraOrigin,
             SkyState sky,
             SkyState indoorFog,
             bool indoorOnly,
@@ -816,7 +1120,8 @@ void main()
                 if (uploadedIndoorCells.TryGetValue(cellId, out var cell))
                     pvsLights.AddRange(cell.Lights);
 
-            Begin(viewProjection, eye, indoorSky, false, indoorOnly, pvsLights, includeViewerLight: true);
+            Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin);
+            var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY));
 
             // Retail PView::DrawCells: after clearing depth for a SeenOutside interior, stamp visible outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
             if (!indoorOnly && visibility.VisibleOutsidePortals.Count > 0)
@@ -827,6 +1132,7 @@ void main()
                 gl.Disable(EnableCap.Blend);
                 gl.Uniform1(Location("uClip"), 0);
                 gl.Uniform1(Location("uAlpha"), 1f);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
                 gl.Enable(EnableCap.ScissorTest);
 
                 foreach (var (cellId, portal, clipRect) in visibility.VisibleOutsidePortals)
@@ -843,6 +1149,10 @@ void main()
                 gl.ColorMask(true, true, true, true);
             }
 
+            var cellRects = new Dictionary<uint, ScreenRect>(visibility.VisibleCells.Count);
+            foreach (var (cellId, rect) in visibility.VisibleCells)
+                cellRects[cellId] = rect;
+
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.ScissorTest);
@@ -855,14 +1165,14 @@ void main()
                     continue;
 
                 ApplyScissor(rect, viewportW, viewportH);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
                 DrawList(cell.Draws, false, null);
-                DrawDynamic(cell.DynamicObjects, false, eye);
+                DrawDynamic(cell.DynamicObjects, false);
             }
 
-            gl.Disable(EnableCap.ScissorTest);
-            Func<AnimatedObject, bool> pvsAnimFilter = obj => obj.Indoor && (obj.CellId == 0 || visibility.ContainsCell(obj.CellId));
-            DrawAnimatedList(staticAnimatedObjects, false, pvsAnimFilter);
-            DrawAnimatedList(animatedObjects, false, pvsAnimFilter);
+            Func<AnimatedObject, bool> pvsAnimFilter = obj => obj.Indoor && (obj.CellId == 0 || cellRects.ContainsKey(obj.CellId));
+            DrawIndoorAnimatedList(staticAnimatedObjects, false, pvsAnimFilter, cellRects, viewportW, viewportH);
+            DrawIndoorAnimatedList(animatedObjects, false, pvsAnimFilter, cellRects, viewportW, viewportH);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
@@ -875,19 +1185,224 @@ void main()
                     continue;
 
                 ApplyScissor(rect, viewportW, viewportH);
+                gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
                 DrawList(cell.Draws, true, null);
-                DrawDynamic(cell.DynamicObjects, true, eye);
+                DrawDynamic(cell.DynamicObjects, true);
             }
 
+            DrawIndoorAnimatedList(staticAnimatedObjects, true, pvsAnimFilter, cellRects, viewportW, viewportH);
+            DrawIndoorAnimatedList(animatedObjects, true, pvsAnimFilter, cellRects, viewportW, viewportH);
             gl.Disable(EnableCap.ScissorTest);
-            DrawAnimatedList(staticAnimatedObjects, true, pvsAnimFilter);
-            DrawAnimatedList(animatedObjects, true, pvsAnimFilter);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
 
             if (indoorEmitters != null)
-                RenderParticles(indoorEmitters, viewProjection, eye, indoorSky, indoorOnly, e => e.Indoor && (e.CellId == 0 || visibility.ContainsCell(e.CellId)), pvsLights);
+                RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, indoorOnly, e => e.Indoor && (e.CellId == 0 || visibility.ContainsCell(e.CellId)), pvsLights, cameraOrigin);
+        }
+
+        /// <summary>
+        /// Draws exterior buildings' interior EnvCells strictly through their visible doorway/window portals using stencil masking and
+        /// retail's far-plane depth reset inside each visible opening, preventing coplanar z-fighting with exterior building shells and terrain.
+        /// </summary>
+        public void RenderOutdoorBuildingInteriors(
+            Matrix4x4 viewProjection,
+            RenderOrigin cameraOrigin,
+            SkyState sky,
+            SkyState indoorFog,
+            int viewportW,
+            int viewportH,
+            IReadOnlySet<uint> skipCells = null,
+            IEnumerable<ParticleEmitter> indoorEmitters = null)
+        {
+            if (uploadedBlockBuildings.Count == 0 || viewportW <= 0 || viewportH <= 0)
+                return;
+
+            const float PlaneBand = 0.0002f;
+            const float MaxPortalDistanceSq = 192f * 192f;
+
+            var fogState = indoorFog ?? sky;
+            var indoorSky = new SkyState
+            {
+                AmbientLevel = sky.AmbientLevel,
+                AmbientColor = sky.AmbientColor,
+                SunVector = sky.SunVector,
+                SunColor = sky.SunColor,
+                FogStart = fogState.FogStart,
+                FogEnd = fogState.FogEnd,
+                FogColor = fogState.FogColor
+            };
+
+            var stencilRef = 0;
+            var usedStencil = false;
+            var pvsLights = new List<PointLight>();
+            var visibleBuildings = new Dictionary<int, (List<(uint Vao, int Count, ScreenRect Clip)> Portals, ScreenRect UnionClip, List<uint> CellOrder, Dictionary<uint, ScreenRect> CellRects)>();
+
+            foreach (var ((bx, by), block) in uploadedBlockBuildings)
+            {
+                var viewerInBlock = new Vector3((cameraOrigin.BlockX - bx) * RenderOrigin.BlockLength + cameraOrigin.Local.X, (cameraOrigin.BlockY - by) * RenderOrigin.BlockLength + cameraOrigin.Local.Y, cameraOrigin.Local.Z);
+                var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(bx, by));
+                var blockViewProj = blockModel * viewProjection;
+
+                visibleBuildings.Clear();
+                foreach (var (portal, vao, _, count) in block.Portals)
+                {
+                    if (skipCells != null && skipCells.Contains(portal.OtherCellId))
+                        continue;
+                    if (Vector3.DistanceSquared(viewerInBlock, portal.Center) > MaxPortalDistanceSq)
+                        continue;
+
+                    var dist = Vector3.Dot(viewerInBlock, portal.PlaneNormal) + portal.PlaneD;
+                    if (portal.OutgoingFromPositiveSide ? dist <= PlaneBand : dist >= -PlaneBand)
+                        continue;
+
+                    var clipped = PortalVisibility.ProjectPolygonNdc(portal.WorldVertices, in blockViewProj);
+                    if (clipped.IsEmpty)
+                        continue;
+
+                    var vis = PortalVisibility.ComputeFromEntry(
+                        block.Scene.Cells,
+                        block.Scene.BlockPrefix,
+                        portal.OtherCellId,
+                        portal.OtherPortalIndex,
+                        portal.StabCells,
+                        clipped,
+                        viewerInBlock,
+                        in blockViewProj);
+                    if (vis.VisibleCells.Count == 0)
+                        continue;
+
+                    if (!visibleBuildings.TryGetValue(portal.BuildingIndex, out var group))
+                        group = (new List<(uint, int, ScreenRect)>(), ScreenRect.Empty, new List<uint>(), new Dictionary<uint, ScreenRect>());
+
+                    group.Portals.Add((vao, count, clipped));
+                    group.UnionClip = group.UnionClip.Union(clipped);
+                    foreach (var (cellId, rect) in vis.VisibleCells)
+                    {
+                        if (group.CellRects.TryGetValue(cellId, out var existing))
+                            group.CellRects[cellId] = existing.Union(rect);
+                        else
+                        {
+                            group.CellRects[cellId] = rect;
+                            group.CellOrder.Add(cellId);
+                        }
+                    }
+                    visibleBuildings[portal.BuildingIndex] = group;
+                }
+
+                // Group openings per building so Pass B resets depth once across all visible doorways/windows without clobbering sibling portals.
+                foreach (var group in visibleBuildings.Values)
+                {
+                    if (++stencilRef > 255)
+                    {
+                        gl.Disable(EnableCap.ScissorTest);
+                        gl.StencilMask(0xFF);
+                        gl.Clear(ClearBufferMask.StencilBufferBit);
+                        stencilRef = 1;
+                    }
+
+                    usedStencil = true;
+                    pvsLights.Clear();
+                    foreach (var cellId in group.CellOrder)
+                        if (block.Cells.TryGetValue(cellId, out var c))
+                            pvsLights.AddRange(c.Lights);
+
+                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin);
+                    gl.Enable(EnableCap.StencilTest);
+                    gl.Enable(EnableCap.ScissorTest);
+
+                    // Pass A: mark unoccluded pixels of all visible doorway/window openings of this building into stencil.
+                    gl.ColorMask(false, false, false, false);
+                    gl.DepthMask(false);
+                    gl.DepthFunc(DepthFunction.Lequal);
+                    gl.Disable(EnableCap.CullFace);
+                    gl.Disable(EnableCap.Blend);
+                    gl.Uniform1(Location("uClip"), 0);
+                    gl.Uniform1(Location("uAlpha"), 1f);
+                    gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
+                    gl.StencilMask(0xFF);
+                    gl.StencilFunc(StencilFunction.Always, stencilRef, 0xFF);
+                    gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Replace);
+                    foreach (var (vao, count, clip) in group.Portals)
+                    {
+                        ApplyScissor(clip, viewportW, viewportH);
+                        gl.BindVertexArray(vao);
+                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
+                    }
+
+                    // Pass B: reset depth to far plane (0.999999) inside visible opening pixels so outdoor terrain behind doorways never hides basements.
+                    gl.DepthMask(true);
+                    gl.DepthFunc(DepthFunction.Always);
+                    gl.StencilMask(0x00);
+                    gl.StencilFunc(StencilFunction.Equal, stencilRef, 0xFF);
+                    gl.StencilOp(StencilOp.Keep, StencilOp.Keep, StencilOp.Keep);
+                    gl.Uniform1(Location("uForceFarDepth"), 1);
+                    foreach (var (vao, count, clip) in group.Portals)
+                    {
+                        ApplyScissor(clip, viewportW, viewportH);
+                        gl.BindVertexArray(vao);
+                        gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)count);
+                    }
+                    gl.Uniform1(Location("uForceFarDepth"), 0);
+
+                    // Pass C: draw portal-clipped interior cells and indoor objects once inside the building's stenciled openings.
+                    gl.ColorMask(true, true, true, true);
+                    gl.DepthFunc(DepthFunction.Lequal);
+                    gl.Enable(EnableCap.CullFace);
+                    gl.CullFace(TriangleFace.Back);
+
+                    for (var i = group.CellOrder.Count - 1; i >= 0; i--)
+                    {
+                        var cellId = group.CellOrder[i];
+                        if (!block.Cells.TryGetValue(cellId, out var cell))
+                            continue;
+
+                        ApplyScissor(group.CellRects[cellId], viewportW, viewportH);
+                        gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
+                        DrawList(cell.Draws, false, null);
+                        DrawDynamic(cell.DynamicObjects, false);
+                    }
+
+                    ApplyScissor(group.UnionClip, viewportW, viewportH);
+                    Func<AnimatedObject, bool> portalAnimFilter = obj => obj.Indoor && obj.CellId != 0 && group.CellRects.ContainsKey(obj.CellId);
+                    DrawAnimatedList(staticAnimatedObjects, false, portalAnimFilter);
+                    DrawAnimatedList(animatedObjects, false, portalAnimFilter);
+
+                    gl.Enable(EnableCap.Blend);
+                    gl.DepthMask(false);
+                    for (var i = group.CellOrder.Count - 1; i >= 0; i--)
+                    {
+                        var cellId = group.CellOrder[i];
+                        if (!block.Cells.TryGetValue(cellId, out var cell))
+                            continue;
+
+                        ApplyScissor(group.CellRects[cellId], viewportW, viewportH);
+                        gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&blockModel);
+                        DrawList(cell.Draws, true, null);
+                        DrawDynamic(cell.DynamicObjects, true);
+                    }
+
+                    ApplyScissor(group.UnionClip, viewportW, viewportH);
+                    DrawAnimatedList(staticAnimatedObjects, true, portalAnimFilter);
+                    DrawAnimatedList(animatedObjects, true, portalAnimFilter);
+                    gl.DepthMask(true);
+                    gl.Disable(EnableCap.Blend);
+                    gl.Disable(EnableCap.CullFace);
+
+                    if (indoorEmitters != null)
+                        RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, e => e.Indoor && e.CellId != 0 && group.CellRects.ContainsKey(e.CellId), pvsLights, cameraOrigin);
+                }
+            }
+
+            if (usedStencil)
+            {
+                gl.Disable(EnableCap.ScissorTest);
+                gl.Disable(EnableCap.StencilTest);
+                gl.StencilMask(0xFF);
+                gl.DepthFunc(DepthFunction.Lequal);
+                gl.ColorMask(true, true, true, true);
+                gl.DepthMask(true);
+            }
         }
 
         private void ApplyScissor(in ScreenRect rect, int viewportW, int viewportH)
@@ -900,22 +1415,24 @@ void main()
         }
 
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
-        private static (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 worldOrigin, Vector3 eye, float scaleZ, bool indoor)
+        private static (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 renderOrigin, Vector3 eye, float scaleZ, bool indoor, Vector3 cellOriginOffset = default)
         {
-            const float degradeDistance = 50f;
-            const float bias = 1f;
+            const float DegradeDistance = 50f;
+            const float Bias = 1f;
 
             // Retail viewer_heading points away from the viewer (obj - eye) so billboard front faces (-Y) face the camera.
-            var fromEye = worldOrigin - eye;
+            var fromEye = renderOrigin - eye;
             var rawDist = fromEye.Length();
             var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
             if (!indoor)
             {
                 // Outdoors past 50 m, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
-                var dx = MathF.Floor(worldOrigin.X / 24f) * 24f + 12f - eye.X;
-                var dy = MathF.Floor(worldOrigin.Y / 24f) * 24f + 12f - eye.Y;
+                var worldLocalX = renderOrigin.X + cellOriginOffset.X;
+                var worldLocalY = renderOrigin.Y + cellOriginOffset.Y;
+                var dx = MathF.Floor(worldLocalX / 24f) * 24f + 12f - (eye.X + cellOriginOffset.X);
+                var dy = MathF.Floor(worldLocalY / 24f) * 24f + 12f - (eye.Y + cellOriginOffset.Y);
                 var d2d = MathF.Sqrt(dx * dx + dy * dy);
-                if (d2d > degradeDistance)
+                if (d2d > DegradeDistance)
                 {
                     rawDist = d2d;
                     target = new Vector3(dx / d2d, dy / d2d, 0f);
@@ -923,7 +1440,7 @@ void main()
             }
 
             var scaledDist = scaleZ > 0.001f ? rawDist / scaleZ : rawDist;
-            var d = MathF.Abs(scaledDist) - degradeDistance;
+            var d = MathF.Abs(scaledDist) - DegradeDistance;
             if (d < 0f)
                 d = 0f;
 
@@ -931,7 +1448,7 @@ void main()
             for (var i = 0; i < bands.Length; i++)
             {
                 var b = bands[i];
-                var threshold = bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * bias : b.IdealDist - (b.IdealDist - b.MaxDist) * bias;
+                var threshold = Bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * Bias : b.IdealDist - (b.IdealDist - b.MaxDist) * Bias;
                 if (d < threshold)
                 {
                     band = b;
@@ -942,18 +1459,22 @@ void main()
             return (band, target);
         }
 
-        private void DrawDynamic(List<DynamicObject> objects, bool translucent, Vector3 eye)
+        private void DrawDynamic(List<DynamicObject> objects, bool translucent)
         {
             if (objects.Count == 0)
                 return;
 
+            var cellOffset = cameraRelative ? renderOrigin.Local : Vector3.Zero;
             foreach (var obj in objects)
             {
-                var (band, target) = SelectDegradeBand(obj.Bands, obj.WorldOrigin, eye, obj.Scale.Z, obj.Indoor);
+                var pos = cameraRelative
+                    ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
+                    : obj.WorldOrigin;
+                var (band, target) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
                 if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
                     continue;
 
-                var model = BuildBillboardMatrix(obj.WorldOrigin, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
                 gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
                 foreach (var draw in meshDraws)
                 {
@@ -1015,12 +1536,15 @@ void main()
             return Matrix4x4.CreateScale(scale) * rot * Matrix4x4.CreateTranslation(origin);
         }
 
-        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false)
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null)
         {
+            cameraRelative = cameraOrigin.HasValue;
+            renderOrigin = cameraOrigin ?? default;
+            var shaderEye = cameraRelative ? Vector3.Zero : eye;
             var ambient = indoorOnly ? new Vector3(0.2f) : sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
             gl.UseProgram(program);
             gl.UniformMatrix4(Location("uViewProj"), 1, false, (float*)&viewProjection);
-            gl.Uniform3(Location("uEye"), eye.X, eye.Y, eye.Z);
+            gl.Uniform3(Location("uEye"), shaderEye.X, shaderEye.Y, shaderEye.Z);
             gl.Uniform3(Location("uSunVector"), indoorOnly ? 0f : sky.SunVector.X, indoorOnly ? 0f : sky.SunVector.Y, indoorOnly ? 0f : sky.SunVector.Z);
             gl.Uniform3(Location("uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(Location("uAmbient"), ambient.X, ambient.Y, ambient.Z);
@@ -1032,37 +1556,70 @@ void main()
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            gl.Uniform1(Location("uForceFarDepth"), 0);
             activeLightCount = 0;
             if (!skyPass)
             {
                 var sourceLights = overrideLights ?? pointLights;
-                var lights = new List<PointLight>();
+                activeLightBuffer.Clear();
                 if (indoorOnly || includeViewerLight)
-                    lights.Add(new PointLight
+                    activeLightBuffer.Add(new PointLight
                     {
-                        Position = eye + new Vector3(0f, 0f, 2f),
+                        Position = shaderEye + new Vector3(0f, 0f, 2f),
                         Color = Vector3.One,
                         Intensity = 2.25f,
                         Falloff = ViewerLightFalloff
                     });
-                lights.AddRange(sourceLights.OrderBy(l => Vector3.DistanceSquared(l.Position, eye)).Take(32 - lights.Count));
-                activeLightCount = lights.Count;
-                for (var i = 0; i < lights.Count; i++)
+
+                var remaining = MaxActiveLights - activeLightBuffer.Count;
+                if (remaining > 0 && sourceLights.Count > 0)
                 {
-                    gl.Uniform3(Location($"uLightPos[{i}]"), lights[i].Position.X, lights[i].Position.Y, lights[i].Position.Z);
-                    gl.Uniform3(Location($"uLightColor[{i}]"), lights[i].Color.X, lights[i].Color.Y, lights[i].Color.Z);
-                    gl.Uniform1(Location($"uLightIntensity[{i}]"), lights[i].Intensity);
-                    gl.Uniform1(Location($"uLightFalloff[{i}]"), lights[i].Falloff);
+                    lightScratch.Clear();
+                    for (var i = 0; i < sourceLights.Count; i++)
+                    {
+                        var l = sourceLights[i];
+                        var relPos = cameraRelative ? renderOrigin.ToRelativeWorld(l.Position) : l.Position;
+                        var distSq = Vector3.DistanceSquared(relPos, shaderEye);
+                        var maxRange = l.Falloff * 1.3f + 32f;
+                        if (distSq <= maxRange * maxRange)
+                            lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
+                    }
+                    lightScratch.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+                    var take = Math.Min(remaining, lightScratch.Count);
+                    for (var i = 0; i < take; i++)
+                        activeLightBuffer.Add(lightScratch[i].Light);
+                }
+
+                activeLightCount = activeLightBuffer.Count;
+                for (var i = 0; i < activeLightCount; i++)
+                {
+                    var light = activeLightBuffer[i];
+                    gl.Uniform3(Location($"uLightPos[{i}]"), light.Position.X, light.Position.Y, light.Position.Z);
+                    gl.Uniform3(Location($"uLightColor[{i}]"), light.Color.X, light.Color.Y, light.Color.Z);
+                    gl.Uniform1(Location($"uLightIntensity[{i}]"), light.Intensity);
+                    gl.Uniform1(Location($"uLightFalloff[{i}]"), light.Falloff);
                 }
             }
-            this.eye = eye;
+            this.eye = shaderEye;
         }
 
         private bool skyMode;
         private int activeLightCount;
         private Vector3 eye;
+        private bool cameraRelative;
+        private RenderOrigin renderOrigin;
 
-        private void DrawAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter = null)
+        private Vector3 ResolveAnimatedOrigin(AnimatedObject obj)
+        {
+            if (!cameraRelative)
+                return obj.WorldOrigin;
+
+            return obj.HasLocalOrigin
+                ? renderOrigin.ToRelative(obj.CellId, obj.LocalOrigin)
+                : renderOrigin.ToRelativeWorld(obj.WorldOrigin);
+        }
+
+        private void DrawIndoorAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter, Dictionary<uint, ScreenRect> cellRects, int viewportW, int viewportH)
         {
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
@@ -1072,12 +1629,58 @@ void main()
                 if (filter != null && !filter(obj))
                     continue;
 
-                DrawAnimatedObject(obj, obj.WorldOrigin, obj.WorldOrientation, translucent);
+                if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                {
+                    gl.Enable(EnableCap.ScissorTest);
+                    ApplyScissor(rect, viewportW, viewportH);
+                }
+                else
+                    gl.Disable(EnableCap.ScissorTest);
+
+                DrawAnimatedObject(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation, translucent);
             }
 
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            gl.Uniform1(Location("uForceFarDepth"), 0);
+        }
+
+        private void DrawAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter = null, Vector4[] frustumPlanes = null)
+        {
+            if (objects.Count == 0 || animatedBuilder == null)
+                return;
+
+            foreach (var obj in objects)
+            {
+                if (filter != null && !filter(obj))
+                    continue;
+
+                var rootOrigin = ResolveAnimatedOrigin(obj);
+                if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
+                    continue;
+
+                DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, translucent);
+            }
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.Uniform2(Location("uUvOffset"), 0f, 0f);
+            gl.Uniform1(Location("uForceFarDepth"), 0);
+        }
+
+        private static bool SphereInFrustum(Vector4[] planes, AnimatedObject obj, Vector3 rootOrigin)
+        {
+            var (center, radius) = obj.GetSelectionSphere(rootOrigin);
+            var pad = MathF.Max(radius, 1f) + 2f;
+            for (var i = 0; i < planes.Length; i++)
+            {
+                var p = planes[i];
+                var len = MathF.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z);
+                if (p.X * center.X + p.Y * center.Y + p.Z * center.Z + p.W < -pad * len)
+                    return false;
+            }
+            return true;
         }
 
         private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent)
@@ -1086,7 +1689,8 @@ void main()
             if (obj.NoDraw || hooks.NoDraw)
                 return;
 
-            var objTranslucency = Math.Clamp(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), 0f, 1f);
+            var localFadeTrans = 1f - Math.Clamp(obj.LocalFadeAlpha, 0f, 1f);
+            var objTranslucency = Math.Clamp(MathF.Max(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), localFadeTrans), 0f, 1f);
             if (objTranslucency >= 1f)
                 return;
 
@@ -1112,7 +1716,7 @@ void main()
                 {
                     var part = obj.Parts[i];
                     var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
-                    var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor);
+                    var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
                     if (band.GfxId == 0)
                         continue;
 
@@ -1170,7 +1774,7 @@ void main()
 
         private AnimatedEntry EnsureAnimatedEntry(AnimatedObject obj)
         {
-            if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion)
+            if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion && entry.IsLocalPlayer == obj.IsLocalPlayer)
                 return entry;
 
             if (entry != null)
@@ -1200,7 +1804,7 @@ void main()
                 parts[i] = new AnimatedPartEntry { DefaultDraws = list };
             }
 
-            entry = new AnimatedEntry { Version = obj.AppearanceVersion, Parts = parts };
+            entry = new AnimatedEntry { Version = obj.AppearanceVersion, IsLocalPlayer = obj.IsLocalPlayer, Parts = parts };
             animatedCache[obj] = entry;
             return entry;
         }
@@ -1231,6 +1835,8 @@ void main()
             var surface = draw.Surface;
             var piece = draw.Piece;
             if (skyAfter != null && piece != null && piece.After != skyAfter.Value)
+                return;
+            if (piece == null && surface.Alpha <= 0f)
                 return;
                 var flags = surface.Flags;
                 var alpha = surface.Alpha;
@@ -1331,7 +1937,7 @@ void main()
                 }
 
                 gl.Uniform1(Location("uUseSun"), draw.Indoor ? 0 : 1);
-                gl.Uniform1(Location("uLightCount"), draw.Indoor ? activeLightCount : 0);
+                gl.Uniform1(Location("uLightCount"), skyMode ? 0 : activeLightCount);
                 gl.Uniform1(Location("uBlackKey"), surface.BlackKey ? 1 : 0);
                 gl.Uniform1(Location("uAlpha"), alpha);
                 gl.Uniform1(Location("uClip"), alphaTest ? 1 : 0);
@@ -1392,6 +1998,10 @@ void main()
         public void Dispose()
         {
             ClearUploadedIndoorCells();
+            foreach (var block in uploadedBlockBuildings.Values)
+                DeleteBlockBuildings(block);
+            uploadedBlockBuildings.Clear();
+            outdoorBuildingCellIds.Clear();
             foreach (var draw in draws.Concat(skyDraws).Concat(sharedGfxDraws.Values.SelectMany(l => l)))
             {
                 gl.DeleteVertexArray(draw.Vao);
@@ -1401,8 +2011,9 @@ void main()
             foreach (var entry in animatedCache.Values)
                 DeleteAnimatedEntry(entry);
 
-            foreach (var texture in textures.Values)
-                gl.DeleteTexture(texture);
+            foreach (var texEntry in textures.Values)
+                gl.DeleteTexture(texEntry.Handle);
+            textures.Clear();
 
             gl.DeleteProgram(program);
         }

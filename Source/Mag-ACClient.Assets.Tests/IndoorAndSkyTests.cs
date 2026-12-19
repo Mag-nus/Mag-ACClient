@@ -258,6 +258,71 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsFalse(vis.SeesOutside);
         }
 
+        [TestMethod]
+        public void PortalVisibility_ComputeFromEntryRespectsAllowedStabCells()
+        {
+            const uint Block = 0xA9B40000u;
+            var roomA = new IndoorCellData { CellId = Block | 0x0100u };
+            var roomB = new IndoorCellData { CellId = Block | 0x0101u };
+            var roomC = new IndoorCellData { CellId = Block | 0x0102u };
+
+            roomA.Portals.Add(MakeQuadPortal(0, 0x0101, 0, true, true, -Vector3.UnitY,
+                new Vector3(-1f, 5f, 0f), new Vector3(1f, 5f, 0f), new Vector3(1f, 5f, 2f), new Vector3(-1f, 5f, 2f)));
+            roomB.Portals.Add(MakeQuadPortal(1, 0x0102, 0, true, true, -Vector3.UnitY,
+                new Vector3(-1f, 10f, 0f), new Vector3(1f, 10f, 0f), new Vector3(1f, 10f, 2f), new Vector3(-1f, 10f, 2f)));
+
+            var cells = new Dictionary<uint, IndoorCellData>
+            {
+                [roomA.CellId] = roomA,
+                [roomB.CellId] = roomB,
+                [roomC.CellId] = roomC
+            };
+
+            var eye = new Vector3(0f, 0f, 1f);
+            var viewProj = Matrix4x4.CreateLookAt(eye, eye + Vector3.UnitY, Vector3.UnitZ)
+                * Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2f, 1f, 0.1f, 100f);
+
+            var allowed = new HashSet<uint> { roomA.CellId, roomB.CellId };
+            var vis = PortalVisibility.ComputeFromEntry(cells, Block, roomA.CellId, -1, allowed, ScreenRect.Full, eye, in viewProj);
+            Assert.IsTrue(vis.ContainsCell(roomA.CellId));
+            Assert.IsTrue(vis.ContainsCell(roomB.CellId));
+            Assert.IsFalse(vis.ContainsCell(roomC.CellId), "Cells outside the building portal's stab list must not be traversed.");
+        }
+
+        [TestMethod]
+        public void BuildBlockBuildings_ExtractsHoltburgPortalsAndExcludesOutdoorEnvCells()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            var terrain = new TerrainBuilder();
+            var builder = new ObjectBuilder(terrain);
+            var outdoorDraws = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            foreach (var d in outdoorDraws)
+                Assert.IsFalse(d.Indoor, "Outdoor static block batch must not bake unclipped indoor EnvCell draws.");
+
+            var buildings = builder.BuildBlockBuildings(0xA9, 0xB4);
+            Assert.IsNotNull(buildings);
+            Assert.IsTrue(buildings.Portals.Count > 0, "Holtburg buildings must expose DrawingBSP portal openings.");
+            Assert.IsTrue(buildings.Cells.Count > 0, "Holtburg buildings must load their reachable EnvCells.");
+
+            var terrainBlock = terrain.Build(0xA9, 0xB4);
+            Assert.IsTrue(terrainBlock.Vertices.Length >= TerrainBlock.FloatsPerVertex);
+            for (var i = 0; i < terrainBlock.Vertices.Length; i += TerrainBlock.FloatsPerVertex)
+            {
+                Assert.IsTrue(terrainBlock.Vertices[i] >= 0f && terrainBlock.Vertices[i] <= TerrainBuilder.BlockLength);
+                Assert.IsTrue(terrainBlock.Vertices[i + 1] >= 0f && terrainBlock.Vertices[i + 1] <= TerrainBuilder.BlockLength);
+            }
+
+            var localOutdoorDraws = builder.Build(0xA9, 0xB4, includeEnvCells: false, localToBlock: true);
+            Assert.IsTrue(localOutdoorDraws.Count > 0);
+            Assert.IsTrue(localOutdoorDraws[0].Vertices[0] > -500f && localOutdoorDraws[0].Vertices[0] < 700f, "localToBlock draws must be landblock-local, not ~32,500 m world coords.");
+        }
+
         private static IndoorPortalPoly MakeQuadPortal(
             int portalIndex,
             ushort otherCellIndex,
@@ -283,6 +348,122 @@ namespace Mag_ACClient.Assets.Tests
                 PlaneD = -Vector3.Dot(n, v0),
                 Center = (v0 + v1 + v2 + v3) * 0.25f
             };
+        }
+
+        [TestMethod]
+        public void TeleportAnim_FollowsRetailTunnelSpinAndFovCollapseLifecycle()
+        {
+            var table = TeleportAnim.BuildLevelArray();
+            Assert.AreEqual(100, table.Length);
+            Assert.AreEqual(0, table[0]);
+            Assert.AreEqual(1024, table[99]);
+
+            Assert.IsFalse(TeleportAnim.InExitWindow(68));
+            Assert.IsTrue(TeleportAnim.InExitWindow(69));
+            Assert.IsTrue(TeleportAnim.InExitWindow(72));
+            Assert.IsTrue(TeleportAnim.InExitWindow(75));
+            Assert.IsFalse(TeleportAnim.InExitWindow(76));
+            Assert.IsFalse(TeleportAnim.InExitWindow(121));
+
+            var (collapsedFov, collapsedNear) = TeleportAnim.SetViewDistanceProjection(TeleportAnim.CollapsedViewDistance);
+            Assert.IsTrue(collapsedFov > 3.13f, $"Collapsed FOV should approach pi rad, got {collapsedFov}");
+            Assert.AreEqual(0.00025f, collapsedNear, 1e-6f);
+
+            var anim = new TeleportAnim(seed: 1);
+            var gameVdist = TeleportAnim.ViewDistanceFromFov(1.2736f);
+
+            // Enter tunnel while loading / teleporting.
+            anim.Update(0.0, new TeleportInputs { WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 1 });
+            Assert.AreEqual(TeleportAnimState.Tunnel, anim.State);
+            Assert.IsTrue(anim.PortalSpaceVisible);
+            Assert.IsTrue(anim.WorldHidden);
+            var enterEffects = anim.TakeEffects();
+            CollectionAssert.Contains(new List<TeleportEffect>(enterEffects), TeleportEffect.PlayEnterPortalSound);
+            CollectionAssert.Contains(new List<TeleportEffect>(enterEffects), TeleportEffect.StartPortalAnimation);
+
+            // Lateral camera roll spins during tunnel.
+            anim.Update(0.3, new TeleportInputs { WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 12 });
+            var angleMid = anim.RotationAngleDegrees;
+            Assert.IsTrue(angleMid > 0.0 && angleMid <= 360.0, $"Expected active portal roll angle, got {angleMid}");
+
+            // Once loading completes, enters TunnelContinue and waits >= 2.0 s before exit window.
+            anim.Update(1.0, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 40 });
+            Assert.AreEqual(TeleportAnimState.TunnelContinue, anim.State);
+            Assert.IsTrue(anim.PortalSpaceVisible);
+
+            anim.Update(2.5, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 72 });
+            Assert.AreEqual(TeleportAnimState.TunnelContinue, anim.State, "Must wait at least 2.0 s in TunnelContinue.");
+
+            anim.Update(3.05, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 72 });
+            Assert.AreEqual(TeleportAnimState.TunnelFadeOut, anim.State);
+            Assert.IsTrue(anim.PortalSpaceVisible);
+
+            // Halfway through TunnelFadeOut, view distance collapses below gameVdist.
+            anim.Update(3.55, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 92 });
+            Assert.IsNotNull(anim.ViewDistanceOverride);
+            Assert.IsTrue(anim.ViewDistanceOverride.Value < gameVdist && anim.ViewDistanceOverride.Value > TeleportAnim.CollapsedViewDistance);
+
+            // End of TunnelFadeOut switches to WorldFadeIn at collapsed FOV and plays exit sound.
+            anim.Update(4.1, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 114 });
+            Assert.AreEqual(TeleportAnimState.WorldFadeIn, anim.State);
+            Assert.IsFalse(anim.PortalSpaceVisible);
+            Assert.IsFalse(anim.WorldHidden);
+            var exitEffects = anim.TakeEffects();
+            CollectionAssert.Contains(new List<TeleportEffect>(exitEffects), TeleportEffect.PlayExitPortalSound);
+            CollectionAssert.Contains(new List<TeleportEffect>(exitEffects), TeleportEffect.ClearPortalAnimation);
+
+            // End of WorldFadeIn restores normal projection and clears override.
+            anim.Update(5.15, new TeleportInputs { WorldTeleportInProgress = false, GameViewDistance = gameVdist, PortalAnimFrame = 1 });
+            Assert.AreEqual(TeleportAnimState.Off, anim.State);
+            Assert.IsNull(anim.ViewDistanceOverride);
+            Assert.IsFalse(anim.TeleportInProgress);
+        }
+
+        [TestMethod]
+        public void TeleportAnim_LogOffStartsWithWorldFadeOutIntoTunnel()
+        {
+            var anim = new TeleportAnim(seed: 1);
+            var gameVdist = 1.35f;
+
+            anim.Update(0.0, new TeleportInputs { LogOffDue = true, WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 1 });
+            Assert.AreEqual(TeleportAnimState.WorldFadeOut, anim.State);
+            Assert.IsFalse(anim.PortalSpaceVisible);
+
+            anim.Update(1.05, new TeleportInputs { WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 1 });
+            Assert.AreEqual(TeleportAnimState.TunnelFadeIn, anim.State);
+
+            anim.Update(1.1, new TeleportInputs { WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 1 });
+            Assert.IsTrue(anim.PortalSpaceVisible);
+            Assert.IsTrue(anim.WorldHidden);
+
+            anim.Update(2.1, new TeleportInputs { WorldTeleportInProgress = true, GameViewDistance = gameVdist, PortalAnimFrame = 40 });
+            Assert.AreEqual(TeleportAnimState.Tunnel, anim.State);
+        }
+
+        [TestMethod]
+        public void AppearanceSpec_CompositePaletteAppliesExpandedEightColorSubPaletteRanges()
+        {
+            var baseColors = new uint[2048];
+            var skinColors = new uint[2048];
+            var hairColors = new uint[2048];
+            Array.Fill(baseColors, 0xFF111111u);
+            Array.Fill(skinColors, 0xFFDDAA88u);
+            Array.Fill(hairColors, 0xFFFFDD44u);
+
+            // Wire SubPaletteChange(Offset=0, Length=0x18) expands to FirstColor=0, ColorCount=192; hair (Offset=0x18, Length=8) -> 192..255.
+            var subs = new[]
+            {
+                new SubPaletteSpec(1, 0 * 8, 0x18 * 8),
+                new SubPaletteSpec(2, 0x18 * 8, 8 * 8)
+            };
+
+            var composite = AppearanceSpec.CompositePalette(baseColors, subs, id => id == 1 ? skinColors : hairColors);
+            Assert.IsNotNull(composite);
+            Assert.AreEqual(0xFFDDAA88u, composite[0]);
+            Assert.AreEqual(0xFFDDAA88u, composite[191]);
+            Assert.AreEqual(0xFFFFDD44u, composite[192]);
+            Assert.AreEqual(0xFFFFDD44u, composite[255]);
+            Assert.AreEqual(0xFF111111u, composite[256]);
         }
 
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)

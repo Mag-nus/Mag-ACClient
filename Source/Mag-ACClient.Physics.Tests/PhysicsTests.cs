@@ -453,6 +453,62 @@ namespace Mag_ACClient.Physics.Tests
             Assert.IsTrue(DatWorldCollision.IsIndoor(realizedCell));
         }
 
+        [TestMethod]
+        public void FollowCamera_UsesSmoothedOrientationWithoutSnappingForwardToPivot()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50f, 50f, 0f), Quaternion.Identity, grounded: true);
+
+            var cam = new FollowCamera();
+            cam.Update(body, null, 0f);
+            var initialForward = cam.Forward;
+
+            // Step player straight ahead (+Y) without turning: Forward must stay steady rather than pitching up/down toward the jumped pivot.
+            body.SyncFromWorld(0xA9B40001u, new Vector3(50f, 50.3f, 0f), Quaternion.Identity, grounded: true);
+            cam.Update(body, null, 1f / 60f);
+            Assert.AreEqual(initialForward.X, cam.Forward.X, 1e-4f);
+            Assert.AreEqual(initialForward.Y, cam.Forward.Y, 1e-4f);
+            Assert.AreEqual(initialForward.Z, cam.Forward.Z, 1e-4f);
+
+            // Rotate player 90 deg left: Forward must slerp smoothly toward the new heading instead of snapping immediately.
+            body.SyncFromWorld(0xA9B40001u, new Vector3(50f, 50.3f, 0f), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI * 0.5f), grounded: true);
+            cam.Update(body, null, 1f / 60f);
+            Assert.IsTrue(cam.Forward.X < -0.02f && cam.Forward.Y > 0.7f, $"Expected smooth partial turn, got {cam.Forward}");
+        }
+
+        [TestMethod]
+        public void FollowCamera_MaintainsExactIdleStabilityAndSettleDeadbandAtLargeBlockCoords()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xFEFE002Au, new Vector3(128.489136f, 34.856640f, 94.005005f), Quaternion.Normalize(new Quaternion(0f, 0f, -0.795045f, 0.606551f)), grounded: true);
+
+            var cam = new FollowCamera
+            {
+                LocalViewerSweep = (uint pivotCell, Vector3 _, Vector3 soughtLocal, Quaternion _, float _, out Vector3 realizedLocal, out uint realizedCell) =>
+                {
+                    realizedLocal = soughtLocal;
+                    realizedCell = pivotCell;
+                    return true;
+                }
+            };
+
+            cam.Update(body, null, 0f);
+            var baselineLocal = cam.LocalPosition;
+            var baselineForward = cam.Forward;
+
+            for (var i = 0; i < 60; i++)
+            {
+                cam.Update(body, null, 1f / 60f);
+                Assert.AreEqual(baselineLocal, cam.LocalPosition, $"Idle camera local position drifted at frame {i}.");
+                Assert.AreEqual(baselineForward, cam.Forward, $"Idle camera forward drifted at frame {i}.");
+            }
+
+            // Sub-millimeter perturbation below retail SETTLE_DISTANCE must hold camera exactly steady.
+            body.SyncFromWorld(0xFEFE002Au, body.Origin + new Vector3(0.0001f, 0f, 0f), body.Orientation, grounded: true);
+            cam.Update(body, null, 1f / 60f);
+            Assert.AreEqual(baselineLocal, cam.LocalPosition);
+        }
+
         private static string FindDatsFolder()
         {
             for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)

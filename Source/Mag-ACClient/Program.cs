@@ -55,6 +55,9 @@ namespace Mag_ACClient
             int? characterIndex = null;
             double? screenshotAfterSec = null;
             string screenshotAfterPath = null;
+            double? burstAfterSec = null;
+            var burstFrameCount = 0;
+            string burstOutputDir = null;
             var exitAfterScreenshot = false;
             var radiusSpecified = false;
             var options = new TerrainViewerOptions();
@@ -236,6 +239,12 @@ namespace Mag_ACClient
                         screenshotAfterSec = double.Parse(sa[0], CultureInfo.InvariantCulture);
                         screenshotAfterPath = sa[1];
                         break;
+                    case "--capture-burst":
+                        var cb = value.Split(',', 3);
+                        burstAfterSec = double.Parse(cb[0], CultureInfo.InvariantCulture);
+                        burstFrameCount = int.Parse(cb[1], CultureInfo.InvariantCulture);
+                        burstOutputDir = cb[2];
+                        break;
                     case "--exit-after-screenshot":
                         exitAfterScreenshot = value == "on";
                         break;
@@ -278,6 +287,9 @@ namespace Mag_ACClient
                     Features = options.Features,
                     ScreenshotAfterSeconds = screenshotAfterSec,
                     ScreenshotAfterPath = screenshotAfterPath,
+                    BurstAfterSeconds = burstAfterSec,
+                    BurstFrameCount = burstFrameCount,
+                    BurstOutputDirectory = burstOutputDir,
                     ExitAfterScreenshot = exitAfterScreenshot,
                     Verbose = options.Verbose
                 });

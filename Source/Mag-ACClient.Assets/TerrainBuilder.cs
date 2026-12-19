@@ -279,10 +279,11 @@ namespace Mag_ACClient.Assets
             var vertexSide = side + 1;
             var cellLength = BlockLength / side;
 
+            // Emit landblock-local coordinates [0..192] so GPU vertices never lose float32 precision at large Dereth world coordinates.
             var positions = new Vector3[vertexSide * vertexSide];
             for (var x = 0; x < vertexSide; x++)
                 for (var y = 0; y < vertexSide; y++)
-                    positions[x * vertexSide + y] = new Vector3(blockX * BlockLength + x * cellLength, blockY * BlockLength + y * cellLength, heights[landblock.Height[(x * VertexDim + y) * lodDiv]]);
+                    positions[x * vertexSide + y] = new Vector3(x * cellLength, y * cellLength, heights[landblock.Height[(x * VertexDim + y) * lodDiv]]);
 
             if (stitch != BlockSides.None && side > 1 && side < BlockSide)
                 Stitch(positions, landblock, side, stitch);

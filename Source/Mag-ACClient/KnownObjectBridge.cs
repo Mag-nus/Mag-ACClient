@@ -86,7 +86,7 @@ namespace Mag_ACClient
             for (var i = 0; i < subPalettes.Length; i++)
             {
                 var sp = appearance.SubPalettes[i];
-                subPalettes[i] = new SubPaletteSpec(sp.PaletteId, sp.Offset, sp.Length);
+                subPalettes[i] = new SubPaletteSpec(sp.PaletteId, sp.FirstColor, sp.ColorCount);
             }
 
             var texSwaps = new TextureSwapSpec[texCount];
@@ -121,9 +121,48 @@ namespace Mag_ACClient
         }
 
         /// <summary>
+        /// Interpolates a physics-driven entity in cell-local space to avoid float32 precision loss at large Dereth world coordinates.
+        /// </summary>
+        public static (uint CellId, Vector3 LocalOrigin, Quaternion Orientation) InterpolateCellPose(in WorldPosition previous, in WorldPosition current, float alpha)
+        {
+            var currRot = Quaternion.Normalize(current.Frame.Orientation);
+            if (alpha >= 1f || !previous.IsInWorld)
+                return (current.Cell, current.Frame.Origin, currRot);
+
+            var dxBlock = ((int)(current.Cell >> 24) - (int)(previous.Cell >> 24)) * TerrainBuilder.BlockLength;
+            var dyBlock = ((int)(current.Cell >> 16 & 0xFFu) - (int)(previous.Cell >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
+            var delta = new Vector3(
+                dxBlock + (current.Frame.Origin.X - previous.Frame.Origin.X),
+                dyBlock + (current.Frame.Origin.Y - previous.Frame.Origin.Y),
+                current.Frame.Origin.Z - previous.Frame.Origin.Z);
+            if (delta.LengthSquared() > 25f)
+                return (current.Cell, current.Frame.Origin, currRot);
+
+            var t = Math.Clamp(alpha, 0f, 1f);
+            var localOrigin = delta == Vector3.Zero ? current.Frame.Origin : current.Frame.Origin - delta * (1f - t);
+
+            var prevRot = Quaternion.Normalize(previous.Frame.Orientation);
+            if (Quaternion.Dot(prevRot, currRot) < 0f)
+                currRot = -currRot;
+            var rot = prevRot == currRot ? currRot : Quaternion.Normalize(Quaternion.Slerp(prevRot, currRot, t));
+            return (current.Cell, localOrigin, rot);
+        }
+
+        /// <summary>
+        /// Interpolates a physics-driven entity's world origin and shortest-arc orientation between consecutive 30 Hz steps, snapping on large jumps.
+        /// </summary>
+        public static (Vector3 WorldOrigin, Quaternion Orientation) InterpolatePose(in WorldPosition previous, in WorldPosition current, float alpha)
+        {
+            var (cellId, localOrigin, rot) = InterpolateCellPose(previous, current, alpha);
+            var blockX = (int)(cellId >> 24);
+            var blockY = (int)(cellId >> 16 & 0xFFu);
+            return (new Vector3(blockX * TerrainBuilder.BlockLength + localOrigin.X, blockY * TerrainBuilder.BlockLength + localOrigin.Y, localOrigin.Z), rot);
+        }
+
+        /// <summary>
         /// Syncs the tracked visual objects against the current <paramref name="objects"/> snapshot and optional authoritative <paramref name="physicsSnapshots"/>.
         /// </summary>
-        public void Sync(IEnumerable<KnownObject> objects, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots = null)
+        public void Sync(IEnumerable<KnownObject> objects, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots = null, float interpolationAlpha = 1f)
         {
             var seen = new HashSet<uint>();
             foreach (var obj in objects)
@@ -190,10 +229,10 @@ namespace Mag_ACClient
                 {
                     entry.DrivenByPhysics = true;
                     entry.LostCellHidden = false;
-                    entry.Visual.CellId = physSnap.ResolvedCellId;
-                    entry.Visual.Indoor = (physSnap.ResolvedCellId & 0xFFFF) >= 0x0100;
-                    entry.Visual.WorldOrigin = ToWorldOrigin(physSnap.Position);
-                    entry.Visual.WorldOrientation = physSnap.Position.Frame.Orientation;
+                    var (_, interpLocal, interpRot) = InterpolateCellPose(physSnap.PreviousPosition, physSnap.Position, interpolationAlpha);
+                    var dxBlock = ((int)(physSnap.Position.Cell >> 24) - (int)(physSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
+                    var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
+                    entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
 
                     if (physSnap.HasMotionState && entry.Visual.Motion != null)
                         ApplySnapshotMotion(entry, physSnap);
@@ -213,6 +252,7 @@ namespace Mag_ACClient
                 {
                     entry.DrivenByPhysics = false;
                     entry.LostCellHidden = false;
+                    entry.Visual.HasLocalOrigin = false;
                     entry.Visual.CellId = obj.Position.Cell;
                     entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
                     entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
@@ -268,6 +308,7 @@ namespace Mag_ACClient
                     if (!entry.DrivenByPhysics)
                     {
                         entry.Interpolator.Update((float)dt);
+                        entry.Visual.HasLocalOrigin = false;
                         entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
                         entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                     }
@@ -284,6 +325,7 @@ namespace Mag_ACClient
                 if (entry.ParentId == 0 && !entry.DrivenByPhysics && !entry.LostCellHidden && id != excludeObjectId)
                 {
                     entry.Interpolator.Update((float)dt);
+                    entry.Visual.HasLocalOrigin = false;
                     entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
                     entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                 }

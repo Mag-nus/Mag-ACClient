@@ -77,6 +77,10 @@ namespace Mag_ACClient.Assets
     public sealed class DynamicObject
     {
         public Vector3 WorldOrigin;
+        public int BlockX;
+        public int BlockY;
+        public Vector3 LocalOrigin;
+        public bool HasLocalOrigin;
         public Quaternion WorldOrientation;
         public Vector3 Scale;
         public bool Indoor;
@@ -237,23 +241,25 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// The objects, buildings, outdoor-visible EnvCells and generated scenery of a landblock.
         /// </summary>
-        public List<ObjectDraw> Build(int blockX, int blockY, bool includeEnvCells = true)
+        public List<ObjectDraw> Build(int blockX, int blockY, bool includeEnvCells = true, bool localToBlock = false)
         {
-            var infoId = (uint)(blockX << 24 | blockY << 16 | 0xFFFE);
+            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
+            var infoId = blockPrefix | 0xFFFEu;
             var draws = new List<ObjectDraw>();
             var outdoorGroups = new Dictionary<uint, List<float>>();
             var indoorGroups = new Dictionary<uint, List<float>>();
-            var origin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var buildingCells = new HashSet<(int, int)>();
             if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
+                    AddObject(outdoorGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, collectLights: true, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -261,10 +267,10 @@ namespace Mag_ACClient.Assets
                 }
 
                 if (includeEnvCells)
-                    AddEnvCells(indoorGroups, blockX, blockY, info, origin);
+                    AddEnvCells(indoorGroups, blockX, blockY, info, geomOrigin, worldBlockOrigin);
             }
 
-            AddScenery(outdoorGroups, blockX, blockY, origin, buildingCells);
+            AddScenery(outdoorGroups, blockX, blockY, geomOrigin, buildingCells, worldBlockOrigin);
 
             foreach (var (surfaceId, vertices) in outdoorGroups)
                 draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
@@ -278,7 +284,7 @@ namespace Mag_ACClient.Assets
         /// Builds the resident indoor scene rooted at <paramref name="cellId"/> (the viewer cell plus its PVS/portal candidate cells),
         /// preserving per-cell geometry, dynamic objects, static point lights, and world-space portal polygons for portal-clipped rendering.
         /// </summary>
-        public IndoorScene BuildIndoorScene(uint cellId)
+        public IndoorScene BuildIndoorScene(uint cellId, bool localToBlock = false)
         {
             if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
                 return null;
@@ -286,7 +292,8 @@ namespace Mag_ACClient.Assets
             var blockX = (int)(cellId >> 24);
             var blockY = (int)(cellId >> 16 & 0xFF);
             var blockPrefix = cellId & 0xFFFF0000u;
-            var blockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
             var infoId = blockPrefix | 0xFFFEu;
             var cutoff = DatManager.CellDat.AllFiles.ContainsKey(infoId) ? 0x0100u + DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId).NumCells : 0xFFFEu;
 
@@ -296,7 +303,7 @@ namespace Mag_ACClient.Assets
                 RootCellId = cellId,
                 BlockPrefix = blockPrefix,
                 RootSeenOutside = startCell.SeenOutside,
-                RootOrigin = blockOrigin + startCell.Position.Origin
+                RootOrigin = geomOrigin + startCell.Position.Origin
             };
 
             var visible = new HashSet<uint>
@@ -320,42 +327,197 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
-                var cellData = new IndoorCellData
-                {
-                    CellId = id,
-                    SeenOutside = cell.SeenOutside,
-                    Origin = blockOrigin + cell.Position.Origin
-                };
-
-                var groups = new Dictionary<uint, List<float>>();
-                AddEnvCellGeometry(groups, cell, blockOrigin, cellData.Portals);
-
-                var lightStart = Lights.Count;
-                foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, id);
-
-                if (Lights.Count > lightStart)
-                {
-                    for (var i = lightStart; i < Lights.Count; i++)
-                        cellData.Lights.Add(Lights[i]);
-                    Lights.RemoveRange(lightStart, Lights.Count - lightStart);
-                }
-
-                foreach (var (surfaceId, vertices) in groups)
-                    cellData.Draws.Add(new ObjectDraw
-                    {
-                        Surface = GetSurface(surfaceId),
-                        Vertices = vertices.ToArray(),
-                        Indoor = true
-                    });
-
-                scene.Cells[id] = cellData;
+                scene.Cells[id] = BuildIndoorCellData(id, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
             }
 
             return scene;
         }
 
-        private void AddEnvCells(Dictionary<uint, List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin)
+        /// <summary>
+        /// Builds the portal-clipped outdoor building interiors for one landblock: extracts doorway/window portal polygons from each building's
+        /// DrawingBSP and builds every EnvCell reachable through those building portals without baking them into the outdoor static batch.
+        /// </summary>
+        public BlockBuildingScene BuildBlockBuildings(int blockX, int blockY, bool localToBlock = false)
+        {
+            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
+            var infoId = blockPrefix | 0xFFFEu;
+            if (!DatManager.CellDat.AllFiles.ContainsKey(infoId))
+                return null;
+
+            var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
+            if (info.Buildings.Count == 0 || info.NumCells == 0)
+                return null;
+
+            var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
+            var cutoff = 0x0100u + info.NumCells;
+            var scene = new BlockBuildingScene { BlockPrefix = blockPrefix };
+            var cellIndices = new HashSet<uint>();
+
+            for (var buildingIndex = 0; buildingIndex < info.Buildings.Count; buildingIndex++)
+            {
+                var building = info.Buildings[buildingIndex];
+                if (building.Portals.Count == 0)
+                    continue;
+
+                foreach (var bp in building.Portals)
+                {
+                    if (bp.OtherCellId >= 0x0100 && bp.OtherCellId < cutoff)
+                        cellIndices.Add(bp.OtherCellId);
+                    foreach (var stabCell in bp.StabList)
+                        if (stabCell >= 0x0100 && stabCell < cutoff)
+                            cellIndices.Add(stabCell);
+                }
+
+                CollectBuildingPortals(scene.Portals, building, buildingIndex, blockPrefix, cutoff, geomOrigin);
+            }
+
+            if (scene.Portals.Count == 0 || cellIndices.Count == 0)
+                return null;
+
+            var loadedCells = new Dictionary<uint, EnvCell>();
+            var queue = new Queue<uint>(cellIndices);
+            while (queue.Count > 0)
+            {
+                var idx = queue.Dequeue();
+                var id = blockPrefix | idx;
+                if (!DatManager.CellDat.AllFiles.ContainsKey(id))
+                    continue;
+
+                var cell = DatManager.CellDat.ReadFromDat<EnvCell>(id);
+                loadedCells[idx] = cell;
+                foreach (var other in cell.VisibleCells)
+                    if (other >= 0x0100 && other < cutoff && cellIndices.Add(other))
+                        queue.Enqueue(other);
+            }
+
+            foreach (var (idx, cell) in loadedCells)
+                scene.Cells[blockPrefix | idx] = BuildIndoorCellData(blockPrefix | idx, cell, geomOrigin, worldBlockOrigin, blockX, blockY);
+
+            return scene.Cells.Count > 0 ? scene : null;
+        }
+
+        private IndoorCellData BuildIndoorCellData(uint cellId, EnvCell cell, Vector3 geomOrigin, Vector3 worldBlockOrigin, int blockX, int blockY)
+        {
+            var cellData = new IndoorCellData
+            {
+                CellId = cellId,
+                SeenOutside = cell.SeenOutside,
+                Origin = geomOrigin + cell.Position.Origin
+            };
+
+            var groups = new Dictionary<uint, List<float>>();
+            AddEnvCellGeometry(groups, cell, geomOrigin, cellData.Portals);
+
+            var lightStart = Lights.Count;
+            foreach (var stab in cell.StaticObjects)
+                AddObject(groups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
+
+            if (Lights.Count > lightStart)
+            {
+                for (var i = lightStart; i < Lights.Count; i++)
+                    cellData.Lights.Add(Lights[i]);
+                Lights.RemoveRange(lightStart, Lights.Count - lightStart);
+            }
+
+            foreach (var (surfaceId, vertices) in groups)
+                cellData.Draws.Add(new ObjectDraw
+                {
+                    Surface = GetSurface(surfaceId),
+                    Vertices = vertices.ToArray(),
+                    Indoor = true
+                });
+
+            return cellData;
+        }
+
+        private void CollectBuildingPortals(List<OutdoorBuildingPortal> target, BuildInfo building, int buildingIndex, uint blockPrefix, uint cutoff, Vector3 blockOrigin)
+        {
+            var parts = GetParts(building.ModelId, building.Frame, blockOrigin, collectLights: false);
+            foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
+            {
+                var resolvedId = ResolveDegradeLevel0(gfxId);
+                if (resolvedId == 0 || !DatManager.PortalDat.AllFiles.ContainsKey(resolvedId))
+                    continue;
+
+                var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(resolvedId);
+                var portalPolys = CollectPortalPolyEntries(gfx.DrawingBSP?.RootNode);
+                if (portalPolys == null || portalPolys.Count == 0)
+                    continue;
+
+                foreach (var entry in portalPolys)
+                {
+                    if (entry.PortalIndex < 0 || entry.PortalIndex >= building.Portals.Count)
+                        continue;
+
+                    var bp = building.Portals[entry.PortalIndex];
+                    if (bp.OtherCellId < 0x0100 || bp.OtherCellId >= cutoff)
+                        continue;
+                    if (!gfx.Polygons.TryGetValue((ushort)entry.PolygonId, out var poly) || poly.VertexIds.Count < 3)
+                        continue;
+
+                    var verts = new Vector3[poly.VertexIds.Count];
+                    for (var v = 0; v < verts.Length; v++)
+                    {
+                        var p = gfx.VertexArray.Vertices[(ushort)poly.VertexIds[v]].Origin * scale;
+                        p = Vector3.Transform(p, partOrientation) + partOrigin;
+                        verts[v] = Vector3.Transform(p, building.Frame.Orientation) + building.Frame.Origin + blockOrigin;
+                    }
+
+                    // Skip retail dummy/degenerate building portals (zero area).
+                    if (ComputePolygonArea(verts) < 1e-4f)
+                        continue;
+
+                    var (normal, d, center) = PortalVisibility.ComputePortalPlane(verts);
+                    var otherCellId = blockPrefix | bp.OtherCellId;
+                    var stabSet = new HashSet<uint> { otherCellId };
+                    foreach (var stabCell in bp.StabList)
+                        if (stabCell >= 0x0100 && stabCell < cutoff)
+                            stabSet.Add(blockPrefix | stabCell);
+
+                    target.Add(new OutdoorBuildingPortal
+                    {
+                        BuildingIndex = buildingIndex,
+                        PortalIndex = entry.PortalIndex,
+                        OtherCellId = otherCellId,
+                        OtherPortalIndex = bp.OtherPortalId == 0xFFFF ? -1 : bp.OtherPortalId,
+                        ExactMatch = bp.ExactMatch,
+                        OutgoingFromPositiveSide = bp.Flags.HasFlag(PortalFlags.PortalSide),
+                        StabCells = stabSet,
+                        WorldVertices = verts,
+                        PlaneNormal = normal,
+                        PlaneD = d,
+                        Center = center
+                    });
+                }
+            }
+        }
+
+        private static List<PortalPoly> CollectPortalPolyEntries(BSPNode node, List<PortalPoly> result = null)
+        {
+            if (node == null)
+                return result;
+
+            if (node is BSPPortal portal && portal.InPortals.Count > 0)
+            {
+                result ??= new List<PortalPoly>();
+                result.AddRange(portal.InPortals);
+            }
+
+            result = CollectPortalPolyEntries(node.PosNode, result);
+            result = CollectPortalPolyEntries(node.NegNode, result);
+            return result;
+        }
+
+        private static float ComputePolygonArea(Vector3[] vertices)
+        {
+            var area = Vector3.Zero;
+            for (var i = 1; i < vertices.Length - 1; i++)
+                area += Vector3.Cross(vertices[i] - vertices[0], vertices[i + 1] - vertices[0]);
+            return area.Length() * 0.5f;
+        }
+
+        private void AddEnvCells(Dictionary<uint, List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin, Vector3 worldBlockOrigin)
         {
             if (info.NumCells == 0)
                 return;
@@ -411,7 +573,7 @@ namespace Mag_ACClient.Assets
                 // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
                 var cellId = blockPrefix | cellIndex;
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects, StaticAnimatedObjects, StaticScripts, cellId);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects, StaticAnimatedObjects, StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
             }
         }
 
@@ -499,28 +661,40 @@ namespace Mag_ACClient.Assets
             Frame frame,
             Vector3 blockOrigin,
             float objectScale,
-            bool collectLights,
+            bool indoor,
             List<DynamicObject> dynamicTarget = null,
             List<AnimatedObject> animatedTarget = null,
             List<StaticScriptPlacement> scriptTarget = null,
-            uint cellId = 0)
+            uint cellId = 0,
+            bool? collectLights = null,
+            bool skipUntexturedHelpers = false,
+            Vector3? worldBlockOrigin = null,
+            int blockX = 0,
+            int blockY = 0)
         {
+            var worldOriginBase = worldBlockOrigin ?? blockOrigin;
+            var shouldCollectLights = collectLights ?? indoor;
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
             {
                 var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
                 if (animatedTarget != null && setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))
                 {
-                    if (collectLights)
-                        CollectSetupLights(setup, frame, blockOrigin);
+                    if (shouldCollectLights)
+                        CollectSetupLights(setup, frame, worldOriginBase);
 
-                    animatedTarget.Add(new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
+                    var anim = new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
                     {
-                        WorldOrigin = frame.Origin + blockOrigin,
-                        WorldOrientation = frame.Orientation,
-                        Scale = objectScale,
-                        Indoor = collectLights,
-                        CellId = cellId
-                    });
+                        Scale = objectScale
+                    };
+                    if (cellId != 0)
+                        anim.SetCellPose(cellId, frame.Origin, frame.Orientation);
+                    else
+                    {
+                        anim.WorldOrigin = frame.Origin + worldOriginBase;
+                        anim.WorldOrientation = frame.Orientation;
+                        anim.Indoor = indoor;
+                    }
+                    animatedTarget.Add(anim);
                     return;
                 }
 
@@ -537,7 +711,7 @@ namespace Mag_ACClient.Assets
                         {
                             var pf = placement.AnimFrame.Frames[i];
                             partPoses[i] = (
-                                Vector3.Transform(pf.Origin * objectScale, frame.Orientation) + frame.Origin + blockOrigin,
+                                Vector3.Transform(pf.Origin * objectScale, frame.Orientation) + frame.Origin + worldOriginBase,
                                 Quaternion.Concatenate(pf.Orientation, frame.Orientation));
                         }
                     }
@@ -545,16 +719,16 @@ namespace Mag_ACClient.Assets
                     scriptTarget.Add(new StaticScriptPlacement
                     {
                         ScriptId = setup.DefaultScript,
-                        Origin = frame.Origin + blockOrigin,
+                        Origin = frame.Origin + worldOriginBase,
                         Orientation = frame.Orientation,
-                        Indoor = collectLights,
+                        Indoor = indoor,
                         CellId = cellId,
                         PartPoses = partPoses
                     });
                 }
             }
 
-            var parts = GetParts(modelId, frame, blockOrigin, collectLights);
+            var parts = GetParts(modelId, frame, worldOriginBase, shouldCollectLights);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
                 var bands = GetDegradeBands(gfxId);
@@ -574,14 +748,19 @@ namespace Mag_ACClient.Assets
                     // Multi-level degrade chains or billboarded parts (modes 2..5) are evaluated per frame against the camera.
                     if (dynamicTarget != null && (bands.Length > 1 || bands[0].Mode != 1))
                     {
-                        var worldOrigin = Vector3.Transform(partOrigin * objectScale, frame.Orientation) + frame.Origin + blockOrigin;
+                        var localOrigin = Vector3.Transform(partOrigin * objectScale, frame.Orientation) + frame.Origin;
+                        var worldOrigin = localOrigin + worldOriginBase;
                         var worldOrientation = Quaternion.Concatenate(partOrientation, frame.Orientation);
                         dynamicTarget.Add(new DynamicObject
                         {
                             WorldOrigin = worldOrigin,
+                            BlockX = blockX,
+                            BlockY = blockY,
+                            LocalOrigin = localOrigin,
+                            HasLocalOrigin = worldBlockOrigin.HasValue,
                             WorldOrientation = worldOrientation,
                             Scale = scale * objectScale,
-                            Indoor = collectLights,
+                            Indoor = indoor,
                             Bands = bands
                         });
                         continue;
@@ -589,13 +768,21 @@ namespace Mag_ACClient.Assets
 
                     // Single-level non-billboarded degrade (or sky model): bake directly into the static batch.
                     foreach (var (surfaceId, local) in GetGfxMesh(firstId))
-                        EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                        if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(surfaceId))
+                            EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
                     continue;
                 }
 
                 foreach (var (surfaceId, local) in GetGfxMesh(gfxId))
-                    EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                    if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(surfaceId))
+                        EmitTransformed(groups, surfaceId, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
             }
+        }
+
+        private bool IsUntexturedHelperSurface(uint surfaceId)
+        {
+            var flags = GetSurface(surfaceId).Flags;
+            return !flags.HasFlag(SurfaceType.Base1Image) && !flags.HasFlag(SurfaceType.Base1ClipMap);
         }
 
         private static void EmitTransformed(Dictionary<uint, List<float>> groups, uint surfaceId, List<float> local, Vector3 scale, Vector3 partOrigin, Quaternion partOrientation, float objectScale, Frame frame, Vector3 blockOrigin)
@@ -634,8 +821,9 @@ namespace Mag_ACClient.Assets
         /// The scenery the terrain types generate: trees, plants and rocks at pseudo-random places of each cell, a port of ACE's Landblock.get_land_scenes
         /// (which ports the retail client's), kept off the roads, steep ground and the cells of buildings.
         /// </summary>
-        private void AddScenery(Dictionary<uint, List<float>> groups, int blockX, int blockY, Vector3 blockOrigin, HashSet<(int, int)> buildingCells)
+        private void AddScenery(Dictionary<uint, List<float>> groups, int blockX, int blockY, Vector3 blockOrigin, HashSet<(int, int)> buildingCells, Vector3 worldBlockOrigin)
         {
+            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
             var region = DatManager.PortalDat.RegionDesc;
             var globalBlockX = (uint)blockX * 8;
@@ -694,7 +882,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
                 }
             }
         }

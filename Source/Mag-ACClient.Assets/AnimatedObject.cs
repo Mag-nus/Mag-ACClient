@@ -33,12 +33,14 @@ namespace Mag_ACClient.Assets
     {
         public const int DefaultPlacement = (int)Placement.Default;
 
+        private const double CrossfadeDurationSeconds = 10.0 / 30.0;
+
         private readonly SetupModel setup;
         private readonly uint bareGfxId;
         private readonly List<ResolvedPart> resolvedParts = new List<ResolvedPart>();
         private uint[] compositePalette;
         private (Vector3 Origin, Quaternion Orientation)[] crossfadeOldPose;
-        private int crossfadeUpdatesRemaining;
+        private double crossfadeRemainingSeconds;
         private PhysicsScriptRunner scriptRunner;
         private uint defaultScriptTableId;
         private PlayScript defaultPlayScript;
@@ -52,9 +54,12 @@ namespace Mag_ACClient.Assets
         public MotionController Motion { get; }
         public PhysicsScriptRunner ScriptRunner => scriptRunner;
         public Vector3 WorldOrigin { get; set; }
+        public Vector3 LocalOrigin { get; set; }
+        public bool HasLocalOrigin { get; set; }
         public Quaternion WorldOrientation { get; set; } = Quaternion.Identity;
         public float Scale { get; set; } = 1f;
         public float Translucency { get; set; }
+        public float LocalFadeAlpha { get; set; } = 1f;
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public bool NoDraw { get; set; }
@@ -62,7 +67,7 @@ namespace Mag_ACClient.Assets
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         public Action<uint, float, Vector3> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
-        public bool IsCrossfading => crossfadeUpdatesRemaining > 0;
+        public bool IsCrossfading => crossfadeRemainingSeconds > 0.0;
         public float EffectiveScale => Scale * Sequencer.Hooks.CurrentScale;
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
@@ -228,16 +233,16 @@ namespace Mag_ACClient.Assets
             crossfadeOldPose = new (Vector3, Quaternion)[frames.Count];
             for (var i = 0; i < frames.Count; i++)
                 crossfadeOldPose[i] = (frames[i].Origin, frames[i].Orientation);
-            crossfadeUpdatesRemaining = 10;
+            crossfadeRemainingSeconds = CrossfadeDurationSeconds;
         }
 
         public void Update(double dt)
         {
             Sequencer.Update(dt);
-            if (crossfadeUpdatesRemaining > 0)
+            if (crossfadeRemainingSeconds > 0.0)
             {
-                crossfadeUpdatesRemaining--;
-                if (crossfadeUpdatesRemaining == 0)
+                crossfadeRemainingSeconds = Math.Max(0.0, crossfadeRemainingSeconds - Math.Max(0.0, dt));
+                if (crossfadeRemainingSeconds <= 0.0)
                     crossfadeOldPose = null;
             }
             scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, GetPartWorldPose);
@@ -301,9 +306,9 @@ namespace Mag_ACClient.Assets
             var rawOrigin = partFrame != null ? partFrame.Origin : Vector3.Zero;
             var localOrientation = partFrame != null ? partFrame.Orientation : Quaternion.Identity;
 
-            if (crossfadeUpdatesRemaining > 0 && crossfadeOldPose != null && partIndex < crossfadeOldPose.Length)
+            if (crossfadeRemainingSeconds > 0.0 && crossfadeOldPose != null && partIndex < crossfadeOldPose.Length)
             {
-                var oldWeight = 0.07f * crossfadeUpdatesRemaining;
+                var oldWeight = Math.Clamp((float)(0.70 * (crossfadeRemainingSeconds / CrossfadeDurationSeconds)), 0f, 0.70f);
                 var (oldOrigin, oldRot) = crossfadeOldPose[partIndex];
                 rawOrigin = Vector3.Lerp(rawOrigin, oldOrigin, oldWeight);
                 localOrientation = Quaternion.Lerp(localOrientation, oldRot, oldWeight);
@@ -330,16 +335,31 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Transforms the SetupModel's retail SelectionSphere into world space (used for Vivid Targeting Indicator bounds and offscreen arrows).
         /// </summary>
-        public (Vector3 Center, float Radius) GetWorldSelectionSphere()
+        public void SetCellPose(uint cellId, Vector3 localOrigin, Quaternion orientation)
+        {
+            CellId = cellId;
+            LocalOrigin = localOrigin;
+            HasLocalOrigin = true;
+            WorldOrientation = orientation;
+            Indoor = (cellId & 0xFFFFu) >= 0x0100u;
+            var bx = (int)(cellId >> 24);
+            var by = (int)(cellId >> 16 & 0xFFu);
+            WorldOrigin = new Vector3(bx * TerrainBuilder.BlockLength + localOrigin.X, by * TerrainBuilder.BlockLength + localOrigin.Y, localOrigin.Z);
+        }
+
+        public (Vector3 Center, float Radius) GetWorldSelectionSphere() =>
+            GetSelectionSphere(WorldOrigin);
+
+        public (Vector3 Center, float Radius) GetSelectionSphere(Vector3 rootOrigin)
         {
             var effScale = EffectiveScale;
             if (setup?.SelectionSphere is Sphere sphere && sphere.Radius > 0f)
             {
-                var center = Vector3.Transform(sphere.Origin * effScale, WorldOrientation) + WorldOrigin;
+                var center = Vector3.Transform(sphere.Origin * effScale, WorldOrientation) + rootOrigin;
                 return (center, sphere.Radius * effScale);
             }
 
-            return (WorldOrigin + new Vector3(0f, 0f, 0.8f * effScale), 0.5f * effScale);
+            return (rootOrigin + new Vector3(0f, 0f, 0.8f * effScale), 0.5f * effScale);
         }
 
         /// <summary>

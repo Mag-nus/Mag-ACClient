@@ -73,6 +73,8 @@ namespace Mag_ACClient.Core.Movement
         private bool runsByItself;
         private double? jumpAt;
         private double lastSweep;
+        private double lastStepTime;
+        private double lastStepDuration = PhysicsGlobals.MinQuantum;
         private MotionCommand activeMouseTurn = MotionCommand.Invalid;
         private double lastMouseTurnSentAt = double.NegativeInfinity;
         private bool hasFailed;
@@ -95,6 +97,8 @@ namespace Mag_ACClient.Core.Movement
         {
             public PhysicsObj Body;
             public DescribedWeenie Weenie;
+            public WorldPosition PrevPosition;
+            public bool HasPrevPosition;
 
             // Who carries, wears or wields it, or 0. It goes when its holder goes.
             public uint HolderId;
@@ -328,20 +332,49 @@ namespace Mag_ACClient.Core.Movement
             realizedWorld = soughtWorld;
             realizedCellId = 0;
 
+            uint pivotCellId;
+            Vector3 pivotLocal;
+            Vector3 soughtLocal;
+            lock (gate)
+            {
+                if (player == null || player.CurCell == null)
+                    return false;
+
+                pivotCellId = player.Position.Cell;
+                var blockOrigin = new Vector3((pivotCellId >> 24) * WorldPosition.LandblockLength, ((pivotCellId >> 16) & 0xFF) * WorldPosition.LandblockLength, 0f);
+                pivotLocal = pivotWorld - blockOrigin;
+                soughtLocal = soughtWorld - blockOrigin;
+            }
+
+            if (!SweepViewerLocal(pivotCellId, pivotLocal, soughtLocal, soughtOrientation, radius, out var realizedLocal, out realizedCellId))
+                return false;
+
+            var outCell = realizedCellId != 0 ? realizedCellId : pivotCellId;
+            realizedWorld = new Vector3((outCell >> 24) * WorldPosition.LandblockLength + realizedLocal.X, ((outCell >> 16) & 0xFF) * WorldPosition.LandblockLength + realizedLocal.Y, realizedLocal.Z);
+            return true;
+        }
+
+        public bool SweepViewerLocal(uint pivotCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, out Vector3 realizedLocal, out uint realizedCellId)
+        {
+            realizedLocal = soughtLocal;
+            realizedCellId = 0;
+
             lock (gate)
             {
                 if (player == null || player.CurCell == null)
                     return false;
 
                 var playerPos = player.Position;
-                var playerBlockOrigin = new Vector3((playerPos.Cell >> 24) * WorldPosition.LandblockLength, ((playerPos.Cell >> 16) & 0xFF) * WorldPosition.LandblockLength, 0f);
-                var beginPos = new WorldPosition(playerPos.Cell, new WorldFrame(pivotWorld - playerBlockOrigin, soughtOrientation));
+                var dxBlock = ((int)(pivotCellId >> 24) - (int)(playerPos.Cell >> 24)) * WorldPosition.LandblockLength;
+                var dyBlock = ((int)(pivotCellId >> 16 & 0xFFu) - (int)(playerPos.Cell >> 16 & 0xFFu)) * WorldPosition.LandblockLength;
+                var beginPos = new WorldPosition(playerPos.Cell, new WorldFrame(new Vector3(pivotLocal.X + dxBlock, pivotLocal.Y + dyBlock, pivotLocal.Z), soughtOrientation));
                 var startCell = (playerPos.Cell & 0xFFFF) >= 0x100
                     ? ResolveViewerCell(player.CurCell, ref beginPos) ?? player.CurCell
                     : player.CurCell;
 
-                var startBlockOrigin = new Vector3((beginPos.Cell >> 24) * WorldPosition.LandblockLength, ((beginPos.Cell >> 16) & 0xFF) * WorldPosition.LandblockLength, 0f);
-                var endPos = new WorldPosition(beginPos.Cell, new WorldFrame(soughtWorld - startBlockOrigin, soughtOrientation));
+                var dxEnd = ((int)(pivotCellId >> 24) - (int)(beginPos.Cell >> 24)) * WorldPosition.LandblockLength;
+                var dyEnd = ((int)(pivotCellId >> 16 & 0xFFu) - (int)(beginPos.Cell >> 16 & 0xFFu)) * WorldPosition.LandblockLength;
+                var endPos = new WorldPosition(beginPos.Cell, new WorldFrame(new Vector3(soughtLocal.X + dxEnd, soughtLocal.Y + dyEnd, soughtLocal.Z), soughtOrientation));
                 ACE.Physics.Common.Sphere[] spheres;
                 if (MathF.Abs(radius - 0.3f) < 1e-5f)
                     spheres = ViewerSpheres;
@@ -363,7 +396,7 @@ namespace Mag_ACClient.Core.Movement
                     {
                         var cur = trans.SpherePath.CurPos;
                         realizedCellId = trans.SpherePath.CurCell?.Id ?? cur.Cell;
-                        realizedWorld = ToWorldOrigin(cur);
+                        realizedLocal = cur.Frame.Origin;
                         return true;
                     }
                 }
@@ -377,12 +410,12 @@ namespace Mag_ACClient.Core.Movement
                 if (fallbackCell != null)
                 {
                     realizedCellId = fallbackCell.Id;
-                    realizedWorld = ToWorldOrigin(fallbackPos);
+                    realizedLocal = fallbackPos.Frame.Origin;
                     return true;
                 }
 
-                realizedCellId = 0;
-                realizedWorld = ToWorldOrigin(playerPos);
+                realizedCellId = playerPos.Cell;
+                realizedLocal = playerPos.Frame.Origin;
                 return true;
             }
         }
@@ -414,7 +447,10 @@ namespace Mag_ACClient.Core.Movement
             return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
         }
 
-        public void CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination)
+        /// <summary>
+        /// Copies authoritative object snapshots and returns the matching sub-tick interpolation fraction [0, 1] atomically under one lock.
+        /// </summary>
+        public float CopySnapshots(Dictionary<uint, WorldObjectSnapshot> destination)
         {
             ArgumentNullException.ThrowIfNull(destination);
 
@@ -432,6 +468,7 @@ namespace Mag_ACClient.Core.Movement
                     destination[id] = new WorldObjectSnapshot(
                         id,
                         body.Position,
+                        entry.HasPrevPosition ? entry.PrevPosition : body.Position,
                         body.CurCell.Id,
                         IsOnGround(body),
                         (ushort)body.UpdateTimes[(int)PhysicsTimeStamp.Teleport],
@@ -446,6 +483,12 @@ namespace Mag_ACClient.Core.Movement
                         state != null ? state.TurnSpeed : 1f,
                         staticFrame);
                 }
+
+                if (world == null || lastStepTime <= 0.0)
+                    return 1f;
+
+                var dur = lastStepDuration > 1e-4 ? lastStepDuration : PhysicsGlobals.MinQuantum;
+                return (float)Math.Clamp((Now - lastStepTime) / dur, 0.0, 1.0);
             }
         }
 
@@ -487,10 +530,21 @@ namespace Mag_ACClient.Core.Movement
                     return false;
 
                 var now = Now;
+                var quantum = now - world.LastUpdate;
+                if (quantum >= PhysicsGlobals.MinQuantum)
+                    foreach (var entry in objects.Values)
+                    {
+                        entry.PrevPosition = entry.Body.Position;
+                        entry.HasPrevPosition = true;
+                    }
+
                 world.CurrentTime = now;
                 var stepped = world.UpdateObjects();
                 if (!stepped)
                     return false;
+
+                lastStepDuration = quantum is > 0.001 and < 0.25 ? quantum : PhysicsGlobals.MinQuantum;
+                lastStepTime = now;
 
                 if (jumpAt is double jumpTime && now >= jumpTime)
                 {
@@ -556,6 +610,8 @@ namespace Mag_ACClient.Core.Movement
             player = null;
             characterId = 0;
             jumpAt = null;
+            lastStepTime = 0.0;
+            lastStepDuration = PhysicsGlobals.MinQuantum;
             activeMouseTurn = MotionCommand.Invalid;
             lastMouseTurnSentAt = double.NegativeInfinity;
             lastPlace = default;
@@ -708,6 +764,9 @@ namespace Mag_ACClient.Core.Movement
                 OnOwnObject(made.Body, created.Physics);
             else if (parentId == 0 && created.Physics.Position is WorldPosition place && place.IsInWorld)
                 made.Body.EnterWorld(place);
+
+            made.PrevPosition = made.Body.Position;
+            made.HasPrevPosition = true;
 
             // What arrived for the object before it did.
             // retail: SmartBox::ProcessObjectNetBlobs
@@ -917,6 +976,11 @@ namespace Mag_ACClient.Core.Movement
 
             if (body.MoveOrTeleport(update.Position, update.TeleportSequence, update.IsGrounded))
                 Constrain(body, body.Position);
+            else
+            {
+                moved.PrevPosition = body.Position;
+                moved.HasPrevPosition = true;
+            }
 
             return false;
         }
@@ -948,6 +1012,11 @@ namespace Mag_ACClient.Core.Movement
             {
                 case OwnPositionChange.Forced:
                     player.SetPositionSimple(place, sliding: true);
+                    if (objects.TryGetValue(characterId, out var forcedPlayer))
+                    {
+                        forcedPlayer.PrevPosition = player.Position;
+                        forcedPlayer.HasPrevPosition = true;
+                    }
                     commands.SendPositionEvent();
                     ReportPlace();
                     return false;
@@ -962,6 +1031,11 @@ namespace Mag_ACClient.Core.Movement
                     commands.PlayerArrived(place, isNewLand, stood);
                     Constrain(player, update.Position);
                     player.SetVelocity(Vector3.Zero, sendEvent: true);
+                    if (objects.TryGetValue(characterId, out var teleportedPlayer))
+                    {
+                        teleportedPlayer.PrevPosition = player.Position;
+                        teleportedPlayer.HasPrevPosition = true;
+                    }
                     ReportPlace();
                     return true;
 
