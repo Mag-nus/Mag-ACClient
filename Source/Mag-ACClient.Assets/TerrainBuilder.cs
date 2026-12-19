@@ -76,7 +76,7 @@ namespace Mag_ACClient.Assets
 
     /// <summary>
     /// Builds landblock terrain from client_cell_1.dat and the terrain textures of client_portal.dat.
-    /// The cell surface selection ports ACE's client-side terrain code (LandblockStruct, TexMerge), checked against Dereth's merge.rs.
+    /// The cell surface selection ports ACE's client-side terrain code (LandblockStruct, TexMerge), matching retail client behaviour.
     /// </summary>
     public sealed class TerrainBuilder
     {
@@ -514,7 +514,7 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// The retail transition adjustment of a coarse block, so that its edges meet its neighbours': an edge toward a coarser block runs
         /// straight between every other vertex, and for a block of 4x4 cells the edge toward the viewer's full-detail ring is pulled down
-        /// to hide the crack behind the nearer block (Dereth's stitch.rs, from the client's code).
+        /// to hide the crack behind the nearer block (matching the retail client).
         /// </summary>
         private void Stitch(Vector3[] positions, CellLandblock landblock, int side, BlockSides stitch)
         {

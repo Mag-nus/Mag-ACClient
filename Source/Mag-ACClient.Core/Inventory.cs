@@ -296,7 +296,7 @@ namespace Mag_ACClient.Core
                 // 5. Shield or off-hand dual-wield weapon (EquipMask.Shield slot).
                 if (((valid & EquipMask.Shield) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.Shield)) || wantOffhandMelee)
                 {
-                    // Retail refuses equipping a shield/offhand while wielding a 2H weapon, caster, or ammo launcher (equip.rs:397-418).
+                    // Retail refuses equipping a shield/offhand while wielding a 2H weapon, caster, or ammo launcher.
                     if (!allowShieldWithAnyWeapon)
                     {
                         var mainBlocker = FindMainHandBlockingShield(wielded, itemId);
@@ -320,7 +320,7 @@ namespace Mag_ACClient.Core
                 // 6. Missile ammunition.
                 if ((valid & EquipMask.MissileAmmo) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.MissileAmmo))
                 {
-                    // Retail refuses mismatched ammunition rather than unwielding the launcher (equip.rs:885-891).
+                    // Retail refuses mismatched ammunition rather than unwielding the launcher.
                     var itemAmmoType = item.Weenie.AmmoType ?? AmmoType.None;
                     var weaponBlocker = FindIncompatibleLauncher(wielded, itemAmmoType, itemId);
                     if (weaponBlocker != null)

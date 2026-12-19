@@ -7,7 +7,7 @@ using ACE.Entity.Enum;
 namespace Mag_ACClient.UI
 {
     /// <summary>
-    /// Retail End-of-Retail combat notification and Vitae panel text formatting (verified against Dereth client-model combat.rs & panels/vitae.rs).
+    /// Retail End-of-Retail combat notification and Vitae panel text formatting.
     /// </summary>
     public static class CombatMessageFormatter
     {

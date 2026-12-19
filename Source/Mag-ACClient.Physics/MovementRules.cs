@@ -3,7 +3,7 @@ using System;
 namespace Mag_ACClient.Physics
 {
     /// <summary>
-    /// Retail movement, burden, run-rate, and jump formulas (matches ACE / Dereth rules).
+    /// Retail movement, burden, run-rate, and jump formulas (matches retail client and ACE server rules).
     /// </summary>
     public static class MovementRules
     {

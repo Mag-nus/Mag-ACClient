@@ -37,7 +37,7 @@ namespace Mag_ACClient.Audio
         /// </summary>
         public static int ComputePanDb(Vector3 listenerPos, float listenerHeadingRad, Vector3 sourcePos)
         {
-            // Retail uses source-to-listener delta (listener - source) in atten.rs.
+            // Retail uses source-to-listener delta (listener - source).
             var delta = listenerPos - sourcePos;
             var dist = delta.Length();
             if (Math.Abs((int)dist) < 5)

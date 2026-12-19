@@ -539,7 +539,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Re-sends the attack action with an updated desired-power slider value on AttackDone while auto-repeating (retail combat.rs:1770-1781).
+        /// Re-sends the attack action with an updated desired-power slider value on AttackDone while auto-repeating (matching retail client behaviour).
         /// </summary>
         public void SendRepeatPowerUpdate(uint targetId, AttackHeight height, float power)
         {
