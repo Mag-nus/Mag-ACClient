@@ -27,18 +27,21 @@ namespace Mag_ACClient.Assets
         private readonly List<ParticleEmitter> emitters = new List<ParticleEmitter>();
         private readonly Func<uint, PhysicsScript> loadScript;
         private readonly Func<uint, ParticleEmitterInfo> loadEmitterInfo;
+        private readonly bool ownsHooks;
         private double now;
 
-        public VisualHookState Hooks { get; } = new VisualHookState();
+        public VisualHookState Hooks { get; }
         public IReadOnlyList<ParticleEmitter> Emitters => emitters;
         public bool IsActive => scripts.Count > 0 || emitters.Count > 0;
         public Action<uint, float> SoundTriggered { get; set; }
         public Action<Sound> SoundTableTriggered { get; set; }
 
-        public PhysicsScriptRunner(Func<uint, PhysicsScript> loadScript = null, Func<uint, ParticleEmitterInfo> loadEmitterInfo = null)
+        public PhysicsScriptRunner(Func<uint, PhysicsScript> loadScript = null, Func<uint, ParticleEmitterInfo> loadEmitterInfo = null, VisualHookState sharedHooks = null)
         {
             this.loadScript = loadScript ?? LoadDatScript;
             this.loadEmitterInfo = loadEmitterInfo ?? LoadDatEmitterInfo;
+            ownsHooks = sharedHooks == null;
+            Hooks = sharedHooks ?? new VisualHookState();
         }
 
         /// <summary>
@@ -85,12 +88,19 @@ namespace Mag_ACClient.Assets
             return true;
         }
 
-        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool indoor = false, uint cellId = 0)
+        public void Update(
+            double dt,
+            Vector3 parentOrigin,
+            Quaternion parentOrientation,
+            bool indoor = false,
+            uint cellId = 0,
+            Func<int, (Vector3 Origin, Quaternion Orientation)?> getPartPose = null)
         {
             if (dt > 0.0)
             {
                 now += dt;
-                Hooks.Advance((float)dt);
+                if (ownsHooks)
+                    Hooks.Advance((float)dt);
             }
 
             for (var i = scripts.Count - 1; i >= 0; i--)
@@ -98,7 +108,7 @@ namespace Mag_ACClient.Assets
                 var q = scripts[i];
                 while (q.NextIndex < q.Events.Count && q.StartTime + q.Events[q.NextIndex].StartTime <= now + 1e-6)
                 {
-                    FireHook(q.Events[q.NextIndex].Hook, indoor);
+                    FireHook(q.Events[q.NextIndex].Hook, indoor, cellId);
                     q.NextIndex++;
                 }
 
@@ -111,18 +121,31 @@ namespace Mag_ACClient.Assets
                 var emitter = emitters[i];
                 emitter.Indoor = indoor;
                 emitter.CellId = cellId;
-                emitter.Update(dt, parentOrigin, parentOrientation);
+                var emitOrigin = parentOrigin;
+                var emitRot = parentOrientation;
+                if (emitter.PartIndex >= 0 && getPartPose != null && getPartPose(emitter.PartIndex) is (var partOrigin, var partRot))
+                {
+                    emitOrigin = partOrigin;
+                    emitRot = partRot;
+                }
+                emitter.Update(dt, emitOrigin, emitRot);
                 if (emitter.IsFinished)
                     emitters.RemoveAt(i);
             }
         }
 
-        private void FireHook(AnimationHook hook, bool indoor)
+        public void ApplyHook(AnimationHook hook, bool indoor = false, uint cellId = 0)
+        {
+            if (hook != null)
+                FireHook(hook, indoor, cellId);
+        }
+
+        private void FireHook(AnimationHook hook, bool indoor, uint cellId)
         {
             switch (hook)
             {
                 case CreateParticleHook cp:
-                    SpawnEmitter(cp.EmitterInfoId, cp.EmitterId, (int)cp.PartIndex, cp.Offset.Origin, cp.Offset.Orientation, blocking: hook is CreateBlockingParticle, indoor);
+                    SpawnEmitter(cp.EmitterInfoId, cp.EmitterId, (int)cp.PartIndex, cp.Offset.Origin, cp.Offset.Orientation, blocking: hook is CreateBlockingParticle, indoor, cellId);
                     break;
                 case DestroyParticleHook dp:
                     if (dp.EmitterId != 0)
@@ -156,7 +179,7 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, Quaternion rot, bool blocking, bool indoor)
+        private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, Quaternion rot, bool blocking, bool indoor, uint cellId)
         {
             if (emitterId != 0)
             {
@@ -170,10 +193,10 @@ namespace Mag_ACClient.Assets
             }
 
             var info = loadEmitterInfo(emitterInfoId);
-            if (info == null)
+            if (info == null || info.HwGfxObjId == 0)
                 return;
 
-            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot) { Indoor = indoor });
+            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot) { Indoor = indoor, CellId = cellId });
         }
 
         private static PhysicsScript LoadDatScript(uint id) =>

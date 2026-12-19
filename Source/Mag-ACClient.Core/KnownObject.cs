@@ -77,6 +77,11 @@ namespace Mag_ACClient.Core
         public ParentLocation ParentLocation { get; private set; }
 
         /// <summary>
+        /// The object's current static placement frame (from creation, position update, or parent attachment), or null.
+        /// </summary>
+        public Placement? Placement { get; private set; }
+
+        /// <summary>
         /// The container the object is in now, or 0.
         /// <see cref="Weenie"/> has where it was when it was created.
         /// </summary>
@@ -142,6 +147,7 @@ namespace Mag_ACClient.Core
                 Motion = created.Physics.Movement,
                 ParentId = parentId,
                 ParentLocation = created.Physics.ParentLocation,
+                Placement = created.Physics.Placement,
                 StateSequence = created.Physics.Sequences.State,
                 MovementSequence = created.Physics.Sequences.Movement,
                 ServerControlSequence = created.Physics.Sequences.ServerControl,
@@ -160,7 +166,7 @@ namespace Mag_ACClient.Core
         /// An object that is given a place of its own is no longer attached to another.
         /// retail: CPhysicsObj::unset_parent, in SmartBox::HandleReceivedPosition and SmartBox::DoPickupEvent
         /// </summary>
-        internal KnownObject MovedTo(WorldPosition position, ushort positionSequence, ushort teleportSequence)
+        internal KnownObject MovedTo(WorldPosition position, ushort positionSequence, ushort teleportSequence, Placement? placement = null)
         {
             var moved = (KnownObject)MemberwiseClone();
             moved.Position = position;
@@ -168,6 +174,8 @@ namespace Mag_ACClient.Core
             moved.TeleportSequence = teleportSequence;
             moved.ParentId = 0;
             moved.ParentLocation = ParentLocation.None;
+            if (placement.HasValue)
+                moved.Placement = placement;
             return moved;
         }
 
@@ -184,11 +192,13 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// The same object, attached to another and so with no place of its own.
         /// </summary>
-        internal KnownObject AttachedTo(uint parentId, ParentLocation location, ushort positionSequence)
+        internal KnownObject AttachedTo(uint parentId, ParentLocation location, ushort positionSequence, Placement? placement = null)
         {
             var attached = (KnownObject)MemberwiseClone();
             attached.ParentId = parentId;
             attached.ParentLocation = location;
+            if (placement.HasValue)
+                attached.Placement = placement;
             attached.Position = default;
             attached.PositionSequence = positionSequence;
             return attached;
@@ -261,6 +271,8 @@ namespace Mag_ACClient.Core
             // retail: SmartBox::DoParentEvent, SmartBox::HandleReceivedPosition, SmartBox::DoPickupEvent
             if (ObjectSequences.IsNewer(PositionSequence, sequences.Position))
             {
+                if (physics.Placement.HasValue)
+                    again.Placement = physics.Placement;
                 if (physics.ParentId is uint parentId && parentId != 0)
                 {
                     again.ParentId = parentId;

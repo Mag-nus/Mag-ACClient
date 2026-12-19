@@ -520,7 +520,7 @@ namespace Mag_ACClient.Core
             if (!ObjectSequences.IsNewer(existing.PositionSequence, update.PositionSequence) || ObjectSequences.IsNewer(update.TeleportSequence, existing.TeleportSequence))
                 return;
 
-            objects[update.ObjectId] = InItsPlace(existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence));
+            objects[update.ObjectId] = InItsPlace(existing.MovedTo(update.Position, update.PositionSequence, update.TeleportSequence, update.Placement));
 
             // The server still counts the object as one the character sees.
             outOfViewSince.Remove(update.ObjectId);
@@ -646,7 +646,7 @@ namespace Mag_ACClient.Core
             if (parent.InstanceSequence != update.ParentInstanceSequence || !ObjectSequences.IsNewer(child.PositionSequence, update.ChildPositionSequence))
                 return;
 
-            objects[update.ChildId] = child.AttachedTo(update.ParentId, update.Location, update.ChildPositionSequence);
+            objects[update.ChildId] = child.AttachedTo(update.ParentId, update.Location, update.ChildPositionSequence, update.Placement);
         }
 
         /// <summary>

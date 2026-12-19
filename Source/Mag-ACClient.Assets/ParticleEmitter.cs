@@ -49,7 +49,8 @@ namespace Mag_ACClient.Assets
         public int PartIndex { get; }
         public Vector3 LocalOffset { get; }
         public Quaternion LocalOrientation { get; }
-        public uint GfxObjId => info.HwGfxObjId != 0 ? info.HwGfxObjId : info.GfxObjId;
+        // Retail hardware renderer uses HwGfxObjId directly (0 skips software-only duplicate emitters such as 0x320002D6 on portals).
+        public uint GfxObjId => info.HwGfxObjId;
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public float DegradeDistance { get; set; }
@@ -134,11 +135,16 @@ namespace Mag_ACClient.Assets
             {
                 if (info.EmitterType == EmitterType.BirthratePerSec && info.Birthrate > 0.0)
                 {
-                    if (elapsed - lastEmitTime > info.Birthrate)
+                    const int MaxEmissionsPerTick = 16;
+                    var emittedThisTick = 0;
+                    while (!stopped && !IsExhausted() && elapsed - lastEmitTime > info.Birthrate && emittedThisTick < MaxEmissionsPerTick)
                     {
-                        lastEmitTime = elapsed;
+                        lastEmitTime += info.Birthrate;
                         EmitOne(emitterOrigin, emitterOrientation);
+                        emittedThisTick++;
                     }
+                    if (elapsed - lastEmitTime > info.Birthrate)
+                        lastEmitTime = elapsed;
                 }
                 else if (info.EmitterType == EmitterType.BirthratePerMeter && info.Birthrate > 0.0)
                 {

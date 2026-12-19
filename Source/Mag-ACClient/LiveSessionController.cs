@@ -416,6 +416,7 @@ namespace Mag_ACClient
 
             if (playerBodyInitialized && bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual) && !ReferenceEquals(playerVisual, attachedPlayerVisual))
             {
+                playerVisual.IsLocalPlayer = true;
                 attachedPlayerVisual = playerVisual;
                 ctx.SetPlayer(playerBody, playerVisual);
             }
@@ -441,6 +442,8 @@ namespace Mag_ACClient
             playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             bridge.TryGetVisual(client.Objects.PlayerId, out var visual);
+            if (visual != null)
+                visual.IsLocalPlayer = true;
             attachedPlayerVisual = visual;
             ctx.SetPlayer(playerBody, visual);
             ctx.ResetPlayerMovementAndCamera(playerBody);
@@ -533,6 +536,13 @@ namespace Mag_ACClient
             if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics.PhysicsScriptTableId is not uint tableId || tableId == 0)
                 return;
 
+            // Route entity scripts onto the AnimatedObject's own runner so visual hooks (fade/materialize/scale/glow) and PartIndex emitters bind directly to the entity.
+            if (bridge.TryGetVisual(objectId, out var visual))
+            {
+                visual.QueueScriptFromTable(tableId, scriptType, mod);
+                return;
+            }
+
             var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
             ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor, getCellId);
         }
@@ -541,6 +551,12 @@ namespace Mag_ACClient
         {
             if (scriptId == 0 || !client.Objects.TryGet(objectId, out var obj))
                 return;
+
+            if (bridge.TryGetVisual(objectId, out var visual))
+            {
+                visual.QueueScript(scriptId);
+                return;
+            }
 
             var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
             ctx.SpawnScript(scriptId, getOrigin, getRot, indoor, getCellId);

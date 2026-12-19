@@ -109,10 +109,17 @@ void main()
             public bool Indoor;
         }
 
+        private sealed class AnimatedPartEntry
+        {
+            public List<Draw> DefaultDraws;
+            public DegradeBand[] Bands;
+            public Dictionary<uint, List<Draw>> BandDraws;
+        }
+
         private sealed class AnimatedEntry
         {
             public int Version;
-            public List<Draw>[] Parts;
+            public AnimatedPartEntry[] Parts;
         }
 
         private sealed class BlockBucket
@@ -146,6 +153,7 @@ void main()
         private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
         private readonly Dictionary<(int X, int Y), BlockBucket> blockBuckets = new Dictionary<(int X, int Y), BlockBucket>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> staticAnimatedObjects = new List<AnimatedObject>();
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
@@ -180,11 +188,27 @@ void main()
             if (liveObjects != null)
                 animatedObjects.AddRange(liveObjects);
 
+            PruneAnimatedCache();
+        }
+
+        public void SetStaticAnimatedObjects(IEnumerable<AnimatedObject> staticObjects)
+        {
+            staticAnimatedObjects.Clear();
+            if (staticObjects != null)
+                staticAnimatedObjects.AddRange(staticObjects);
+
+            PruneAnimatedCache();
+        }
+
+        private void PruneAnimatedCache()
+        {
             if (animatedCache.Count == 0)
                 return;
 
             var liveSet = new HashSet<AnimatedObject>();
             foreach (var obj in animatedObjects)
+                CollectAnimatedTree(obj, liveSet);
+            foreach (var obj in staticAnimatedObjects)
                 CollectAnimatedTree(obj, liveSet);
 
             List<AnimatedObject> stale = null;
@@ -448,7 +472,8 @@ void main()
 
             batch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
             Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly);
-            gl.Disable(EnableCap.CullFace);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
 
@@ -471,6 +496,7 @@ void main()
             gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
+            gl.Disable(EnableCap.CullFace);
         }
 
         private DegradeBand[] EnsureParticleBands(uint gfxId)
@@ -480,7 +506,7 @@ void main()
 
             var bands = animatedBuilder.GetDegradeBandsPublic(gfxId);
             if (bands == null || bands.Length == 0)
-                bands = new[] { new DegradeBand { GfxId = gfxId, Mode = 2, MinDist = 0f, IdealDist = float.MaxValue, MaxDist = float.MaxValue } };
+                bands = new[] { new DegradeBand { GfxId = gfxId, Mode = 1, MinDist = 0f, IdealDist = float.MaxValue, MaxDist = float.MaxValue } };
 
             particleBands[gfxId] = bands;
             foreach (var band in bands)
@@ -626,7 +652,7 @@ void main()
 
         public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<AnimatedObject, bool> animatedFilter = null)
         {
-            if (draws.Count == 0 && dynamicObjects.Count == 0 && animatedObjects.Count == 0)
+            if (draws.Count == 0 && dynamicObjects.Count == 0 && animatedObjects.Count == 0 && staticAnimatedObjects.Count == 0)
                 return;
 
             Begin(viewProjection, eye, sky, false, indoorOnly);
@@ -634,12 +660,14 @@ void main()
             gl.CullFace(TriangleFace.Back);
             DrawList(draws, false, null);
             DrawDynamic(dynamicObjects, false, eye);
+            DrawAnimatedList(staticAnimatedObjects, false, animatedFilter);
             DrawAnimatedList(animatedObjects, false, animatedFilter);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
             DrawList(draws, true, null);
             DrawDynamic(dynamicObjects, true, eye);
+            DrawAnimatedList(staticAnimatedObjects, true, animatedFilter);
             DrawAnimatedList(animatedObjects, true, animatedFilter);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
@@ -727,6 +755,7 @@ void main()
 
             gl.Disable(EnableCap.ScissorTest);
             Func<AnimatedObject, bool> pvsAnimFilter = obj => obj.Indoor && (obj.CellId == 0 || visibility.ContainsCell(obj.CellId));
+            DrawAnimatedList(staticAnimatedObjects, false, pvsAnimFilter);
             DrawAnimatedList(animatedObjects, false, pvsAnimFilter);
 
             gl.Enable(EnableCap.Blend);
@@ -745,6 +774,7 @@ void main()
             }
 
             gl.Disable(EnableCap.ScissorTest);
+            DrawAnimatedList(staticAnimatedObjects, true, pvsAnimFilter);
             DrawAnimatedList(animatedObjects, true, pvsAnimFilter);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
@@ -954,11 +984,12 @@ void main()
             if (objTranslucency >= 1f)
                 return;
 
+            var effectiveScale = obj.EffectiveScale;
             var entry = EnsureAnimatedEntry(obj);
             for (var i = 0; i < obj.Parts.Count; i++)
             {
-                var partDraws = entry.Parts[i];
-                if (partDraws == null || partDraws.Count == 0)
+                var partEntry = entry.Parts[i];
+                if (partEntry == null)
                     continue;
 
                 var partTrans = hooks.PartTranslucency.TryGetValue(i, out var pTr) && pTr.Active ? Math.Clamp(pTr.Value, 0f, 1f) : objTranslucency;
@@ -969,7 +1000,34 @@ void main()
                 float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
                 var uvOffset = hooks.PartTexOffset.TryGetValue(i, out var pUv) ? pUv : hooks.TexOffset;
 
-                var model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
+                List<Draw> partDraws;
+                Matrix4x4 model;
+                if (partEntry.Bands != null)
+                {
+                    var part = obj.Parts[i];
+                    var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
+                    var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor);
+                    if (band.GfxId == 0)
+                        continue;
+
+                    partDraws = GetOrCreateAnimatedBandDraws(obj, part, partEntry, band.GfxId);
+                    if (partDraws == null || partDraws.Count == 0)
+                        continue;
+
+                    var meshScale = part.DefaultScale * effectiveScale;
+                    model = band.Mode != 1
+                        ? BuildBillboardMatrix(partPos, partRot, meshScale, band.Mode, target)
+                        : Matrix4x4.CreateScale(meshScale) * Matrix4x4.CreateFromQuaternion(partRot) * Matrix4x4.CreateTranslation(partPos);
+                }
+                else
+                {
+                    partDraws = partEntry.DefaultDraws;
+                    if (partDraws == null || partDraws.Count == 0)
+                        continue;
+
+                    model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
+                }
+
                 gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&model);
                 gl.Uniform2(Location("uUvOffset"), uvOffset.X, uvOffset.Y);
 
@@ -987,6 +1045,23 @@ void main()
             }
         }
 
+        private List<Draw> GetOrCreateAnimatedBandDraws(AnimatedObject obj, ResolvedPart part, AnimatedPartEntry partEntry, uint bandGfxId)
+        {
+            partEntry.BandDraws ??= new Dictionary<uint, List<Draw>>();
+            if (partEntry.BandDraws.TryGetValue(bandGfxId, out var cached))
+                return cached;
+
+            var list = new List<Draw>();
+            foreach (var d in animatedBuilder.BuildGfxDraws(bandGfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
+            {
+                var created = CreateDraw(d, null);
+                if (created != null)
+                    list.Add(created);
+            }
+            partEntry.BandDraws[bandGfxId] = list;
+            return list;
+        }
+
         private AnimatedEntry EnsureAnimatedEntry(AnimatedObject obj)
         {
             if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion)
@@ -995,12 +1070,19 @@ void main()
             if (entry != null)
                 DeleteAnimatedEntry(entry);
 
-            var parts = new List<Draw>[obj.Parts.Count];
+            var parts = new AnimatedPartEntry[obj.Parts.Count];
             for (var i = 0; i < obj.Parts.Count; i++)
             {
                 var part = obj.Parts[i];
                 if (part.GfxId == 0)
                     continue;
+
+                var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
+                if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
+                {
+                    parts[i] = new AnimatedPartEntry { Bands = bands };
+                    continue;
+                }
 
                 var list = new List<Draw>();
                 foreach (var d in animatedBuilder.BuildGfxDraws(part.GfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
@@ -1009,7 +1091,7 @@ void main()
                     if (created != null)
                         list.Add(created);
                 }
-                parts[i] = list;
+                parts[i] = new AnimatedPartEntry { DefaultDraws = list };
             }
 
             entry = new AnimatedEntry { Version = obj.AppearanceVersion, Parts = parts };
@@ -1019,15 +1101,15 @@ void main()
 
         private void DeleteAnimatedEntry(AnimatedEntry entry)
         {
-            foreach (var list in entry.Parts)
+            foreach (var part in entry.Parts)
             {
-                if (list == null)
+                if (part == null)
                     continue;
-                foreach (var draw in list)
-                {
-                    gl.DeleteVertexArray(draw.Vao);
-                    gl.DeleteBuffer(draw.Vbo);
-                }
+                if (part.DefaultDraws != null)
+                    DeleteDraws(part.DefaultDraws);
+                if (part.BandDraws != null)
+                    foreach (var list in part.BandDraws.Values)
+                        DeleteDraws(list);
             }
         }
 

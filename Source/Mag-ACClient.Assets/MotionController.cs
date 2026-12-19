@@ -112,6 +112,19 @@ namespace Mag_ACClient.Assets
                     var prevDef = GetDefaultMotion(prevStance);
                     if (prevForward != prevDef)
                         AppendLink(prevStance, prevForward, prevSpeed, prevDef, 1f, prevSpeed < 0f ? prevSpeed : 1f);
+
+                    // Retail style transition: prevDef -> targetStance, or two-hop through table.DefaultStyle if direct link is absent.
+                    if (!AppendLink(prevStance, prevDef, 1f, (MotionCommand)targetStance, 1f, 1f))
+                    {
+                        var tableDefStyle = (MotionStance)table.DefaultStyle;
+                        if (prevStance != tableDefStyle && targetStance != tableDefStyle)
+                        {
+                            AppendLink(prevStance, prevDef, 1f, (MotionCommand)tableDefStyle, 1f, 1f);
+                            var tableDefMotion = GetDefaultMotion(tableDefStyle);
+                            AppendLink(tableDefStyle, tableDefMotion, 1f, (MotionCommand)targetStance, 1f, 1f);
+                        }
+                    }
+
                     var targetDef = GetDefaultMotion(targetStance);
                     if (targetForward != targetDef)
                         AppendLink(targetStance, targetDef, 1f, targetForward, forwardSpeed, forwardSpeed);

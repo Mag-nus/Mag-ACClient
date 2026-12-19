@@ -82,7 +82,20 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
-    /// Built geometry, dynamic objects, static point lights, and portal openings for one indoor EnvCell.
+    /// Static world or EnvCell object placement whose SetupModel carries a persistent DefaultScript (e.g. torches, hearths, lanterns, fountains).
+    /// </summary>
+    public sealed class StaticScriptPlacement
+    {
+        public uint ScriptId;
+        public Vector3 Origin;
+        public Quaternion Orientation;
+        public bool Indoor;
+        public uint CellId;
+        public (Vector3 Origin, Quaternion Orientation)[] PartPoses;
+    }
+
+    /// <summary>
+    /// Built geometry, dynamic objects, static point lights, scripts, animated statics, and portal openings for one indoor EnvCell.
     /// </summary>
     public sealed class IndoorCellData
     {
@@ -93,6 +106,8 @@ namespace Mag_ACClient.Assets
         public List<DynamicObject> DynamicObjects = new List<DynamicObject>();
         public List<PointLight> Lights = new List<PointLight>();
         public List<IndoorPortalPoly> Portals = new List<IndoorPortalPoly>();
+        public List<AnimatedObject> AnimatedObjects = new List<AnimatedObject>();
+        public List<StaticScriptPlacement> StaticScripts = new List<StaticScriptPlacement>();
     }
 
     /// <summary>

@@ -114,6 +114,8 @@ namespace Mag_ACClient.Assets
                     Translucency.Begin(tr.Start, tr.End, tr.Time);
                     if (tr.End >= 1f && tr.Time <= 0f)
                         NoDraw = true;
+                    else if (tr.End < 1f)
+                        NoDraw = false;
                     break;
                 case TransparentPartHook trp:
                     var pTr = new HookRamp();
@@ -216,6 +218,7 @@ namespace Mag_ACClient.Assets
         private int currentIndex;
         private int firstCyclicIndex = -1;
         private double frameNumber;
+        private bool finished;
         private IReadOnlyList<Frame> placementFrames;
 
         public VisualHookState Hooks { get; } = new VisualHookState();
@@ -223,7 +226,7 @@ namespace Mag_ACClient.Assets
         public int CurrentFrameIndex => currentIndex < nodes.Count ? Math.Clamp((int)Math.Floor(frameNumber), 0, Math.Max(0, nodes[currentIndex].PartFrames.Count - 1)) : 0;
         public double FrameNumber => frameNumber;
         public int QueueCount => nodes.Count;
-        public bool IsPlaying => currentIndex < nodes.Count;
+        public bool IsPlaying => !finished && currentIndex < nodes.Count;
 
         public void SetPlacementFrames(IReadOnlyList<Frame> frames)
         {
@@ -236,6 +239,7 @@ namespace Mag_ACClient.Assets
             currentIndex = 0;
             firstCyclicIndex = -1;
             frameNumber = 0.0;
+            finished = false;
             Hooks.Reset();
         }
 
@@ -252,6 +256,7 @@ namespace Mag_ACClient.Assets
             {
                 currentIndex = nodes.Count;
                 frameNumber = 0.0;
+                finished = false;
             }
             firstCyclicIndex = -1;
         }
@@ -271,12 +276,14 @@ namespace Mag_ACClient.Assets
                 firstCyclicIndex = 0;
                 currentIndex = 0;
                 frameNumber = nodes[0].StartingFrame();
+                finished = false;
             }
             else if (firstCyclicIndex < 0)
             {
                 nodes.Clear();
                 currentIndex = 0;
                 frameNumber = 0.0;
+                finished = false;
             }
         }
 
@@ -285,7 +292,15 @@ namespace Mag_ACClient.Assets
             if (node == null || node.PartFrames.Count == 0)
                 return;
 
-            var wasEmpty = currentIndex >= nodes.Count;
+            var wasEmpty = currentIndex >= nodes.Count || finished;
+            if (finished && nodes.Count > 0)
+            {
+                nodes.Clear();
+                currentIndex = 0;
+                firstCyclicIndex = -1;
+                finished = false;
+            }
+
             var idx = nodes.Count;
             nodes.Add(node);
             if (node.Cyclic)
@@ -295,6 +310,7 @@ namespace Mag_ACClient.Assets
             {
                 currentIndex = idx;
                 frameNumber = node.StartingFrame();
+                finished = false;
             }
         }
 
@@ -332,14 +348,14 @@ namespace Mag_ACClient.Assets
                 return Vector3.Zero;
 
             Hooks.Advance((float)dt);
-            if (currentIndex >= nodes.Count)
+            if (finished || currentIndex >= nodes.Count)
                 return Vector3.Zero;
 
             var rootDelta = Vector3.Zero;
             var remaining = dt;
             var safety = 0;
 
-            while (remaining > 1e-7 && currentIndex < nodes.Count && safety++ < 64)
+            while (remaining > 1e-7 && !finished && currentIndex < nodes.Count && safety++ < 64)
             {
                 var node = nodes[currentIndex];
                 if (MathF.Abs(node.Framerate) < 1e-6f)
@@ -422,10 +438,10 @@ namespace Mag_ACClient.Assets
             }
             else
             {
-                // Hold the last frame of a non-cyclic sequence.
+                // Hold the last frame of a non-cyclic sequence (open doors, pulled levers, fallen corpses) instead of snapping back to placementFrames.
                 var last = nodes[currentIndex];
                 frameNumber = last.Framerate >= 0f ? last.HighFrame : last.LowFrame;
-                currentIndex = nodes.Count;
+                finished = true;
             }
         }
 

@@ -334,6 +334,10 @@ void main()
         private int streamedBlockY = int.MinValue;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
         private readonly Dictionary<(int X, int Y), bool> objectBlocks = new Dictionary<(int X, int Y), bool>();
+        private readonly Dictionary<(int X, int Y), List<AnimatedObject>> blockAnimated = new Dictionary<(int X, int Y), List<AnimatedObject>>();
+        private readonly Dictionary<(int X, int Y), List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)>> blockScripts = new Dictionary<(int X, int Y), List<(PhysicsScriptRunner, StaticScriptPlacement)>>();
+        private readonly List<AnimatedObject> indoorAnimated = new List<AnimatedObject>();
+        private readonly List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> indoorScripts = new List<(PhysicsScriptRunner, StaticScriptPlacement)>();
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
 
         private sealed class DrawBlock
@@ -900,7 +904,10 @@ void main()
                 currentIndoorCell = 0;
                 viewerIndoorScene = null;
                 indoorOnly = false;
+                indoorAnimated.Clear();
+                indoorScripts.Clear();
                 objectLayer?.SetViewerIndoorScene(null, null);
+                SyncStaticAnimatedObjects();
                 if (wasIndoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
                 UpdateClearColor();
@@ -915,11 +922,55 @@ void main()
             currentIndoorCell = cellId;
             viewerIndoorScene = objectBuilder.BuildIndoorScene(cellId);
             indoorOnly = viewerIndoorScene != null && !viewerIndoorScene.RootSeenOutside;
+            indoorAnimated.Clear();
+            indoorScripts.Clear();
+            if (viewerIndoorScene != null)
+                foreach (var cell in viewerIndoorScene.Cells.Values)
+                {
+                    if (cell.AnimatedObjects.Count > 0)
+                        indoorAnimated.AddRange(cell.AnimatedObjects);
+                    foreach (var placement in cell.StaticScripts)
+                        AddStaticScript(indoorScripts, placement);
+                }
+
             objectLayer?.SetViewerIndoorScene(viewerIndoorScene, objectBuilder.BuildGfxDraws);
+            SyncStaticAnimatedObjects();
             if (wasIndoorOnly && !indoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
                 RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             UpdateClearColor();
             return viewerIndoorScene?.RootOrigin;
+        }
+
+        private static void AddStaticScript(List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> target, StaticScriptPlacement placement)
+        {
+            var runner = new PhysicsScriptRunner();
+            if (!runner.QueueScript(placement.ScriptId))
+                return;
+
+            // Advance one tiny step so initial emitters materialize even on single-frame headless screenshots.
+            runner.Update(0.016, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+            target.Add((runner, placement));
+        }
+
+        private static Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveStaticPartPose(StaticScriptPlacement placement)
+        {
+            var poses = placement.PartPoses;
+            if (poses == null || poses.Length == 0)
+                return null;
+
+            return partIndex => partIndex >= 0 && partIndex < poses.Length ? poses[partIndex] : null;
+        }
+
+        private void SyncStaticAnimatedObjects()
+        {
+            if (objectLayer == null)
+                return;
+
+            var combined = new List<AnimatedObject>(indoorAnimated.Count);
+            foreach (var list in blockAnimated.Values)
+                combined.AddRange(list);
+            combined.AddRange(indoorAnimated);
+            objectLayer.SetStaticAnimatedObjects(combined);
         }
 
         private void EvictOutdoorBlocks()
@@ -942,6 +993,9 @@ void main()
                 foreach (var key in objectBlocks.Keys)
                     objectLayer.RemoveBlockObjects(key.X, key.Y);
                 objectBlocks.Clear();
+                blockAnimated.Clear();
+                blockScripts.Clear();
+                SyncStaticAnimatedObjects();
             }
         }
 
@@ -1016,11 +1070,15 @@ void main()
                 if (!desiredObjects.Contains(key))
                     (staleObjects ??= new List<(int, int)>()).Add(key);
 
+            var staticAnimChanged = false;
             if (staleObjects != null)
                 foreach (var key in staleObjects)
                 {
                     objectLayer.RemoveBlockObjects(key.X, key.Y);
                     objectBlocks.Remove(key);
+                    if (blockAnimated.Remove(key))
+                        staticAnimChanged = true;
+                    blockScripts.Remove(key);
                 }
 
             foreach (var (x, y) in desiredObjects)
@@ -1031,12 +1089,40 @@ void main()
 
                 var dynStart = objectBuilder.DynamicObjects.Count;
                 var lightStart = objectBuilder.Lights.Count;
+                var animStart = objectBuilder.StaticAnimatedObjects.Count;
+                var scriptStart = objectBuilder.StaticScripts.Count;
                 var draws = objectBuilder.Build(x, y, includeEnvCells);
                 var blockDyn = SliceAndTrim(objectBuilder.DynamicObjects, dynStart);
                 var blockLights = SliceAndTrim(objectBuilder.Lights, lightStart);
+                var blockAnims = SliceAndTrim(objectBuilder.StaticAnimatedObjects, animStart);
+                var blockStaticScripts = SliceAndTrim(objectBuilder.StaticScripts, scriptStart);
                 objectLayer.SetBlockObjects(x, y, draws, blockDyn, blockLights, objectBuilder.BuildGfxDraws);
                 objectBlocks[(x, y)] = includeEnvCells;
+
+                if (blockAnims != null && blockAnims.Count > 0)
+                {
+                    blockAnimated[(x, y)] = blockAnims;
+                    staticAnimChanged = true;
+                }
+                else if (blockAnimated.Remove((x, y)))
+                    staticAnimChanged = true;
+
+                if (blockStaticScripts != null && blockStaticScripts.Count > 0)
+                {
+                    var runners = new List<(PhysicsScriptRunner, StaticScriptPlacement)>(blockStaticScripts.Count);
+                    foreach (var placement in blockStaticScripts)
+                        AddStaticScript(runners, placement);
+                    if (runners.Count > 0)
+                        blockScripts[(x, y)] = runners;
+                    else
+                        blockScripts.Remove((x, y));
+                }
+                else
+                    blockScripts.Remove((x, y));
             }
+
+            if (staticAnimChanged)
+                SyncStaticAnimatedObjects();
         }
 
         private static List<T> SliceAndTrim<T>(List<T> list, int startIndex)
@@ -1328,6 +1414,16 @@ void main()
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
+            foreach (var list in blockAnimated.Values)
+                foreach (var animated in list)
+                    animated.Update(deltaTime);
+            foreach (var animated in indoorAnimated)
+                animated.Update(deltaTime);
+            foreach (var list in blockScripts.Values)
+                foreach (var (runner, placement) in list)
+                    runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+            foreach (var (runner, placement) in indoorScripts)
+                runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
             for (var i = options.ScriptRunners.Count - 1; i >= 0; i--)
             {
                 var (runner, getOrigin, getRot, indoor, getCellId) = options.ScriptRunners[i];
@@ -1515,6 +1611,7 @@ void main()
                 if (viewerIndoorScene != null)
                     indoorVis = PortalVisibility.Compute(viewerIndoorScene, position, viewProjection);
 
+                var allEmitters = CollectAllEmitters();
                 var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                 if (renderOutdoor)
                 {
@@ -1575,12 +1672,12 @@ void main()
                         ? (Func<AnimatedObject, bool>)(obj => !(obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId))))
                         : null;
                     objectLayer?.Render(viewProjection, position, options.Sky, false, outdoorAnimFilter);
-                    if (options.ScriptRunners.Count > 0)
+                    if (allEmitters != null)
                     {
                         var outdoorParticleFilter = viewerIndoorScene != null
                             ? (Func<ParticleEmitter, bool>)(e => !(e.Indoor && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId))))
                             : null;
-                        objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, false, outdoorParticleFilter);
+                        objectLayer?.RenderParticles(allEmitters, viewProjection, position, options.Sky, false, outdoorParticleFilter);
                     }
                     objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
                 }
@@ -1591,8 +1688,7 @@ void main()
                     if (renderOutdoor)
                         gl.Clear(ClearBufferMask.DepthBufferBit);
 
-                    var emitters = options.ScriptRunners.Count > 0 ? options.ScriptRunners.SelectMany(r => r.Runner.Emitters) : null;
-                    objectLayer?.RenderViewerIndoorScene(viewProjection, position, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, emitters);
+                    objectLayer?.RenderViewerIndoorScene(viewProjection, position, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
                 }
             }
 
@@ -1618,6 +1714,45 @@ void main()
         }
 
         private const int MergesPerFrame = 4;
+
+        private List<ParticleEmitter> CollectAllEmitters()
+        {
+            List<ParticleEmitter> list = null;
+            foreach (var r in options.ScriptRunners)
+                AddEmitters(ref list, r.Runner);
+            foreach (var group in blockScripts.Values)
+                foreach (var (runner, _) in group)
+                    AddEmitters(ref list, runner);
+            foreach (var (runner, _) in indoorScripts)
+                AddEmitters(ref list, runner);
+            foreach (var anim in options.AnimatedObjects)
+                CollectAnimatedEmitters(ref list, anim);
+            foreach (var group in blockAnimated.Values)
+                foreach (var anim in group)
+                    CollectAnimatedEmitters(ref list, anim);
+            foreach (var anim in indoorAnimated)
+                CollectAnimatedEmitters(ref list, anim);
+            return list;
+        }
+
+        private static void CollectAnimatedEmitters(ref List<ParticleEmitter> list, AnimatedObject obj)
+        {
+            if (obj == null)
+                return;
+
+            AddEmitters(ref list, obj.ScriptRunner);
+            foreach (var child in obj.Children)
+                CollectAnimatedEmitters(ref list, child.Child);
+        }
+
+        private static void AddEmitters(ref List<ParticleEmitter> list, PhysicsScriptRunner runner)
+        {
+            if (runner == null || runner.Emitters.Count == 0)
+                return;
+
+            list ??= new List<ParticleEmitter>();
+            list.AddRange(runner.Emitters);
+        }
 
         // Left, right, bottom and top planes of the view frustum (a, b, c, d with the normal pointing in), from the row-vector view projection.
         private static Vector4[] GetFrustumPlanes(Matrix4x4 m)

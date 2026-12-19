@@ -104,19 +104,32 @@ namespace Mag_ACClient.Assets
                     break;
                 case SurfacePixelFormat.PFID_INDEX16:
                 case SurfacePixelFormat.PFID_P8:
-                    var resolvedPalId = texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0 ? texture.DefaultPaletteId.Value : paletteId.Value;
-                    var colors = paletteOverride ?? DatManager.PortalDat.ReadFromDat<Palette>(resolvedPalId).Colors;
-                    var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
-                    if (wide && colors.Count == 256)
+                    // Retail CSurface::InitEnd (0x537140): Surface.OrigPaletteId takes precedence; texture.DefaultPaletteId is fallback when 0.
+                    var resolvedPalId = paletteId.HasValue && paletteId.Value != 0
+                        ? paletteId.Value
+                        : (texture.DefaultPaletteId ?? 0u);
+                    IReadOnlyList<uint> colors = paletteOverride;
+                    if (colors == null && resolvedPalId != 0 && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(resolvedPalId))
+                        colors = DatManager.PortalDat.ReadFromDat<Palette>(resolvedPalId).Colors;
+                    if (colors == null || colors.Count == 0)
+                        break;
+                    // Retail Palette::InitLoad (0x53EDC0) expands 256-entry palettes to 2048 for both PFID_P8 and PFID_INDEX16; ImgTex::CopyIntoData (0x53F9C0) indexes directly.
+                    if (colors.Count == 256)
                         colors = AppearanceSpec.ExpandPalette(colors);
+                    var wide = texture.Format == SurfacePixelFormat.PFID_INDEX16;
                     var count = colors.Count;
                     for (var i = 0; i < width * height; i++)
                     {
                         var index = wide ? src[i * 2] | src[i * 2 + 1] << 8 : src[i];
+                        // Retail ImgTex::CopyIntoData (0x53F9C0): Base1ClipMap zeroes full ARGB (0x00000000) for color-key indices 0..7.
+                        if (clipMap && index < 8)
+                        {
+                            SetPixel(rgba, i, 0, 0, 0, 0);
+                            continue;
+                        }
+
                         var color = colors[index % count];
-                        // Retail zeros palette entries 0..7 on Base1ClipMap textures as the color-key cutout.
-                        var a = clipMap && index < 8 ? (byte)0 : (byte)(color >> 24);
-                        SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, a);
+                        SetPixel(rgba, i, (byte)(color >> 16), (byte)(color >> 8), (byte)color, (byte)(color >> 24));
                     }
                     break;
                 default:

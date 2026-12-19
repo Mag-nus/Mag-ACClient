@@ -25,6 +25,7 @@ namespace Mag_ACClient
             public ushort? LastActionStamp;
             public uint ParentId;
             public ParentLocation ParentLocation;
+            public Placement? LastPlacement;
             public bool DrivenByPhysics;
             public bool LostCellHidden;
             public MotionStance LastSnapStance;
@@ -138,13 +139,22 @@ namespace Mag_ACClient
 
                 if (!tracked.TryGetValue(obj.Id, out var entry))
                 {
-                    var visual = new AnimatedObject(setupId, obj.Physics.MotionTableId ?? 0, ToAppearanceSpec(obj.Appearance));
+                    var placementId = (int)(obj.Placement ?? Placement.Default);
+                    var visual = new AnimatedObject(
+                        setupId,
+                        obj.Physics.MotionTableId ?? 0,
+                        ToAppearanceSpec(obj.Appearance),
+                        placementId,
+                        scriptTableId: obj.Physics.PhysicsScriptTableId ?? 0,
+                        defaultPlayScript: obj.Physics.DefaultScript,
+                        defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f);
                     entry = new Tracked
                     {
                         Visual = visual,
                         Interpolator = new EntityInterpolator(),
                         LastAppearance = obj.Appearance,
-                        LastMotion = obj.Motion
+                        LastMotion = obj.Motion,
+                        LastPlacement = obj.Placement
                     };
                     tracked[obj.Id] = entry;
                     isNew = true;
@@ -160,6 +170,11 @@ namespace Mag_ACClient
                     {
                         entry.LastMotion = obj.Motion;
                         motionChanged = true;
+                    }
+                    if (!hasPhysics && entry.LastPlacement != obj.Placement)
+                    {
+                        entry.LastPlacement = obj.Placement;
+                        entry.Visual.SetPlacement((int)(obj.Placement ?? Placement.Default));
                     }
                 }
 
@@ -220,13 +235,27 @@ namespace Mag_ACClient
             foreach (var entry in tracked.Values)
                 entry.Visual.Children.Clear();
 
-            foreach (var entry in tracked.Values)
-                if (entry.ParentId != 0 && tracked.TryGetValue(entry.ParentId, out var parent))
+            foreach (var (id, entry) in tracked)
+                if (entry.ParentId != 0 && entry.ParentId != id && tracked.TryGetValue(entry.ParentId, out var parent) && !CreatesParentCycle(id, entry.ParentId))
                 {
                     entry.Visual.CellId = parent.Visual.CellId;
                     entry.Visual.Indoor = parent.Visual.Indoor;
                     parent.Visual.Children.Add(new AttachedChild(entry.ParentLocation, entry.Visual));
                 }
+        }
+
+        private bool CreatesParentCycle(uint childId, uint parentId)
+        {
+            var cur = parentId;
+            for (var depth = 0; depth < 16 && cur != 0; depth++)
+            {
+                if (cur == childId)
+                    return true;
+                if (!tracked.TryGetValue(cur, out var next))
+                    break;
+                cur = next.ParentId;
+            }
+            return false;
         }
 
         public void Update(double dt)

@@ -105,13 +105,11 @@
       "name": "Characters, creatures, items, animations & particles",
       "tier": 1,
       "wave": 1,
-      "verdict": "partial",
-      "evidence": "M3/M6; Wave 1 rendering & physics audits (P0 #7-10, P1)",
+      "verdict": "close",
+      "evidence": "Slice 1D-1: static/EnvCell/scenery DefaultScript & DefaultAnimation placements, server PlacementId & PhysicsState.NoDraw, shared VisualHookState across AnimSequencer + PhysicsScriptRunner, PartIndex body-part emitter attachment, non-cyclic last-frame hold & style transition links, animated per-part DIDDegrade/billboarding, HwGfxObjId-only particles + BirthratePerSec cadence + CullFace(Back), OrigPaletteId precedence / Palette::InitLoad P8 expansion / Base1ClipMap 0x00000000 cutout, 25/25 Assets.Tests + 00660100 torch spark smoke test",
       "gaps": [
-        "DefaultScripts & DefaultAnimations never run (torches, hearths, portals, flaming weapons static).",
-        "Server PlacementId/AnimationFrame ignored (held items stuck in Resting 0x65); PhysicsState.NoDraw ignored.",
-        "PhysicsScriptRunner.Hooks disconnected (no materialize/fade) & ParticleEmitter.PartIndex ignored (attaches to root).",
-        "AnimatedObject locked to degrade level 0; non-cyclic anims snap back instead of holding last frame; PFID_P8 palette indexing & precedence bugs."
+        "Dynamic entity point lights (SetLightHook / SetupModel.Lights on animated entities) and interleaved translucent draw sorting (deferred polish).",
+        "Needs in-game visual verification by user on held weapons, flaming weapons, torches, portals, doors, and stance transitions."
       ]
     },
     {

@@ -128,6 +128,16 @@ namespace Mag_ACClient.Assets
         public List<DynamicObject> DynamicObjects { get; } = new List<DynamicObject>();
 
         /// <summary>
+        /// Placed static setups whose SetupModel specifies a DefaultAnimation (e.g. spinning windmills, animated scenery).
+        /// </summary>
+        public List<AnimatedObject> StaticAnimatedObjects { get; } = new List<AnimatedObject>();
+
+        /// <summary>
+        /// Placed static setups whose SetupModel specifies a persistent DefaultScript (e.g. torches, hearths, lanterns, candles, fountains).
+        /// </summary>
+        public List<StaticScriptPlacement> StaticScripts { get; } = new List<StaticScriptPlacement>();
+
+        /// <summary>
         /// Local-space triangles of a single GfxObj grouped by surface, used by the renderer to upload shared meshes for <see cref="DynamicObjects"/>.
         /// </summary>
         public List<ObjectDraw> BuildGfxDraws(uint gfxId)
@@ -178,7 +188,7 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Retail original palette id of a GfxObj: the first non-zero surface palette (a paletted texture's DefaultPaletteId overrides Surface.OrigPaletteId).
+        /// Retail original palette id of a GfxObj (CSurface::InitEnd 0x537140): Surface.OrigPaletteId takes precedence; paletted texture.DefaultPaletteId is fallback when 0.
         /// </summary>
         public uint GetOriginalPaletteId(uint gfxId)
         {
@@ -192,15 +202,15 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
+                if (surface.OrigPaletteId != 0)
+                    return surface.OrigPaletteId;
+
                 if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
                 {
                     var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
                     if (texture != null && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
                         return texture.DefaultPaletteId.Value;
                 }
-
-                if (surface.OrigPaletteId != 0)
-                    return surface.OrigPaletteId;
             }
 
             return 0;
@@ -239,11 +249,11 @@ namespace Mag_ACClient.Assets
             {
                 var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
                 foreach (var stab in info.Objects)
-                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false, DynamicObjects);
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, origin, 1f, false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
 
                 foreach (var building in info.Buildings)
                 {
-                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false, DynamicObjects);
+                    AddObject(outdoorGroups, building.ModelId, building.Frame, origin, 1f, false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
                     var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
                     var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
                     if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
@@ -322,7 +332,7 @@ namespace Mag_ACClient.Assets
 
                 var lightStart = Lights.Count;
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, cellData.DynamicObjects);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, id);
 
                 if (Lights.Count > lightStart)
                 {
@@ -399,8 +409,9 @@ namespace Mag_ACClient.Assets
                 AddEnvCellGeometry(groups, cell, blockOrigin);
 
                 // EnvCell.StaticObjects frames are already landblock-local, not cell-local.
+                var cellId = blockPrefix | cellIndex;
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, DynamicObjects, StaticAnimatedObjects, StaticScripts, cellId);
             }
         }
 
@@ -482,8 +493,67 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void AddObject(Dictionary<uint, List<float>> groups, uint modelId, Frame frame, Vector3 blockOrigin, float objectScale, bool collectLights, List<DynamicObject> dynamicTarget = null)
+        private void AddObject(
+            Dictionary<uint, List<float>> groups,
+            uint modelId,
+            Frame frame,
+            Vector3 blockOrigin,
+            float objectScale,
+            bool collectLights,
+            List<DynamicObject> dynamicTarget = null,
+            List<AnimatedObject> animatedTarget = null,
+            List<StaticScriptPlacement> scriptTarget = null,
+            uint cellId = 0)
         {
+            if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
+            {
+                var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
+                if (animatedTarget != null && setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))
+                {
+                    if (collectLights)
+                        CollectSetupLights(setup, frame, blockOrigin);
+
+                    animatedTarget.Add(new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
+                    {
+                        WorldOrigin = frame.Origin + blockOrigin,
+                        WorldOrientation = frame.Orientation,
+                        Scale = objectScale,
+                        Indoor = collectLights,
+                        CellId = cellId
+                    });
+                    return;
+                }
+
+                if (scriptTarget != null && setup.DefaultScript != 0)
+                {
+                    if (!setup.PlacementFrames.TryGetValue((int)DefaultPlacement, out var placement))
+                        setup.PlacementFrames.TryGetValue(0, out placement);
+
+                    (Vector3 Origin, Quaternion Orientation)[] partPoses = null;
+                    if (placement != null && placement.AnimFrame.Frames.Count > 0)
+                    {
+                        partPoses = new (Vector3, Quaternion)[placement.AnimFrame.Frames.Count];
+                        for (var i = 0; i < partPoses.Length; i++)
+                        {
+                            var pf = placement.AnimFrame.Frames[i];
+                            partPoses[i] = (
+                                Vector3.Transform(pf.Origin * objectScale, frame.Orientation) + frame.Origin + blockOrigin,
+                                Quaternion.Concatenate(pf.Orientation, frame.Orientation));
+                        }
+                    }
+
+                    scriptTarget.Add(new StaticScriptPlacement
+                    {
+                        ScriptId = setup.DefaultScript,
+                        Origin = frame.Origin + blockOrigin,
+                        Orientation = frame.Orientation,
+                        Indoor = collectLights,
+                        CellId = cellId,
+                        PartPoses = partPoses
+                    });
+                }
+            }
+
             var parts = GetParts(modelId, frame, blockOrigin, collectLights);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
@@ -624,7 +694,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects, StaticAnimatedObjects, StaticScripts);
                 }
             }
         }
@@ -787,26 +857,29 @@ namespace Mag_ACClient.Assets
             }
 
             if (collectLights)
-            {
-                foreach (var light in setup.Lights.Values)
-                {
-                    if (light.Falloff <= 0f || light.Intensity <= 0f)
-                        continue;
-
-                    var c = light.Color;
-                    // Retail transforms LightInfo.offset.Origin by the object frame without multiplying by objectScale.
-                    var pos = Vector3.Transform(light.ViewerSpaceLocation.Origin, frame.Orientation) + frame.Origin + blockOrigin;
-                    Lights.Add(new PointLight
-                    {
-                        Position = pos,
-                        Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
-                        Intensity = light.Intensity,
-                        Falloff = light.Falloff
-                    });
-                }
-            }
+                CollectSetupLights(setup, frame, blockOrigin);
 
             return parts;
+        }
+
+        private void CollectSetupLights(SetupModel setup, Frame frame, Vector3 blockOrigin)
+        {
+            foreach (var light in setup.Lights.Values)
+            {
+                if (light.Falloff <= 0f || light.Intensity <= 0f)
+                    continue;
+
+                var c = light.Color;
+                // Retail transforms LightInfo.offset.Origin by the object frame without multiplying by objectScale.
+                var pos = Vector3.Transform(light.ViewerSpaceLocation.Origin, frame.Orientation) + frame.Origin + blockOrigin;
+                Lights.Add(new PointLight
+                {
+                    Position = pos,
+                    Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
+                    Intensity = light.Intensity,
+                    Falloff = light.Falloff
+                });
+            }
         }
 
         /// <summary>
