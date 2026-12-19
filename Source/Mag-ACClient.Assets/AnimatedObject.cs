@@ -51,6 +51,7 @@ namespace Mag_ACClient.Assets
         public float Scale { get; set; } = 1f;
         public float Translucency { get; set; }
         public bool Indoor { get; set; }
+        public uint CellId { get; set; }
         public bool NoDraw { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         public Action<uint, float, Vector3> SoundTriggered { get; set; }

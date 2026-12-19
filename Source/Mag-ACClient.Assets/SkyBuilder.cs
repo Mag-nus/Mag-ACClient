@@ -61,13 +61,9 @@ namespace Mag_ACClient.Assets
             var times = group.SkyTime;
             if (times.Count > 0)
             {
-                var i = 0;
-                while (i < times.Count - 1 && t >= times[i + 1].Begin)
-                    i++;
-
+                var (i, next, f) = SkyState.FindTimeOfDayInterval(times, t);
                 var a = times[i];
-                var b = times[(i + 1) % times.Count];
-                var f = i == times.Count - 1 ? (t - a.Begin) / (1f - a.Begin) : (t - a.Begin) / (b.Begin - a.Begin);
+                var b = times[next];
                 foreach (var r in a.SkyObjReplace)
                 {
                     var index = (int)r.ObjectIndex;

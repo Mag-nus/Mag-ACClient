@@ -132,6 +132,11 @@ namespace ACE.Networking.Client.Protocol
         /// Added to the local time, it gives the server's clock. Zero until the first TimeSync arrives.
         /// </summary>
         private double serverTimeOffset;
+        private bool hasServerTime;
+
+        internal bool HasServerTime => hasServerTime;
+
+        internal double ServerTimeOffset => serverTimeOffset;
 
         /// <summary>
         /// When the last acknowledgement or request for retransmission was queued, on the server's clock.<para />
@@ -601,7 +606,10 @@ namespace ACE.Networking.Client.Protocol
 
             // retail: ClientNet::HandleTimeSynch sets the client's clock to the server's
             if (packet.Has(PacketHeaderFlags.TimeSync))
+            {
                 serverTimeOffset = packet.TimeSync - now;
+                hasServerTime = true;
+            }
 
             // The answer waits for a packet to ride on, and says how long it waited.
             // Retail servers and ACE don't send echo requests, but the retail client answers one.

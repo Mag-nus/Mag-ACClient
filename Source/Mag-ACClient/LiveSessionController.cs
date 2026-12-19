@@ -98,6 +98,10 @@ namespace Mag_ACClient
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastInventorySyncTime = -10.0;
+        private double lastSkySyncSeconds = -10.0;
+        private int lastSkyDayGroup = -1;
+        private float lastSkyPhase = -1f;
+        private bool lastPersistentAtDay;
         private double inWorldSeconds;
         private bool screenshotRequested;
         private bool closeAfterScreenshotFrame;
@@ -297,6 +301,10 @@ namespace Mag_ACClient
             attachedPlayerVisual = null;
             selectedTargetId = 0;
             lastCharacterVersion = -1;
+            lastSkySyncSeconds = -10.0;
+            lastSkyDayGroup = -1;
+            lastSkyPhase = -1f;
+            lastPersistentAtDay = false;
 
             pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
             {
@@ -350,7 +358,6 @@ namespace Mag_ACClient
             };
 
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
-            ctx.UpdateSky(0, 0.5f);
             DrainInboundMessages(ctx);
             client.Motion.Tick();
             client.Motion.CopySnapshots(physicsSnapshots);
@@ -359,6 +366,8 @@ namespace Mag_ACClient
                 SnapPlayerBody(ctx, playerSnap.Position, playerSnap.TeleportSequence, playerSnap.ForcePositionSequence, playerSnap.Grounded);
             else if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
+
+            SyncLiveSky(ctx, force: true);
 
             if (options.Verbose)
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
@@ -412,6 +421,7 @@ namespace Mag_ACClient
             }
 
             ctx.SyncAnimatedObjects(bridge.RootObjects);
+            SyncLiveSky(ctx, force: false);
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
 
             if (!screenshotRequested && options.ScreenshotAfterSeconds is double waitSec && !string.IsNullOrEmpty(options.ScreenshotAfterPath) && inWorldSeconds >= waitSec)
@@ -523,8 +533,8 @@ namespace Mag_ACClient
             if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics.PhysicsScriptTableId is not uint tableId || tableId == 0)
                 return;
 
-            var (getOrigin, getRot, indoor) = GetScriptAnchor(objectId, obj);
-            ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor);
+            var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
+            ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor, getCellId);
         }
 
         private void HandlePlayScriptIdMessage(TerrainViewerContext ctx, uint objectId, uint scriptId)
@@ -532,15 +542,16 @@ namespace Mag_ACClient
             if (scriptId == 0 || !client.Objects.TryGet(objectId, out var obj))
                 return;
 
-            var (getOrigin, getRot, indoor) = GetScriptAnchor(objectId, obj);
-            ctx.SpawnScript(scriptId, getOrigin, getRot, indoor);
+            var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
+            ctx.SpawnScript(scriptId, getOrigin, getRot, indoor, getCellId);
         }
 
-        private (Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor) GetScriptAnchor(uint objectId, KnownObject fallback)
+        private (Func<Vector3> Origin, Func<Quaternion> Orientation, Func<uint> CellId, bool Indoor) GetScriptAnchor(uint objectId, KnownObject fallback)
         {
             var fallbackPos = fallback.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(fallback.Position) : playerBody.WorldOrigin;
             var fallbackRot = fallback.Position.IsInWorld ? fallback.Position.Frame.Orientation : Quaternion.Identity;
-            var indoor = fallback.Position.IsInWorld && (fallback.Position.Cell & 0xFFFF) >= 0x0100;
+            var fallbackCell = fallback.Position.IsInWorld ? fallback.Position.Cell : playerBody.CellId;
+            var indoor = (fallbackCell & 0xFFFF) >= 0x0100;
 
             return (
                 () =>
@@ -555,7 +566,48 @@ namespace Mag_ACClient
                         return playerBody.Orientation;
                     return bridge.TryGetVisual(objectId, out var vis) ? vis.WorldOrientation : fallbackRot;
                 },
+                () =>
+                {
+                    if (objectId == client.Objects.PlayerId && playerBodyInitialized)
+                        return playerBody.CellId;
+                    return bridge.TryGetVisual(objectId, out var vis) && vis.CellId != 0 ? vis.CellId : fallbackCell;
+                },
                 indoor);
+        }
+
+        private void SyncLiveSky(TerrainViewerContext ctx, bool force)
+        {
+            var region = DatManager.PortalDat?.RegionDesc;
+            if (region == null || client == null || !playerBodyInitialized)
+                return;
+
+            var firstSync = lastSkyDayGroup < 0;
+            var persistentAtDay = client.Character.HasOption(CharacterOptions2.PersistentAtDay);
+            var serverTime = client.Session.Connection.ServerTime;
+            if (!force && !(firstSync && serverTime.HasValue) && lastSkySyncSeconds >= 0.0 && persistentAtDay == lastPersistentAtDay && inWorldSeconds - lastSkySyncSeconds < 0.5)
+                return;
+
+            if (serverTime is double t)
+            {
+                var (dayGroup, phase) = SkyState.ComputeDayGroupAndPhase(region, t);
+                if (!force && !firstSync && dayGroup == lastSkyDayGroup && persistentAtDay == lastPersistentAtDay && MathF.Abs(phase - lastSkyPhase) < 0.0002f)
+                {
+                    lastSkySyncSeconds = inWorldSeconds;
+                    return;
+                }
+
+                lastSkySyncSeconds = inWorldSeconds;
+                lastSkyDayGroup = dayGroup;
+                lastSkyPhase = phase;
+                lastPersistentAtDay = persistentAtDay;
+                ctx.UpdateSky(dayGroup, phase, persistentAtDay ? 0.5f : null);
+            }
+            else if (force || firstSync)
+            {
+                lastSkySyncSeconds = inWorldSeconds;
+                lastPersistentAtDay = persistentAtDay;
+                ctx.UpdateSky(0, 0.5f, persistentAtDay ? 0.5f : null);
+            }
         }
 
         private void SyncHudState(TerrainViewerContext ctx, KnownObject[] allObjects, KnownObject player, double now)

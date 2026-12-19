@@ -51,6 +51,7 @@ namespace Mag_ACClient.Assets
         public Quaternion LocalOrientation { get; }
         public uint GfxObjId => info.HwGfxObjId != 0 ? info.HwGfxObjId : info.GfxObjId;
         public bool Indoor { get; set; }
+        public uint CellId { get; set; }
         public float DegradeDistance { get; set; }
         public bool DegradedOut { get; private set; }
         public IReadOnlyList<ParticleInstance> Particles => particles;

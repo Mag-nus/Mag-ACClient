@@ -173,6 +173,7 @@ namespace Mag_ACClient
                 {
                     entry.DrivenByPhysics = true;
                     entry.LostCellHidden = false;
+                    entry.Visual.CellId = physSnap.ResolvedCellId;
                     entry.Visual.Indoor = (physSnap.ResolvedCellId & 0xFFFF) >= 0x0100;
                     entry.Visual.WorldOrigin = ToWorldOrigin(physSnap.Position);
                     entry.Visual.WorldOrientation = physSnap.Position.Frame.Orientation;
@@ -195,6 +196,7 @@ namespace Mag_ACClient
                 {
                     entry.DrivenByPhysics = false;
                     entry.LostCellHidden = false;
+                    entry.Visual.CellId = obj.Position.Cell;
                     entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
                     entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
                     entry.Interpolator.Velocity = entry.Visual.Motion != null
@@ -221,6 +223,7 @@ namespace Mag_ACClient
             foreach (var entry in tracked.Values)
                 if (entry.ParentId != 0 && tracked.TryGetValue(entry.ParentId, out var parent))
                 {
+                    entry.Visual.CellId = parent.Visual.CellId;
                     entry.Visual.Indoor = parent.Visual.Indoor;
                     parent.Visual.Children.Add(new AttachedChild(entry.ParentLocation, entry.Visual));
                 }

@@ -370,8 +370,8 @@ namespace Mag_ACClient
                     runner.QueueScript(spawnScript.Value);
                     var scriptTime = spawnTime > 0f ? spawnTime : 0.35f;
                     for (var t = 0f; t < scriptTime; t += 0.05f)
-                        runner.Update(0.05, character.WorldOrigin, character.WorldOrientation, character.Indoor);
-                    options.ScriptRunners.Add((runner, () => character.WorldOrigin, () => character.WorldOrientation, character.Indoor));
+                        runner.Update(0.05, character.WorldOrigin, character.WorldOrientation, character.Indoor, character.CellId);
+                    options.ScriptRunners.Add((runner, () => character.WorldOrigin, () => character.WorldOrientation, character.Indoor, () => character.CellId));
                 }
                 if (playMode)
                 {

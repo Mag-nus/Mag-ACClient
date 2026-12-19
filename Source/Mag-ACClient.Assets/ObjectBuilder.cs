@@ -128,11 +128,6 @@ namespace Mag_ACClient.Assets
         public List<DynamicObject> DynamicObjects { get; } = new List<DynamicObject>();
 
         /// <summary>
-        /// Dynamic parts belonging to the viewer's own indoor EnvCells (drawn after the SeenOutside depth clear).
-        /// </summary>
-        public List<DynamicObject> ViewerIndoorDynamicObjects { get; } = new List<DynamicObject>();
-
-        /// <summary>
         /// Local-space triangles of a single GfxObj grouped by surface, used by the renderer to upload shared meshes for <see cref="DynamicObjects"/>.
         /// </summary>
         public List<ObjectDraw> BuildGfxDraws(uint gfxId)
@@ -270,16 +265,13 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Builds the interior EnvCells visible from an indoor <paramref name="cellId"/> (such as a dungeon or building room),
-        /// returning whether that cell is marked <see cref="EnvCell.SeenOutside"/>.
+        /// Builds the resident indoor scene rooted at <paramref name="cellId"/> (the viewer cell plus its PVS/portal candidate cells),
+        /// preserving per-cell geometry, dynamic objects, static point lights, and world-space portal polygons for portal-clipped rendering.
         /// </summary>
-        public List<ObjectDraw> BuildIndoor(uint cellId, out bool seenOutside, out Vector3? cellOrigin)
+        public IndoorScene BuildIndoorScene(uint cellId)
         {
-            seenOutside = false;
-            cellOrigin = null;
-            var draws = new List<ObjectDraw>();
             if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
-                return draws;
+                return null;
 
             var blockX = (int)(cellId >> 24);
             var blockY = (int)(cellId >> 16 & 0xFF);
@@ -289,18 +281,28 @@ namespace Mag_ACClient.Assets
             var cutoff = DatManager.CellDat.AllFiles.ContainsKey(infoId) ? 0x0100u + DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId).NumCells : 0xFFFEu;
 
             var startCell = DatManager.CellDat.ReadFromDat<EnvCell>(cellId);
-            seenOutside = startCell.SeenOutside;
-            cellOrigin = blockOrigin + startCell.Position.Origin;
+            var scene = new IndoorScene
+            {
+                RootCellId = cellId,
+                BlockPrefix = blockPrefix,
+                RootSeenOutside = startCell.SeenOutside,
+                RootOrigin = blockOrigin + startCell.Position.Origin
+            };
 
-            var visible = new HashSet<uint> { cellId & 0xFFFFu };
+            var visible = new HashSet<uint>
+            {
+                cellId & 0xFFFFu
+            };
             foreach (var other in startCell.VisibleCells)
                 if (other >= 0x0100 && other < cutoff)
                     visible.Add(other);
             foreach (var portal in startCell.CellPortals)
-                if (portal.OtherCellId >= 0x0100 && portal.OtherCellId < cutoff)
-                    visible.Add(portal.OtherCellId);
+            {
+                var otherCellId = ((ushort)portal.Flags & 4) != 0 ? (ushort)0xFFFF : portal.OtherCellId;
+                if (otherCellId >= 0x0100 && otherCellId < cutoff)
+                    visible.Add(otherCellId);
+            }
 
-            var groups = new Dictionary<uint, List<float>>();
             foreach (var index in visible)
             {
                 var id = blockPrefix | index;
@@ -308,15 +310,39 @@ namespace Mag_ACClient.Assets
                     continue;
 
                 var cell = index == (cellId & 0xFFFFu) ? startCell : DatManager.CellDat.ReadFromDat<EnvCell>(id);
-                AddEnvCellGeometry(groups, cell, blockOrigin);
+                var cellData = new IndoorCellData
+                {
+                    CellId = id,
+                    SeenOutside = cell.SeenOutside,
+                    Origin = blockOrigin + cell.Position.Origin
+                };
+
+                var groups = new Dictionary<uint, List<float>>();
+                AddEnvCellGeometry(groups, cell, blockOrigin, cellData.Portals);
+
+                var lightStart = Lights.Count;
                 foreach (var stab in cell.StaticObjects)
-                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, ViewerIndoorDynamicObjects);
+                    AddObject(groups, stab.Id, stab.Frame, blockOrigin, 1f, true, cellData.DynamicObjects);
+
+                if (Lights.Count > lightStart)
+                {
+                    for (var i = lightStart; i < Lights.Count; i++)
+                        cellData.Lights.Add(Lights[i]);
+                    Lights.RemoveRange(lightStart, Lights.Count - lightStart);
+                }
+
+                foreach (var (surfaceId, vertices) in groups)
+                    cellData.Draws.Add(new ObjectDraw
+                    {
+                        Surface = GetSurface(surfaceId),
+                        Vertices = vertices.ToArray(),
+                        Indoor = true
+                    });
+
+                scene.Cells[id] = cellData;
             }
 
-            foreach (var (surfaceId, vertices) in groups)
-                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = true });
-
-            return draws;
+            return scene;
         }
 
         private void AddEnvCells(Dictionary<uint, List<float>> groups, int blockX, int blockY, LandblockInfo info, Vector3 blockOrigin)
@@ -378,7 +404,7 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private void AddEnvCellGeometry(Dictionary<uint, List<float>> groups, EnvCell cell, Vector3 blockOrigin)
+        private void AddEnvCellGeometry(Dictionary<uint, List<float>> groups, EnvCell cell, Vector3 blockOrigin, List<IndoorPortalPoly> portalsOut = null)
         {
             if (!environments.TryGetValue(cell.EnvironmentId, out var env))
             {
@@ -402,6 +428,39 @@ namespace Mag_ACClient.Assets
             }
 
             var frame = cell.Position;
+            if (portalsOut != null && cell.CellPortals.Count > 0)
+            {
+                for (var pIdx = 0; pIdx < cell.CellPortals.Count; pIdx++)
+                {
+                    var cp = cell.CellPortals[pIdx];
+                    if (!cellStruct.Polygons.TryGetValue(cp.PolygonId, out var poly) || poly.VertexIds.Count < 3)
+                        continue;
+
+                    var verts = new Vector3[poly.VertexIds.Count];
+                    for (var v = 0; v < poly.VertexIds.Count; v++)
+                    {
+                        var localPt = cellStruct.VertexArray.Vertices[(ushort)poly.VertexIds[v]].Origin;
+                        verts[v] = Vector3.Transform(localPt, frame.Orientation) + frame.Origin + blockOrigin;
+                    }
+
+                    var (normal, d, center) = PortalVisibility.ComputePortalPlane(verts);
+                    // Retail CCellPortal::UnPack (0x53C810): bit 4 marks an outdoor portal regardless of OtherCellId.
+                    var otherCellIndex = ((ushort)cp.Flags & 4) != 0 ? (ushort)0xFFFF : cp.OtherCellId;
+                    portalsOut.Add(new IndoorPortalPoly
+                    {
+                        PortalIndex = pIdx,
+                        OtherCellIndex = otherCellIndex,
+                        OtherPortalIndex = cp.OtherPortalId == 0xFFFF ? -1 : cp.OtherPortalId,
+                        ExactMatch = cp.ExactMatch,
+                        OutgoingFromPositiveSide = (cp.Flags & PortalFlags.PortalSide) != 0,
+                        WorldVertices = verts,
+                        PlaneNormal = normal,
+                        PlaneD = d,
+                        Center = center
+                    });
+                }
+            }
+
             foreach (var (surfaceId, local) in localMesh)
             {
                 // Retail DrawEnvCell skips untextured surfaces ((type & 6) == 0), removing untextured filler slabs.
@@ -474,10 +533,25 @@ namespace Mag_ACClient.Assets
             if (!groups.TryGetValue(surfaceId, out var list))
                 groups[surfaceId] = list = new List<float>();
 
+            var nonUniform = MathF.Abs(scale.X - scale.Y) > 1e-5f || MathF.Abs(scale.Y - scale.Z) > 1e-5f;
+            var invScale = nonUniform
+                ? new Vector3(
+                    MathF.Abs(scale.X) > 1e-6f ? 1f / scale.X : 1f,
+                    MathF.Abs(scale.Y) > 1e-6f ? 1f / scale.Y : 1f,
+                    MathF.Abs(scale.Z) > 1e-6f ? 1f / scale.Z : 1f)
+                : Vector3.One;
+
             for (var i = 0; i < local.Count; i += ObjectDraw.FloatsPerVertex)
             {
                 var p = new Vector3(local[i], local[i + 1], local[i + 2]) * scale;
                 var n = new Vector3(local[i + 3], local[i + 4], local[i + 5]);
+                if (nonUniform)
+                {
+                    n *= invScale;
+                    var lenSq = n.LengthSquared();
+                    if (lenSq > 1e-12f)
+                        n /= MathF.Sqrt(lenSq);
+                }
                 p = (Vector3.Transform(p, partOrientation) + partOrigin) * objectScale;
                 n = Vector3.Transform(n, partOrientation);
                 p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
@@ -921,7 +995,8 @@ namespace Mag_ACClient.Assets
             }
 
             result.Description = $"{surfaceId:X8} type {surface.Type} tex {texId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
-            if (surface.Type.HasFlag(SurfaceType.Alpha) && !surface.Type.HasFlag(SurfaceType.Base1ClipMap) && result.Width > 1)
+            // Only additive alpha surfaces with opaque textures use black-keying; non-additive alpha layers (such as night stars 0x010015EF) keep black texels opaque.
+            if (surface.Type.HasFlag(SurfaceType.Alpha) && surface.Type.HasFlag(SurfaceType.Additive) && !surface.Type.HasFlag(SurfaceType.Base1ClipMap) && result.Width > 1)
             {
                 result.BlackKey = true;
                 for (var i = 3; i < result.Rgba.Length; i += 4)

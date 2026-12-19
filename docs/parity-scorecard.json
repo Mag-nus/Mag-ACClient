@@ -82,10 +82,10 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "EoR night day-group 16 captures (83.9-93.2% within 24); Wave 1 rendering audit (P0 #6, P1)",
+      "evidence": "Slice 1C: GameTime sync (ClientConnection.ServerTime + SkyState.ComputeDayGroupAndPhase), /day PersistentAtDay lighting override with live fog, CullFace(Back), BlackKey fix, rain-cloud transparency, UV scroll preservation, unit tests",
       "gaps": [
-        "Live sky frozen at Day Group 0, Noon 0.5f (no GameTime sync / calendar day-group hash / continuous cycle).",
-        "Cloud double-blending, rain cloud additive override, UV scroll reset on UpdateSky, missing sky scripts, and dynamic point lights at night."
+        "Sky object scripts and dynamic entity point lights at night (deferred to Slice 1D).",
+        "Needs in-game visual verification by user across day/night transitions."
       ]
     },
     {
@@ -93,13 +93,11 @@
       "name": "Dungeon & building interiors (EnvCells, portals, point lights)",
       "tier": 1,
       "wave": 1,
-      "verdict": "partial",
-      "evidence": "EoR baseline capture on 00660100; Wave 1 rendering audit (P0 #1-4, P1)",
+      "verdict": "close",
+      "evidence": "Slice 1C: PortalVisibility (PView::ConstructView/ClipPortals/OtherPortalClip), SeenOutside outside-portal depth stamp + Z clear before PVS-filtered indoor entities/particles, outdoor block eviction on enclosed indoorOnly, PVS-scoped point lights + viewer light, retained indoor fog, unit tests + 00660100/A9B40100 smoke screenshots",
       "gaps": [
-        "SeenOutside indoor depth clear runs after animatedObjects/particles, burying entities inside town buildings.",
-        "No portal-clipped indoor/outdoor visibility or portal depth-stamping; player cell used as render root instead of realized viewer cell.",
-        "Outdoor objects/lights leak into enclosed dungeons (objectLayer buckets not cleared on indoorOnly transition).",
-        "Missing viewer light in SeenOutside, cross-room light bleed, dynamic lights, and retained indoor fog."
+        "Dynamic entity point lights (torches/spells on animated entities, Slice 1D).",
+        "Needs in-game visual walkthrough across SeenOutside buildings and multi-room dungeons."
       ]
     },
     {

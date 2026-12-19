@@ -157,7 +157,7 @@ namespace Mag_ACClient.Render
         /// <summary>
         /// Active PhysicsScript runners (particles, visual hooks, sound triggers) attached to world positions.
         /// </summary>
-        public List<(PhysicsScriptRunner Runner, Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor)> ScriptRunners { get; } = new List<(PhysicsScriptRunner, Func<Vector3>, Func<Quaternion>, bool)>();
+        public List<(PhysicsScriptRunner Runner, Func<Vector3> Origin, Func<Quaternion> Orientation, bool Indoor, Func<uint> CellId)> ScriptRunners { get; } = new List<(PhysicsScriptRunner, Func<Vector3>, Func<Quaternion>, bool, Func<uint>)>();
 
         /// <summary>
         /// Streams terrain and object landblocks dynamically as the player or camera moves across Dereth.
@@ -219,8 +219,8 @@ namespace Mag_ACClient.Render
         public void SyncAnimatedObjects(IEnumerable<AnimatedObject> liveObjects) =>
             viewer.SyncAnimatedObjects(liveObjects);
 
-        public void UpdateSky(int dayGroup, float timeOfDay) =>
-            viewer.UpdateSky(dayGroup, timeOfDay);
+        public void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null) =>
+            viewer.UpdateSky(dayGroup, timeOfDay, lightingTimeOfDay);
 
         public void PlaySoundWave(uint waveId, float volume = 1f, Vector3? position = null) =>
             viewer.PlaySoundWave(waveId, volume, position);
@@ -228,11 +228,11 @@ namespace Mag_ACClient.Render
         public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? position = null) =>
             viewer.PlaySoundTable(soundTableId, soundType, position);
 
-        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor) =>
-            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor);
+        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null) =>
+            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId);
 
-        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor) =>
-            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor);
+        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null) =>
+            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor, getCellId);
 
         public void RequestScreenshot(string path) =>
             viewer.RequestScreenshot(path);
@@ -328,6 +328,8 @@ void main()
         private bool hasDetail;
         private bool indoorOnly;
         private uint currentIndoorCell;
+        private IndoorScene viewerIndoorScene;
+        private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
@@ -478,6 +480,8 @@ void main()
                     indoorOrigin = StreamIndoorCell(initialCell);
 
                 StreamTerrainAndObjects(options.BlockX, options.BlockY, (initialCell & 0xFFFF) >= 0x0100);
+                if (!indoorOnly && options.Sky.FogEnd > 0f)
+                    retainedIndoorFog = options.Sky;
                 var loaded = clock.ElapsedMilliseconds;
                 if (objectLayer != null)
                 {
@@ -735,7 +739,7 @@ void main()
                 anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
                 anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
             }
-            foreach (var (runner, getOrigin, _, _) in options.ScriptRunners)
+            foreach (var (runner, getOrigin, _, _, _) in options.ScriptRunners)
             {
                 runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
                 runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(AudioTriggerController.EorUiSoundTableId, st, getOrigin());
@@ -779,7 +783,7 @@ void main()
             if (renderWorld)
             {
                 EnsureWorldInitialized();
-                if (objectLayer != null && options.SkyGroup != null && options.SkyObjects)
+                if (objectLayer != null && !indoorOnly && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             }
             UpdateClearColor();
@@ -892,9 +896,13 @@ void main()
             }
             else if (currentIndoorCell != 0)
             {
+                var wasIndoorOnly = indoorOnly;
                 currentIndoorCell = 0;
+                viewerIndoorScene = null;
                 indoorOnly = false;
-                objectLayer?.SetViewerIndoor(null, null, null, null);
+                objectLayer?.SetViewerIndoorScene(null, null);
+                if (wasIndoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
+                    RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
                 UpdateClearColor();
             }
 
@@ -903,23 +911,47 @@ void main()
 
         private Vector3? StreamIndoorCell(uint cellId)
         {
+            var wasIndoorOnly = indoorOnly;
             currentIndoorCell = cellId;
-            var dynStart = objectBuilder.ViewerIndoorDynamicObjects.Count;
-            var lightStart = objectBuilder.Lights.Count;
-            var draws = objectBuilder.BuildIndoor(cellId, out var seenOutside, out var cellOrigin);
-            var cellDyn = SliceAndTrim(objectBuilder.ViewerIndoorDynamicObjects, dynStart);
-            var cellLights = SliceAndTrim(objectBuilder.Lights, lightStart);
-
-            indoorOnly = !seenOutside;
-            objectLayer?.SetViewerIndoor(draws, cellDyn, cellLights, objectBuilder.BuildGfxDraws);
+            viewerIndoorScene = objectBuilder.BuildIndoorScene(cellId);
+            indoorOnly = viewerIndoorScene != null && !viewerIndoorScene.RootSeenOutside;
+            objectLayer?.SetViewerIndoorScene(viewerIndoorScene, objectBuilder.BuildGfxDraws);
+            if (wasIndoorOnly && !indoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             UpdateClearColor();
-            return cellOrigin;
+            return viewerIndoorScene?.RootOrigin;
+        }
+
+        private void EvictOutdoorBlocks()
+        {
+            if (terrainBlocks.Count > 0)
+            {
+                foreach (var old in terrainBlocks.Values)
+                {
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                }
+                terrainBlocks.Clear();
+                blocks.Clear();
+                streamedBlockX = int.MinValue;
+                streamedBlockY = int.MinValue;
+            }
+
+            if (objectLayer != null && objectBlocks.Count > 0)
+            {
+                foreach (var key in objectBlocks.Keys)
+                    objectLayer.RemoveBlockObjects(key.X, key.Y);
+                objectBlocks.Clear();
+            }
         }
 
         private void StreamTerrainAndObjects(int centerX, int centerY, bool isIndoor)
         {
             if (indoorOnly)
+            {
+                EvictOutdoorBlocks();
                 return;
+            }
 
             var radius = Math.Max(0, options.Radius);
             if (centerX != streamedBlockX || centerY != streamedBlockY || terrainBlocks.Count == 0)
@@ -1018,14 +1050,16 @@ void main()
             return slice;
         }
 
-        internal void UpdateSky(int dayGroup, float timeOfDay)
+        internal void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null)
         {
             options.SkyGroup = dayGroup;
             options.SkyTime = timeOfDay;
             if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
                 return;
 
-            options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay);
+            options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
+            if (!indoorOnly && options.Sky.FogEnd > 0f)
+                retainedIndoorFog = options.Sky;
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
                 RebuildSkyObjects(dayGroup, timeOfDay);
             UpdateClearColor();
@@ -1077,32 +1111,32 @@ void main()
                 audioTriggers.PlayUiMediaSound(soundTableId, (uint)soundType);
         }
 
-        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor)
+        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null)
         {
             var runner = new PhysicsScriptRunner();
             if (!runner.QueueScript(scriptId))
                 return;
 
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor);
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId);
         }
 
-        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor)
+        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null)
         {
             var runner = new PhysicsScriptRunner();
             if (!runner.QueueFromTable(scriptTableId, scriptType, modIntensity))
                 return;
 
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor);
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId);
         }
 
-        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor)
+        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId)
         {
             if (audioTriggers != null)
             {
                 runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
                 runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(AudioTriggerController.EorUiSoundTableId, st, getOrigin());
             }
-            options.ScriptRunners.Add((runner, getOrigin, getOrientation, indoor));
+            options.ScriptRunners.Add((runner, getOrigin, getOrientation, indoor, getCellId));
         }
 
         internal void RequestScreenshot(string path)
@@ -1296,8 +1330,10 @@ void main()
                 animated.Update(deltaTime);
             for (var i = options.ScriptRunners.Count - 1; i >= 0; i--)
             {
-                var (runner, getOrigin, getRot, indoor) = options.ScriptRunners[i];
-                runner.Update(deltaTime, getOrigin(), getRot(), indoor);
+                var (runner, getOrigin, getRot, indoor, getCellId) = options.ScriptRunners[i];
+                var cellId = getCellId != null ? getCellId() : 0u;
+                var isIndoor = cellId != 0 ? DatWorldCollision.IsIndoor(cellId) : indoor;
+                runner.Update(deltaTime, getOrigin(), getRot(), isIndoor, cellId);
                 if (options.OnHostUpdate != null && !runner.IsActive)
                     options.ScriptRunners.RemoveAt(i);
             }
@@ -1315,6 +1351,7 @@ void main()
                     {
                         options.PlayerVisual.WorldOrigin = options.PlayerBody.WorldOrigin;
                         options.PlayerVisual.WorldOrientation = options.PlayerBody.Orientation;
+                        options.PlayerVisual.CellId = options.PlayerBody.CellId;
                         options.PlayerVisual.Indoor = DatWorldCollision.IsIndoor(options.PlayerBody.CellId);
                     }
 
@@ -1382,6 +1419,7 @@ void main()
                 {
                     options.PlayerVisual.WorldOrigin = options.PlayerBody.WorldOrigin;
                     options.PlayerVisual.WorldOrientation = options.PlayerBody.Orientation;
+                    options.PlayerVisual.CellId = options.PlayerBody.CellId;
                     options.PlayerVisual.Indoor = DatWorldCollision.IsIndoor(options.PlayerBody.CellId);
                     if (sync.SendMoveToState && options.PlayerVisual.Motion != null)
                         options.PlayerVisual.Motion.ApplyInterpretedState(sync.Stance, sync.ForwardCommand, sync.ForwardSpeed, sync.SidestepCommand, sync.SidestepSpeed, sync.TurnCommand, sync.TurnSpeed);
@@ -1473,7 +1511,12 @@ void main()
                 // Retail multiplies zfar by 4 for the sky pass so wide cloud decks (~16 km) are not clipped.
                 var skyViewProjection = view * Matrix4x4.CreatePerspectiveFieldOfView(vfov, aspect, 0.1f, 16000f);
 
-                if (!indoorOnly)
+                PortalVisibilityResult indoorVis = null;
+                if (viewerIndoorScene != null)
+                    indoorVis = PortalVisibility.Compute(viewerIndoorScene, position, viewProjection);
+
+                var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
+                if (renderOutdoor)
                 {
                     objectLayer?.RenderSky(skyViewProjection, position, options.Sky, false);
 
@@ -1527,18 +1570,30 @@ void main()
                         gl.Finish();
                         Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
                     }
+
+                    var outdoorAnimFilter = viewerIndoorScene != null
+                        ? (Func<AnimatedObject, bool>)(obj => !(obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId))))
+                        : null;
+                    objectLayer?.Render(viewProjection, position, options.Sky, false, outdoorAnimFilter);
+                    if (options.ScriptRunners.Count > 0)
+                    {
+                        var outdoorParticleFilter = viewerIndoorScene != null
+                            ? (Func<ParticleEmitter, bool>)(e => !(e.Indoor && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId))))
+                            : null;
+                        objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, false, outdoorParticleFilter);
+                    }
+                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
                 }
 
-                objectLayer?.Render(viewProjection, position, options.Sky, indoorOnly);
-                if (options.ScriptRunners.Count > 0)
-                    objectLayer?.RenderParticles(options.ScriptRunners.SelectMany(r => r.Runner.Emitters), viewProjection, position, options.Sky, indoorOnly);
-                if (!indoorOnly)
-                    objectLayer?.RenderSky(skyViewProjection, position, options.Sky, true);
+                if (viewerIndoorScene != null)
+                {
+                    // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before stamping outside portals and drawing the viewer's own rooms so terrain never covers basements.
+                    if (renderOutdoor)
+                        gl.Clear(ClearBufferMask.DepthBufferBit);
 
-                // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before drawing the viewer's own rooms so terrain never covers basements.
-                if (!indoorOnly && (options.CameraCell & 0xFFFF) >= 0x0100)
-                    gl.Clear(ClearBufferMask.DepthBufferBit);
-                objectLayer?.RenderViewerIndoor(viewProjection, position, options.Sky, indoorOnly);
+                    var emitters = options.ScriptRunners.Count > 0 ? options.ScriptRunners.SelectMany(r => r.Runner.Emitters) : null;
+                    objectLayer?.RenderViewerIndoorScene(viewProjection, position, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, emitters);
+                }
             }
 
             if (ActiveScreen != null && uiLayer != null)

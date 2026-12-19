@@ -105,6 +105,18 @@ namespace ACE.Networking.Client
         /// </summary>
         public Task<ConnectionClosed> Completion => closed.Task;
 
+        /// <summary>
+        /// The synchronized server clock in seconds, or null until the first TimeSync header arrives.
+        /// </summary>
+        public double? ServerTime
+        {
+            get
+            {
+                lock (gate)
+                    return protocol.HasServerTime ? Now + protocol.ServerTimeOffset : null;
+            }
+        }
+
         public ClientConnectionStatistics GetStatistics()
         {
             lock (gate)

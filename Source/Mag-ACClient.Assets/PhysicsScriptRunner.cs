@@ -85,7 +85,7 @@ namespace Mag_ACClient.Assets
             return true;
         }
 
-        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool indoor = false)
+        public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool indoor = false, uint cellId = 0)
         {
             if (dt > 0.0)
             {
@@ -110,6 +110,7 @@ namespace Mag_ACClient.Assets
             {
                 var emitter = emitters[i];
                 emitter.Indoor = indoor;
+                emitter.CellId = cellId;
                 emitter.Update(dt, parentOrigin, parentOrientation);
                 if (emitter.IsFinished)
                     emitters.RemoveAt(i);
