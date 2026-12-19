@@ -221,6 +221,9 @@ namespace Mag_ACClient.Render
         public void SetPortalSpace(bool active) =>
             viewer.SetPortalSpace(active);
 
+        public void SetCharacterPreview(CharacterPreviewState preview) =>
+            viewer.SetCharacterPreview(preview);
+
         public void ResetWorld() =>
             viewer.ResetWorld();
 
@@ -365,6 +368,12 @@ void main()
         private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
         private bool inPortalSpace;
         private AnimatedObject portalTunnel;
+        private CharacterPreviewState characterPreview;
+        private AnimatedObject previewCharacter;
+        private AnimatedObject previewBackground;
+        private uint previewCharacterSetupId;
+        private int previewAppearanceVersion = -1;
+        private uint previewBackgroundSetupId;
         private Matrix4x4 lastView = Matrix4x4.Identity;
         private Matrix4x4 lastProjection = Matrix4x4.Identity;
         private int lastViewportW;
@@ -893,11 +902,62 @@ void main()
         }
 
         /// <summary>
+        /// Configures or clears the 3D Character Creation preview turntable objects.
+        /// </summary>
+        internal void SetCharacterPreview(CharacterPreviewState preview)
+        {
+            characterPreview = preview;
+            if (!preview.Visible)
+            {
+                if (previewCharacter != null || previewBackground != null)
+                {
+                    previewCharacter = null;
+                    previewBackground = null;
+                    previewCharacterSetupId = 0;
+                    previewBackgroundSetupId = 0;
+                    previewAppearanceVersion = -1;
+                    objectLayer?.ClearCharacterPreview();
+                }
+                return;
+            }
+
+            EnsureWorldInitialized();
+            if (preview.SetupId != previewCharacterSetupId)
+            {
+                previewCharacterSetupId = preview.SetupId;
+                previewAppearanceVersion = preview.AppearanceVersion;
+                previewCharacter = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
+                    ? new AnimatedObject(preview.SetupId, appearance: preview.Appearance) { IsLocalPlayer = true }
+                    : null;
+            }
+            else if (preview.AppearanceVersion != previewAppearanceVersion && previewCharacter != null)
+            {
+                previewAppearanceVersion = preview.AppearanceVersion;
+                previewCharacter.SetAppearance(preview.Appearance);
+            }
+
+            if (preview.BackgroundSetupId != previewBackgroundSetupId)
+            {
+                previewBackgroundSetupId = preview.BackgroundSetupId;
+                previewBackground = preview.BackgroundSetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.BackgroundSetupId)
+                    ? new AnimatedObject(preview.BackgroundSetupId) { IsLocalPlayer = true }
+                    : null;
+            }
+        }
+
+        /// <summary>
         /// Releases all streamed world geometry, indoor scenes, sky layers, entities, scripts, camera/controller state, and playing audio so a second login starts completely clean.
         /// </summary>
         internal void ResetWorld()
         {
             inPortalSpace = false;
+            characterPreview = default;
+            previewCharacter = null;
+            previewBackground = null;
+            previewCharacterSetupId = 0;
+            previewBackgroundSetupId = 0;
+            previewAppearanceVersion = -1;
+            objectLayer?.ClearCharacterPreview();
             autoRun = false;
             toggleAutoRunPending = false;
             cancelJumpPending = false;
@@ -1615,6 +1675,11 @@ void main()
             audioBackend?.SetListener(position, Forward, Up);
             if (inPortalSpace)
                 portalTunnel?.Update(deltaTime);
+            if (characterPreview.Visible)
+            {
+                previewCharacter?.Update(deltaTime);
+                previewBackground?.Update(deltaTime);
+            }
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
@@ -1915,6 +1980,27 @@ void main()
                 ActiveScreen.Layout(size.X, size.Y);
                 ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
                 uiLayer.Render(uiDrawList, size.X, size.Y);
+                if (ActiveScreen is CharGenController cg)
+                    SetCharacterPreview(cg.GetPreviewState());
+            }
+
+            if (characterPreview.Visible && previewCharacter != null && objectLayer != null)
+            {
+                var vp = characterPreview.Viewport.Intersect(new UiRect(0, 0, size.X, size.Y));
+                if (vp.Width > 0 && vp.Height > 0)
+                {
+                    var glY = size.Y - vp.Bottom;
+                    gl.Enable(EnableCap.ScissorTest);
+                    gl.Scissor(vp.X, glY, (uint)vp.Width, (uint)vp.Height);
+                    gl.Viewport(vp.X, glY, (uint)vp.Width, (uint)vp.Height);
+                    gl.Clear(ClearBufferMask.DepthBufferBit);
+
+                    var previewAspect = (float)vp.Width / vp.Height;
+                    objectLayer.RenderCharacterPreview(previewCharacter, previewBackground, characterPreview.CameraPosition, characterPreview.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
+
+                    gl.Disable(EnableCap.ScissorTest);
+                    gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
+                }
             }
 
             if (options.ScreenshotPath != null && !screenshotTaken)

@@ -62,6 +62,7 @@ namespace Mag_ACClient
         {
             Connecting,
             CharacterSelect,
+            CharacterCreate,
             EnteringWorld,
             InWorld,
             LoggingOff,
@@ -77,9 +78,11 @@ namespace Mag_ACClient
         private GameClient client;
         private Phase phase = Phase.Connecting;
         private PregameController pregame;
+        private CharGenController charGen;
         private HudController hud;
 
         private Task<GameMessageCharacterList> loginTask;
+        private Task<CharacterIdentity> createTask;
         private Task enterTask;
         private Task<GameMessageCharacterList> logoffTask;
         private Task<GameMessageCharacterList> deleteTask;
@@ -199,6 +202,9 @@ namespace Mag_ACClient
                 case Phase.CharacterSelect:
                     UpdateCharacterSelect(dt, ctx);
                     break;
+                case Phase.CharacterCreate:
+                    UpdateCharacterCreate(ctx);
+                    break;
                 case Phase.EnteringWorld:
                     UpdateEnteringWorld(ctx);
                     break;
@@ -261,6 +267,7 @@ namespace Mag_ACClient
                 WorldName = worldName,
                 WorldAnnouncement = latestAnnouncement,
                 ExitRequested = ctx.Close,
+                CreateCharacterRequested = () => BeginCharacterCreate(ctx),
                 EnterWorldRequested = slot => BeginEnterWorld(ctx, slot),
                 DeleteCharacterRequested = slot => BeginDeleteCharacter(slot),
                 RestoreCharacterRequested = slot => BeginRestoreCharacter(slot)
@@ -301,6 +308,88 @@ namespace Mag_ACClient
             }
 
             DrainPregameMessages(ctx);
+        }
+
+        private void BeginCharacterCreate(TerrainViewerContext ctx)
+        {
+            if (ctx == null || phase != Phase.CharacterSelect || client == null)
+                return;
+
+            var model = CharGenModel.FromDats(options.Features);
+            if (model == null)
+            {
+                pregame?.ShowDialog("Character Creation Unavailable", "Character generation tables (0x0E000002 / 0x0E000004) were not found in the portal DAT.");
+                return;
+            }
+
+            var slot = (uint)(client.Session.Characters?.Characters.Count ?? 0);
+            phase = Phase.CharacterCreate;
+            charGen = new CharGenController(model, slot)
+            {
+                ExitConfirmed = () =>
+                {
+                    ctx.SetCharacterPreview(default);
+                    charGen = null;
+                    createTask = null;
+                    if (client != null && client.Session.Characters is GameMessageCharacterList list)
+                        EnterCharacterSelect(ctx, list, allowAutoEnter: false);
+                    else
+                        ShowDisconnected(ctx, "Character list unavailable.");
+                },
+                CreateSubmitted = result =>
+                {
+                    if (client != null && createTask == null)
+                        createTask = client.CreateCharacterAsync(result, shutdownCts.Token);
+                }
+            };
+            ctx.SetScreen(charGen, renderWorld: false);
+        }
+
+        private void UpdateCharacterCreate(TerrainViewerContext ctx)
+        {
+            DrainPregameMessages(ctx);
+            if (phase != Phase.CharacterCreate)
+                return;
+
+            if (client != null && client.Session.State == ClientSessionState.Closed)
+            {
+                ShowDisconnected(ctx, "Disconnected from server.");
+                return;
+            }
+
+            if (createTask == null || !createTask.IsCompleted)
+                return;
+
+            var task = createTask;
+            createTask = null;
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                var inner = task.Exception?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception)task.Exception;
+                string errMsg;
+                if (inner is LoginRejectedException rej && rej.ErrorCode is uint code)
+                    errMsg = rej.Message.Contains("character error", StringComparison.OrdinalIgnoreCase)
+                        ? FormatCharacterError((CharacterError)code)
+                        : FormatCharacterCreateResponse((CharacterGenerationVerificationResponse)code);
+                else
+                    errMsg = FormatTaskError("Could not create character", task.Exception);
+
+                if (client == null || client.Session.State == ClientSessionState.Closed)
+                    ShowDisconnected(ctx, errMsg);
+                else
+                    charGen?.ShowError("Character Creation Failed", errMsg);
+                return;
+            }
+
+            var created = task.Result;
+            ctx.SetCharacterPreview(default);
+            charGen = null;
+            if (client != null && client.Session.Characters is GameMessageCharacterList updated)
+            {
+                EnterCharacterSelect(ctx, updated, allowAutoEnter: false);
+                pregame?.SelectCharacterById(created.Id);
+            }
+            else
+                ShowDisconnected(ctx, "Character created, but character list was unavailable.");
         }
 
         private void DrainPregameMessages(TerrainViewerContext ctx)
@@ -369,7 +458,11 @@ namespace Mag_ACClient
                         if (data.Length >= 8)
                         {
                             var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
-                            pregame?.ShowDialog("Character Error", FormatCharacterError(err));
+                            var msgText = FormatCharacterError(err);
+                            if (phase == Phase.CharacterCreate && charGen != null)
+                                charGen.ShowError("Character Error", msgText);
+                            else
+                                pregame?.ShowDialog("Character Error", msgText);
                         }
                         break;
 
@@ -1371,6 +1464,9 @@ namespace Mag_ACClient
         private void ShowDisconnected(TerrainViewerContext ctx, string message)
         {
             TeardownWorldState(ctx);
+            ctx.SetCharacterPreview(default);
+            charGen = null;
+            createTask = null;
             phase = Phase.Disconnected;
             if (options.Verbose)
                 Console.WriteLine(message);

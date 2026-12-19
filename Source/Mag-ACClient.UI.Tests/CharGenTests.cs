@@ -1,0 +1,264 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.Structures;
+
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.UI.Tests
+{
+    [TestClass]
+    public class CharGenTests
+    {
+        private static CharGenModel CreateSyntheticModel(uint attrCredits = 330, uint skillCredits = 52)
+        {
+            var cg = new CharGen();
+            cg.StarterAreas.Add(new StarterArea { Name = "Holtburg" });
+            cg.StarterAreas.Add(new StarterArea { Name = "Shoushi" });
+
+            var hg = new HeritageGroupCG
+            {
+                Name = "Aluvian",
+                SetupID = 0x02000001u,
+                AttributeCredits = attrCredits,
+                SkillCredits = skillCredits
+            };
+            hg.PrimaryStartAreas.Add(0);
+            hg.SecondaryStartAreas.Add(1);
+            hg.Skills.Add(new SkillCG { SkillNum = 6, NormalCost = 0, PrimaryCost = 6 }); // Free trained Sword/Melee
+            hg.Templates.Add(new TemplateCG { Name = "Custom" });
+            hg.Templates.Add(new TemplateCG
+            {
+                Name = "Bow Hunter",
+                Strength = 40,
+                Endurance = 40,
+                Coordination = 100,
+                Quickness = 80,
+                Focus = 40,
+                Self = 30,
+                NormalSkillsList = { 6, 33 },
+                PrimarySkillsList = { 33 }
+            });
+            var male = new SexCG { Name = "Male", SetupID = 0x02000001u };
+            male.HairStyleList.Add(new HairStyleCG());
+            male.HairColorList.Add(0x0F000001u);
+            male.EyeStripList.Add(new EyeStripCG());
+            male.EyeColorList.Add(0x04000001u);
+            male.NoseStripList.Add(new FaceStripCG());
+            male.MouthStripList.Add(new FaceStripCG());
+            hg.Genders[1] = male;
+            cg.HeritageGroups[1] = hg;
+
+            var skills = new SkillTable();
+            skills.SkillBaseHash[6] = new SkillBase
+            {
+                Name = "Melee Defense",
+                TrainedCost = 6,
+                SpecializedCost = 12,
+                MinLevel = 1,
+                Formula = new SkillFormula(PropertyAttribute.Quickness, PropertyAttribute.Coordination, 3)
+            };
+            skills.SkillBaseHash[33] = new SkillBase
+            {
+                Name = "Missile Weapons",
+                TrainedCost = 6,
+                SpecializedCost = 12,
+                MinLevel = 2,
+                Formula = new SkillFormula(PropertyAttribute.Coordination, PropertyAttribute.Undef, 2)
+            };
+            skills.SkillBaseHash[34] = new SkillBase
+            {
+                Name = "War Magic",
+                TrainedCost = 12,
+                SpecializedCost = 28,
+                MinLevel = 2,
+                Formula = new SkillFormula(PropertyAttribute.Focus, PropertyAttribute.Self, 4)
+            };
+
+            return new CharGenModel(cg, skills, _ => null, _ => null);
+        }
+
+        [TestMethod]
+        public void Attributes_BalanceRoundRobinAndRespectLocksAndBudget()
+        {
+            var model = CreateSyntheticModel();
+            model.ApplyDefaultTemplate();
+            Assert.AreEqual(30, model.RemainingAttributeCredits);
+            Assert.AreEqual(50, model.GetAttribute(CharGenAttr.Strength));
+
+            // Raising Focus to 81 overspends by 1 -> pulls 1 point from Strength; next +1 rotates to Endurance.
+            model.SetAttribute(CharGenAttr.Focus, 81);
+            Assert.AreEqual(49, model.GetAttribute(CharGenAttr.Strength));
+            Assert.AreEqual(50, model.GetAttribute(CharGenAttr.Endurance));
+
+            model.SetAttribute(CharGenAttr.Focus, 82);
+            Assert.AreEqual(49, model.GetAttribute(CharGenAttr.Strength));
+            Assert.AreEqual(49, model.GetAttribute(CharGenAttr.Endurance));
+
+            // Locking Self protects it from ever paying for another attribute's increase.
+            model.SetLocked(CharGenAttr.Self, true);
+            model.SetAttribute(CharGenAttr.Strength, 100);
+            Assert.AreEqual(50, model.GetAttribute(CharGenAttr.Self));
+            Assert.AreEqual(0, model.RemainingAttributeCredits);
+
+            // At 60 total budget (all 10s), raising an attribute is refused and ApplyDefaultTemplate never overspends.
+            var minModel = CreateSyntheticModel(attrCredits: 60);
+            minModel.ApplyDefaultTemplate();
+            Assert.AreEqual(0, minModel.RemainingAttributeCredits);
+            Assert.AreEqual(CharGenModel.AttrMin, minModel.GetAttribute(CharGenAttr.Strength));
+            Assert.AreEqual(0, minModel.GetAbsRemainingCredits(CharGenAttr.Strength));
+            Assert.AreEqual(CharGenModel.AttrMin, minModel.SetAttribute(CharGenAttr.Strength, 40));
+
+            // Locked attributes leaving partial headroom cap +10 raises instead of overspending budget.
+            var lockedModel = CreateSyntheticModel(attrCredits: 330);
+            lockedModel.ApplyDefaultTemplate();
+            lockedModel.SetAttribute(CharGenAttr.Endurance, 70);
+            lockedModel.SetLocked(CharGenAttr.Endurance, true);
+            lockedModel.SetAttribute(CharGenAttr.Coordination, 70);
+            lockedModel.SetLocked(CharGenAttr.Coordination, true);
+            lockedModel.SetAttribute(CharGenAttr.Quickness, 70);
+            lockedModel.SetLocked(CharGenAttr.Quickness, true);
+            lockedModel.SetAttribute(CharGenAttr.Focus, 70);
+            lockedModel.SetLocked(CharGenAttr.Focus, true);
+            lockedModel.SetAttribute(CharGenAttr.Self, 35);
+            lockedModel.SetLocked(CharGenAttr.Self, true);
+            // Total locked = 70*4 + 35 = 315; Strength starts at 10 (remaining 5). Raising by +10 must cap at 15.
+            lockedModel.SetAttribute(CharGenAttr.Strength, 10);
+            Assert.AreEqual(5, lockedModel.RemainingAttributeCredits);
+            Assert.AreEqual(15, lockedModel.SetAttribute(CharGenAttr.Strength, 20));
+            Assert.AreEqual(0, lockedModel.RemainingAttributeCredits);
+        }
+
+        [TestMethod]
+        public void FormatName_MatchesRetailSanitizationAndCasing()
+        {
+            Assert.AreEqual("Probe walker", CharGenModel.FormatName("probe walker"));
+            Assert.AreEqual("Probe Walker", CharGenModel.FormatName("probe Walker"));
+            Assert.AreEqual("Test IV", CharGenModel.FormatName("  tEST123  IV  "));
+            Assert.AreEqual("MacDonald", CharGenModel.FormatName("mAcDonald"));
+            Assert.AreEqual("O'Brien-smith", CharGenModel.FormatName("o'BRIEN-smith"));
+            Assert.AreEqual(string.Empty, CharGenModel.FormatName("   1234   "));
+
+            var model = CreateSyntheticModel();
+            Assert.IsFalse(model.TrySetName(string.Empty));
+            Assert.IsFalse(model.TrySetName(new string('a', 33)));
+            Assert.IsTrue(model.TrySetName(new string('a', 32)));
+            Assert.AreEqual(32, model.Name.Length);
+        }
+
+        [TestMethod]
+        public void Skills_HonorHeritageOverridesFreeDefaultsAndScores()
+        {
+            var model = CreateSyntheticModel();
+            model.ApplyDefaultTemplate();
+
+            // Skill 6 is free Trained via heritage override -> starts Trained and cannot be untrained.
+            Assert.AreEqual(SkillAdvancementClass.Trained, model.GetSkillLevel(6));
+            Assert.IsFalse(model.DowngradeSkill(6));
+            Assert.AreEqual(52, model.RemainingSkillCredits);
+
+            // Specializing skill 6 costs 6 (override PrimaryCost).
+            Assert.IsTrue(model.UpgradeSkill(6));
+            Assert.AreEqual(SkillAdvancementClass.Specialized, model.GetSkillLevel(6));
+            Assert.AreEqual(46, model.RemainingSkillCredits);
+
+            // Training then specializing War Magic (12 -> 28) refunds 12 before charging 28.
+            Assert.IsTrue(model.UpgradeSkill(34));
+            Assert.AreEqual(34, model.RemainingSkillCredits);
+            Assert.IsTrue(model.UpgradeSkill(34));
+            Assert.AreEqual(18, model.RemainingSkillCredits);
+
+            // Summary score for Missile Weapons (MinLevel 2) is 0 when untrained and (50/2 + 5) = 30 when trained.
+            Assert.AreEqual(0, model.ComputeSkillScore(33));
+            Assert.IsTrue(model.UpgradeSkill(33));
+            Assert.AreEqual(30, model.ComputeSkillScore(33));
+        }
+
+        [TestMethod]
+        public void FitTemplateAndBuildResult_ProducesValidWirePayload()
+        {
+            var model = CreateSyntheticModel();
+            model.ApplyTemplate(1);
+            Assert.AreEqual(1, model.FitTemplateToCharacter());
+
+            model.ApplyDefaultTemplate();
+            Assert.AreEqual(0, model.FitTemplateToCharacter());
+
+            model.TrySetName("Aldric IV");
+            var result = model.BuildResult(slot: 2);
+            Assert.AreEqual(CharGenModel.TotalNumSkills, result.Skills.Count);
+            Assert.AreEqual(0, result.Template);
+            Assert.AreEqual(uint.MaxValue, result.Appearance.HeadgearStyle);
+            Assert.AreEqual("Aldric IV", result.Name);
+            Assert.AreEqual(2u, result.Slot);
+
+            // Round-trip through ACE.Networking wire writer/reader (verifies Checksum).
+            var buf = new byte[1024];
+            var writer = new MessageWriter(buf);
+            result.Write(ref writer);
+            var reader = new MessageReader(buf.AsSpan(0, writer.Length));
+            var decoded = CharacterGenerationResult.Read(ref reader);
+            Assert.IsFalse(reader.Failed);
+            Assert.AreEqual(result.Name, decoded.Name);
+            Assert.AreEqual(result.Heritage, decoded.Heritage);
+            Assert.AreEqual(result.Strength, decoded.Strength);
+            Assert.AreEqual(result.Skills.Count, decoded.Skills.Count);
+        }
+
+        [TestMethod]
+        public void RealEorDats_CharGenLoadsHeritagesOlthoiSkippingAndAppearance()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null)
+                DatManager.Initialize(dats, true);
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            Assert.IsTrue(model.AvailableHeritages.Count >= 11, $"Expected EoR heritages, found {model.AvailableHeritages.Count}.");
+
+            // Aluvian (1) preview builds a real SetupId + subpalettes.
+            Assert.IsTrue(model.SetHeritage(1));
+            var (setupId, _, spec) = model.BuildAppearanceSpec();
+            Assert.AreNotEqual(0u, setupId);
+            Assert.IsTrue(spec.SubPalettes.Count > 0, "Expected skin/hair/eye/clothing subpalettes.");
+
+            // Olthoi (12) wizard skips Profession, Skills, and Town pages.
+            Assert.IsTrue(model.SetHeritage(CharGenModel.HeritageOlthoi));
+            Assert.IsTrue(model.IsOlthoi);
+            var ctrl = new CharGenController(model, targetSlot: 0);
+            Assert.AreEqual(CharGenPage.Heritage, ctrl.CurrentPage);
+            ctrl.NextPage();
+            Assert.AreEqual(CharGenPage.Appearance, ctrl.CurrentPage);
+            ctrl.NextPage();
+            Assert.AreEqual(CharGenPage.Summary, ctrl.CurrentPage);
+            ctrl.PreviousPage();
+            Assert.AreEqual(CharGenPage.Appearance, ctrl.CurrentPage);
+        }
+
+        private static string FindDatsFolder()
+        {
+            var dir = AppContext.BaseDirectory;
+            for (var i = 0; i < 8 && dir != null; i++)
+            {
+                var candidate = Path.Combine(dir, "Dats");
+                if (File.Exists(Path.Combine(candidate, "client_portal.dat")))
+                    return candidate;
+                dir = Directory.GetParent(dir)?.FullName;
+            }
+            return null;
+        }
+    }
+}

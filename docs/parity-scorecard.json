@@ -48,10 +48,10 @@
       "name": "Character creation (all pages + 3D preview)",
       "tier": 1,
       "wave": 2,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "evidence": "Slice 2B: DAT-driven CharGenModel (0x0E000002 + 0x0E000004, round-robin attribute balancing/locks, heritage skill overrides/scores, FitTemplateToCharacter, bucket-order clothing palette templates, FormatName, 55-skill 0xF656 wire result), 6-page CharGenController with Olthoi page-skipping/Gear Knight rules/confirm modals, live 3D turntable preview in ObjectLayer/TerrainViewer with retail camera heights, LiveSessionController Phase.CharacterCreate, and CharGenTests (+5 tests incl. real EoR DATs & wire checksum round-trip)",
       "gaps": [
-        "Character creation screens, heritage/profession/attribute/skill/appearance/start-town flow and 3D figure preview not implemented."
+        "Uses a clean programmatic wizard UI rather than mounting the raw 0x21000038/0x21000046..4B DAT frames directly; visual polish and live ACE-EoR character creation test pending user verification."
       ]
     },
     {

@@ -155,6 +155,8 @@ void main()
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly List<AnimatedObject> staticAnimatedObjects = new List<AnimatedObject>();
         private AnimatedObject portalTunnelObject;
+        private AnimatedObject previewCharacterObject;
+        private AnimatedObject previewBackgroundObject;
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
@@ -213,6 +215,10 @@ void main()
                 CollectAnimatedTree(obj, liveSet);
             if (portalTunnelObject != null)
                 CollectAnimatedTree(portalTunnelObject, liveSet);
+            if (previewCharacterObject != null)
+                CollectAnimatedTree(previewCharacterObject, liveSet);
+            if (previewBackgroundObject != null)
+                CollectAnimatedTree(previewBackgroundObject, liveSet);
 
             List<AnimatedObject> stale = null;
             foreach (var cached in animatedCache.Keys)
@@ -675,6 +681,64 @@ void main()
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
+        }
+
+        /// <summary>
+        /// Clears cached character-creation preview references and prunes their GPU entries.
+        /// </summary>
+        public void ClearCharacterPreview()
+        {
+            previewCharacterObject = null;
+            previewBackgroundObject = null;
+            PruneAnimatedCache();
+        }
+
+        /// <summary>
+        /// Renders the 3D Character Creation preview turntable inside the currently active GL viewport/scissor box.
+        /// </summary>
+        public void RenderCharacterPreview(AnimatedObject character, AnimatedObject background, Vector3 cameraPos, float headingDegrees, float vfovRadians, float aspect)
+        {
+            if (character == null || animatedBuilder == null)
+                return;
+
+            previewCharacterObject = character;
+            previewBackgroundObject = background;
+
+            var view = Matrix4x4.CreateLookAt(cameraPos, cameraPos + Vector3.UnitY, Vector3.UnitZ);
+            var proj = Matrix4x4.CreatePerspectiveFieldOfView(vfovRadians, Math.Max(0.1f, aspect), 0.1f, 200f);
+            var viewProj = view * proj;
+            var previewSky = new SkyState
+            {
+                AmbientLevel = 0.55f,
+                AmbientColor = new Vector3(0.95f, 0.95f, 1f),
+                SunVector = Vector3.Normalize(new Vector3(0.35f, -0.8f, 0.5f)),
+                SunColor = new Vector3(0.9f, 0.88f, 0.82f),
+                FogStart = 0f,
+                FogEnd = 0f,
+                FogColor = Vector3.Zero
+            };
+
+            var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, headingDegrees * (MathF.PI / 180f));
+            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false);
+            gl.Enable(EnableCap.DepthTest);
+            gl.Enable(EnableCap.CullFace);
+            gl.CullFace(TriangleFace.Back);
+            if (background != null)
+                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity, translucent: false);
+            DrawAnimatedObject(character, Vector3.Zero, rot, translucent: false);
+
+            gl.Enable(EnableCap.Blend);
+            gl.DepthMask(false);
+            if (background != null)
+                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity, translucent: true);
+            DrawAnimatedObject(character, Vector3.Zero, rot, translucent: true);
+            gl.DepthMask(true);
+            gl.Disable(EnableCap.Blend);
+            gl.Disable(EnableCap.CullFace);
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(Location("uModel"), 1, false, (float*)&identity);
+            gl.Uniform2(Location("uUvOffset"), 0f, 0f);
         }
 
         /// <summary>

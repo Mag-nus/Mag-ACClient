@@ -266,6 +266,16 @@ namespace Mag_ACClient.UI
             SelectedRowIndex = sortedCharacters.Count > 0 ? 0 : -1;
         }
 
+        public void SelectCharacterById(uint characterId)
+        {
+            for (var i = 0; i < sortedCharacters.Count; i++)
+                if (sortedCharacters[i].CharacterId == characterId)
+                {
+                    SelectedRowIndex = i;
+                    return;
+                }
+        }
+
         public void MarkCharacterRestored(uint characterId)
         {
             for (var i = 0; i < sortedCharacters.Count; i++)
