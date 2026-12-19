@@ -319,10 +319,26 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - All thousand stayed in the world, with no warning.
   - **With the dat files,** a hundred sessions: the two can't be told apart, at 420 to 530 ms a second. The physics is most of it. A message kept its connection locked for 46 µs on average, and for 153 ms at the longest, as a hundred characters arrived at once.
 - **A dat read that stalls holds up every session:** the sessions share the files, which are read behind one lock (`DatDatabase`), and the waiting threads are the thread pool's. With one read made to take 4 s, the hundred sessions stopped receiving and thousands of datagrams were dropped at their sockets and sent again, with the handler or without. All stayed in the world. One run stalled the same way by itself, with the files on the VM's shared folder; what held it up wasn't caught. Keep them on a local disk.
+- **Memory against an ACE server, 2026-12-19**, Release builds on the VM. The load-test accounts ran `scripts/loadtest.lua`, and their characters all stood in one place: the server commands that would send them off aren't theirs to use on that server. Up to 300 were in the world at once, in two or three processes, with one login every 4 s in all.
+
+  | Client | 50 sessions, 150 characters in view | 150 sessions, 300 in view |
+  |---|---|---|
+  | With the dat files | 418 MB, 254 ms of CPU a second | 894 MB, 860 ms |
+  | Without them (`-dats none`) | 183 MB, 34 ms | 329 MB, 80 ms |
+  | The build of 14 December, which had no physics | 188 MB, 40 ms | |
+
+  - **What a session takes depends on what it sees.** Fitted to the samples of every run:
+    - with the dat files, 262 MB for the process, 1 MB for each session, and 11 KB for each character that a session sees;
+    - without them, 114 MB, 0.75 MB and 2.3 KB.
+  - So 1,000 sessions in one place come to about 11.5 GB with the files and 3 GB without. That many weren't run. The user saw over 13 GB on Windows.
+  - **Where it goes**, in the heap of the 150 sessions with the files (782 MB): the physics library's objects 402 MB, of which the parts of the bodies are 147 MB; `KnownObject` 97 MB, at 952 bytes each; the dat files' directories 84 MB; Lua 10 MB.
+  - Every object the server describes gets a body, one that is carried too (`CharacterWorld.Make`): 857 bodies and 11,000 parts for each session.
+  - Without the files the client takes no more than the build of 14 December did.
+- **Logins faster than the server lets characters in pile up.** With `-launch-delay 0.5` and 100 sessions, world entries took over 110 s, the sessions gave up and logged in again, and the server refused them 918 times in five minutes, because their characters were still on the way in (`EnterGameCharacterInWorld`). With one login every 4 s, none of 450 was refused or timed out.
 
 **Not done in milestones 1 and 2:**
 
-- More than a hundred sessions at once against ACE, and a run long enough to show whether memory settles. Characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
+- More than 300 sessions at once against ACE, and a run long enough to show whether memory settles: the longest was 23 minutes. Characters that stand in one place load the server with updates about each other, so a larger run waits for movement.
 - `Net.ComputeUniquePort`.
 - A published Native AOT build. The project builds with the AOT analyzers on and no warnings, but that says nothing about the log: Serilog's settings package finds its sinks by reflection and carries no trimming annotations. A trimmed build may need the sink assemblies kept whole.
 - Each connection has a timer of its own. The one timer loop for every session is left until a measurement says it matters.

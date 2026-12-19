@@ -78,7 +78,7 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 
 ## 19. Two turning or sidestepping motions overflow the stack, on four motion tables
 
-- **Status:** Confirmed by running the new library. ACE's physics PR has it under "Retail's own quirks, kept", because no path of a server gives a creature such a pair. A client is given one by the server's messages.
+- **Status:** Confirmed by running the new library, last on 2026-12-19 with ACE's `physics-rewrite` at `1892f7ec6`. ACE's physics PR has it under "Retail's own quirks, kept", because no path of a server gives a creature such a pair. A client is given one by the server's messages.
 - **ACE:** `MotionTable.ReModify` starts an object's modifiers again, through `GetObjectSequence`. In these tables two motions are each both a cycle and a modifier. Each puts the other back on the list when it is started, and the calls go on without end:
   - `090001A9`, `0900020F` and `09000230`: turning right and sidestepping right;
   - `090001FE`: turning right and turning left.

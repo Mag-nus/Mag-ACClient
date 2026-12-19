@@ -30,7 +30,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestone: log in to an ACE server and read the character list. A throwaway runner did it; the app itself doesn't yet.
 - [x] Carry the client side into ACE, and move the clients onto the library written there (2026-12-15).
 - [x] Handle the server's messages where they arrive, through the library's handler rather than its channel (2026-12-17).
-- [ ] Run the clients on the rewritten library against an ACE server. Only tests, captures and a replay server have run on it.
+- [x] Run the CLI on the rewritten library against an ACE server: 300 sessions in the world, each running the load test (2026-12-19).
+- [ ] Run the terminal client on the rewritten library against an ACE server.
 - [ ] The gaps listed under "Not done yet" in [ACE.Networking.md](ACE.Networking.md#client-code).
 
 ## Headless client: Mag-ACClient-cli
@@ -39,7 +40,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestone 1: arguments and config, named loggers, one session into the world, the command input.
 - [x] Milestone 2: many idle sessions from an accounts file, started a set time apart, logging in again when dropped.
 - [x] Run it against an ACE server: a hundred sessions, with memory and CPU measured, and logging in again after a drop (2026-12-01).
-- [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
+- [ ] A run long enough to show whether memory settles, and more than 300 sessions once characters can move apart.
+- [ ] Spend less on each object a session sees when the dat files are loaded: 11 KB for a character in view, against 2.3 KB without the files, and ten times the CPU ([measured](Mag-ACClient-cli.md#milestones)). Most of it is the bodies and their parts.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
