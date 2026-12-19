@@ -862,40 +862,52 @@ void main()
                 return;
             }
 
-            if (options.Hud != null && options.Hud.ChatFocused)
+            if (options.Hud != null && options.Hud.AnyTextInputFocused)
             {
-                switch (key)
+                if (options.Hud.ChatFocused)
                 {
-                    case Key.Enter:
-                        options.Hud.HandleChatKey(ChatEditKey.Enter);
-                        break;
-                    case Key.Backspace:
-                        options.Hud.HandleChatKey(ChatEditKey.Backspace);
-                        break;
-                    case Key.Delete:
-                        options.Hud.HandleChatKey(ChatEditKey.Delete);
-                        break;
-                    case Key.Left:
-                        options.Hud.HandleChatKey(ChatEditKey.Left);
-                        break;
-                    case Key.Right:
-                        options.Hud.HandleChatKey(ChatEditKey.Right);
-                        break;
-                    case Key.Home:
-                        options.Hud.HandleChatKey(ChatEditKey.Home);
-                        break;
-                    case Key.End:
-                        options.Hud.HandleChatKey(ChatEditKey.End);
-                        break;
-                    case Key.Up:
-                        options.Hud.HandleChatKey(ChatEditKey.Up);
-                        break;
-                    case Key.Down:
-                        options.Hud.HandleChatKey(ChatEditKey.Down);
-                        break;
-                    case Key.Escape:
-                        options.Hud.HandleChatKey(ChatEditKey.Escape);
-                        break;
+                    switch (key)
+                    {
+                        case Key.Enter:
+                            options.Hud.HandleChatKey(ChatEditKey.Enter);
+                            break;
+                        case Key.Backspace:
+                            options.Hud.HandleChatKey(ChatEditKey.Backspace);
+                            break;
+                        case Key.Delete:
+                            options.Hud.HandleChatKey(ChatEditKey.Delete);
+                            break;
+                        case Key.Left:
+                            options.Hud.HandleChatKey(ChatEditKey.Left);
+                            break;
+                        case Key.Right:
+                            options.Hud.HandleChatKey(ChatEditKey.Right);
+                            break;
+                        case Key.Home:
+                            options.Hud.HandleChatKey(ChatEditKey.Home);
+                            break;
+                        case Key.End:
+                            options.Hud.HandleChatKey(ChatEditKey.End);
+                            break;
+                        case Key.Up:
+                            options.Hud.HandleChatKey(ChatEditKey.Up);
+                            break;
+                        case Key.Down:
+                            options.Hud.HandleChatKey(ChatEditKey.Down);
+                            break;
+                        case Key.Escape:
+                            options.Hud.HandleChatKey(ChatEditKey.Escape);
+                            break;
+                    }
+                }
+                else
+                {
+                    if (key == Key.Enter)
+                        options.Hud.HandleChar('\r');
+                    else if (key == Key.Escape)
+                        options.Hud.HandleChar('\x1B');
+                    else if (key == Key.Backspace)
+                        options.Hud.HandleChar('\b');
                 }
                 return;
             }
@@ -947,7 +959,7 @@ void main()
                 else if (options.Hud != null && options.Hud.GroundContainer.IsOpen)
                     options.Hud.CloseGroundContainer(notify: true);
                 else if (options.Hud != null && options.Hud.ShowExaminePanel)
-                    options.Hud.ShowExaminePanel = false;
+                    options.Hud.CloseExaminePanel();
                 else if (options.Hud != null && options.Hud.ShowPanelsDock)
                     options.Hud.ShowPanelsDock = false;
                 else if (options.OnHostUpdate == null)
@@ -1109,7 +1121,7 @@ void main()
 
         private void OnKeyUp(Key key)
         {
-            if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.ChatFocused))
+            if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.AnyTextInputFocused))
                 return;
 
             if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
@@ -2443,7 +2455,7 @@ void main()
         {
             elapsedSeconds += deltaTime;
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-            var chatFocused = options.Hud != null && (options.Hud.ChatFocused || options.Hud.HasActiveConfirmation);
+            var chatFocused = options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation);
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {

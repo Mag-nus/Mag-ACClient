@@ -20,7 +20,8 @@ namespace Mag_ACClient.UI
         Social = 8,
         Vitae = 9,
         Buffs = 10,
-        Debuffs = 11
+        Debuffs = 11,
+        Book = 12
     }
 
     public enum HudPowerBarMode
@@ -95,7 +96,7 @@ namespace Mag_ACClient.UI
         private const uint ManaTextId = 0x100000EFu;
         private const uint VitalsOrnamentId = 0x100004A9u;
 
-        // Retail Examine (0x2100006B), SecureTrade (0x2100000D), and CustomDM TreasureMap (0x21000027 / 0x21000077) ElementIds.
+        // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), SecureTrade (0x1000005F / 0x2100000D), and CustomDM TreasureMap ElementIds.
         private const uint ExamineRootId = 0x100005F2u;
         private const uint ExamineTitleId = 0x1000012Du;
         private const uint ExamineCloseBtnId = 0x100005F3u;
@@ -104,7 +105,68 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellPageId = 0x10000153u;
         private const uint ExamineIconId = 0x1000013Au;
         private const uint ExamineBodyTextId = 0x1000013Cu;
+        private const uint ExamineInscriptionBoxId = 0x1000013Eu;
+        private const uint ExamineSignatureId = 0x1000013Fu;
+        private const uint ExamineInscriptionPlaceholderState = 0x10000050u;
+        private const uint ExamineCreatureStatsListId = 0x10000149u;
+        private const uint ExamineCreatureLevelId = 0x1000014Cu;
+        private const uint ExamineCreatureSubpanelId = 0x1000014Du;
+        private const uint ExamineCreatureSpeciesId = 0x1000014Eu;
+        private const uint ExamineCharSubpanelId = 0x1000014Fu;
+        private const uint ExamineCharHeritageId = 0x10000150u;
+        private const uint ExamineCharProfessionId = 0x10000151u;
+        private const uint ExamineCharPkId = 0x10000152u;
+        private const uint ExamineCharAllegianceId = 0x1000053Au;
+        private const uint ExamineCreatureExtraListId = 0x10000335u;
+        private const uint ExamineSpellSchoolId = 0x1000015Eu;
+        private const uint ExamineSpellIconId = 0x1000015Fu;
+        private const uint ExamineSpellManaId = 0x10000160u;
+        private const uint ExamineSpellDurationId = 0x10000161u;
+        private const uint ExamineSpellRangeId = 0x10000162u;
+        private const uint ExamineSpellTextId = 0x10000163u;
+        private const uint ExamineSpellFormulaListId = 0x1000032Du;
         private const uint ExamineScrollGutterId = 0x100005F8u;
+
+        // Retail Book panel (<PANS> -> 0x10000182).
+        private const uint PanelsBookSlotId = 0x10000182u;
+        private const uint BookTitleId = 0x1000010Fu;
+        private const uint BookTextId = 0x10000111u;
+        private const uint BookPrevBtnId = 0x10000114u;
+        private const uint BookNextBtnId = 0x10000115u;
+        private const uint BookPageMenuId = 0x10000470u;
+        private const uint BookPageNumberId = 0x1000047Bu;
+
+        // Retail Vendor panel (<ENVP> -> 0x10000062).
+        private const uint VendorPageId = 0x10000062u;
+        private const uint VendorTabItemsId = 0x100000B9u;
+        private const uint VendorTabBuyingId = 0x100000BAu;
+        private const uint VendorTabSellingId = 0x100000BBu;
+        private const uint VendorPageItemsId = 0x100000BCu;
+        private const uint VendorStockListId = 0x100000BDu;
+        private const uint VendorSelectedNameId = 0x100000C0u;
+        private const uint VendorSelectedCostId = 0x100000C1u;
+        private const uint VendorBuyNowBtnId = 0x100000C2u;
+        private const uint VendorAddToBuyBtnId = 0x100000C3u;
+        private const uint VendorPageBuyingId = 0x100000C4u;
+        private const uint VendorBuyListId = 0x100000C5u;
+        private const uint VendorBuyTotalId = 0x100000C7u;
+        private const uint VendorBuyPurseId = 0x100000C8u;
+        private const uint VendorBuyItemBtnId = 0x100000C9u;
+        private const uint VendorBuyAllBtnId = 0x100000CAu;
+        private const uint VendorBuyClearItemBtnId = 0x100000CBu;
+        private const uint VendorBuyClearListBtnId = 0x100000CCu;
+        private const uint VendorPageSellingId = 0x100000CDu;
+        private const uint VendorSellListId = 0x100000CEu;
+        private const uint VendorSellTotalId = 0x100000D0u;
+        private const uint VendorSellPurseId = 0x100000D1u;
+        private const uint VendorSellItemBtnId = 0x100000D2u;
+        private const uint VendorSellAllBtnId = 0x100000D3u;
+        private const uint VendorSellClearItemBtnId = 0x100000D4u;
+        private const uint VendorSellClearListBtnId = 0x100000D5u;
+        private const uint VendorCloseBtnId = 0x100000D6u;
+
+        // Retail Secure Trade (<ENVP> -> 0x1000005F / standalone 0x2100000D root 0x1000007A).
+        private const uint SecureTradePageId = 0x1000005Fu;
         private const uint TradeRootId = 0x1000007Au;
         private const uint TradePartnerNameId = 0x1000007Eu;
         private const uint TradePartnerIndicatorId = 0x1000007Fu;
@@ -365,6 +427,9 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiRect, uint, int)>();
         private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
+        private readonly List<(UiRect Rect, int Index)> visibleVendorStockSlots = new List<(UiRect, int)>();
+        private readonly List<(UiRect Rect, int Index)> visibleVendorBuySlots = new List<(UiRect, int)>();
+        private readonly List<(UiRect Rect, int Index)> visibleVendorSellSlots = new List<(UiRect, int)>();
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
@@ -460,6 +525,36 @@ namespace Mag_ACClient.UI
         private UiElement groundSubPacksEl;
         private UiElement groundItemsEl;
         private int groundScrollRow;
+        private UiElement vendorPage;
+        private UiElement vendorTabItemsBtn;
+        private UiElement vendorTabBuyingBtn;
+        private UiElement vendorTabSellingBtn;
+        private UiElement vendorPageItems;
+        private UiElement vendorPageBuying;
+        private UiElement vendorPageSelling;
+        private UiElement vendorStockListEl;
+        private UiElement vendorSelectedNameEl;
+        private UiElement vendorSelectedCostEl;
+        private UiElement vendorBuyNowBtn;
+        private UiElement vendorAddToBuyBtn;
+        private UiElement vendorBuyListEl;
+        private UiElement vendorBuyTotalEl;
+        private UiElement vendorBuyPurseEl;
+        private UiElement vendorSellListEl;
+        private UiElement vendorSellTotalEl;
+        private UiElement vendorSellPurseEl;
+        private int vendorStockScroll;
+        private int vendorBuyScroll;
+        private int vendorSellScroll;
+        private bool tradeHostedInEnvPanel;
+        private UiElement tradeSelfListEl;
+
+        private UiElement bookTitleEl;
+        private UiElement bookTextEl;
+        private UiElement bookPrevBtn;
+        private UiElement bookNextBtn;
+        private UiElement bookPageNumEl;
+        private int bookTextScroll;
 
         private UiElement dockPanel;
         private UiElement panelsBody;
@@ -480,8 +575,33 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement SlotList, EquipMask Mask, string Label)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
         private UiElement examinePanel;
         private UiElement examineTitleEl;
+        private UiElement examineItemPage;
+        private UiElement examineCreaturePage;
+        private UiElement examineSpellPage;
         private UiElement examineIconEl;
         private UiElement examineBodyEl;
+        private UiElement examineInscriptionEl;
+        private UiElement examineSignatureEl;
+        private UiElement examineCreatureLevelEl;
+        private UiElement examineCreatureStatsEl;
+        private UiElement examineCreatureExtraEl;
+        private UiElement examineCreatureSubpanelEl;
+        private UiElement examineCreatureSpeciesEl;
+        private UiElement examineCharSubpanelEl;
+        private UiElement examineCharHeritageEl;
+        private UiElement examineCharProfessionEl;
+        private UiElement examineCharPkEl;
+        private UiElement examineCharAllegianceEl;
+        private UiElement examineSpellSchoolEl;
+        private UiElement examineSpellIconEl;
+        private UiElement examineSpellManaEl;
+        private UiElement examineSpellDurationEl;
+        private UiElement examineSpellRangeEl;
+        private UiElement examineSpellTextEl;
+        private UiElement examineSpellFormulaEl;
+        private int examineScrollOffset;
+        private AppraisalData lastExamineData;
+        private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
         private UiElement mapPanel;
         private UiElement[] fallbackTabs;
@@ -562,6 +682,9 @@ namespace Mag_ACClient.UI
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
         public bool ChatFocused { get; set; }
+        public bool InscriptionFocused { get; set; }
+        public bool BookEditFocused { get; set; }
+        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
@@ -584,6 +707,7 @@ namespace Mag_ACClient.UI
         public ItemIconSpec CurrentExamineIcon { get; set; }
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
+        public BookState Book { get; } = new BookState();
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
@@ -620,6 +744,20 @@ namespace Mag_ACClient.UI
         public Action<uint, int> SpellDroppedOnShortcut { get; set; }
         public Action EndowmentUseRequested { get; set; }
         public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
+        public Action<uint, string> InscriptionSubmitted { get; set; }
+        public Action<uint> BookDataRequested { get; set; }
+        public Action<uint, int> BookPageRequested { get; set; }
+        public Action<uint> BookPageAddRequested { get; set; }
+        public Action<uint, int> BookPageDeleteRequested { get; set; }
+        public Action<uint, int, string> BookPageModifyRequested { get; set; }
+        public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorBuyRequested { get; set; }
+        public Action<uint, IReadOnlyList<(uint ObjectId, int Count)>> VendorSellRequested { get; set; }
+        public Action VendorClosed { get; set; }
+        public Action<HudItemDragPayload> ItemDroppedOnVendor { get; set; }
+        public Action<bool> TradeAcceptToggled { get; set; }
+        public Action TradeResetRequested { get; set; }
+        public Action TradeCloseRequested { get; set; }
+        public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
         public Action<AttackHeight, float> AttackRequested { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
@@ -921,7 +1059,36 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Vitae, PanelsVitaeSlotId);
                     RegisterPanelPage(body, HudPanelTab.Buffs, PanelsBuffsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Debuffs, PanelsDebuffsSlotId);
+                    RegisterPanelPage(body, HudPanelTab.Book, PanelsBookSlotId);
                     vitaeTextEl = body.FindById(VitaeMainTextId);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Book, out var bookPage))
+                    {
+                        bookTitleEl = bookPage.FindById(BookTitleId);
+                        bookTextEl = bookPage.FindById(BookTextId);
+                        bookPrevBtn = bookPage.FindById(BookPrevBtnId);
+                        bookNextBtn = bookPage.FindById(BookNextBtnId);
+                        var pageMenu = bookPage.FindById(BookPageMenuId);
+                        bookPageNumEl = pageMenu?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
+                        if (bookTextEl != null)
+                        {
+                            bookTextEl.ClipChildren = true;
+                            bookTextEl.CustomDraw = DrawBookBody;
+                            bookTextEl.Scrolled = (_, delta) => bookTextScroll = Math.Max(0, bookTextScroll - delta);
+                            bookTextEl.Clicked = _ =>
+                            {
+                                if (Book.IsOpen && Book.CanEditCurrentPage)
+                                {
+                                    BlurTextInputs(keepBook: true);
+                                    BookEditFocused = true;
+                                }
+                            };
+                        }
+                        if (bookPrevBtn != null)
+                            bookPrevBtn.Clicked = _ => TurnBookPage(-1);
+                        if (bookNextBtn != null)
+                            bookNextBtn.Clicked = _ => TurnBookPage(1);
+                    }
 
                     if (panelPages.TryGetValue(HudPanelTab.Buffs, out var buffsPage))
                     {
@@ -1058,6 +1225,25 @@ namespace Mag_ACClient.UI
                     if (groundCloseBtn != null)
                         groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
                 }
+
+                // Vendor page (<ENVP> -> 0x10000062).
+                vendorPage = env.FindById(VendorPageId);
+                if (vendorPage != null)
+                {
+                    vendorPage.Visible = false;
+                    BindVendorElements(vendorPage);
+                }
+
+                // Secure Trade page (<ENVP> -> 0x1000005F).
+                var envTrade = env.FindById(SecureTradePageId);
+                if (envTrade != null)
+                {
+                    envTrade.Visible = false;
+                    tradePanel = envTrade;
+                    tradeHostedInEnvPanel = true;
+                    BindTradeElements(envTrade);
+                }
+
                 root.AddChild(env);
             }
 
@@ -1206,61 +1392,110 @@ namespace Mag_ACClient.UI
                 examine.Visible = ShowExaminePanel;
                 examine.ApplyFloatyLockState(LockUi);
 
-                // Hide only the non-item examine sub-pages so borders, title bar (0x1000012D), and close button (0x100005F3) remain intact.
-                HideById(examine, ExamineCreaturePageId);
-                HideById(examine, ExamineSpellPageId);
+                examineItemPage = examine.FindById(ExamineItemPageId);
+                examineCreaturePage = examine.FindById(ExamineCreaturePageId);
+                examineSpellPage = examine.FindById(ExamineSpellPageId);
+                if (examineCreaturePage != null)
+                    examineCreaturePage.Visible = false;
+                if (examineSpellPage != null)
+                    examineSpellPage.Visible = false;
                 // 0x100005F8 overlays the same semi-transparent scrim (0x06004CC2) over 0x1000012E via retail Blit_Normal copy; hide to avoid double-blending in alpha pass.
                 HideById(examine, ExamineScrollGutterId);
 
                 examineTitleEl = examine.FindById(ExamineTitleId);
                 var examineCloseBtn = examine.FindById(ExamineCloseBtnId);
                 if (examineCloseBtn != null)
-                    examineCloseBtn.Clicked = _ => ShowExaminePanel = false;
+                    examineCloseBtn.Clicked = _ => CloseExaminePanel();
                 examineIconEl = examine.FindById(ExamineIconId);
                 examineBodyEl = examine.FindById(ExamineBodyTextId);
                 if (examineBodyEl != null)
                 {
                     examineBodyEl.ClipChildren = true;
                     examineBodyEl.PostCustomDraw = DrawExamineBody;
+                    examineBodyEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                }
+                examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
+                if (examineInscriptionEl != null)
+                {
+                    examineInscriptionEl.Clicked = _ =>
+                    {
+                        if (CurrentExamine != null && CurrentExamine.CanEditInscription)
+                        {
+                            BlurTextInputs(keepInscription: true);
+                            InscriptionFocused = true;
+                        }
+                    };
+                }
+                examineSignatureEl = examine.FindById(ExamineSignatureId);
+
+                if (examineCreaturePage != null)
+                {
+                    examineCreatureLevelEl = examineCreaturePage.FindById(ExamineCreatureLevelId);
+                    examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
+                    if (examineCreatureStatsEl != null)
+                    {
+                        examineCreatureStatsEl.ClipChildren = true;
+                        examineCreatureStatsEl.CustomDraw = DrawExamineCreatureStats;
+                    }
+                    examineCreatureExtraEl = examineCreaturePage.FindById(ExamineCreatureExtraListId);
+                    if (examineCreatureExtraEl != null)
+                    {
+                        examineCreatureExtraEl.ClipChildren = true;
+                        examineCreatureExtraEl.CustomDraw = DrawExamineCreatureExtra;
+                        examineCreatureExtraEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                    }
+                    examineCreatureSubpanelEl = examineCreaturePage.FindById(ExamineCreatureSubpanelId);
+                    examineCreatureSpeciesEl = examineCreaturePage.FindById(ExamineCreatureSpeciesId);
+                    examineCharSubpanelEl = examineCreaturePage.FindById(ExamineCharSubpanelId);
+                    examineCharHeritageEl = examineCreaturePage.FindById(ExamineCharHeritageId);
+                    examineCharProfessionEl = examineCreaturePage.FindById(ExamineCharProfessionId);
+                    examineCharPkEl = examineCreaturePage.FindById(ExamineCharPkId);
+                    examineCharAllegianceEl = examineCreaturePage.FindById(ExamineCharAllegianceId);
+                }
+
+                if (examineSpellPage != null)
+                {
+                    examineSpellSchoolEl = examineSpellPage.FindById(ExamineSpellSchoolId);
+                    examineSpellIconEl = examineSpellPage.FindById(ExamineSpellIconId);
+                    examineSpellManaEl = examineSpellPage.FindById(ExamineSpellManaId);
+                    examineSpellDurationEl = examineSpellPage.FindById(ExamineSpellDurationId);
+                    examineSpellRangeEl = examineSpellPage.FindById(ExamineSpellRangeId);
+                    examineSpellTextEl = examineSpellPage.FindById(ExamineSpellTextId);
+                    if (examineSpellTextEl != null)
+                    {
+                        examineSpellTextEl.ClipChildren = true;
+                        examineSpellTextEl.CustomDraw = DrawExamineSpellText;
+                        examineSpellTextEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                    }
+                    examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
+                    if (examineSpellFormulaEl != null)
+                    {
+                        examineSpellFormulaEl.ClipChildren = true;
+                        examineSpellFormulaEl.CustomDraw = DrawExamineSpellFormula;
+                    }
                 }
                 root.AddChild(examine);
             }
 
-            // Secure Trade panel 0x2100000D (root 0x1000007A).
-            var trade = UiElement.FromLayoutElement(LayoutSecureTrade, TradeRootId);
-            if (trade != null)
+            // Fallback standalone Secure Trade panel 0x2100000D (root 0x1000007A) when <ENVP> did not provide 0x1000005F.
+            if (tradePanel == null)
             {
-                tradePanel = trade;
-                trade.AuthoredX = 180;
-                trade.AuthoredY = 120;
-                trade.LeftEdge = 3;
-                trade.TopEdge = 3;
-                trade.RightEdge = 3;
-                trade.BottomEdge = 3;
-                trade.ZLevel = 5;
-                trade.Draggable = true;
-                trade.Visible = Trade.Visible;
-
-                var partnerList = trade.FindById(TradePartnerListId);
-                if (partnerList != null)
-                    partnerList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
-                var selfList = trade.FindById(TradeSelfListId);
-                if (selfList != null)
-                    selfList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
-                var acceptBtn = trade.FindById(TradeAcceptButtonId);
-                if (acceptBtn != null)
-                    acceptBtn.Clicked = _ =>
-                    {
-                        if (Trade.TradeButtonState != UiElement.StateDisabled)
-                            Trade.SelfAccepted = !Trade.SelfAccepted;
-                    };
-                var clearBtn = trade.FindById(TradeClearAllId);
-                if (clearBtn != null)
-                    clearBtn.Clicked = _ => Trade.Reset();
-                var closeBtn = trade.FindById(TradeCloseId);
-                if (closeBtn != null)
-                    closeBtn.Clicked = _ => Trade.Visible = false;
-                root.AddChild(trade);
+                var trade = UiElement.FromLayoutElement(LayoutSecureTrade, TradeRootId);
+                if (trade != null)
+                {
+                    tradePanel = trade;
+                    trade.AuthoredX = 180;
+                    trade.AuthoredY = 120;
+                    trade.LeftEdge = 3;
+                    trade.TopEdge = 3;
+                    trade.RightEdge = 3;
+                    trade.BottomEdge = 3;
+                    trade.ZLevel = 5;
+                    trade.Draggable = true;
+                    trade.Visible = Trade.Visible;
+                    BindTradeElements(trade);
+                    root.AddChild(trade);
+                }
             }
 
             // Fallback standalone Map window 0x21000027 if PanelsBody did not provide 0x1000018C.
@@ -1573,6 +1808,9 @@ namespace Mag_ACClient.UI
 
         public void SelectTab(HudPanelTab tab)
         {
+            if (ActiveTab == HudPanelTab.Book && tab != HudPanelTab.Book)
+                CommitBookPageIfDirty();
+
             ActiveTab = tab;
             if (panelsBody != null)
             {
@@ -1584,6 +1822,399 @@ namespace Mag_ACClient.UI
             if (fallbackTabs != null)
                 for (var i = 0; i < fallbackTabs.Length; i++)
                     fallbackTabs[i].BackgroundColor = i == (int)tab ? new UiColor(72, 62, 42, 235) : new UiColor(30, 32, 40, 220);
+        }
+
+        public void CloseExaminePanel()
+        {
+            CommitInscriptionIfChanged();
+            InscriptionFocused = false;
+            ShowExaminePanel = false;
+        }
+
+        public void OpenBook(uint bookId, string title, int maxPages, int maxCharsPerPage, uint playerId, IEnumerable<BookPageEntry> pages)
+        {
+            CommitBookPageIfDirty();
+            Book.Clear();
+            Book.BookId = bookId;
+            Book.Title = title ?? string.Empty;
+            Book.MaxPages = maxPages;
+            Book.MaxCharactersPerPage = maxCharsPerPage > 0 ? maxCharsPerPage : 1000;
+            Book.PlayerId = playerId;
+            if (pages != null)
+                Book.Pages.AddRange(pages);
+            Book.CurrentPageIndex = 0;
+            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
+            Book.Dirty = false;
+            bookTextScroll = 0;
+            ShowPanelsDock = true;
+            SelectTab(HudPanelTab.Book);
+            if (Book.Pages.Count == 0 && Book.MaxPages > 0)
+                BookPageAddRequested?.Invoke(Book.BookId);
+            else if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
+                BookPageRequested?.Invoke(Book.BookId, 0);
+        }
+
+        public void ApplyBookPageData(uint bookId, int pageIndex, BookPageEntry data)
+        {
+            if (Book.BookId != bookId || pageIndex < 0)
+                return;
+            while (Book.Pages.Count <= pageIndex)
+                Book.Pages.Add(new BookPageEntry());
+            Book.Pages[pageIndex] = data;
+            if (Book.CurrentPageIndex == pageIndex)
+            {
+                Book.EditText = data.Text ?? string.Empty;
+                Book.Dirty = false;
+                bookTextScroll = 0;
+            }
+        }
+
+        public void ApplyBookPageAdded(uint bookId, int pageIndex, bool success)
+        {
+            if (Book.BookId != bookId)
+                return;
+            if (!success)
+            {
+                BookDataRequested?.Invoke(bookId);
+                return;
+            }
+            while (Book.Pages.Count <= pageIndex)
+                Book.Pages.Add(new BookPageEntry { AuthorId = Book.PlayerId, Loaded = true, Text = string.Empty });
+            Book.CurrentPageIndex = pageIndex;
+            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
+            Book.Dirty = false;
+            bookTextScroll = 0;
+        }
+
+        public void ApplyBookPageDeleted(uint bookId, int pageIndex, bool success)
+        {
+            if (!success || Book.BookId != bookId || pageIndex < 0 || pageIndex >= Book.Pages.Count)
+                return;
+            Book.Pages.RemoveAt(pageIndex);
+            Book.CurrentPageIndex = Math.Clamp(Book.CurrentPageIndex, 0, Math.Max(0, Book.Pages.Count - 1));
+            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
+            Book.Dirty = false;
+            bookTextScroll = 0;
+            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
+                BookPageRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
+        }
+
+        public void TurnBookPage(int delta)
+        {
+            if (!Book.IsOpen || delta == 0)
+                return;
+
+            var deletedCurrent = CommitBookPageIfDirty();
+            if (deletedCurrent)
+            {
+                if (delta < 0 && Book.CurrentPageIndex > 0)
+                    Book.CurrentPageIndex--;
+                return;
+            }
+
+            var next = Book.CurrentPageIndex + delta;
+            if (next < 0)
+                return;
+
+            if (next >= Book.Pages.Count)
+            {
+                if (delta > 0 && Book.CanAddPage)
+                    BookPageAddRequested?.Invoke(Book.BookId);
+                return;
+            }
+
+            Book.CurrentPageIndex = next;
+            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
+            Book.Dirty = false;
+            bookTextScroll = 0;
+            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
+                BookPageRequested?.Invoke(Book.BookId, next);
+        }
+
+        public bool CommitBookPageIfDirty()
+        {
+            if (!Book.IsOpen || !Book.Dirty || !Book.CanEditCurrentPage)
+                return false;
+
+            var page = Book.CurrentPage;
+            Book.Dirty = false;
+            var text = Book.EditText ?? string.Empty;
+            page.Text = text;
+            if (string.IsNullOrWhiteSpace(text) && page.AuthorId == Book.PlayerId)
+            {
+                BookPageDeleteRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
+                return true;
+            }
+
+            BookPageModifyRequested?.Invoke(Book.BookId, Book.CurrentPageIndex, text);
+            return false;
+        }
+
+        public void SelectVendorTab(int tabIndex)
+        {
+            Vendor.ActiveTab = Math.Clamp(tabIndex, 0, 2);
+        }
+
+        public void CloseVendor(bool confirmIfBasketsNonEmpty = true)
+        {
+            if (!Vendor.IsOpen)
+                return;
+
+            if (confirmIfBasketsNonEmpty && (Vendor.BuyBasket.Count > 0 || Vendor.SellBasket.Count > 0))
+            {
+                ShowLocalConfirmation("You still have items in your buy/sell lists. Leave this vendor?", accepted =>
+                {
+                    if (accepted)
+                        CloseVendor(confirmIfBasketsNonEmpty: false);
+                });
+                return;
+            }
+
+            Vendor.Close();
+            VendorClosed?.Invoke();
+        }
+
+        private void CommitInscriptionIfChanged()
+        {
+            if (CurrentExamine == null || !CurrentExamine.CanEditInscription || CurrentExamine.ObjectId == 0)
+                return;
+
+            var original = CurrentExamine.Inscription ?? string.Empty;
+            var edited = inscriptionEditText ?? string.Empty;
+            if (string.Equals(original, edited, StringComparison.Ordinal))
+                return;
+            if (string.IsNullOrEmpty(edited) && string.IsNullOrEmpty(CurrentExamine.ScribeName))
+                return;
+
+            CurrentExamine.Inscription = edited;
+            InscriptionSubmitted?.Invoke(CurrentExamine.ObjectId, edited);
+        }
+
+        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false)
+        {
+            if (!keepChat)
+                ChatFocused = false;
+            if (!keepInscription && InscriptionFocused)
+            {
+                CommitInscriptionIfChanged();
+                InscriptionFocused = false;
+            }
+            if (!keepBook && BookEditFocused)
+            {
+                CommitBookPageIfDirty();
+                BookEditFocused = false;
+            }
+        }
+
+        private void BindVendorElements(UiElement page)
+        {
+            vendorTabItemsBtn = page.FindById(VendorTabItemsId);
+            vendorTabBuyingBtn = page.FindById(VendorTabBuyingId);
+            vendorTabSellingBtn = page.FindById(VendorTabSellingId);
+            vendorPageItems = page.FindById(VendorPageItemsId);
+            vendorPageBuying = page.FindById(VendorPageBuyingId);
+            vendorPageSelling = page.FindById(VendorPageSellingId);
+
+            if (vendorTabItemsBtn != null)
+                vendorTabItemsBtn.Clicked = _ => SelectVendorTab(0);
+            if (vendorTabBuyingBtn != null)
+                vendorTabBuyingBtn.Clicked = _ => SelectVendorTab(1);
+            if (vendorTabSellingBtn != null)
+                vendorTabSellingBtn.Clicked = _ => SelectVendorTab(2);
+
+            vendorStockListEl = page.FindById(VendorStockListId);
+            if (vendorStockListEl != null)
+            {
+                vendorStockListEl.ClipChildren = true;
+                vendorStockListEl.CustomDraw = DrawVendorStockList;
+                vendorStockListEl.Scrolled = (_, delta) => vendorStockScroll = Math.Clamp(vendorStockScroll - delta, 0, Math.Max(0, Vendor.StockItems.Count - 1));
+            }
+            vendorSelectedNameEl = page.FindById(VendorSelectedNameId);
+            vendorSelectedCostEl = page.FindById(VendorSelectedCostId);
+            vendorBuyNowBtn = page.FindById(VendorBuyNowBtnId);
+            if (vendorBuyNowBtn != null)
+                vendorBuyNowBtn.Clicked = _ => ExecuteVendorBuySelectedStock();
+            vendorAddToBuyBtn = page.FindById(VendorAddToBuyBtnId);
+            if (vendorAddToBuyBtn != null)
+                vendorAddToBuyBtn.Clicked = _ => AddSelectedStockToBuyBasket();
+
+            vendorBuyListEl = page.FindById(VendorBuyListId);
+            if (vendorBuyListEl != null)
+            {
+                vendorBuyListEl.ClipChildren = true;
+                vendorBuyListEl.CustomDraw = DrawVendorBuyList;
+                vendorBuyListEl.Scrolled = (_, delta) => vendorBuyScroll = Math.Clamp(vendorBuyScroll - delta, 0, Math.Max(0, Vendor.BuyBasket.Count - 1));
+            }
+            vendorBuyTotalEl = page.FindById(VendorBuyTotalId);
+            vendorBuyPurseEl = page.FindById(VendorBuyPurseId);
+
+            BindClick(page, VendorBuyItemBtnId, ExecuteVendorBuySelectedBasketItem);
+            BindClick(page, VendorBuyAllBtnId, ExecuteVendorBuyAll);
+            BindClick(page, VendorBuyClearItemBtnId, ClearSelectedBuyBasketItem);
+            BindClick(page, VendorBuyClearListBtnId, () =>
+            {
+                Vendor.BuyBasket.Clear();
+                Vendor.SelectedBuyIndex = -1;
+            });
+
+            vendorSellListEl = page.FindById(VendorSellListId);
+            if (vendorSellListEl != null)
+            {
+                vendorSellListEl.ClipChildren = true;
+                vendorSellListEl.CustomDraw = DrawVendorSellList;
+                vendorSellListEl.Scrolled = (_, delta) => vendorSellScroll = Math.Clamp(vendorSellScroll - delta, 0, Math.Max(0, Vendor.SellBasket.Count - 1));
+            }
+            vendorSellTotalEl = page.FindById(VendorSellTotalId);
+            vendorSellPurseEl = page.FindById(VendorSellPurseId);
+
+            BindClick(page, VendorSellItemBtnId, ExecuteVendorSellSelectedBasketItem);
+            BindClick(page, VendorSellAllBtnId, ExecuteVendorSellAll);
+            BindClick(page, VendorSellClearItemBtnId, ClearSelectedSellBasketItem);
+            BindClick(page, VendorSellClearListBtnId, () =>
+            {
+                Vendor.SellBasket.Clear();
+                Vendor.SelectedSellIndex = -1;
+            });
+            BindClick(page, VendorCloseBtnId, () => CloseVendor(confirmIfBasketsNonEmpty: true));
+        }
+
+        private void BindTradeElements(UiElement trade)
+        {
+            var partnerList = trade.FindById(TradePartnerListId);
+            if (partnerList != null)
+                partnerList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
+            tradeSelfListEl = trade.FindById(TradeSelfListId);
+            if (tradeSelfListEl != null)
+                tradeSelfListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
+
+            var acceptBtn = trade.FindById(TradeAcceptButtonId);
+            if (acceptBtn != null)
+                acceptBtn.Clicked = _ =>
+                {
+                    if (Trade.TradeButtonState == UiElement.StateDisabled)
+                        return;
+                    if (TradeAcceptToggled != null)
+                        TradeAcceptToggled(!Trade.SelfAccepted);
+                    else
+                        Trade.SelfAccepted = !Trade.SelfAccepted;
+                };
+            var clearBtn = trade.FindById(TradeClearAllId);
+            if (clearBtn != null)
+                clearBtn.Clicked = _ =>
+                {
+                    if (TradeResetRequested != null)
+                        TradeResetRequested();
+                    else
+                        Trade.Reset();
+                };
+            var closeBtn = trade.FindById(TradeCloseId);
+            if (closeBtn != null)
+                closeBtn.Clicked = _ =>
+                {
+                    if (TradeCloseRequested != null)
+                        TradeCloseRequested();
+                    else
+                        Trade.Visible = false;
+                };
+        }
+
+        private static void BindClick(UiElement parent, uint elementId, Action action)
+        {
+            var el = parent.FindById(elementId);
+            if (el != null)
+                el.Clicked = _ => action();
+        }
+
+        private void ExecuteVendorBuySelectedStock()
+        {
+            if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
+                return;
+            var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
+            var qty = Math.Max(1, stock.StackSize);
+            VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (stock.ObjectId, qty) });
+        }
+
+        private void AddSelectedStockToBuyBasket()
+        {
+            if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
+                return;
+            var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
+            var existing = Vendor.BuyBasket.Find(b => b.ObjectId == stock.ObjectId);
+            if (existing != null)
+                existing.Count = stock.StockAmount > 0 ? Math.Min(stock.StockAmount, existing.Count + 1) : existing.Count + 1;
+            else
+                Vendor.BuyBasket.Add(new VendorBasketEntry
+                {
+                    ObjectId = stock.ObjectId,
+                    Name = stock.Name,
+                    Icon = stock.Icon,
+                    UnitValue = stock.UnitValue,
+                    Count = 1,
+                    MaxCount = stock.StockAmount > 0 ? stock.StockAmount : Math.Max(1, stock.MaxStackSize),
+                    IsTradeNote = stock.IsTradeNote
+                });
+        }
+
+        private void ExecuteVendorBuySelectedBasketItem()
+        {
+            if (!Vendor.IsOpen || Vendor.SelectedBuyIndex < 0 || Vendor.SelectedBuyIndex >= Vendor.BuyBasket.Count)
+                return;
+            var item = Vendor.BuyBasket[Vendor.SelectedBuyIndex];
+            Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
+            Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
+            VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, item.Count) });
+        }
+
+        private void ExecuteVendorBuyAll()
+        {
+            if (!Vendor.IsOpen || Vendor.BuyBasket.Count == 0)
+                return;
+            var batch = new List<(uint, int)>(Vendor.BuyBasket.Count);
+            foreach (var item in Vendor.BuyBasket)
+                batch.Add((item.ObjectId, item.Count));
+            Vendor.BuyBasket.Clear();
+            Vendor.SelectedBuyIndex = -1;
+            VendorBuyRequested?.Invoke(Vendor.VendorId, batch);
+        }
+
+        private void ClearSelectedBuyBasketItem()
+        {
+            if (Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count)
+            {
+                Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
+                Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
+            }
+        }
+
+        private void ExecuteVendorSellSelectedBasketItem()
+        {
+            if (!Vendor.IsOpen || Vendor.SelectedSellIndex < 0 || Vendor.SelectedSellIndex >= Vendor.SellBasket.Count)
+                return;
+            var item = Vendor.SellBasket[Vendor.SelectedSellIndex];
+            Vendor.SellBasket.RemoveAt(Vendor.SelectedSellIndex);
+            Vendor.SelectedSellIndex = Math.Min(Vendor.SelectedSellIndex, Vendor.SellBasket.Count - 1);
+            VendorSellRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, item.Count) });
+        }
+
+        private void ExecuteVendorSellAll()
+        {
+            if (!Vendor.IsOpen || Vendor.SellBasket.Count == 0)
+                return;
+            var batch = new List<(uint, int)>(Vendor.SellBasket.Count);
+            foreach (var item in Vendor.SellBasket)
+                batch.Add((item.ObjectId, item.Count));
+            Vendor.SellBasket.Clear();
+            Vendor.SelectedSellIndex = -1;
+            VendorSellRequested?.Invoke(Vendor.VendorId, batch);
+        }
+
+        private void ClearSelectedSellBasketItem()
+        {
+            if (Vendor.SelectedSellIndex >= 0 && Vendor.SelectedSellIndex < Vendor.SellBasket.Count)
+            {
+                Vendor.SellBasket.RemoveAt(Vendor.SelectedSellIndex);
+                Vendor.SelectedSellIndex = Math.Min(Vendor.SelectedSellIndex, Vendor.SellBasket.Count - 1);
+            }
         }
 
         private void RegisterPanelPage(UiElement body, HudPanelTab tab, uint slotElementId)
@@ -1698,6 +2329,43 @@ namespace Mag_ACClient.UI
                     RespondToConfirmation(true);
                 else if (key == ChatEditKey.Escape)
                     RespondToConfirmation(false);
+                return true;
+            }
+
+            if (InscriptionFocused)
+            {
+                if (key == ChatEditKey.Enter)
+                {
+                    CommitInscriptionIfChanged();
+                    InscriptionFocused = false;
+                }
+                else if (key == ChatEditKey.Escape)
+                {
+                    inscriptionEditText = CurrentExamine?.Inscription ?? string.Empty;
+                    InscriptionFocused = false;
+                }
+                else if (key == ChatEditKey.Backspace && inscriptionEditText.Length > 0)
+                    inscriptionEditText = inscriptionEditText.Substring(0, inscriptionEditText.Length - 1);
+                return true;
+            }
+
+            if (BookEditFocused && Book.IsOpen && Book.CanEditCurrentPage)
+            {
+                if (key == ChatEditKey.Escape)
+                {
+                    CommitBookPageIfDirty();
+                    BookEditFocused = false;
+                }
+                else if (key == ChatEditKey.Enter && Book.EditText.Length < Book.MaxCharactersPerPage)
+                {
+                    Book.EditText += '\n';
+                    Book.Dirty = true;
+                }
+                else if (key == ChatEditKey.Backspace && Book.EditText.Length > 0)
+                {
+                    Book.EditText = Book.EditText.Substring(0, Book.EditText.Length - 1);
+                    Book.Dirty = true;
+                }
                 return true;
             }
 
@@ -2527,6 +3195,32 @@ namespace Mag_ACClient.UI
                 }
             }
 
+            // Vendor stock / buy / sell list clicks inside <ENVP> -> 0x10000062.
+            if (envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
+            {
+                foreach (var (rect, idx) in visibleVendorStockSlots)
+                    if (rect.Contains(x, y))
+                    {
+                        BlurTextInputs();
+                        Vendor.SelectedStockIndex = idx;
+                        return true;
+                    }
+                foreach (var (rect, idx) in visibleVendorBuySlots)
+                    if (rect.Contains(x, y))
+                    {
+                        BlurTextInputs();
+                        Vendor.SelectedBuyIndex = idx;
+                        return true;
+                    }
+                foreach (var (rect, idx) in visibleVendorSellSlots)
+                    if (rect.Contains(x, y))
+                    {
+                        BlurTextInputs();
+                        Vendor.SelectedSellIndex = idx;
+                        return true;
+                    }
+            }
+
             // Spellbar slot clicks / drags (<COMB> -> 0x10000061 -> 0x100000B6).
             if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
             {
@@ -2671,6 +3365,10 @@ namespace Mag_ACClient.UI
 
             if (hit != chatInputBox)
                 ChatFocused = false;
+            if (hit != examineInscriptionEl && InscriptionFocused)
+                BlurTextInputs(keepChat: true, keepBook: true);
+            if (hit != bookTextEl && BookEditFocused)
+                BlurTextInputs(keepChat: true, keepInscription: true);
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -2981,6 +3679,59 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            if (InscriptionFocused)
+            {
+                if (c == '\r' || c == '\n')
+                {
+                    CommitInscriptionIfChanged();
+                    InscriptionFocused = false;
+                }
+                else if (c == '\x1B')
+                {
+                    inscriptionEditText = CurrentExamine?.Inscription ?? string.Empty;
+                    InscriptionFocused = false;
+                }
+                else if (c == '\b')
+                {
+                    if (inscriptionEditText.Length > 0)
+                        inscriptionEditText = inscriptionEditText.Substring(0, inscriptionEditText.Length - 1);
+                }
+                else if (!char.IsControl(c) && inscriptionEditText.Length < 1000)
+                    inscriptionEditText += c;
+                return true;
+            }
+
+            if (BookEditFocused && Book.IsOpen && Book.CanEditCurrentPage)
+            {
+                if (c == '\x1B')
+                {
+                    CommitBookPageIfDirty();
+                    BookEditFocused = false;
+                }
+                else if (c == '\r' || c == '\n')
+                {
+                    if (Book.EditText.Length < Book.MaxCharactersPerPage)
+                    {
+                        Book.EditText += '\n';
+                        Book.Dirty = true;
+                    }
+                }
+                else if (c == '\b')
+                {
+                    if (Book.EditText.Length > 0)
+                    {
+                        Book.EditText = Book.EditText.Substring(0, Book.EditText.Length - 1);
+                        Book.Dirty = true;
+                    }
+                }
+                else if (!char.IsControl(c) && Book.EditText.Length < Book.MaxCharactersPerPage)
+                {
+                    Book.EditText += c;
+                    Book.Dirty = true;
+                }
+                return true;
+            }
+
             if (!ChatFocused)
                 return false;
 
@@ -3016,6 +3767,9 @@ namespace Mag_ACClient.UI
             visibleSpellbarSlots.Clear();
             visibleComponentRows.Clear();
             visibleEffectRows.Clear();
+            visibleVendorStockSlots.Clear();
+            visibleVendorBuySlots.Clear();
+            visibleVendorSellSlots.Clear();
             currentIconResolver = iconResolver;
             SyncLiveElements();
             Layout(viewportWidth, viewportHeight);
@@ -3257,8 +4011,11 @@ namespace Mag_ACClient.UI
 
             if (dockPanel != null && RetailLayoutsLoaded)
             {
+                if (!ShowPanelsDock && ActiveTab == HudPanelTab.Book)
+                    CommitBookPageIfDirty();
                 dockPanel.Visible = ShowPanelsDock;
                 SyncInventoryElements();
+                SyncBookElements();
             }
             if (mapPanel != null)
             {
@@ -3267,36 +4024,141 @@ namespace Mag_ACClient.UI
                 SyncTreasureMapElements();
             }
 
-            if (examinePanel != null)
+            SyncExamineElements();
+            SyncTradeElements();
+        }
+
+        private void SyncExamineElements()
+        {
+            if (examinePanel == null)
+                return;
+
+            examinePanel.Visible = ShowExaminePanel && CurrentExamine != null;
+            if (CurrentExamine == null)
+                return;
+
+            if (!ReferenceEquals(CurrentExamine, lastExamineData))
             {
-                examinePanel.Visible = ShowExaminePanel && CurrentExamine != null;
-                if (CurrentExamine != null)
-                {
-                    if (examineTitleEl != null)
-                        examineTitleEl.Text = CurrentExamine.Name ?? string.Empty;
-                    if (examineIconEl != null)
-                        examineIconEl.ImageTextureId = ResolveIcon(CurrentExamineIcon);
-                }
+                if (lastExamineData == null || CurrentExamine.ObjectId != lastExamineData.ObjectId)
+                    examineScrollOffset = 0;
+                lastExamineData = CurrentExamine;
+                inscriptionEditText = CurrentExamine.Inscription ?? string.Empty;
+                InscriptionFocused = false;
             }
 
-            if (tradePanel != null)
+            if (examineTitleEl != null)
+                examineTitleEl.Text = CurrentExamine.DisplayTitle;
+            if (examineIconEl != null)
+                examineIconEl.ImageTextureId = ResolveIcon(CurrentExamineIcon);
+
+            var kind = CurrentExamine.EffectiveKind;
+            if (examineItemPage != null)
+                examineItemPage.Visible = kind == AppraisalKind.Item;
+            if (examineCreaturePage != null)
+                examineCreaturePage.Visible = kind == AppraisalKind.Creature;
+            if (examineSpellPage != null)
+                examineSpellPage.Visible = kind == AppraisalKind.Spell;
+
+            if (kind == AppraisalKind.Item)
             {
-                tradePanel.Visible = Trade.Visible;
-                var partnerName = tradePanel.FindById(TradePartnerNameId);
-                if (partnerName != null)
-                    partnerName.Text = Trade.PartnerName;
-                var partnerTotal = tradePanel.FindById(TradePartnerTotalId);
-                if (partnerTotal != null)
-                    partnerTotal.Text = $"Total Items: {Trade.PartnerItems.Count}";
-                var selfName = tradePanel.FindById(TradeSelfNameId);
-                if (selfName != null)
-                    selfName.Text = "You";
-                var selfTotal = tradePanel.FindById(TradeSelfTotalId);
-                if (selfTotal != null)
-                    selfTotal.Text = $"Total Items: {Trade.SelfItems.Count}";
-                tradePanel.FindById(TradeAcceptButtonId)?.SetState(Trade.TradeButtonState);
-                tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
+                if (examineInscriptionEl != null)
+                {
+                    var showBox = CurrentExamine.CanEditInscription || !string.IsNullOrEmpty(CurrentExamine.Inscription);
+                    examineInscriptionEl.Visible = showBox;
+                    if (showBox)
+                    {
+                        var text = InscriptionFocused ? inscriptionEditText + "|" : inscriptionEditText;
+                        var isEmptyPlaceholder = !InscriptionFocused && string.IsNullOrEmpty(inscriptionEditText) && CurrentExamine.CanEditInscription;
+                        examineInscriptionEl.Text = isEmptyPlaceholder ? "<Inscribe here>" : text;
+                        var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
+                            ? ExamineInscriptionPlaceholderState
+                            : UiElement.StateNormal;
+                        if (examineInscriptionEl.HasState(state))
+                            examineInscriptionEl.SetState(state);
+                    }
+                }
+                if (examineSignatureEl != null)
+                {
+                    var hasScribe = !string.IsNullOrEmpty(CurrentExamine.ScribeName);
+                    examineSignatureEl.Visible = hasScribe;
+                    examineSignatureEl.Text = hasScribe ? $"--{CurrentExamine.ScribeName}" : string.Empty;
+                }
             }
+            else if (kind == AppraisalKind.Creature)
+            {
+                if (examineCreatureLevelEl != null)
+                    examineCreatureLevelEl.Text = CurrentExamine.Level.HasValue ? CurrentExamine.Level.Value.ToString() : "???";
+                if (examineCreatureSubpanelEl != null)
+                    examineCreatureSubpanelEl.Visible = !CurrentExamine.IsPlayer;
+                if (examineCreatureSpeciesEl != null)
+                    examineCreatureSpeciesEl.Text = CurrentExamine.Species ?? string.Empty;
+                if (examineCharSubpanelEl != null)
+                    examineCharSubpanelEl.Visible = CurrentExamine.IsPlayer;
+                if (examineCharHeritageEl != null)
+                    examineCharHeritageEl.Text = CurrentExamine.Heritage ?? string.Empty;
+                if (examineCharProfessionEl != null)
+                    examineCharProfessionEl.Text = CurrentExamine.Profession ?? string.Empty;
+                if (examineCharPkEl != null)
+                    examineCharPkEl.Text = CurrentExamine.PkStatusText ?? string.Empty;
+                if (examineCharAllegianceEl != null)
+                    examineCharAllegianceEl.Text = CurrentExamine.AllegianceName ?? string.Empty;
+            }
+            else if (kind == AppraisalKind.Spell)
+            {
+                if (examineSpellSchoolEl != null)
+                    examineSpellSchoolEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellSchoolName) ? $"School: {CurrentExamine.SpellSchoolName}" : string.Empty;
+                if (examineSpellIconEl != null)
+                    examineSpellIconEl.ImageTextureId = ResolveIcon(CurrentExamineIcon);
+                if (examineSpellManaEl != null)
+                    examineSpellManaEl.Text = $"Mana: {CurrentExamine.SpellManaCost}";
+                if (examineSpellDurationEl != null)
+                    examineSpellDurationEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellDurationText) ? $"Duration: {CurrentExamine.SpellDurationText}" : string.Empty;
+                if (examineSpellRangeEl != null)
+                    examineSpellRangeEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellRangeText) ? $"Range: {CurrentExamine.SpellRangeText}" : string.Empty;
+            }
+        }
+
+        private void SyncBookElements()
+        {
+            if (bookTitleEl != null)
+                bookTitleEl.Text = Book.Title;
+            if (bookPageNumEl != null)
+                bookPageNumEl.Text = Book.Pages.Count > 0 ? $"Page {Book.CurrentPageIndex + 1}" : "Page 1";
+            if (bookPrevBtn != null)
+            {
+                var state = Book.IsOpen && Book.CurrentPageIndex > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (bookPrevBtn.HasState(state))
+                    bookPrevBtn.SetState(state);
+            }
+            if (bookNextBtn != null)
+            {
+                var canAdvance = Book.IsOpen && (Book.CurrentPageIndex + 1 < Book.Pages.Count || Book.CanAddPage);
+                var state = canAdvance ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (bookNextBtn.HasState(state))
+                    bookNextBtn.SetState(state);
+            }
+        }
+
+        private void SyncTradeElements()
+        {
+            if (tradePanel == null)
+                return;
+
+            tradePanel.Visible = Trade.Visible;
+            if (!Trade.Visible)
+                return;
+
+            var partnerName = tradePanel.FindById(TradePartnerNameId);
+            if (partnerName != null)
+                partnerName.Text = Trade.PartnerName;
+            var partnerTotal = tradePanel.FindById(TradePartnerTotalId);
+            if (partnerTotal != null)
+                partnerTotal.Text = $"Total Items: {Trade.PartnerItems.Count}";
+            var selfTotal = tradePanel.FindById(TradeSelfTotalId);
+            if (selfTotal != null)
+                selfTotal.Text = $"Total Items: {Trade.SelfItems.Count}";
+            tradePanel.FindById(TradeAcceptButtonId)?.SetState(Trade.TradeButtonState);
+            tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
         }
 
         // CustomDM hunger-ticks patch (0x80AC80): moves element 0x10000700 along each vital meter to clamp(pool/1000) * (meterW - tickW).
@@ -3515,11 +4377,29 @@ namespace Mag_ACClient.UI
             if (envPanel == null)
                 return;
 
-            envPanel.Visible = GroundContainer.IsOpen;
-            if (!GroundContainer.IsOpen || groundContainerPage == null)
-                return;
+            var showTrade = tradeHostedInEnvPanel && Trade.Visible;
+            var showVendor = !showTrade && Vendor.IsOpen && vendorPage != null;
+            var showGround = !showTrade && !showVendor && GroundContainer.IsOpen && groundContainerPage != null;
+            envPanel.Visible = showTrade || showVendor || showGround;
 
-            groundContainerPage.Visible = true;
+            if (groundContainerPage != null)
+                groundContainerPage.Visible = showGround;
+            if (vendorPage != null)
+                vendorPage.Visible = showVendor;
+            if (tradeHostedInEnvPanel && tradePanel != null)
+                tradePanel.Visible = showTrade;
+
+            UiElement activeEnvPage = showTrade ? tradePanel : showVendor ? vendorPage : showGround ? groundContainerPage : null;
+            if (activeEnvPage != null && activeEnvPage.AuthoredWidth > 0 && activeEnvPage.AuthoredHeight > 0)
+                envPanel.ResizeAuthored(activeEnvPage.AuthoredWidth, activeEnvPage.AuthoredHeight);
+
+            if (showVendor)
+            {
+                SyncVendorElements();
+                return;
+            }
+            if (!showGround)
+                return;
             var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
             var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
 
@@ -4188,8 +5068,22 @@ namespace Mag_ACClient.UI
                     ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
                 else
                     ItemDroppedOnWorld?.Invoke(payload, x, y);
+                return;
             }
-            else if (payload.Source == HudItemDragSource.ToolbarShortcut)
+
+            if (Trade.Visible && tradeSelfListEl != null && tradeSelfListEl.Bounds.Contains(x, y))
+            {
+                ItemDroppedOnTrade?.Invoke(payload, Trade.SelfItems.Count);
+                return;
+            }
+
+            if (Vendor.IsOpen && vendorPage != null && vendorPage.Visible && vendorPage.Bounds.Contains(x, y))
+            {
+                ItemDroppedOnVendor?.Invoke(payload);
+                return;
+            }
+
+            if (payload.Source == HudItemDragSource.ToolbarShortcut)
                 ShortcutRemoved?.Invoke(payload.SourceSlotIndex);
         }
 
@@ -4574,6 +5468,157 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private void SyncVendorElements()
+        {
+            if (vendorPageItems != null)
+                vendorPageItems.Visible = Vendor.ActiveTab == 0;
+            if (vendorPageBuying != null)
+                vendorPageBuying.Visible = Vendor.ActiveTab == 1;
+            if (vendorPageSelling != null)
+                vendorPageSelling.Visible = Vendor.ActiveTab == 2;
+
+            SyncButtonSelected(vendorTabItemsBtn, Vendor.ActiveTab == 0);
+            SyncButtonSelected(vendorTabBuyingBtn, Vendor.ActiveTab == 1);
+            SyncButtonSelected(vendorTabSellingBtn, Vendor.ActiveTab == 2);
+
+            var currencyLabel = Vendor.UsesAlternateCurrency && !string.IsNullOrEmpty(Vendor.CurrencyName) ? Vendor.CurrencyName : "pyreals";
+            var selStock = Vendor.SelectedStockIndex >= 0 && Vendor.SelectedStockIndex < Vendor.StockItems.Count
+                ? Vendor.StockItems[Vendor.SelectedStockIndex]
+                : null;
+            if (vendorSelectedNameEl != null)
+                vendorSelectedNameEl.Text = selStock?.Name ?? string.Empty;
+            if (vendorSelectedCostEl != null)
+                vendorSelectedCostEl.Text = selStock != null ? $"{Vendor.GetStockUnitPrice(selStock):N0} {currencyLabel}" : string.Empty;
+            if (vendorBuyNowBtn != null)
+                vendorBuyNowBtn.SetState(selStock != null ? UiElement.StateNormal : UiElement.StateDisabled);
+            if (vendorAddToBuyBtn != null)
+                vendorAddToBuyBtn.SetState(selStock != null ? UiElement.StateNormal : UiElement.StateDisabled);
+
+            var buyCount = 0;
+            foreach (var b in Vendor.BuyBasket)
+                buyCount += b.Count;
+            var buyTotal = Vendor.GetBuyBasketTotal();
+            if (vendorBuyTotalEl != null)
+                vendorBuyTotalEl.Text = Vendor.UsesAlternateCurrency
+                    ? $"Buying {buyCount} {(buyCount == 1 ? "item" : "items")} worth {buyTotal:N0} {currencyLabel}."
+                    : $"Buying {buyCount} {(buyCount == 1 ? "item" : "items")} for {buyTotal:N0} pyreals.";
+            if (vendorBuyPurseEl != null)
+                vendorBuyPurseEl.Text = Vendor.UsesAlternateCurrency
+                    ? $"You have {Vendor.CurrencyAmount:N0} {currencyLabel}."
+                    : $"You have {Vendor.PlayerPyreals:N0} pyreals.";
+
+            var sellCount = 0;
+            foreach (var s in Vendor.SellBasket)
+                sellCount += s.Count;
+            var sellTotal = Vendor.GetSellBasketTotal();
+            if (vendorSellTotalEl != null)
+                vendorSellTotalEl.Text = $"Selling {sellCount} {(sellCount == 1 ? "item" : "items")} for {sellTotal:N0} pyreals.";
+            if (vendorSellPurseEl != null)
+                vendorSellPurseEl.Text = $"You have {Vendor.PlayerPyreals:N0} pyreals.";
+        }
+
+        private void DrawVendorStockList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            const int Slot = 32;
+            const int Step = 34;
+            var start = Math.Clamp(vendorStockScroll, 0, Math.Max(0, Vendor.StockItems.Count - 1));
+            var x = el.Bounds.X + 2;
+            var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            for (var i = start; i < Vendor.StockItems.Count; i++)
+            {
+                if (x + Slot > el.Bounds.Right)
+                    break;
+                var item = Vendor.StockItems[i];
+                var dest = new UiRect(x, y, Slot, Slot);
+                var texId = ResolveIcon(item.Icon);
+                if (texId != 0)
+                    list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                else
+                    list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
+                if (item.StockAmount > 1 && font != null)
+                    font.EmitText(list, item.StockAmount.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
+                if (i == Vendor.SelectedStockIndex)
+                    list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                var clipped = dest.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleVendorStockSlots.Add((clipped, i));
+                x += Step;
+            }
+        }
+
+        private void DrawVendorBuyList(UiElement el, UiDrawList list, UiRect clip) =>
+            DrawVendorBasketList(Vendor.BuyBasket, Vendor.SelectedBuyIndex, vendorBuyScroll, visibleVendorBuySlots, el, list, clip);
+
+        private void DrawVendorSellList(UiElement el, UiDrawList list, UiRect clip) =>
+            DrawVendorBasketList(Vendor.SellBasket, Vendor.SelectedSellIndex, vendorSellScroll, visibleVendorSellSlots, el, list, clip);
+
+        private void DrawVendorBasketList(
+            List<VendorBasketEntry> basket,
+            int selectedIndex,
+            int scroll,
+            List<(UiRect Rect, int Index)> hits,
+            UiElement el,
+            UiDrawList list,
+            UiRect clip)
+        {
+            const int Slot = 32;
+            const int Step = 34;
+            var start = Math.Clamp(scroll, 0, Math.Max(0, basket.Count - 1));
+            var x = el.Bounds.X + 2;
+            var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            for (var i = start; i < basket.Count; i++)
+            {
+                if (x + Slot > el.Bounds.Right)
+                    break;
+                var item = basket[i];
+                var dest = new UiRect(x, y, Slot, Slot);
+                var texId = ResolveIcon(item.Icon);
+                if (texId != 0)
+                    list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                else
+                    list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
+                if (item.Count > 1 && font != null)
+                    font.EmitText(list, item.Count.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
+                if (i == selectedIndex)
+                    list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                var clipped = dest.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    hits.Add((clipped, i));
+                x += Step;
+            }
+        }
+
+        private void DrawBookBody(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
+            if (font == null || !Book.IsOpen)
+                return;
+
+            var page = Book.CurrentPage;
+            var text = page == null
+                ? string.Empty
+                : !page.Loaded
+                    ? "Loading page..."
+                    : BookEditFocused ? Book.EditText + "|" : (Book.EditText ?? string.Empty);
+
+            var lineH = Math.Max(12, font.LineHeight);
+            var maxW = Math.Max(0, el.Bounds.Width - 10);
+            var y = el.Bounds.Y + 4 - bookTextScroll * lineH;
+            var lines = text.Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var h = Math.Max(lineH, font.Measure(lines[i], maxW).Height);
+                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
+                    font.EmitText(list, lines[i], el.Bounds.X + 5, y, maxW, new UiColor(30, 22, 14, 255), null, clip);
+                y += h;
+            }
+
+            if (page != null && !page.IgnoreAuthor && !string.IsNullOrEmpty(page.AuthorName) && y < el.Bounds.Bottom)
+                font.EmitText(list, $"-- {page.AuthorName}", el.Bounds.X + 5, Math.Max(el.Bounds.Y + 4, y + 4), maxW, new UiColor(64, 48, 32, 255), null, clip, oneLine: true);
+        }
+
         private void DrawExamineBody(UiElement el, UiDrawList list, UiRect clip)
         {
             if (CurrentExamine == null)
@@ -4584,21 +5629,118 @@ namespace Mag_ACClient.UI
                 return;
 
             var lineH = Math.Max(12, font.LineHeight);
-            var y = el.Bounds.Y + 4;
+            var y = el.Bounds.Y + 4 - examineScrollOffset * lineH;
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            if (examineTitleEl == null && !string.IsNullOrEmpty(CurrentExamine.Name))
+            if (examineTitleEl == null && !string.IsNullOrEmpty(CurrentExamine.DisplayTitle))
             {
-                font.EmitText(list, CurrentExamine.Name, el.Bounds.X + 4, y, maxW, new UiColor(245, 225, 130, 255), null, clip);
-                y += Math.Max(lineH, font.Measure(CurrentExamine.Name, maxW).Height) + 2;
+                var h = Math.Max(lineH, font.Measure(CurrentExamine.DisplayTitle, maxW).Height);
+                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
+                    font.EmitText(list, CurrentExamine.DisplayTitle, el.Bounds.X + 4, y, maxW, new UiColor(245, 225, 130, 255), null, clip);
+                y += h + 2;
             }
 
             foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine, Flags))
             {
+                var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
                 if (y >= el.Bounds.Bottom)
                     break;
+                if (y + h >= el.Bounds.Y)
+                    font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
+                y += h;
+            }
+        }
 
-                font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
-                y += Math.Max(lineH, font.Measure(line.Text, maxW).Height);
+        private void DrawExamineCreatureStats(UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (CurrentExamine == null)
+                return;
+
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null)
+                return;
+
+            var rowH = Math.Max(15, font.LineHeight + 2);
+            var y = el.Bounds.Y + 2;
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
+            foreach (var stat in CurrentExamine.CreatureStats)
+            {
+                if (y + rowH > el.Bounds.Bottom)
+                    break;
+                var valW = Math.Max(42, font.Measure(stat.Value, 120, oneLine: true).Width + 4);
+                font.EmitText(list, stat.Label, el.Bounds.X + 4, y, Math.Max(16, maxW - valW), UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, stat.Value, el.Bounds.Right - valW - 2, y, valW, ItemAppraisalFormatter.ToneColor(stat.Tone), UiColor.Black, clip, oneLine: true);
+                y += rowH;
+            }
+        }
+
+        private void DrawExamineCreatureExtra(UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (CurrentExamine == null)
+                return;
+
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null)
+                return;
+
+            var lineH = Math.Max(13, font.LineHeight);
+            var y = el.Bounds.Y + 2 - examineScrollOffset * lineH;
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
+            foreach (var line in CurrentExamine.CreatureExtraLines)
+            {
+                var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
+                if (y >= el.Bounds.Bottom)
+                    break;
+                if (y + h >= el.Bounds.Y)
+                    font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), UiColor.Black, clip);
+                y += h;
+            }
+        }
+
+        private void DrawExamineSpellText(UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (CurrentExamine == null)
+                return;
+
+            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
+            if (font == null)
+                return;
+
+            var lineH = Math.Max(12, font.LineHeight);
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
+            var y = el.Bounds.Y + 4 - examineScrollOffset * lineH;
+            var text = string.IsNullOrEmpty(CurrentExamine.SpellWords)
+                ? (CurrentExamine.Description ?? string.Empty)
+                : $"{CurrentExamine.Description}\n\nWords: {CurrentExamine.SpellWords}";
+            if (CurrentExamine.SpellComponents.Count > 0)
+                text += "\n\nCOMPONENTS:";
+
+            foreach (var part in text.Split('\n'))
+            {
+                var h = Math.Max(lineH, font.Measure(part, maxW).Height);
+                if (y >= el.Bounds.Bottom)
+                    break;
+                if (y + h >= el.Bounds.Y)
+                    font.EmitText(list, part, el.Bounds.X + 4, y, maxW, UiColor.White, UiColor.Black, clip);
+                y += h;
+            }
+        }
+
+        private void DrawExamineSpellFormula(UiElement el, UiDrawList list, UiRect clip)
+        {
+            if (CurrentExamine == null || CurrentExamine.SpellComponents.Count == 0)
+                return;
+
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            const int RowH = 22;
+            var y = el.Bounds.Y + 2;
+            foreach (var comp in CurrentExamine.SpellComponents)
+            {
+                if (y + RowH > el.Bounds.Bottom)
+                    break;
+                if (comp.IconId != 0)
+                    list.AddImage(comp.IconId, new UiRect(el.Bounds.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), comp.Missing ? new UiColor(255, 130, 130, 255) : UiColor.White, clip);
+                font?.EmitText(list, comp.Name, el.Bounds.X + 26, y + 3, Math.Max(0, el.Bounds.Width - 30), comp.Missing ? new UiColor(255, 110, 110, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
+                y += RowH;
             }
         }
 

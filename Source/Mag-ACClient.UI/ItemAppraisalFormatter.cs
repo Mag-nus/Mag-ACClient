@@ -12,40 +12,133 @@ namespace Mag_ACClient.UI
     {
         Normal = 0,
         ModHigh = 1,
-        ModLow = 2
+        ModLow = 2,
+        AssessFailed = 3
+    }
+
+    public enum AppraisalKind
+    {
+        Item = 0,
+        Creature = 1,
+        Spell = 2
     }
 
     public readonly record struct AppraisalLine(string Text, AppraisalTone Tone = AppraisalTone.Normal);
 
+    public readonly record struct AppraisalStatRow(string Label, string Value, AppraisalTone Tone = AppraisalTone.Normal);
+
+    public readonly record struct SpellComponentRequirement(string Name, uint IconId, bool Missing);
+
     /// <summary>
-    /// Input model for retail item/creature examine formatting.
+    /// Input model for retail item, creature/character, and spell examine formatting.
     /// </summary>
     public sealed class AppraisalData
     {
+        public uint ObjectId { get; set; }
+        public AppraisalKind Kind { get; set; }
         public string Name { get; set; }
+        public int StackSize { get; set; } = 1;
+        public bool AppraisalFailed { get; set; }
         public int? Value { get; set; }
         public int? Burden { get; set; }
+        public double? Workmanship { get; set; }
+        public string MaterialName { get; set; }
+        public int? TinkerCount { get; set; }
+        public string EquipmentSetName { get; set; }
         public int? ArmorLevel { get; set; }
+        public AppraisalTone ArmorLevelTone { get; set; }
+        public string CoverageText { get; set; }
         public int? ShieldLevel { get; set; }
         public bool IsShield { get; set; }
+        public string WeaponSkillName { get; set; }
         public int? MaxDamage { get; set; }
         public double? DamageVariance { get; set; }
         public DamageType DamageType { get; set; }
+        public AppraisalTone DamageTone { get; set; }
+        public double? WeaponDamageMod { get; set; }
+        public AppraisalTone WeaponDamageModTone { get; set; }
         public int? WeaponTime { get; set; }
+        public AppraisalTone SpeedTone { get; set; }
+        public double? AttackBonus { get; set; }
+        public AppraisalTone AttackBonusTone { get; set; }
+        public double? MeleeDefenseBonus { get; set; }
+        public AppraisalTone MeleeDefenseBonusTone { get; set; }
+        public double? MagicDefenseBonus { get; set; }
+        public double? MissileDefenseBonus { get; set; }
+        public double? ManaConversionBonus { get; set; }
+        public AppraisalTone ManaConversionBonusTone { get; set; }
+        public double? ElementalDamageBonus { get; set; }
+        public AppraisalTone ElementalDamageBonusTone { get; set; }
+        public List<AppraisalStatRow> ArmorProtections { get; } = new List<AppraisalStatRow>();
+        public List<AppraisalStatRow> BodyArmorLevels { get; } = new List<AppraisalStatRow>();
         public ImbuedEffectType ImbuedEffect { get; set; }
         public bool HasCrushingBlow { get; set; }
         public bool HasBitingStrike { get; set; }
         public bool HasArmorCleaving { get; set; }
         public bool HasIgnoreShield { get; set; }
         public DamageType ResistanceCleaving { get; set; }
+        public string SlayerCreatureName { get; set; }
+        public double? SlayerBonus { get; set; }
+        public bool IsAttuned { get; set; }
+        public bool IsBonded { get; set; }
+        public bool IsIvoryable { get; set; }
+        public bool IsRetained { get; set; }
+        public bool IsUnenchantable { get; set; }
+        public bool CannotBeSold { get; set; }
+        public int? RareId { get; set; }
         public int? RequiredSkillId { get; set; }
         public string RequiredSkillName { get; set; }
         public int? RequiredSkillLevel { get; set; }
+        public List<string> WieldRequirements { get; } = new List<string>();
+        public List<string> ActivationRequirements { get; } = new List<string>();
+        public int? ItemLevel { get; set; }
+        public long? ItemXp { get; set; }
+        public long? ItemMaxXp { get; set; }
+        public int? ManaCurrent { get; set; }
+        public int? ManaMax { get; set; }
+        public double? ManaRate { get; set; }
+        public int? Spellcraft { get; set; }
+        public int? HealKitSkillBonus { get; set; }
+        public int? UsesRemaining { get; set; }
+        public int? UsesMax { get; set; }
+        public int? LockpickDifficulty { get; set; }
+        public int? ItemsCapacity { get; set; }
+        public int? ContainersCapacity { get; set; }
+        public string CraftsmanName { get; set; }
+        public double? LifespanRemaining { get; set; }
+        public string PortalDestination { get; set; }
+        public string ShortDescription { get; set; }
+        public string Inscription { get; set; }
+        public string ScribeName { get; set; }
+        public bool IsInscribable { get; set; }
+        public bool CanEditInscription { get; set; }
         public bool IsCreature { get; set; }
+        public bool IsPlayer { get; set; }
+        public int? Level { get; set; }
+        public string Species { get; set; }
+        public string Heritage { get; set; }
+        public string Profession { get; set; }
+        public string PkStatusText { get; set; }
+        public string AllegianceName { get; set; }
+        public List<AppraisalStatRow> CreatureStats { get; } = new List<AppraisalStatRow>();
+        public List<AppraisalLine> CreatureExtraLines { get; } = new List<AppraisalLine>();
+        public string SpellSchoolName { get; set; }
+        public uint SpellLevel { get; set; }
+        public uint SpellManaCost { get; set; }
+        public string SpellDurationText { get; set; }
+        public string SpellRangeText { get; set; }
+        public string SpellWords { get; set; }
+        public List<SpellComponentRequirement> SpellComponents { get; } = new List<SpellComponentRequirement>();
         public bool ShowUnenchantableLegend { get; set; }
         public bool IsPlayerKillerLite { get; set; }
         public List<string> Spells { get; } = new List<string>();
         public string Description { get; set; }
+
+        public AppraisalKind EffectiveKind => Kind != AppraisalKind.Item ? Kind : (IsCreature ? AppraisalKind.Creature : AppraisalKind.Item);
+
+        public string DisplayTitle => StackSize >= 2 && !string.IsNullOrEmpty(Name)
+            ? $"{StackSize} {Name}"
+            : (Name ?? string.Empty);
     }
 
     /// <summary>
@@ -62,6 +155,7 @@ namespace Mag_ACClient.UI
         {
             AppraisalTone.ModHigh => new UiColor(0, 255, 0, 255),
             AppraisalTone.ModLow => new UiColor(255, 0, 0, 255),
+            AppraisalTone.AssessFailed => new UiColor(255, 255, 0, 255),
             _ => UiColor.White
         };
 
@@ -124,13 +218,31 @@ namespace Mag_ACClient.UI
 
             if (data.Burden.HasValue)
                 lines.Add(new AppraisalLine($"Burden: {data.Burden.Value.ToString("N0", CultureInfo.InvariantCulture)}"));
-            else if (!data.IsCreature)
+            else if (!data.IsCreature && data.EffectiveKind == AppraisalKind.Item)
                 lines.Add(new AppraisalLine(flags.UnknownBurdenQuestionMarks ? "Burden: ???" : "Burden: Unknown"));
+
+            if (!string.IsNullOrEmpty(data.MaterialName) || data.Workmanship.HasValue || (data.TinkerCount ?? 0) > 0)
+            {
+                var parts = new List<string>();
+                if (!string.IsNullOrEmpty(data.MaterialName))
+                    parts.Add(data.MaterialName);
+                if (data.Workmanship.HasValue && data.Workmanship.Value > 0)
+                    parts.Add(string.Create(CultureInfo.InvariantCulture, $"Workmanship {data.Workmanship.Value:0.##}"));
+                if ((data.TinkerCount ?? 0) > 0)
+                    parts.Add($"Tinkered {data.TinkerCount.Value} {(data.TinkerCount.Value == 1 ? "time" : "times")}");
+                lines.Add(new AppraisalLine(string.Join(", ", parts)));
+            }
+
+            if (!string.IsNullOrEmpty(data.EquipmentSetName))
+                lines.Add(new AppraisalLine($"Set: {data.EquipmentSetName}"));
+
+            if (!string.IsNullOrEmpty(data.WeaponSkillName))
+                lines.Add(new AppraisalLine($"Skill: {data.WeaponSkillName}"));
 
             if (data.IsShield)
             {
                 if (data.ArmorLevel.HasValue)
-                    lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}"));
+                    lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}", data.ArmorLevelTone));
 
                 if (flags.ShieldLevelCoversFront)
                     lines.Add(new AppraisalLine("Covers Front"));
@@ -138,7 +250,10 @@ namespace Mag_ACClient.UI
                     lines.Add(new AppraisalLine(data.ShieldLevel.HasValue ? $"Shield Level: {data.ShieldLevel.Value}" : "Shield Level: Unknown"));
             }
             else if (data.ArmorLevel.HasValue)
-                lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}"));
+                lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}", data.ArmorLevelTone));
+
+            if (!string.IsNullOrEmpty(data.CoverageText))
+                lines.Add(new AppraisalLine($"Covers {data.CoverageText}"));
 
             if (data.MaxDamage.HasValue && data.MaxDamage.Value > 0)
             {
@@ -151,11 +266,35 @@ namespace Mag_ACClient.UI
                     ? Math.Round(max, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)
                     : max.ToString("G4", CultureInfo.InvariantCulture);
                 var dmgType = data.DamageType != DamageType.Undef ? $" ({FormatDamageTypes(data.DamageType)})" : string.Empty;
-                lines.Add(new AppraisalLine($"Damage: {minStr} - {maxStr}{dmgType}"));
+                lines.Add(new AppraisalLine($"Damage: {minStr} - {maxStr}{dmgType}", data.DamageTone));
             }
 
+            if (data.WeaponDamageMod.HasValue && Math.Abs(data.WeaponDamageMod.Value - 1.0) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Damage Bonus: {(data.WeaponDamageMod.Value - 1.0) * 100.0:+0.#;-0.#;0}%"), data.WeaponDamageModTone));
+
             if (data.WeaponTime.HasValue)
-                lines.Add(new AppraisalLine($"Speed: {data.WeaponTime.Value}"));
+                lines.Add(new AppraisalLine($"Speed: {FormatWeaponSpeed(data.WeaponTime.Value)} ({data.WeaponTime.Value})", data.SpeedTone));
+
+            if (data.AttackBonus.HasValue && Math.Abs(data.AttackBonus.Value - 1.0) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Attack Skill: {(data.AttackBonus.Value - 1.0) * 100.0:+0.#;-0.#;0}%"), data.AttackBonusTone));
+
+            if (data.MeleeDefenseBonus.HasValue && Math.Abs(data.MeleeDefenseBonus.Value - 1.0) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Melee Defense: {(data.MeleeDefenseBonus.Value - 1.0) * 100.0:+0.#;-0.#;0}%"), data.MeleeDefenseBonusTone));
+
+            if (data.MagicDefenseBonus.HasValue && Math.Abs(data.MagicDefenseBonus.Value - 1.0) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Magic Defense: {(data.MagicDefenseBonus.Value - 1.0) * 100.0:+0.#;-0.#;0}%")));
+
+            if (data.MissileDefenseBonus.HasValue && Math.Abs(data.MissileDefenseBonus.Value - 1.0) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Missile Defense: {(data.MissileDefenseBonus.Value - 1.0) * 100.0:+0.#;-0.#;0}%")));
+
+            if (data.ManaConversionBonus.HasValue && Math.Abs(data.ManaConversionBonus.Value) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Mana Conversion: {data.ManaConversionBonus.Value * 100.0:+0.#;-0.#;0}%"), data.ManaConversionBonusTone));
+
+            if (data.ElementalDamageBonus.HasValue && Math.Abs(data.ElementalDamageBonus.Value) > 1e-4)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Elemental Damage Bonus: {data.ElementalDamageBonus.Value:+0.#;-0.#;0}"), data.ElementalDamageBonusTone));
+
+            foreach (var prot in data.ArmorProtections)
+                lines.Add(new AppraisalLine($"{prot.Label}: {prot.Value}", prot.Tone));
 
             var props = BuildSpecialProperties(data, flags);
             if (props.Count > 0)
@@ -167,20 +306,94 @@ namespace Mag_ACClient.UI
                 lines.Add(new AppraisalLine($"Requires {skillName} {data.RequiredSkillLevel.Value}"));
             }
 
+            foreach (var req in data.WieldRequirements)
+                lines.Add(new AppraisalLine(req));
+
+            if (data.ItemLevel.HasValue)
+            {
+                var xpStr = data.ItemXp.HasValue && data.ItemMaxXp.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $" ({data.ItemXp.Value:N0} / {data.ItemMaxXp.Value:N0} XP)")
+                    : string.Empty;
+                lines.Add(new AppraisalLine($"Item Level: {data.ItemLevel.Value}{xpStr}"));
+            }
+
+            foreach (var req in data.ActivationRequirements)
+                lines.Add(new AppraisalLine(req));
+
+            if (data.HealKitSkillBonus.HasValue)
+                lines.Add(new AppraisalLine($"Bonus to Healing Skill: +{data.HealKitSkillBonus.Value}"));
+
+            if (data.ItemsCapacity.HasValue || data.ContainersCapacity.HasValue)
+            {
+                var capParts = new List<string>();
+                if (data.ItemsCapacity.HasValue && data.ItemsCapacity.Value > 0)
+                    capParts.Add($"{data.ItemsCapacity.Value} items");
+                if (data.ContainersCapacity.HasValue && data.ContainersCapacity.Value > 0)
+                    capParts.Add($"{data.ContainersCapacity.Value} containers");
+                if (capParts.Count > 0)
+                    lines.Add(new AppraisalLine("Holds up to " + string.Join(" and ", capParts) + "."));
+            }
+
+            if (data.LockpickDifficulty.HasValue)
+                lines.Add(new AppraisalLine($"Resistance to Lockpicking: {data.LockpickDifficulty.Value}"));
+
+            if (data.UsesRemaining.HasValue)
+            {
+                var maxPart = data.UsesMax.HasValue ? $" out of {data.UsesMax.Value}" : string.Empty;
+                lines.Add(new AppraisalLine($"Number of uses remaining: {data.UsesRemaining.Value}{maxPart}"));
+            }
+
+            if (!string.IsNullOrEmpty(data.CraftsmanName))
+                lines.Add(new AppraisalLine($"Crafted by {data.CraftsmanName}"));
+
+            if (data.CannotBeSold)
+                lines.Add(new AppraisalLine("This item cannot be sold."));
+
+            if (data.RareId.HasValue && data.RareId.Value > 0)
+                lines.Add(new AppraisalLine($"Rare #{data.RareId.Value}"));
+
             if (data.IsPlayerKillerLite)
                 lines.Add(new AppraisalLine(flags.PklToHardcoreKillerText ? "Player Killer" : "Player Killer Lite"));
 
             if (data.Spells.Count > 0)
                 lines.Add(new AppraisalLine("Spells: " + string.Join(", ", data.Spells)));
 
+            if (data.Spellcraft.HasValue && data.Spellcraft.Value > 0)
+                lines.Add(new AppraisalLine($"Spellcraft: {data.Spellcraft.Value}"));
+
+            if (data.ManaCurrent.HasValue && data.ManaMax.HasValue)
+            {
+                var absRate = data.ManaRate.HasValue ? Math.Abs(data.ManaRate.Value) : 0.0;
+                var rateText = absRate > 1e-6
+                    ? string.Create(CultureInfo.InvariantCulture, $" (1 pt / {1.0 / absRate:0.#} sec)")
+                    : string.Empty;
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Mana: {data.ManaCurrent.Value:N0} / {data.ManaMax.Value:N0}{rateText}")));
+            }
+
+            if (data.LifespanRemaining.HasValue && data.LifespanRemaining.Value > 0)
+                lines.Add(new AppraisalLine($"Lifespan: {SpellFormulaResolver.FormatEnchantmentDuration(data.LifespanRemaining.Value)}"));
+
+            if (!string.IsNullOrEmpty(data.ShortDescription))
+                lines.Add(new AppraisalLine(data.ShortDescription));
+
             if (!string.IsNullOrEmpty(data.Description))
                 lines.Add(new AppraisalLine(data.Description));
+
+            if (!string.IsNullOrEmpty(data.PortalDestination))
+                lines.Add(new AppraisalLine($"Destination: {data.PortalDestination}"));
 
             if (data.IsCreature && data.ShowUnenchantableLegend && !flags.HideUnenchantableLegend)
                 lines.Add(new AppraisalLine("* = Unenchantable"));
 
             return lines;
         }
+
+        private static string FormatWeaponSpeed(int time) =>
+            time <= 20 ? "Very Fast"
+                : time <= 35 ? "Fast"
+                : time <= 50 ? "Average"
+                : time <= 65 ? "Slow"
+                : "Very Slow";
 
         private static List<string> BuildSpecialProperties(AppraisalData data, ClientFeatureFlags flags)
         {
@@ -210,6 +423,22 @@ namespace Mag_ACClient.UI
                 else
                     props.Add("Resistance Cleaving: " + FormatDamageTypes(data.ResistanceCleaving));
             }
+
+            if (!string.IsNullOrEmpty(data.SlayerCreatureName))
+                props.Add(data.SlayerBonus.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"{data.SlayerCreatureName} Slayer ({data.SlayerBonus.Value:0.##}x)")
+                    : $"{data.SlayerCreatureName} Slayer");
+
+            if (data.IsAttuned)
+                props.Add("Attuned");
+            if (data.IsBonded)
+                props.Add("Bonded");
+            if (data.IsIvoryable)
+                props.Add("Ivoryable");
+            if (data.IsRetained)
+                props.Add("Retained");
+            if (data.IsUnenchantable)
+                props.Add("Unenchantable");
 
             return props;
         }
