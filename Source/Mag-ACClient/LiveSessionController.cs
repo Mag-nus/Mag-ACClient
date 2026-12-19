@@ -64,6 +64,7 @@ namespace Mag_ACClient
             CharacterSelect,
             EnteringWorld,
             InWorld,
+            LoggingOff,
             Disconnected
         }
 
@@ -80,9 +81,11 @@ namespace Mag_ACClient
 
         private Task<GameMessageCharacterList> loginTask;
         private Task enterTask;
+        private Task<GameMessageCharacterList> logoffTask;
         private Task<GameMessageCharacterList> deleteTask;
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
+        private string latestAnnouncement = string.Empty;
 
         private bool playerBodyInitialized;
         private ushort lastPlayerTeleportSeq;
@@ -131,6 +134,7 @@ namespace Mag_ACClient
             viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
+            viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
         }
 
         private void OnLoad(TerrainViewerContext ctx)
@@ -193,7 +197,7 @@ namespace Mag_ACClient
                     UpdateConnecting(ctx);
                     break;
                 case Phase.CharacterSelect:
-                    UpdateCharacterSelect(ctx);
+                    UpdateCharacterSelect(dt, ctx);
                     break;
                 case Phase.EnteringWorld:
                     UpdateEnteringWorld(ctx);
@@ -201,18 +205,36 @@ namespace Mag_ACClient
                 case Phase.InWorld:
                     UpdateInWorld(dt, ctx);
                     break;
+                case Phase.LoggingOff:
+                    UpdateLoggingOff(ctx);
+                    break;
             }
         }
 
         private void UpdateConnecting(TerrainViewerContext ctx)
         {
+            DrainPregameMessages(ctx);
+            if (phase != Phase.Connecting)
+                return;
+
             if (loginTask == null)
                 return;
 
             if (!loginTask.IsCompleted)
             {
-                if (pregame != null)
-                    pregame.ConnectProgress = MathF.Min(0.95f, pregame.ConnectProgress + 0.01f);
+                if (pregame != null && client != null)
+                {
+                    if (client.Session.State == ClientSessionState.LoggingIn && pregame.ConnectProgress < 0.85f)
+                        pregame.ConnectProgress = 0.5f;
+                    else if (client.Session.State == ClientSessionState.CharacterSelect)
+                    {
+                        pregame.StatusMessage = "Loading characters...";
+                        pregame.ConnectProgress = 1f;
+                        pregame.PatchProgress = 1f;
+                    }
+                    if (!string.IsNullOrEmpty(latestAnnouncement))
+                        pregame.WorldAnnouncement = latestAnnouncement;
+                }
                 return;
             }
 
@@ -220,14 +242,14 @@ namespace Mag_ACClient
             loginTask = null;
             if (task.IsFaulted || task.IsCanceled)
             {
-                ShowDisconnected(ctx, FormatTaskError("Login failed", task.Exception));
+                ShowDisconnected(ctx, FormatLoginRejection("Login failed", task.Exception));
                 return;
             }
 
-            EnterCharacterSelect(ctx, task.Result);
+            EnterCharacterSelect(ctx, task.Result, allowAutoEnter: true);
         }
 
-        private void EnterCharacterSelect(TerrainViewerContext ctx, GameMessageCharacterList list)
+        private void EnterCharacterSelect(TerrainViewerContext ctx, GameMessageCharacterList list, bool allowAutoEnter = false)
         {
             phase = Phase.CharacterSelect;
             var worldName = client.Session.Server?.Name;
@@ -237,6 +259,7 @@ namespace Mag_ACClient
             pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true, flags: options.Features)
             {
                 WorldName = worldName,
+                WorldAnnouncement = latestAnnouncement,
                 ExitRequested = ctx.Close,
                 EnterWorldRequested = slot => BeginEnterWorld(ctx, slot),
                 DeleteCharacterRequested = slot => BeginDeleteCharacter(slot),
@@ -255,30 +278,220 @@ namespace Mag_ACClient
             if (options.Verbose)
                 Console.WriteLine($"Character select on '{worldName}': {slots.Count} character(s).");
 
-            var autoSlot = PickAutoCharacter(pregame.SortedCharacters, options.CharacterName, options.CharacterIndex);
-            if (autoSlot is CharacterSlotInfo chosen)
-                BeginEnterWorld(ctx, chosen);
+            if (allowAutoEnter)
+            {
+                var autoSlot = PickAutoCharacter(pregame.SortedCharacters, options.CharacterName, options.CharacterIndex);
+                if (autoSlot is CharacterSlotInfo chosen)
+                    BeginEnterWorld(ctx, chosen);
+            }
         }
 
-        private void UpdateCharacterSelect(TerrainViewerContext ctx)
+        private void UpdateCharacterSelect(double dt, TerrainViewerContext ctx)
         {
+            pregame?.Update(dt);
+
             if (deleteTask != null && deleteTask.IsCompleted)
             {
                 var task = deleteTask;
                 deleteTask = null;
                 if (!task.IsFaulted && !task.IsCanceled)
-                    EnterCharacterSelect(ctx, task.Result);
+                    EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
+                else
+                    pregame?.ShowDialog("Delete Failed", FormatTaskError("Could not delete character", task.Exception));
             }
 
-            if (client != null && pregame != null)
-                while (client.Messages.TryRead(out var msg))
-                    if (msg.Opcode == (uint)GameMessageOpcode.CharacterRestoreResponse && msg.Data.Length >= 12)
-                    {
-                        var status = BinaryPrimitives.ReadUInt32LittleEndian(msg.Data.Span.Slice(4));
-                        var charId = BinaryPrimitives.ReadUInt32LittleEndian(msg.Data.Span.Slice(8));
-                        if (status == 1)
-                            pregame.MarkCharacterRestored(charId);
-                    }
+            DrainPregameMessages(ctx);
+        }
+
+        private void DrainPregameMessages(TerrainViewerContext ctx)
+        {
+            if (client == null)
+                return;
+
+            while (client.Messages.TryRead(out var msg))
+            {
+                var data = msg.Data.Span;
+                switch ((GameMessageOpcode)msg.Opcode)
+                {
+                    case GameMessageOpcode.CharacterRestoreResponse:
+                        if (pregame != null && msg.TryRead(out GameMessageCharacterCreateResponse resp))
+                        {
+                            if (resp.Response == CharacterGenerationVerificationResponse.Ok && resp.Character is CharacterIdentity restored)
+                                pregame.MarkCharacterRestored(restored.Id);
+                            else
+                                pregame.ShowDialog("Restore Failed", FormatCharacterCreateResponse(resp.Response));
+                        }
+                        break;
+
+                    case GameMessageOpcode.ServerMessage:
+                        if (msg.TryRead(out GameMessageServerMessage serverMsg) && !string.IsNullOrWhiteSpace(serverMsg.Text))
+                        {
+                            latestAnnouncement = serverMsg.Text.Trim();
+                            if (pregame != null)
+                                pregame.WorldAnnouncement = latestAnnouncement;
+                        }
+                        break;
+
+                    case GameMessageOpcode.DDD_Interrogation:
+                        if (pregame != null)
+                        {
+                            pregame.StatusMessage = "Connected!";
+                            pregame.ConnectProgress = 1f;
+                            pregame.PatchStatusMessage = "Checking DAT files...";
+                            pregame.PatchProgress = 0.35f;
+                        }
+                        break;
+
+                    case GameMessageOpcode.DDD_BeginDDD:
+                        if (pregame != null)
+                        {
+                            pregame.ConnectProgress = 1f;
+                            pregame.PatchStatusMessage = "Downloading DAT updates...";
+                            pregame.PatchProgress = 0.65f;
+                        }
+                        break;
+
+                    case GameMessageOpcode.DDD_EndDDD:
+                        if (pregame != null)
+                        {
+                            pregame.ConnectProgress = 1f;
+                            pregame.PatchStatusMessage = "DAT files up to date.";
+                            pregame.PatchProgress = 1f;
+                        }
+                        break;
+
+                    case GameMessageOpcode.DDD_ErrorMessage:
+                        if (pregame != null)
+                            pregame.PatchStatusMessage = "DAT update error.";
+                        break;
+
+                    case GameMessageOpcode.CharacterError:
+                        if (data.Length >= 8)
+                        {
+                            var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            pregame?.ShowDialog("Character Error", FormatCharacterError(err));
+                        }
+                        break;
+
+                    case GameMessageOpcode.AccountBoot:
+                        if (msg.TryRead(out GameMessageAccountBoot boot))
+                            ShowDisconnected(ctx, FormatAccountBoot(boot));
+                        break;
+
+                    case GameMessageOpcode.AccountBanned:
+                        if (msg.TryRead(out GameMessageAccountBanned banned))
+                            ShowDisconnected(ctx, FormatAccountBanned(banned));
+                        else
+                            ShowDisconnected(ctx, "This account has been banned from Asheron's Call.");
+                        break;
+                }
+            }
+        }
+
+        private void BeginLogoff(TerrainViewerContext ctx)
+        {
+            if (ctx == null || phase != Phase.InWorld || client == null || logoffTask != null)
+                return;
+
+            phase = Phase.LoggingOff;
+            hud?.AddChatMessage("Logging off...", new UiColor(240, 220, 150, 255));
+            logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
+        }
+
+        private void UpdateLoggingOff(TerrainViewerContext ctx)
+        {
+            if (logoffTask == null || !logoffTask.IsCompleted)
+                return;
+
+            var task = logoffTask;
+            logoffTask = null;
+            TeardownWorldState(ctx);
+            DrainPregameMessages(ctx);
+            if (phase == Phase.Disconnected)
+                return;
+
+            if (task.IsFaulted || task.IsCanceled)
+            {
+                ShowDisconnected(ctx, FormatLoginRejection("Logoff failed", task.Exception));
+                return;
+            }
+
+            EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
+        }
+
+        private void TeardownWorldState(TerrainViewerContext ctx)
+        {
+            ExitPortalSpace(ctx, playSound: false);
+            ctx.ResetWorld();
+            bridge.Clear();
+            physicsSnapshots.Clear();
+            openedCorpses.Clear();
+            ResetHostInputTracking();
+            appraisalTask = null;
+            appraisalTargetId = 0;
+            playerBodyInitialized = false;
+            attachedPlayerVisual = null;
+            selectedTargetId = 0;
+            previousSelectedTargetId = 0;
+            lastQueriedHealthTargetId = 0;
+            lastCharacterVersion = -1;
+            lastSkySyncSeconds = -10.0;
+            lastSkyDayGroup = -1;
+            lastSkyPhase = -1f;
+            lastPersistentAtDay = false;
+            hud = null;
+        }
+
+        public static string FormatCharacterError(CharacterError error) => error switch
+        {
+            CharacterError.Logon => "Cannot have two accounts logged on at the same time.",
+            CharacterError.AccountLogin => "Server could not access your account information. Please try again in a few minutes.",
+            CharacterError.ServerCrash1 or CharacterError.ServerCrash2 => "The server has disconnected. Please try again in a few minutes.",
+            CharacterError.Logoff => "Server could not log off your character.",
+            CharacterError.Delete => "Server could not delete your character.",
+            CharacterError.AccountInvalid => "The account name you specified was not valid.",
+            CharacterError.AccountDoesntExist => "The account you specified doesn't exist.",
+            CharacterError.EnterGameGeneric => "Could not enter the game with this character.",
+            CharacterError.EnterGameStressAccount => "Cannot enter the game with a stress account.",
+            CharacterError.EnterGameCharacterInWorld => "One of your characters is still in the world. Please try again in a moment.",
+            CharacterError.EnterGamePlayerAccountMissing => "Server could not locate your account.",
+            CharacterError.EnterGameCharacterNotOwned => "You do not own that character.",
+            CharacterError.EnterGameCharacterInWorldServer => "That character is currently in the world.",
+            CharacterError.EnterGameOldCharacter => "That character is incompatible with this server.",
+            CharacterError.EnterGameCorruptCharacter => "That character appears to be corrupt.",
+            CharacterError.EnterGameStartServerDown => "The starting server is currently unavailable.",
+            CharacterError.EnterGameCouldntPlaceCharacter => "Could not place your character in the world.",
+            CharacterError.LogonServerFull => "The server is currently full. Please try again later.",
+            CharacterError.EnterGameCharacterLocked => "That character is currently locked and cannot enter the game.",
+            CharacterError.SubscriptionExpired => "Your subscription has expired.",
+            _ => $"Character error ({error})."
+        };
+
+        public static string FormatCharacterCreateResponse(CharacterGenerationVerificationResponse response) => response switch
+        {
+            CharacterGenerationVerificationResponse.NameInUse => "That character name is already in use.",
+            CharacterGenerationVerificationResponse.NameBanned => "That character name is not allowed.",
+            CharacterGenerationVerificationResponse.Corrupt => "Character data was rejected by the server.",
+            CharacterGenerationVerificationResponse.DatabaseDown => "The character database is currently unavailable.",
+            CharacterGenerationVerificationResponse.AdminPrivilegeDenied => "Administrative privileges are required for that character.",
+            _ => $"The server rejected the character request ({response})."
+        };
+
+        public static string FormatAccountBoot(GameMessageAccountBoot boot)
+        {
+            var reason = boot.Reason?.Trim();
+            if (string.IsNullOrEmpty(reason))
+                return "You have been booted from Asheron's Call.";
+            return reason.EndsWith(".", StringComparison.Ordinal)
+                ? $"You have been booted from Asheron's Call{boot.Reason}"
+                : $"You have been booted from Asheron's Call{boot.Reason}.";
+        }
+
+        public static string FormatAccountBanned(GameMessageAccountBanned banned)
+        {
+            var duration = banned.SecondsLeft > 0 ? $" Time remaining: {PregameController.FormatDeleteCountdown(banned.SecondsLeft)}." : string.Empty;
+            var reason = string.IsNullOrWhiteSpace(banned.Reason) ? string.Empty : $" {banned.Reason.Trim()}";
+            return $"This account has been banned from Asheron's Call.{duration}{reason}";
         }
 
         private void BeginRestoreCharacter(CharacterSlotInfo slot)
@@ -332,6 +545,15 @@ namespace Mag_ACClient
             CharacterName = characterName,
             ChatSubmitted = line =>
             {
+                var trimmed = line?.Trim();
+                if (string.Equals(trimmed, "/logoff", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "@logoff", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "/logout", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(trimmed, "@logout", StringComparison.OrdinalIgnoreCase))
+                {
+                    BeginLogoff(currentContext);
+                    return;
+                }
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
                     client.Chat.Submit(line);
             },
@@ -369,14 +591,15 @@ namespace Mag_ACClient
             ctx.PlaySoundWave(PortalSpaceWaveId, PortalSpaceWaveVolume);
         }
 
-        private void ExitPortalSpace(TerrainViewerContext ctx)
+        private void ExitPortalSpace(TerrainViewerContext ctx, bool playSound = true)
         {
             if (!inPortalSpace)
                 return;
 
             inPortalSpace = false;
             ctx.SetPortalSpace(false);
-            ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_ExitPortal);
+            if (playSound)
+                ctx.PlaySoundTable(AudioTriggerController.EorUiSoundTableId, Sound.UI_ExitPortal);
         }
 
         private void UpdateEnteringWorld(TerrainViewerContext ctx)
@@ -388,8 +611,19 @@ namespace Mag_ACClient
             enterTask = null;
             if (task.IsFaulted || task.IsCanceled)
             {
-                ExitPortalSpace(ctx);
-                ShowDisconnected(ctx, FormatTaskError("Enter world failed", task.Exception));
+                TeardownWorldState(ctx);
+                DrainPregameMessages(ctx);
+                if (phase == Phase.Disconnected)
+                    return;
+
+                var message = FormatLoginRejection("Enter world failed", task.Exception);
+                if (client != null && client.Session.State == ClientSessionState.CharacterSelect && client.Session.Characters is GameMessageCharacterList charList)
+                {
+                    EnterCharacterSelect(ctx, charList, allowAutoEnter: false);
+                    pregame?.ShowDialog("Character Error", message);
+                    return;
+                }
+                ShowDisconnected(ctx, message);
                 return;
             }
 
@@ -428,14 +662,26 @@ namespace Mag_ACClient
             if (client == null || hud == null)
                 return;
 
+            if (client.Session.State == ClientSessionState.CharacterSelect && client.Session.Characters is GameMessageCharacterList returnedList)
+            {
+                TeardownWorldState(ctx);
+                EnterCharacterSelect(ctx, returnedList, allowAutoEnter: false);
+                return;
+            }
+
             if (client.Session.State != ClientSessionState.InWorld && client.Session.State != ClientSessionState.EnteringWorld)
             {
-                ShowDisconnected(ctx, "Disconnected from server.");
+                TeardownWorldState(ctx);
+                DrainPregameMessages(ctx);
+                if (phase != Phase.Disconnected)
+                    ShowDisconnected(ctx, "Disconnected from server.");
                 return;
             }
 
             inWorldSeconds += dt;
             DrainInboundMessages(ctx);
+            if (phase != Phase.InWorld)
+                return;
             PollAppraisalResult();
 
             if (client.Session.IsTeleporting)
@@ -586,6 +832,31 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.PlayerTeleport:
                         EnterPortalSpace(ctx);
+                        break;
+
+                    case GameMessageOpcode.AccountBoot:
+                        TeardownWorldState(ctx);
+                        if (msg.TryRead(out GameMessageAccountBoot boot))
+                            ShowDisconnected(ctx, FormatAccountBoot(boot));
+                        else
+                            ShowDisconnected(ctx, "You have been booted from Asheron's Call.");
+                        return;
+
+                    case GameMessageOpcode.AccountBanned:
+                        TeardownWorldState(ctx);
+                        if (msg.TryRead(out GameMessageAccountBanned banned))
+                            ShowDisconnected(ctx, FormatAccountBanned(banned));
+                        else
+                            ShowDisconnected(ctx, "This account has been banned from Asheron's Call.");
+                        return;
+
+                    case GameMessageOpcode.CharacterList:
+                        if (msg.TryRead(out GameMessageCharacterList forceList))
+                        {
+                            TeardownWorldState(ctx);
+                            EnterCharacterSelect(ctx, forceList, allowAutoEnter: false);
+                            return;
+                        }
                         break;
 
                     case GameMessageOpcode.GameEvent:
@@ -1099,8 +1370,7 @@ namespace Mag_ACClient
 
         private void ShowDisconnected(TerrainViewerContext ctx, string message)
         {
-            inPortalSpace = false;
-            ctx.SetPortalSpace(false);
+            TeardownWorldState(ctx);
             phase = Phase.Disconnected;
             if (options.Verbose)
                 Console.WriteLine(message);
@@ -1406,6 +1676,14 @@ namespace Mag_ACClient
             RadarColor.Cyan => new UiColor(100, 240, 255, 255),
             _ => UiColor.White
         };
+
+        private static string FormatLoginRejection(string prefix, AggregateException ex)
+        {
+            var inner = ex?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception)ex;
+            if (inner is LoginRejectedException rejected && rejected.ErrorCode is uint code)
+                return FormatCharacterError((CharacterError)code);
+            return inner != null ? $"{prefix}: {inner.Message}" : prefix;
+        }
 
         private static string FormatTaskError(string prefix, AggregateException ex)
         {

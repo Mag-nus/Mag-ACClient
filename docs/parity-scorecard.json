@@ -15,10 +15,10 @@
       "name": "Connecting / DAT patching splash",
       "tier": 1,
       "wave": 2,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "evidence": "Slice 2A: PregameController mounts gmDataPatchUI (0x21000000), LiveSessionController tracks LoggingIn + DDD_Interrogation/DDD_BeginDDD/DDD_EndDDD/DDD_ErrorMessage progress, ServerMessage MOTD banner, and AccountBoot/AccountBanned/CharacterError dialogs",
       "gaps": [
-        "No gmDataPatchUI splash layout (0x21000000) during logon/DDD handshake."
+        "Needs in-game visual verification by user against EoR splash layout."
       ]
     },
     {
@@ -26,10 +26,10 @@
       "name": "Login screen",
       "tier": 1,
       "wave": 2,
-      "verdict": "partial",
-      "evidence": "PregameController 0x1000041A",
+      "verdict": "close",
+      "evidence": "Slice 2A: PregameController 0x1000041A with AccountBoot/AccountBanned/CharacterError retail wording, non-fatal EnterGame return to CharacterSelect, and keyboard navigation",
       "gaps": [
-        "Needs pixel-verified EoR A/B comparison, error states, and keyboard tab/enter polish."
+        "Needs pixel-verified EoR A/B comparison by user."
       ]
     },
     {
@@ -37,10 +37,10 @@
       "name": "Character select & delete/restore",
       "tier": 1,
       "wave": 2,
-      "verdict": "partial",
-      "evidence": "PregameController 0x1000039A, live login verified",
+      "verdict": "close",
+      "evidence": "Slice 2A: PregameController 0x1000039A with MOTD WorldAnnouncement banner, live pending-delete countdown (opaque ACE flag safe), typed DELETE confirmation modal, CharacterRestoreResponse 0xF643 error dialogs, retail button enable/disable states, keyboard Up/Down/Enter/Esc, and full ResetWorld + LeaveWorldAsync in-world logoff (Shift+Esc / @logoff)",
       "gaps": [
-        "Needs EoR A/B comparison, world announcements, delete countdown timer formatting, and clean second-login teardown check."
+        "Needs in-game visual verification by user (logoff -> second character login, pending-delete UI)."
       ]
     },
     {

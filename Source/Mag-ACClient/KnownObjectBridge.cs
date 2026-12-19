@@ -61,6 +61,8 @@ namespace Mag_ACClient
             }
         }
 
+        public void Clear() => tracked.Clear();
+
         public bool TryGetVisual(uint objectId, out AnimatedObject visual)
         {
             if (tracked.TryGetValue(objectId, out var entry))

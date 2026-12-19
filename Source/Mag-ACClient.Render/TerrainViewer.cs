@@ -194,6 +194,7 @@ namespace Mag_ACClient.Render
         public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;
         public Action OnUseSelected;
+        public Action OnLogoffRequested;
     }
 
     /// <summary>
@@ -219,6 +220,9 @@ namespace Mag_ACClient.Render
 
         public void SetPortalSpace(bool active) =>
             viewer.SetPortalSpace(active);
+
+        public void ResetWorld() =>
+            viewer.ResetWorld();
 
         public bool IsObjectAdmittedInScene(AnimatedObject obj) =>
             viewer.IsObjectAdmittedInScene(obj);
@@ -670,7 +674,13 @@ void main()
             {
                 if (key == Key.Enter)
                     ActiveScreen?.HandleChar('\r');
-                else if (key == Key.Escape && options.OnHostUpdate == null)
+                else if (key == Key.Backspace)
+                    ActiveScreen?.HandleChar('\b');
+                else if (key == Key.Up)
+                    ActiveScreen?.HandleChar('\x1E');
+                else if (key == Key.Down)
+                    ActiveScreen?.HandleChar('\x1F');
+                else if (key == Key.Escape && (ActiveScreen == null || !ActiveScreen.HandleChar('\x1B')) && options.OnHostUpdate == null)
                     window.Close();
                 return;
             }
@@ -694,6 +704,14 @@ void main()
 
             if (key == Key.Escape)
             {
+                var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var shiftHeld = keyboard != null && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight));
+                if (shiftHeld && options.OnLogoffRequested != null)
+                {
+                    options.OnLogoffRequested();
+                    return;
+                }
+
                 cancelJumpPending = true;
                 autoRun = false;
                 if (options.Hud != null && options.Hud.ShowExaminePanel)
@@ -872,6 +890,52 @@ void main()
             }
             if (worldInitialized)
                 UpdateClearColor();
+        }
+
+        /// <summary>
+        /// Releases all streamed world geometry, indoor scenes, sky layers, entities, scripts, camera/controller state, and playing audio so a second login starts completely clean.
+        /// </summary>
+        internal void ResetWorld()
+        {
+            inPortalSpace = false;
+            autoRun = false;
+            toggleAutoRunPending = false;
+            cancelJumpPending = false;
+            mouseTurnSpeed = 0f;
+            leftMouseDown = false;
+            rightMouseDown = false;
+            rightDragActive = false;
+            middleMouseDown = false;
+            EndMouseLook();
+            audioBackend?.StopAll();
+
+            if (worldInitialized)
+            {
+                EvictOutdoorBlocks();
+                currentIndoorCell = 0;
+                viewerIndoorScene = null;
+                lastIndoorVisibility = null;
+                indoorOnly = false;
+                indoorAnimated.Clear();
+                indoorScripts.Clear();
+                objectLayer?.SetViewerIndoorScene(null, null);
+                objectLayer?.ClearSky(resetScroll: true);
+                objectLayer?.SyncAnimatedObjects(null);
+                objectLayer?.SetStaticAnimatedObjects(null);
+                UpdateClearColor();
+            }
+
+            retainedIndoorFog = SkyState.DefaultIndoorFog;
+            options.SkyGroup = null;
+            options.Sky = SkyState.Default;
+            options.Hud = null;
+            options.AnimatedObjects.Clear();
+            options.ScriptRunners.Clear();
+            options.PlayerBody = null;
+            options.PlayerVisual = null;
+            options.CameraCell = 0;
+            playerController = null;
+            followCamera = null;
         }
 
         internal bool IsObjectAdmittedInScene(AnimatedObject obj)

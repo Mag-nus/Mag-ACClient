@@ -13,7 +13,10 @@ namespace Mag_ACClient.UI
         Disconnected = 2
     }
 
-    public readonly record struct CharacterSlotInfo(uint CharacterId, string Name, int WireSlot, uint SecondsGreyedOut = 0);
+    public readonly record struct CharacterSlotInfo(uint CharacterId, string Name, int WireSlot, uint SecondsGreyedOut = 0, bool IsPendingDelete = false)
+    {
+        public bool PendingDelete => IsPendingDelete || SecondsGreyedOut > 0;
+    }
 
     /// <summary>
     /// Mounts and drives retail pre-game DAT layouts: Login/Splash (0x21000000), Character Select (0x21000004), and Disconnected (0x21000002),
@@ -62,7 +65,16 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 600;
         private int lastClickedRowIndex = -1;
         private long lastRowClickTicks;
+        private double deleteCountdownAccum;
         private Func<uint, UiFont> currentFontResolver;
+
+        private CharacterSlotInfo? pendingDeleteConfirm;
+        private string deleteConfirmInput = string.Empty;
+        private string dialogTitle;
+        private string dialogMessage;
+        private Action dialogOnDismiss;
+        private UiRect modalOkRect;
+        private UiRect modalCancelRect;
 
         private UiElement connectMeterEl;
         private UiElement patchMeterEl;
@@ -79,12 +91,15 @@ namespace Mag_ACClient.UI
         public PregameScreenMode Mode { get; }
         public bool RetailLayoutsLoaded { get; }
         public string WorldName { get; set; } = "Dereth";
+        public string WorldAnnouncement { get; set; } = string.Empty;
         public string StatusMessage { get; set; } = "Connected!";
         public string PatchStatusMessage { get; set; } = "Update progress";
         public float ConnectProgress { get; set; } = 1f;
         public float PatchProgress { get; set; }
         public int NumAllowedCharacters { get; set; } = 11;
         public int SelectedRowIndex { get; set; } = -1;
+        public bool HasActiveModal => pendingDeleteConfirm.HasValue || !string.IsNullOrEmpty(dialogMessage);
+        public string DeleteConfirmInput => deleteConfirmInput;
         public IReadOnlyList<CharacterSlotInfo> SortedCharacters => sortedCharacters;
         public CharacterSlotInfo? SelectedCharacter =>
             SelectedRowIndex >= 0 && SelectedRowIndex < sortedCharacters.Count ? sortedCharacters[SelectedRowIndex] : null;
@@ -160,7 +175,7 @@ namespace Mag_ACClient.UI
                 restoreBtnEl.Visible = false;
                 restoreBtnEl.Clicked = _ =>
                 {
-                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut > 0)
+                    if (SelectedCharacter is CharacterSlotInfo c && c.PendingDelete)
                         RestoreCharacterRequested?.Invoke(c);
                 };
             }
@@ -169,21 +184,25 @@ namespace Mag_ACClient.UI
             if (deleteBtnEl != null)
                 deleteBtnEl.Clicked = _ =>
                 {
-                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut == 0)
-                        DeleteCharacterRequested?.Invoke(c);
+                    if (SelectedCharacter is CharacterSlotInfo c && !c.PendingDelete)
+                        BeginDeleteConfirmation(c);
                 };
 
             enterBtnEl = root.FindById(CharSelectEnterBtnId);
             if (enterBtnEl != null)
                 enterBtnEl.Clicked = _ =>
                 {
-                    if (SelectedCharacter is CharacterSlotInfo c && c.SecondsGreyedOut == 0)
+                    if (SelectedCharacter is CharacterSlotInfo c && !c.PendingDelete)
                         EnterWorldRequested?.Invoke(c);
                 };
 
             createBtnEl = root.FindById(CharSelectCreateBtnId);
             if (createBtnEl != null)
-                createBtnEl.Clicked = _ => CreateCharacterRequested?.Invoke();
+                createBtnEl.Clicked = _ =>
+                {
+                    if (sortedCharacters.Count < NumAllowedCharacters)
+                        CreateCharacterRequested?.Invoke();
+                };
 
             var exitBtn = root.FindById(CharSelectExitBtnId);
             if (exitBtn != null)
@@ -242,6 +261,7 @@ namespace Mag_ACClient.UI
             sortedCharacters.Clear();
             sortedCharacters.AddRange(characters
                 .Where(c => c.CharacterId != 0)
+                .Select(c => c with { IsPendingDelete = c.IsPendingDelete || c.SecondsGreyedOut > 0 })
                 .OrderBy(c => c.Name, StringComparer.Ordinal));
             SelectedRowIndex = sortedCharacters.Count > 0 ? 0 : -1;
         }
@@ -251,9 +271,78 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < sortedCharacters.Count; i++)
                 if (sortedCharacters[i].CharacterId == characterId)
                 {
-                    sortedCharacters[i] = sortedCharacters[i] with { SecondsGreyedOut = 0 };
+                    sortedCharacters[i] = sortedCharacters[i] with { SecondsGreyedOut = 0, IsPendingDelete = false };
                     break;
                 }
+        }
+
+        /// <summary>
+        /// Advances live pending-delete countdown timers on Character Select (1-second ticks) without clearing the pending-delete flag.
+        /// </summary>
+        public void Update(double dt)
+        {
+            if (Mode != PregameScreenMode.CharacterSelect || dt <= 0.0)
+                return;
+
+            deleteCountdownAccum += dt;
+            if (deleteCountdownAccum < 1.0)
+                return;
+
+            var wholeSeconds = (uint)Math.Floor(deleteCountdownAccum);
+            deleteCountdownAccum -= wholeSeconds;
+            for (var i = 0; i < sortedCharacters.Count; i++)
+            {
+                // Preserve IsPendingDelete when the countdown reaches 0 (ACE sends 1 as an opaque pending-delete flag).
+                var sec = sortedCharacters[i].SecondsGreyedOut;
+                if (sec > 1)
+                    sortedCharacters[i] = sortedCharacters[i] with { SecondsGreyedOut = sec > wholeSeconds ? sec - wholeSeconds : 0 };
+            }
+        }
+
+        /// <summary>
+        /// Opens the retail typed-DELETE confirmation prompt for <paramref name="slot"/>.
+        /// </summary>
+        public void BeginDeleteConfirmation(CharacterSlotInfo slot)
+        {
+            pendingDeleteConfirm = slot;
+            deleteConfirmInput = string.Empty;
+        }
+
+        /// <summary>
+        /// Shows a modal message dialog (used for CharacterError, delete/create failures, and notices).
+        /// </summary>
+        public void ShowDialog(string title, string message, Action onDismiss = null)
+        {
+            pendingDeleteConfirm = null;
+            deleteConfirmInput = string.Empty;
+            dialogTitle = string.IsNullOrWhiteSpace(title) ? "Notice" : title;
+            dialogMessage = string.IsNullOrWhiteSpace(message) ? "An error occurred." : message;
+            dialogOnDismiss = onDismiss;
+        }
+
+        public void DismissModal()
+        {
+            pendingDeleteConfirm = null;
+            deleteConfirmInput = string.Empty;
+            var cb = dialogOnDismiss;
+            dialogTitle = null;
+            dialogMessage = null;
+            dialogOnDismiss = null;
+            cb?.Invoke();
+        }
+
+        /// <summary>
+        /// Formats remaining character-deletion wait seconds cleanly (H:MM:SS or MM:SS).
+        /// </summary>
+        public static string FormatDeleteCountdown(uint seconds)
+        {
+            if (seconds == 0)
+                return string.Empty;
+
+            var hours = seconds / 3600;
+            var mins = (seconds % 3600) / 60;
+            var secs = seconds % 60;
+            return hours > 0 ? $"{hours}:{mins:D2}:{secs:D2}" : $"{mins}:{secs:D2}";
         }
 
         /// <summary>
@@ -309,11 +398,22 @@ namespace Mag_ACClient.UI
                 worldNameEl.Text = WorldName;
             if (Mode == PregameScreenMode.CharacterSelect)
             {
-                var pendingDelete = SelectedCharacter is CharacterSlotInfo sel && sel.SecondsGreyedOut > 0;
+                var hasSel = SelectedCharacter is CharacterSlotInfo sel;
+                var pendingDelete = hasSel && SelectedCharacter.Value.PendingDelete;
+                if (enterBtnEl != null)
+                    enterBtnEl.Enabled = hasSel && !pendingDelete;
+                if (createBtnEl != null)
+                    createBtnEl.Enabled = sortedCharacters.Count < NumAllowedCharacters;
                 if (restoreBtnEl != null)
+                {
                     restoreBtnEl.Visible = pendingDelete;
+                    restoreBtnEl.Enabled = pendingDelete;
+                }
                 if (deleteBtnEl != null)
+                {
                     deleteBtnEl.Visible = !pendingDelete;
+                    deleteBtnEl.Enabled = hasSel && !pendingDelete;
+                }
             }
 
             Layout(viewportWidth, viewportHeight);
@@ -329,13 +429,90 @@ namespace Mag_ACClient.UI
             }
 
             currentFontResolver = ResolveFont;
-            root.EmitDraws(list, getTextureSize, ResolveFont, new UiRect(0, 0, viewportWidth, viewportHeight));
+            var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
+            root.EmitDraws(list, getTextureSize, ResolveFont, fullClip);
+
+            if (!string.IsNullOrWhiteSpace(WorldAnnouncement))
+            {
+                var font = ResolveFont(DefaultFontId);
+                var barH = Math.Max(22, (font?.LineHeight ?? 14) + 8);
+                var barRect = new UiRect(12, viewportHeight - barH - 10, Math.Max(0, viewportWidth - 24), barH);
+                list.AddSolid(barRect, new UiColor(12, 14, 22, 210), fullClip);
+                font?.EmitText(list, WorldAnnouncement, barRect.X + 8, barRect.Y + 4, Math.Max(0, barRect.Width - 16), new UiColor(240, 220, 150, 255), null, barRect, oneLine: true);
+            }
+
+            if (HasActiveModal)
+                DrawModalOverlay(list, ResolveFont(DefaultFontId), fullClip);
         }
 
-        public bool ContainsPoint(int x, int y) => root?.HitTest(x, y) != null;
+        private void DrawModalOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            list.AddSolid(fullClip, new UiColor(0, 0, 0, 150), fullClip);
+            var boxW = Math.Min(420, Math.Max(260, viewportWidth - 40));
+            var boxH = pendingDeleteConfirm.HasValue ? 170 : 140;
+            var bx = (viewportWidth - boxW) / 2;
+            var by = (viewportHeight - boxH) / 2;
+            var box = new UiRect(bx, by, boxW, boxH);
+
+            list.AddSolid(box, new UiColor(24, 22, 28, 245), fullClip);
+            list.AddSolid(new UiRect(bx, by, boxW, 2), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(bx, by + boxH - 2, boxW, 2), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(bx, by, 2, boxH), new UiColor(168, 145, 92, 255), fullClip);
+            list.AddSolid(new UiRect(bx + boxW - 2, by, 2, boxH), new UiColor(168, 145, 92, 255), fullClip);
+
+            if (pendingDeleteConfirm is CharacterSlotInfo target)
+            {
+                font?.EmitText(list, "Confirm Character Deletion", bx + 14, by + 12, boxW - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
+                font?.EmitText(list, $"Type DELETE to remove '{target.Name}':", bx + 14, by + 40, boxW - 28, UiColor.White, null, box, oneLine: true);
+
+                var inputRect = new UiRect(bx + 14, by + 68, boxW - 28, 26);
+                list.AddSolid(inputRect, new UiColor(10, 10, 14, 255), box);
+                font?.EmitText(list, deleteConfirmInput + "_", inputRect.X + 6, inputRect.Y + 5, inputRect.Width - 12, UiColor.White, null, inputRect, oneLine: true);
+
+                var canConfirm = string.Equals(deleteConfirmInput, "DELETE", StringComparison.OrdinalIgnoreCase);
+                modalOkRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
+                modalCancelRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
+                list.AddSolid(modalOkRect, canConfirm ? new UiColor(135, 45, 40, 255) : new UiColor(60, 55, 55, 220), box);
+                list.AddSolid(modalCancelRect, new UiColor(55, 58, 72, 255), box);
+                font?.EmitText(list, "Delete", modalOkRect.X + 16, modalOkRect.Y + 6, modalOkRect.Width - 8, canConfirm ? UiColor.White : new UiColor(150, 150, 150, 255), null, modalOkRect, oneLine: true);
+                font?.EmitText(list, "Cancel", modalCancelRect.X + 16, modalCancelRect.Y + 6, modalCancelRect.Width - 8, UiColor.White, null, modalCancelRect, oneLine: true);
+                return;
+            }
+
+            font?.EmitText(list, dialogTitle ?? "Notice", bx + 14, by + 12, boxW - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
+            font?.EmitText(list, dialogMessage ?? string.Empty, bx + 14, by + 40, boxW - 28, UiColor.White, null, new UiRect(bx + 14, by + 40, boxW - 28, boxH - 86), oneLine: false);
+
+            modalOkRect = new UiRect(bx + (boxW - 84) / 2, by + boxH - 38, 84, 26);
+            modalCancelRect = default;
+            list.AddSolid(modalOkRect, new UiColor(65, 72, 92, 255), box);
+            font?.EmitText(list, "OK", modalOkRect.X + 30, modalOkRect.Y + 6, modalOkRect.Width - 8, UiColor.White, null, modalOkRect, oneLine: true);
+        }
+
+        public bool ContainsPoint(int x, int y) => HasActiveModal || root?.HitTest(x, y) != null;
 
         public bool HandleMouseDown(int x, int y)
         {
+            if (HasActiveModal)
+            {
+                if (pendingDeleteConfirm is CharacterSlotInfo target)
+                {
+                    if (modalOkRect.Contains(x, y) && string.Equals(deleteConfirmInput, "DELETE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        pendingDeleteConfirm = null;
+                        deleteConfirmInput = string.Empty;
+                        DeleteCharacterRequested?.Invoke(target);
+                        return true;
+                    }
+                    if (modalCancelRect.Contains(x, y))
+                        DismissModal();
+                    return true;
+                }
+
+                if (modalOkRect.Contains(x, y))
+                    DismissModal();
+                return true;
+            }
+
             var hit = root.HitTest(x, y);
             if (hit == null)
                 return false;
@@ -356,7 +533,7 @@ namespace Mag_ACClient.UI
                         lastClickedRowIndex = idx;
                         lastRowClickTicks = nowTicks;
                         SelectedRowIndex = idx;
-                        if (isDoubleClick && sortedCharacters[idx].SecondsGreyedOut == 0)
+                        if (isDoubleClick && !sortedCharacters[idx].PendingDelete)
                             EnterWorldRequested?.Invoke(sortedCharacters[idx]);
                     }
                 }
@@ -377,10 +554,59 @@ namespace Mag_ACClient.UI
 
         public bool HandleChar(char c)
         {
-            if (Mode == PregameScreenMode.CharacterSelect && (c == '\r' || c == '\n') && SelectedCharacter is CharacterSlotInfo sel && sel.SecondsGreyedOut == 0)
+            if (HasActiveModal)
             {
-                EnterWorldRequested?.Invoke(sel);
+                if (c == '\x1B')
+                {
+                    DismissModal();
+                    return true;
+                }
+
+                if (pendingDeleteConfirm is CharacterSlotInfo target)
+                {
+                    if (c == '\r' || c == '\n')
+                    {
+                        if (string.Equals(deleteConfirmInput, "DELETE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            pendingDeleteConfirm = null;
+                            deleteConfirmInput = string.Empty;
+                            DeleteCharacterRequested?.Invoke(target);
+                        }
+                        return true;
+                    }
+                    if (c == '\b')
+                    {
+                        if (deleteConfirmInput.Length > 0)
+                            deleteConfirmInput = deleteConfirmInput.Substring(0, deleteConfirmInput.Length - 1);
+                        return true;
+                    }
+                    if (!char.IsControl(c) && deleteConfirmInput.Length < 12)
+                        deleteConfirmInput += c;
+                    return true;
+                }
+
+                if (c == '\r' || c == '\n')
+                    DismissModal();
                 return true;
+            }
+
+            if (Mode == PregameScreenMode.CharacterSelect)
+            {
+                if (c == '\x1E' && sortedCharacters.Count > 0)
+                {
+                    SelectedRowIndex = SelectedRowIndex <= 0 ? sortedCharacters.Count - 1 : SelectedRowIndex - 1;
+                    return true;
+                }
+                if (c == '\x1F' && sortedCharacters.Count > 0)
+                {
+                    SelectedRowIndex = (SelectedRowIndex + 1) % sortedCharacters.Count;
+                    return true;
+                }
+                if ((c == '\r' || c == '\n') && SelectedCharacter is CharacterSlotInfo sel && !sel.PendingDelete)
+                {
+                    EnterWorldRequested?.Invoke(sel);
+                    return true;
+                }
             }
             return false;
         }
@@ -410,8 +636,14 @@ namespace Mag_ACClient.UI
                         list.AddImage(RowSelectedBottomId, new UiRect(el.Bounds.X, y + rowH - 4, el.Bounds.Width, 4), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 }
 
-                var rowColor = sortedCharacters[i].SecondsGreyedOut > 0 ? deletedColor : textColor;
-                font?.EmitText(list, sortedCharacters[i].Name, el.Bounds.X + 4, y + Math.Max(0, (rowH - font.LineHeight) / 2), Math.Max(0, el.Bounds.Width - 8), rowColor, null, clip, oneLine: true);
+                var pending = sortedCharacters[i].PendingDelete;
+                var label = pending
+                    ? sortedCharacters[i].SecondsGreyedOut > 1
+                        ? $"{sortedCharacters[i].Name} ({FormatDeleteCountdown(sortedCharacters[i].SecondsGreyedOut)})"
+                        : $"{sortedCharacters[i].Name} (Pending Delete)"
+                    : sortedCharacters[i].Name;
+                var rowColor = pending ? deletedColor : textColor;
+                font?.EmitText(list, label, el.Bounds.X + 4, y + Math.Max(0, (rowH - font.LineHeight) / 2), Math.Max(0, el.Bounds.Width - 8), rowColor, null, clip, oneLine: true);
             }
         }
     }

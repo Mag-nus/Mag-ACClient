@@ -14,6 +14,7 @@ namespace Mag_ACClient.Audio
         void SetListener(Vector3 position, Vector3 forward, Vector3 up);
         void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null);
         void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null);
+        void StopAll() { }
     }
 
     /// <summary>
@@ -156,6 +157,15 @@ namespace Mag_ACClient.Audio
                 al.BufferData(buf, format, p, decoded.Data.Length, decoded.SampleRate);
             buffers[waveId] = buf;
             return buf;
+        }
+
+        public void StopAll()
+        {
+            if (!initialized || voices == null)
+                return;
+
+            foreach (var v in voices)
+                al.SourceStop(v);
         }
 
         public void Dispose()
