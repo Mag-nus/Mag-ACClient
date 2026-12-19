@@ -71,7 +71,10 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotStructureBarId).Visible);
             Assert.AreEqual(0.4f, slot.FindById(UiElement.ItemSlotStructureBarId).FillFraction, 1e-4f);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotGhostId).Visible);
-            Assert.AreEqual("4", slot.FindById(UiElement.ItemSlotNumeralId).Text);
+            var numeral = slot.FindById(UiElement.ItemSlotNumeralId);
+            Assert.IsTrue(numeral.Visible);
+            Assert.AreEqual(0x060019F0u, numeral.ImageTextureId);
+            Assert.IsNull(numeral.Text);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotDragAcceptId).Visible);
             Assert.AreEqual("Pyreal (75)", slot.TooltipText);
 

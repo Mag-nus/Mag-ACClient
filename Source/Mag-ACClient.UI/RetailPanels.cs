@@ -241,6 +241,61 @@ namespace Mag_ACClient.UI
         public List<HudItemEntry> SellItems { get; } = new List<HudItemEntry>();
         public int SelectedBuyIndex { get; set; } = -1;
         public int SelectedSellIndex { get; set; } = -1;
+        public uint ActiveCategoryMask { get; set; }
+        public string ActiveCategoryName { get; set; } = "All Items";
+
+        // Retail VendorItemsUI::OpenVendor category filter masks & labels.
+        private static readonly (string Name, uint Mask)[] RetailCategoryFilters =
+        {
+            ("Alchemical Items", 0x04800000u),
+            ("Armor", 0x00000002u),
+            ("Books, Paper", 0x00002000u),
+            ("Clothing", 0x00000004u),
+            ("Containers", 0x00000200u),
+            ("Cooking Items", 0x00400000u),
+            ("Fletching Items", 0x09000000u),
+            ("Food", 0x00000020u),
+            ("Gems", 0x00000800u),
+            ("Jewelry", 0x00000008u),
+            ("Keys, Tools", 0x20004000u),
+            ("Magic Items", 0x00008000u),
+            ("Mana Stones", 0x00080000u),
+            ("Miscellaneous", 0x00000490u),
+            ("Services", 0x00100000u),
+            ("Spell Components", 0x00001000u),
+            ("Trade Notes", 0x00040000u),
+            ("Weapons", 0x00000101u)
+        };
+
+        public List<(string Name, uint Mask)> GetAvailableCategoryFilters()
+        {
+            var result = new List<(string Name, uint Mask)> { ("All Items", 0u) };
+            uint presentMask = 0;
+            foreach (var item in StockItems)
+                presentMask |= (uint)item.ItemType;
+            foreach (var entry in RetailCategoryFilters)
+                if ((presentMask & entry.Mask) != 0)
+                    result.Add(entry);
+            return result;
+        }
+
+        public List<(VendorStockItem Item, int StockIndex)> GetFilteredStockItems()
+        {
+            var result = new List<(VendorStockItem, int)>(StockItems.Count);
+            for (var i = 0; i < StockItems.Count; i++)
+            {
+                var item = StockItems[i];
+                if (ActiveCategoryMask == 0 || (((uint)item.ItemType) & ActiveCategoryMask) != 0)
+                    result.Add((item, i));
+            }
+            return result;
+        }
+
+        public void SetCategoryFilter(uint mask, string name)
+        {
+            ActiveCategoryMask = mask;
+            ActiveCategoryName = string.IsNullOrEmpty(name) ? "All Items" : name;
+        }
 
         public bool UsesAlternateCurrency => CurrencyClassId != 0;
 
@@ -321,6 +376,8 @@ namespace Mag_ACClient.UI
             SelectedStockIndex = -1;
             SelectedBuyIndex = -1;
             SelectedSellIndex = -1;
+            ActiveCategoryMask = 0;
+            ActiveCategoryName = "All Items";
         }
     }
 

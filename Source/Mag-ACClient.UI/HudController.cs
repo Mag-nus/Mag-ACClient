@@ -144,12 +144,16 @@ namespace Mag_ACClient.UI
         private const uint VendorTabSellingId = 0x100000BBu;
         private const uint VendorPageItemsId = 0x100000BCu;
         private const uint VendorStockListId = 0x100000BDu;
+        private const uint VendorStockScrollId = 0x100000BEu;
+        private const uint VendorCategoryMenuId = 0x100000BFu;
+        private const uint VendorCategoryDisplayId = 0x1000034Du;
         private const uint VendorSelectedNameId = 0x100000C0u;
         private const uint VendorSelectedCostId = 0x100000C1u;
         private const uint VendorBuyNowBtnId = 0x100000C2u;
         private const uint VendorAddToBuyBtnId = 0x100000C3u;
         private const uint VendorPageBuyingId = 0x100000C4u;
         private const uint VendorBuyListId = 0x100000C5u;
+        private const uint VendorBuyScrollId = 0x100000C6u;
         private const uint VendorBuyTotalId = 0x100000C7u;
         private const uint VendorBuyPurseId = 0x100000C8u;
         private const uint VendorBuyItemBtnId = 0x100000C9u;
@@ -158,6 +162,7 @@ namespace Mag_ACClient.UI
         private const uint VendorBuyClearListBtnId = 0x100000CCu;
         private const uint VendorPageSellingId = 0x100000CDu;
         private const uint VendorSellListId = 0x100000CEu;
+        private const uint VendorSellScrollId = 0x100000CFu;
         private const uint VendorSellTotalId = 0x100000D0u;
         private const uint VendorSellPurseId = 0x100000D1u;
         private const uint VendorSellItemBtnId = 0x100000D2u;
@@ -165,6 +170,9 @@ namespace Mag_ACClient.UI
         private const uint VendorSellClearItemBtnId = 0x100000D4u;
         private const uint VendorSellClearListBtnId = 0x100000D5u;
         private const uint VendorCloseBtnId = 0x100000D6u;
+        private const uint HorizScrollLeftBtnId = 0x1000036Cu;
+        private const uint HorizScrollRightBtnId = 0x1000036Bu;
+        private const uint ScrollThumbId = 1u;
 
         // Retail Secure Trade (<ENVP> -> 0x1000005F / standalone 0x2100000D root 0x1000007A).
         private const uint SecureTradePageId = 0x1000005Fu;
@@ -314,6 +322,9 @@ namespace Mag_ACClient.UI
         private const uint SpellcastingEndowmentUnderlayId = 0x10000452u;
         private const uint SpellcastingEndowmentOverlayId = 0x10000453u;
         private const uint SpellcastingEndowmentSelectedId = 0x10000454u;
+        private const uint SpellcastingSubMenuScrollId = 0x100000B5u;
+        private const uint SpellcastingScrollRightBtnId = 0x10000071u;
+        private const uint SpellcastingScrollLeftBtnId = 0x10000072u;
         private const uint SpellcastingSubMenuListId = 0x100000B6u;
         private static readonly uint[] SpellbarTabButtonIds =
         {
@@ -425,12 +436,36 @@ namespace Mag_ACClient.UI
         private readonly List<HudEnchantmentEntry> beneficialEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
-        private readonly List<(UiRect Rect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiRect, uint, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
         private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
-        private readonly List<(UiRect Rect, int Index)> visibleVendorStockSlots = new List<(UiRect, int)>();
-        private readonly List<(UiRect Rect, int Index)> visibleVendorBuySlots = new List<(UiRect, int)>();
-        private readonly List<(UiRect Rect, int Index)> visibleVendorSellSlots = new List<(UiRect, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
+        private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
+
+        private readonly record struct DropdownEntry(string Label, string SecondaryLabel, int Tag, bool Selected);
+
+        private sealed class ActiveDropdownState
+        {
+            public UiElement Anchor;
+            public List<DropdownEntry> Entries;
+            public Action<int> OnSelected;
+            public int ScrollOffset;
+            public int HoveredIndex = -1;
+            public int RowHeight = 18;
+            public int MaxVisibleRows = 6;
+            public uint RowBgTextureId;
+            public uint RowSelectedBgTextureId;
+            public UiColor BgColor = new UiColor(24, 34, 24, 245);
+            public UiColor HoverBgColor = new UiColor(58, 86, 52, 245);
+            public UiColor BorderColor = new UiColor(168, 148, 92, 255);
+            public UiColor TextColor = UiColor.White;
+            public UiColor? OutlineColor = UiColor.Black;
+            public uint FontId = DefaultFontId;
+        }
+
+        private ActiveDropdownState activeDropdown;
+        public bool HasOpenDropdown => activeDropdown != null;
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
@@ -519,6 +554,7 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] spellbarTabButtons = new UiElement[8];
         private readonly UiElement[] spellbarTabPages = new UiElement[8];
         private readonly UiElement[] spellbarTabLists = new UiElement[8];
+        private readonly UiElement[] spellbarTabScrolls = new UiElement[8];
 
         private UiElement envPanel;
         private UiElement groundContainerPage;
@@ -534,26 +570,42 @@ namespace Mag_ACClient.UI
         private UiElement vendorPageBuying;
         private UiElement vendorPageSelling;
         private UiElement vendorStockListEl;
+        private UiElement vendorStockScrollEl;
+        private UiElement vendorCategoryMenuEl;
+        private UiElement vendorCategoryLabelEl;
         private UiElement vendorSelectedNameEl;
         private UiElement vendorSelectedCostEl;
         private UiElement vendorBuyNowBtn;
         private UiElement vendorAddToBuyBtn;
         private UiElement vendorBuyListEl;
+        private UiElement vendorBuyScrollEl;
         private UiElement vendorBuyTotalEl;
         private UiElement vendorBuyPurseEl;
+        private UiElement vendorBuyItemBtn;
+        private UiElement vendorBuyAllBtn;
+        private UiElement vendorBuyClearItemBtn;
+        private UiElement vendorBuyClearListBtn;
         private UiElement vendorSellListEl;
+        private UiElement vendorSellScrollEl;
         private UiElement vendorSellTotalEl;
         private UiElement vendorSellPurseEl;
+        private UiElement vendorSellItemBtn;
+        private UiElement vendorSellAllBtn;
+        private UiElement vendorSellClearItemBtn;
+        private UiElement vendorSellClearListBtn;
         private int vendorStockScroll;
         private int vendorBuyScroll;
         private int vendorSellScroll;
+        private uint lastVendorId;
         private bool tradeHostedInEnvPanel;
+        private UiElement tradePartnerListEl;
         private UiElement tradeSelfListEl;
 
         private UiElement bookTitleEl;
         private UiElement bookTextEl;
         private UiElement bookPrevBtn;
         private UiElement bookNextBtn;
+        private UiElement bookPageMenuEl;
         private UiElement bookPageNumEl;
         private UiElement bookAuthorEl;
         private int bookTextScroll;
@@ -1083,9 +1135,11 @@ namespace Mag_ACClient.UI
                         bookTextEl = bookPage.FindById(BookTextId);
                         bookPrevBtn = bookPage.FindById(BookPrevBtnId);
                         bookNextBtn = bookPage.FindById(BookNextBtnId);
-                        var pageMenu = bookPage.FindById(BookPageMenuId);
-                        bookPageNumEl = pageMenu?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
-                        bookAuthorEl = pageMenu?.FindById(BookAuthorId) ?? bookPage.FindById(BookAuthorId);
+                        bookPageMenuEl = bookPage.FindById(BookPageMenuId);
+                        bookPageNumEl = bookPageMenuEl?.FindById(BookPageNumberId) ?? bookPage.FindById(BookPageNumberId);
+                        bookAuthorEl = bookPageMenuEl?.FindById(BookAuthorId) ?? bookPage.FindById(BookAuthorId);
+                        if (bookPageMenuEl != null)
+                            bookPageMenuEl.Clicked = _ => ToggleBookPageDropdown();
                         if (bookTextEl != null)
                         {
                             bookTextEl.ClipChildren = true;
@@ -1268,6 +1322,7 @@ namespace Mag_ACClient.UI
                 comb.ZLevel = 9;
                 comb.Draggable = true;
                 comb.Visible = false;
+                comb.PopulateItemListSlots();
                 comb.ApplyFloatyLockState(LockUi);
 
                 combatWindowPage = comb.FindById(CombatWindowPageId);
@@ -1310,12 +1365,27 @@ namespace Mag_ACClient.UI
                         if (tabPage != null)
                         {
                             tabPage.Visible = i == ActiveSpellBarIndex;
+                            var scrollEl = tabPage.FindById(SpellcastingSubMenuScrollId);
+                            spellbarTabScrolls[i] = scrollEl;
+                            if (scrollEl != null)
+                            {
+                                scrollEl.Visible = true;
+                                scrollEl.MouseVisible = false;
+                                var leftBtn = scrollEl.FindById(SpellcastingScrollLeftBtnId);
+                                if (leftBtn != null)
+                                    leftBtn.Clicked = _ => ScrollSpellbar(1);
+                                var rightBtn = scrollEl.FindById(SpellcastingScrollRightBtnId);
+                                if (rightBtn != null)
+                                    rightBtn.Clicked = _ => ScrollSpellbar(-1);
+                            }
+
                             var listEl = tabPage.FindById(SpellcastingSubMenuListId);
                             spellbarTabLists[i] = listEl;
                             if (listEl != null)
                             {
                                 listEl.ClipChildren = true;
-                                listEl.PostCustomDraw = (el, list, clip) => DrawSpellbarStrip(tabIdx, el, list, clip);
+                                if (listEl.Children.Count == 0)
+                                    listEl.PostCustomDraw = (el, list, clip) => DrawSpellbarStrip(tabIdx, el, list, clip);
                                 listEl.Scrolled = (_, delta) => ScrollSpellbar(delta);
                             }
                         }
@@ -1338,9 +1408,10 @@ namespace Mag_ACClient.UI
                     AssignDefaultTooltip(combatWindowPage, CombatHeightMediumId, "Medium Attack (hold to charge)");
                     AssignDefaultTooltip(combatWindowPage, CombatHeightLowId, "Low Attack (hold to charge)");
 
-                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Auto-Repeat Attacks");
-                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto-Target");
-                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep Combat Target in View");
+                    // Retail gmCombatUI sets 0x10000053 ("Repeat Attacks") & 0x10000054 ("Auto Target") from StringTable 0x23000003.
+                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks", "Auto-Repeat Attacks");
+                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto Target", "Auto-Target");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Target In View", "Keep Combat Target in View");
                 }
                 root.AddChild(comb);
             }
@@ -1640,11 +1711,13 @@ namespace Mag_ACClient.UI
             return el;
         }
 
-        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string tooltip)
+        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string defaultLabel, string tooltip)
         {
             var el = page.FindById(elementId);
             if (el != null)
             {
+                if (string.IsNullOrEmpty(el.Text) && !string.IsNullOrEmpty(defaultLabel))
+                    el.Text = defaultLabel;
                 if (string.IsNullOrEmpty(el.TooltipText))
                     el.TooltipText = tooltip;
                 el.Clicked = _ =>
@@ -1944,6 +2017,176 @@ namespace Mag_ACClient.UI
                 BookPageRequested?.Invoke(Book.BookId, next);
         }
 
+        public void JumpToBookPage(int pageIndex)
+        {
+            if (!Book.IsOpen || pageIndex < 0 || pageIndex >= Book.Pages.Count)
+                return;
+
+            var deletedCurrent = CommitBookPageIfDirty();
+            if (deletedCurrent && pageIndex >= Book.Pages.Count)
+                pageIndex = Math.Max(0, Book.Pages.Count - 1);
+
+            Book.CurrentPageIndex = pageIndex;
+            Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
+            Book.Dirty = false;
+            bookTextScroll = 0;
+            if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
+                BookPageRequested?.Invoke(Book.BookId, pageIndex);
+        }
+
+        public void ToggleBookPageDropdown()
+        {
+            if (bookPageMenuEl == null || !Book.IsOpen)
+                return;
+
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, bookPageMenuEl))
+            {
+                CloseDropdown();
+                return;
+            }
+
+            var entries = new List<DropdownEntry>(Math.Max(1, Book.Pages.Count));
+            for (var i = 0; i < Book.Pages.Count; i++)
+            {
+                var p = Book.Pages[i];
+                var secondary = !p.IgnoreAuthor && !string.IsNullOrWhiteSpace(p.AuthorName)
+                    ? $"- {p.AuthorName}"
+                    : p.Loaded && string.IsNullOrWhiteSpace(p.Text) ? "(blank)" : string.Empty;
+                entries.Add(new DropdownEntry($"Page {i + 1}", secondary, i, i == Book.CurrentPageIndex));
+            }
+            if (entries.Count == 0)
+                entries.Add(new DropdownEntry("Page 1", "(blank)", 0, true));
+
+            OpenDropdown(new ActiveDropdownState
+            {
+                Anchor = bookPageMenuEl,
+                Entries = entries,
+                OnSelected = JumpToBookPage,
+                RowHeight = 18,
+                MaxVisibleRows = 8,
+                RowBgTextureId = 0x06001276u,
+                BgColor = new UiColor(204, 184, 140, 250),
+                HoverBgColor = new UiColor(172, 146, 98, 250),
+                BorderColor = new UiColor(84, 64, 38, 255),
+                TextColor = new UiColor(30, 22, 14, 255),
+                OutlineColor = null,
+                FontId = bookPageNumEl?.FontId is > 0 ? bookPageNumEl.FontId : DefaultFontId
+            });
+        }
+
+        public void ToggleVendorCategoryDropdown()
+        {
+            if (vendorCategoryMenuEl == null || !Vendor.IsOpen)
+                return;
+
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, vendorCategoryMenuEl))
+            {
+                CloseDropdown();
+                return;
+            }
+
+            var filters = Vendor.GetAvailableCategoryFilters();
+            var entries = new List<DropdownEntry>(filters.Count);
+            for (var i = 0; i < filters.Count; i++)
+                entries.Add(new DropdownEntry(filters[i].Name, string.Empty, i, filters[i].Mask == Vendor.ActiveCategoryMask));
+
+            OpenDropdown(new ActiveDropdownState
+            {
+                Anchor = vendorCategoryMenuEl,
+                Entries = entries,
+                OnSelected = idx =>
+                {
+                    if (idx < 0 || idx >= filters.Count)
+                        return;
+                    Vendor.SetCategoryFilter(filters[idx].Mask, filters[idx].Name);
+                    vendorStockScroll = 0;
+                    var remaining = Vendor.GetFilteredStockItems();
+                    if (Vendor.SelectedStockIndex >= 0 && !remaining.Exists(r => r.StockIndex == Vendor.SelectedStockIndex))
+                        Vendor.SelectedStockIndex = remaining.Count > 0 ? remaining[0].StockIndex : -1;
+                },
+                RowHeight = 18,
+                MaxVisibleRows = 6,
+                RowBgTextureId = 0x060012B3u,
+                RowSelectedBgTextureId = 0x060012B4u,
+                BgColor = new UiColor(20, 42, 22, 245),
+                HoverBgColor = new UiColor(44, 88, 48, 245),
+                BorderColor = new UiColor(156, 138, 86, 255),
+                TextColor = UiColor.White,
+                OutlineColor = UiColor.Black,
+                FontId = vendorCategoryLabelEl?.FontId is > 0 ? vendorCategoryLabelEl.FontId : DefaultFontId
+            });
+        }
+
+        private void OpenDropdown(ActiveDropdownState dropdown)
+        {
+            CloseDropdown();
+            if (dropdown == null || dropdown.Anchor == null || dropdown.Entries == null || dropdown.Entries.Count == 0)
+                return;
+
+            activeDropdown = dropdown;
+            if (dropdown.Anchor.HasState(UiElement.StateSelected))
+                dropdown.Anchor.SetState(UiElement.StateSelected);
+            var selectedIdx = dropdown.Entries.FindIndex(e => e.Selected);
+            if (selectedIdx >= dropdown.MaxVisibleRows)
+                dropdown.ScrollOffset = Math.Clamp(selectedIdx - dropdown.MaxVisibleRows + 1, 0, Math.Max(0, dropdown.Entries.Count - dropdown.MaxVisibleRows));
+        }
+
+        public void CloseDropdown()
+        {
+            if (activeDropdown == null)
+                return;
+
+            var anchor = activeDropdown.Anchor;
+            activeDropdown = null;
+            if (anchor != null && anchor.HasState(UiElement.StateNormal))
+                anchor.SetState(UiElement.StateNormal);
+        }
+
+        private UiRect ComputeDropdownRect(ActiveDropdownState dropdown)
+        {
+            var anchor = dropdown.Anchor.Bounds;
+            var visRows = Math.Clamp(dropdown.Entries.Count, 1, dropdown.MaxVisibleRows);
+            var width = Math.Max(anchor.Width, 120);
+            var height = visRows * dropdown.RowHeight + 2;
+            var x = Math.Clamp(anchor.X, 0, Math.Max(0, viewportWidth - width));
+            var y = anchor.Bottom + height <= viewportHeight
+                ? anchor.Bottom
+                : Math.Max(0, anchor.Y - height);
+            return new UiRect(x, y, width, height);
+        }
+
+        private static bool TryGetDropdownRowAt(ActiveDropdownState dropdown, UiRect popupRect, int y, out int rowIdx)
+        {
+            rowIdx = -1;
+            if (dropdown == null || dropdown.Entries == null || dropdown.Entries.Count == 0 || dropdown.RowHeight <= 0)
+                return false;
+            if (y < popupRect.Y + 1 || y >= popupRect.Bottom - 1)
+                return false;
+
+            var visRows = Math.Clamp(dropdown.Entries.Count, 1, dropdown.MaxVisibleRows);
+            var visRow = (y - (popupRect.Y + 1)) / dropdown.RowHeight;
+            if (visRow < 0 || visRow >= visRows)
+                return false;
+
+            var idx = dropdown.ScrollOffset + visRow;
+            if (idx < 0 || idx >= dropdown.Entries.Count)
+                return false;
+
+            rowIdx = idx;
+            return true;
+        }
+
+        private static bool HitSlotOrRect(UiElement slot, UiRect fallbackRect, int x, int y, out UiRect rect)
+        {
+            if (slot != null)
+            {
+                rect = slot.Bounds;
+                return slot.Visible && rect.Contains(x, y);
+            }
+            rect = fallbackRect;
+            return !rect.IsEmpty && rect.Contains(x, y);
+        }
+
         public bool CommitBookPageIfDirty()
         {
             if (!Book.IsOpen || !Book.Dirty || !Book.CanEditCurrentPage)
@@ -1965,6 +2208,7 @@ namespace Mag_ACClient.UI
 
         public void SelectVendorTab(int tabIndex)
         {
+            CloseDropdown();
             Vendor.ActiveTab = Math.Clamp(tabIndex, 0, 2);
         }
 
@@ -1973,6 +2217,7 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen)
                 return;
 
+            CloseDropdown();
             if (confirmIfBasketsNonEmpty && (Vendor.BuyBasket.Count > 0 || Vendor.SellBasket.Count > 0))
             {
                 ShowLocalConfirmation("You still have items in your buy/sell lists. Leave this vendor?", accepted =>
@@ -1984,6 +2229,7 @@ namespace Mag_ACClient.UI
             }
 
             Vendor.Close();
+            lastVendorId = 0;
             VendorClosed?.Invoke();
         }
 
@@ -2067,9 +2313,18 @@ namespace Mag_ACClient.UI
             if (vendorStockListEl != null)
             {
                 vendorStockListEl.ClipChildren = true;
-                vendorStockListEl.CustomDraw = DrawVendorStockList;
-                vendorStockListEl.Scrolled = (_, delta) => vendorStockScroll = Math.Clamp(vendorStockScroll - delta, 0, Math.Max(0, Vendor.StockItems.Count - 1));
+                if (vendorStockListEl.Children.Count == 0)
+                    vendorStockListEl.CustomDraw = DrawVendorStockListFallback;
+                vendorStockListEl.Scrolled = (_, delta) => ScrollVendorStock(delta);
             }
+            vendorStockScrollEl = page.FindById(VendorStockScrollId);
+            BindHorizScrollbarArrows(vendorStockScrollEl, () => ScrollVendorStock(1), () => ScrollVendorStock(-1));
+
+            vendorCategoryMenuEl = page.FindById(VendorCategoryMenuId);
+            vendorCategoryLabelEl = vendorCategoryMenuEl?.FindById(VendorCategoryDisplayId);
+            if (vendorCategoryMenuEl != null)
+                vendorCategoryMenuEl.Clicked = _ => ToggleVendorCategoryDropdown();
+
             vendorSelectedNameEl = page.FindById(VendorSelectedNameId);
             vendorSelectedCostEl = page.FindById(VendorSelectedCostId);
             vendorBuyNowBtn = page.FindById(VendorBuyNowBtnId);
@@ -2083,16 +2338,19 @@ namespace Mag_ACClient.UI
             if (vendorBuyListEl != null)
             {
                 vendorBuyListEl.ClipChildren = true;
-                vendorBuyListEl.CustomDraw = DrawVendorBuyList;
-                vendorBuyListEl.Scrolled = (_, delta) => vendorBuyScroll = Math.Clamp(vendorBuyScroll - delta, 0, Math.Max(0, Vendor.BuyBasket.Count - 1));
+                if (vendorBuyListEl.Children.Count == 0)
+                    vendorBuyListEl.CustomDraw = DrawVendorBuyListFallback;
+                vendorBuyListEl.Scrolled = (_, delta) => ScrollVendorBuy(delta);
             }
+            vendorBuyScrollEl = page.FindById(VendorBuyScrollId);
+            BindHorizScrollbarArrows(vendorBuyScrollEl, () => ScrollVendorBuy(1), () => ScrollVendorBuy(-1));
             vendorBuyTotalEl = page.FindById(VendorBuyTotalId);
             vendorBuyPurseEl = page.FindById(VendorBuyPurseId);
 
-            BindClick(page, VendorBuyItemBtnId, ExecuteVendorBuySelectedBasketItem);
-            BindClick(page, VendorBuyAllBtnId, ExecuteVendorBuyAll);
-            BindClick(page, VendorBuyClearItemBtnId, ClearSelectedBuyBasketItem);
-            BindClick(page, VendorBuyClearListBtnId, () =>
+            vendorBuyItemBtn = BindClick(page, VendorBuyItemBtnId, ExecuteVendorBuySelectedBasketItem);
+            vendorBuyAllBtn = BindClick(page, VendorBuyAllBtnId, ExecuteVendorBuyAll);
+            vendorBuyClearItemBtn = BindClick(page, VendorBuyClearItemBtnId, ClearSelectedBuyBasketItem);
+            vendorBuyClearListBtn = BindClick(page, VendorBuyClearListBtnId, () =>
             {
                 Vendor.BuyBasket.Clear();
                 Vendor.SelectedBuyIndex = -1;
@@ -2102,16 +2360,19 @@ namespace Mag_ACClient.UI
             if (vendorSellListEl != null)
             {
                 vendorSellListEl.ClipChildren = true;
-                vendorSellListEl.CustomDraw = DrawVendorSellList;
-                vendorSellListEl.Scrolled = (_, delta) => vendorSellScroll = Math.Clamp(vendorSellScroll - delta, 0, Math.Max(0, Vendor.SellBasket.Count - 1));
+                if (vendorSellListEl.Children.Count == 0)
+                    vendorSellListEl.CustomDraw = DrawVendorSellListFallback;
+                vendorSellListEl.Scrolled = (_, delta) => ScrollVendorSell(delta);
             }
+            vendorSellScrollEl = page.FindById(VendorSellScrollId);
+            BindHorizScrollbarArrows(vendorSellScrollEl, () => ScrollVendorSell(1), () => ScrollVendorSell(-1));
             vendorSellTotalEl = page.FindById(VendorSellTotalId);
             vendorSellPurseEl = page.FindById(VendorSellPurseId);
 
-            BindClick(page, VendorSellItemBtnId, ExecuteVendorSellSelectedBasketItem);
-            BindClick(page, VendorSellAllBtnId, ExecuteVendorSellAll);
-            BindClick(page, VendorSellClearItemBtnId, ClearSelectedSellBasketItem);
-            BindClick(page, VendorSellClearListBtnId, () =>
+            vendorSellItemBtn = BindClick(page, VendorSellItemBtnId, ExecuteVendorSellSelectedBasketItem);
+            vendorSellAllBtn = BindClick(page, VendorSellAllBtnId, ExecuteVendorSellAll);
+            vendorSellClearItemBtn = BindClick(page, VendorSellClearItemBtnId, ClearSelectedSellBasketItem);
+            vendorSellClearListBtn = BindClick(page, VendorSellClearListBtnId, () =>
             {
                 Vendor.SellBasket.Clear();
                 Vendor.SelectedSellIndex = -1;
@@ -2119,13 +2380,47 @@ namespace Mag_ACClient.UI
             BindClick(page, VendorCloseBtnId, () => CloseVendor(confirmIfBasketsNonEmpty: true));
         }
 
+        private static void BindHorizScrollbarArrows(UiElement scrollEl, Action scrollLeft, Action scrollRight)
+        {
+            if (scrollEl == null)
+                return;
+
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : HorizScrollLeftBtnId;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : HorizScrollRightBtnId;
+            var leftBtn = scrollEl.FindById(decId);
+            if (leftBtn != null)
+                leftBtn.Clicked = _ => scrollLeft();
+            var rightBtn = scrollEl.FindById(incId);
+            if (rightBtn != null)
+                rightBtn.Clicked = _ => scrollRight();
+        }
+
+        private void ScrollVendorStock(int delta)
+        {
+            var count = Vendor.GetFilteredStockItems().Count;
+            var visible = vendorStockListEl != null && vendorStockListEl.Children.Count > 0 ? vendorStockListEl.Children.Count : 1;
+            vendorStockScroll = Math.Clamp(vendorStockScroll - delta, 0, Math.Max(0, count - visible));
+        }
+
+        private void ScrollVendorBuy(int delta)
+        {
+            var visible = vendorBuyListEl != null && vendorBuyListEl.Children.Count > 0 ? vendorBuyListEl.Children.Count : 1;
+            vendorBuyScroll = Math.Clamp(vendorBuyScroll - delta, 0, Math.Max(0, Vendor.BuyBasket.Count - visible));
+        }
+
+        private void ScrollVendorSell(int delta)
+        {
+            var visible = vendorSellListEl != null && vendorSellListEl.Children.Count > 0 ? vendorSellListEl.Children.Count : 1;
+            vendorSellScroll = Math.Clamp(vendorSellScroll - delta, 0, Math.Max(0, Vendor.SellBasket.Count - visible));
+        }
+
         private void BindTradeElements(UiElement trade)
         {
-            var partnerList = trade.FindById(TradePartnerListId);
-            if (partnerList != null)
-                partnerList.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
+            tradePartnerListEl = trade.FindById(TradePartnerListId);
+            if (tradePartnerListEl != null && tradePartnerListEl.Children.Count == 0)
+                tradePartnerListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.PartnerItems, el, list, clip);
             tradeSelfListEl = trade.FindById(TradeSelfListId);
-            if (tradeSelfListEl != null)
+            if (tradeSelfListEl != null && tradeSelfListEl.Children.Count == 0)
                 tradeSelfListEl.CustomDraw = (el, list, clip) => DrawItemStrip(Trade.SelfItems, el, list, clip);
 
             var acceptBtn = trade.FindById(TradeAcceptButtonId);
@@ -2159,11 +2454,12 @@ namespace Mag_ACClient.UI
                 };
         }
 
-        private static void BindClick(UiElement parent, uint elementId, Action action)
+        private static UiElement BindClick(UiElement parent, uint elementId, Action action)
         {
             var el = parent.FindById(elementId);
             if (el != null)
                 el.Clicked = _ => action();
+            return el;
         }
 
         private void ExecuteVendorBuySelectedStock()
@@ -2296,6 +2592,8 @@ namespace Mag_ACClient.UI
             {
                 for (var i = 0; i < subPages.Count; i++)
                     subPages[i].Visible = i == activeIdx;
+                for (var i = 0; i < tabButtons.Count; i++)
+                    SyncButtonSelected(tabButtons[i], i == activeIdx);
             }
 
             ShowSubTab(0);
@@ -2370,6 +2668,12 @@ namespace Mag_ACClient.UI
                     RespondToConfirmation(true);
                 else if (key == ChatEditKey.Escape)
                     RespondToConfirmation(false);
+                return true;
+            }
+
+            if (HasOpenDropdown && key == ChatEditKey.Escape)
+            {
+                CloseDropdown();
                 return true;
             }
 
@@ -2993,7 +3297,9 @@ namespace Mag_ACClient.UI
         private void ScrollSpellbar(int delta)
         {
             var count = GetDrawableSpellBar(ActiveSpellBarIndex).Count;
-            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset - delta, 0, Math.Max(0, count - 1));
+            var activeList = ActiveSpellBarIndex >= 0 && ActiveSpellBarIndex < spellbarTabLists.Length ? spellbarTabLists[ActiveSpellBarIndex] : null;
+            var visible = activeList != null && activeList.Children.Count > 0 ? activeList.Children.Count : 1;
+            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset - delta, 0, Math.Max(0, count - visible));
         }
 
         private static List<uint>[] CreateEmptySpellBars()
@@ -3206,6 +3512,8 @@ namespace Mag_ACClient.UI
         {
             if (HasActiveConfirmation)
                 return true;
+            if (activeDropdown != null && ComputeDropdownRect(activeDropdown).Contains(x, y))
+                return true;
 
             var hit = root.HitTest(x, y);
             return hit != null && hit != root;
@@ -3226,6 +3534,27 @@ namespace Mag_ACClient.UI
                 else if (noRect.Contains(x, y))
                     RespondToConfirmation(false);
                 return true;
+            }
+
+            if (activeDropdown != null)
+            {
+                var popupRect = ComputeDropdownRect(activeDropdown);
+                if (popupRect.Contains(x, y))
+                {
+                    if (TryGetDropdownRowAt(activeDropdown, popupRect, y, out var rowIdx))
+                    {
+                        var tag = activeDropdown.Entries[rowIdx].Tag;
+                        var cb = activeDropdown.OnSelected;
+                        CloseDropdown();
+                        cb?.Invoke(tag);
+                    }
+                    return true;
+                }
+
+                var clickedSameAnchor = activeDropdown.Anchor != null && activeDropdown.Anchor.Bounds.Contains(x, y);
+                CloseDropdown();
+                if (clickedSameAnchor)
+                    return true;
             }
 
             // Stack splitter slider interaction when a stack >= 2 is selected.
@@ -3269,71 +3598,74 @@ namespace Mag_ACClient.UI
             // Vendor stock / buy / sell list clicks & retail double-click buy/remove inside <ENVP> -> 0x10000062.
             if (envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
             {
-                foreach (var (rect, idx) in visibleVendorStockSlots)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        Vendor.SelectedStockIndex = idx;
-                        if (idx >= 0 && idx < Vendor.StockItems.Count)
+                if (Vendor.ActiveTab == 0)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         {
-                            var stockId = Vendor.StockItems[idx].ObjectId;
-                            var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= 0.45 && lastVendorStockClickId == stockId;
-                            lastVendorStockClickTime = isDouble ? -10.0 : hudElapsedSeconds;
-                            lastVendorStockClickId = stockId;
-                            if (isDouble)
-                                ExecuteVendorBuySelectedStock();
-                        }
-                        return true;
-                    }
-                foreach (var (rect, idx) in visibleVendorBuySlots)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        Vendor.SelectedBuyIndex = idx;
-                        if (idx >= 0 && idx < Vendor.BuyBasket.Count)
-                        {
-                            var entry = Vendor.BuyBasket[idx];
-                            var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= 0.45 && lastVendorBuyClickId == entry.ObjectId;
-                            lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
-                            lastVendorBuyClickId = entry.ObjectId;
-                            if (isDouble)
+                            BlurTextInputs();
+                            Vendor.SelectedStockIndex = idx;
+                            if (idx >= 0 && idx < Vendor.StockItems.Count)
                             {
-                                if (entry.Count > 1)
-                                    entry.Count--;
-                                else
-                                    ClearSelectedBuyBasketItem();
-                                AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                var stockId = Vendor.StockItems[idx].ObjectId;
+                                var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= 0.45 && lastVendorStockClickId == stockId;
+                                lastVendorStockClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorStockClickId = stockId;
+                                if (isDouble)
+                                    ExecuteVendorBuySelectedStock();
                             }
+                            return true;
                         }
-                        return true;
-                    }
-                foreach (var (rect, idx) in visibleVendorSellSlots)
-                    if (rect.Contains(x, y))
-                    {
-                        BlurTextInputs();
-                        Vendor.SelectedSellIndex = idx;
-                        if (idx >= 0 && idx < Vendor.SellBasket.Count)
+                if (Vendor.ActiveTab == 1)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         {
-                            var entry = Vendor.SellBasket[idx];
-                            var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= 0.45 && lastVendorSellClickId == entry.ObjectId;
-                            lastVendorSellClickTime = isDouble ? -10.0 : hudElapsedSeconds;
-                            lastVendorSellClickId = entry.ObjectId;
-                            if (isDouble)
+                            BlurTextInputs();
+                            Vendor.SelectedBuyIndex = idx;
+                            if (idx >= 0 && idx < Vendor.BuyBasket.Count)
                             {
-                                ClearSelectedSellBasketItem();
-                                AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                var entry = Vendor.BuyBasket[idx];
+                                var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= 0.45 && lastVendorBuyClickId == entry.ObjectId;
+                                lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorBuyClickId = entry.ObjectId;
+                                if (isDouble)
+                                {
+                                    if (entry.Count > 1)
+                                        entry.Count--;
+                                    else
+                                        ClearSelectedBuyBasketItem();
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                }
                             }
+                            return true;
                         }
-                        return true;
-                    }
+                if (Vendor.ActiveTab == 2)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
+                        {
+                            BlurTextInputs();
+                            Vendor.SelectedSellIndex = idx;
+                            if (idx >= 0 && idx < Vendor.SellBasket.Count)
+                            {
+                                var entry = Vendor.SellBasket[idx];
+                                var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= 0.45 && lastVendorSellClickId == entry.ObjectId;
+                                lastVendorSellClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastVendorSellClickId = entry.ObjectId;
+                                if (isDouble)
+                                {
+                                    ClearSelectedSellBasketItem();
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                }
+                            }
+                            return true;
+                        }
             }
 
             // Spellbar slot clicks / drags (<COMB> -> 0x10000061 -> 0x100000B6).
             if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
             {
-                foreach (var (rect, spellId, slotIdx) in visibleSpellbarSlots)
+                foreach (var (slot, fallbackRect, spellId, slotIdx) in visibleSpellbarSlots)
                 {
-                    if (!rect.Contains(x, y))
+                    if (!HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         continue;
 
                     ChatFocused = false;
@@ -3485,7 +3817,9 @@ namespace Mag_ACClient.UI
             for (var cur = hit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
-                    if (cur.HasPressedState && !IsTextInputElement(cur))
+                    if (!cur.Enabled || (cur.StateId == UiElement.StateDisabled && cur != buffsLampEl && cur != debuffsLampEl && cur != vitaeLampEl))
+                        return true;
+                    if (cur.HasPressedState && !IsTextInputElement(cur) && cur.Type != UiElement.MenuElementType)
                     {
                         RestoreHoverState();
                         pressedElement = cur;
@@ -3518,6 +3852,11 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
+            if (activeDropdown != null)
+            {
+                CloseDropdown();
+                return true;
+            }
             if (IsUseTargetMode)
             {
                 CancelUseTargetMode();
@@ -3539,8 +3878,8 @@ namespace Mag_ACClient.UI
                     SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
                     return true;
                 }
-                foreach (var (rect, spellId, _) in visibleSpellbarSlots)
-                    if (rect.Contains(x, y))
+                foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
+                    if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                     {
                         SpellRightClicked?.Invoke(spellId);
                         return true;
@@ -3719,6 +4058,17 @@ namespace Mag_ACClient.UI
             if (HasActiveConfirmation)
                 return;
 
+            if (activeDropdown != null)
+            {
+                var popupRect = ComputeDropdownRect(activeDropdown);
+                if (popupRect.Contains(x, y))
+                {
+                    activeDropdown.HoveredIndex = TryGetDropdownRowAt(activeDropdown, popupRect, y, out var rowIdx) ? rowIdx : -1;
+                    return;
+                }
+                activeDropdown.HoveredIndex = -1;
+            }
+
             var hit = root.HitTest(x, y);
             if (hit == root)
                 hit = null;
@@ -3770,6 +4120,17 @@ namespace Mag_ACClient.UI
 
         public bool HandleScroll(int x, int y, int delta)
         {
+            if (activeDropdown != null)
+            {
+                var popupRect = ComputeDropdownRect(activeDropdown);
+                if (popupRect.Contains(x, y))
+                {
+                    var maxScroll = Math.Max(0, activeDropdown.Entries.Count - activeDropdown.MaxVisibleRows);
+                    activeDropdown.ScrollOffset = Math.Clamp(activeDropdown.ScrollOffset - delta, 0, maxScroll);
+                    return true;
+                }
+            }
+
             var hit = root.HitTest(x, y);
             while (hit != null)
             {
@@ -3791,6 +4152,12 @@ namespace Mag_ACClient.UI
                     RespondToConfirmation(true);
                 else if (c == '\x1B')
                     RespondToConfirmation(false);
+                return true;
+            }
+
+            if (HasOpenDropdown && c == '\x1B')
+            {
+                CloseDropdown();
                 return true;
             }
 
@@ -3947,8 +4314,66 @@ namespace Mag_ACClient.UI
 
             if (HasActiveConfirmation)
                 DrawConfirmationModal(list, overlayFont, fullClip);
+            else if (activeDropdown != null)
+                DrawActiveDropdown(list, getTextureSize, ResolveFont, fullClip);
             else if (!string.IsNullOrEmpty(ActiveTooltipText))
                 DrawTooltip(list, overlayFont, fullClip);
+        }
+
+        private void DrawActiveDropdown(
+            UiDrawList list,
+            Func<uint, (int Width, int Height)> getTextureSize,
+            Func<uint, UiFont> resolveFont,
+            UiRect fullClip)
+        {
+            var dd = activeDropdown;
+            if (dd == null || dd.Anchor == null || dd.Entries == null || dd.Entries.Count == 0)
+                return;
+
+            var rect = ComputeDropdownRect(dd);
+            list.AddSolid(rect, dd.BgColor, fullClip);
+
+            var font = resolveFont(dd.FontId) ?? resolveFont(DefaultFontId);
+            var visRows = Math.Clamp(dd.Entries.Count, 1, dd.MaxVisibleRows);
+            var maxScroll = Math.Max(0, dd.Entries.Count - visRows);
+            dd.ScrollOffset = Math.Clamp(dd.ScrollOffset, 0, maxScroll);
+
+            var innerClip = new UiRect(rect.X + 1, rect.Y + 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)).Intersect(fullClip);
+            for (var i = 0; i < visRows; i++)
+            {
+                var idx = dd.ScrollOffset + i;
+                if (idx >= dd.Entries.Count)
+                    break;
+
+                var entry = dd.Entries[idx];
+                var rowRect = new UiRect(rect.X + 1, rect.Y + 1 + i * dd.RowHeight, Math.Max(0, rect.Width - 2), dd.RowHeight);
+                var highlight = idx == dd.HoveredIndex || entry.Selected;
+                var bgTex = highlight && dd.RowSelectedBgTextureId != 0 ? dd.RowSelectedBgTextureId : dd.RowBgTextureId;
+                if (bgTex != 0)
+                {
+                    var (tw, th) = getTextureSize(bgTex);
+                    if (tw > 0 && th > 0)
+                        list.AddNativeTiled(bgTex, tw, th, rowRect, UiColor.White, innerClip);
+                }
+                if (highlight && dd.RowSelectedBgTextureId == 0)
+                    list.AddSolid(rowRect, dd.HoverBgColor, innerClip);
+
+                if (font != null)
+                {
+                    var textY = rowRect.Y + Math.Max(0, (rowRect.Height - font.LineHeight) / 2);
+                    var availW = Math.Max(0, rowRect.Width - 10);
+                    font.EmitText(list, entry.Label, rowRect.X + 6, textY, availW, dd.TextColor, dd.OutlineColor, innerClip, oneLine: true);
+                    if (!string.IsNullOrEmpty(entry.SecondaryLabel))
+                        font.EmitText(list, entry.SecondaryLabel, rowRect.X + 6, textY, availW, dd.TextColor, dd.OutlineColor, innerClip, horizontalJustification: 3u, oneLine: true);
+                }
+            }
+
+            // Draw crisp 1px popup border matching retail dropdown chrome.
+            var bc = dd.BorderColor;
+            list.AddSolid(new UiRect(rect.X, rect.Y, rect.Width, 1), bc, fullClip);
+            list.AddSolid(new UiRect(rect.X, rect.Bottom - 1, rect.Width, 1), bc, fullClip);
+            list.AddSolid(new UiRect(rect.X, rect.Y, 1, rect.Height), bc, fullClip);
+            list.AddSolid(new UiRect(rect.Right - 1, rect.Y, 1, rect.Height), bc, fullClip);
         }
 
         private void DrawDraggedSpellOverlay(UiDrawList list, UiRect fullClip)
@@ -4279,19 +4704,21 @@ namespace Mag_ACClient.UI
                     ? $"- {page.AuthorName}"
                     : string.Empty;
             }
-            if (bookPrevBtn != null)
+            if (bookPrevBtn != null && !ReferenceEquals(pressedElement, bookPrevBtn))
             {
                 var state = Book.IsOpen && Book.CurrentPageIndex > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (bookPrevBtn.HasState(state))
                     bookPrevBtn.SetState(state);
             }
-            if (bookNextBtn != null)
+            if (bookNextBtn != null && !ReferenceEquals(pressedElement, bookNextBtn))
             {
                 var canAdvance = Book.IsOpen && (Book.CurrentPageIndex + 1 < Book.Pages.Count || Book.CanAddPage);
                 var state = canAdvance ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (bookNextBtn.HasState(state))
                     bookNextBtn.SetState(state);
             }
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, bookPageMenuEl) && (!Book.IsOpen || !ShowPanelsDock || ActiveTab != HudPanelTab.Book))
+                CloseDropdown();
         }
 
         private void SyncTradeElements()
@@ -4312,8 +4739,35 @@ namespace Mag_ACClient.UI
             var selfTotal = tradePanel.FindById(TradeSelfTotalId);
             if (selfTotal != null)
                 selfTotal.Text = $"Total Items: {Trade.SelfItems.Count}";
-            tradePanel.FindById(TradeAcceptButtonId)?.SetState(Trade.TradeButtonState);
+            var acceptBtn = tradePanel.FindById(TradeAcceptButtonId);
+            if (acceptBtn != null && !ReferenceEquals(pressedElement, acceptBtn))
+                acceptBtn.SetState(Trade.TradeButtonState);
             tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
+
+            PopulateTradeSlots(tradePartnerListEl, Trade.PartnerItems);
+            PopulateTradeSlots(tradeSelfListEl, Trade.SelfItems);
+        }
+
+        private void PopulateTradeSlots(UiElement listEl, List<HudItemEntry> items)
+        {
+            if (listEl == null || listEl.Children.Count == 0)
+                return;
+
+            for (var s = 0; s < listEl.Children.Count; s++)
+            {
+                var slot = listEl.Children[s];
+                if (s < items.Count)
+                {
+                    var item = items[s];
+                    UiElement.SetItemSlotContent(
+                        slot,
+                        ResolveIcon(item.Icon),
+                        stackCount: item.StackCount,
+                        tooltip: FormatItemTooltip(item));
+                }
+                else
+                    UiElement.ResetItemSlotEmpty(slot);
+            }
         }
 
         // CustomDM hunger-ticks patch (0x80AC80): moves element 0x10000700 along each vital meter to clamp(pool/1000) * (meterW - tickW).
@@ -4549,6 +5003,8 @@ namespace Mag_ACClient.UI
                 SyncVendorElements();
                 return;
             }
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, vendorCategoryMenuEl))
+                CloseDropdown();
             if (!showGround)
                 return;
             var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
@@ -4810,6 +5266,40 @@ namespace Mag_ACClient.UI
                 SyncButtonSelected(spellbarTabButtons[i], active);
                 if (spellbarTabPages[i] != null)
                     spellbarTabPages[i].Visible = active;
+                if (spellbarTabScrolls[i] != null)
+                    spellbarTabScrolls[i].Visible = active;
+            }
+
+            // Populate active spellbar's real UIElement_ItemList child slots (0x10000341) so background grid, spell icons, selection ring, and 1..9 numerals render cleanly.
+            var activeList = ActiveSpellBarIndex >= 0 && ActiveSpellBarIndex < spellbarTabLists.Length ? spellbarTabLists[ActiveSpellBarIndex] : null;
+            if (activeList != null && activeList.Children.Count > 0)
+            {
+                var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+                var slotCount = activeList.Children.Count;
+                spellbarScrollOffset = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, drawable.Count - slotCount));
+                for (var s = 0; s < slotCount; s++)
+                {
+                    var slot = activeList.Children[s];
+                    var idx = spellbarScrollOffset + s;
+                    if (idx < drawable.Count)
+                    {
+                        var spellId = drawable[idx];
+                        var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
+                        var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == ActiveSpellBarIndex && activeSpellDrag.Value.SourceSlotIndex == idx;
+                        var isSelected = !EndowmentSelected && (SelectedSpellBarSpellId & 0xFFFFu) == (spellId & 0xFFFFu);
+                        var tip = entry == null ? null : entry.ManaCost > 0 ? $"{entry.Name} ({entry.ManaCost} Mana)" : entry.Name;
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            entry?.IconId ?? 0u,
+                            selected: isSelected,
+                            ghosted: isDragged,
+                            shortcutNumeral: idx < 9 ? idx + 1 : 0,
+                            tooltip: tip);
+                        visibleSpellbarSlots.Add((slot, default, spellId, idx));
+                    }
+                    else
+                        UiElement.ResetItemSlotEmpty(slot);
+                }
             }
 
             if (spellcastingEndowmentEl != null)
@@ -4976,8 +5466,8 @@ namespace Mag_ACClient.UI
 
         private string ResolveDynamicTooltip(int x, int y)
         {
-            foreach (var (rect, spellId, _) in visibleSpellbarSlots)
-                if (rect.Contains(x, y) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
+            foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
+                if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                     return sb.ManaCost > 0 ? $"{sb.Name} ({sb.ManaCost} Mana)" : sb.Name;
 
             foreach (var (rect, spellId) in visibleSpellbookRows)
@@ -5047,8 +5537,8 @@ namespace Mag_ACClient.UI
                         return;
                     }
 
-                foreach (var (rect, _, slotIdx) in visibleSpellbarSlots)
-                    if (rect.Contains(x, y))
+                foreach (var (slot, fallbackRect, _, slotIdx) in visibleSpellbarSlots)
+                    if (HitSlotOrRect(slot, fallbackRect, x, y, out var rect))
                     {
                         if (!payload.FromSpellbar && spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == baseId))
                             return;
@@ -5084,10 +5574,19 @@ namespace Mag_ACClient.UI
                 }
         }
 
-        private static void SyncButtonSelected(UiElement el, bool selected)
+        private void SyncButtonSelected(UiElement el, bool selected)
         {
-            if (el == null)
+            if (el == null || ReferenceEquals(pressedElement, el))
                 return;
+
+            if (el.HasState(UiElement.StateTabSelected) || el.HasState(UiElement.StateTabUnselected))
+            {
+                var tabState = selected ? UiElement.StateTabSelected : UiElement.StateTabUnselected;
+                if (el.HasState(tabState))
+                    el.SetState(tabState);
+                return;
+            }
+
             var state = selected ? UiElement.StateSelected : UiElement.StateNormal;
             if (el.HasState(state))
                 el.SetState(state);
@@ -5589,7 +6088,7 @@ namespace Mag_ACClient.UI
 
                 var clipped = dest.Intersect(clip);
                 if (!clipped.IsEmpty)
-                    visibleSpellbarSlots.Add((clipped, spellId, i));
+                    visibleSpellbarSlots.Add((null, clipped, spellId, i));
                 x += Step;
             }
         }
@@ -5638,6 +6137,24 @@ namespace Mag_ACClient.UI
 
         private void SyncVendorElements()
         {
+            if (!Vendor.IsOpen)
+            {
+                if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, vendorCategoryMenuEl))
+                    CloseDropdown();
+                return;
+            }
+
+            if (lastVendorId != Vendor.VendorId)
+            {
+                if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, vendorCategoryMenuEl))
+                    CloseDropdown();
+                lastVendorId = Vendor.VendorId;
+                Vendor.SetCategoryFilter(0u, "All Items");
+                vendorStockScroll = 0;
+                vendorBuyScroll = 0;
+                vendorSellScroll = 0;
+            }
+
             if (vendorPageItems != null)
                 vendorPageItems.Visible = Vendor.ActiveTab == 0;
             if (vendorPageBuying != null)
@@ -5649,7 +6166,90 @@ namespace Mag_ACClient.UI
             SyncButtonSelected(vendorTabBuyingBtn, Vendor.ActiveTab == 1);
             SyncButtonSelected(vendorTabSellingBtn, Vendor.ActiveTab == 2);
 
+            if (vendorCategoryLabelEl != null)
+                vendorCategoryLabelEl.Text = Vendor.ActiveCategoryName;
+
             var currencyLabel = Vendor.UsesAlternateCurrency && !string.IsNullOrEmpty(Vendor.CurrencyName) ? Vendor.CurrencyName : "pyreals";
+            var filteredStock = Vendor.GetFilteredStockItems();
+            if (vendorStockListEl != null && vendorStockListEl.Children.Count > 0)
+            {
+                var slotCount = vendorStockListEl.Children.Count;
+                vendorStockScroll = Math.Clamp(vendorStockScroll, 0, Math.Max(0, filteredStock.Count - slotCount));
+                for (var s = 0; s < slotCount; s++)
+                {
+                    var slot = vendorStockListEl.Children[s];
+                    var idx = vendorStockScroll + s;
+                    if (idx < filteredStock.Count)
+                    {
+                        var (item, stockIdx) = filteredStock[idx];
+                        var price = Vendor.GetStockUnitPrice(item);
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(item.Icon),
+                            selected: stockIdx == Vendor.SelectedStockIndex,
+                            stackCount: item.StockAmount > 1 ? item.StockAmount : 0,
+                            tooltip: $"{item.Name} ({price:N0} {currencyLabel})");
+                        if (Vendor.ActiveTab == 0)
+                            visibleVendorStockSlots.Add((slot, default, stockIdx));
+                    }
+                    else
+                        UiElement.ResetItemSlotEmpty(slot);
+                }
+                SyncHorizScrollbar(vendorStockScrollEl, vendorStockScroll, slotCount, filteredStock.Count);
+            }
+
+            if (vendorBuyListEl != null && vendorBuyListEl.Children.Count > 0)
+            {
+                var slotCount = vendorBuyListEl.Children.Count;
+                vendorBuyScroll = Math.Clamp(vendorBuyScroll, 0, Math.Max(0, Vendor.BuyBasket.Count - slotCount));
+                for (var s = 0; s < slotCount; s++)
+                {
+                    var slot = vendorBuyListEl.Children[s];
+                    var idx = vendorBuyScroll + s;
+                    if (idx < Vendor.BuyBasket.Count)
+                    {
+                        var entry = Vendor.BuyBasket[idx];
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(entry.Icon),
+                            selected: idx == Vendor.SelectedBuyIndex,
+                            stackCount: entry.Count,
+                            tooltip: entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
+                        if (Vendor.ActiveTab == 1)
+                            visibleVendorBuySlots.Add((slot, default, idx));
+                    }
+                    else
+                        UiElement.ResetItemSlotEmpty(slot);
+                }
+                SyncHorizScrollbar(vendorBuyScrollEl, vendorBuyScroll, slotCount, Vendor.BuyBasket.Count);
+            }
+
+            if (vendorSellListEl != null && vendorSellListEl.Children.Count > 0)
+            {
+                var slotCount = vendorSellListEl.Children.Count;
+                vendorSellScroll = Math.Clamp(vendorSellScroll, 0, Math.Max(0, Vendor.SellBasket.Count - slotCount));
+                for (var s = 0; s < slotCount; s++)
+                {
+                    var slot = vendorSellListEl.Children[s];
+                    var idx = vendorSellScroll + s;
+                    if (idx < Vendor.SellBasket.Count)
+                    {
+                        var entry = Vendor.SellBasket[idx];
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(entry.Icon),
+                            selected: idx == Vendor.SelectedSellIndex,
+                            stackCount: entry.Count,
+                            tooltip: entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
+                        if (Vendor.ActiveTab == 2)
+                            visibleVendorSellSlots.Add((slot, default, idx));
+                    }
+                    else
+                        UiElement.ResetItemSlotEmpty(slot);
+                }
+                SyncHorizScrollbar(vendorSellScrollEl, vendorSellScroll, slotCount, Vendor.SellBasket.Count);
+            }
+
             var selStock = Vendor.SelectedStockIndex >= 0 && Vendor.SelectedStockIndex < Vendor.StockItems.Count
                 ? Vendor.StockItems[Vendor.SelectedStockIndex]
                 : null;
@@ -5657,10 +6257,20 @@ namespace Mag_ACClient.UI
                 vendorSelectedNameEl.Text = selStock?.Name ?? string.Empty;
             if (vendorSelectedCostEl != null)
                 vendorSelectedCostEl.Text = selStock != null ? $"{Vendor.GetStockUnitPrice(selStock):N0} {currencyLabel}" : string.Empty;
-            if (vendorBuyNowBtn != null)
-                vendorBuyNowBtn.SetState(selStock != null ? UiElement.StateNormal : UiElement.StateDisabled);
-            if (vendorAddToBuyBtn != null)
-                vendorAddToBuyBtn.SetState(selStock != null ? UiElement.StateNormal : UiElement.StateDisabled);
+            SyncButtonEnabled(vendorBuyNowBtn, selStock != null);
+            SyncButtonEnabled(vendorAddToBuyBtn, selStock != null);
+
+            var hasSelBuy = Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count;
+            SyncButtonEnabled(vendorBuyItemBtn, hasSelBuy);
+            SyncButtonEnabled(vendorBuyAllBtn, Vendor.BuyBasket.Count > 0);
+            SyncButtonEnabled(vendorBuyClearItemBtn, hasSelBuy);
+            SyncButtonEnabled(vendorBuyClearListBtn, Vendor.BuyBasket.Count > 0);
+
+            var hasSelSell = Vendor.SelectedSellIndex >= 0 && Vendor.SelectedSellIndex < Vendor.SellBasket.Count;
+            SyncButtonEnabled(vendorSellItemBtn, hasSelSell);
+            SyncButtonEnabled(vendorSellAllBtn, Vendor.SellBasket.Count > 0);
+            SyncButtonEnabled(vendorSellClearItemBtn, hasSelSell);
+            SyncButtonEnabled(vendorSellClearListBtn, Vendor.SellBasket.Count > 0);
 
             var buyCount = 0;
             foreach (var b in Vendor.BuyBasket)
@@ -5685,19 +6295,65 @@ namespace Mag_ACClient.UI
                 vendorSellPurseEl.Text = $"You have {Vendor.PlayerPyreals:N0} pyreals.";
         }
 
-        private void DrawVendorStockList(UiElement el, UiDrawList list, UiRect clip)
+        private void SyncButtonEnabled(UiElement btn, bool enabled)
+        {
+            if (btn == null || ReferenceEquals(pressedElement, btn))
+                return;
+
+            var state = enabled ? UiElement.StateNormal : UiElement.StateDisabled;
+            if (btn.HasState(state))
+                btn.SetState(state);
+        }
+
+        private static void SyncHorizScrollbar(UiElement scrollEl, int scrollOffset, int visibleCount, int totalCount)
+        {
+            if (scrollEl == null)
+                return;
+
+            var overflow = totalCount > visibleCount && visibleCount > 0;
+            scrollEl.Visible = overflow;
+            if (!overflow)
+                return;
+
+            var thumb = scrollEl.FindById(ScrollThumbId);
+            if (thumb == null)
+                return;
+
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : HorizScrollLeftBtnId;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : HorizScrollRightBtnId;
+            var leftBtn = scrollEl.FindById(decId);
+            var rightBtn = scrollEl.FindById(incId);
+            var leftW = leftBtn?.AuthoredWidth ?? 16;
+            var rightW = rightBtn?.AuthoredWidth ?? 16;
+            var trackW = Math.Max(0, scrollEl.AuthoredWidth - leftW - rightW);
+            if (trackW <= 0)
+            {
+                thumb.Visible = false;
+                return;
+            }
+            thumb.Visible = true;
+            var minThumb = Math.Min(16, trackW);
+            var thumbW = Math.Clamp((int)MathF.Round(trackW * (visibleCount / (float)totalCount)), minThumb, trackW);
+            var maxScroll = Math.Max(1, totalCount - visibleCount);
+            var frac = Math.Clamp(scrollOffset / (float)maxScroll, 0f, 1f);
+            thumb.ResizeAuthored(thumbW, thumb.AuthoredHeight);
+            thumb.AuthoredX = leftW + (int)MathF.Round((trackW - thumbW) * frac);
+        }
+
+        private void DrawVendorStockListFallback(UiElement el, UiDrawList list, UiRect clip)
         {
             const int Slot = 32;
             const int Step = 34;
-            var start = Math.Clamp(vendorStockScroll, 0, Math.Max(0, Vendor.StockItems.Count - 1));
+            var filtered = Vendor.GetFilteredStockItems();
+            var start = Math.Clamp(vendorStockScroll, 0, Math.Max(0, filtered.Count - 1));
             var x = el.Bounds.X + 2;
             var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
             var font = currentFontResolver?.Invoke(DefaultFontId);
-            for (var i = start; i < Vendor.StockItems.Count; i++)
+            for (var i = start; i < filtered.Count; i++)
             {
                 if (x + Slot > el.Bounds.Right)
                     break;
-                var item = Vendor.StockItems[i];
+                var (item, stockIdx) = filtered[i];
                 var dest = new UiRect(x, y, Slot, Slot);
                 var texId = ResolveIcon(item.Icon);
                 if (texId != 0)
@@ -5706,26 +6362,26 @@ namespace Mag_ACClient.UI
                     list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
                 if (item.StockAmount > 1 && font != null)
                     font.EmitText(list, item.StockAmount.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
-                if (i == Vendor.SelectedStockIndex)
+                if (stockIdx == Vendor.SelectedStockIndex)
                     list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 var clipped = dest.Intersect(clip);
                 if (!clipped.IsEmpty)
-                    visibleVendorStockSlots.Add((clipped, i));
+                    visibleVendorStockSlots.Add((null, clipped, stockIdx));
                 x += Step;
             }
         }
 
-        private void DrawVendorBuyList(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketList(Vendor.BuyBasket, Vendor.SelectedBuyIndex, vendorBuyScroll, visibleVendorBuySlots, el, list, clip);
+        private void DrawVendorBuyListFallback(UiElement el, UiDrawList list, UiRect clip) =>
+            DrawVendorBasketListFallback(Vendor.BuyBasket, Vendor.SelectedBuyIndex, vendorBuyScroll, visibleVendorBuySlots, el, list, clip);
 
-        private void DrawVendorSellList(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketList(Vendor.SellBasket, Vendor.SelectedSellIndex, vendorSellScroll, visibleVendorSellSlots, el, list, clip);
+        private void DrawVendorSellListFallback(UiElement el, UiDrawList list, UiRect clip) =>
+            DrawVendorBasketListFallback(Vendor.SellBasket, Vendor.SelectedSellIndex, vendorSellScroll, visibleVendorSellSlots, el, list, clip);
 
-        private void DrawVendorBasketList(
+        private void DrawVendorBasketListFallback(
             List<VendorBasketEntry> basket,
             int selectedIndex,
             int scroll,
-            List<(UiRect Rect, int Index)> hits,
+            List<(UiElement Slot, UiRect FallbackRect, int Index)> hits,
             UiElement el,
             UiDrawList list,
             UiRect clip)
@@ -5753,7 +6409,7 @@ namespace Mag_ACClient.UI
                     list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 var clipped = dest.Intersect(clip);
                 if (!clipped.IsEmpty)
-                    hits.Add((clipped, i));
+                    hits.Add((null, clipped, i));
                 x += Step;
             }
         }

@@ -950,6 +950,12 @@ void main()
                     return;
                 }
 
+                if (options.Hud != null && options.Hud.HasOpenDropdown)
+                {
+                    options.Hud.CloseDropdown();
+                    return;
+                }
+
                 cancelJumpPending = true;
                 autoRun = false;
                 options.OnCancelAttack?.Invoke();

@@ -604,5 +604,169 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.MagicInvalidSpellType));
             Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.None));
         }
+
+        [TestMethod]
+        public void RetailHud_Pass2_DeepInheritanceNumeralsTabsDropdownsRealSlotsAndCombatLabels()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            Assert.IsTrue(hud.RetailLayoutsLoaded);
+            hud.Layout(1280, 720);
+            var drawList = new UiDrawList();
+
+            // 1. Hotbar occupied shortcut slots use DAT numeral sprite textures (0x0600109E..0x060010A0 from 0x10000346), never "0" (0x0600109D) or text.
+            hud.SetToolbarShortcuts(new[]
+            {
+                new HudShortcutEntry { SlotIndex = 0, ObjectId = 0x80001001u, Name = "Sword" },
+                new HudShortcutEntry { SlotIndex = 1, ObjectId = 0x80001002u, Name = "Shield" },
+                new HudShortcutEntry { SlotIndex = 2, ObjectId = 0x80001003u, Name = "Potion" }
+            });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            uint[] expectedNumerals = { 0x0600109Eu, 0x0600109Fu, 0x060010A0u };
+            for (var i = 0; i < 3; i++)
+            {
+                var slot = hud.FindElement(0x100001A7u + (uint)i).Children[0];
+                var numeral = slot.FindById(UiElement.ItemSlotNumeralId);
+                Assert.IsTrue(numeral.Visible);
+                Assert.AreEqual(expectedNumerals[i], numeral.ImageTextureId);
+                Assert.IsNull(numeral.Text);
+            }
+
+            // 2. Vendor deep inheritance (Buy button centered + pressed state preserved across frames), tabs 0x0B/0x0C, real ItemList slots, scrollbar overflow, and Category dropdown.
+            hud.Vendor.VendorId = 0x70005555u;
+            hud.Vendor.VendorName = "Armorer";
+            hud.Vendor.SellRate = 1.25f;
+            hud.Vendor.BuyRate = 0.8f;
+            hud.Vendor.PlayerPyreals = 50000;
+            for (var i = 0; i < 18; i++)
+                hud.Vendor.StockItems.Add(new VendorStockItem
+                {
+                    ObjectId = 0x8000A000u + (uint)i,
+                    Name = i < 2 ? $"Steel Blade {i}" : $"Leather Helm {i}",
+                    UnitValue = 100 + i * 10,
+                    StockAmount = 5,
+                    MaxStackSize = 25,
+                    ItemType = i < 2 ? ItemType.MeleeWeapon : ItemType.Armor
+                });
+            hud.Vendor.SelectedStockIndex = 0;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            var buyNowBtn = hud.FindElement(0x100000C2u);
+            Assert.AreEqual(1u, buyNowBtn.Type);
+            Assert.AreEqual(1u, buyNowBtn.HorizontalJustification);
+            Assert.AreEqual(1u, buyNowBtn.VerticalJustification);
+            Assert.IsTrue(buyNowBtn.HasPressedState);
+
+            // Pressing Buy button keeps StatePressed (0x3) + 1px pressed margin across BuildDrawList frames, and restores margins on MouseUp.
+            hud.HandleMouseDown(buyNowBtn.Bounds.X + 8, buyNowBtn.Bounds.Y + 8);
+            Assert.AreEqual(UiElement.StatePressed, buyNowBtn.StateId);
+            Assert.AreEqual(1, buyNowBtn.MarginLeft);
+            Assert.AreEqual(1, buyNowBtn.MarginTop);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StatePressed, buyNowBtn.StateId);
+            hud.HandleMouseUp();
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StateNormal, buyNowBtn.StateId);
+            Assert.AreEqual(0, buyNowBtn.MarginLeft);
+            Assert.AreEqual(0, buyNowBtn.MarginTop);
+
+            // Vendor tabs use retail states 0x0C (selected) and 0x0B (unselected) with tab art textures.
+            var tabItems = hud.FindElement(0x100000B9u);
+            var tabBuying = hud.FindElement(0x100000BAu);
+            Assert.AreEqual(UiElement.StateTabSelected, tabItems.StateId);
+            Assert.AreEqual(0x06005F11u, tabItems.ImageTextureId);
+            Assert.AreEqual(UiElement.StateTabUnselected, tabBuying.StateId);
+            Assert.AreEqual(0x06005F12u, tabBuying.ImageTextureId);
+
+            // Real Vendor stock slots are populated (not empty) and horizontal scrollbar 0x100000BE shows on overflow (18 > 15 slots).
+            var stockList = hud.FindElement(0x100000BDu);
+            Assert.IsTrue(stockList.Children.Count >= 15);
+            Assert.IsNull(stockList.CustomDraw);
+            var stockScroll = hud.FindElement(0x100000BEu);
+            Assert.IsTrue(stockScroll.Visible);
+
+            // Vendor category dropdown displays "All Items", opens on click, and filters stock to "Armor" (16 items).
+            var catMenu = hud.FindElement(0x100000BFu);
+            var catLabel = catMenu.FindById(0x1000034Du);
+            Assert.AreEqual("All Items", catLabel.Text);
+            hud.HandleMouseDown(catMenu.Bounds.X + 8, catMenu.Bounds.Y + 8);
+            Assert.IsTrue(hud.HasOpenDropdown);
+            Assert.AreEqual(UiElement.StateSelected, catMenu.StateId);
+            // Entries are: [0]="All Items", [1]="Armor", [2]="Weapons". Click row 1 ("Armor").
+            var armorRowY = catMenu.Bounds.Bottom + 1 + 18 + 9;
+            if (catMenu.Bounds.Bottom + 3 * 18 + 2 > 720)
+                armorRowY = catMenu.Bounds.Y - (3 * 18 + 2) + 1 + 18 + 9;
+            hud.HandleMouseDown(catMenu.Bounds.X + 12, armorRowY);
+            Assert.IsFalse(hud.HasOpenDropdown);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("Armor", catLabel.Text);
+            Assert.AreEqual(16, hud.Vendor.GetFilteredStockItems().Count);
+            hud.CloseVendor(confirmIfBasketsNonEmpty: false);
+
+            // 3. Book page dropdown opens, lists all pages, and jumps directly to clicked page.
+            int requestedPage = -1;
+            hud.BookPageRequested = (_, p) => requestedPage = p;
+            hud.OpenBook(0x80003333u, "Chronicle", maxPages: 10, maxCharsPerPage: 1000, playerId: 0x50000001u, new[]
+            {
+                new BookPageEntry { AuthorId = 0x50000001u, AuthorName = "Scribe", Text = "Page one", Loaded = true },
+                new BookPageEntry { AuthorId = 0x50000001u, AuthorName = "Scribe", Text = "Page two", Loaded = true },
+                new BookPageEntry { AuthorId = 0x50000001u, AuthorName = "Scribe", Text = null, Loaded = false }
+            });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var bookMenu = hud.FindElement(0x10000470u);
+            hud.HandleMouseDown(bookMenu.Bounds.X + 12, bookMenu.Bounds.Y + 6);
+            Assert.IsTrue(hud.HasOpenDropdown);
+            var popupH = 3 * 18 + 2;
+            var popupTop = bookMenu.Bounds.Bottom + popupH <= 720 ? bookMenu.Bounds.Bottom : Math.Max(0, bookMenu.Bounds.Y - popupH);
+            // Click row 2 (Page 3).
+            hud.HandleMouseDown(bookMenu.Bounds.X + 12, popupTop + 1 + 2 * 18 + 9);
+            Assert.IsFalse(hud.HasOpenDropdown);
+            Assert.AreEqual(2, hud.Book.CurrentPageIndex);
+            Assert.AreEqual(2, requestedPage);
+
+            // 4. Spellcasting UI: populated 0x10000341 background grid slots, 0x0B/0x0C tabs, visible scroll arrows with left arrow at X=0, and Cast button 3-slice art.
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1u, Name = "Strength Self I", IconId = 0x0600137Au, ManaCost = 15, School = MagicSchool.CreatureEnchantment, Level = 1 }
+            });
+            hud.SetSpellBars(new[] { new uint[] { 1u } });
+            hud.CurrentCombatMode = CombatMode.Magic;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+
+            var spellTab1 = hud.FindElement(0x100000A3u);
+            var spellTab2 = hud.FindElement(0x100000A4u);
+            Assert.AreEqual(UiElement.StateTabSelected, spellTab1.StateId);
+            Assert.AreEqual(0x06005EB8u, spellTab1.ImageTextureId);
+            Assert.AreEqual(UiElement.StateTabUnselected, spellTab2.StateId);
+            Assert.AreEqual(0x06005EB9u, spellTab2.ImageTextureId);
+
+            var spellPage0 = hud.FindElement(0x100000AAu);
+            var spellList = spellPage0.FindById(0x100000B6u);
+            Assert.IsTrue(spellList.Children.Count >= 10);
+            Assert.AreEqual(0x06001A97u, spellList.Children[1].ImageTextureId);
+            var firstSpellNumeral = spellList.Children[0].FindById(UiElement.ItemSlotNumeralId);
+            Assert.IsTrue(firstSpellNumeral.Visible);
+            Assert.AreEqual(0x060019EDu, firstSpellNumeral.ImageTextureId);
+
+            var spellScroll = spellPage0.FindById(0x100000B5u);
+            Assert.IsTrue(spellScroll.Visible);
+            var spellLeftArrow = spellScroll.FindById(0x10000072u);
+            var spellRightArrow = spellScroll.FindById(0x10000071u);
+            Assert.AreEqual(0, spellLeftArrow.AuthoredX);
+            Assert.AreEqual(spellScroll.AuthoredWidth - spellRightArrow.AuthoredWidth, spellRightArrow.AuthoredX);
+
+            var castBtn = hud.FindElement(0x100000B2u);
+            Assert.AreEqual(3, castBtn.Children.Count);
+
+            // 5. Combat window checkboxes have all three retail labels.
+            hud.CurrentCombatMode = CombatMode.Melee;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("Repeat Attacks", hud.FindElement(0x10000053u).Text);
+            Assert.AreEqual("Auto Target", hud.FindElement(0x10000054u).Text);
+            Assert.AreEqual("Target In View", hud.FindElement(0x10000055u).Text);
+        }
     }
 }

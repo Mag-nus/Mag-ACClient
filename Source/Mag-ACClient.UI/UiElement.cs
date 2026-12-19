@@ -20,7 +20,11 @@ namespace Mag_ACClient.UI
         public const uint StateSelected = 6u;
         public const uint StateSelectedHover = 7u;
         public const uint StateSelectedPressed = 8u;
+        public const uint StateTabUnselected = 0xBu;
+        public const uint StateTabSelected = 0xCu;
         public const uint StateDisabled = 0xDu;
+        public const uint MenuElementType = 6u;
+        public const uint ScrollbarElementType = 11u;
         public const uint ItemListElementType = 0x10000031u;
         public const uint LayoutItemSlot = 0x21000037u;
         public const uint ItemSlotEmptyState = 0x1000001Cu;
@@ -35,6 +39,10 @@ namespace Mag_ACClient.UI
         public const uint ItemSlotOpenContainerId = 0x10000450u;
         public const uint ItemSlotDragAcceptId = 0x1000045Au;
         public const uint ItemSlotQuantityId = 0x100004F5u;
+        public const uint ItemSlotStatusOverlay1Id = 0x10000437u;
+        public const uint ItemSlotStatusOverlay2Id = 0x10000438u;
+        public const uint ItemSlotCooldownFirstId = 0x1000054Fu;
+        public const uint ItemSlotCooldownLastId = 0x10000558u;
         public const uint DragAcceptStateNone = 0x1000003Fu;
         public const uint DragAcceptStateAccept = 0x10000040u;
         public const uint DragAcceptStateRefuse = 0x10000041u;
@@ -76,6 +84,18 @@ namespace Mag_ACClient.UI
             public string TooltipText;
             public bool? TooltipEnabled;
             public float? TooltipDelay;
+            public uint? MenuListId;
+            public uint? MenuPopupElementId;
+            public uint? MenuPopupLayoutId;
+            public uint? MenuDisplayElementId;
+            public uint? MenuRowTemplateId;
+            public uint? MenuRowTemplateLayoutId;
+            public uint? ScrollbarDecButtonId;
+            public uint? ScrollbarIncButtonId;
+            public bool? ScrollbarIsHorizontal;
+            public uint[] ShortcutNumeralTextures;
+            public uint[] ShortcutNumeralAltTextures;
+            public uint[] ShortcutNumeralEmptyTextures;
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
@@ -131,6 +151,18 @@ namespace Mag_ACClient.UI
         public int MarginTop { get; set; }
         public int MarginRight { get; set; }
         public int MarginBottom { get; set; }
+        public uint MenuListId { get; set; }
+        public uint MenuPopupElementId { get; set; }
+        public uint MenuPopupLayoutId { get; set; }
+        public uint MenuDisplayElementId { get; set; }
+        public uint MenuRowTemplateId { get; set; }
+        public uint MenuRowTemplateLayoutId { get; set; }
+        public uint ScrollbarDecButtonId { get; set; }
+        public uint ScrollbarIncButtonId { get; set; }
+        public bool ScrollbarIsHorizontal { get; set; }
+        public uint[] ShortcutNumeralTextures { get; private set; }
+        public uint[] ShortcutNumeralAltTextures { get; private set; }
+        public uint[] ShortcutNumeralEmptyTextures { get; private set; }
 
         public UiRect Bounds { get; private set; }
         public UiElement Parent { get; private set; }
@@ -190,10 +222,18 @@ namespace Mag_ACClient.UI
                 ImageTextureId = baseVisual.ImageTextureId ?? normalSv?.ImageTextureId ?? 0;
             if (prevSv.ImageDrawMode.HasValue)
                 ImageDrawMode = baseVisual.ImageDrawMode ?? normalSv?.ImageDrawMode ?? 0;
+            if (prevSv.Visible.HasValue)
+                Visible = baseVisual.Visible ?? normalSv?.Visible ?? true;
             if (prevSv.Alpha.HasValue)
                 Alpha = baseVisual.Alpha ?? normalSv?.Alpha ?? 1f;
+            if (prevSv.DrawAfterChildren.HasValue)
+                DrawAfterChildren = baseVisual.DrawAfterChildren ?? normalSv?.DrawAfterChildren ?? false;
+            if (prevSv.FontId.HasValue)
+                FontId = baseVisual.FontId ?? normalSv?.FontId ?? 0x40000000u;
             if (prevSv.TextColor.HasValue)
                 TextColor = baseVisual.TextColor ?? normalSv?.TextColor ?? UiColor.White;
+            if (prevSv.TextOneLine.HasValue)
+                TextOneLine = baseVisual.TextOneLine ?? normalSv?.TextOneLine ?? false;
             if (prevSv.TextOutlineEnabled.HasValue)
                 TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? normalSv?.TextOutlineEnabled ?? false;
             if (prevSv.TextOutlineColor.HasValue)
@@ -202,6 +242,14 @@ namespace Mag_ACClient.UI
                 HorizontalJustification = baseVisual.HorizontalJustification ?? normalSv?.HorizontalJustification ?? 0;
             if (prevSv.VerticalJustification.HasValue)
                 VerticalJustification = baseVisual.VerticalJustification ?? normalSv?.VerticalJustification ?? 0;
+            if (prevSv.MarginLeft.HasValue)
+                MarginLeft = baseVisual.MarginLeft ?? normalSv?.MarginLeft ?? 0;
+            if (prevSv.MarginRight.HasValue)
+                MarginRight = baseVisual.MarginRight ?? normalSv?.MarginRight ?? 0;
+            if (prevSv.MarginTop.HasValue)
+                MarginTop = baseVisual.MarginTop ?? normalSv?.MarginTop ?? 0;
+            if (prevSv.MarginBottom.HasValue)
+                MarginBottom = baseVisual.MarginBottom ?? normalSv?.MarginBottom ?? 0;
         }
 
         /// <summary>
@@ -321,27 +369,27 @@ namespace Mag_ACClient.UI
             return null;
         }
 
-        public static UiElement FromElementDesc(ElementDesc desc, LayoutDesc currentLayout = null, int depth = 0)
+        public static UiElement FromElementDesc(ElementDesc desc, LayoutDesc currentLayout = null, int baseDepth = 0, int childDepth = 0)
         {
             UiElement el = null;
-            if (desc.BaseElement != 0 && depth < 8)
+            if (desc.BaseElement != 0 && baseDepth < 16)
             {
                 var baseLayout = desc.BaseLayout != 0 && DatManager.LanguageDat != null && DatManager.LanguageDat.AllFiles.ContainsKey(desc.BaseLayout)
                     ? DatManager.LanguageDat.ReadFromDat<LayoutDesc>(desc.BaseLayout)
                     : currentLayout;
                 if (baseLayout != null && baseLayout.Elements.TryGetValue(desc.BaseElement, out var baseDesc))
-                    el = FromElementDesc(baseDesc, baseLayout, depth + 1);
+                    el = FromElementDesc(baseDesc, baseLayout, baseDepth + 1, childDepth);
             }
 
             var isFresh = el == null;
             el ??= new UiElement();
-            IncorporateDesc(el, desc, currentLayout, depth, isFresh);
+            IncorporateDesc(el, desc, currentLayout, childDepth, isFresh);
             el.InitializeVisualState();
             return el;
         }
 
         // Retail ElementDesc::Incorporate (acclient.c:691494): overlays derived geometry/edges/states/children and re-anchors untouched base children on size change.
-        private static void IncorporateDesc(UiElement el, ElementDesc desc, LayoutDesc currentLayout, int depth, bool isFresh)
+        private static void IncorporateDesc(UiElement el, ElementDesc desc, LayoutDesc currentLayout, int childDepth, bool isFresh)
         {
             var oldW = el.AuthoredWidth;
             var oldH = el.AuthoredHeight;
@@ -356,7 +404,7 @@ namespace Mag_ACClient.UI
                 el.StateId = desc.DefaultState;
 
             // Retail auto-hides inherited scrollbars (type 11 with BaseElement != 0) until content overflows.
-            if (el.Type == 11 && desc.BaseElement != 0)
+            if (el.Type == ScrollbarElementType && desc.BaseElement != 0)
                 el.baseVisual.Visible = false;
 
             if (isFresh || (flags & IncorporationFlags.X) != 0)
@@ -397,38 +445,63 @@ namespace Mag_ACClient.UI
 
             var untouchedCount = (uint)el.Children.Count(c => !touchedChildren.Contains(c.ElementId));
 
-            foreach (var childDesc in desc.Children.Values.OrderBy(c => c.UiReadOrder))
-            {
-                var existing = childDesc.ElementId != 0
-                    ? el.Children.FirstOrDefault(c => c.ElementId == childDesc.ElementId)
-                    : null;
-
-                if (existing != null)
+            if (childDepth < 32)
+                foreach (var childDesc in desc.Children.Values.OrderBy(c => c.UiReadOrder))
                 {
-                    if (childDesc.BaseElement != 0 && childDesc.Type == 0)
+                    var existing = childDesc.ElementId != 0
+                        ? el.Children.FirstOrDefault(c => c.ElementId == childDesc.ElementId)
+                        : null;
+
+                    if (existing != null)
                     {
-                        var replaced = FromElementDesc(childDesc, currentLayout, depth + 1);
-                        replaced.Parent = el;
-                        el.Children[el.Children.IndexOf(existing)] = replaced;
+                        if (childDesc.BaseElement != 0 && childDesc.Type == 0)
+                        {
+                            var replaced = FromElementDesc(childDesc, currentLayout, baseDepth: 0, childDepth: childDepth + 1);
+                            replaced.Parent = el;
+                            el.Children[el.Children.IndexOf(existing)] = replaced;
+                        }
+                        else
+                        {
+                            IncorporateDesc(existing, childDesc, currentLayout, childDepth + 1, isFresh: false);
+                            existing.InitializeVisualState();
+                        }
                     }
                     else
                     {
-                        IncorporateDesc(existing, childDesc, currentLayout, depth + 1, isFresh: false);
-                        existing.InitializeVisualState();
+                        var created = FromElementDesc(childDesc, currentLayout, baseDepth: 0, childDepth: childDepth + 1);
+                        created.UiReadOrder += untouchedCount;
+                        el.AddChild(created);
                     }
                 }
-                else
-                {
-                    var created = FromElementDesc(childDesc, currentLayout, depth + 1);
-                    created.UiReadOrder += untouchedCount;
-                    el.AddChild(created);
-                }
-            }
 
             if (!isFresh && (oldW != el.AuthoredWidth || oldH != el.AuthoredHeight))
+            {
                 foreach (var child in el.Children)
                     if (!touchedChildren.Contains(child.ElementId))
                         ReanchorSubtree(child, oldW, oldH, el.AuthoredWidth, el.AuthoredHeight);
+
+                // Retail UIElement_Scrollbar::ResizeTo pins horizontal dec/inc arrow buttons to left (0) and right (width - btnW) edges.
+                if (el.Type == ScrollbarElementType && el.baseVisual.ScrollbarIsHorizontal == true)
+                {
+                    var decId = el.baseVisual.ScrollbarDecButtonId ?? 0u;
+                    var incId = el.baseVisual.ScrollbarIncButtonId ?? 0u;
+                    foreach (var child in el.Children)
+                    {
+                        if (decId != 0 && child.ElementId == decId)
+                        {
+                            child.AuthoredX = 0;
+                            child.LeftEdge = 1;
+                            child.RightEdge = 2;
+                        }
+                        else if (incId != 0 && child.ElementId == incId)
+                        {
+                            child.AuthoredX = Math.Max(0, el.AuthoredWidth - child.AuthoredWidth);
+                            child.LeftEdge = 2;
+                            child.RightEdge = 1;
+                        }
+                    }
+                }
+            }
         }
 
         // Retail ElementDesc::UpdateSizeAndPosition (acclient.c:690586): re-anchors each untouched base child using its own edges against its parent's size delta.
@@ -525,6 +598,7 @@ namespace Mag_ACClient.UI
             HideChild(slot, ItemSlotNumeralId);
             HideChild(slot, ItemSlotDragAcceptId);
             HideChild(slot, ItemSlotQuantityId);
+            HideItemSlotOverlays(slot);
             var text = slot.FindById(ItemSlotTextId);
             if (text != null)
             {
@@ -532,6 +606,14 @@ namespace Mag_ACClient.UI
                 text.Visible = false;
             }
             slot.TooltipText = null;
+        }
+
+        private static void HideItemSlotOverlays(UiElement slot)
+        {
+            HideChild(slot, ItemSlotStatusOverlay1Id);
+            HideChild(slot, ItemSlotStatusOverlay2Id);
+            for (var id = ItemSlotCooldownFirstId; id <= ItemSlotCooldownLastId; id++)
+                HideChild(slot, id);
         }
 
         public static void SetItemSlotContent(
@@ -575,13 +657,26 @@ namespace Mag_ACClient.UI
                 textEl.Visible = stackCount > 1;
             }
             HideChild(slot, ItemSlotQuantityId);
+            HideItemSlotOverlays(slot);
 
             var numeral = slot.FindById(ItemSlotNumeralId);
             if (numeral != null)
             {
-                numeral.Visible = shortcutNumeral > 0;
+                numeral.Text = null;
                 if (shortcutNumeral > 0)
-                    numeral.Text = shortcutNumeral.ToString();
+                {
+                    var idx = shortcutNumeral - 1;
+                    var arr = numeral.ShortcutNumeralTextures;
+                    uint texId;
+                    if (arr != null && arr.Length > 0)
+                        texId = arr[Math.Min(idx, arr.Length - 1)];
+                    else
+                        texId = idx < 9 ? 0x060019EDu + (uint)idx : 0x060074D1u;
+                    numeral.ImageTextureId = texId;
+                    numeral.Visible = texId != 0;
+                }
+                else
+                    numeral.Visible = false;
             }
 
             var dragEl = slot.FindById(ItemSlotDragAcceptId);
@@ -650,12 +745,26 @@ namespace Mag_ACClient.UI
             TooltipText = null;
             TooltipEnabled = true;
             TooltipDelay = 0.25f;
+            MenuListId = 0;
+            MenuPopupElementId = 0;
+            MenuPopupLayoutId = 0;
+            MenuDisplayElementId = 0;
+            MenuRowTemplateId = 0;
+            MenuRowTemplateLayoutId = 0;
+            ScrollbarDecButtonId = 0;
+            ScrollbarIncButtonId = 0;
+            ScrollbarIsHorizontal = false;
+            ShortcutNumeralTextures = null;
+            ShortcutNumeralAltTextures = null;
+            ShortcutNumeralEmptyTextures = null;
 
             ApplyVisual(baseVisual);
 
             var initialState = StateId != 0 && stateVisuals.ContainsKey(StateId)
                 ? StateId
-                : stateVisuals.ContainsKey(StateNormal) ? StateNormal : 0u;
+                : stateVisuals.ContainsKey(StateNormal)
+                    ? StateNormal
+                    : stateVisuals.ContainsKey(StateTabUnselected) ? StateTabUnselected : 0u;
             if (initialState != 0 && stateVisuals.TryGetValue(initialState, out var sv))
             {
                 StateId = initialState;
@@ -785,6 +894,47 @@ namespace Mag_ACClient.UI
                 target.TooltipEnabled = pTipOn.ValueBool;
             if (state.Properties.TryGetValue(0x50u, out var pTipDelay) && pTipDelay.ValueFloat >= 0f)
                 target.TooltipDelay = pTipDelay.ValueFloat;
+
+            // Retail UIElement_Menu (Type 6) properties: 0x2 list, 0x6/0x7 popup, 0x8 display, 0x9/0xA row template.
+            if (state.Properties.TryGetValue(0x2u, out var pMenuList))
+                target.MenuListId = pMenuList.ValueEnum != 0 ? pMenuList.ValueEnum : (uint)pMenuList.ValueInt;
+            if (state.Properties.TryGetValue(0x6u, out var pMenuPopup))
+                target.MenuPopupElementId = pMenuPopup.ValueEnum != 0 ? pMenuPopup.ValueEnum : (uint)pMenuPopup.ValueInt;
+            if (state.Properties.TryGetValue(0x7u, out var pMenuPopupLayout))
+                target.MenuPopupLayoutId = pMenuPopupLayout.ValueDataFile;
+            if (state.Properties.TryGetValue(0x8u, out var pMenuDisplay))
+                target.MenuDisplayElementId = pMenuDisplay.ValueEnum != 0 ? pMenuDisplay.ValueEnum : (uint)pMenuDisplay.ValueInt;
+            if (state.Properties.TryGetValue(0x9u, out var pMenuRow))
+                target.MenuRowTemplateId = pMenuRow.ValueEnum != 0 ? pMenuRow.ValueEnum : (uint)pMenuRow.ValueInt;
+            if (state.Properties.TryGetValue(0xAu, out var pMenuRowLayout))
+                target.MenuRowTemplateLayoutId = pMenuRowLayout.ValueDataFile;
+
+            // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x79 horizontal flag.
+            if (state.Properties.TryGetValue(0x77u, out var pScrollDec))
+                target.ScrollbarDecButtonId = pScrollDec.ValueEnum != 0 ? pScrollDec.ValueEnum : (uint)pScrollDec.ValueInt;
+            if (state.Properties.TryGetValue(0x78u, out var pScrollInc))
+                target.ScrollbarIncButtonId = pScrollInc.ValueEnum != 0 ? pScrollInc.ValueEnum : (uint)pScrollInc.ValueInt;
+            if (state.Properties.TryGetValue(0x79u, out var pScrollHoriz))
+                target.ScrollbarIsHorizontal = pScrollHoriz.ValueBool;
+
+            // Retail UIElement_UIItem::SetShortcutNum numeral sprite arrays (0x10000042 normal, 0x10000043 alt, 0x1000005E empty).
+            if (state.Properties.TryGetValue(0x10000042u, out var pNumNormal))
+                target.ShortcutNumeralTextures = ExtractDataFileArray(pNumNormal);
+            if (state.Properties.TryGetValue(0x10000043u, out var pNumAlt))
+                target.ShortcutNumeralAltTextures = ExtractDataFileArray(pNumAlt);
+            if (state.Properties.TryGetValue(0x1000005Eu, out var pNumEmpty))
+                target.ShortcutNumeralEmptyTextures = ExtractDataFileArray(pNumEmpty);
+        }
+
+        private static uint[] ExtractDataFileArray(BaseProperty prop)
+        {
+            if (prop == null || prop.PropertyType != BasePropertyType.Array || prop.ValueArray == null || prop.ValueArray.Count == 0)
+                return null;
+
+            var result = new uint[prop.ValueArray.Count];
+            for (var i = 0; i < prop.ValueArray.Count; i++)
+                result[i] = prop.ValueArray[i].ValueDataFile;
+            return result;
         }
 
         private void ApplyVisual(StateVisual sv)
@@ -843,6 +993,30 @@ namespace Mag_ACClient.UI
                 TooltipEnabled = sv.TooltipEnabled.Value;
             if (sv.TooltipDelay.HasValue)
                 TooltipDelay = sv.TooltipDelay.Value;
+            if (sv.MenuListId.HasValue)
+                MenuListId = sv.MenuListId.Value;
+            if (sv.MenuPopupElementId.HasValue)
+                MenuPopupElementId = sv.MenuPopupElementId.Value;
+            if (sv.MenuPopupLayoutId.HasValue)
+                MenuPopupLayoutId = sv.MenuPopupLayoutId.Value;
+            if (sv.MenuDisplayElementId.HasValue)
+                MenuDisplayElementId = sv.MenuDisplayElementId.Value;
+            if (sv.MenuRowTemplateId.HasValue)
+                MenuRowTemplateId = sv.MenuRowTemplateId.Value;
+            if (sv.MenuRowTemplateLayoutId.HasValue)
+                MenuRowTemplateLayoutId = sv.MenuRowTemplateLayoutId.Value;
+            if (sv.ScrollbarDecButtonId.HasValue)
+                ScrollbarDecButtonId = sv.ScrollbarDecButtonId.Value;
+            if (sv.ScrollbarIncButtonId.HasValue)
+                ScrollbarIncButtonId = sv.ScrollbarIncButtonId.Value;
+            if (sv.ScrollbarIsHorizontal.HasValue)
+                ScrollbarIsHorizontal = sv.ScrollbarIsHorizontal.Value;
+            if (sv.ShortcutNumeralTextures != null)
+                ShortcutNumeralTextures = sv.ShortcutNumeralTextures;
+            if (sv.ShortcutNumeralAltTextures != null)
+                ShortcutNumeralAltTextures = sv.ShortcutNumeralAltTextures;
+            if (sv.ShortcutNumeralEmptyTextures != null)
+                ShortcutNumeralEmptyTextures = sv.ShortcutNumeralEmptyTextures;
         }
 
         /// <summary>
