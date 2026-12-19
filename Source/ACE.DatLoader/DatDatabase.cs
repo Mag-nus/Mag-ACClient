@@ -22,8 +22,6 @@ namespace ACE.DatLoader
 
         private FileStream stream { get; }
 
-        private static readonly object streamMutex = new object();
-
         public DatDatabaseHeader Header { get; } = new DatDatabaseHeader();
 
         public DatDirectory RootDirectory { get; }
@@ -92,10 +90,7 @@ namespace ACE.DatLoader
                 DatReader dr;
 
                 if (stream != null)
-                {
-                    lock (streamMutex)
-                        dr = new DatReader(stream, file.FileOffset, file.FileSize, Header.BlockSize);
-                }
+                    dr = new DatReader(stream.SafeFileHandle, file.FileOffset, file.FileSize, Header.BlockSize);
                 else
                     dr = new DatReader(FilePath, file.FileOffset, file.FileSize, Header.BlockSize);
 

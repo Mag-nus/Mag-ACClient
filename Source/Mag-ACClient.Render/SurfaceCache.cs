@@ -1,8 +1,37 @@
 using System;
+using System.Buffers;
+using System.Collections.Generic;
 using Silk.NET.OpenGL;
+
+using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.Render
 {
+    /// <summary>
+    /// Pre-merged and CPU-mipped terrain surface payload prepared on a background worker using pooled buffers for zero-LOH GL upload.
+    /// </summary>
+    public sealed class PreparedSurface
+    {
+        public bool Coarse { get; init; }
+        public int SurfaceIndex { get; init; }
+        public int Size { get; init; }
+        public int MipLevels { get; init; }
+        public byte[][] MipBuffers { get; init; }
+
+        public void ReturnToPool()
+        {
+            if (MipBuffers == null)
+                return;
+
+            for (var i = 0; i < MipBuffers.Length; i++)
+                if (MipBuffers[i] != null)
+                {
+                    ArrayPool<byte>.Shared.Return(MipBuffers[i]);
+                    MipBuffers[i] = null;
+                }
+        }
+    }
+
     /// <summary>
     /// The merged ground textures of one size on the GPU, created when a surface is first drawn and kept in a fixed number of array layers:
     /// when they are all taken, the surface not drawn for the longest time gives its layer up, as the retail client frees its least recently used textures.
@@ -12,7 +41,7 @@ namespace Mag_ACClient.Render
         private readonly GL gl;
         private readonly int size;
         private readonly int mipLevels;
-        private readonly Func<int, byte[]> merge;
+        private readonly Action<int, byte[]> mergeInto;
         private int[] slotOf;
         private float[] slotMapBuffer;
         private int slotMapAllocatedLength;
@@ -25,6 +54,7 @@ namespace Mag_ACClient.Render
 
         public uint Array { get; }
         public uint SlotMap { get; }
+        public int Size => size;
 
         /// <summary>
         /// How many surfaces were merged and uploaded so far, evictions included.
@@ -33,16 +63,16 @@ namespace Mag_ACClient.Render
 
         public int Capacity => owner.Length;
 
-        public SurfaceCache(GL gl, int size, int surfaceCount, int capacity, Func<int, byte[]> merge, bool trilinear, bool reserveCapacity = false)
+        public SurfaceCache(GL gl, int size, int surfaceCount, int capacity, Action<int, byte[]> mergeInto, bool trilinear, bool reserveCapacity = false)
         {
             this.gl = gl;
             this.size = size;
-            this.merge = merge;
+            this.mergeInto = mergeInto;
             mipLevels = ComputeMipLevels(size);
             slotOf = new int[Math.Max(surfaceCount, 1)];
             System.Array.Fill(slotOf, -1);
             gl.GetInteger(GetPName.MaxArrayTextureLayers, out var maxArrayLayers);
-            var layerLimit = maxArrayLayers > 0 ? Math.Min(maxArrayLayers, 1024) : 256;
+            var layerLimit = maxArrayLayers > 0 ? Math.Min(maxArrayLayers, 512) : 256;
             var requested = reserveCapacity || surfaceCount <= 0 ? capacity : Math.Min(capacity, surfaceCount);
             var layers = Math.Clamp(requested, 1, layerLimit);
             owner = new int[layers];
@@ -85,6 +115,127 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
+        /// Marks already-resident surfaces as used this frame and collects any missing surface indices into <paramref name="missingOut"/> without performing synchronous CPU merges.
+        /// </summary>
+        public bool TouchOrCollectMissing(int[] surfaces, List<int> missingOut)
+        {
+            var allResident = true;
+            for (var i = 0; i < surfaces.Length; i++)
+            {
+                var surface = surfaces[i];
+                EnsureSlotTable(surface);
+                var slot = slotOf[surface];
+                if (slot >= 0)
+                    lastUse[slot] = frame;
+                else
+                {
+                    allResident = false;
+                    missingOut?.Add(surface);
+                }
+            }
+            return allResident;
+        }
+
+        /// <summary>
+        /// Prepares level 0 and all mip levels on a background thread using <see cref="ArrayPool{T}"/> buffers (zero LOH allocation).
+        /// </summary>
+        public static PreparedSurface PrepareMips(TerrainBuilder builder, bool coarse, int surfaceIndex, int size)
+        {
+            var levels = ComputeMipLevels(size);
+            var buffers = new byte[levels][];
+            try
+            {
+                var level0 = ArrayPool<byte>.Shared.Rent(size * size * 4);
+                buffers[0] = level0;
+                builder.MergeSurfaceInto(coarse, surfaceIndex, level0);
+
+                var src = level0;
+                var srcW = size;
+                var srcH = size;
+                for (var level = 1; level < levels; level++)
+                {
+                    var dstW = Math.Max(1, srcW >> 1);
+                    var dstH = Math.Max(1, srcH >> 1);
+                    var dst = ArrayPool<byte>.Shared.Rent(dstW * dstH * 4);
+                    buffers[level] = dst;
+                    DownsampleBox2x2(src, srcW, srcH, dst, dstW, dstH);
+                    src = dst;
+                    srcW = dstW;
+                    srcH = dstH;
+                }
+
+                return new PreparedSurface
+                {
+                    Coarse = coarse,
+                    SurfaceIndex = surfaceIndex,
+                    Size = size,
+                    MipLevels = levels,
+                    MipBuffers = buffers
+                };
+            }
+            catch
+            {
+                for (var i = 0; i < buffers.Length; i++)
+                    if (buffers[i] != null)
+                        ArrayPool<byte>.Shared.Return(buffers[i]);
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// Uploads a background-prepared surface and its precomputed mip chain directly into a free/LRU layer and returns its pooled buffers.
+        /// </summary>
+        public bool UploadPrepared(PreparedSurface prepared)
+        {
+            if (prepared == null)
+                return false;
+
+            try
+            {
+                if (prepared.Size != size)
+                    return false;
+
+                var surface = prepared.SurfaceIndex;
+                EnsureSlotTable(surface);
+                if (slotOf[surface] >= 0)
+                {
+                    lastUse[slotOf[surface]] = frame;
+                    return true;
+                }
+
+                var slot = FindSlot();
+                if (slot < 0)
+                    return false;
+
+                if (owner[slot] >= 0)
+                    slotOf[owner[slot]] = -1;
+                owner[slot] = surface;
+                slotOf[surface] = slot;
+                lastUse[slot] = frame;
+
+                gl.BindTexture(TextureTarget.Texture2DArray, Array);
+                var w = size;
+                var h = size;
+                var levels = Math.Min(mipLevels, prepared.MipLevels);
+                for (var level = 0; level < levels; level++)
+                {
+                    fixed (byte* p = prepared.MipBuffers[level])
+                        gl.TexSubImage3D(TextureTarget.Texture2DArray, level, 0, 0, slot, (uint)w, (uint)h, 1, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+                    w = Math.Max(1, w >> 1);
+                    h = Math.Max(1, h >> 1);
+                }
+
+                dirty = true;
+                Merges++;
+                return true;
+            }
+            finally
+            {
+                prepared.ReturnToPool();
+            }
+        }
+
+        /// <summary>
         /// Makes the surfaces resident, merging at most <paramref name="budget"/> new ones; false if one could not be, in which case the block that needs it waits for a later frame.
         /// </summary>
         public bool Ensure(int[] surfaces, ref int budget)
@@ -96,26 +247,36 @@ namespace Mag_ACClient.Render
                 if (slotOf[surface] >= 0)
                     lastUse[slotOf[surface]] = frame;
 
-            foreach (var surface in surfaces)
+            byte[] pooled = null;
+            try
             {
-                if (slotOf[surface] >= 0)
-                    continue;
+                foreach (var surface in surfaces)
+                {
+                    if (slotOf[surface] >= 0)
+                        continue;
 
-                var slot = FindSlot();
-                if (slot < 0 || budget <= 0)
-                    return false;
+                    var slot = FindSlot();
+                    if (slot < 0 || budget <= 0)
+                        return false;
 
-                budget--;
-                if (owner[slot] >= 0)
-                    slotOf[owner[slot]] = -1;
-                owner[slot] = surface;
-                slotOf[surface] = slot;
-                lastUse[slot] = frame;
+                    budget--;
+                    if (owner[slot] >= 0)
+                        slotOf[owner[slot]] = -1;
+                    owner[slot] = surface;
+                    slotOf[surface] = slot;
+                    lastUse[slot] = frame;
 
-                var texels = merge(surface);
-                UploadLayerWithMips(slot, texels);
-                dirty = true;
-                Merges++;
+                    pooled ??= ArrayPool<byte>.Shared.Rent(size * size * 4);
+                    mergeInto(surface, pooled);
+                    UploadLayerWithMips(slot, pooled);
+                    dirty = true;
+                    Merges++;
+                }
+            }
+            finally
+            {
+                if (pooled != null)
+                    ArrayPool<byte>.Shared.Return(pooled);
             }
 
             return true;
@@ -188,6 +349,25 @@ namespace Mag_ACClient.Render
         internal static void DownsampleBox2x2(byte[] src, int srcW, int srcH, byte[] dst, int dstW, int dstH)
         {
             var srcStride = srcW * 4;
+            if (srcW == dstW * 2 && srcH == dstH * 2)
+            {
+                for (var y = 0; y < dstH; y++)
+                {
+                    var row0 = (y * 2) * srcStride;
+                    var row1 = row0 + srcStride;
+                    var d = y * dstW * 4;
+                    var endD = d + dstW * 4;
+                    for (int s0 = row0, s1 = row1; d < endD; d += 4, s0 += 8, s1 += 8)
+                    {
+                        dst[d] = (byte)((src[s0] + src[s0 + 4] + src[s1] + src[s1 + 4] + 2) >> 2);
+                        dst[d + 1] = (byte)((src[s0 + 1] + src[s0 + 5] + src[s1 + 1] + src[s1 + 5] + 2) >> 2);
+                        dst[d + 2] = (byte)((src[s0 + 2] + src[s0 + 6] + src[s1 + 2] + src[s1 + 6] + 2) >> 2);
+                        dst[d + 3] = (byte)((src[s0 + 3] + src[s0 + 7] + src[s1 + 3] + src[s1 + 7] + 2) >> 2);
+                    }
+                }
+                return;
+            }
+
             for (var y = 0; y < dstH; y++)
             {
                 var sy0 = Math.Min(y * 2, srcH - 1);

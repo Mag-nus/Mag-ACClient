@@ -113,10 +113,15 @@ namespace Mag_ACClient
         private uint lastQueriedHealthTargetId;
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
+        private readonly List<RadarBlip> radarBlipsScratch = new List<RadarBlip>();
+        private readonly List<double> portalFrameTimesMs = new List<double>();
         private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
         private bool inPortalSpace;
         private bool logoffFadePending;
         private double portalAudioTimer;
+        private double portalWorldWaitSeconds;
+        private double maxPortalWorldWaitSeconds;
+        private bool earlyStreamStarted;
         private TerrainViewerContext currentContext;
         private long lastCharacterVersion = -1;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
@@ -535,6 +540,10 @@ namespace Mag_ACClient
             teleportAnim.Reset();
             logoffFadePending = false;
             inPortalSpace = false;
+            portalWorldWaitSeconds = 0.0;
+            maxPortalWorldWaitSeconds = 0.0;
+            earlyStreamStarted = false;
+            portalFrameTimesMs.Clear();
             ctx.SetPortalTransition(false, null, 0f);
             ctx.ResetWorld();
             bridge.Clear();
@@ -652,6 +661,10 @@ namespace Mag_ACClient
             ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
             teleportAnim.Reset();
             logoffFadePending = false;
+            portalWorldWaitSeconds = 0.0;
+            maxPortalWorldWaitSeconds = 0.0;
+            earlyStreamStarted = false;
+            portalFrameTimesMs.Clear();
             StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
 
             if (options.Verbose)
@@ -836,7 +849,27 @@ namespace Mag_ACClient
                 }
             }
 
+            var wasPortalVisible = inPortalSpace;
             inPortalSpace = teleportAnim.PortalSpaceVisible;
+            if (options.Verbose)
+            {
+                if (inPortalSpace && dt > 0.0)
+                    portalFrameTimesMs.Add(dt * 1000.0);
+                else if (wasPortalVisible && !inPortalSpace && portalFrameTimesMs.Count > 0)
+                {
+                    portalFrameTimesMs.Sort();
+                    var avg = 0.0;
+                    for (var i = 0; i < portalFrameTimesMs.Count; i++)
+                        avg += portalFrameTimesMs[i];
+                    avg /= portalFrameTimesMs.Count;
+                    var p95 = portalFrameTimesMs[(int)((portalFrameTimesMs.Count - 1) * 0.95)];
+                    var max = portalFrameTimesMs[portalFrameTimesMs.Count - 1];
+                    Console.WriteLine($"[portal-load] {portalFrameTimesMs.Count} frames: avg {avg:F1} ms, p95 {p95:F1} ms, max {max:F1} ms (worldWait {maxPortalWorldWaitSeconds:F2}s)");
+                    portalFrameTimesMs.Clear();
+                    maxPortalWorldWaitSeconds = 0.0;
+                }
+            }
+
             if (inPortalSpace && dt > 0.0)
             {
                 portalAudioTimer += dt;
@@ -852,6 +885,12 @@ namespace Mag_ACClient
 
         private void UpdateEnteringWorld(double dt, TerrainViewerContext ctx)
         {
+            if (!earlyStreamStarted && client != null && client.Objects.Player is KnownObject earlyPlayer && earlyPlayer.Position.IsInWorld)
+            {
+                earlyStreamStarted = true;
+                ctx.StreamWorldAround(earlyPlayer.Position.Cell, KnownObjectBridge.ToWorldOrigin(earlyPlayer.Position));
+            }
+
             StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true);
             if (enterTask == null || !enterTask.IsCompleted)
                 return;
@@ -934,8 +973,17 @@ namespace Mag_ACClient
                 return;
             PollAppraisalResult();
 
-            var waitForTerrain = teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingTerrainMerges;
-            var loadingOrTeleporting = client.Session.IsTeleporting || !playerBodyInitialized || waitForTerrain;
+            if (teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingWorldLoad)
+            {
+                portalWorldWaitSeconds += dt;
+                if (portalWorldWaitSeconds > maxPortalWorldWaitSeconds)
+                    maxPortalWorldWaitSeconds = portalWorldWaitSeconds;
+            }
+            else
+                portalWorldWaitSeconds = 0.0;
+
+            var waitForWorld = teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingWorldLoad;
+            var loadingOrTeleporting = client.Session.IsTeleporting || !playerBodyInitialized || waitForWorld;
             StepPortalTransition(ctx, dt, loadingOrTeleporting);
 
             client.Motion.Tick();
@@ -1253,7 +1301,7 @@ namespace Mag_ACClient
             hud.CoordinatesText = FormatCoordinates(playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero));
 
             var playerOrigin = playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero);
-            var blips = new List<RadarBlip>();
+            radarBlipsScratch.Clear();
             foreach (var obj in allObjects)
             {
                 if (obj.Id == client.Objects.PlayerId || !obj.Position.IsInWorld)
@@ -1276,9 +1324,9 @@ namespace Mag_ACClient
                 if (dx * dx + dy * dy > 100f * 100f)
                     continue;
 
-                blips.Add(new RadarBlip(dx, dy, RadarColorToUi(obj.Weenie.RadarColor ?? RadarColor.Default)));
+                radarBlipsScratch.Add(new RadarBlip(dx, dy, RadarColorToUi(obj.Weenie.RadarColor ?? RadarColor.Default)));
             }
-            hud.SetRadarBlips(blips);
+            hud.SetRadarBlips(radarBlipsScratch);
 
             var charVer = client.Character.Version;
             var stance = player?.Motion?.State.CurrentStyle is MotionStance ms && ms != MotionStance.Invalid

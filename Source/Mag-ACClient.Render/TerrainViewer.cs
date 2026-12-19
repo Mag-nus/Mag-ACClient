@@ -220,6 +220,7 @@ namespace Mag_ACClient.Render
         public float GameViewDistance => viewer.GetGameViewDistance();
         public uint PortalAnimFrame => viewer.PortalAnimFrame;
         public bool HasPendingTerrainMerges => viewer.HasPendingTerrainMerges;
+        public bool HasPendingWorldLoad => viewer.HasPendingWorldLoad;
 
         public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
             viewer.SetActiveScreen(screen, renderWorld, activeHud);
@@ -371,6 +372,7 @@ void main()
         private readonly UiDrawList uiDrawList = new UiDrawList();
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
+        private WorldStreamer worldStreamer;
         private bool worldInitialized;
         private bool reported;
         private uint screenshotBuffer;
@@ -381,8 +383,14 @@ void main()
         private int blockOffsetLocation;
         private int forwardLocation;
         private int detailEnabledLocation;
+        private int sunVectorLocation;
+        private int sunColorLocation;
+        private int ambientLocation;
+        private int fogRangeLocation;
+        private int fogColorLocation;
         private bool hasDetail;
         private bool indoorOnly;
+        private double indoorOnlyEnteredAt = -1.0;
         private uint currentIndoorCell;
         private IndoorScene viewerIndoorScene;
         private PortalVisibilityResult lastIndoorVisibility;
@@ -407,16 +415,38 @@ void main()
         private const uint PortalTunnelSetupId = 0x02000306u;
         private const uint PortalTunnelAnimId = 0x030005ACu;
         private const float PortalTunnelFps = 40f;
+        private const double PortalUploadBudgetMs = 8.0;
+        private const double InWorldUploadBudgetMs = 2.5;
+        private const double IndoorOutdoorEvictDelaySeconds = 10.0;
+        private const int MaxCachedIndoorCells = 128;
+        private const int HysteresisRing = 1;
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
+        private readonly Dictionary<(int X, int Y), (int LodDiv, BlockSides Stitch)> desiredTerrainTargets = new Dictionary<(int X, int Y), (int, BlockSides)>();
         private readonly Dictionary<(int X, int Y), bool> objectBlocks = new Dictionary<(int X, int Y), bool>();
+        private readonly HashSet<(int X, int Y)> desiredObjectTargets = new HashSet<(int X, int Y)>();
+        private readonly Dictionary<(int X, int Y), BlockBuildingScene> blockBuildingScenes = new Dictionary<(int X, int Y), BlockBuildingScene>();
         private readonly Dictionary<(int X, int Y), List<AnimatedObject>> blockAnimated = new Dictionary<(int X, int Y), List<AnimatedObject>>();
         private readonly Dictionary<(int X, int Y), List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)>> blockScripts = new Dictionary<(int X, int Y), List<(PhysicsScriptRunner, StaticScriptPlacement)>>();
+        private readonly Dictionary<uint, IndoorCellData> cachedIndoorCells = new Dictionary<uint, IndoorCellData>();
+        private readonly Dictionary<uint, List<AnimatedObject>> indoorCellAnimated = new Dictionary<uint, List<AnimatedObject>>();
+        private readonly Dictionary<uint, List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)>> indoorCellScripts = new Dictionary<uint, List<(PhysicsScriptRunner, StaticScriptPlacement)>>();
         private readonly List<AnimatedObject> indoorAnimated = new List<AnimatedObject>();
         private readonly List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> indoorScripts = new List<(PhysicsScriptRunner, StaticScriptPlacement)>();
+        private readonly List<AnimatedObject> combinedStaticAnimated = new List<AnimatedObject>();
+        private readonly HashSet<AnimatedObject> combinedStaticAnimSet = new HashSet<AnimatedObject>();
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
         private readonly List<DrawBlock> sortedBlocks = new List<DrawBlock>();
+        private readonly List<DrawBlock> visibleBlocks = new List<DrawBlock>();
+        private readonly Vector4[] frustumPlanes = new Vector4[6];
+        private readonly List<ParticleEmitter> allEmittersScratch = new List<ParticleEmitter>();
+        private readonly HashSet<uint> skipBuildingCellsScratch = new HashSet<uint>();
+        private readonly List<int> missingSurfacesScratch = new List<int>();
+        private readonly List<(int X, int Y)> staleBlockKeysScratch = new List<(int X, int Y)>();
+        private readonly List<uint> staleIndoorCellScratch = new List<uint>();
+        private readonly Func<AnimatedObject, bool> outdoorAnimFilter;
+        private readonly Func<ParticleEmitter, bool> outdoorParticleFilter;
 
         private sealed class DrawBlock
         {
@@ -490,6 +520,46 @@ void main()
             }
         }
 
+        internal bool HasPendingWorldLoad
+        {
+            get
+            {
+                if (!worldInitialized)
+                    return false;
+
+                if (worldStreamer == null)
+                    return HasPendingTerrainMerges;
+
+                if (indoorOnly)
+                    return objectLayer != null && objectLayer.HasPendingAnimatedPrewarm;
+
+                if (desiredTerrainTargets.Count == 0)
+                    return false;
+
+                foreach (var (key, target) in desiredTerrainTargets)
+                {
+                    if (Math.Abs(key.X - streamedBlockX) > 1 || Math.Abs(key.Y - streamedBlockY) > 1)
+                        continue;
+
+                    if (!terrainBlocks.TryGetValue(key, out var block) || block.LodDiv != target.LodDiv || block.Stitch != target.Stitch)
+                        return true;
+
+                    if (!block.Coarse && !prewarmStalled && fullCache != null && !fullCache.IsResident(block.Surfaces))
+                        return true;
+                }
+
+                if (options.Objects && objectLayer != null)
+                    foreach (var key in desiredObjectTargets)
+                        if (Math.Abs(key.X - streamedBlockX) <= 1 && Math.Abs(key.Y - streamedBlockY) <= 1 && !objectBlocks.ContainsKey(key))
+                            return true;
+
+                if (objectLayer != null && objectLayer.HasPendingAnimatedPrewarm)
+                    return true;
+
+                return false;
+            }
+        }
+
         internal float GetGameViewDistance()
         {
             var aspect = lastViewportH > 0 ? lastViewportW / (float)lastViewportH : options.Width / (float)Math.Max(1, options.Height);
@@ -506,6 +576,14 @@ void main()
             this.options = options;
             worldWidth = options.Width;
             worldHeight = options.Height;
+            outdoorAnimFilter = obj =>
+                !(obj.Indoor && (
+                    (viewerIndoorScene != null && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
+                    || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(obj.CellId))));
+            outdoorParticleFilter = e =>
+                !(e.Indoor && (
+                    (viewerIndoorScene != null && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId)))
+                    || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(e.CellId))));
         }
 
         public void Run()
@@ -938,6 +1016,11 @@ void main()
             viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
             blockOffsetLocation = gl.GetUniformLocation(program, "uBlockOffset");
             forwardLocation = gl.GetUniformLocation(program, "uForward");
+            sunVectorLocation = gl.GetUniformLocation(program, "uSunVector");
+            sunColorLocation = gl.GetUniformLocation(program, "uSunColor");
+            ambientLocation = gl.GetUniformLocation(program, "uAmbient");
+            fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
+            fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
 
             builder = new TerrainBuilder { TextureDetail = options.TextureDetail, Use2005TextureRescaling = features.Use2005TextureDetailMenu };
             objectBuilder = new ObjectBuilder(builder);
@@ -949,6 +1032,9 @@ void main()
                 objectLayer = new ObjectLayer(gl, options.Trilinear);
                 objectLayer.SetObjectBuilder(objectBuilder);
             }
+
+            if (options.ScreenshotPath == null)
+                worldStreamer = new WorldStreamer(builder, objectBuilder);
 
             UpdateClearColor();
         }
@@ -1117,13 +1203,22 @@ void main()
 
             if (worldInitialized)
             {
+                worldStreamer?.Reset();
                 EvictOutdoorBlocks();
+                desiredTerrainTargets.Clear();
+                desiredObjectTargets.Clear();
                 currentIndoorCell = 0;
                 viewerIndoorScene = null;
                 lastIndoorVisibility = null;
                 indoorOnly = false;
+                indoorOnlyEnteredAt = -1.0;
+                cachedIndoorCells.Clear();
+                indoorCellAnimated.Clear();
+                indoorCellScripts.Clear();
                 indoorAnimated.Clear();
                 indoorScripts.Clear();
+                combinedStaticAnimated.Clear();
+                combinedStaticAnimSet.Clear();
                 objectLayer?.SetViewerIndoorScene(null, null);
                 objectLayer?.ClearSky(resetScroll: true);
                 objectLayer?.SyncAnimatedObjects(null);
@@ -1313,6 +1408,9 @@ void main()
                 currentIndoorCell = 0;
                 viewerIndoorScene = null;
                 indoorOnly = false;
+                indoorOnlyEnteredAt = -1.0;
+                indoorCellAnimated.Clear();
+                indoorCellScripts.Clear();
                 indoorAnimated.Clear();
                 indoorScripts.Clear();
                 objectLayer?.SetViewerIndoorScene(null, null);
@@ -1329,19 +1427,74 @@ void main()
         {
             var wasIndoorOnly = indoorOnly;
             currentIndoorCell = cellId;
-            viewerIndoorScene = objectBuilder.BuildIndoorScene(cellId, localToBlock: true);
+
+            // Seed the cell cache from any already-built outdoor building in the same landblock so doorway entry reuses CPU+GPU cells.
+            var bx = (int)(cellId >> 24);
+            var by = (int)(cellId >> 16 & 0xFFu);
+            if (blockBuildingScenes.TryGetValue((bx, by), out var bldScene) && bldScene != null)
+                foreach (var (cId, cData) in bldScene.Cells)
+                    cachedIndoorCells.TryAdd(cId, cData);
+
+            viewerIndoorScene = objectBuilder.BuildIndoorScene(cellId, localToBlock: true, existingCells: cachedIndoorCells);
             indoorOnly = viewerIndoorScene != null && !viewerIndoorScene.RootSeenOutside;
-            indoorAnimated.Clear();
-            indoorScripts.Clear();
+            if (!indoorOnly)
+                indoorOnlyEnteredAt = -1.0;
+            else if (indoorOnlyEnteredAt < 0.0)
+                indoorOnlyEnteredAt = elapsedSeconds;
+
             if (viewerIndoorScene != null)
-                foreach (var cell in viewerIndoorScene.Cells.Values)
+            {
+                foreach (var (cId, cData) in viewerIndoorScene.Cells)
+                    cachedIndoorCells[cId] = cData;
+
+                // Preserve active animateds and script runners for cells that remain in PVS across doorway steps.
+                staleIndoorCellScratch.Clear();
+                foreach (var existingId in indoorCellAnimated.Keys)
+                    if (!viewerIndoorScene.Cells.ContainsKey(existingId))
+                        staleIndoorCellScratch.Add(existingId);
+                for (var i = 0; i < staleIndoorCellScratch.Count; i++)
+                    indoorCellAnimated.Remove(staleIndoorCellScratch[i]);
+
+                staleIndoorCellScratch.Clear();
+                foreach (var existingId in indoorCellScripts.Keys)
+                    if (!viewerIndoorScene.Cells.ContainsKey(existingId))
+                        staleIndoorCellScratch.Add(existingId);
+                for (var i = 0; i < staleIndoorCellScratch.Count; i++)
+                    indoorCellScripts.Remove(staleIndoorCellScratch[i]);
+
+                foreach (var (cId, cell) in viewerIndoorScene.Cells)
                 {
-                    if (cell.AnimatedObjects.Count > 0)
-                        indoorAnimated.AddRange(cell.AnimatedObjects);
-                    foreach (var placement in cell.StaticScripts)
-                        AddStaticScript(indoorScripts, placement);
+                    if (cell.AnimatedObjects.Count > 0 && !indoorCellAnimated.ContainsKey(cId))
+                        indoorCellAnimated[cId] = cell.AnimatedObjects;
+
+                    if (cell.StaticScripts.Count > 0 && !indoorCellScripts.ContainsKey(cId) && !IsCellInResidentBlockBuildings(cId))
+                    {
+                        var runners = new List<(PhysicsScriptRunner, StaticScriptPlacement)>(cell.StaticScripts.Count);
+                        foreach (var placement in cell.StaticScripts)
+                            AddStaticScript(runners, placement);
+                        if (runners.Count > 0)
+                            indoorCellScripts[cId] = runners;
+                    }
                 }
 
+                if (cachedIndoorCells.Count > MaxCachedIndoorCells)
+                {
+                    staleIndoorCellScratch.Clear();
+                    foreach (var cachedId in cachedIndoorCells.Keys)
+                        if (!viewerIndoorScene.Cells.ContainsKey(cachedId) && !IsCellInResidentBlockBuildings(cachedId))
+                            staleIndoorCellScratch.Add(cachedId);
+                    var excess = cachedIndoorCells.Count - MaxCachedIndoorCells;
+                    for (var i = 0; i < staleIndoorCellScratch.Count && i < excess; i++)
+                        cachedIndoorCells.Remove(staleIndoorCellScratch[i]);
+                }
+            }
+            else
+            {
+                indoorCellAnimated.Clear();
+                indoorCellScripts.Clear();
+            }
+
+            RebuildIndoorLists();
             objectLayer?.SetViewerIndoorScene(viewerIndoorScene, objectBuilder.BuildGfxDraws);
             SyncStaticAnimatedObjects();
             if (wasIndoorOnly && !indoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
@@ -1350,9 +1503,25 @@ void main()
             if (viewerIndoorScene == null)
                 return null;
 
+            return new Vector3(bx * TerrainBuilder.BlockLength, by * TerrainBuilder.BlockLength, 0f) + viewerIndoorScene.RootOrigin;
+        }
+
+        private bool IsCellInResidentBlockBuildings(uint cellId)
+        {
             var bx = (int)(cellId >> 24);
             var by = (int)(cellId >> 16 & 0xFFu);
-            return new Vector3(bx * TerrainBuilder.BlockLength, by * TerrainBuilder.BlockLength, 0f) + viewerIndoorScene.RootOrigin;
+            return blockBuildingScenes.TryGetValue((bx, by), out var scene) && scene != null && scene.Cells.ContainsKey(cellId);
+        }
+
+        private void RebuildIndoorLists()
+        {
+            indoorAnimated.Clear();
+            foreach (var list in indoorCellAnimated.Values)
+                indoorAnimated.AddRange(list);
+
+            indoorScripts.Clear();
+            foreach (var list in indoorCellScripts.Values)
+                indoorScripts.AddRange(list);
         }
 
         private static void AddStaticScript(List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> target, StaticScriptPlacement placement)
@@ -1377,14 +1546,17 @@ void main()
 
         private void SyncStaticAnimatedObjects()
         {
-            if (objectLayer == null)
-                return;
-
-            var combined = new List<AnimatedObject>(indoorAnimated.Count);
+            combinedStaticAnimated.Clear();
+            combinedStaticAnimSet.Clear();
             foreach (var list in blockAnimated.Values)
-                combined.AddRange(list);
-            combined.AddRange(indoorAnimated);
-            objectLayer.SetStaticAnimatedObjects(combined);
+                foreach (var anim in list)
+                    if (combinedStaticAnimSet.Add(anim))
+                        combinedStaticAnimated.Add(anim);
+            foreach (var anim in indoorAnimated)
+                if (combinedStaticAnimSet.Add(anim))
+                    combinedStaticAnimated.Add(anim);
+
+            objectLayer?.SetStaticAnimatedObjects(combinedStaticAnimated);
         }
 
         private void EvictOutdoorBlocks()
@@ -1398,33 +1570,91 @@ void main()
                 }
                 terrainBlocks.Clear();
                 blocks.Clear();
-                streamedBlockX = int.MinValue;
-                streamedBlockY = int.MinValue;
             }
 
             if (objectLayer != null && objectBlocks.Count > 0)
             {
                 foreach (var key in objectBlocks.Keys)
                 {
-                    objectLayer.RemoveBlockObjects(key.X, key.Y);
+                    objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
                     objectLayer.RemoveBlockBuildings(key.X, key.Y);
                 }
+                objectLayer.CommitBlockChanges();
                 objectBlocks.Clear();
+                blockBuildingScenes.Clear();
                 blockAnimated.Clear();
                 blockScripts.Clear();
                 SyncStaticAnimatedObjects();
             }
+
+            streamedBlockX = int.MinValue;
+            streamedBlockY = int.MinValue;
+            desiredTerrainTargets.Clear();
+            desiredObjectTargets.Clear();
         }
 
         private void StreamTerrainAndObjects(int centerX, int centerY, bool isIndoor)
         {
             if (indoorOnly)
             {
-                EvictOutdoorBlocks();
+                if (worldStreamer == null)
+                    EvictOutdoorBlocks();
+                else if (indoorOnlyEnteredAt < 0.0)
+                    indoorOnlyEnteredAt = elapsedSeconds;
                 return;
             }
 
+            indoorOnlyEnteredAt = -1.0;
             var radius = Math.Max(0, options.Radius);
+            var objRadius = Math.Max(0, options.ObjectRadius);
+
+            if (worldStreamer != null)
+            {
+                if (centerX == streamedBlockX && centerY == streamedBlockY && desiredTerrainTargets.Count > 0)
+                    return;
+
+                if (streamedBlockX != int.MinValue && (Math.Abs(centerX - streamedBlockX) > radius + 2 || Math.Abs(centerY - streamedBlockY) > radius + 2))
+                    worldStreamer.Reset();
+
+                streamedBlockX = centerX;
+                streamedBlockY = centerY;
+                options.BlockX = centerX;
+                options.BlockY = centerY;
+
+                desiredTerrainTargets.Clear();
+                for (var x = centerX - radius; x <= centerX + radius; x++)
+                    for (var y = centerY - radius; y <= centerY + radius; y++)
+                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                        {
+                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
+                            desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
+                            if (!terrainBlocks.TryGetValue((x, y), out var existing) || existing.LodDiv != lodDiv || existing.Stitch != stitch)
+                            {
+                                var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
+                                var prio = lodDiv == 1 ? distSq : 100 + distSq;
+                                worldStreamer.EnqueueTerrain(x, y, lodDiv, stitch, prio);
+                            }
+                        }
+
+                RebuildVisibleTerrainBlockList();
+
+                desiredObjectTargets.Clear();
+                if (options.Objects && objectLayer != null)
+                    for (var x = centerX - objRadius; x <= centerX + objRadius; x++)
+                        for (var y = centerY - objRadius; y <= centerY + objRadius; y++)
+                            if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                            {
+                                desiredObjectTargets.Add((x, y));
+                                if (!objectBlocks.ContainsKey((x, y)))
+                                {
+                                    var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
+                                    worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);
+                                }
+                            }
+                return;
+            }
+
+            // Synchronous path used for deterministic headless single-frame screenshots.
             if (centerX != streamedBlockX || centerY != streamedBlockY || terrainBlocks.Count == 0)
             {
                 streamedBlockX = centerX;
@@ -1432,29 +1662,31 @@ void main()
                 options.BlockX = centerX;
                 options.BlockY = centerY;
 
-                var desiredTerrain = new HashSet<(int X, int Y)>();
+                desiredTerrainTargets.Clear();
                 for (var x = centerX - radius; x <= centerX + radius; x++)
                     for (var y = centerY - radius; y <= centerY + radius; y++)
                         if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                            desiredTerrain.Add((x, y));
+                        {
+                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
+                            desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
+                        }
 
-                List<(int X, int Y)> staleTerrain = null;
+                staleBlockKeysScratch.Clear();
                 foreach (var key in terrainBlocks.Keys)
-                    if (!desiredTerrain.Contains(key))
-                        (staleTerrain ??= new List<(int, int)>()).Add(key);
+                    if (!desiredTerrainTargets.ContainsKey(key))
+                        staleBlockKeysScratch.Add(key);
 
-                if (staleTerrain != null)
-                    foreach (var key in staleTerrain)
-                    {
-                        var old = terrainBlocks[key];
-                        gl.DeleteVertexArray(old.Vao);
-                        gl.DeleteBuffer(old.Vbo);
-                        terrainBlocks.Remove(key);
-                    }
-
-                foreach (var (x, y) in desiredTerrain)
+                for (var i = 0; i < staleBlockKeysScratch.Count; i++)
                 {
-                    var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
+                    var key = staleBlockKeysScratch[i];
+                    var old = terrainBlocks[key];
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                    terrainBlocks.Remove(key);
+                }
+
+                foreach (var ((x, y), (lodDiv, stitch)) in desiredTerrainTargets)
+                {
                     if (terrainBlocks.TryGetValue((x, y), out var existing) && existing.LodDiv == lodDiv && existing.Stitch == stitch)
                         continue;
 
@@ -1468,101 +1700,310 @@ void main()
                     terrainBlocks[(x, y)] = UploadBlock(built, lodDiv, stitch);
                 }
 
-                blocks.Clear();
-                blocks.AddRange(terrainBlocks.Values);
+                RebuildVisibleTerrainBlockList();
             }
 
             if (!options.Objects || objectLayer == null)
                 return;
 
-            var objRadius = Math.Max(0, options.ObjectRadius);
-            var desiredObjects = new HashSet<(int X, int Y)>();
+            desiredObjectTargets.Clear();
             for (var x = centerX - objRadius; x <= centerX + objRadius; x++)
                 for (var y = centerY - objRadius; y <= centerY + objRadius; y++)
                     if (x >= 0 && x < 255 && y >= 0 && y < 255)
-                        desiredObjects.Add((x, y));
+                        desiredObjectTargets.Add((x, y));
 
-            List<(int X, int Y)> staleObjects = null;
+            staleBlockKeysScratch.Clear();
             foreach (var key in objectBlocks.Keys)
-                if (!desiredObjects.Contains(key))
-                    (staleObjects ??= new List<(int, int)>()).Add(key);
+                if (!desiredObjectTargets.Contains(key))
+                    staleBlockKeysScratch.Add(key);
 
             var staticAnimChanged = false;
-            if (staleObjects != null)
-                foreach (var key in staleObjects)
-                {
-                    objectLayer.RemoveBlockObjects(key.X, key.Y);
-                    objectLayer.RemoveBlockBuildings(key.X, key.Y);
-                    objectBlocks.Remove(key);
-                    if (blockAnimated.Remove(key))
-                        staticAnimChanged = true;
-                    blockScripts.Remove(key);
-                }
+            var objectChanged = false;
+            for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+            {
+                var key = staleBlockKeysScratch[i];
+                objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                objectBlocks.Remove(key);
+                blockBuildingScenes.Remove(key);
+                if (blockAnimated.Remove(key))
+                    staticAnimChanged = true;
+                blockScripts.Remove(key);
+                objectChanged = true;
+            }
 
-            foreach (var (x, y) in desiredObjects)
+            foreach (var (x, y) in desiredObjectTargets)
             {
                 if (objectBlocks.ContainsKey((x, y)))
                     continue;
 
-                var dynStart = objectBuilder.DynamicObjects.Count;
-                var lightStart = objectBuilder.Lights.Count;
-                var animStart = objectBuilder.StaticAnimatedObjects.Count;
-                var scriptStart = objectBuilder.StaticScripts.Count;
-                var draws = objectBuilder.Build(x, y, includeEnvCells: false, localToBlock: true);
-                var blockDyn = SliceAndTrim(objectBuilder.DynamicObjects, dynStart);
-                var blockLights = SliceAndTrim(objectBuilder.Lights, lightStart);
-                var blockAnims = SliceAndTrim(objectBuilder.StaticAnimatedObjects, animStart);
-                var blockStaticScripts = SliceAndTrim(objectBuilder.StaticScripts, scriptStart);
-                objectLayer.SetBlockObjects(x, y, draws, blockDyn, blockLights, objectBuilder.BuildGfxDraws);
-
-                var blockBuildings = objectBuilder.BuildBlockBuildings(x, y, localToBlock: true);
-                objectLayer.SetBlockBuildings(x, y, blockBuildings, objectBuilder.BuildGfxDraws);
-                if (blockBuildings != null)
-                    foreach (var cell in blockBuildings.Cells.Values)
-                    {
-                        if (cell.AnimatedObjects.Count > 0)
-                            (blockAnims ??= new List<AnimatedObject>()).AddRange(cell.AnimatedObjects);
-                        if (cell.StaticScripts.Count > 0)
-                            (blockStaticScripts ??= new List<StaticScriptPlacement>()).AddRange(cell.StaticScripts);
-                    }
-
-                objectBlocks[(x, y)] = false;
-
-                if (blockAnims != null && blockAnims.Count > 0)
-                {
-                    blockAnimated[(x, y)] = blockAnims;
-                    staticAnimChanged = true;
-                }
-                else if (blockAnimated.Remove((x, y)))
-                    staticAnimChanged = true;
-
-                if (blockStaticScripts != null && blockStaticScripts.Count > 0)
-                {
-                    var runners = new List<(PhysicsScriptRunner, StaticScriptPlacement)>(blockStaticScripts.Count);
-                    foreach (var placement in blockStaticScripts)
-                        AddStaticScript(runners, placement);
-                    if (runners.Count > 0)
-                        blockScripts[(x, y)] = runners;
-                    else
-                        blockScripts.Remove((x, y));
-                }
-                else
-                    blockScripts.Remove((x, y));
+                var payload = objectBuilder.BuildBlockPayload(x, y, includeBuildings: true, localToBlock: true);
+                ApplyBuiltObjectBlock(payload, deferRebuild: true, ref staticAnimChanged);
+                objectChanged = true;
             }
 
+            if (objectChanged)
+                objectLayer.CommitBlockChanges();
             if (staticAnimChanged)
                 SyncStaticAnimatedObjects();
         }
 
-        private static List<T> SliceAndTrim<T>(List<T> list, int startIndex)
+        private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)
         {
-            var count = list.Count - startIndex;
-            if (count <= 0)
-                return null;
+            var key = (payload.BlockX, payload.BlockY);
+            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, payload.Lights, objectBuilder.BuildGfxDraws, deferRebuild);
+            objectLayer.SetBlockBuildings(payload.BlockX, payload.BlockY, payload.Buildings, objectBuilder.BuildGfxDraws);
 
-            var slice = list.GetRange(startIndex, count);
-            list.RemoveRange(startIndex, count);
-            return slice;
+            var blockAnims = payload.StaticAnimatedObjects;
+            var blockStaticScripts = payload.StaticScripts;
+            var transferredRunners = (List<(PhysicsScriptRunner, StaticScriptPlacement)>)null;
+
+            if (payload.Buildings != null)
+            {
+                blockBuildingScenes[key] = payload.Buildings;
+                var indoorListsDirty = false;
+                foreach (var (cId, cell) in payload.Buildings.Cells)
+                {
+                    cachedIndoorCells.TryAdd(cId, cell);
+                    if (indoorCellAnimated.Remove(cId))
+                        indoorListsDirty = true;
+                    if (cell.AnimatedObjects.Count > 0)
+                        (blockAnims ??= new List<AnimatedObject>()).AddRange(cell.AnimatedObjects);
+
+                    if (indoorCellScripts.Remove(cId, out var existingRunners))
+                    {
+                        (transferredRunners ??= new List<(PhysicsScriptRunner, StaticScriptPlacement)>()).AddRange(existingRunners);
+                        indoorListsDirty = true;
+                    }
+                    else if (cell.StaticScripts.Count > 0)
+                        (blockStaticScripts ??= new List<StaticScriptPlacement>()).AddRange(cell.StaticScripts);
+                }
+                if (indoorListsDirty)
+                    RebuildIndoorLists();
+            }
+            else
+                blockBuildingScenes.Remove(key);
+
+            objectBlocks[key] = false;
+
+            if (blockAnims != null && blockAnims.Count > 0)
+            {
+                blockAnimated[key] = blockAnims;
+                staticAnimChanged = true;
+            }
+            else if (blockAnimated.Remove(key))
+                staticAnimChanged = true;
+
+            if ((blockStaticScripts != null && blockStaticScripts.Count > 0) || (transferredRunners != null && transferredRunners.Count > 0))
+            {
+                var runners = transferredRunners ?? new List<(PhysicsScriptRunner, StaticScriptPlacement)>(blockStaticScripts.Count);
+                if (blockStaticScripts != null)
+                    foreach (var placement in blockStaticScripts)
+                        AddStaticScript(runners, placement);
+                if (runners.Count > 0)
+                    blockScripts[key] = runners;
+                else
+                    blockScripts.Remove(key);
+            }
+            else
+                blockScripts.Remove(key);
+        }
+
+        private void RebuildVisibleTerrainBlockList()
+        {
+            blocks.Clear();
+            foreach (var key in desiredTerrainTargets.Keys)
+                if (terrainBlocks.TryGetValue(key, out var block))
+                    blocks.Add(block);
+        }
+
+        private void DrainStreamingUploads(double budgetMs)
+        {
+            objectLayer?.BeginFrame();
+            fullCache?.BeginFrame();
+            coarseCache?.BeginFrame();
+
+            if (worldStreamer == null)
+                return;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            if (indoorOnly)
+            {
+                if (indoorOnlyEnteredAt < 0.0)
+                    indoorOnlyEnteredAt = elapsedSeconds;
+                else if ((terrainBlocks.Count > 0 || objectBlocks.Count > 0) && elapsedSeconds - indoorOnlyEnteredAt >= IndoorOutdoorEvictDelaySeconds)
+                    EvictOutdoorBlocks();
+
+                while (worldStreamer.TryDequeueSurface(out var discarded))
+                    discarded.ReturnToPool();
+
+                if (inPortalSpace && objectLayer != null)
+                {
+                    var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
+                    objectLayer.PrewarmAnimatedObjects(remaining);
+                }
+                return;
+            }
+
+            if (inPortalSpace)
+                EnqueueMissingPortalSurfaces();
+
+            var terrainChanged = false;
+            var objectChanged = false;
+            var staticAnimChanged = false;
+            var surfaceUploaded = false;
+
+            while (sw.Elapsed.TotalMilliseconds < budgetMs && worldStreamer.TryDequeueTerrain(out var done))
+            {
+                var key = (done.Block.BlockX, done.Block.BlockY);
+                if (!desiredTerrainTargets.TryGetValue(key, out var target) || target.LodDiv != done.LodDiv || target.Stitch != done.Stitch)
+                    continue;
+
+                var uploaded = UploadBlock(done.Block, done.LodDiv, done.Stitch);
+                if (terrainBlocks.TryGetValue(key, out var old))
+                {
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                }
+                terrainBlocks[key] = uploaded;
+                terrainChanged = true;
+
+                var cache = uploaded.Coarse ? coarseCache : fullCache;
+                if (cache != null)
+                {
+                    missingSurfacesScratch.Clear();
+                    if (!cache.TouchOrCollectMissing(uploaded.Surfaces, missingSurfacesScratch))
+                    {
+                        var distSq = (uploaded.BlockX - streamedBlockX) * (uploaded.BlockX - streamedBlockX)
+                            + (uploaded.BlockY - streamedBlockY) * (uploaded.BlockY - streamedBlockY);
+                        var priority = uploaded.Coarse ? 200 + distSq : 20 + distSq;
+                        for (var i = 0; i < missingSurfacesScratch.Count; i++)
+                            worldStreamer.EnqueueSurface(uploaded.Coarse, missingSurfacesScratch[i], cache.Size, priority);
+                    }
+                }
+            }
+
+            if (fullCache != null || coarseCache != null)
+            {
+                gl.ActiveTexture(TextureUnit.Texture0);
+                // Reserve part of the frame budget for completed object/building blocks so surfaces never starve building uploads.
+                var surfaceBudgetMs = worldStreamer.HasCompletedObjects ? budgetMs * 0.65 : budgetMs;
+                while (sw.Elapsed.TotalMilliseconds < surfaceBudgetMs && worldStreamer.TryDequeueSurface(out var prepared))
+                {
+                    var cache = prepared.Coarse ? coarseCache : fullCache;
+                    if (cache == null)
+                    {
+                        prepared.ReturnToPool();
+                        continue;
+                    }
+
+                    if (cache.UploadPrepared(prepared))
+                        surfaceUploaded = true;
+                    else if (!prepared.Coarse && inPortalSpace)
+                        prewarmStalled = true;
+                }
+
+                if (surfaceUploaded)
+                {
+                    fullCache?.Flush();
+                    coarseCache?.Flush();
+                }
+            }
+
+            if (options.Objects && objectLayer != null)
+            {
+                var uploadedObjects = 0;
+                while ((uploadedObjects == 0 || sw.Elapsed.TotalMilliseconds < budgetMs) && worldStreamer.TryDequeueObjectBlock(out var payload))
+                {
+                    var key = (payload.BlockX, payload.BlockY);
+                    if (!desiredObjectTargets.Contains(key))
+                        continue;
+
+                    ApplyBuiltObjectBlock(payload, deferRebuild: true, ref staticAnimChanged);
+                    objectChanged = true;
+                    uploadedObjects++;
+                }
+            }
+
+            // Evict blocks outside the +1 hysteresis ring only after draining new uploads so moving across a landblock boundary never leaves a gap.
+            if (streamedBlockX != int.MinValue)
+            {
+                var terrainKeepRadius = Math.Max(0, options.Radius) + HysteresisRing;
+                staleBlockKeysScratch.Clear();
+                foreach (var key in terrainBlocks.Keys)
+                    if (Math.Max(Math.Abs(key.X - streamedBlockX), Math.Abs(key.Y - streamedBlockY)) > terrainKeepRadius)
+                        staleBlockKeysScratch.Add(key);
+
+                for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+                {
+                    var key = staleBlockKeysScratch[i];
+                    var old = terrainBlocks[key];
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                    terrainBlocks.Remove(key);
+                    terrainChanged = true;
+                }
+
+                if (objectLayer != null && objectBlocks.Count > 0)
+                {
+                    var objKeepRadius = Math.Max(0, options.ObjectRadius) + HysteresisRing;
+                    staleBlockKeysScratch.Clear();
+                    foreach (var key in objectBlocks.Keys)
+                        if (Math.Max(Math.Abs(key.X - streamedBlockX), Math.Abs(key.Y - streamedBlockY)) > objKeepRadius)
+                            staleBlockKeysScratch.Add(key);
+
+                    for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+                    {
+                        var key = staleBlockKeysScratch[i];
+                        objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                        objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                        objectBlocks.Remove(key);
+                        blockBuildingScenes.Remove(key);
+                        if (blockAnimated.Remove(key))
+                            staticAnimChanged = true;
+                        blockScripts.Remove(key);
+                        objectChanged = true;
+                    }
+                }
+            }
+
+            if (terrainChanged)
+                RebuildVisibleTerrainBlockList();
+            if (objectChanged)
+                objectLayer?.CommitBlockChanges();
+            if (staticAnimChanged)
+                SyncStaticAnimatedObjects();
+
+            if (inPortalSpace && objectLayer != null)
+            {
+                var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
+                objectLayer.PrewarmAnimatedObjects(remaining);
+            }
+        }
+
+        private void EnqueueMissingPortalSurfaces()
+        {
+            if (fullCache == null || coarseCache == null || blocks.Count == 0)
+                return;
+
+            var prewarmOrigin = followCamera != null && followCamera.ViewerCellId != 0
+                ? RenderOrigin.FromCell(followCamera.ViewerCellId, followCamera.LocalPosition)
+                : RenderOrigin.FromWorld(position);
+            PopulateSortedBlocks(prewarmOrigin);
+
+            for (var i = 0; i < sortedBlocks.Count; i++)
+            {
+                var block = sortedBlocks[i];
+                var cache = block.Coarse ? coarseCache : fullCache;
+                missingSurfacesScratch.Clear();
+                if (!cache.TouchOrCollectMissing(block.Surfaces, missingSurfacesScratch))
+                {
+                    var priority = (block.Coarse ? 200 : 20) + i;
+                    for (var j = 0; j < missingSurfacesScratch.Count; j++)
+                        worldStreamer.EnqueueSurface(block.Coarse, missingSurfacesScratch[j], cache.Size, priority);
+                }
+            }
         }
 
         internal void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null)
@@ -1730,14 +2171,18 @@ void main()
 
         private void OnClosing()
         {
+            worldStreamer?.Dispose();
+            worldStreamer = null;
             burstCsv?.Dispose();
             burstCsv = null;
             options.OnHostClosing?.Invoke();
-            foreach (var block in blocks)
+            foreach (var block in terrainBlocks.Values)
             {
                 gl.DeleteVertexArray(block.Vao);
                 gl.DeleteBuffer(block.Vbo);
             }
+            terrainBlocks.Clear();
+            blocks.Clear();
             objectLayer?.Dispose();
             uiLayer?.Dispose();
             if (ownsAudioBackend)
@@ -1892,11 +2337,8 @@ void main()
             objectLayer?.Update((float)deltaTime);
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime);
-            foreach (var list in blockAnimated.Values)
-                foreach (var animated in list)
-                    animated.Update(deltaTime);
-            foreach (var animated in indoorAnimated)
-                animated.Update(deltaTime);
+            for (var i = 0; i < combinedStaticAnimated.Count; i++)
+                combinedStaticAnimated[i].Update(deltaTime);
             foreach (var list in blockScripts.Values)
                 foreach (var (runner, placement) in list)
                     runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
@@ -2076,6 +2518,8 @@ void main()
 
             if (!options.SkipWorldRender)
             {
+                DrainStreamingUploads(inPortalSpace ? PortalUploadBudgetMs : InWorldUploadBudgetMs);
+
                 var aspect = size.X / (float)Math.Max(1, size.Y);
                 var vfov = GetVerticalFovRadians(aspect);
                 var zNear = TeleportAnim.DefaultZNear;
@@ -2087,7 +2531,8 @@ void main()
                 if (inPortalSpace)
                 {
                     lastIndoorVisibility = null;
-                    PrewarmTerrain(PortalPrewarmMergesPerFrame);
+                    if (worldStreamer == null)
+                        PrewarmTerrain(PortalPrewarmMergesPerFrame);
                     objectLayer?.RenderPortalTunnel(portalTunnel, vfov, aspect, zNear, portalRollDegrees);
                 }
                 else
@@ -2128,24 +2573,37 @@ void main()
                         SetSkyUniforms();
                         gl.ActiveTexture(TextureUnit.Texture0);
 
-                        // Merge nearest-to-camera blocks first so the ground beneath the player never waits behind distant blocks.
+                        // Merge or enqueue nearest-to-camera blocks first so the ground beneath the player never waits behind distant blocks.
                         var budget = options.ScreenshotPath != null ? int.MaxValue : MergesPerFrame;
-                        fullCache.BeginFrame();
-                        coarseCache.BeginFrame();
-                        var planes = GetFrustumPlanes(viewProjection);
+                        FillFrustumPlanes(viewProjection, frustumPlanes);
                         PopulateSortedBlocks(renderOrigin);
-                        var visible = new List<DrawBlock>(sortedBlocks.Count);
+                        visibleBlocks.Clear();
                         var culled = 0;
                         var waiting = 0;
-                        var clock = System.Diagnostics.Stopwatch.StartNew();
-                        foreach (var block in sortedBlocks)
+                        var clock = options.Verbose && !reported ? System.Diagnostics.Stopwatch.StartNew() : null;
+                        for (var i = 0; i < sortedBlocks.Count; i++)
                         {
-                            if (!InFrustum(planes, block, renderOrigin))
+                            var block = sortedBlocks[i];
+                            if (!InFrustum(frustumPlanes, block, renderOrigin))
                                 culled++;
+                            else if (worldStreamer != null)
+                            {
+                                var cache = block.Coarse ? coarseCache : fullCache;
+                                missingSurfacesScratch.Clear();
+                                if (cache.TouchOrCollectMissing(block.Surfaces, missingSurfacesScratch))
+                                    visibleBlocks.Add(block);
+                                else
+                                {
+                                    var priority = (block.Coarse ? 200 : 20) + i;
+                                    for (var j = 0; j < missingSurfacesScratch.Count; j++)
+                                        worldStreamer.EnqueueSurface(block.Coarse, missingSurfacesScratch[j], cache.Size, priority);
+                                    waiting++;
+                                }
+                            }
                             else if (!(block.Coarse ? coarseCache : fullCache).Ensure(block.Surfaces, ref budget))
                                 waiting++;
                             else
-                                visible.Add(block);
+                                visibleBlocks.Add(block);
                         }
 
                         fullCache.Flush();
@@ -2154,8 +2612,9 @@ void main()
                         gl.BindTexture(TextureTarget.Texture2D, detailTexture);
                         gl.ActiveTexture(TextureUnit.Texture0);
 
-                        foreach (var block in visible)
+                        for (var i = 0; i < visibleBlocks.Count; i++)
                         {
+                            var block = visibleBlocks[i];
                             var cache = block.Coarse ? coarseCache : fullCache;
                             var offset = renderOrigin.BlockOffset(block.BlockX, block.BlockY);
                             gl.Uniform3(blockOffsetLocation, offset.X, offset.Y, offset.Z);
@@ -2172,29 +2631,26 @@ void main()
                         {
                             reported = true;
                             gl.Finish();
-                            Console.WriteLine($"first frame: {visible.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock.ElapsedMilliseconds} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
+                            Console.WriteLine($"first frame: {visibleBlocks.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock?.ElapsedMilliseconds ?? 0} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
                         }
 
-                        Func<AnimatedObject, bool> outdoorAnimFilter = obj =>
-                            !(obj.Indoor && (
-                                (viewerIndoorScene != null && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
-                                || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(obj.CellId))));
-                        var skipBuildingCells = viewerIndoorScene != null ? new HashSet<uint>(viewerIndoorScene.Cells.Keys) : null;
+                        HashSet<uint> skipBuildingCells = null;
+                        if (viewerIndoorScene != null)
+                        {
+                            skipBuildingCellsScratch.Clear();
+                            foreach (var cellKey in viewerIndoorScene.Cells.Keys)
+                                skipBuildingCellsScratch.Add(cellKey);
+                            skipBuildingCells = skipBuildingCellsScratch;
+                        }
 
                         // Draw outdoor static shells before building portal interiors, then after-sky, then dynamic objects (doors, players, NPCs) so closed doors never z-fight doorway portals.
-                        objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, planes);
+                        objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         objectLayer?.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters);
                         objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
-                        objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, planes);
-                        objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, planes);
+                        objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
+                        objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         if (allEmitters != null)
-                        {
-                            Func<ParticleEmitter, bool> outdoorParticleFilter = e =>
-                                !(e.Indoor && (
-                                    (viewerIndoorScene != null && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId)))
-                                    || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(e.CellId))));
                             objectLayer?.RenderParticles(allEmitters, viewProjection, Vector3.Zero, options.Sky, false, outdoorParticleFilter, cameraOrigin: renderOrigin);
-                        }
                     }
 
                     if (viewerIndoorScene != null)
@@ -2317,8 +2773,6 @@ void main()
                 return;
 
             gl.ActiveTexture(TextureUnit.Texture0);
-            fullCache.BeginFrame();
-            coarseCache.BeginFrame();
             var prewarmOrigin = followCamera != null && followCamera.ViewerCellId != 0
                 ? RenderOrigin.FromCell(followCamera.ViewerCellId, followCamera.LocalPosition)
                 : RenderOrigin.FromWorld(position);
@@ -2361,51 +2815,52 @@ void main()
 
         private List<ParticleEmitter> CollectAllEmitters()
         {
-            List<ParticleEmitter> list = null;
+            allEmittersScratch.Clear();
             foreach (var r in options.ScriptRunners)
-                AddEmitters(ref list, r.Runner);
+                AddEmitters(allEmittersScratch, r.Runner);
             foreach (var group in blockScripts.Values)
                 foreach (var (runner, _) in group)
-                    AddEmitters(ref list, runner);
+                    AddEmitters(allEmittersScratch, runner);
             foreach (var (runner, _) in indoorScripts)
-                AddEmitters(ref list, runner);
+                AddEmitters(allEmittersScratch, runner);
             foreach (var anim in options.AnimatedObjects)
-                CollectAnimatedEmitters(ref list, anim);
-            foreach (var group in blockAnimated.Values)
-                foreach (var anim in group)
-                    CollectAnimatedEmitters(ref list, anim);
-            foreach (var anim in indoorAnimated)
-                CollectAnimatedEmitters(ref list, anim);
-            return list;
+                CollectAnimatedEmitters(allEmittersScratch, anim);
+            for (var i = 0; i < combinedStaticAnimated.Count; i++)
+                CollectAnimatedEmitters(allEmittersScratch, combinedStaticAnimated[i]);
+            return allEmittersScratch.Count > 0 ? allEmittersScratch : null;
         }
 
-        private static void CollectAnimatedEmitters(ref List<ParticleEmitter> list, AnimatedObject obj)
+        private static void CollectAnimatedEmitters(List<ParticleEmitter> list, AnimatedObject obj)
         {
             if (obj == null)
                 return;
 
-            AddEmitters(ref list, obj.ScriptRunner);
+            AddEmitters(list, obj.ScriptRunner);
             foreach (var child in obj.Children)
-                CollectAnimatedEmitters(ref list, child.Child);
+                CollectAnimatedEmitters(list, child.Child);
         }
 
-        private static void AddEmitters(ref List<ParticleEmitter> list, PhysicsScriptRunner runner)
+        private static void AddEmitters(List<ParticleEmitter> list, PhysicsScriptRunner runner)
         {
             if (runner == null || runner.Emitters.Count == 0)
                 return;
 
-            list ??= new List<ParticleEmitter>();
             list.AddRange(runner.Emitters);
         }
 
         // Six planes of the OpenGL NDC [-1, +1] view frustum (a, b, c, d with normal pointing in), from the row-vector view projection.
-        private static Vector4[] GetFrustumPlanes(Matrix4x4 m)
+        private static void FillFrustumPlanes(Matrix4x4 m, Vector4[] planes)
         {
             var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
             var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
             var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
             var z = new Vector4(m.M13, m.M23, m.M33, m.M43);
-            return new[] { w + x, w - x, w + y, w - y, w + z, w - z };
+            planes[0] = w + x;
+            planes[1] = w - x;
+            planes[2] = w + y;
+            planes[3] = w - y;
+            planes[4] = w + z;
+            planes[5] = w - z;
         }
 
         private static bool InFrustum(Vector4[] planes, DrawBlock block, RenderOrigin origin)
@@ -2413,8 +2868,9 @@ void main()
             var offset = origin.BlockOffset(block.BlockX, block.BlockY);
             var min = block.Min + offset;
             var max = block.Max + offset;
-            foreach (var plane in planes)
+            for (var i = 0; i < planes.Length; i++)
             {
+                var plane = planes[i];
                 var x = plane.X >= 0 ? max.X : min.X;
                 var y = plane.Y >= 0 ? max.Y : min.Y;
                 var z = plane.Z >= 0 ? max.Z : min.Z;
@@ -2429,11 +2885,11 @@ void main()
         {
             var sky = options.Sky;
             var ambient = sky.AmbientColor * sky.AmbientLevel;
-            gl.Uniform3(gl.GetUniformLocation(program, "uSunVector"), sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
-            gl.Uniform3(gl.GetUniformLocation(program, "uSunColor"), sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
-            gl.Uniform3(gl.GetUniformLocation(program, "uAmbient"), ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(gl.GetUniformLocation(program, "uFogRange"), sky.FogStart, sky.FogEnd);
-            gl.Uniform3(gl.GetUniformLocation(program, "uFogColor"), sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
+            gl.Uniform3(sunVectorLocation, sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
+            gl.Uniform3(sunColorLocation, sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
+            gl.Uniform3(ambientLocation, ambient.X, ambient.Y, ambient.Z);
+            gl.Uniform2(fogRangeLocation, sky.FogStart, sky.FogEnd);
+            gl.Uniform3(fogColorLocation, sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
         }
 
         private void SaveScreenshot(string path, int width, int height)
@@ -2493,8 +2949,8 @@ void main()
             var coarseBudgetBytes = (long)(options.TextureBudgetMb * 0.15 * 1048576.0);
             var capacity = (int)Math.Max(1, fullBudgetBytes / ((long)textures.MergedSize * textures.MergedSize * 4));
             var coarseCapacity = (int)Math.Max(1, coarseBudgetBytes / ((long)textures.MergedLodSize * textures.MergedLodSize * 4));
-            fullCache = new SurfaceCache(gl, textures.MergedSize, builder.FullSurfaceCount, capacity, i => builder.MergeSurface(false, i), options.Trilinear, reserveCapacity);
-            coarseCache = new SurfaceCache(gl, textures.MergedLodSize, builder.CoarseSurfaceCount, coarseCapacity, i => builder.MergeSurface(true, i), options.Trilinear, reserveCapacity);
+            fullCache = new SurfaceCache(gl, textures.MergedSize, builder.FullSurfaceCount, capacity, (i, dst) => builder.MergeSurfaceInto(false, i, dst), options.Trilinear, reserveCapacity);
+            coarseCache = new SurfaceCache(gl, textures.MergedLodSize, builder.CoarseSurfaceCount, coarseCapacity, (i, dst) => builder.MergeSurfaceInto(true, i, dst), options.Trilinear, reserveCapacity);
 
             gl.UseProgram(program);
             gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);
@@ -2538,18 +2994,25 @@ void main()
             Attribute(2, 2, 6, stride);
             Attribute(3, 1, 8, stride);
 
-            var min = new Vector3(float.MaxValue);
-            var max = new Vector3(float.MinValue);
-            var surfaces = new HashSet<int>();
-            for (var i = 0; i < block.Vertices.Length; i += TerrainBlock.FloatsPerVertex)
+            var min = block.Min;
+            var max = block.Max;
+            var surfaces = block.Surfaces;
+            if (surfaces == null)
             {
-                var point = new Vector3(block.Vertices[i], block.Vertices[i + 1], block.Vertices[i + 2]);
-                min = Vector3.Min(min, point);
-                max = Vector3.Max(max, point);
-                surfaces.Add((int)block.Vertices[i + 8]);
+                min = new Vector3(float.MaxValue);
+                max = new Vector3(float.MinValue);
+                var set = new HashSet<int>();
+                for (var i = 0; i < block.Vertices.Length; i += TerrainBlock.FloatsPerVertex)
+                {
+                    var point = new Vector3(block.Vertices[i], block.Vertices[i + 1], block.Vertices[i + 2]);
+                    min = Vector3.Min(min, point);
+                    max = Vector3.Max(max, point);
+                    set.Add((int)block.Vertices[i + 8]);
+                }
+                surfaces = set.ToArray();
             }
 
-            return new DrawBlock { Vao = vao, Vbo = vbo, Count = block.VertexCount, BlockX = block.BlockX, BlockY = block.BlockY, LodDiv = lodDiv, Stitch = stitch, Coarse = block.LodDiv > 1, Surfaces = surfaces.ToArray(), Min = min, Max = max };
+            return new DrawBlock { Vao = vao, Vbo = vbo, Count = block.VertexCount, BlockX = block.BlockX, BlockY = block.BlockY, LodDiv = lodDiv, Stitch = stitch, Coarse = block.LodDiv > 1, Surfaces = surfaces, Min = min, Max = max };
         }
 
         private void Attribute(uint index, int components, int floatOffset, uint stride)

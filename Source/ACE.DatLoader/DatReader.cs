@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using Microsoft.Win32.SafeHandles;
 
 namespace ACE.DatLoader
 {
@@ -20,6 +21,56 @@ namespace ACE.DatLoader
         public DatReader(FileStream stream, uint offset, uint size, uint blockSize)
         {
             Buffer = ReadDat(stream, offset, size, blockSize);
+        }
+
+        public DatReader(SafeFileHandle handle, uint offset, uint size, uint blockSize)
+        {
+            Buffer = ReadDat(handle, offset, size, blockSize);
+        }
+
+        private static byte[] ReadDat(SafeFileHandle handle, uint offset, uint size, uint blockSize)
+        {
+            var buffer = new byte[size];
+            Span<byte> header = stackalloc byte[4];
+            long fileOffset = offset;
+            ReadExactly(handle, header, fileOffset);
+            uint nextAddress = BitConverter.ToUInt32(header);
+            fileOffset += 4;
+
+            int bufferOffset = 0;
+            int sectorDataSize = (int)blockSize - 4;
+            while (size > 0)
+            {
+                if (nextAddress == 0)
+                {
+                    ReadExactly(handle, buffer.AsSpan(bufferOffset, (int)size), fileOffset);
+                    size = 0;
+                }
+                else
+                {
+                    ReadExactly(handle, buffer.AsSpan(bufferOffset, sectorDataSize), fileOffset);
+                    bufferOffset += sectorDataSize;
+                    fileOffset = nextAddress;
+                    ReadExactly(handle, header, fileOffset);
+                    nextAddress = BitConverter.ToUInt32(header);
+                    fileOffset += 4;
+                    size -= blockSize - 4;
+                }
+            }
+
+            return buffer;
+        }
+
+        private static void ReadExactly(SafeFileHandle handle, Span<byte> destination, long offset)
+        {
+            int total = 0;
+            while (total < destination.Length)
+            {
+                int read = RandomAccess.Read(handle, destination.Slice(total), offset + total);
+                if (read == 0)
+                    throw new EndOfStreamException();
+                total += read;
+            }
         }
 
         private static byte[] ReadDat(FileStream stream, uint offset, uint size, uint blockSize)

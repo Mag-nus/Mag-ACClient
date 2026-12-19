@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -105,6 +106,21 @@ namespace Mag_ACClient.Assets
     }
 
     /// <summary>
+    /// Self-contained, thread-safe build output for one landblock's outdoor static objects, dynamic billboards, lights, scripts, animated scenery, and building interiors.
+    /// </summary>
+    public sealed class BuiltObjectBlock
+    {
+        public int BlockX { get; init; }
+        public int BlockY { get; init; }
+        public List<ObjectDraw> Draws { get; init; }
+        public List<DynamicObject> DynamicObjects { get; init; }
+        public List<PointLight> Lights { get; init; }
+        public List<AnimatedObject> StaticAnimatedObjects { get; init; }
+        public List<StaticScriptPlacement> StaticScripts { get; init; }
+        public BlockBuildingScene Buildings { get; init; }
+    }
+
+    /// <summary>
     /// Builds the static objects of a landblock (the placed objects and the buildings of its landblock info) from the dats: each setup's parts
     /// are posed in the setup's default placement, each part's polygons are triangulated, and everything is transformed to world space and grouped by surface.
     /// </summary>
@@ -116,10 +132,12 @@ namespace Mag_ACClient.Assets
         private const float TileLength = 24f;
 
         private readonly TerrainBuilder terrain;
-        private readonly Dictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new Dictionary<uint, Dictionary<uint, List<float>>>();
-        private readonly Dictionary<uint, DegradeBand[]> degradeBands = new Dictionary<uint, DegradeBand[]>();
-        private readonly Dictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new Dictionary<uint, ACE.DatLoader.FileTypes.Environment>();
-        private readonly Dictionary<uint, ObjectSurface> surfaces = new Dictionary<uint, ObjectSurface>();
+        private readonly ConcurrentDictionary<uint, Dictionary<uint, List<float>>> gfxMeshes = new ConcurrentDictionary<uint, Dictionary<uint, List<float>>>();
+        private readonly ConcurrentDictionary<uint, DegradeBand[]> degradeBands = new ConcurrentDictionary<uint, DegradeBand[]>();
+        private readonly ConcurrentDictionary<uint, ACE.DatLoader.FileTypes.Environment> environments = new ConcurrentDictionary<uint, ACE.DatLoader.FileTypes.Environment>();
+        private readonly ConcurrentDictionary<uint, ObjectSurface> surfaces = new ConcurrentDictionary<uint, ObjectSurface>();
+        private readonly ConcurrentDictionary<uint, uint> originalPaletteIds = new ConcurrentDictionary<uint, uint>();
+        private readonly ConcurrentDictionary<(uint SurfaceId, uint TexOverrideId, ulong PaletteHash), ObjectSurface> customizedSurfaces = new ConcurrentDictionary<(uint, uint, ulong), ObjectSurface>();
 
         /// <summary>
         /// Point lights collected from the SetupModels placed in EnvCells.
@@ -196,28 +214,38 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public uint GetOriginalPaletteId(uint gfxId)
         {
-            if (!DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
-                return 0;
+            if (originalPaletteIds.TryGetValue(gfxId, out var cached))
+                return cached;
 
-            var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
-            foreach (var surfaceId in gfx.Surfaces)
+            uint found = 0;
+            if (DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
             {
-                if (!DatManager.PortalDat.AllFiles.ContainsKey(surfaceId))
-                    continue;
-
-                var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
-                if (surface.OrigPaletteId != 0)
-                    return surface.OrigPaletteId;
-
-                if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
+                var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
+                foreach (var surfaceId in gfx.Surfaces)
                 {
-                    var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
-                    if (texture != null && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
-                        return texture.DefaultPaletteId.Value;
+                    if (!DatManager.PortalDat.AllFiles.ContainsKey(surfaceId))
+                        continue;
+
+                    var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
+                    if (surface.OrigPaletteId != 0)
+                    {
+                        found = surface.OrigPaletteId;
+                        break;
+                    }
+
+                    if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
+                    {
+                        var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
+                        if (texture != null && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
+                        {
+                            found = texture.DefaultPaletteId.Value;
+                            break;
+                        }
+                    }
                 }
             }
 
-            return 0;
+            return originalPaletteIds.GetOrAdd(gfxId, found);
         }
 
         /// <summary>
@@ -281,10 +309,61 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Builds the resident indoor scene rooted at <paramref name="cellId"/> (the viewer cell plus its PVS/portal candidate cells),
-        /// preserving per-cell geometry, dynamic objects, static point lights, and world-space portal polygons for portal-clipped rendering.
+        /// Thread-safe per-block build returning isolated lists and optional building interiors without touching shared builder accumulators.
         /// </summary>
-        public IndoorScene BuildIndoorScene(uint cellId, bool localToBlock = false)
+        public BuiltObjectBlock BuildBlockPayload(int blockX, int blockY, bool includeBuildings = true, bool localToBlock = true)
+        {
+            var blockPrefix = (uint)(blockX << 24 | blockY << 16);
+            var infoId = blockPrefix | 0xFFFEu;
+            var draws = new List<ObjectDraw>();
+            var outdoorGroups = new Dictionary<uint, List<float>>();
+            var dynList = new List<DynamicObject>();
+            var lightList = new List<PointLight>();
+            var animList = new List<AnimatedObject>();
+            var scriptList = new List<StaticScriptPlacement>();
+            var worldBlockOrigin = new Vector3(blockX * 192f, blockY * 192f, 0f);
+            var geomOrigin = localToBlock ? Vector3.Zero : worldBlockOrigin;
+            var buildingCells = new HashSet<(int, int)>();
+
+            if (DatManager.CellDat.AllFiles.ContainsKey(infoId))
+            {
+                var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(infoId);
+                foreach (var stab in info.Objects)
+                    AddObject(outdoorGroups, stab.Id, stab.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
+
+                foreach (var building in info.Buildings)
+                {
+                    AddObject(outdoorGroups, building.ModelId, building.Frame, geomOrigin, 1f, indoor: false, dynList, animList, scriptList, blockPrefix, collectLights: true, skipUntexturedHelpers: true, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightList);
+                    var cx = (int)Math.Floor(building.Frame.Origin.X / TileLength);
+                    var cy = (int)Math.Floor(building.Frame.Origin.Y / TileLength);
+                    if (cx >= 0 && cx < 8 && cy >= 0 && cy < 8)
+                        buildingCells.Add((cx, cy));
+                }
+            }
+
+            AddScenery(outdoorGroups, blockX, blockY, geomOrigin, buildingCells, worldBlockOrigin, dynList, animList, scriptList, lightList);
+
+            foreach (var (surfaceId, vertices) in outdoorGroups)
+                draws.Add(new ObjectDraw { Surface = GetSurface(surfaceId), Vertices = vertices.ToArray(), Indoor = false });
+
+            var buildings = includeBuildings ? BuildBlockBuildings(blockX, blockY, localToBlock) : null;
+            return new BuiltObjectBlock
+            {
+                BlockX = blockX,
+                BlockY = blockY,
+                Draws = draws,
+                DynamicObjects = dynList,
+                Lights = lightList,
+                StaticAnimatedObjects = animList,
+                StaticScripts = scriptList,
+                Buildings = buildings
+            };
+        }
+
+        /// <summary>
+        /// Builds the indoor scene topology rooted at <paramref name="cellId"/>, optionally reusing already-built cell data from <paramref name="existingCells"/>.
+        /// </summary>
+        public IndoorScene BuildIndoorScene(uint cellId, bool localToBlock = false, IReadOnlyDictionary<uint, IndoorCellData> existingCells = null)
         {
             if (!DatManager.CellDat.AllFiles.ContainsKey(cellId))
                 return null;
@@ -323,6 +402,11 @@ namespace Mag_ACClient.Assets
             foreach (var index in visible)
             {
                 var id = blockPrefix | index;
+                if (existingCells != null && existingCells.TryGetValue(id, out var reused))
+                {
+                    scene.Cells[id] = reused;
+                    continue;
+                }
                 if (!DatManager.CellDat.AllFiles.ContainsKey(id))
                     continue;
 
@@ -409,16 +493,8 @@ namespace Mag_ACClient.Assets
             var groups = new Dictionary<uint, List<float>>();
             AddEnvCellGeometry(groups, cell, geomOrigin, cellData.Portals);
 
-            var lightStart = Lights.Count;
             foreach (var stab in cell.StaticObjects)
-                AddObject(groups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
-
-            if (Lights.Count > lightStart)
-            {
-                for (var i = lightStart; i < Lights.Count; i++)
-                    cellData.Lights.Add(Lights[i]);
-                Lights.RemoveRange(lightStart, Lights.Count - lightStart);
-            }
+                AddObject(groups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
 
             foreach (var (surfaceId, vertices) in groups)
                 cellData.Draws.Add(new ObjectDraw
@@ -433,7 +509,7 @@ namespace Mag_ACClient.Assets
 
         private void CollectBuildingPortals(List<OutdoorBuildingPortal> target, BuildInfo building, int buildingIndex, uint blockPrefix, uint cutoff, Vector3 blockOrigin)
         {
-            var parts = GetParts(building.ModelId, building.Frame, blockOrigin, collectLights: false);
+            var parts = GetParts(building.ModelId, building.Frame, blockOrigin, collectLights: false, lightsTarget: null);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
                 var resolvedId = ResolveDegradeLevel0(gfxId);
@@ -581,10 +657,10 @@ namespace Mag_ACClient.Assets
         {
             if (!environments.TryGetValue(cell.EnvironmentId, out var env))
             {
-                env = DatManager.PortalDat.AllFiles.ContainsKey(cell.EnvironmentId)
+                var loaded = DatManager.PortalDat.AllFiles.ContainsKey(cell.EnvironmentId)
                     ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Environment>(cell.EnvironmentId)
                     : null;
-                environments[cell.EnvironmentId] = env;
+                env = environments.GetOrAdd(cell.EnvironmentId, loaded);
             }
 
             if (env == null || !env.Cells.TryGetValue(cell.CellStructure, out var cellStruct))
@@ -650,7 +726,7 @@ namespace Mag_ACClient.Assets
                     var n = new Vector3(local[i + 3], local[i + 4], local[i + 5]);
                     p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
                     n = Vector3.Transform(n, frame.Orientation);
-                    list.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, local[i + 6], local[i + 7]]);
+                    AppendVertex(list, p, n, local[i + 6], local[i + 7]);
                 }
             }
         }
@@ -670,17 +746,19 @@ namespace Mag_ACClient.Assets
             bool skipUntexturedHelpers = false,
             Vector3? worldBlockOrigin = null,
             int blockX = 0,
-            int blockY = 0)
+            int blockY = 0,
+            List<PointLight> lightsTarget = null)
         {
             var worldOriginBase = worldBlockOrigin ?? blockOrigin;
             var shouldCollectLights = collectLights ?? indoor;
+            var targetLights = lightsTarget ?? Lights;
             if (modelId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(modelId))
             {
                 var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
                 if (animatedTarget != null && setup.DefaultAnimation != 0 && DatManager.PortalDat.AllFiles.ContainsKey(setup.DefaultAnimation))
                 {
                     if (shouldCollectLights)
-                        CollectSetupLights(setup, frame, worldOriginBase);
+                        CollectSetupLights(setup, frame, worldOriginBase, targetLights);
 
                     var anim = new AnimatedObject(modelId, placementId: (int)DefaultPlacement)
                     {
@@ -728,7 +806,7 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            var parts = GetParts(modelId, frame, worldOriginBase, shouldCollectLights);
+            var parts = GetParts(modelId, frame, worldOriginBase, shouldCollectLights, targetLights);
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
                 var bands = GetDegradeBands(gfxId);
@@ -813,15 +891,37 @@ namespace Mag_ACClient.Assets
                 n = Vector3.Transform(n, partOrientation);
                 p = Vector3.Transform(p, frame.Orientation) + frame.Origin + blockOrigin;
                 n = Vector3.Transform(n, frame.Orientation);
-                list.AddRange([p.X, p.Y, p.Z, n.X, n.Y, n.Z, local[i + 6], local[i + 7]]);
+                AppendVertex(list, p, n, local[i + 6], local[i + 7]);
             }
+        }
+
+        private static void AppendVertex(List<float> list, Vector3 p, Vector3 n, float u, float v)
+        {
+            list.Add(p.X);
+            list.Add(p.Y);
+            list.Add(p.Z);
+            list.Add(n.X);
+            list.Add(n.Y);
+            list.Add(n.Z);
+            list.Add(u);
+            list.Add(v);
         }
 
         /// <summary>
         /// The scenery the terrain types generate: trees, plants and rocks at pseudo-random places of each cell, a port of ACE's Landblock.get_land_scenes
         /// (which ports the retail client's), kept off the roads, steep ground and the cells of buildings.
         /// </summary>
-        private void AddScenery(Dictionary<uint, List<float>> groups, int blockX, int blockY, Vector3 blockOrigin, HashSet<(int, int)> buildingCells, Vector3 worldBlockOrigin)
+        private void AddScenery(
+            Dictionary<uint, List<float>> groups,
+            int blockX,
+            int blockY,
+            Vector3 blockOrigin,
+            HashSet<(int, int)> buildingCells,
+            Vector3 worldBlockOrigin,
+            List<DynamicObject> dynamicTarget = null,
+            List<AnimatedObject> animatedTarget = null,
+            List<StaticScriptPlacement> scriptTarget = null,
+            List<PointLight> lightsTarget = null)
         {
             var blockPrefix = (uint)(blockX << 24 | blockY << 16);
             var landblock = DatManager.CellDat.ReadFromDat<CellLandblock>((uint)(blockX << 24 | blockY << 16 | 0xFFFF));
@@ -882,7 +982,7 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var frame = new Frame(origin, orientation);
-                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, DynamicObjects, StaticAnimatedObjects, StaticScripts, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY);
+                    AddObject(groups, obj.ObjId, frame, blockOrigin, Scale(obj, globalCellX, globalCellY, j), false, dynamicTarget ?? DynamicObjects, animatedTarget ?? StaticAnimatedObjects, scriptTarget ?? StaticScripts, blockPrefix, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: lightsTarget);
                 }
             }
         }
@@ -1022,7 +1122,7 @@ namespace Mag_ACClient.Assets
         /// The parts of a model with their pose: a setup (0x02) lists its parts in the default placement, a bare graphics object (0x01) is its own part.
         /// Also collects any static <see cref="LightInfo"/> attached to the setup.
         /// </summary>
-        private List<(uint gfx, Vector3 origin, Quaternion orientation, Vector3 scale)> GetParts(uint modelId, Frame frame, Vector3 blockOrigin, bool collectLights)
+        private List<(uint gfx, Vector3 origin, Quaternion orientation, Vector3 scale)> GetParts(uint modelId, Frame frame, Vector3 blockOrigin, bool collectLights, List<PointLight> lightsTarget)
         {
             var parts = new List<(uint, Vector3, Quaternion, Vector3)>();
             if (modelId >> 24 == 0x01)
@@ -1045,12 +1145,12 @@ namespace Mag_ACClient.Assets
             }
 
             if (collectLights)
-                CollectSetupLights(setup, frame, blockOrigin);
+                CollectSetupLights(setup, frame, blockOrigin, lightsTarget);
 
             return parts;
         }
 
-        private void CollectSetupLights(SetupModel setup, Frame frame, Vector3 blockOrigin)
+        private static void CollectSetupLights(SetupModel setup, Frame frame, Vector3 blockOrigin, List<PointLight> target)
         {
             foreach (var light in setup.Lights.Values)
             {
@@ -1060,7 +1160,7 @@ namespace Mag_ACClient.Assets
                 var c = light.Color;
                 // Retail transforms LightInfo.offset.Origin by the object frame without multiplying by objectScale.
                 var pos = Vector3.Transform(light.ViewerSpaceLocation.Origin, frame.Orientation) + frame.Origin + blockOrigin;
-                Lights.Add(new PointLight
+                target.Add(new PointLight
                 {
                     Position = pos,
                     Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
@@ -1106,8 +1206,7 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            degradeBands[gfxId] = result;
-            return result;
+            return degradeBands.GetOrAdd(gfxId, result);
         }
 
         /// <summary>
@@ -1115,25 +1214,24 @@ namespace Mag_ACClient.Assets
         /// </summary>
         private Dictionary<uint, List<float>> GetGfxMesh(uint gfxId)
         {
-            if (gfxMeshes.TryGetValue(gfxId, out var mesh))
-                return mesh;
+            if (gfxMeshes.TryGetValue(gfxId, out var existing))
+                return existing;
 
-            mesh = new Dictionary<uint, List<float>>();
-            gfxMeshes[gfxId] = mesh;
-            if (!DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
-                return mesh;
-
-            var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
-            var portalPolys = CollectPortalPolys(gfx.DrawingBSP?.RootNode);
-            foreach (var (polyId, polygon) in gfx.Polygons)
+            var mesh = new Dictionary<uint, List<float>>();
+            if (DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
             {
-                if (portalPolys != null && portalPolys.Contains(polyId))
-                    continue;
+                var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId);
+                var portalPolys = CollectPortalPolys(gfx.DrawingBSP?.RootNode);
+                foreach (var (polyId, polygon) in gfx.Polygons)
+                {
+                    if (portalPolys != null && portalPolys.Contains(polyId))
+                        continue;
 
-                AddPolygonSides(mesh, gfx.VertexArray, gfx.Surfaces, polygon);
+                    AddPolygonSides(mesh, gfx.VertexArray, gfx.Surfaces, polygon);
+                }
             }
 
-            return mesh;
+            return gfxMeshes.GetOrAdd(gfxId, mesh);
         }
 
         private static void AddPolygonSides(Dictionary<uint, List<float>> mesh, CVertexArray vertexArray, List<uint> surfaceIds, Polygon polygon)
@@ -1189,7 +1287,7 @@ namespace Mag_ACClient.Assets
                 var vertex = vertexArray.Vertices[(ushort)polygon.VertexIds[corner]];
                 var uv = vertex.UVs.Count > 0 ? vertex.UVs[Math.Min(corner < uvIndices.Count ? uvIndices[corner] : 0, vertex.UVs.Count - 1)] : null;
                 var normal = back ? -vertex.Normal : vertex.Normal;
-                list.AddRange([vertex.Origin.X, vertex.Origin.Y, vertex.Origin.Z, normal.X, normal.Y, normal.Z, uv?.U ?? 0f, uv?.V ?? 0f]);
+                AppendVertex(list, vertex.Origin, normal, uv?.U ?? 0f, uv?.V ?? 0f);
             }
 
             // Retail polygons wind counter-clockwise seen from the front; reverse for the back face.
@@ -1213,12 +1311,10 @@ namespace Mag_ACClient.Assets
 
         private ObjectSurface GetSurface(uint surfaceId)
         {
-            if (surfaces.TryGetValue(surfaceId, out var result))
-                return result;
+            if (surfaces.TryGetValue(surfaceId, out var existing))
+                return existing;
 
-            result = BuildSurface(surfaceId, null, null);
-            surfaces[surfaceId] = result;
-            return result;
+            return surfaces.GetOrAdd(surfaceId, BuildSurface(surfaceId, null, null));
         }
 
         private ObjectSurface GetSurface(uint surfaceId, IReadOnlyDictionary<uint, uint> textureMap, uint[] paletteOverride)
@@ -1231,7 +1327,25 @@ namespace Mag_ACClient.Assets
             if (texOverride == null && paletteOverride == null)
                 return GetSurface(surfaceId);
 
-            return BuildSurface(surfaceId, texOverride, paletteOverride);
+            var key = (surfaceId, texOverride ?? 0u, HashPalette(paletteOverride));
+            if (customizedSurfaces.TryGetValue(key, out var cached))
+                return cached;
+
+            return customizedSurfaces.GetOrAdd(key, BuildSurface(surfaceId, texOverride, paletteOverride));
+        }
+
+        private static ulong HashPalette(uint[] palette)
+        {
+            if (palette == null || palette.Length == 0)
+                return 0UL;
+
+            var hash = 14695981039346656037UL;
+            for (var i = 0; i < palette.Length; i++)
+            {
+                hash ^= palette[i];
+                hash *= 1099511628211UL;
+            }
+            return hash;
         }
 
         private static ObjectSurface BuildSurface(uint surfaceId, uint? textureOverrideId, uint[] paletteOverride)

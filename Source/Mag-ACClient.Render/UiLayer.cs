@@ -48,7 +48,8 @@ void main()
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
         private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
         private uint nextDynamicTextureId = 0x80000001u;
-        private readonly float[] quadVerts = new float[6 * 8];
+        private float[] batchVerts = new float[6 * 8 * 256];
+        private readonly List<(uint Texture, UiRect Scissor, int FirstVertex, int VertexCount)> batches = new List<(uint, UiRect, int, int)>(64);
 
         public UiLayer(GL gl)
         {
@@ -72,7 +73,7 @@ void main()
             vbo = gl.GenBuffer();
             gl.BindVertexArray(vao);
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
-            gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(quadVerts.Length * sizeof(float)), null, BufferUsageARB.DynamicDraw);
+            gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(batchVerts.Length * sizeof(float)), null, BufferUsageARB.StreamDraw);
 
             const uint stride = 8 * sizeof(float);
             gl.VertexAttribPointer(0, 2, VertexAttribPointerType.Float, false, stride, (void*)0);
@@ -129,6 +130,13 @@ void main()
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
 
             var viewportRect = new UiRect(0, 0, viewportWidth, viewportHeight);
+            batches.Clear();
+            var vertCount = 0;
+            uint curTex = 0;
+            var curScissor = default(UiRect);
+            var batchStart = 0;
+            var batchVertCount = 0;
+
             foreach (var q in drawList.Quads)
             {
                 var texHandle = q.TextureId == 0 ? whiteTexture : EnsureTexture(q.TextureId).Handle;
@@ -139,24 +147,64 @@ void main()
                 if (clamped.IsEmpty)
                     continue;
 
-                var scissorY = viewportHeight - clamped.Bottom;
-                gl.Scissor(clamped.X, scissorY, (uint)clamped.Width, (uint)clamped.Height);
-                gl.BindTexture(TextureTarget.Texture2D, texHandle);
+                if (batchVertCount > 0 && (texHandle != curTex || clamped != curScissor))
+                {
+                    batches.Add((curTex, curScissor, batchStart, batchVertCount));
+                    batchStart = vertCount;
+                    batchVertCount = 0;
+                }
+
+                curTex = texHandle;
+                curScissor = clamped;
+
+                var neededFloats = (vertCount + 6) * 8;
+                if (neededFloats > batchVerts.Length)
+                    Array.Resize(ref batchVerts, Math.Max(batchVerts.Length * 2, neededFloats));
 
                 var c = q.Color.ToVector4();
                 float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
                 float u0 = q.Uv.X, v0 = q.Uv.Y, u1 = q.Uv.Z, v1 = q.Uv.W;
 
-                WriteVert(0, x0, y0, u0, v0, c);
-                WriteVert(1, x0, y1, u0, v1, c);
-                WriteVert(2, x1, y1, u1, v1, c);
-                WriteVert(3, x0, y0, u0, v0, c);
-                WriteVert(4, x1, y1, u1, v1, c);
-                WriteVert(5, x1, y0, u1, v0, c);
+                WriteVert(vertCount, x0, y0, u0, v0, c);
+                WriteVert(vertCount + 1, x0, y1, u0, v1, c);
+                WriteVert(vertCount + 2, x1, y1, u1, v1, c);
+                WriteVert(vertCount + 3, x0, y0, u0, v0, c);
+                WriteVert(vertCount + 4, x1, y1, u1, v1, c);
+                WriteVert(vertCount + 5, x1, y0, u1, v0, c);
+                vertCount += 6;
+                batchVertCount += 6;
+            }
 
-                fixed (float* p = quadVerts)
-                    gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0, (nuint)(quadVerts.Length * sizeof(float)), p);
-                gl.DrawArrays(PrimitiveType.Triangles, 0, 6);
+            if (batchVertCount > 0)
+                batches.Add((curTex, curScissor, batchStart, batchVertCount));
+
+            if (vertCount > 0)
+            {
+                var uploadBytes = (nuint)(vertCount * 8 * sizeof(float));
+                // Orphan the buffer before uploading so the GL driver never stalls waiting on previous-frame draws.
+                gl.BufferData(BufferTargetARB.ArrayBuffer, uploadBytes, null, BufferUsageARB.StreamDraw);
+                fixed (float* p = batchVerts)
+                    gl.BufferSubData(BufferTargetARB.ArrayBuffer, 0, uploadBytes, p);
+
+                uint boundTex = 0;
+                var boundScissor = default(UiRect);
+                var hasScissor = false;
+                for (var i = 0; i < batches.Count; i++)
+                {
+                    var (tex, scissor, first, count) = batches[i];
+                    if (!hasScissor || scissor != boundScissor)
+                    {
+                        gl.Scissor(scissor.X, viewportHeight - scissor.Bottom, (uint)scissor.Width, (uint)scissor.Height);
+                        boundScissor = scissor;
+                        hasScissor = true;
+                    }
+                    if (tex != boundTex)
+                    {
+                        gl.BindTexture(TextureTarget.Texture2D, tex);
+                        boundTex = tex;
+                    }
+                    gl.DrawArrays(PrimitiveType.Triangles, first, (uint)count);
+                }
             }
 
             gl.Disable(EnableCap.ScissorTest);
@@ -167,14 +215,14 @@ void main()
         private void WriteVert(int index, float x, float y, float u, float v, Vector4 c)
         {
             var o = index * 8;
-            quadVerts[o] = x;
-            quadVerts[o + 1] = y;
-            quadVerts[o + 2] = u;
-            quadVerts[o + 3] = v;
-            quadVerts[o + 4] = c.X;
-            quadVerts[o + 5] = c.Y;
-            quadVerts[o + 6] = c.Z;
-            quadVerts[o + 7] = c.W;
+            batchVerts[o] = x;
+            batchVerts[o + 1] = y;
+            batchVerts[o + 2] = u;
+            batchVerts[o + 3] = v;
+            batchVerts[o + 4] = c.X;
+            batchVerts[o + 5] = c.Y;
+            batchVerts[o + 6] = c.Z;
+            batchVerts[o + 7] = c.W;
         }
 
         private (uint Handle, int Width, int Height) EnsureTexture(uint textureId)
