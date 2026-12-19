@@ -43,6 +43,7 @@ namespace Mag_ACClient.Core
         private readonly VitalState?[] vitals = new VitalState?[3];
 
         private readonly HashSet<uint> spells = new HashSet<uint>();
+        private readonly Dictionary<uint, Shortcut> shortcuts = new Dictionary<uint, Shortcut>();
 
         // The enchantments, in the retail client's four places for them.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
@@ -224,6 +225,35 @@ namespace Mag_ACClient.Core
                 spells.CopyTo(copy);
                 return copy;
             }
+        }
+
+        /// <summary>
+        /// A copy of the character's toolbar shortcuts, as they are now.
+        /// </summary>
+        public Shortcut[] GetShortcuts()
+        {
+            lock (gate)
+            {
+                var copy = new Shortcut[shortcuts.Count];
+                shortcuts.Values.CopyTo(copy, 0);
+                return copy;
+            }
+        }
+
+        internal void SetShortcut(Shortcut shortcut)
+        {
+            lock (gate)
+                shortcuts[shortcut.Index] = shortcut;
+            Interlocked.Increment(ref version);
+        }
+
+        internal void RemoveShortcut(uint index)
+        {
+            bool removed;
+            lock (gate)
+                removed = shortcuts.Remove(index);
+            if (removed)
+                Interlocked.Increment(ref version);
         }
 
         /// <summary>
@@ -422,6 +452,9 @@ namespace Mag_ACClient.Core
 
                 foreach (var page in described.Spells ?? [])
                     spells.Add(page.SpellId);
+
+                foreach (var shortcut in described.Options.Shortcuts ?? [])
+                    shortcuts[shortcut.Index] = shortcut;
 
                 if (described.Enchantments is EnchantmentRegistry registry)
                 {
@@ -775,6 +808,7 @@ namespace Mag_ACClient.Core
             skills.Clear();
             Array.Clear(vitals);
             spells.Clear();
+            shortcuts.Clear();
             multiplicative.Clear();
             additive.Clear();
             cooldowns.Clear();

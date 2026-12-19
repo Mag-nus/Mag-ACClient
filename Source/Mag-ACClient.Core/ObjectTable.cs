@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Threading;
 
 using ACE.Entity;
+using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Networking;
@@ -39,8 +41,15 @@ namespace Mag_ACClient.Core
         /// </summary>
         private const float OutOfViewDistance = 384f;
 
+        private sealed class ContainerOrder
+        {
+            public List<uint> Items { get; } = new List<uint>();
+            public List<uint> Packs { get; } = new List<uint>();
+        }
+
         private readonly Lock gate = new Lock();
         private readonly Dictionary<uint, KnownObject> objects = new Dictionary<uint, KnownObject>();
+        private readonly Dictionary<uint, ContainerOrder> containerOrders = new Dictionary<uint, ContainerOrder>();
         private readonly WaitingMessages waiting = new WaitingMessages();
         private readonly ObjectTracking tracking;
 
@@ -143,7 +152,7 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// The objects in a container now: a character's main pack, by the character's ID, or a side pack or a chest by its own.
-        /// They come in no particular order: the order of a container's slots isn't kept.
+        /// Ordered by server slot order when known (from PlayerDescription, ViewContents, and InventoryPutObjInContainer).
         /// </summary>
         public List<KnownObject> GetContents(uint containerId)
         {
@@ -153,14 +162,93 @@ namespace Mag_ACClient.Core
 
             lock (gate)
             {
-                foreach (var known in objects.Values)
+                HashSet<uint> seen = null;
+                if (containerOrders.TryGetValue(containerId, out var order))
                 {
-                    if (known.ContainerId == containerId)
-                        found.Add(known);
+                    seen = new HashSet<uint>(order.Items.Count + order.Packs.Count);
+                    foreach (var id in order.Items)
+                        if (objects.TryGetValue(id, out var known) && known.ContainerId == containerId && seen.Add(id))
+                            found.Add(known);
+                    foreach (var id in order.Packs)
+                        if (objects.TryGetValue(id, out var known) && known.ContainerId == containerId && seen.Add(id))
+                            found.Add(known);
                 }
+
+                foreach (var known in objects.Values)
+                    if (known.ContainerId == containerId && (seen == null || seen.Add(known.Id)))
+                        found.Add(known);
             }
 
             return found;
+        }
+
+        /// <summary>
+        /// The non-container items in a container, in retail slot order.
+        /// </summary>
+        public List<KnownObject> GetContainerItems(uint containerId)
+        {
+            var found = new List<KnownObject>();
+            if (containerId == 0)
+                return found;
+
+            lock (gate)
+            {
+                HashSet<uint> seen = null;
+                if (containerOrders.TryGetValue(containerId, out var order))
+                {
+                    seen = new HashSet<uint>(order.Items.Count + order.Packs.Count);
+                    foreach (var id in order.Packs)
+                        seen.Add(id);
+                    foreach (var id in order.Items)
+                        if (objects.TryGetValue(id, out var known) && known.ContainerId == containerId && !IsContainerObject(known) && seen.Add(id))
+                            found.Add(known);
+                }
+
+                foreach (var known in objects.Values)
+                    if (known.ContainerId == containerId && !IsContainerObject(known) && (seen == null || seen.Add(known.Id)))
+                        found.Add(known);
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// The sub-containers (side packs / foci) inside a container, in retail slot order.
+        /// </summary>
+        public List<KnownObject> GetSubContainers(uint containerId)
+        {
+            var found = new List<KnownObject>();
+            if (containerId == 0)
+                return found;
+
+            lock (gate)
+            {
+                HashSet<uint> seen = null;
+                if (containerOrders.TryGetValue(containerId, out var order))
+                {
+                    seen = new HashSet<uint>(order.Packs.Count);
+                    foreach (var id in order.Packs)
+                        if (objects.TryGetValue(id, out var known) && known.ContainerId == containerId && seen.Add(id))
+                            found.Add(known);
+                }
+
+                foreach (var known in objects.Values)
+                    if (known.ContainerId == containerId && IsContainerObject(known) && (seen == null || seen.Add(known.Id)))
+                        found.Add(known);
+            }
+
+            return found;
+        }
+
+        public static bool IsContainerObject(KnownObject known)
+        {
+            if (known == null)
+                return false;
+
+            var weenie = known.Weenie;
+            return (weenie.ObjectFlags & ObjectDescriptionFlag.RequiresPackSlot) != 0
+                || (weenie.ItemsCapacity ?? 0) != 0
+                || (weenie.ContainersCapacity ?? 0) != 0;
         }
 
         /// <summary>
@@ -192,6 +280,7 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 objects.Clear();
+                containerOrders.Clear();
                 waiting.Clear();
                 outOfViewSince.Clear();
                 playerId = characterId;
@@ -243,7 +332,8 @@ namespace Mag_ACClient.Core
                     break;
 
                 case GameMessageOpcode.GameEvent:
-                    if (message.EventType() is not (GameEventType.InventoryPutObjInContainer or GameEventType.WieldObject or GameEventType.InventoryPutObjectIn3D))
+                    if (message.EventType() is not (GameEventType.InventoryPutObjInContainer or GameEventType.WieldObject or GameEventType.InventoryPutObjectIn3D
+                        or GameEventType.PlayerDescription or GameEventType.ViewContents))
                         return;
 
                     break;
@@ -309,6 +399,7 @@ namespace Mag_ACClient.Core
                 {
                     objects.Remove(objectId);
                     outOfViewSince.Remove(objectId);
+                    RemoveFromContainerOrders(objectId);
                 }
 
                 // What a forgotten object wore, wielded or held in a pack goes with it. A pack inside a pack takes a second pass.
@@ -330,6 +421,7 @@ namespace Mag_ACClient.Core
                     foreach (var objectId in gone)
                     {
                         objects.Remove(objectId);
+                        RemoveFromContainerOrders(objectId);
                         holders.Add(objectId);
                     }
 
@@ -354,8 +446,15 @@ namespace Mag_ACClient.Core
             // A game event's first number is the character it is for, and the item comes later.
             if (opcode == GameMessageOpcode.GameEvent)
             {
-                if (tracking == ObjectTracking.All && ItemMove.TryRead(message, out var move))
-                    OnItemMoved(move);
+                if (tracking == ObjectTracking.All)
+                {
+                    if (ItemMove.TryRead(message, out var move))
+                        OnItemMoved(move);
+                    else if (message.EventType() == GameEventType.PlayerDescription && message.TryReadEvent(out GameEventPlayerDescription described))
+                        SetContainerOrder(playerId, described.Inventory);
+                    else if (message.EventType() == GameEventType.ViewContents && message.TryReadEvent(out GameEventViewContents viewed))
+                        SetContainerOrder(viewed.ContainerId, viewed.Contents);
+                }
 
                 return;
             }
@@ -414,7 +513,10 @@ namespace Mag_ACClient.Core
                 // retail: the object is taken out of its container at once, and destroyed some seconds later.
                 case GameMessageOpcode.InventoryRemoveObject:
                     if (objectId != playerId)
+                    {
                         objects.Remove(objectId);
+                        RemoveFromContainerOrders(objectId);
+                    }
                     break;
 
                 case GameMessageOpcode.ObjectCreate:
@@ -499,7 +601,10 @@ namespace Mag_ACClient.Core
 
             // A delete of an earlier creation is ignored.
             if (existing.InstanceSequence == deleted.InstanceSequence)
+            {
                 objects.Remove(deleted.ObjectId);
+                RemoveFromContainerOrders(deleted.ObjectId);
+            }
         }
 
         /// <summary>
@@ -656,6 +761,20 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void OnItemMoved(ItemMove move)
         {
+            RemoveItemFromAllContainers(move.ItemId);
+
+            if (move.ContainerId != 0)
+            {
+                if (!containerOrders.TryGetValue(move.ContainerId, out var order))
+                    containerOrders[move.ContainerId] = order = new ContainerOrder();
+
+                var isPack = move.Kind != ContainerType.NonContainer
+                    || (objects.TryGetValue(move.ItemId, out var obj) && IsContainerObject(obj));
+                var list = isPack ? order.Packs : order.Items;
+                var idx = (int)Math.Min(move.Slot, (uint)list.Count);
+                list.Insert(idx, move.ItemId);
+            }
+
             if (!objects.TryGetValue(move.ItemId, out var existing))
                 return;
 
@@ -667,6 +786,43 @@ namespace Mag_ACClient.Core
                 wielderId = 0;
 
             objects[move.ItemId] = existing.HeldBy(move.ContainerId, wielderId, move.Location);
+        }
+
+        private void SetContainerOrder(uint containerId, IReadOnlyList<ContentProfile> contents)
+        {
+            if (containerId == 0 || contents == null)
+                return;
+
+            if (!containerOrders.TryGetValue(containerId, out var order))
+                containerOrders[containerId] = order = new ContainerOrder();
+            else
+            {
+                order.Items.Clear();
+                order.Packs.Clear();
+            }
+
+            foreach (var entry in contents)
+            {
+                if (entry.Type != ContainerType.NonContainer)
+                    order.Packs.Add(entry.ObjectId);
+                else
+                    order.Items.Add(entry.ObjectId);
+            }
+        }
+
+        private void RemoveItemFromAllContainers(uint itemId)
+        {
+            foreach (var order in containerOrders.Values)
+            {
+                order.Items.Remove(itemId);
+                order.Packs.Remove(itemId);
+            }
+        }
+
+        private void RemoveFromContainerOrders(uint objectId)
+        {
+            containerOrders.Remove(objectId);
+            RemoveItemFromAllContainers(objectId);
         }
 
         /// <summary>

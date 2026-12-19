@@ -11,6 +11,22 @@ using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
+    public enum RetailUseAction
+    {
+        None = 0,
+        Use = 1,
+        UseWithTarget = 2,
+        PickUp = 3,
+        Wield = 4,
+        Wear = 5,
+        WieldLeft = 6,
+        Unequip = 7,
+        Salvage = 8,
+        BeginGame = 9
+    }
+
+    public readonly record struct RetailUsePlan(RetailUseAction Action, string RefusalReason);
+
     /// <summary>
     /// Uses things, as the retail client does when its player double-clicks them: an item the character carries, or something in the world such
     /// as a door, and one thing on another, such as a mana stone on the character.<para />
@@ -112,6 +128,82 @@ namespace Mag_ACClient.Core
             // The retail client won't drain a retained item with a mana stone that is empty. Whether a stone is empty is in how it glows, which
             // this client doesn't follow once the stone is created, so that is left to the server.
             return await SendAsync(new GameActionUseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Inspects what the retail client does when the player double-clicks or uses an object (without sending anything yet).
+        /// retail: ItemHolder::DetermineUseResult + ItemHolder::UseObject
+        /// </summary>
+        public RetailUsePlan InspectUse(uint objectId, uint openGroundContainerId = 0)
+        {
+            if (!objects.TryGet(objectId, out var item))
+                return new RetailUsePlan(RetailUseAction.None, "The client doesn't know of that object.");
+
+            if (inventory.IsRequestPending)
+                return new RetailUsePlan(RetailUseAction.None, "You can only move or use one item at a time");
+
+            if (combat.IsAttackInProgress)
+                return new RetailUsePlan(RetailUseAction.None, "You cannot move or use an item while attacking");
+
+            var playerId = session.CharacterId;
+            var weenie = item.Weenie;
+            var isPack = ObjectTable.IsContainerObject(item);
+
+            // Item inside an open ground container (or its sub-pack) is picked up on double-click unless it is itself a container or stuck.
+            if (openGroundContainerId != 0 && !isPack && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && IsInsideContainer(item, openGroundContainerId))
+                return new RetailUsePlan(RetailUseAction.PickUp, null);
+
+            // Item currently worn or wielded by the player is unequipped into backpack on double-click.
+            if (item.WielderId == playerId && (weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 && !isPack)
+                return new RetailUsePlan(RetailUseAction.Unequip, null);
+
+            switch (DetermineUseResult(item))
+            {
+                case 2:
+                    return new RetailUsePlan(RetailUseAction.PickUp, null);
+                case 3:
+                    return new RetailUsePlan(RetailUseAction.Wield, null);
+                case 4:
+                    return new RetailUsePlan(RetailUseAction.Wear, null);
+                case 6:
+                    return new RetailUsePlan(RetailUseAction.Salvage, $"The retail client opens its salvaging panel when the {item.Name} is used, which isn't wired yet.");
+                case 7:
+                    return new RetailUsePlan(RetailUseAction.BeginGame, $"The retail client begins a game when the {item.Name} is used, which isn't wired yet.");
+                case 8:
+                    return new RetailUsePlan(RetailUseAction.WieldLeft, null);
+                case 0:
+                    return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
+            }
+
+            if (item.WieldLocation == EquipMask.None && LeastLimited(UsableOf(item) & Usable.SourceMask) == Usable.Wielded)
+                return new RetailUsePlan(RetailUseAction.None, $"You must wield the {item.Name} to use it");
+
+            if ((UsableOf(item) & Usable.TargetMask) != 0)
+                return new RetailUsePlan(RetailUseAction.UseWithTarget, null);
+
+            if ((UsableOf(item) & Usable.No) != 0)
+                return new RetailUsePlan(RetailUseAction.None, $"The {item.Name} cannot be used");
+
+            return new RetailUsePlan(RetailUseAction.Use, null);
+        }
+
+        /// <summary>
+        /// Validates whether <paramref name="objectId"/> can be used on <paramref name="targetId"/>, returning null if allowed or the retail refusal message.
+        /// </summary>
+        public string ValidateTarget(uint objectId, uint targetId)
+        {
+            if (!objects.TryGet(objectId, out var item))
+                return "The client doesn't know of that object.";
+            if (!objects.TryGet(targetId, out var target))
+                return "The client doesn't know of the target.";
+            return WhyNotUsedOn(item, target);
+        }
+
+        private bool IsInsideContainer(KnownObject item, uint rootContainerId)
+        {
+            if (item.ContainerId == rootContainerId)
+                return true;
+            return item.ContainerId != 0 && objects.TryGet(item.ContainerId, out var pack) && pack.ContainerId == rootContainerId;
         }
 
         /// <summary>

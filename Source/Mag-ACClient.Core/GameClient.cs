@@ -158,6 +158,27 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Sets a toolbar shortcut slot on the server and updates <see cref="Character"/>.
+        /// retail: PlayerModule::AddShortCut -> GameActionAddShortCut (0x019C)
+        /// </summary>
+        public void AddShortcut(uint index, uint objectId, uint spellId = 0)
+        {
+            var shortcut = new Shortcut(index, objectId, spellId);
+            Session.SendAction(new GameActionAddShortCut(shortcut));
+            Character.SetShortcut(shortcut);
+        }
+
+        /// <summary>
+        /// Clears a toolbar shortcut slot on the server and updates <see cref="Character"/>.
+        /// retail: PlayerModule::RemoveShortCut -> GameActionRemoveShortCut (0x019D)
+        /// </summary>
+        public void RemoveShortcut(uint index)
+        {
+            Session.SendAction(new GameActionRemoveShortCut(index));
+            Character.RemoveShortcut(index);
+        }
+
+        /// <summary>
         /// Examines an object, and returns what the server tells about it.
         /// How much that is depends on how well the character's appraisal goes; <see cref="GameEventIdentifyObjectResponse.Success"/> says whether it did.
         /// A server may not answer for an object it doesn't know, so pass a way to give up.
