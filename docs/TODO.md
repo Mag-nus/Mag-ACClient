@@ -111,7 +111,13 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Rendering and UI
 
-- [ ] Choose a rendering stack.
+- [x] Choose a rendering stack: Silk.NET for the window and input, and OpenGL kept to what OpenGL ES 3.0 has.
+- [x] The graphical client's first screens, in its own design: logging in, the character list, character creation and deleting a character.
+- [ ] Enter the world from the character list. retail also enters at once as a character it has just made; the client goes back to the list.
+- [ ] Draw the character on the looks page, which now chooses the face and hair by number.
+- [ ] Restore a deleted character: retail's list has it (`0xF7D9`), and Core has no call for it yet.
+- [ ] The text field: a caret that moves, and keys that repeat while held.
+- [ ] Try the graphical client on a scaled display (Windows at 125% or more, or two pixels to a unit). The window takes the display's scale for its fonts, its layout and its first size; that is written and has only been seen in a test's picture.
 - [ ] Texture decoding to raw pixels, without `System.Drawing`, so the graphical client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
 - [ ] Terrain and buildings from `client_cell_1.dat`.
 - [ ] Models and animations from `client_portal.dat`.

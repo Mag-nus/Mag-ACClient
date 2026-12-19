@@ -4,7 +4,7 @@ A client for Asheron's Call, written in C#, for connecting to [ACEmulator (ACE)]
 
 It reuses ACE's shared libraries for the parts a client and server have in common: reading the game's `.dat` files, the game's data types and enums, the network protocol, and the physics that moves a character.
 
-> **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Movement hasn't been tried against a live server yet. The graphical client is a placeholder. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
+> **Status:** early. The headless and terminal clients log in, enter the world, chat, fight, move and run scripts. Movement hasn't been tried against a live server yet. The graphical client logs in, lists an account's characters, and makes and deletes them; it doesn't enter the world yet. Pending work is tracked in [docs/TODO.md](docs/TODO.md).
 
 ## Design principle
 
@@ -20,7 +20,7 @@ There are three clients, all cross-platform:
 
 - **Mag-ACClient-cli**, built first: headless, for load tests and scripted characters, with many accounts, characters and scripts at once. Linux and Windows.
 - **Mag-ACClient-tui**: a full-screen terminal client for one account and one character. Linux and Windows.
-- **Mag-ACClient**, the graphical client, later: one account and one character. Linux and Windows, and possibly web and mobile.
+- **Mag-ACClient**, the graphical client, begun: one account and one character. Linux and Windows, and possibly web and mobile.
 
 So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platform notes](#platform-notes)). Web and mobile also need trim-safe code. Browsers can't send raw UDP, so a web client would need a relay to reach a server.
 
@@ -33,7 +33,8 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `Source/Mag-ACClient-cli.Tests/` | Tests for it, which use the Core tests' helpers |
 | `Source/Mag-ACClient-tui/` | The terminal client: character selection, and the world in eight windows that `tui.json` arranges. It runs a Lua script too. |
 | `Source/Mag-ACClient-tui.Tests/` | Tests for it, which use the Core tests' helpers |
-| `Source/Mag-ACClient/` | The graphical client, to come. A placeholder so far. |
+| `Source/Mag-ACClient/` | The graphical client, on Silk.NET and OpenGL: logging in, the character list, character creation and deleting a character. Its screens are its own design, in `Screens/`; `Ui/` has the widgets and `Rendering/` draws them. The font in `Fonts/` is Liberation Sans, under the licence beside it. |
+| `Source/Mag-ACClient.Tests/` | Tests for it, which use the Core tests' helpers: the screens against a scripted server with no window, and a picture of each drawn off-screen |
 | `scripts/` | Lua scripts: four of Mag-Tools' macros in `macros/`, and scripts for trying a server or a build in `testing/`. `docs/Scripting.md` lists what a script can do. |
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
