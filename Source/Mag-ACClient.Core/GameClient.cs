@@ -158,6 +158,11 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Monotonic seconds elapsed since this client was created, matching the clock used for object and enchantment timestamps.
+        /// </summary>
+        public double ElapsedSeconds => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+
+        /// <summary>
         /// Updates a single character option on the server and immediately reflects it in <see cref="Character"/>.
         /// retail: PlayerModule::SetOption -> GameActionSetSingleCharacterOption (0x0005)
         /// </summary>
@@ -186,6 +191,66 @@ namespace Mag_ACClient.Core
         {
             Session.SendAction(new GameActionRemoveShortCut(index));
             Character.RemoveShortcut(index);
+        }
+
+        /// <summary>
+        /// Adds or reorders a spell on one of the 8 spell bars (0-based bar and position) and updates <see cref="Character"/>.
+        /// Sends <c>RemoveSpellFavorite</c> (0x01E4) first when reordering on the same bar so server and local order stay aligned.
+        /// retail: Character_AddSpellFavorite (0x01E3)
+        /// </summary>
+        public void AddSpellFavorite(uint spellId, uint position, uint spellBar)
+        {
+            if (spellBar >= CharacterState.SpellBarCount)
+                return;
+
+            if (Character.HasSpellOnBar(spellBar, spellId))
+                Session.SendAction(new GameActionRemoveSpellFavorite(spellId, spellBar));
+
+            Session.SendAction(new GameActionAddSpellFavorite(spellId, position, spellBar));
+            Character.AddSpellFavorite(spellId, position, spellBar);
+        }
+
+        /// <summary>
+        /// Removes a spell from one of the 8 spell bars (0-based) and updates <see cref="Character"/>.
+        /// retail: Character_RemoveSpellFavorite (0x01E4)
+        /// </summary>
+        public void RemoveSpellFavorite(uint spellId, uint spellBar)
+        {
+            if (spellBar >= CharacterState.SpellBarCount)
+                return;
+
+            Session.SendAction(new GameActionRemoveSpellFavorite(spellId, spellBar));
+            Character.RemoveSpellFavorite(spellId, spellBar);
+        }
+
+        /// <summary>
+        /// Permanently removes a spell from the character's spellbook.
+        /// retail: Magic_RemoveSpell (0x01A8)
+        /// </summary>
+        public void RemoveSpell(uint spellId)
+        {
+            Session.SendAction(new GameActionRemoveSpellC2S(spellId));
+        }
+
+        /// <summary>
+        /// Updates the character's spellbook school/level filter bitmask on the server and locally.
+        /// retail: Character_SpellbookFilterEvent (0x0286)
+        /// </summary>
+        public void SetSpellbookFilter(ACE.Entity.Enum.SpellBookFilterOptions filters)
+        {
+            Session.SendAction(new GameActionSpellbookFilter(filters));
+            Character.SetSpellbookFilters(filters);
+        }
+
+        /// <summary>
+        /// Sets the desired keep-count (0..5000) for a spell component class ID on the server and locally.
+        /// retail: Character_SetDesiredComponentLevel (0x0224)
+        /// </summary>
+        public void SetDesiredComponentLevel(uint componentClassId, uint amount)
+        {
+            var clamped = Math.Min(amount, CharacterState.MaxDesiredComponentLevel);
+            Session.SendAction(new GameActionSetDesiredComponentLevel(componentClassId, clamped));
+            Character.SetDesiredComponentLevel(componentClassId, clamped);
         }
 
         /// <summary>
@@ -283,8 +348,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void OnMessage(ArrivedMessage message)
         {
-            Objects.Process(message, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
-            Character.Process(message);
+            var nowSeconds = timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
+            Objects.Process(message, nowSeconds);
+            Character.Process(message, nowSeconds);
             Chat.Process(message);
             Inventory.Process(message);
             Combat.Process(message);

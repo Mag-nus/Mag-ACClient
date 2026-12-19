@@ -25,6 +25,8 @@ namespace Mag_ACClient.Core
         // retail: PlayerModule::PlayerModule
         private const CharacterOptions1 DefaultOptions1 = (CharacterOptions1)1355064650;
         private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)9733888;
+        public const int SpellBarCount = 8;
+        public const uint MaxDesiredComponentLevel = 5000;
 
         private readonly Lock gate = new Lock();
 
@@ -44,11 +46,15 @@ namespace Mag_ACClient.Core
 
         private readonly HashSet<uint> spells = new HashSet<uint>();
         private readonly Dictionary<uint, Shortcut> shortcuts = new Dictionary<uint, Shortcut>();
+        private readonly List<uint>[] spellBars = CreateEmptySpellBars();
+        private readonly Dictionary<uint, uint> desiredComponents = new Dictionary<uint, uint>();
+        private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
 
-        // The enchantments, in the retail client's four places for them.
+        // The enchantments, in the retail client's four places for them, with receipt timestamps for live countdown rebasing.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
         private readonly List<Enchantment> additive = new List<Enchantment>();
         private readonly List<Enchantment> cooldowns = new List<Enchantment>();
+        private readonly Dictionary<uint, double> enchantmentReceivedAt = new Dictionary<uint, double>();
         private Enchantment? vitae;
 
         // The last sequence applied to each property, as the retail client keeps it with the object.
@@ -283,6 +289,145 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The spells on one spell bar tab (0..7), in bar order.
+        /// </summary>
+        public uint[] GetSpellBar(int barIndex)
+        {
+            if (barIndex < 0 || barIndex >= SpellBarCount)
+                return Array.Empty<uint>();
+
+            lock (gate)
+                return spellBars[barIndex].ToArray();
+        }
+
+        /// <summary>
+        /// All 8 spell bar tabs, in bar order.
+        /// </summary>
+        public uint[][] GetSpellBars()
+        {
+            lock (gate)
+            {
+                var copy = new uint[SpellBarCount][];
+                for (var i = 0; i < SpellBarCount; i++)
+                    copy[i] = spellBars[i].ToArray();
+                return copy;
+            }
+        }
+
+        /// <summary>
+        /// The active spellbook school/level filter bitmask (retail default 0x3FFF).
+        /// </summary>
+        public SpellBookFilterOptions SpellbookFilters
+        {
+            get
+            {
+                lock (gate)
+                    return spellbookFilters;
+            }
+        }
+
+        /// <summary>
+        /// Desired component keep levels (component WCID -> amount), for the spellbook Components tab.
+        /// </summary>
+        public Dictionary<uint, uint> GetDesiredComponents()
+        {
+            lock (gate)
+                return new Dictionary<uint, uint>(desiredComponents);
+        }
+
+        public uint GetDesiredComponentLevel(uint componentClassId)
+        {
+            lock (gate)
+                return desiredComponents.TryGetValue(componentClassId, out var amount) ? amount : 0u;
+        }
+
+        public bool HasSpellOnBar(uint spellBar, uint spellId)
+        {
+            if (spellBar >= SpellBarCount)
+                return false;
+
+            var baseId = spellId & 0xFFFFu;
+            lock (gate)
+                return spellBars[spellBar].Exists(id => (id & 0xFFFFu) == baseId);
+        }
+
+        internal void AddSpellFavorite(uint spellId, uint position, uint spellBar)
+        {
+            if (spellBar >= SpellBarCount)
+                return;
+
+            var baseId = spellId & 0xFFFFu;
+            lock (gate)
+            {
+                var bar = spellBars[spellBar];
+                var existing = bar.FindIndex(id => (id & 0xFFFFu) == baseId);
+                if (existing >= 0)
+                    bar.RemoveAt(existing);
+
+                var insertAt = Math.Clamp((int)position, 0, bar.Count);
+                bar.Insert(insertAt, spellId);
+            }
+
+            Interlocked.Increment(ref version);
+        }
+
+        internal void RemoveSpellFavorite(uint spellId, uint spellBar)
+        {
+            if (spellBar >= SpellBarCount)
+                return;
+
+            var baseId = spellId & 0xFFFFu;
+            bool removed;
+            lock (gate)
+                removed = spellBars[spellBar].RemoveAll(id => (id & 0xFFFFu) == baseId) > 0;
+
+            if (removed)
+                Interlocked.Increment(ref version);
+        }
+
+        internal void SetSpellbookFilters(SpellBookFilterOptions filters)
+        {
+            lock (gate)
+                spellbookFilters = filters;
+            Interlocked.Increment(ref version);
+        }
+
+        internal void SetDesiredComponentLevel(uint componentClassId, uint amount)
+        {
+            var clamped = Math.Min(amount, MaxDesiredComponentLevel);
+            lock (gate)
+            {
+                if (clamped == 0)
+                    desiredComponents.Remove(componentClassId);
+                else
+                    desiredComponents[componentClassId] = clamped;
+            }
+
+            Interlocked.Increment(ref version);
+        }
+
+        /// <summary>
+        /// Every enchantment acting on the character now, paired with the monotonic elapsed seconds at which it was received (for live timer rebasing).
+        /// </summary>
+        public (Enchantment Enchantment, double ReceivedAt)[] GetTimedEnchantments()
+        {
+            lock (gate)
+            {
+                var all = new List<(Enchantment, double)>(multiplicative.Count + additive.Count + cooldowns.Count + 1);
+                foreach (var one in multiplicative)
+                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
+                foreach (var one in additive)
+                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
+                foreach (var one in cooldowns)
+                    all.Add((one, enchantmentReceivedAt.GetValueOrDefault(IdOf(one))));
+                if (vitae is Enchantment penalty)
+                    all.Add((penalty, enchantmentReceivedAt.GetValueOrDefault(IdOf(penalty))));
+
+                return all.ToArray();
+            }
+        }
+
+        /// <summary>
         /// Every enchantment acting on the character now: those that scale a value, those that add to one, cooldowns, and vitae if it has any.
         /// </summary>
         public Enchantment[] GetEnchantments()
@@ -334,12 +479,14 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Takes a message from the server, in the order the session delivers them.
         /// </summary>
-        internal void Process(ArrivedMessage message)
+        internal void Process(ArrivedMessage message) => Process(message, 0.0);
+
+        internal void Process(ArrivedMessage message, double nowSeconds)
         {
             switch (message.EventType())
             {
                 case GameEventType.PlayerDescription:
-                    Describe(message);
+                    Describe(message, nowSeconds);
                     break;
 
                 case GameEventType.MagicUpdateSpell:
@@ -350,13 +497,18 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.MagicRemoveSpell:
                     if (message.TryReadEvent(out GameEventMagicRemoveSpell removed))
-                        Apply(() => spells.Remove(IdOf(removed.SpellId, removed.Layer)));
+                        Apply(() =>
+                        {
+                            var fullId = IdOf(removed.SpellId, removed.Layer);
+                            spells.Remove(fullId);
+                            RemoveSpellFromAllBarsLocked(fullId);
+                        });
 
                     break;
 
                 case GameEventType.MagicUpdateEnchantment:
                     if (message.TryReadEvent(out GameEventMagicUpdateEnchantment enchantment))
-                        Apply(() => UpdateEnchantment(enchantment.Enchantment));
+                        Apply(() => UpdateEnchantment(enchantment.Enchantment, nowSeconds));
 
                     break;
 
@@ -366,7 +518,7 @@ namespace Mag_ACClient.Core
                         Apply(() =>
                         {
                             foreach (var one in enchantments.Enchantments)
-                                UpdateEnchantment(one);
+                                UpdateEnchantment(one, nowSeconds);
                         });
                     }
 
@@ -400,8 +552,8 @@ namespace Mag_ACClient.Core
                 case GameEventType.MagicPurgeEnchantments:
                     Apply(() =>
                     {
-                        multiplicative.RemoveAll(one => one.Duration != -1.0);
-                        additive.RemoveAll(one => one.Duration != -1.0);
+                        RemoveMatchingEnchantments(multiplicative, one => one.Duration != -1.0);
+                        RemoveMatchingEnchantments(additive, one => one.Duration != -1.0);
                     });
 
                     break;
@@ -410,8 +562,8 @@ namespace Mag_ACClient.Core
                 case GameEventType.MagicPurgeBadEnchantments:
                     Apply(() =>
                     {
-                        multiplicative.RemoveAll(IsBadAndTemporary);
-                        additive.RemoveAll(IsBadAndTemporary);
+                        RemoveMatchingEnchantments(multiplicative, IsBadAndTemporary);
+                        RemoveMatchingEnchantments(additive, IsBadAndTemporary);
                     });
 
                     break;
@@ -424,7 +576,7 @@ namespace Mag_ACClient.Core
             }
         }
 
-        private void Describe(ArrivedMessage message)
+        private void Describe(ArrivedMessage message, double nowSeconds)
         {
             if (!MessageHeader.TryReadGameEvent(message.Data, out var objectId, out _, out _) || !message.TryReadEvent(out GameEventPlayerDescription described))
                 return;
@@ -486,12 +638,40 @@ namespace Mag_ACClient.Core
                 foreach (var shortcut in described.Options.Shortcuts ?? [])
                     shortcuts[shortcut.Index] = shortcut;
 
+                if (described.Options.SpellBars != null)
+                {
+                    var count = Math.Min(described.Options.SpellBars.Count, SpellBarCount);
+                    for (var i = 0; i < count; i++)
+                        if (described.Options.SpellBars[i] != null)
+                            spellBars[i].AddRange(described.Options.SpellBars[i]);
+                }
+
+                foreach (var comp in described.Options.DesiredComponents ?? [])
+                    if (comp.Amount > 0)
+                        desiredComponents[comp.ClassId] = Math.Min((uint)comp.Amount, MaxDesiredComponentLevel);
+
+                spellbookFilters = (SpellBookFilterOptions)(described.Options.SpellbookFilters ?? PlayerOptions.DefaultSpellbookFilters);
+
                 if (described.Enchantments is EnchantmentRegistry registry)
                 {
-                    multiplicative.AddRange(registry.Multiplicative ?? []);
-                    additive.AddRange(registry.Additive ?? []);
-                    cooldowns.AddRange(registry.Cooldowns ?? []);
+                    foreach (var one in registry.Multiplicative ?? [])
+                    {
+                        multiplicative.Add(one);
+                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
+                    }
+                    foreach (var one in registry.Additive ?? [])
+                    {
+                        additive.Add(one);
+                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
+                    }
+                    foreach (var one in registry.Cooldowns ?? [])
+                    {
+                        cooldowns.Add(one);
+                        enchantmentReceivedAt[IdOf(one)] = nowSeconds;
+                    }
                     vitae = registry.Vitae;
+                    if (vitae is Enchantment penalty)
+                        enchantmentReceivedAt[IdOf(penalty)] = nowSeconds;
                 }
             }
 
@@ -519,7 +699,7 @@ namespace Mag_ACClient.Core
         /// Puts an enchantment in its place, over the one with the same spell and layer if there is one.
         /// retail: CEnchantmentRegistry::UpdateEnchantment
         /// </summary>
-        private void UpdateEnchantment(Enchantment enchantment)
+        private void UpdateEnchantment(Enchantment enchantment, double nowSeconds)
         {
             var type = enchantment.StatModType;
             var isMultiplicative = (type & EnchantmentTypeFlags.Multiplicative) != 0;
@@ -529,6 +709,8 @@ namespace Mag_ACClient.Core
             // The retail client takes one that is exactly one of the three, or all of them.
             if (!(isMultiplicative ^ isAdditive ^ isCooldown))
                 return;
+
+            enchantmentReceivedAt[IdOf(enchantment)] = nowSeconds;
 
             if ((type & EnchantmentTypeFlags.Vitae) != 0)
             {
@@ -563,7 +745,7 @@ namespace Mag_ACClient.Core
         /// Those without an end, which worn items give, stay side by side.
         /// retail: CEnchantmentRegistry::AddEnchantmentToList, CEnchantmentRegistry::AttemptToReplaceSpellInList
         /// </summary>
-        private static void Add(List<Enchantment> list, Enchantment enchantment)
+        private void Add(List<Enchantment> list, Enchantment enchantment)
         {
             if (enchantment.Duration > 0)
             {
@@ -571,6 +753,9 @@ namespace Mag_ACClient.Core
                 {
                     if (list[i].SpellId == enchantment.SpellId && list[i].Duration > 0)
                     {
+                        var oldId = IdOf(list[i]);
+                        if (oldId != IdOf(enchantment))
+                            enchantmentReceivedAt.Remove(oldId);
                         list[i] = enchantment;
                         return;
                     }
@@ -578,6 +763,18 @@ namespace Mag_ACClient.Core
             }
 
             list.Insert(0, enchantment);
+        }
+
+        private void RemoveMatchingEnchantments(List<Enchantment> list, Predicate<Enchantment> match)
+        {
+            for (var i = list.Count - 1; i >= 0; i--)
+            {
+                if (match(list[i]))
+                {
+                    enchantmentReceivedAt.Remove(IdOf(list[i]));
+                    list.RemoveAt(i);
+                }
+            }
         }
 
         private void RemoveEnchantments(IReadOnlyList<LayeredSpell> ended)
@@ -591,6 +788,8 @@ namespace Mag_ACClient.Core
         /// </summary>
         private void RemoveEnchantment(uint id)
         {
+            enchantmentReceivedAt.Remove(id);
+
             if (vitae is Enchantment penalty && IdOf(penalty) == id)
             {
                 vitae = null;
@@ -824,6 +1023,21 @@ namespace Mag_ACClient.Core
                 attributes[attribute] = state.Value;
         }
 
+        private static List<uint>[] CreateEmptySpellBars()
+        {
+            var bars = new List<uint>[SpellBarCount];
+            for (var i = 0; i < SpellBarCount; i++)
+                bars[i] = new List<uint>();
+            return bars;
+        }
+
+        private void RemoveSpellFromAllBarsLocked(uint spellId)
+        {
+            var baseId = spellId & 0xFFFFu;
+            for (var i = 0; i < SpellBarCount; i++)
+                spellBars[i].RemoveAll(id => (id & 0xFFFFu) == baseId);
+        }
+
         private void ClearValues()
         {
             ints.Clear();
@@ -839,9 +1053,14 @@ namespace Mag_ACClient.Core
             Array.Clear(vitals);
             spells.Clear();
             shortcuts.Clear();
+            for (var i = 0; i < SpellBarCount; i++)
+                spellBars[i].Clear();
+            desiredComponents.Clear();
+            spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
             multiplicative.Clear();
             additive.Clear();
             cooldowns.Clear();
+            enchantmentReceivedAt.Clear();
             vitae = null;
         }
     }
