@@ -50,6 +50,10 @@ void main()
         private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
         private uint nextDynamicTextureId = 0x80000001u;
         private float[] batchVerts = new float[6 * 8 * 256];
+
+        public int TextureCount => textures.Count;
+        public int CompositeIconCount => compositeIcons.Count;
+        public int ReplaceBlackTextureCount => replaceBlackTextures.Count;
         private readonly List<(uint Texture, UiRect Scissor, byte BlitMode, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, byte, int, int, int)>(64);
 
         public UiLayer(GL gl)

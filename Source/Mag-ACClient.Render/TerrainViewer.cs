@@ -19,6 +19,29 @@ using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
 {
+    public readonly record struct RenderResourceSnapshot(
+        int TerrainBlocks,
+        int ObjectBlocks,
+        int BuildingBlocks,
+        int CachedIndoorCells,
+        int IndoorCellCacheCount,
+        int UploadedIndoorCells,
+        int ObjectDraws,
+        int SkyDraws,
+        int SharedGfxCount,
+        int SharedGfxDraws,
+        int AnimatedCacheCount,
+        int ObjectTextures,
+        int ZeroRefObjectTextures,
+        int UiTextures,
+        int UiCompositeIcons,
+        int UiReplaceBlackTextures,
+        int BuilderGfxMeshes,
+        int BuilderSurfaces,
+        int BuilderCustomSurfaces,
+        int PortalDatCache,
+        int CellDatCache);
+
     public enum WorldClickKind
     {
         Select,
@@ -369,6 +392,9 @@ namespace Mag_ACClient.Render
 
         public void SetCursor(uint textureId, int hotspotX, int hotspotY) =>
             viewer.SetCursor(textureId, hotspotX, hotspotY);
+
+        public RenderResourceSnapshot GetResourceSnapshot() =>
+            viewer.GetResourceSnapshot();
 
         public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
             viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
@@ -1933,9 +1959,11 @@ void main()
                 combinedStaticAnimated.Clear();
                 combinedStaticAnimSet.Clear();
                 objectLayer?.SetViewerIndoorScene(null, null);
-                objectLayer?.ClearSky(resetScroll: true);
                 objectLayer?.SyncAnimatedObjects(null);
                 objectLayer?.SetStaticAnimatedObjects(null);
+                objectLayer?.ResetWorldResources();
+                objectBuilder?.ClearTransientCaches();
+                ACE.DatLoader.DatManager.CellDat?.TrimFileCache(0);
                 UpdateClearColor();
             }
 
@@ -1952,6 +1980,29 @@ void main()
             followCamera = null;
             SetCursor(0u, 0, 0);
         }
+
+        internal RenderResourceSnapshot GetResourceSnapshot() => new RenderResourceSnapshot(
+            TerrainBlocks: terrainBlocks.Count,
+            ObjectBlocks: objectBlocks.Count,
+            BuildingBlocks: objectLayer?.BuildingBlockCount ?? 0,
+            CachedIndoorCells: cachedIndoorCells.Count,
+            IndoorCellCacheCount: objectLayer?.IndoorCellCacheCount ?? 0,
+            UploadedIndoorCells: objectLayer?.UploadedIndoorCellCount ?? 0,
+            ObjectDraws: objectLayer?.DrawCount ?? 0,
+            SkyDraws: objectLayer?.SkyDrawCount ?? 0,
+            SharedGfxCount: objectLayer?.SharedGfxCount ?? 0,
+            SharedGfxDraws: objectLayer?.SharedGfxDrawCount ?? 0,
+            AnimatedCacheCount: objectLayer?.AnimatedCacheCount ?? 0,
+            ObjectTextures: objectLayer?.TextureCount ?? 0,
+            ZeroRefObjectTextures: objectLayer?.ZeroRefTextureCount ?? 0,
+            UiTextures: uiLayer?.TextureCount ?? 0,
+            UiCompositeIcons: uiLayer?.CompositeIconCount ?? 0,
+            UiReplaceBlackTextures: uiLayer?.ReplaceBlackTextureCount ?? 0,
+            BuilderGfxMeshes: objectBuilder?.CachedGfxMeshCount ?? 0,
+            BuilderSurfaces: objectBuilder?.CachedSurfaceCount ?? 0,
+            BuilderCustomSurfaces: objectBuilder?.CachedCustomSurfaceCount ?? 0,
+            PortalDatCache: ACE.DatLoader.DatManager.PortalDat?.FileCache.Count ?? 0,
+            CellDatCache: ACE.DatLoader.DatManager.CellDat?.FileCache.Count ?? 0);
 
         internal void SetCursor(uint textureId, int hotspotX, int hotspotY)
         {
@@ -2767,7 +2818,11 @@ void main()
             if (terrainChanged)
                 RebuildVisibleTerrainBlockList();
             if (objectChanged)
+            {
                 objectLayer?.CommitBlockChanges();
+                objectBuilder?.TrimCaches();
+                ACE.DatLoader.DatManager.CellDat?.TrimFileCache(2048);
+            }
             if (staticAnimChanged)
                 SyncStaticAnimatedObjects();
 

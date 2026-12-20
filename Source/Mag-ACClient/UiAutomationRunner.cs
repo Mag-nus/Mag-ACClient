@@ -5,6 +5,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
+using ACE.Networking.Client;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
 
@@ -19,7 +20,9 @@ namespace Mag_ACClient
         private readonly List<UiAutomationStep> steps;
         private readonly string outputDir;
         private readonly Func<string> getPhaseName;
+        private readonly Func<ClientConnectionStatistics?> getNetStats;
         private readonly List<string> logLines = new List<string>();
+        private readonly List<string> metricsCsvLines = new List<string>();
         private readonly Dictionary<uint, UiFont> fontCache = new Dictionary<uint, UiFont>();
         private readonly Stopwatch stepClock = new Stopwatch();
 
@@ -34,7 +37,7 @@ namespace Mag_ACClient
         public int FailureCount => failures;
         public int ExitCode => failures == 0 && finished ? 0 : 1;
 
-        public UiAutomationRunner(string scriptPath, string outputDir, Func<string> getPhaseName = null)
+        public UiAutomationRunner(string scriptPath, string outputDir, Func<string> getPhaseName = null, Func<ClientConnectionStatistics?> getNetStats = null)
         {
             if (string.IsNullOrWhiteSpace(scriptPath))
                 throw new ArgumentNullException(nameof(scriptPath));
@@ -44,6 +47,7 @@ namespace Mag_ACClient
                 ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(scriptPath)) ?? ".", "ui-test-out")
                 : Path.GetFullPath(outputDir);
             this.getPhaseName = getPhaseName ?? (() => "Offline");
+            this.getNetStats = getNetStats;
             Directory.CreateDirectory(this.outputDir);
         }
 
@@ -445,6 +449,21 @@ namespace Mag_ACClient
                     return StepOutcome.Done;
                 }
 
+                case "sample_metrics":
+                case "gc_sample_metrics":
+                {
+                    var label = step.Args.Length > 0 ? step.Args[0] : $"step_{stepIndex}";
+                    if (step.Command == "gc_sample_metrics")
+                    {
+                        GC.Collect();
+                        GC.WaitForPendingFinalizers();
+                        GC.Collect();
+                    }
+                    RecordMetricsSample(label, ctx);
+                    Pass(step, $"metrics recorded ({label})");
+                    return StepOutcome.Done;
+                }
+
                 case "exit":
                     Pass(step, "exit requested");
                     return StepOutcome.Exit;
@@ -573,7 +592,44 @@ namespace Mag_ACClient
             logLines.Add(summary);
             Console.WriteLine(summary);
             File.WriteAllLines(Path.Combine(outputDir, "report.txt"), logLines, new UTF8Encoding(false));
+            if (metricsCsvLines.Count > 0)
+                File.WriteAllLines(Path.Combine(outputDir, "metrics.csv"), metricsCsvLines);
             ctx.Close();
+        }
+
+        private void RecordMetricsSample(string label, TerrainViewerContext ctx)
+        {
+            if (metricsCsvLines.Count == 0)
+                metricsCsvLines.Add("label,phase,elapsed_s,managed_mb,working_set_mb,private_mb,terrain_blocks,object_blocks,building_blocks,cached_indoor_cells,indoor_cell_cache,uploaded_indoor_cells,object_draws,sky_draws,shared_gfx,shared_gfx_draws,anim_cache,obj_textures,zero_ref_textures,ui_textures,ui_composite_icons,ui_replace_black,builder_gfx_meshes,builder_surfaces,builder_custom_surfaces,portal_dat_cache,cell_dat_cache,net_sent,net_recv,net_dropped,net_checksum_fail,net_resent,net_unacked,net_rtt_ms");
+
+            var managedMb = GC.GetTotalMemory(forceFullCollection: false) / (1024.0 * 1024.0);
+            using var proc = Process.GetCurrentProcess();
+            var wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+            var privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+            var r = ctx.GetResourceSnapshot();
+            var net = getNetStats?.Invoke();
+            var rttMs = net?.RoundTripTime is float rtt ? rtt * 1000.0 : -1.0;
+            var phase = getPhaseName();
+            var safeLabel = label.Replace(',', '_');
+            metricsCsvLines.Add(string.Format(
+                CultureInfo.InvariantCulture,
+                "{0},{1},{2:F2},{3:F2},{4:F2},{5:F2},{6},{7},{8},{9},{10},{11},{12},{13},{14},{15},{16},{17},{18},{19},{20},{21},{22},{23},{24},{25},{26},{27},{28},{29},{30},{31},{32},{33:F1}",
+                safeLabel, phase, ctx.ElapsedSeconds, managedMb, wsMb, privMb,
+                r.TerrainBlocks, r.ObjectBlocks, r.BuildingBlocks, r.CachedIndoorCells, r.IndoorCellCacheCount, r.UploadedIndoorCells,
+                r.ObjectDraws, r.SkyDraws, r.SharedGfxCount, r.SharedGfxDraws, r.AnimatedCacheCount,
+                r.ObjectTextures, r.ZeroRefObjectTextures, r.UiTextures, r.UiCompositeIcons, r.UiReplaceBlackTextures,
+                r.BuilderGfxMeshes, r.BuilderSurfaces, r.BuilderCustomSurfaces, r.PortalDatCache, r.CellDatCache,
+                net?.DatagramsSent ?? 0, net?.DatagramsReceived ?? 0, net?.DatagramsDropped ?? 0, net?.ChecksumFailures ?? 0,
+                net?.PacketsResent ?? 0, net?.UnacknowledgedPackets ?? 0, rttMs));
+
+            Console.WriteLine(string.Format(
+                CultureInfo.InvariantCulture,
+                "[METRICS] {0} ({1}): heap={2:F1}MB ws={3:F1}MB priv={4:F1}MB | blk=T{5}/O{6}/B{7} indoor={8}/{9} | tex={10}(0ref={11}) sharedGfx={12} anim={13} uiTex={14} | cache=mesh:{15}/customSurf:{16}/P:{17}/C:{18} | net={19}/{20} resent={21} rtt={22:F0}ms",
+                safeLabel, phase, managedMb, wsMb, privMb,
+                r.TerrainBlocks, r.ObjectBlocks, r.BuildingBlocks, r.IndoorCellCacheCount, r.UploadedIndoorCells,
+                r.ObjectTextures, r.ZeroRefObjectTextures, r.SharedGfxCount, r.AnimatedCacheCount, r.UiTextures,
+                r.BuilderGfxMeshes, r.BuilderCustomSurfaces, r.PortalDatCache, r.CellDatCache,
+                net?.DatagramsSent ?? 0, net?.DatagramsReceived ?? 0, net?.PacketsResent ?? 0, rttMs));
         }
     }
 }

@@ -186,6 +186,9 @@ namespace Mag_ACClient
 
         public string CurrentPhaseName => phase.ToString();
 
+        public ClientConnectionStatistics? GetNetworkStatistics() =>
+            client?.Session.Connection.GetStatistics();
+
         public LiveSessionController(LiveSessionOptions options)
         {
             this.options = options ?? throw new ArgumentNullException(nameof(options));
@@ -5370,13 +5373,19 @@ namespace Mag_ACClient
                 // Best-effort clean logoff during window close.
             }
 
-            try
+            var old = client;
+            client = null;
+            if (old != null)
             {
-                client.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
-            }
-            catch
-            {
-                // Ignore transport teardown errors on exit.
+                try
+                {
+                    old.Session.Connection.LogOff();
+                    old.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
+                }
+                catch
+                {
+                    // Ignore transport teardown errors on exit.
+                }
             }
         }
 

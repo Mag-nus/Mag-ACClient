@@ -156,6 +156,35 @@ namespace Mag_ACClient.Assets
         private readonly ConcurrentDictionary<uint, uint> originalPaletteIds = new ConcurrentDictionary<uint, uint>();
         private readonly ConcurrentDictionary<(uint SurfaceId, uint TexOverrideId, ulong PaletteHash), ObjectSurface> customizedSurfaces = new ConcurrentDictionary<(uint, uint, ulong), ObjectSurface>();
 
+        private const int MaxCachedCustomSurfaces = 1024;
+        private const int MaxCachedGfxMeshes = 2048;
+
+        public int CachedGfxMeshCount => gfxMeshes.Count;
+        public int CachedSurfaceCount => surfaces.Count;
+        public int CachedCustomSurfaceCount => customizedSurfaces.Count;
+        public int CachedEnvironmentCount => environments.Count;
+
+        /// <summary>
+        /// Clears transient geometry and customized-surface caches (called on world teardown so multi-hour sessions stay bounded).
+        /// </summary>
+        public void ClearTransientCaches()
+        {
+            customizedSurfaces.Clear();
+            gfxMeshes.Clear();
+            environments.Clear();
+        }
+
+        /// <summary>
+        /// Enforces soft bounds on transient decoded mesh/surface caches during long streaming sessions.
+        /// </summary>
+        public void TrimCaches(int maxCustomSurfaces = MaxCachedCustomSurfaces, int maxGfxMeshes = MaxCachedGfxMeshes)
+        {
+            if (customizedSurfaces.Count > maxCustomSurfaces)
+                customizedSurfaces.Clear();
+            if (gfxMeshes.Count > maxGfxMeshes)
+                gfxMeshes.Clear();
+        }
+
         /// <summary>
         /// Point lights collected from the SetupModels placed in EnvCells.
         /// </summary>

@@ -297,7 +297,7 @@ namespace Mag_ACClient
                 UiAutomationRunner uiRunner = null;
                 LiveBridgeServer liveBridge = null;
                 if (!string.IsNullOrEmpty(uiScriptPath))
-                    uiRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => live?.CurrentPhaseName ?? "Connecting");
+                    uiRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => live?.CurrentPhaseName ?? "Connecting", () => live?.GetNetworkStatistics());
                 if (liveBridgePort > 0)
                 {
                     liveBridge = new LiveBridgeServer(liveBridgePort, () => live?.CurrentPhaseName ?? "Connecting");

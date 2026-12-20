@@ -67,6 +67,19 @@ namespace ACE.DatLoader
         }
 
         /// <summary>
+        /// Clears the in-memory parsed record cache when it exceeds <paramref name="maxEntries"/> (or unconditionally when 0).
+        /// </summary>
+        public int TrimFileCache(int maxEntries = 0)
+        {
+            var count = FileCache.Count;
+            if (count <= maxEntries)
+                return 0;
+
+            FileCache.Clear();
+            return count;
+        }
+
+        /// <summary>
         /// This will try to find the object for the given fileId in local cache. If the object was not found, it will be read from the dat and cached.<para />
         /// This function is thread safe.
         /// </summary>

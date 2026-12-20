@@ -699,10 +699,10 @@
       "name": "Network resilience & long-session soak (loss, jitter, leaks)",
       "tier": 1,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "evidence": "Live ACE-EoR fault-injection & 3-cycle soak harness: (1) Trial A under 8% UDP packet loss + 120ms +-40ms jitter via dual-port proxy passed 28/29 steps (0 failures; 486 forwarded, 34 dropped, 12 resent, 0 checksum errors, RTT 100-234ms) across login, world entry, chat, @logoff, and re-enter; (2) Trial B hard UDP cut dropped 127 packets, triggered RetailTiming.ReceiveTimeout (139,703ms) -> Disconnected screen, and recovered cleanly via 'r' reconnect -> InWorld -> @logoff (14/15 steps, 0 failures); (3) Trial C 3-cycle multi-town/dungeon/relog soak (Shoushi, Yaraq, Holtburg Dungeon, Arwic, Cragstone, Holtburg) exposed & fixed GPU texture leak on ResetWorld (0ref 566-1088 -> 0), pinned sharedGfxDraws (977 -> 0 on logoff, 977 -> 20 indoors), unbounded ObjectBuilder/CellDat caches (0 on logoff, bounded streaming), and synchronous OnClosing UDP disconnect flush; post-fix soak passed 87/88 steps with flat cycle-to-cycle metrics",
       "gaps": [
-        "Packet loss/jitter testing, reconnect/disconnect recovery, and GPU/RAM leak soak testing."
+        "Optional: multi-hour live remote-host soak with real internet routing."
       ]
     },
     {

@@ -532,6 +532,7 @@ void main()
         {
             if (blockListsDirty)
                 RebuildBlockLists();
+            PruneUnusedSharedGfx();
         }
 
         /// <summary>
@@ -893,6 +894,62 @@ void main()
             }
         }
 
+        /// <summary>
+        /// Releases all world-scoped shared billboard/degrade draws, particle band caches, and zero-refcount GPU textures on world exit.
+        /// </summary>
+        public void ResetWorldResources()
+        {
+            ClearSky(resetScroll: true);
+            particleBands.Clear();
+            PruneUnusedSharedGfx();
+            PurgeUnusedTextures(forceAll: true);
+        }
+
+        /// <summary>
+        /// Deletes GPU VAOs/VBOs and releases texture refcounts for shared GfxObj meshes no longer referenced by any active block, indoor cell, static dynamic object, or particle band.
+        /// </summary>
+        public int PruneUnusedSharedGfx()
+        {
+            if (sharedGfxDraws.Count == 0)
+                return 0;
+
+            var referenced = new HashSet<uint>();
+            for (var i = 0; i < staticDynamicObjects.Count; i++)
+                CollectDynamicGfxIds(staticDynamicObjects[i], referenced);
+            foreach (var bucket in blockBuckets.Values)
+                for (var i = 0; i < bucket.DynamicObjects.Count; i++)
+                    CollectDynamicGfxIds(bucket.DynamicObjects[i], referenced);
+            foreach (var cell in indoorCellCache.Values)
+                for (var i = 0; i < cell.DynamicObjects.Count; i++)
+                    CollectDynamicGfxIds(cell.DynamicObjects[i], referenced);
+            foreach (var bands in particleBands.Values)
+                for (var i = 0; i < bands.Length; i++)
+                    if (bands[i].GfxId != 0)
+                        referenced.Add(bands[i].GfxId);
+
+            List<uint> stale = null;
+            foreach (var gfxId in sharedGfxDraws.Keys)
+                if (!referenced.Contains(gfxId))
+                    (stale ??= new List<uint>()).Add(gfxId);
+
+            if (stale == null)
+                return 0;
+
+            for (var i = 0; i < stale.Count; i++)
+                if (sharedGfxDraws.Remove(stale[i], out var list))
+                    DeleteDraws(list);
+            return stale.Count;
+        }
+
+        private static void CollectDynamicGfxIds(DynamicObject obj, HashSet<uint> target)
+        {
+            if (obj?.Bands == null)
+                return;
+            for (var i = 0; i < obj.Bands.Length; i++)
+                if (obj.Bands[i].GfxId != 0)
+                    target.Add(obj.Bands[i].GfxId);
+        }
+
         private void PurgeUnusedTextures(bool forceAll)
         {
             unusedTextureScratch.Clear();
@@ -1050,7 +1107,34 @@ void main()
         }
 
         public int DrawCount => draws.Count;
+        public int SkyDrawCount => skyDraws.Count;
         public int TextureCount => textures.Count;
+        public int ZeroRefTextureCount
+        {
+            get
+            {
+                var count = 0;
+                foreach (var entry in textures.Values)
+                    if (entry.RefCount <= 0)
+                        count++;
+                return count;
+            }
+        }
+        public int SharedGfxCount => sharedGfxDraws.Count;
+        public int SharedGfxDrawCount
+        {
+            get
+            {
+                var count = 0;
+                foreach (var list in sharedGfxDraws.Values)
+                    count += list.Count;
+                return count;
+            }
+        }
+        public int AnimatedCacheCount => animatedCache.Count;
+        public int IndoorCellCacheCount => indoorCellCache.Count;
+        public int UploadedIndoorCellCount => uploadedIndoorCells.Count;
+        public int BuildingBlockCount => uploadedBlockBuildings.Count;
 
         public ObjectLayer(GL gl, bool trilinear)
         {

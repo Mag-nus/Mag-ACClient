@@ -900,12 +900,45 @@ namespace Mag_ACClient.Assets.Tests
                 Assert.IsTrue(reloaded.AllFiles.ContainsKey(0x06000003u));
                 CollectionAssert.AreEqual(keepBytes, reloaded.GetReaderForFile(0x06000002u).Buffer);
                 CollectionAssert.AreEqual(newRecordBytes, reloaded.GetReaderForFile(0x06000003u).Buffer);
+
+                // Verify TrimFileCache bounds and clears parsed DAT cache cleanly while preserving subsequent reads.
+                Assert.IsTrue(reloaded.FileCache.Count >= 1);
+                Assert.AreEqual(0, reloaded.TrimFileCache(100));
+                Assert.IsTrue(reloaded.TrimFileCache(0) >= 1);
+                Assert.AreEqual(0, reloaded.FileCache.Count);
+                Assert.AreEqual(11, reloaded.Iteration);
             }
             finally
             {
                 if (Directory.Exists(tempDir))
                     Directory.Delete(tempDir, recursive: true);
             }
+        }
+
+        [TestMethod]
+        public void ObjectBuilder_TrimAndClearTransientCaches_BoundsCachedMeshes()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            var terrain = new TerrainBuilder();
+            var builder = new ObjectBuilder(terrain);
+            _ = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            Assert.IsTrue(builder.CachedGfxMeshCount > 0);
+
+            builder.TrimCaches(maxCustomSurfaces: 0, maxGfxMeshes: 1);
+            Assert.AreEqual(0, builder.CachedGfxMeshCount);
+            Assert.AreEqual(0, builder.CachedCustomSurfaceCount);
+
+            _ = builder.Build(0xA9, 0xB4, includeEnvCells: false);
+            Assert.IsTrue(builder.CachedGfxMeshCount > 0);
+            builder.ClearTransientCaches();
+            Assert.AreEqual(0, builder.CachedGfxMeshCount);
+            Assert.AreEqual(0, builder.CachedEnvironmentCount);
         }
 
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)
