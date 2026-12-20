@@ -59,6 +59,7 @@ namespace Mag_ACClient.Core
 
             Objects = new ObjectTable(options.ObjectTracking);
             Character = new CharacterState();
+            Social = new SocialState();
 
             CharacterWorld world = null;
             Session = new ClientSession(options.Session, OnMessage, this.timeProvider, logger, session =>
@@ -124,6 +125,11 @@ namespace Mag_ACClient.Core
         public Trade Trade { get; }
 
         /// <summary>
+        /// The character's fellowship, allegiance, friends, and squelch state.
+        /// </summary>
+        public SocialState Social { get; }
+
+        /// <summary>
         /// Every message from the server, in the order the session delivers them, each after the client's state has taken it in.
         /// It ends when the connection closes.
         /// Nothing limits how many can wait here, so keep reading.
@@ -153,6 +159,7 @@ namespace Mag_ACClient.Core
             // What the server sends from here on is about a new world session.
             Objects.Reset(characterId);
             Character.Reset(characterId);
+            Social.Reset(characterId);
             Chat.Reset();
             ForgetRequests();
             return Session.EnterWorldAsync(characterId, cancellationToken);
@@ -313,6 +320,98 @@ namespace Mag_ACClient.Core
 
             Session.SendAction(new GameActionTitleSet(titleId));
             Character.SetDisplayTitleLocal(titleId);
+        }
+
+        public void CreateFellowship(string name, bool shareXp)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return;
+
+            Session.SendAction(new GameActionFellowshipCreate(name.Trim(), shareXp));
+        }
+
+        public void QuitFellowship(bool disband = false) =>
+            Session.SendAction(new GameActionFellowshipQuit(disband));
+
+        public void DismissFellow(uint playerId)
+        {
+            if (playerId == 0)
+                return;
+
+            Session.SendAction(new GameActionFellowshipDismiss(playerId));
+        }
+
+        public void RecruitFellow(uint playerId)
+        {
+            if (playerId == 0)
+                return;
+
+            Session.SendAction(new GameActionFellowshipRecruit(playerId));
+        }
+
+        public void AssignFellowshipLeader(uint playerId)
+        {
+            if (playerId == 0)
+                return;
+
+            Session.SendAction(new GameActionFellowshipAssignNewLeader(playerId));
+        }
+
+        public void SetFellowshipOpen(bool open) =>
+            Session.SendAction(new GameActionFellowshipChangeOpenness(open));
+
+        public void SetFellowshipPanelOpen(bool open) =>
+            Session.SendAction(new GameActionFellowshipUpdateRequest(open));
+
+        public void SwearAllegiance(uint targetId)
+        {
+            if (targetId == 0)
+                return;
+
+            Session.SendAction(new GameActionSwearAllegiance(targetId));
+        }
+
+        public void BreakAllegiance(uint targetId)
+        {
+            if (targetId == 0)
+                return;
+
+            Session.SendAction(new GameActionBreakAllegiance(targetId));
+        }
+
+        public void SetAllegiancePanelOpen(bool open) =>
+            Session.SendAction(new GameActionAllegianceUpdateRequest(open));
+
+        public void AddFriend(string friendName)
+        {
+            if (string.IsNullOrWhiteSpace(friendName))
+                return;
+
+            Session.SendAction(new GameActionAddFriend(friendName.Trim()));
+        }
+
+        public void RemoveFriend(uint friendId)
+        {
+            if (friendId == 0)
+                return;
+
+            Session.SendAction(new GameActionRemoveFriend(friendId));
+        }
+
+        public void SetCharacterSquelch(bool squelch, uint playerId, string playerName, ACE.Entity.Enum.ChatMessageType type = ACE.Entity.Enum.ChatMessageType.AllChannels)
+        {
+            if (playerId == 0 && string.IsNullOrWhiteSpace(playerName))
+                return;
+
+            Session.SendAction(new GameActionModifyCharacterSquelch(squelch, playerId, (playerName ?? string.Empty).Trim(), type));
+        }
+
+        public void SetAccountSquelch(bool squelch, string playerName)
+        {
+            if (string.IsNullOrWhiteSpace(playerName))
+                return;
+
+            Session.SendAction(new GameActionModifyAccountSquelch(squelch, playerName.Trim()));
         }
 
         /// <summary>
@@ -504,6 +603,7 @@ namespace Mag_ACClient.Core
             Combat.Process(message);
             ItemUse.Process(message);
             Trade.Process(message);
+            Social.Process(message);
             TakeAppraisal(message);
 
             if (handler != null)
@@ -555,6 +655,7 @@ namespace Mag_ACClient.Core
             Combat.Reset();
             ItemUse.Reset();
             Trade.Reset();
+            Social.Reset(0);
 
             lock (appraisalGate)
             {
