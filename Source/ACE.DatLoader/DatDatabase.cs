@@ -20,7 +20,7 @@ namespace ACE.DatLoader
 
         public int Iteration { get { return GetTotalIterations(); } }
 
-        private FileStream stream { get; }
+        private FileStream stream;
 
         public DatDatabaseHeader Header { get; } = new DatDatabaseHeader();
 
@@ -54,6 +54,16 @@ namespace ACE.DatLoader
             }
 
             RootDirectory.AddFilesToList(AllFiles);
+        }
+
+        public void Close()
+        {
+            if (stream != null)
+            {
+                stream.Close();
+                stream.Dispose();
+                stream = null;
+            }
         }
 
         /// <summary>

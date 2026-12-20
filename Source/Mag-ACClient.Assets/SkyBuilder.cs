@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Assets
 {
@@ -38,6 +40,21 @@ namespace Mag_ACClient.Assets
         /// Weather layers without bit 3 sit at z = -120 relative to the eye so rain curtains reach below the horizon.
         /// </summary>
         public bool DropWeather => IsWeather && (Properties & 8) == 0;
+
+        /// <summary>
+        /// Persistent DefaultScript ID on SetupModel sky/weather objects (e.g. rain/snow particle emitters), or 0.
+        /// </summary>
+        public uint DefaultScriptId;
+
+        /// <summary>
+        /// Default sound table on SetupModel sky/weather objects, or 0.
+        /// </summary>
+        public uint DefaultSoundTableId;
+
+        /// <summary>
+        /// Local part placement frames on SetupModel sky/weather objects so particle emitters attach to setup part origins.
+        /// </summary>
+        public (Vector3 Origin, Quaternion Orientation)[] LocalPartPoses;
     }
 
     public static class SkyBuilder
@@ -101,6 +118,7 @@ namespace Mag_ACClient.Assets
                 if (rotation != 0)
                     q = Quaternion.Concatenate(q, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -rotation * MathF.PI / 180f));
 
+                var (scriptId, soundTableId, partPoses) = ResolveSetupScript(models[i]);
                 pieces.Add(new SkyPiece
                 {
                     ModelId = models[i],
@@ -110,11 +128,43 @@ namespace Mag_ACClient.Assets
                     Luminosity = luminosity[i],
                     MaxBright = maxBright[i],
                     After = (o.Properties & 1) != 0,
-                    Properties = o.Properties
+                    Properties = o.Properties,
+                    DefaultScriptId = scriptId,
+                    DefaultSoundTableId = soundTableId,
+                    LocalPartPoses = partPoses
                 });
             }
 
             return pieces;
+        }
+
+        /// <summary>
+        /// Reads SetupModel.DefaultScript and placement frames for weather/sky Setup IDs (0x0200xxxx), matching retail GameSky::MakeObject -> CPhysicsObj::makeObject.
+        /// </summary>
+        public static (uint ScriptId, uint SoundTableId, (Vector3 Origin, Quaternion Orientation)[] LocalPartPoses) ResolveSetupScript(uint modelId)
+        {
+            if ((modelId & 0xFF000000u) != 0x02000000u || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(modelId))
+                return (0u, 0u, null);
+
+            var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
+            if (setup == null || setup.DefaultScript == 0)
+                return (0u, 0u, null);
+
+            if (!setup.PlacementFrames.TryGetValue((int)Placement.Resting, out var placement))
+                setup.PlacementFrames.TryGetValue(0, out placement);
+
+            (Vector3 Origin, Quaternion Orientation)[] partPoses = null;
+            if (placement != null && placement.AnimFrame.Frames.Count > 0)
+            {
+                partPoses = new (Vector3, Quaternion)[placement.AnimFrame.Frames.Count];
+                for (var i = 0; i < partPoses.Length; i++)
+                {
+                    var pf = placement.AnimFrame.Frames[i];
+                    partPoses[i] = (pf.Origin, pf.Orientation);
+                }
+            }
+
+            return (setup.DefaultScript, setup.DefaultSoundTable, partPoses);
         }
 
         private static void SkyObjectReplaceOf(ACE.DatLoader.Entity.SkyTimeOfDay time, uint objectIndex, out ACE.DatLoader.Entity.SkyObjectReplace found)

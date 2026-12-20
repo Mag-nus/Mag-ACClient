@@ -1502,6 +1502,23 @@ namespace Mag_ACClient.UI
         float Max = 1f,
         string[] Choices = null);
 
+    public enum HudChatTalkFocus
+    {
+        Say = 1,
+        TellSelected = 2,
+        Fellowship = 3,
+        Patron = 4,
+        Monarch = 5,
+        Vassals = 6,
+        Allegiance = 7,
+        General = 8,
+        Trade = 9,
+        Lfg = 10,
+        Roleplay = 11,
+        Society = 12,
+        Olthoi = 13
+    }
+
     public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, string Label);
 
     public sealed class HudOptionsState
@@ -1739,6 +1756,37 @@ namespace Mag_ACClient.UI
             ChatDirty = true;
         }
 
+        /// <summary>
+        /// Retail gmChatOptionsUI 64-bit LogTextType bitmask mapping for each of the 9 chat option toggle bits.
+        /// Bits 0..8 expand into their full 64-bit ChatMessageType masks; if high bits (>= 9) are already set, the raw 64-bit mask is preserved.
+        /// </summary>
+        public static ulong ExpandChatOptionMaskToLogTextType(ulong filterMask)
+        {
+            if ((filterMask & ~0x1FFul) != 0)
+                return filterMask & ~(1ul << ChatManager.TransientNoticeChannel);
+
+            ulong result = 0ul;
+            if ((filterMask & (1ul << 0)) != 0) // General / Speech
+                result |= (1ul << 2) | (1ul << 14) | (1ul << 15) | (1ul << 16) | (1ul << 27) | (1ul << 30);
+            if ((filterMask & (1ul << 1)) != 0) // Combat
+                result |= (1ul << 6) | (1ul << 21) | (1ul << 22);
+            if ((filterMask & (1ul << 2)) != 0) // Tells
+                result |= (1ul << 3) | (1ul << 4) | (1ul << 10) | (1ul << 11) | (1ul << 31);
+            if ((filterMask & (1ul << 3)) != 0) // Allegiance
+                result |= (1ul << 18) | (1ul << 33);
+            if ((filterMask & (1ul << 4)) != 0) // Fellowship
+                result |= (1ul << 19);
+            if ((filterMask & (1ul << 5)) != 0) // Magic
+                result |= (1ul << 7);
+            if ((filterMask & (1ul << 6)) != 0) // Trade
+                result |= (1ul << 28);
+            if ((filterMask & (1ul << 7)) != 0) // LFG
+                result |= (1ul << 29);
+            if ((filterMask & (1ul << 8)) != 0) // System / Broadcast / Society / Misc
+                result |= (1ul << 0) | (1ul << 1) | (1ul << 5) | (1ul << 8) | (1ul << 9) | (1ul << 12) | (1ul << 13) | (1ul << 17) | (1ul << 20) | (1ul << 23) | (1ul << 24) | (1ul << 25) | (1ul << 32);
+            return result;
+        }
+
         public void ApplyChatToPreferences()
         {
             SavedChatInactiveOpacity = PendingChatInactiveOpacity;
@@ -1863,49 +1911,55 @@ namespace Mag_ACClient.UI
             {
                 // 0: Movement
                 Make(0, "MoveForward", "Move Forward", "W", "Up"),
-                Make(0, "MoveBackward", "Move Backward", "S", "Down"),
+                Make(0, "MoveBackward", "Move Backward", "S", "Down", "X"),
                 Make(0, "TurnLeft", "Turn Left", "A", "Left"),
                 Make(0, "TurnRight", "Turn Right", "D", "Right"),
-                Make(0, "SidestepLeft", "Sidestep Left", "Z", "Q"),
-                Make(0, "SidestepRight", "Sidestep Right", "C", "E"),
+                Make(0, "SidestepLeft", "Sidestep Left", "Z"),
+                Make(0, "SidestepRight", "Sidestep Right", "C"),
                 Make(0, "Jump", "Jump", "Space"),
                 Make(0, "ToggleRun", "Walk / Run", "Shift"),
-                Make(0, "AutoRun", "Auto-Run", "NumLock"),
+                Make(0, "AutoRun", "Auto-Run", "Q", "NumLock"),
                 // 1: Camera
-                Make(1, "CameraZoomIn", "Zoom In", "Num8"),
-                Make(1, "CameraZoomOut", "Zoom Out", "Num2"),
+                Make(1, "CameraZoomIn", "Zoom In", "NumAdd"),
+                Make(1, "CameraZoomOut", "Zoom Out", "NumSubtract"),
+                Make(1, "CameraUp", "Tilt Camera Up", "Num8"),
+                Make(1, "CameraDown", "Tilt Camera Down", "Num2"),
                 Make(1, "CameraLeft", "Rotate Camera Left", "Num4"),
                 Make(1, "CameraRight", "Rotate Camera Right", "Num6"),
-                Make(1, "CameraFirstPerson", "First-Person View", "Num5"),
+                Make(1, "CameraFirstPerson", "First-Person View", "V", "NumDecimal"),
                 Make(1, "CameraCenter", "Reset Camera", "Num0"),
                 // 2: Combat
                 Make(2, "ToggleCombat", "Toggle Combat Mode", "`"),
-                Make(2, "AttackHigh", "High Attack", "1"),
-                Make(2, "AttackMedium", "Medium Attack", "2"),
-                Make(2, "AttackLow", "Low Attack", "3"),
+                Make(2, "AttackHigh", "High Attack", "PageDown"),
+                Make(2, "AttackMedium", "Medium Attack", "End"),
+                Make(2, "AttackLow", "Low Attack", "Delete"),
                 Make(2, "NextEnemy", "Select Next Enemy", "Tab"),
                 Make(2, "ClosestEnemy", "Select Closest Enemy", "Backspace"),
+                Make(2, "SelectLastAttacker", "Select Last Attacker", "Home"),
+                Make(2, "SelectClosestCorpse", "Select Closest Corpse", ""),
+                Make(2, "SelectNextFellow", "Select Next Fellow", ""),
+                Make(2, "SelectPrevFellow", "Select Previous Fellow", ""),
                 // 3: UI
-                Make(3, "ToggleInventory", "Inventory Panel", "I"),
-                Make(3, "ToggleCharacter", "Character Panel", "P"),
-                Make(3, "ToggleSpellbook", "Spellbook Panel", "B"),
-                Make(3, "ToggleMap", "World Map Panel", "M"),
-                Make(3, "ToggleQuest", "Quest / Journal Panel", "J"),
-                Make(3, "ToggleSocial", "Social Panel", "L"),
-                Make(3, "ToggleOptions", "Options Panel", "O"),
+                Make(3, "ToggleInventory", "Inventory Panel", "F12"),
+                Make(3, "ToggleCharacter", "Character Panel", "F2"),
+                Make(3, "ToggleSpellbook", "Spellbook Panel", "F5"),
+                Make(3, "ToggleMap", "World Map Panel", "F10"),
+                Make(3, "ToggleQuest", "Quest / Journal Panel", "F7"),
+                Make(3, "ToggleSocial", "Social Panel", "F6"),
+                Make(3, "ToggleOptions", "Options Panel", "F11"),
                 Make(3, "Examine", "Examine Selection", "E"),
                 Make(3, "Screenshot", "Take Screenshot", "PrintScreen"),
                 // 4: Character
-                Make(4, "UseSelection", "Use Selected Item", "U"),
-                Make(4, "CastSpell", "Cast Selected Spell", "R"),
+                Make(4, "UseSelection", "Use Selected Item", "R", "U"),
+                Make(4, "CastSpell", "Cast Selected Spell", ""),
                 Make(4, "TargetSelf", "Select Self", "F1"),
                 // 5: Emotes
-                Make(5, "EmoteWave", "Wave", "/wave"),
-                Make(5, "EmoteBow", "Bow", "/bow"),
-                Make(5, "EmoteCheer", "Cheer", "/cheer"),
-                Make(5, "EmoteLaugh", "Laugh", "/laugh"),
-                Make(5, "EmoteSit", "Sit", "/sit"),
-                Make(5, "EmoteSalute", "Salute", "/salute")
+                Make(5, "EmoteWave", "Wave", ""),
+                Make(5, "EmoteBow", "Bow", ""),
+                Make(5, "EmoteCheer", "Cheer", ""),
+                Make(5, "EmoteLaugh", "Laugh", ""),
+                Make(5, "EmoteSit", "Sit", ""),
+                Make(5, "EmoteSalute", "Salute", "")
             };
         }
 
@@ -1972,6 +2026,108 @@ namespace Mag_ACClient.UI
                 if (Entries[i].Category == category)
                     result.Add(Entries[i]);
             return result;
+        }
+
+        public bool IsActionHeld(string actionKey, Func<string, bool> isKeyNamePressed)
+        {
+            if (string.IsNullOrEmpty(actionKey) || isKeyNamePressed == null)
+                return false;
+
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                if (!string.Equals(Entries[i].ActionKey, actionKey, StringComparison.Ordinal))
+                    continue;
+
+                var binds = Entries[i].SavedBinds;
+                for (var s = 0; s < 3; s++)
+                {
+                    var bind = binds[s];
+                    if (string.IsNullOrWhiteSpace(bind))
+                        continue;
+
+                    if (MatchHeldBind(bind, isKeyNamePressed))
+                        return true;
+                }
+                return false;
+            }
+            return false;
+        }
+
+        public bool TryResolveAction(string keyName, bool shift, bool ctrl, bool alt, out string actionKey)
+        {
+            actionKey = null;
+            if (string.IsNullOrWhiteSpace(keyName))
+                return false;
+
+            string bareMatch = null;
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var entry = Entries[i];
+                for (var s = 0; s < 3; s++)
+                {
+                    var bind = entry.SavedBinds[s];
+                    if (string.IsNullOrWhiteSpace(bind) || bind[0] == '/')
+                        continue;
+
+                    ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
+                    if (!string.Equals(mainKey, keyName, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (reqShift || reqCtrl || reqAlt)
+                    {
+                        if (reqShift == shift && reqCtrl == ctrl && reqAlt == alt)
+                        {
+                            actionKey = entry.ActionKey;
+                            return true;
+                        }
+                    }
+                    else if (!ctrl && !alt && bareMatch == null)
+                        bareMatch = entry.ActionKey;
+                }
+            }
+
+            if (bareMatch != null)
+            {
+                actionKey = bareMatch;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool MatchHeldBind(string bind, Func<string, bool> isKeyNamePressed)
+        {
+            ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
+            if (string.IsNullOrEmpty(mainKey) || !isKeyNamePressed(mainKey))
+                return false;
+            if (reqShift && !isKeyNamePressed("Shift"))
+                return false;
+            if (reqCtrl && !isKeyNamePressed("Ctrl"))
+                return false;
+            if (reqAlt && !isKeyNamePressed("Alt"))
+                return false;
+            return true;
+        }
+
+        private static void ParseBind(string bind, out bool shift, out bool ctrl, out bool alt, out string mainKey)
+        {
+            shift = false;
+            ctrl = false;
+            alt = false;
+            mainKey = bind.Trim();
+            if (!mainKey.Contains('+', StringComparison.Ordinal))
+                return;
+
+            var parts = mainKey.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var i = 0; i < parts.Length - 1; i++)
+            {
+                if (parts[i].Equals("Shift", StringComparison.OrdinalIgnoreCase))
+                    shift = true;
+                else if (parts[i].Equals("Ctrl", StringComparison.OrdinalIgnoreCase) || parts[i].Equals("Control", StringComparison.OrdinalIgnoreCase))
+                    ctrl = true;
+                else if (parts[i].Equals("Alt", StringComparison.OrdinalIgnoreCase))
+                    alt = true;
+            }
+            mainKey = parts.Length > 0 ? parts[^1] : string.Empty;
         }
     }
 

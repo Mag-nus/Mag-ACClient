@@ -299,8 +299,10 @@ void main()
         private readonly List<AnimatedObject> staleAnimScratch = new List<AnimatedObject>();
         private long frameCounter;
         private bool blockListsDirty;
+        private IndoorScene activeViewerIndoorScene;
         private int viewerIndoorBlockX;
         private int viewerIndoorBlockY;
+        private readonly List<uint> shadowCellScratch = new List<uint>();
 
         public void SetPointLights(IEnumerable<PointLight> lights)
         {
@@ -652,11 +654,13 @@ void main()
         {
             if (scene == null)
             {
+                activeViewerIndoorScene = null;
                 ClearUploadedIndoorCells();
                 RebuildBlockLists();
                 return;
             }
 
+            activeViewerIndoorScene = scene;
             viewerIndoorBlockX = (int)(scene.BlockPrefix >> 24);
             viewerIndoorBlockY = (int)(scene.BlockPrefix >> 16 & 0xFFu);
 
@@ -1705,9 +1709,9 @@ void main()
                 DrawDynamic(cell.DynamicObjects, false);
             }
 
-            Func<AnimatedObject, bool> pvsAnimFilter = obj => obj.Indoor && (obj.CellId == 0 || cellRects.ContainsKey(obj.CellId));
-            DrawIndoorAnimatedList(staticAnimatedObjects, false, pvsAnimFilter, cellRects, viewportW, viewportH);
-            DrawIndoorAnimatedList(animatedObjects, false, pvsAnimFilter, cellRects, viewportW, viewportH);
+            var viewerSceneOffset = cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY);
+            DrawIndoorAnimatedList(staticAnimatedObjects, false, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
+            DrawIndoorAnimatedList(animatedObjects, false, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
@@ -1728,8 +1732,8 @@ void main()
                 DrawDynamic(cell.DynamicObjects, true);
             }
 
-            DrawIndoorAnimatedList(staticAnimatedObjects, true, pvsAnimFilter, cellRects, viewportW, viewportH);
-            DrawIndoorAnimatedList(animatedObjects, true, pvsAnimFilter, cellRects, viewportW, viewportH);
+            DrawIndoorAnimatedList(staticAnimatedObjects, true, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
+            DrawIndoorAnimatedList(animatedObjects, true, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
             gl.Disable(EnableCap.ScissorTest);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
@@ -1795,7 +1799,8 @@ void main()
                     if (portal.OutgoingFromPositiveSide ? dist <= PlaneBand : dist >= -PlaneBand)
                         continue;
 
-                    var clipped = PortalVisibility.ProjectPolygonNdc(portal.WorldVertices, in blockViewProj);
+                    var clippedPoly = PortalVisibility.ProjectPolygonVerticesNdc(portal.WorldVertices, in blockViewProj);
+                    var clipped = clippedPoly != null ? PortalVisibility.BoundsOfPolygon(clippedPoly) : ScreenRect.Empty;
                     if (clipped.IsEmpty)
                         continue;
 
@@ -1807,7 +1812,8 @@ void main()
                         portal.StabCells,
                         clipped,
                         viewerInBlock,
-                        in blockViewProj);
+                        in blockViewProj,
+                        clippedPoly);
                     if (vis.VisibleCells.Count == 0)
                         continue;
 
@@ -1919,7 +1925,10 @@ void main()
                     }
 
                     ApplyScissor(group.UnionClip, viewportW, viewportH);
-                    Func<AnimatedObject, bool> portalAnimFilter = obj => obj.Indoor && obj.CellId != 0 && group.CellRects.ContainsKey(obj.CellId);
+                    var bldgOffset = cameraOrigin.BlockOffset(bx, by);
+                    Func<AnimatedObject, bool> portalAnimFilter = obj =>
+                        obj.Indoor && obj.CellId != 0
+                        && TryResolveIndoorObjectRect(obj, ResolveAnimatedOrigin(obj), block.Scene.Cells, block.Scene.BlockPrefix, bldgOffset, group.CellRects, out _);
                     DrawAnimatedList(staticAnimatedObjects, false, portalAnimFilter);
                     DrawAnimatedList(animatedObjects, false, portalAnimFilter);
 
@@ -2297,7 +2306,50 @@ void main()
             }
         }
 
-        private void DrawIndoorAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter, Dictionary<uint, ScreenRect> cellRects, int viewportW, int viewportH)
+        private bool TryResolveIndoorObjectRect(
+            AnimatedObject obj,
+            Vector3 cameraRelOrigin,
+            IReadOnlyDictionary<uint, IndoorCellData> sceneCells,
+            uint blockPrefix,
+            Vector3 sceneBlockOffset,
+            Dictionary<uint, ScreenRect> cellRects,
+            out ScreenRect rect)
+        {
+            rect = ScreenRect.Empty;
+            if (!obj.Indoor)
+                return false;
+            if (obj.CellId == 0)
+                return true;
+
+            var matched = cellRects.TryGetValue(obj.CellId, out rect);
+            if (!matched)
+                rect = ScreenRect.Empty;
+
+            if (sceneCells != null && sceneCells.ContainsKey(obj.CellId))
+            {
+                var originInScene = cameraRelOrigin - sceneBlockOffset;
+                var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
+                PortalVisibility.CollectShadowCells(sceneCells, blockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
+                for (var i = 0; i < shadowCellScratch.Count; i++)
+                    if (cellRects.TryGetValue(shadowCellScratch[i], out var shadowRect))
+                    {
+                        matched = true;
+                        rect = rect.Union(shadowRect);
+                    }
+            }
+
+            return matched;
+        }
+
+        private void DrawIndoorAnimatedList(
+            List<AnimatedObject> objects,
+            bool translucent,
+            IReadOnlyDictionary<uint, IndoorCellData> sceneCells,
+            uint blockPrefix,
+            Vector3 sceneBlockOffset,
+            Dictionary<uint, ScreenRect> cellRects,
+            int viewportW,
+            int viewportH)
         {
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
@@ -2308,16 +2360,16 @@ void main()
                 for (var i = 0; i < objects.Count; i++)
                 {
                     var obj = objects[i];
-                    if (filter != null && !filter(obj))
-                        continue;
                     var origin = ResolveAnimatedOrigin(obj);
+                    if (!TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out _))
+                        continue;
                     translucentAnimatedScratch.Add((obj, origin, Vector3.DistanceSquared(origin, eye)));
                 }
                 translucentAnimatedScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
                 for (var i = 0; i < translucentAnimatedScratch.Count; i++)
                 {
                     var (obj, origin, _) = translucentAnimatedScratch[i];
-                    if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                    if (obj.CellId != 0 && TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out var rect) && !rect.IsEmpty)
                     {
                         gl.Enable(EnableCap.ScissorTest);
                         ApplyScissor(rect, viewportW, viewportH);
@@ -2332,10 +2384,11 @@ void main()
             {
                 foreach (var obj in objects)
                 {
-                    if (filter != null && !filter(obj))
+                    var origin = ResolveAnimatedOrigin(obj);
+                    if (!TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out var rect))
                         continue;
 
-                    if (obj.CellId != 0 && cellRects.TryGetValue(obj.CellId, out var rect))
+                    if (obj.CellId != 0 && !rect.IsEmpty)
                     {
                         gl.Enable(EnableCap.ScissorTest);
                         ApplyScissor(rect, viewportW, viewportH);
@@ -2343,7 +2396,7 @@ void main()
                     else
                         gl.Disable(EnableCap.ScissorTest);
 
-                    DrawAnimatedObject(obj, ResolveAnimatedOrigin(obj), obj.WorldOrientation, false);
+                    DrawAnimatedObject(obj, origin, obj.WorldOrientation, false);
                 }
             }
 

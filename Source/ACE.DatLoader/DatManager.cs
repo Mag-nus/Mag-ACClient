@@ -25,6 +25,14 @@ namespace ACE.DatLoader
         public static DatDatabase HighResDat { get; private set; }
         public static LanguageDatDatabase LanguageDat { get; private set; }
 
+        public static void CloseAll()
+        {
+            CellDat?.Close();
+            PortalDat?.Close();
+            HighResDat?.Close();
+            LanguageDat?.Close();
+        }
+
         public static void Initialize(string datFileDirectory, bool keepOpen = false, bool loadCell = true)
         {
             var datDir = Path.GetFullPath(Path.Combine(datFileDirectory));

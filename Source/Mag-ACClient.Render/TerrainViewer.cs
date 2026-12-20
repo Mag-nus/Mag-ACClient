@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 
+using Silk.NET.Core;
 using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
@@ -214,6 +215,9 @@ namespace Mag_ACClient.Render
         public Action OnCombatToggle;
         public Action OnCancelAttack;
         public Action OnSelectLastAttacker;
+        public Action OnSelectSelf;
+        public Action<bool> OnSelectFellow;
+        public Action<string> OnBoundEmote;
         public Action<AttackHeight, bool> OnAttackKey;
         public Action OnLogoffRequested;
     }
@@ -362,6 +366,9 @@ namespace Mag_ACClient.Render
 
         public void ApplyPreferences(ClientPreferencesStore prefs) =>
             viewer.ApplyPreferences(prefs);
+
+        public void SetCursor(uint textureId, int hotspotX, int hotspotY) =>
+            viewer.SetCursor(textureId, hotspotX, hotspotY);
 
         public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
             viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
@@ -525,6 +532,8 @@ void main()
         private readonly Dictionary<uint, List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)>> indoorCellScripts = new Dictionary<uint, List<(PhysicsScriptRunner, StaticScriptPlacement)>>();
         private readonly List<AnimatedObject> indoorAnimated = new List<AnimatedObject>();
         private readonly List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> indoorScripts = new List<(PhysicsScriptRunner, StaticScriptPlacement)>();
+        private readonly List<(PhysicsScriptRunner Runner, SkyPiece Piece)> weatherScripts = new List<(PhysicsScriptRunner, SkyPiece)>();
+        private readonly List<uint> sceneShadowCellScratch = new List<uint>();
         private readonly List<AnimatedObject> combinedStaticAnimated = new List<AnimatedObject>();
         private readonly HashSet<AnimatedObject> combinedStaticAnimSet = new HashSet<AnimatedObject>();
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
@@ -567,6 +576,10 @@ void main()
         private bool middleMouseDown;
         private Vector2 rightPressPos;
         private IMouse lookMouse;
+        private readonly Dictionary<uint, RawImage> cursorImageCache = new Dictionary<uint, RawImage>();
+        private uint lastCursorTextureId;
+        private int lastCursorHotspotX;
+        private int lastCursorHotspotY;
         private Vector2 lastLeftClickPos;
         private double lastLeftClickTime = -10.0;
         private bool windowFocused = true;
@@ -980,7 +993,19 @@ void main()
 
             if (options.Hud != null && options.Hud.IsAwaitingKeybind)
             {
-                options.Hud.HandleKeyboardBindInput(key.ToString());
+                var bindName = FormatBindKeyName(key);
+                if (!string.IsNullOrEmpty(bindName))
+                {
+                    var kbBind = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                    var prefix = string.Empty;
+                    if (kbBind != null && bindName != "Ctrl" && (kbBind.IsKeyPressed(Key.ControlLeft) || kbBind.IsKeyPressed(Key.ControlRight)))
+                        prefix += "Ctrl+";
+                    if (kbBind != null && bindName != "Alt" && (kbBind.IsKeyPressed(Key.AltLeft) || kbBind.IsKeyPressed(Key.AltRight)))
+                        prefix += "Alt+";
+                    if (kbBind != null && bindName != "Shift" && (kbBind.IsKeyPressed(Key.ShiftLeft) || kbBind.IsKeyPressed(Key.ShiftRight)))
+                        prefix += "Shift+";
+                    options.Hud.HandleKeyboardBindInput(prefix + bindName);
+                }
                 return;
             }
 
@@ -1127,7 +1152,15 @@ void main()
             {
                 var combatKb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                 var shiftHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ShiftLeft) || combatKb.IsKeyPressed(Key.ShiftRight));
+                var ctrlHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ControlLeft) || combatKb.IsKeyPressed(Key.ControlRight));
+                var altHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.AltLeft) || combatKb.IsKeyPressed(Key.AltRight));
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
+                var keyName = FormatBindKeyName(key);
+                if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
+                {
+                    if (DispatchKeyboardAction(boundAction, pressed: true, combatMode, shiftHeldCombat))
+                        return;
+                }
                 switch (key)
                 {
                     case Key.GraveAccent:
@@ -1310,6 +1343,16 @@ void main()
             if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
                 return;
 
+            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            var shift = kb != null && (kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight));
+            var ctrl = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
+            var alt = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
+            if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(FormatBindKeyName(key), shift, ctrl, alt, out var boundAction))
+            {
+                if (DispatchKeyboardAction(boundAction, pressed: false, options.Hud.CurrentCombatMode, shift))
+                    return;
+            }
+
             switch (key)
             {
                 case Key.PageDown:
@@ -1322,6 +1365,255 @@ void main()
                     options.OnAttackKey?.Invoke(AttackHeight.Low, false);
                     break;
             }
+        }
+
+        private bool DispatchKeyboardAction(string actionKey, bool pressed, CombatMode combatMode, bool shiftHeld)
+        {
+            if (!pressed)
+            {
+                switch (actionKey)
+                {
+                    case "AttackHigh":
+                        options.OnAttackKey?.Invoke(AttackHeight.High, false);
+                        return true;
+                    case "AttackMedium":
+                        options.OnAttackKey?.Invoke(AttackHeight.Medium, false);
+                        return true;
+                    case "AttackLow":
+                        options.OnAttackKey?.Invoke(AttackHeight.Low, false);
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+
+            switch (actionKey)
+            {
+                case "ToggleCombat":
+                    if (!inPortalSpace)
+                        options.OnCombatToggle?.Invoke();
+                    return true;
+                case "AttackHigh":
+                    if (!inPortalSpace)
+                    {
+                        if (combatMode == CombatMode.Magic)
+                        {
+                            if (shiftHeld)
+                                options.Hud?.SelectLastSpellBarSelection();
+                            else
+                                options.Hud?.StepSpellBarSelection(1);
+                        }
+                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
+                            options.OnAttackKey?.Invoke(AttackHeight.High, true);
+                    }
+                    return true;
+                case "AttackMedium":
+                    if (!inPortalSpace)
+                    {
+                        if (combatMode == CombatMode.Magic)
+                            options.Hud?.CastSelectedSpell();
+                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
+                            options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
+                    }
+                    return true;
+                case "AttackLow":
+                    if (!inPortalSpace)
+                    {
+                        if (combatMode == CombatMode.Magic)
+                        {
+                            if (shiftHeld)
+                                options.Hud?.SelectFirstSpellBarSelection();
+                            else
+                                options.Hud?.StepSpellBarSelection(-1);
+                        }
+                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
+                            options.OnAttackKey?.Invoke(AttackHeight.Low, true);
+                    }
+                    return true;
+                case "AutoRun":
+                    if (options.OnHostPlayerInput != null)
+                        toggleAutoRunPending = true;
+                    else
+                        autoRun = !autoRun;
+                    return true;
+                case "CameraFirstPerson":
+                    if (followCamera != null)
+                    {
+                        if (followCamera.FirstPerson)
+                            followCamera.ResetToDefault();
+                        else
+                            followCamera.EnterInHead();
+                    }
+                    return true;
+                case "CameraCenter":
+                    followCamera?.ResetToDefault();
+                    return true;
+                case "ClosestEnemy":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestCompassItem);
+                    return true;
+                case "NextEnemy":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.NextMonster);
+                    return true;
+                case "SelectLastAttacker":
+                    if (!inPortalSpace)
+                        options.OnSelectLastAttacker?.Invoke();
+                    return true;
+                case "SelectClosestCorpse":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestUnopenedCorpse);
+                    return true;
+                case "SelectNextFellow":
+                    if (!inPortalSpace)
+                        options.OnSelectFellow?.Invoke(true);
+                    return true;
+                case "SelectPrevFellow":
+                    if (!inPortalSpace)
+                        options.OnSelectFellow?.Invoke(false);
+                    return true;
+                case "TargetSelf":
+                    if (!inPortalSpace)
+                        options.OnSelectSelf?.Invoke();
+                    return true;
+                case "Examine":
+                    options.OnExamineSelected?.Invoke();
+                    return true;
+                case "UseSelection":
+                    options.OnUseSelected?.Invoke();
+                    return true;
+                case "CastSpell":
+                    if (!inPortalSpace)
+                        options.Hud?.CastSelectedSpell();
+                    return true;
+                case "ToggleInventory":
+                    ToggleDockTab(HudPanelTab.Inventory);
+                    return true;
+                case "ToggleCharacter":
+                    ToggleDockTab(HudPanelTab.Paperdoll);
+                    return true;
+                case "ToggleSpellbook":
+                    ToggleDockTab(HudPanelTab.Spellbook);
+                    return true;
+                case "ToggleMap":
+                    ToggleDockTab(HudPanelTab.Map);
+                    return true;
+                case "ToggleQuest":
+                    ToggleDockTab(HudPanelTab.Journal);
+                    return true;
+                case "ToggleSocial":
+                    ToggleDockTab(HudPanelTab.Social);
+                    return true;
+                case "ToggleOptions":
+                    ToggleDockTab(HudPanelTab.Options);
+                    return true;
+                case "Screenshot":
+                    RequestScreenshot(Path.Combine(Environment.CurrentDirectory, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
+                    return true;
+                case "EmoteWave":
+                    options.OnBoundEmote?.Invoke("wave");
+                    return true;
+                case "EmoteBow":
+                    options.OnBoundEmote?.Invoke("bow");
+                    return true;
+                case "EmoteCheer":
+                    options.OnBoundEmote?.Invoke("cheer");
+                    return true;
+                case "EmoteLaugh":
+                    options.OnBoundEmote?.Invoke("laugh");
+                    return true;
+                case "EmoteSit":
+                    options.OnBoundEmote?.Invoke("sit");
+                    return true;
+                case "EmoteSalute":
+                    options.OnBoundEmote?.Invoke("salute");
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static string FormatBindKeyName(Key key) => key switch
+        {
+            Key.GraveAccent => "`",
+            Key.ShiftLeft or Key.ShiftRight => "Shift",
+            Key.ControlLeft or Key.ControlRight => "Ctrl",
+            Key.AltLeft or Key.AltRight => "Alt",
+            Key.Keypad0 => "Num0",
+            Key.Keypad1 => "Num1",
+            Key.Keypad2 => "Num2",
+            Key.Keypad3 => "Num3",
+            Key.Keypad4 => "Num4",
+            Key.Keypad5 => "Num5",
+            Key.Keypad6 => "Num6",
+            Key.Keypad7 => "Num7",
+            Key.Keypad8 => "Num8",
+            Key.Keypad9 => "Num9",
+            Key.KeypadAdd => "NumAdd",
+            Key.KeypadSubtract => "NumSubtract",
+            Key.KeypadDecimal => "NumDecimal",
+            Key.Number0 => "0",
+            Key.Number1 => "1",
+            Key.Number2 => "2",
+            Key.Number3 => "3",
+            Key.Number4 => "4",
+            Key.Number5 => "5",
+            Key.Number6 => "6",
+            Key.Number7 => "7",
+            Key.Number8 => "8",
+            Key.Number9 => "9",
+            _ => key.ToString()
+        };
+
+        private static bool IsBindKeyPressed(IKeyboard kb, string keyName)
+        {
+            if (kb == null || string.IsNullOrWhiteSpace(keyName))
+                return false;
+
+            if (keyName.Equals("Shift", StringComparison.OrdinalIgnoreCase))
+                return kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight);
+            if (keyName.Equals("Ctrl", StringComparison.OrdinalIgnoreCase))
+                return kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight);
+            if (keyName.Equals("Alt", StringComparison.OrdinalIgnoreCase))
+                return kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight);
+
+            var key = keyName.ToUpperInvariant() switch
+            {
+                "`" => Key.GraveAccent,
+                "NUM0" => Key.Keypad0,
+                "NUM1" => Key.Keypad1,
+                "NUM2" => Key.Keypad2,
+                "NUM3" => Key.Keypad3,
+                "NUM4" => Key.Keypad4,
+                "NUM5" => Key.Keypad5,
+                "NUM6" => Key.Keypad6,
+                "NUM7" => Key.Keypad7,
+                "NUM8" => Key.Keypad8,
+                "NUM9" => Key.Keypad9,
+                "NUMADD" => Key.KeypadAdd,
+                "NUMSUBTRACT" => Key.KeypadSubtract,
+                "NUMDECIMAL" => Key.KeypadDecimal,
+                "0" => Key.Number0,
+                "1" => Key.Number1,
+                "2" => Key.Number2,
+                "3" => Key.Number3,
+                "4" => Key.Number4,
+                "5" => Key.Number5,
+                "6" => Key.Number6,
+                "7" => Key.Number7,
+                "8" => Key.Number8,
+                "9" => Key.Number9,
+                _ => Enum.TryParse<Key>(keyName, ignoreCase: true, out var parsed) ? parsed : Key.Unknown
+            };
+            return key != Key.Unknown && kb.IsKeyPressed(key);
+        }
+
+        private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown)
+        {
+            if (options.Hud != null)
+                return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token));
+
+            return kb.IsKeyPressed(fallbackA) || (fallbackB != Key.Unknown && kb.IsKeyPressed(fallbackB));
         }
 
         private void ToggleDockTab(HudPanelTab tab)
@@ -1637,6 +1929,7 @@ void main()
                 indoorCellScripts.Clear();
                 indoorAnimated.Clear();
                 indoorScripts.Clear();
+                weatherScripts.Clear();
                 combinedStaticAnimated.Clear();
                 combinedStaticAnimSet.Clear();
                 objectLayer?.SetViewerIndoorScene(null, null);
@@ -1657,6 +1950,56 @@ void main()
             options.CameraCell = 0;
             playerController = null;
             followCamera = null;
+            SetCursor(0u, 0, 0);
+        }
+
+        internal void SetCursor(uint textureId, int hotspotX, int hotspotY)
+        {
+            if (textureId == lastCursorTextureId && hotspotX == lastCursorHotspotX && hotspotY == lastCursorHotspotY)
+                return;
+
+            lastCursorTextureId = textureId;
+            lastCursorHotspotX = hotspotX;
+            lastCursorHotspotY = hotspotY;
+
+            if (options.HeadlessWindow || input == null || input.Mice.Count == 0)
+                return;
+
+            var cursor = input.Mice[0].Cursor;
+            if (cursor == null)
+                return;
+
+            try
+            {
+                if (textureId == 0)
+                {
+                    cursor.Type = CursorType.Standard;
+                    cursor.StandardCursor = StandardCursor.Default;
+                    return;
+                }
+
+                if (!cursorImageCache.TryGetValue(textureId, out var image))
+                {
+                    var (rgba, width, height) = CursorResolver.DecodeCursorRgba(textureId);
+                    if (rgba == null || width <= 0 || height <= 0)
+                    {
+                        cursor.Type = CursorType.Standard;
+                        cursor.StandardCursor = StandardCursor.Default;
+                        return;
+                    }
+                    image = new RawImage(width, height, rgba);
+                    cursorImageCache[textureId] = image;
+                }
+
+                cursor.HotspotX = hotspotX;
+                cursor.HotspotY = hotspotY;
+                cursor.Image = image;
+                cursor.Type = CursorType.Custom;
+            }
+            catch
+            {
+                // Ignore unsupported platform/headless cursor backends.
+            }
         }
 
         internal bool IsObjectAdmittedInScene(AnimatedObject obj)
@@ -1669,12 +2012,32 @@ void main()
 
             var vis = lastIndoorVisibility;
             if (indoorOnly)
-                return obj.Indoor && (obj.CellId == 0 || (vis != null && vis.ContainsCell(obj.CellId)));
+                return obj.Indoor && (obj.CellId == 0 || IsIndoorObjectVisibleWithShadows(obj, vis));
 
             if (obj.Indoor && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
-                return obj.CellId == 0 || (vis != null && vis.ContainsCell(obj.CellId));
+                return obj.CellId == 0 || IsIndoorObjectVisibleWithShadows(obj, vis);
 
             return vis == null || vis.SeesOutside;
+        }
+
+        private bool IsIndoorObjectVisibleWithShadows(AnimatedObject obj, PortalVisibilityResult vis)
+        {
+            if (vis == null)
+                return false;
+            if (vis.ContainsCell(obj.CellId))
+                return true;
+            if (viewerIndoorScene == null || !viewerIndoorScene.Cells.ContainsKey(obj.CellId))
+                return false;
+
+            var sceneBX = (int)(viewerIndoorScene.BlockPrefix >> 24);
+            var sceneBY = (int)(viewerIndoorScene.BlockPrefix >> 16 & 0xFFu);
+            var originInScene = obj.WorldOrigin - new Vector3(sceneBX * RenderOrigin.BlockLength, sceneBY * RenderOrigin.BlockLength, 0f);
+            var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
+            PortalVisibility.CollectShadowCells(viewerIndoorScene.Cells, viewerIndoorScene.BlockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), sceneShadowCellScratch);
+            for (var i = 0; i < sceneShadowCellScratch.Count; i++)
+                if (vis.ContainsCell(sceneShadowCellScratch[i]))
+                    return true;
+            return false;
         }
 
         internal TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint)
@@ -2468,6 +2831,7 @@ void main()
         {
             if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
             {
+                weatherScripts.Clear();
                 objectLayer.ClearSky();
                 return;
             }
@@ -2486,6 +2850,8 @@ void main()
                 activePieces.Add(piece);
             }
 
+            SyncWeatherScripts(activePieces);
+
             if (objectLayer.TryUpdateSkyPieces(activePieces))
                 return;
 
@@ -2503,6 +2869,65 @@ void main()
                 }
                 objectLayer.EndSkyPiece();
             }
+        }
+
+        private void SyncWeatherScripts(List<SkyPiece> activePieces)
+        {
+            if (!options.Weather)
+            {
+                weatherScripts.Clear();
+                return;
+            }
+
+            var next = new List<(PhysicsScriptRunner Runner, SkyPiece Piece)>();
+            for (var i = 0; i < activePieces.Count; i++)
+            {
+                var piece = activePieces[i];
+                if (piece.DefaultScriptId == 0)
+                    continue;
+
+                var existingIdx = weatherScripts.FindIndex(w => w.Piece.ModelId == piece.ModelId && w.Piece.DefaultScriptId == piece.DefaultScriptId);
+                if (existingIdx >= 0)
+                {
+                    var runner = weatherScripts[existingIdx].Runner;
+                    weatherScripts.RemoveAt(existingIdx);
+                    next.Add((runner, piece));
+                    continue;
+                }
+
+                var created = new PhysicsScriptRunner();
+                if (!created.QueueScript(piece.DefaultScriptId))
+                    continue;
+
+                var anchor = ResolveWeatherAnchorOrigin(piece);
+                created.Update(0.016, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
+                next.Add((created, piece));
+            }
+
+            weatherScripts.Clear();
+            weatherScripts.AddRange(next);
+        }
+
+        private Vector3 ResolveWeatherAnchorOrigin(SkyPiece piece)
+        {
+            var eye = followCamera != null ? followCamera.Position : position;
+            return new Vector3(eye.X, eye.Y, piece.DropWeather ? -120f : eye.Z);
+        }
+
+        private static Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveWeatherPartPose(Vector3 anchorOrigin, SkyPiece piece)
+        {
+            var poses = piece.LocalPartPoses;
+            if (poses == null || poses.Length == 0)
+                return null;
+
+            var rot = piece.Rotation;
+            return partIndex =>
+            {
+                if (partIndex < 0 || partIndex >= poses.Length)
+                    return null;
+                var local = poses[partIndex];
+                return (Vector3.Transform(local.Origin, rot) + anchorOrigin, Quaternion.Concatenate(local.Orientation, rot));
+            };
         }
 
         internal void PlaySoundWave(uint waveId, float volume, Vector3? pos)
@@ -2865,7 +3290,7 @@ void main()
                 else if (elapsedSeconds - lastMouseTurnTime > 0.2)
                     mouseTurnSpeed = 0f;
 
-                var jumpHeld = hasFocus && keyboard.IsKeyPressed(Key.Space);
+                var jumpHeld = hasFocus && IsActionHeld(keyboard, "Jump", Key.Space);
                 if (jumpHeld && !wasJumpHeld)
                     jumpChargeStartTime = elapsedSeconds;
                 wasJumpHeld = jumpHeld;
@@ -2883,13 +3308,13 @@ void main()
                 options.OnHostPlayerInput(new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
-                    WalkForward = hasFocus && (keyboard.IsKeyPressed(Key.W) || keyboard.IsKeyPressed(Key.Up)),
-                    WalkBackwards = hasFocus && (keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || keyboard.IsKeyPressed(Key.X)),
-                    TurnLeft = hasFocus && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left)),
-                    TurnRight = hasFocus && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right)),
-                    SideStepLeft = hasFocus && keyboard.IsKeyPressed(Key.Z),
-                    SideStepRight = hasFocus && keyboard.IsKeyPressed(Key.C),
-                    HoldRun = hasFocus && (keyboard.IsKeyPressed(Key.ShiftLeft) || keyboard.IsKeyPressed(Key.ShiftRight)),
+                    WalkForward = hasFocus && IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up),
+                    WalkBackwards = hasFocus && IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down),
+                    TurnLeft = hasFocus && IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left),
+                    TurnRight = hasFocus && IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right),
+                    SideStepLeft = hasFocus && IsActionHeld(keyboard, "SidestepLeft", Key.Z),
+                    SideStepRight = hasFocus && IsActionHeld(keyboard, "SidestepRight", Key.C),
+                    HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight),
                     HoldSidestep = hasFocus && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
                     ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
                     JumpHeld = jumpHeld,
@@ -2923,6 +3348,15 @@ void main()
                     runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
             foreach (var (runner, placement) in indoorScripts)
                 runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+            if (options.Weather && viewerIndoorScene == null && !inPortalSpace)
+            {
+                for (var i = 0; i < weatherScripts.Count; i++)
+                {
+                    var (runner, piece) = weatherScripts[i];
+                    var anchor = ResolveWeatherAnchorOrigin(piece);
+                    runner.Update(deltaTime, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
+                }
+            }
             for (var i = options.ScriptRunners.Count - 1; i >= 0; i--)
             {
                 var (runner, getOrigin, getRot, indoor, getCellId) = options.ScriptRunners[i];
@@ -3063,17 +3497,17 @@ void main()
                 return;
 
             var camRate = (followCamera.AdjustmentSpeed / 40f) * dt;
-            if (keyboard.IsKeyPressed(Key.Keypad4))
+            if (IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))
                 followCamera.YawOffset += 1.6f * camRate;
-            if (keyboard.IsKeyPressed(Key.Keypad6))
+            if (IsActionHeld(keyboard, "CameraRight", Key.Keypad6))
                 followCamera.YawOffset -= 1.6f * camRate;
-            if (keyboard.IsKeyPressed(Key.Keypad8))
+            if (IsActionHeld(keyboard, "CameraUp", Key.Keypad8))
                 followCamera.AdjustPitch(-1.2f * camRate);
-            if (keyboard.IsKeyPressed(Key.Keypad2))
+            if (IsActionHeld(keyboard, "CameraDown", Key.Keypad2))
                 followCamera.AdjustPitch(1.2f * camRate);
-            if (keyboard.IsKeyPressed(Key.KeypadSubtract))
+            if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadSubtract))
                 followCamera.ZoomStep(-6f * camRate);
-            if (keyboard.IsKeyPressed(Key.KeypadAdd))
+            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadAdd))
                 followCamera.ZoomStep(6f * camRate);
         }
 
@@ -3527,6 +3961,9 @@ void main()
                     AddEmitters(allEmittersScratch, runner);
             foreach (var (runner, _) in indoorScripts)
                 AddEmitters(allEmittersScratch, runner);
+            if (options.Weather && viewerIndoorScene == null && !inPortalSpace)
+                for (var i = 0; i < weatherScripts.Count; i++)
+                    AddEmitters(allEmittersScratch, weatherScripts[i].Runner);
             foreach (var anim in options.AnimatedObjects)
                 CollectAnimatedEmitters(allEmittersScratch, anim);
             for (var i = 0; i < combinedStaticAnimated.Count; i++)

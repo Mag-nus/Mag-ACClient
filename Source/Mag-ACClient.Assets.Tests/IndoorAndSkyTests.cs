@@ -678,6 +678,236 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsTrue(hasStaticPropDraw || hasIndoorDynamic, "Expected indoor StaticObjects draws or dynamic props without IsEnvCell/IsBuilding detail flags.");
         }
 
+        [TestMethod]
+        public void PortalVisibility_ConvexPolygonRejectsDiagonalAabbLeakAndOrdersMultiPathCells()
+        {
+            // Portal 1 is a lower-left triangle in [-0.8..+0.8]^2; Portal 2 is an upper-right triangle whose AABB overlaps Portal 1's AABB
+            // even though the two convex polygons are completely disjoint across the diagonal.
+            var scene = new IndoorScene
+            {
+                RootCellId = 0x00660100,
+                BlockPrefix = 0x00660000,
+                RootSeenOutside = false,
+                RootOrigin = Vector3.Zero
+            };
+
+            var room0 = new IndoorCellData { CellId = 0x00660100, Origin = Vector3.Zero };
+            room0.Portals.Add(new IndoorPortalPoly
+            {
+                PortalIndex = 0,
+                OtherCellIndex = 0x0101,
+                OtherPortalIndex = 0,
+                ExactMatch = true,
+                OutgoingFromPositiveSide = true,
+                WorldVertices = new[]
+                {
+                    new Vector3(-2f, 5f, -2f),
+                    new Vector3(1.5f, 5f, -2f),
+                    new Vector3(-2f, 5f, 1.5f)
+                },
+                PlaneNormal = -Vector3.UnitY,
+                PlaneD = 5f,
+                Center = new Vector3(-0.8f, 5f, -0.8f)
+            });
+
+            var room1 = new IndoorCellData { CellId = 0x00660101, Origin = new Vector3(0f, 7f, 0f) };
+            room1.Portals.Add(new IndoorPortalPoly
+            {
+                PortalIndex = 1,
+                OtherCellIndex = 0x0102,
+                OtherPortalIndex = 0,
+                ExactMatch = true,
+                OutgoingFromPositiveSide = true,
+                WorldVertices = new[]
+                {
+                    new Vector3(4f, 10f, 4f),
+                    new Vector3(0.5f, 10f, 4f),
+                    new Vector3(4f, 10f, 0.5f)
+                },
+                PlaneNormal = -Vector3.UnitY,
+                PlaneD = 10f,
+                Center = new Vector3(2.8f, 10f, 2.8f)
+            });
+
+            var room2 = new IndoorCellData { CellId = 0x00660102, Origin = new Vector3(0f, 12f, 0f) };
+            scene.Cells[room0.CellId] = room0;
+            scene.Cells[room1.CellId] = room1;
+            scene.Cells[room2.CellId] = room2;
+
+            var eye = Vector3.Zero;
+            var viewProj = Matrix4x4.CreateLookAt(eye, new Vector3(0f, 1f, 0f), Vector3.UnitZ)
+                * Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2f, 1f, 0.1f, 100f);
+
+            // Confirm their screen-space AABBs do overlap, proving an AABB-only clipper would falsely admit room2.
+            var rect1 = PortalVisibility.ProjectPolygonNdc(room0.Portals[0].WorldVertices, in viewProj);
+            var rect2 = PortalVisibility.ProjectPolygonNdc(room1.Portals[0].WorldVertices, in viewProj);
+            Assert.IsFalse(rect1.Intersect(rect2).IsEmpty, "Test setup requires overlapping AABBs.");
+
+            var vis = PortalVisibility.Compute(scene, eye, in viewProj);
+            Assert.IsTrue(vis.ContainsCell(0x00660100u));
+            Assert.IsTrue(vis.ContainsCell(0x00660101u));
+            Assert.IsFalse(vis.ContainsCell(0x00660102u), "Convex polygon portal clipping must reject disjoint diagonal portals.");
+        }
+
+        [TestMethod]
+        public void PortalVisibility_CollectShadowCells_AdmitsOnlyDoorwayStraddlingSpheres()
+        {
+            const uint Block = 0x00660000u;
+            var room0 = new IndoorCellData { CellId = Block | 0x0100u };
+            room0.Portals.Add(MakeQuadPortal(0, 0x0101, 0, true, true, -Vector3.UnitY,
+                new Vector3(-1f, 5f, 0f), new Vector3(1f, 5f, 0f), new Vector3(1f, 5f, 2.5f), new Vector3(-1f, 5f, 2.5f)));
+            var room1 = new IndoorCellData { CellId = Block | 0x0101u };
+            var cells = new Dictionary<uint, IndoorCellData> { [room0.CellId] = room0, [room1.CellId] = room1 };
+            var shadows = new List<uint>();
+
+            // Straddling doorway at Y = 5 inside X in [-1, 1]: admitted into adjacent cell.
+            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(0f, 4.4f, 1f), 1.0f, shadows);
+            Assert.AreEqual(1, shadows.Count);
+            Assert.AreEqual(room1.CellId, shadows[0]);
+
+            // Far from doorway plane: not admitted.
+            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(0f, 1.0f, 1f), 0.8f, shadows);
+            Assert.AreEqual(0, shadows.Count);
+
+            // Near the doorway plane (Y = 4.4) but beside the wall outside X in [-1, 1]: not admitted.
+            PortalVisibility.CollectShadowCells(cells, Block, room0.CellId, new Vector3(4.0f, 4.4f, 1f), 1.0f, shadows);
+            Assert.AreEqual(0, shadows.Count);
+        }
+
+        [TestMethod]
+        public void SkyBuilder_ResolveSetupScript_FindsWeatherDefaultScriptWhenDatsPresent()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            var region = DatManager.PortalDat?.RegionDesc;
+            Assert.IsNotNull(region);
+
+            var foundWeatherScript = false;
+            for (var dg = 0; dg < region.SkyInfo.DayGroups.Count && !foundWeatherScript; dg++)
+            {
+                foreach (var obj in region.SkyInfo.DayGroups[dg].SkyObjects)
+                {
+                    if ((obj.DefaultGFXObjectId & 0xFF000000u) == 0x02000000u)
+                    {
+                        var (scriptId, _, _) = SkyBuilder.ResolveSetupScript(obj.DefaultGFXObjectId);
+                        if (scriptId != 0)
+                        {
+                            foundWeatherScript = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            Assert.IsTrue(foundWeatherScript, "Expected at least one retail weather Setup sky object with a DefaultScript.");
+        }
+
+        [TestMethod]
+        public void CursorResolver_MapsRetailStatesAndDecodesDatCursorTexture()
+        {
+            var peace = CursorResolver.ResolveState(false, false, CursorTargetMode.None, false, CursorCombatCategory.Peace);
+            Assert.AreEqual(1u, peace.EnumId);
+            Assert.AreEqual(0, peace.HotspotX);
+
+            var meleeHover = CursorResolver.ResolveState(true, false, CursorTargetMode.None, false, CursorCombatCategory.MeleeOrMissile);
+            Assert.AreEqual(4u, meleeHover.EnumId);
+
+            var magic = CursorResolver.ResolveState(false, false, CursorTargetMode.None, false, CursorCombatCategory.Magic);
+            Assert.AreEqual(5u, magic.EnumId);
+
+            var useTargetValid = CursorResolver.ResolveState(true, false, CursorTargetMode.UseWithTarget, true, CursorCombatCategory.Peace);
+            Assert.AreEqual(40u, useTargetValid.EnumId);
+            Assert.AreEqual(14, useTargetValid.HotspotX);
+            Assert.AreEqual(14, useTargetValid.HotspotY);
+
+            var useTargetInvalid = CursorResolver.ResolveState(true, false, CursorTargetMode.UseWithTarget, false, CursorCombatCategory.Peace);
+            Assert.AreEqual(41u, useTargetInvalid.EnumId);
+
+            var busyHover = CursorResolver.ResolveState(true, true, CursorTargetMode.UseWithTarget, true, CursorCombatCategory.Magic);
+            Assert.AreEqual(15u, busyHover.EnumId);
+
+            var dats = FindDatsFolder();
+            if (dats == null)
+                return;
+
+            if (DatManager.PortalDat == null)
+                DatManager.Initialize(dats, true);
+
+            var defaultTexId = CursorResolver.ResolveCursorTextureId(1u);
+            Assert.AreNotEqual(0u, defaultTexId, "Expected DidMapper 0x25000006 to resolve default cursor enum 1.");
+            var (rgba, w, h) = CursorResolver.DecodeCursorRgba(defaultTexId);
+            Assert.IsNotNull(rgba);
+            Assert.IsTrue(w > 0 && h > 0 && rgba.Length == w * h * 4);
+        }
+
+        [TestMethod]
+        public void DatPatchApplier_WritesCompressedRecordsPurgesAndAdvancesIteration()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var portalPath = Path.Combine(tempDir, "client_portal.dat");
+                var header = new DatDatabaseHeader
+                {
+                    BlockSize = 0x400,
+                    DataSet = DatDatabaseType.Portal,
+                    DataSubset = 1,
+                    EnginePackVersion = 1,
+                    GamePackVersion = 1
+                };
+                var keepBytes = new byte[] { 0x10, 0x20, 0x30, 0x40, 0x50 };
+                var purgeBytes = new byte[] { 0xAA, 0xBB, 0xCC };
+                using (var writer = new DatDatabaseWriter(portalPath, header))
+                {
+                    writer.Add(new DatFile { ObjectId = 0x06000001u, Iteration = 10 }, purgeBytes);
+                    writer.Add(new DatFile { ObjectId = 0x06000002u, Iteration = 10 }, keepBytes);
+                    writer.Add(new DatFile { ObjectId = Iteration.FILE_ID, Iteration = 10 }, new Iteration
+                    {
+                        TotalIterations = 10,
+                        Ints = new Dictionary<int, int> { [1] = -10 }
+                    });
+                }
+
+                var applier = new DatPatchApplier();
+                var newRecordBytes = new byte[128];
+                for (var i = 0; i < newRecordBytes.Length; i++)
+                    newRecordBytes[i] = (byte)(i * 3);
+
+                applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+                {
+                    (DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 11u, new[] { 0x06000003u }, new[] { 0x06000001u })
+                });
+                Assert.IsFalse(applier.IsBeginDddComplete);
+
+                var compressed = DatPatchApplier.CompressPayload(newRecordBytes);
+                Assert.IsTrue(applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000003u, 11u, isCompressed: true, compressed));
+                Assert.IsTrue(applier.IsBeginDddComplete);
+
+                var result = applier.ApplyToDatsFolder(tempDir, reopenDatManager: false);
+                Assert.AreEqual(1, result.FilesUpdated);
+                Assert.AreEqual(1, result.RecordsWritten);
+                Assert.AreEqual(1, result.RecordsPurged);
+
+                var reloaded = new DatDatabase(portalPath, keepOpen: false);
+                Assert.AreEqual(11, reloaded.Iteration);
+                Assert.IsFalse(reloaded.AllFiles.ContainsKey(0x06000001u), "Purged record must be removed.");
+                Assert.IsTrue(reloaded.AllFiles.ContainsKey(0x06000002u));
+                Assert.IsTrue(reloaded.AllFiles.ContainsKey(0x06000003u));
+                CollectionAssert.AreEqual(keepBytes, reloaded.GetReaderForFile(0x06000002u).Buffer);
+                CollectionAssert.AreEqual(newRecordBytes, reloaded.GetReaderForFile(0x06000003u).Buffer);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)
         {
             var region = new RegionDesc

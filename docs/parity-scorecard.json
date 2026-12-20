@@ -24,9 +24,9 @@
         ],
         "methodsAudited": 14
       },
-      "evidence": "Pass 6 white-box audit (14/14 behavioral methods): PregameController mounts gmDataPatchUI (0x21000000), LiveSessionController tracks LoggingIn + DDD_Interrogation/DDD_BeginDDD/DDD_EndDDD/DDD_ErrorMessage progress, ServerMessage MOTD banner, and AccountBoot/AccountBanned/CharacterError dialogs",
+      "evidence": "Pass 6 white-box audit (14/14 behavioral methods) + Pass 7 DDD pull/writeback patching: PregameController mounts gmDataPatchUI (0x21000000), LiveSessionController tracks LoggingIn + DDD_Interrogation/DDD_BeginDDD/DDD_DataMessage/DDD_EndDDD/DDD_ErrorMessage progress, DatPatchApplier decompresses zlib payloads and atomically rewrites updated DATs via ACE.DatLoader.DatDatabaseWriter with iteration/purge updates and DatManager reload (verified by DatPatchApplier round-trip test), ServerMessage MOTD banner, and AccountBoot/AccountBanned/CharacterError dialogs",
       "gaps": [
-        "Deferred P1/P2: full DDD pull/writeback patching, DataPatchPhase.Queued UI state, and gmIntroUI splash sequence."
+        "Deferred P2: DataPatchPhase.Queued UI state and gmIntroUI splash sequence."
       ]
     },
     {
@@ -114,9 +114,9 @@
         ],
         "methodsAudited": 278
       },
-      "evidence": "White-box 100% method-coverage pass (278/278 behavioral methods across 11 sky/terrain/pipeline modules): retail 2-pass lit+fogged building/env detail equation with runtime BuildingDetailTextures toggle and separate TerrainDesc[2] EnvironmentDetailTiling, stock EoR LandscapeDetailTextures=false default & runtime toggle with retail 0.85 post-light single-pass blend equation, weather default ON & wired to !DisableMostWeatherEffects, after-sky weather gated to outside viewer, negative sky UV scroll wrap, retail surface.Diffuse/Emissive precedence & Base1ClipMap ONE/INVSRCALPHA blend, removed non-retail BlackKey & SurfaceType.Luminous override, 5-entry ImageShift[5], CreatureMode exact 0.30 ambient (no sun-boost inflation), headless Holtburg day/rain/dawn GPU verification, and 44/44 Assets.Tests + 90/90 UI.Tests",
+      "evidence": "White-box 100% method-coverage pass (278/278 behavioral methods across 11 sky/terrain/pipeline modules) + Pass 7 weather Setup scripts: retail 2-pass lit+fogged building/env detail equation with runtime BuildingDetailTextures toggle and separate TerrainDesc[2] EnvironmentDetailTiling, stock EoR LandscapeDetailTextures=false default & runtime toggle with retail 0.85 post-light single-pass blend equation, weather default ON & wired to !DisableMostWeatherEffects, after-sky weather gated to outside viewer, SkyBuilder SetupModel DefaultScript resolution & viewer-anchored weather PhysicsScriptRunner particles, negative sky UV scroll wrap, retail surface.Diffuse/Emissive precedence & Base1ClipMap ONE/INVSRCALPHA blend, removed non-retail BlackKey & SurfaceType.Luminous override, 5-entry ImageShift[5], CreatureMode exact 0.30 ambient, headless Holtburg day/rain/dawn GPU verification, and 55/55 Assets.Tests + 98/98 UI.Tests",
       "gaps": [
-        "Deferred P1/P2: LScape m_override_enabled fog/ambient lerp, animated weather Setup particle scripts (0x02000BA6 etc.), adaptive Render::CalcDegLevel, MultiPassAlpha soft clipmap pass, and live side-by-side EoR Holtburg verification."
+        "Deferred P2: LScape m_override_enabled fog/ambient lerp, adaptive Render::CalcDegLevel, MultiPassAlpha soft clipmap pass, and live side-by-side EoR Holtburg verification."
       ]
     },
     {
@@ -135,7 +135,7 @@
       },
       "evidence": "White-box 100% method-coverage pass (78/78 behavioral methods across Sky/CSkyDesc/LScape/GameTime): SkyDesc::GetLighting/GetWorldFog/CalcPresentDayGroup verified exact match, surface.Emissive > 0 precedence verified against D3DPolyRender::RenderMeshSubset, negative UV velocity wrap, live weather option sync, stale retainedIndoorFog clear when fog disabled, and headless Holtburg night/dawn GPU renders verified",
       "gaps": [
-        "Deferred P1/P2: GameTime calendar/season string APIs, SkyDesc tick_size/light_tick_size cadence, weather Setup particle scripts, and live day/night transition check."
+        "Deferred P2: GameTime calendar/season string APIs, SkyDesc tick_size/light_tick_size cadence, and live day/night transition check."
       ]
     },
     {
@@ -152,9 +152,9 @@
         ],
         "methodsAudited": 240
       },
-      "evidence": "White-box 100% method-coverage pass (240/240 behavioral methods across 6 EnvCell/PView/SmartBox modules): conditional SeenOutside Z-clear + ±12 cell-boundary dummy portal skip, PView per-portal expandedPortals fix (eliminating entry-portal re-expansion drop), removed hardcoded 192m building portal cap, shared 8-light D3DLIGHT_POINT hardware budget for unbaked indoor meshes (dynamic + nearest PVS static lights), baked EnvCell skips surface.Emissive, indoor StaticObjects excluded from environment detail texture, viewer light +2m Z offset gated on player != null, 44/44 Assets.Tests, and dungeon 00660100 GPU render verified",
+      "evidence": "White-box 100% method-coverage pass (240/240 behavioral methods across 6 EnvCell/PView/SmartBox modules) + Pass 7 PView/shadow polish: conditional SeenOutside Z-clear + ±12 cell-boundary dummy portal skip, true 2D NDC convex-polygon Sutherland-Hodgman portal clipping + AdjustCellOrder topological reorder, cross-cell shadow object admission (PortalVisibility.CollectShadowCells) for rendering & world picking, PView per-portal expandedPortals fix, removed hardcoded 192m building portal cap, shared 8-light D3DLIGHT_POINT hardware budget for unbaked indoor meshes, baked EnvCell skips surface.Emissive, indoor StaticObjects excluded from environment detail texture, viewer light +2m Z offset gated on player != null, 55/55 Assets.Tests, and dungeon 00660100 GPU render verified",
       "gaps": [
-        "Deferred P1: exact convex-polygon PView clipping + AdjustDrawList/AdjustCellPlace topological reorder, cross-cell shadow objects (CObjCell::add_shadow_object / CEnvCell::calc_clip_planes), async CEnvCell::PreFetchCells, and live multi-room walkthrough."
+        "Deferred P2: async CEnvCell::PreFetchCells and live multi-room walkthrough."
       ]
     },
     {
@@ -197,7 +197,7 @@
       },
       "evidence": "White-box 100% method-coverage pass (181/181 behavioral methods across 6 movement/cmdinterp modules): portal-space & logoff CommandInterpreter.Disable/Enable/HandleLogOff + HostPlayerInput gating; MotionInterp full MovementParameters copy (preserving ActionStamp/Autonomous/ContextId/DisableJumpDuringLink), SetHoldKey HoldKey.Run, MotionAllowsJump Fallen check, ReportExhaustion allowJump=true; MoveToManager incoming UseFinalHeading, TurnToHeading BeginNextNode, InitializeLocalVars Flags/distance reset, UseTime guard fix; AutoRun ON/OFF & WeenieError refusal chat notices; ToggleRun SendMovementEvent; Jump power bar synced to live JumpPending & DualWield 0.8s; 19/19 Physics.Tests & 193/193 Core.Tests (ShadowCaptureReplay_MatchesRetailEoRBaseline)",
       "gaps": [
-        "Deferred P1/P2: rebindable [Keymap] movement/camera dispatch, ~85 emote actions & Ready command, HandleExhaustion stamina-zero trigger, and live movement/portal walkthrough."
+        "Deferred P2: full ~85 emote action table & Ready command, HandleExhaustion stamina-zero trigger, and live movement/portal walkthrough (rebindable [Keymap] movement/camera/selection/emote dispatch wired in Pass 7)."
       ]
     },
     {
@@ -216,7 +216,7 @@
       },
       "evidence": "White-box 100% method-coverage pass (52/52 behavioral methods across CameraManager & CameraSet): wired all 6 camera/mouse preferences at runtime (CameraStiffness, CameraAdjustmentSpeed, AlignCameraToSlope, MouseLookSensitivity, InvertMouseY, TurnWithTheMouse -> CharacterWorld.UseMouseTurning); fixed FirstPerson rotational stiffness smoothing; preserved camera YawOffset during mouse-look & added ApplyCurrentMovement on mouse-look exit; 19/19 Physics.Tests passing",
       "gaps": [
-        "Deferred P1/P2: AlignToSlope ground-plane pitch projection & LOOK_IN_DIRECTION default aim, FilterMouseInput 5-event deadzone, MapMode & TrackTarget, custom DAT cursors, and live feel verification."
+        "Deferred P2: AlignToSlope ground-plane pitch projection & LOOK_IN_DIRECTION default aim, FilterMouseInput 5-event deadzone, MapMode & TrackTarget, and live feel verification (OS DAT cursors wired in Pass 7)."
       ]
     },
     {
@@ -238,9 +238,9 @@
         ],
         "methodsAudited": 637
       },
-      "evidence": "Pilot 1 (583/583 UI engine) + Pass 5 (54/54 HUD widgets): HudController animations/meters/scrollbars/resizebars/dragbars/tooltips/dropdowns, plus category-dueled GetEnchantmentsInEffect() on EffectsUI/EffectsIndicator, EnvPanel mutual-exclusion close-previous, CloseDockOrRestorePrevious for transient Book/Vitae/Buffs/Debuffs/CharInfo panels, VividTargetIndicator outward CornerSize shift & ResolveRadarBlipVisual alignment, and 92/92 Mag-ACClient.UI.Tests passing",
+      "evidence": "Pilot 1 (583/583 UI engine) + Pass 5 (54/54 HUD widgets) + Pass 7 OS DAT cursors: HudController animations/meters/scrollbars/resizebars/dragbars/tooltips/dropdowns, category-dueled GetEnchantmentsInEffect() on EffectsUI/EffectsIndicator, EnvPanel mutual-exclusion close-previous, CloseDockOrRestorePrevious for transient panels, VividTargetIndicator outward CornerSize shift & ResolveRadarBlipVisual alignment, retail ClientUISystem::UpdateCursorState OS DAT cursors via DidMapper 0x25000006 & Silk.NET ICursor, and 98/98 Mag-ACClient.UI.Tests passing",
       "gaps": [
-        "Deferred UI Engine polish: interactive UIElement_Text caret/selection/clipboard/TextTag engine, full MediaMachine multi-command timelines, OS DAT cursors, and live side-by-side interactive sweep."
+        "Deferred UI Engine P2 polish: interactive UIElement_Text caret/selection/clipboard/TextTag engine, full MediaMachine multi-command timelines, and live side-by-side interactive sweep."
       ]
     },
     {
@@ -257,9 +257,9 @@
         ],
         "methodsAudited": 90
       },
-      "evidence": "Pass 6 white-box audit & parity fixes (90/90 behavioral methods incl. 37 rescued ChatInterface::* + 3 EoR 11.6096 deltas): IsMessageSafe 256-char/newline/<tell: enforcement across all outgoing chat, [PKDe] filter & tag strip tied to HearPKDeath (0x34), EoR forced opaque yellow spew-box with top-item dedupe, incoming SquelchDB filtering, TurbineChat [Room] + sender name formatting, StayInChatMode & DisplayTimestamps sync, and chat unread lamp state-6 toggling",
+      "evidence": "Pass 6 white-box audit & parity fixes (90/90 behavioral methods incl. 37 rescued ChatInterface::* + 3 EoR 11.6096 deltas) + Pass 7 Talk Focus & 64-bit filters: IsMessageSafe 256-char/newline/<tell: enforcement, [PKDe] filter & tag strip tied to HearPKDeath (0x34), EoR forced opaque yellow spew-box with top-item dedupe, incoming SquelchDB filtering, TurbineChat [Room] + sender name formatting, StayInChatMode & DisplayTimestamps sync, chat unread lamp state-6 toggling, Talk Focus menu (0x10000014) with target-clear auto-revert & plain-text routing, and 64-bit LogTextType chat-window filter sync",
       "gaps": [
-        "Deferred P1/P2: Talk Focus menu (0x10000014), floating independent chat windows (0x2100005B), and custom chat font size."
+        "Deferred P2: floating independent chat windows (0x2100005B) and custom chat font size."
       ]
     },
     {
@@ -495,9 +495,9 @@
         ],
         "methodsAudited": 169
       },
-      "evidence": "Pass 6 white-box audit & parity fixes (169/169 behavioral methods + EoR 100-entry social caps): raised MaxFriends/MaxSquelches 50->100 with full-friends refusal notice, Fellowship lifecycle chat messages (create/join/quit/dismiss/disband), Fellowship vital bar cur/max text overlays, UseTargetMode execution on fellow row click, world-selection SelectedFellowId sync, AllegianceInfoResponse 0x027C chat display, and Patron/Monarch IID removal allegiance refresh",
+      "evidence": "Pass 6 white-box audit & parity fixes (169/169 behavioral methods + EoR 100-entry social caps) + Pass 7 social slash commands & fellow keybinds: raised MaxFriends/MaxSquelches 50->100 with full-friends refusal notice, Fellowship lifecycle chat messages, Fellowship vital bar cur/max text overlays, UseTargetMode execution on fellow row click, world-selection SelectedFellowId sync, AllegianceInfoResponse 0x027C chat display, Patron/Monarch IID removal allegiance refresh, /allegiance, /motd, /friends, /squelch, /unsquelch, /title, /endurance slash commands, and SelectNext/PreviousFellow + SelectSelf keybinds",
       "gaps": [
-        "Deferred P1/P2: social slash commands (/allegiance, /motd, /friends, /squelch, /title) and SelectNext/PreviousFellow keybinds."
+        "Needs live 2-client fellowship/allegiance walkthrough."
       ]
     },
     {
@@ -515,9 +515,9 @@
         ],
         "methodsAudited": 192
       },
-      "evidence": "Pass 6 white-box audit & parity fixes (192/192 behavioral methods + EoR option deltas): updated DefaultOptions2 to 0x02948700 (HearPKDeath default ON across Entity/Networking/Core/UI), renamed Side-by-Side Vitals -> Stretch UI, added 50th toggle Hear PK Deaths (0x34) to CharacterOptionRows, and synced StayInChatMode/DisplayTimestamps to HUD",
+      "evidence": "Pass 6 white-box audit & parity fixes (192/192 behavioral methods + EoR option deltas) + Pass 7 runtime keymap & 64-bit chat options: DefaultOptions2 0x02948700 (HearPKDeath default ON), Stretch UI rename, 50th toggle Hear PK Deaths (0x34), StayInChatMode/DisplayTimestamps sync, runtime rebindable gmKeyboardUI keymap dispatch (including Shift/Ctrl/Alt modifiers), and 64-bit LogTextType chat-window filter binding synced to ChatManager.Tabs",
       "gaps": [
-        "Deferred P1/P2: runtime rebindable keymap dispatch from gmKeyboardUI and 64-bit LogTextType chat-window filter binding."
+        "Needs live in-game verification of custom keybinds and chat tab filters."
       ]
     },
     {

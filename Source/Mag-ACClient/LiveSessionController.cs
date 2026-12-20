@@ -105,6 +105,9 @@ namespace Mag_ACClient
         private string lastPregamePopupString;
         private long dddTotalBytes;
         private long dddReceivedBytes;
+        private readonly DatPatchApplier datPatchApplier = new DatPatchApplier();
+        private bool dddEndSent;
+        private uint lastHoveredWorldObjectId;
         private string enteringCharacterName;
         private bool enterSwitchedToPortal;
 
@@ -210,6 +213,9 @@ namespace Mag_ACClient
             viewerOptions.OnCombatToggle = ToggleCombatMode;
             viewerOptions.OnCancelAttack = CancelActiveCombatAttack;
             viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
+            viewerOptions.OnSelectSelf = SelectSelf;
+            viewerOptions.OnSelectFellow = SelectFellow;
+            viewerOptions.OnBoundEmote = PerformBoundEmote;
             viewerOptions.OnAttackKey = OnAttackKey;
             viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
         }
@@ -233,6 +239,10 @@ namespace Mag_ACClient
             latestAnnouncement = string.Empty;
             dddTotalBytes = 0;
             dddReceivedBytes = 0;
+            datPatchApplier.Reset();
+            dddEndSent = false;
+            lastHoveredWorldObjectId = 0;
+            ctx.SetCursor(0u, 0, 0);
 
             pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
             {
@@ -575,7 +585,30 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.DDD_BeginDDD:
                         dddReceivedBytes = 0;
-                        dddTotalBytes = data.Length >= 8 ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) : 0;
+                        dddEndSent = false;
+                        datPatchApplier.Reset();
+                        if (msg.TryRead(out GameMessageDDDBeginDDD beginDdd))
+                        {
+                            dddTotalBytes = beginDdd.DataExpected;
+                            var stagedMissing = new List<(int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)>(beginDdd.MissingIterations?.Count ?? 0);
+                            if (beginDdd.MissingIterations != null)
+                                for (var i = 0; i < beginDdd.MissingIterations.Count; i++)
+                                {
+                                    var mi = beginDdd.MissingIterations[i];
+                                    stagedMissing.Add((mi.FileType, mi.FileId, mi.Iteration, mi.IdsToDownload, mi.IdsToPurge));
+                                }
+                            datPatchApplier.StageBeginDDD(stagedMissing);
+                            foreach (var (resType, dataId) in datPatchApplier.TakeCellPullRequests())
+                                client.Session.Send(new GameMessageDDDRequestDataMessage(resType, dataId));
+                            if (datPatchApplier.IsBeginDddComplete)
+                            {
+                                ApplyPendingDddPatches();
+                                dddEndSent = true;
+                                client.Session.Send(new GameMessageDDDEndDDD());
+                            }
+                        }
+                        else
+                            dddTotalBytes = data.Length >= 8 ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) : 0;
                         if (pregame != null)
                         {
                             pregame.SetConnectProgress(1f);
@@ -585,6 +618,16 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.DDD_DataMessage:
                         dddReceivedBytes += Math.Max(0, data.Length - 4);
+                        if (msg.TryRead(out GameMessageDDDDataMessage dddData))
+                        {
+                            datPatchApplier.StageData(dddData.FileType, dddData.FileId, dddData.DataId, dddData.Iteration, dddData.IsCompressed, dddData.Data.Span);
+                            if (datPatchApplier.IsBeginDddComplete && !dddEndSent)
+                            {
+                                ApplyPendingDddPatches();
+                                dddEndSent = true;
+                                client.Session.Send(new GameMessageDDDEndDDD());
+                            }
+                        }
                         if (pregame != null)
                         {
                             pregame.SetConnectProgress(1f);
@@ -593,6 +636,8 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.DDD_EndDDD:
+                        if (datPatchApplier.HasPendingChanges)
+                            ApplyPendingDddPatches();
                         if (pregame != null)
                         {
                             pregame.SetConnectProgress(1f);
@@ -1399,6 +1444,16 @@ namespace Mag_ACClient
                         finish.Option2));
             };
             controller.Chat.ExpandReplyLocally = false;
+            controller.TalkFocusSquelchToggled = targetName =>
+            {
+                if (client == null || client.Session.State != ClientSessionState.InWorld || string.IsNullOrWhiteSpace(targetName))
+                    return;
+                var existing = Array.Find(client.Social.GetSquelchedCharacters(), s => string.Equals(s.Info.Name, targetName, StringComparison.OrdinalIgnoreCase));
+                if (existing.CharacterId != 0)
+                    client.SetCharacterSquelch(false, existing.CharacterId, existing.Info.Name);
+                else
+                    client.SetCharacterSquelch(true, selectedTargetId, targetName);
+            };
             controller.ChatSubmitted = line =>
             {
                 var trimmed = line?.Trim();
@@ -1406,6 +1461,10 @@ namespace Mag_ACClient
                     return;
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
                 {
+                    if (!string.IsNullOrEmpty(trimmed) && trimmed[0] != '@' && trimmed[0] != '/' && trimmed[0] != ':' && trimmed[0] != ';'
+                        && TrySendViaTalkFocus(controller, trimmed))
+                        return;
+
                     var result = client.Chat.Submit(line);
                     if (!string.IsNullOrEmpty(result.Message))
                         controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
@@ -1517,6 +1576,30 @@ namespace Mag_ACClient
                 case "pklarena":
                 case "pla":
                     return HandlePkArenaSlashCommand(controller, parts, pkLite: true);
+
+                case "allegiance":
+                case "all":
+                    return HandleAllegianceSlashCommand(controller, parts);
+
+                case "motd":
+                    return HandleMotdSlashCommand(controller, trimmed, parts);
+
+                case "friends":
+                case "friend":
+                    return HandleFriendsSlashCommand(controller, parts);
+
+                case "squelch":
+                    return HandleSquelchSlashCommand(controller, parts, squelch: true);
+
+                case "unsquelch":
+                    return HandleSquelchSlashCommand(controller, parts, squelch: false);
+
+                case "title":
+                    return HandleTitleSlashCommand(controller, parts);
+
+                case "endurance":
+                case "end":
+                    return HandleEnduranceSlashCommand(controller);
 
                 default:
                     return false;
@@ -1704,6 +1787,352 @@ namespace Mag_ACClient
                 client?.Session.SendAction(new GameActionTeleToPkArena());
             }
 
+            return true;
+        }
+
+        private bool TrySendViaTalkFocus(HudController controller, string text)
+        {
+            if (client == null || controller == null || string.IsNullOrWhiteSpace(text))
+                return false;
+
+            var focus = controller.ActiveTalkFocus;
+            if (focus == HudChatTalkFocus.Say)
+                return false;
+
+            string commandLine;
+            switch (focus)
+            {
+                case HudChatTalkFocus.TellSelected:
+                    if (selectedTargetId == 0 || !controller.Social.IsWorldTargetPlayer || string.IsNullOrWhiteSpace(controller.TargetName))
+                    {
+                        controller.SetTalkFocus(HudChatTalkFocus.Say);
+                        return false;
+                    }
+                    client.Chat.Tell(selectedTargetId, text);
+                    return true;
+                case HudChatTalkFocus.Fellowship:
+                    commandLine = "@f " + text;
+                    break;
+                case HudChatTalkFocus.Patron:
+                    commandLine = "@p " + text;
+                    break;
+                case HudChatTalkFocus.Monarch:
+                    commandLine = "@m " + text;
+                    break;
+                case HudChatTalkFocus.Vassals:
+                    commandLine = "@v " + text;
+                    break;
+                case HudChatTalkFocus.Allegiance:
+                    commandLine = "@a " + text;
+                    break;
+                case HudChatTalkFocus.General:
+                    commandLine = "@cg " + text;
+                    break;
+                case HudChatTalkFocus.Trade:
+                    commandLine = "@ct " + text;
+                    break;
+                case HudChatTalkFocus.Lfg:
+                    commandLine = "@lfg " + text;
+                    break;
+                case HudChatTalkFocus.Roleplay:
+                    commandLine = "@rp " + text;
+                    break;
+                case HudChatTalkFocus.Society:
+                    commandLine = "@s " + text;
+                    break;
+                case HudChatTalkFocus.Olthoi:
+                    commandLine = "@o " + text;
+                    break;
+                default:
+                    return false;
+            }
+
+            var result = client.Chat.Submit(commandLine);
+            if (!string.IsNullOrEmpty(result.Message))
+                controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+            return true;
+        }
+
+        private bool HandleAllegianceSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            if (parts.Length < 2)
+            {
+                client.Session.SendAction(new GameActionQueryAllegianceName());
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
+            var rest = parts.Length >= 3 ? string.Join(' ', parts, 2, parts.Length - 2) : string.Empty;
+            switch (sub)
+            {
+                case "info":
+                    client.Session.SendAction(new GameActionAllegianceInfoRequest(string.IsNullOrWhiteSpace(rest) ? controller.CharacterName : rest));
+                    return true;
+                case "name":
+                    if (string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionQueryAllegianceName());
+                    else if (rest.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                        client.Session.SendAction(new GameActionClearAllegianceName());
+                    else
+                        client.Session.SendAction(new GameActionSetAllegianceName(rest));
+                    return true;
+                case "hometown":
+                    client.Session.SendAction(new GameActionRecallAllegianceHometown());
+                    return true;
+                case "ban":
+                    if (parts.Length >= 3)
+                    {
+                        var banSub = parts[2].ToLowerInvariant();
+                        var banTarget = parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty;
+                        if (banSub == "list")
+                            client.Session.SendAction(new GameActionListAllegianceBans());
+                        else if (banSub == "add" && !string.IsNullOrWhiteSpace(banTarget))
+                            client.Session.SendAction(new GameActionAddAllegianceBan(banTarget));
+                        else if (banSub == "remove" && !string.IsNullOrWhiteSpace(banTarget))
+                            client.Session.SendAction(new GameActionRemoveAllegianceBan(banTarget));
+                        else
+                            client.Session.SendAction(new GameActionAddAllegianceBan(rest));
+                    }
+                    else
+                        client.Session.SendAction(new GameActionListAllegianceBans());
+                    return true;
+                case "unban":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionRemoveAllegianceBan(rest));
+                    return true;
+                case "officer":
+                case "officers":
+                    if (parts.Length < 3 || parts[2].Equals("list", StringComparison.OrdinalIgnoreCase))
+                        client.Session.SendAction(new GameActionListAllegianceOfficers());
+                    else if (parts[2].Equals("clear", StringComparison.OrdinalIgnoreCase))
+                        client.Session.SendAction(new GameActionClearAllegianceOfficers());
+                    else if (parts[2].Equals("remove", StringComparison.OrdinalIgnoreCase) && parts.Length >= 4)
+                        client.Session.SendAction(new GameActionRemoveAllegianceOfficer(string.Join(' ', parts, 3, parts.Length - 3)));
+                    else if (parts[2].Equals("set", StringComparison.OrdinalIgnoreCase) && parts.Length >= 5 && uint.TryParse(parts[3], out var lvl))
+                        client.Session.SendAction(new GameActionSetAllegianceOfficer(string.Join(' ', parts, 4, parts.Length - 4), lvl));
+                    else if (parts[2].Equals("titles", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (parts.Length >= 4 && parts[3].Equals("clear", StringComparison.OrdinalIgnoreCase))
+                            client.Session.SendAction(new GameActionClearAllegianceOfficerTitles());
+                        else if (parts.Length >= 5 && uint.TryParse(parts[3], out var tLvl))
+                            client.Session.SendAction(new GameActionSetAllegianceOfficerTitle(tLvl, string.Join(' ', parts, 4, parts.Length - 4)));
+                        else
+                            client.Session.SendAction(new GameActionListAllegianceOfficerTitles());
+                    }
+                    return true;
+                case "lock":
+                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.On));
+                    return true;
+                case "unlock":
+                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Off));
+                    return true;
+                case "approve":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionSetAllegianceApprovedVassal(rest));
+                    return true;
+                case "boot":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionAllegianceChatBoot(rest, string.Empty));
+                    return true;
+                case "gag":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionAllegianceChatGag(rest, true));
+                    return true;
+                case "ungag":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Session.SendAction(new GameActionAllegianceChatGag(rest, false));
+                    return true;
+                case "chat":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Chat.Submit("@a " + rest);
+                    return true;
+                default:
+                    controller.AddChatMessage("Usage: /allegiance <info|name|hometown|ban|unban|officer|lock|unlock|approve|boot|gag|ungag|chat>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+            }
+        }
+
+        private bool HandleMotdSlashCommand(HudController controller, string trimmed, string[] parts)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            if (parts.Length < 2)
+            {
+                client.Session.SendAction(new GameActionQueryMotd());
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
+            if (sub == "clear")
+            {
+                client.Session.SendAction(new GameActionClearMotd());
+                return true;
+            }
+
+            var firstSpace = trimmed.IndexOf(' ');
+            var body = firstSpace >= 0 ? trimmed.Substring(firstSpace + 1).Trim() : string.Empty;
+            if (sub == "set" && parts.Length >= 3)
+                body = string.Join(' ', parts, 2, parts.Length - 2);
+            if (!string.IsNullOrWhiteSpace(body))
+                client.Session.SendAction(new GameActionSetMotd(body));
+            else
+                client.Session.SendAction(new GameActionQueryMotd());
+            return true;
+        }
+
+        private bool HandleFriendsSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            if (parts.Length < 2 || parts[1].Equals("list", StringComparison.OrdinalIgnoreCase))
+            {
+                var friends = client.Social.GetFriends();
+                if (friends.Length == 0)
+                    controller.AddChatMessage("Your friends list is empty.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                else
+                {
+                    var names = new List<string>(friends.Length);
+                    for (var i = 0; i < friends.Length; i++)
+                        names.Add(friends[i].IsOnline && !friends[i].AppearsOffline ? $"{friends[i].Name} (online)" : friends[i].Name);
+                    controller.AddChatMessage("Friends: " + string.Join(", ", names), ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
+            var target = parts.Length >= 3 ? string.Join(' ', parts, 2, parts.Length - 2) : string.Empty;
+            switch (sub)
+            {
+                case "add":
+                    if (!string.IsNullOrWhiteSpace(target))
+                        client.AddFriend(target);
+                    else
+                        controller.AddChatMessage("Usage: /friends add <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "remove":
+                case "rem":
+                    if (!string.IsNullOrWhiteSpace(target))
+                    {
+                        var found = Array.Find(client.Social.GetFriends(), f => string.Equals(f.Name, target, StringComparison.OrdinalIgnoreCase));
+                        if (found.Id != 0)
+                            client.RemoveFriend(found.Id);
+                        else
+                            controller.AddChatMessage($"{target} is not on your friends list.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    }
+                    else
+                        controller.AddChatMessage("Usage: /friends remove <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "clear":
+                case "remove_all":
+                    client.Session.SendAction(new GameActionRemoveAllFriends());
+                    return true;
+                default:
+                    controller.AddChatMessage("Usage: /friends <list|add|remove|clear> [name]", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+            }
+        }
+
+        private bool HandleSquelchSlashCommand(HudController controller, string[] parts, bool squelch)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            if (parts.Length < 2)
+            {
+                var list = client.Social.GetSquelchedCharacters();
+                if (list.Length == 0)
+                    controller.AddChatMessage("You are not squelching anyone.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                else
+                {
+                    var names = new List<string>(list.Length);
+                    for (var i = 0; i < list.Length; i++)
+                        names.Add(list[i].Info.Name);
+                    controller.AddChatMessage("Squelched: " + string.Join(", ", names), ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                return true;
+            }
+
+            var accountScope = parts[1].Equals("-account", StringComparison.OrdinalIgnoreCase);
+            var startIdx = accountScope ? 2 : 1;
+            if (parts.Length <= startIdx)
+            {
+                controller.AddChatMessage("Usage: /squelch [-account] <name> | /unsquelch [-account] <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            var name = string.Join(' ', parts, startIdx, parts.Length - startIdx);
+            if (accountScope)
+                client.SetAccountSquelch(squelch, name);
+            else
+            {
+                uint charId = 0;
+                var existing = Array.Find(client.Social.GetSquelchedCharacters(), s => string.Equals(s.Info.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (existing.CharacterId != 0)
+                    charId = existing.CharacterId;
+                else if (FindObjectByName(name) is KnownObject obj)
+                    charId = obj.Id;
+                client.SetCharacterSquelch(squelch, charId, name);
+            }
+            return true;
+        }
+
+        private bool HandleTitleSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            var titles = hud?.CharacterSheet.Titles;
+            if (parts.Length < 2 || parts[1].Equals("list", StringComparison.OrdinalIgnoreCase))
+            {
+                if (titles == null || titles.Count == 0)
+                    controller.AddChatMessage("You have no titles.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                else
+                {
+                    var labels = new List<string>(titles.Count);
+                    for (var i = 0; i < titles.Count; i++)
+                        labels.Add($"{titles[i].TitleId}: {titles[i].Name}");
+                    controller.AddChatMessage("Titles: " + string.Join(", ", labels), ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                return true;
+            }
+
+            var query = string.Join(' ', parts, 1, parts.Length - 1);
+            if (uint.TryParse(query, out var parsedId))
+            {
+                client.SetDisplayTitle(parsedId);
+                return true;
+            }
+
+            if (titles != null)
+            {
+                for (var i = 0; i < titles.Count; i++)
+                    if (string.Equals(titles[i].Name, query, StringComparison.OrdinalIgnoreCase))
+                    {
+                        client.SetDisplayTitle(titles[i].TitleId);
+                        return true;
+                    }
+            }
+
+            controller.AddChatMessage($"Unknown title '{query}'. Use /title list to see available titles.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+            return true;
+        }
+
+        private bool HandleEnduranceSlashCommand(HudController controller)
+        {
+            if (client == null)
+                return true;
+
+            var end = GetEffectiveAttribute(client.Character, PropertyAttribute.Endurance, 10);
+            var vitals = ComputeVitals(client.Character, options.Features.ShowHungerTicks);
+            controller.AddChatMessage(
+                $"Endurance: {end} | Health: {vitals.Health}/{vitals.MaxHealth} | Stamina: {vitals.Stamina}/{vitals.MaxStamina}",
+                ChatManager.GetChannelColor(ChatMessageType.Broadcast),
+                ChatMessageType.Broadcast);
             return true;
         }
 
@@ -2009,6 +2438,7 @@ namespace Mag_ACClient
             SyncLiveSky(ctx, force: false);
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
             UpdateTargetIndicator(ctx);
+            UpdateLiveCursor(ctx);
 
             if (!screenshotRequested && options.ScreenshotAfterSeconds is double waitSec && !string.IsNullOrEmpty(options.ScreenshotAfterPath) && inWorldSeconds >= waitSec)
             {
@@ -2091,6 +2521,16 @@ namespace Mag_ACClient
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
                 {
+                    case GameMessageOpcode.DDD_DataMessage:
+                        if (msg.TryRead(out GameMessageDDDDataMessage inWorldDdd))
+                            datPatchApplier.StageData(inWorldDdd.FileType, inWorldDdd.FileId, inWorldDdd.DataId, inWorldDdd.Iteration, inWorldDdd.IsCompressed, inWorldDdd.Data.Span);
+                        break;
+
+                    case GameMessageOpcode.DDD_EndDDD:
+                        if (datPatchApplier.HasPendingChanges)
+                            ApplyPendingDddPatches();
+                        break;
+
                     case GameMessageOpcode.CharacterError:
                         if (data.Length >= 8)
                         {
@@ -3571,8 +4011,9 @@ namespace Mag_ACClient
 
         private void OnWorldHover(Vector3 rayOrigin, Vector3 rayDir)
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || !hud.ShowTooltips)
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
             {
+                lastHoveredWorldObjectId = 0;
                 if (hud != null)
                     hud.WorldHoverTooltip = null;
                 return;
@@ -3584,11 +4025,58 @@ namespace Mag_ACClient
                 || !client.Objects.TryGet(pickedId, out var known)
                 || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
             {
+                lastHoveredWorldObjectId = 0;
                 hud.WorldHoverTooltip = null;
                 return;
             }
 
-            hud.WorldHoverTooltip = known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name;
+            lastHoveredWorldObjectId = pickedId;
+            hud.WorldHoverTooltip = hud.ShowTooltips
+                ? (known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name)
+                : null;
+        }
+
+        private void UpdateLiveCursor(TerrainViewerContext ctx)
+        {
+            if (ctx == null || hud == null || client == null || inPortalSpace)
+            {
+                ctx?.SetCursor(0u, 0, 0);
+                return;
+            }
+
+            KnownObject hoveredObj = null;
+            var hasHover = lastHoveredWorldObjectId != 0 && client.Objects.TryGet(lastHoveredWorldObjectId, out hoveredObj);
+            var targetMode = hud.IsUseTargetMode ? CursorTargetMode.UseWithTarget : CursorTargetMode.None;
+            var compatible = hasHover && targetMode == CursorTargetMode.UseWithTarget
+                && hoveredObj != null
+                && !hoveredObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden);
+            var combatCategory = client.Combat.Mode switch
+            {
+                CombatMode.Melee or CombatMode.Missile => CursorCombatCategory.MeleeOrMissile,
+                CombatMode.Magic => CursorCombatCategory.Magic,
+                _ => CursorCombatCategory.Peace
+            };
+            var state = CursorResolver.ResolveState(hasHover, hud.IsChargingAttack, targetMode, compatible, combatCategory);
+            ctx.SetCursor(state.TextureId, state.HotspotX, state.HotspotY);
+        }
+
+        private void ApplyPendingDddPatches()
+        {
+            if (!datPatchApplier.HasPendingChanges || string.IsNullOrWhiteSpace(options.DatsFolder))
+                return;
+
+            try
+            {
+                var result = datPatchApplier.ApplyToDatsFolder(options.DatsFolder, reopenDatManager: true, keepOpen: true);
+                if (options.Verbose && result.FilesUpdated > 0)
+                    Console.WriteLine($"[DDD] Applied patch to {result.FilesUpdated} DAT(s): {result.RecordsWritten} written, {result.RecordsPurged} purged ({string.Join(", ", result.UpdatedDatNames)}).");
+            }
+            catch (Exception ex)
+            {
+                if (options.Verbose)
+                    Console.WriteLine($"[DDD] Writeback failed: {ex.Message}");
+                datPatchApplier.Reset();
+            }
         }
 
         private void OnWorldDragStart(Vector3 rayOrigin, Vector3 rayDir, int screenX, int screenY)
@@ -3747,6 +4235,8 @@ namespace Mag_ACClient
                 hud.TargetItemManaFraction = null;
                 hud.SetSelectedItemDetails(0, 0);
                 hud.TargetIndicator = default;
+                if (hud.ActiveTalkFocus == HudChatTalkFocus.TellSelected)
+                    hud.SetTalkFocus(HudChatTalkFocus.Say);
             }
 
             // Retail RecvNotice_SelectionChanged auto-targets when a target dies or leaves range unexpectedly.
@@ -4015,6 +4505,52 @@ namespace Mag_ACClient
             var found = ResolveLastAttackerObject();
             if (found != null)
                 SelectTarget(found.Id, found);
+        }
+
+        private void SelectSelf()
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null)
+                return;
+
+            var selfId = client.Objects.PlayerId;
+            if (selfId != 0 && client.Objects.TryGet(selfId, out var selfObj))
+                SelectTarget(selfId, selfObj);
+        }
+
+        private void SelectFellow(bool forward)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null)
+                return;
+
+            var fellowSnap = client.Social.GetFellowship();
+            if (!fellowSnap.InFellowship || fellowSnap.Fellows.Length == 0)
+                return;
+
+            var selfId = client.Objects.PlayerId;
+            var candidates = new List<KnownObject>(fellowSnap.Fellows.Length);
+            for (var i = 0; i < fellowSnap.Fellows.Length; i++)
+            {
+                var id = fellowSnap.Fellows[i].CharacterId;
+                if (id != 0 && id != selfId && client.Objects.TryGet(id, out var known))
+                    candidates.Add(known);
+            }
+            if (candidates.Count == 0)
+                return;
+
+            var curIdx = candidates.FindIndex(c => c.Id == selectedTargetId);
+            var nextIdx = curIdx < 0
+                ? (forward ? 0 : candidates.Count - 1)
+                : (curIdx + (forward ? 1 : candidates.Count - 1)) % candidates.Count;
+            var chosen = candidates[nextIdx];
+            SelectTarget(chosen.Id, chosen);
+        }
+
+        private void PerformBoundEmote(string emoteCmd)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || string.IsNullOrWhiteSpace(emoteCmd))
+                return;
+
+            client.Chat.Submit("@" + emoteCmd);
         }
 
         private void TryAutoSelectCombatTarget()
@@ -4793,6 +5329,10 @@ namespace Mag_ACClient
             latestAnnouncement = string.Empty;
             dddTotalBytes = 0;
             dddReceivedBytes = 0;
+            datPatchApplier.Reset();
+            dddEndSent = false;
+            lastHoveredWorldObjectId = 0;
+            ctx.SetCursor(0u, 0, 0);
             phase = Phase.Disconnected;
             if (options.Verbose)
                 Console.WriteLine(message);
@@ -5235,6 +5775,11 @@ namespace Mag_ACClient
                 s.WorldTargetName = string.Empty;
                 s.IsWorldTargetPlayer = false;
             }
+
+            var playerHeritage = (HeritageGroup)(ch.GetInt(PropertyInt.HeritageGroup) ?? 0);
+            hud.IsPlayerOlthoi = playerHeritage == HeritageGroup.Olthoi || playerHeritage == HeritageGroup.OlthoiAcid;
+            if (hud.ActiveTalkFocus == HudChatTalkFocus.TellSelected && !s.IsWorldTargetPlayer)
+                hud.SetTalkFocus(HudChatTalkFocus.Say);
 
             var opt1 = ch.Options1;
             var opt2 = ch.Options2;

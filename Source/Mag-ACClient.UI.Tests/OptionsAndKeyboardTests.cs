@@ -173,5 +173,72 @@ namespace Mag_ACClient.UI.Tests
             applyBtn.Clicked?.Invoke(applyBtn);
             Assert.IsTrue(applied1.HasValue);
         }
+
+        [TestMethod]
+        public void HudKeyboardState_RebindsResolveActionsWithModifiersAndHolds()
+        {
+            var kb = new HudKeyboardState();
+            var prefs = new ClientPreferencesStore();
+            prefs.SetKeyBinding("MoveForward", 0, "I");
+            prefs.SetKeyBinding("EmoteWave", 0, "Shift+F7");
+            kb.LoadFromPreferences(prefs);
+
+            Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "I"));
+            Assert.IsFalse(kb.IsActionHeld("MoveForward", name => name == "W"));
+            Assert.IsTrue(kb.IsActionHeld("MoveForward", name => name == "Up"));
+
+            Assert.IsTrue(kb.TryResolveAction("F7", shift: false, ctrl: false, alt: false, out var bareAction));
+            Assert.AreEqual("ToggleQuest", bareAction);
+            Assert.IsTrue(kb.TryResolveAction("F7", shift: true, ctrl: false, alt: false, out var actionId));
+            Assert.AreEqual("EmoteWave", actionId);
+        }
+
+        [TestMethod]
+        public void HudOptionsState_ExpandChatOptionMaskToLogTextType_Maps64BitMasksAndSyncsTabs()
+        {
+            // Compact 9-bit category mask expands to LogTextType channels.
+            var combatExpanded = HudOptionsState.ExpandChatOptionMaskToLogTextType(1ul << 1);
+            Assert.AreNotEqual(0ul, combatExpanded & (1ul << (int)ChatMessageType.Combat));
+            Assert.AreNotEqual(0ul, combatExpanded & (1ul << 21));
+            Assert.AreNotEqual(0ul, combatExpanded & (1ul << 22));
+
+            var tradeAndLfg = HudOptionsState.ExpandChatOptionMaskToLogTextType((1ul << 6) | (1ul << 7));
+            Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 28), "Trade category bit 6 must map to LogTextType 28.");
+            Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 29), "LFG category bit 7 must map to LogTextType 29.");
+
+            // Direct 64-bit LogTextType mask passes high channel bits through while stripping transient notice bit 26.
+            var direct64 = (1ul << 27) | (1ul << 32) | (1ul << 33) | (1ul << ChatManager.TransientNoticeChannel);
+            var expanded64 = HudOptionsState.ExpandChatOptionMaskToLogTextType(direct64);
+            Assert.AreNotEqual(0ul, expanded64 & (1ul << 27));
+            Assert.AreNotEqual(0ul, expanded64 & (1ul << 32));
+            Assert.AreNotEqual(0ul, expanded64 & (1ul << 33));
+            Assert.AreEqual(0ul, expanded64 & (1ul << ChatManager.TransientNoticeChannel));
+
+            var hud = new HudController(loadRetailLayouts: false);
+            var prefs = new ClientPreferencesStore();
+            prefs.SetChatWindowFilter(1, (1ul << 1) | (1ul << 6));
+            hud.ApplyPreferences(prefs);
+            Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 21));
+            Assert.AreNotEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 28));
+            Assert.AreEqual(0ul, hud.Chat.Tabs[1].ChannelMask & (1ul << 29));
+        }
+
+        [TestMethod]
+        public void HudController_TalkFocus_SwitchesAndAutoRevertsWithoutPlayerTarget()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus);
+
+            hud.SetTalkFocus(HudChatTalkFocus.Fellowship);
+            Assert.AreEqual(HudChatTalkFocus.Fellowship, hud.ActiveTalkFocus);
+
+            hud.SetTalkFocus(HudChatTalkFocus.TellSelected);
+            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus, "TellSelected without a player target must revert to Say.");
+
+            hud.TargetName = "Asheron";
+            hud.Social.IsWorldTargetPlayer = true;
+            hud.SetTalkFocus(HudChatTalkFocus.TellSelected);
+            Assert.AreEqual(HudChatTalkFocus.TellSelected, hud.ActiveTalkFocus);
+        }
     }
 }

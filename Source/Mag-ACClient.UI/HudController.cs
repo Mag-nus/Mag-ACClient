@@ -240,6 +240,7 @@ namespace Mag_ACClient.UI
         private const uint ChatLogTextId = 0x10000011u;
         private const uint ChatScrollbarId = 0x10000012u;
         private const uint ChatEntryId = 0x10000016u;
+        private const uint ChatTargetMenuBtnId = 0x10000014u;
         private const uint ChatSendBtnId = 0x10000019u;
         private const uint ChatMaximizeBtnId = 0x1000046Fu;
         private const uint ChatMaximizeStateExpanded = 0x10000047u;
@@ -798,6 +799,7 @@ namespace Mag_ACClient.UI
         private UiElement chatPanel;
         private UiElement chatLogEl;
         private UiElement chatInputBox;
+        private UiElement chatTargetMenuBtn;
         private UiElement chatUnreadArrow;
         private readonly UiElement[] chatLampButtons = new UiElement[4];
         private UiElement chatMaximizeBtn;
@@ -1345,6 +1347,9 @@ namespace Mag_ACClient.UI
         public double SecondsSinceLastServerPacket { get; set; }
         public bool IsDraggingSpell => activeSpellDrag.HasValue;
         public Action<string> ChatSubmitted { get; set; }
+        public Action<string> TalkFocusSquelchToggled { get; set; }
+        public HudChatTalkFocus ActiveTalkFocus { get; private set; } = HudChatTalkFocus.Say;
+        public bool IsPlayerOlthoi { get; set; }
         public Action ExamineTargetRequested { get; set; }
         public Action UseSelectedRequested { get; set; }
         public bool TargetHasHealthBar { get; set; }
@@ -1608,6 +1613,13 @@ namespace Mag_ACClient.UI
                 var sendBtn = chat.FindById(ChatSendBtnId);
                 if (sendBtn != null)
                     sendBtn.Clicked = _ => SubmitCurrentChatInput();
+                chatTargetMenuBtn = chat.FindById(ChatTargetMenuBtnId);
+                if (chatTargetMenuBtn != null)
+                {
+                    chatTargetMenuBtn.Clicked = _ => ToggleTalkFocusDropdown();
+                    if (string.IsNullOrEmpty(chatTargetMenuBtn.TooltipText))
+                        chatTargetMenuBtn.TooltipText = "Select Chat Target";
+                }
                 for (var i = 0; i < ChatLampButtonIds.Length; i++)
                 {
                     var tabIdx = i + 1;
@@ -2863,6 +2875,107 @@ namespace Mag_ACClient.UI
             bookTextScroll = 0;
             if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
                 BookPageRequested?.Invoke(Book.BookId, pageIndex);
+        }
+
+        public void SetTalkFocus(HudChatTalkFocus focus)
+        {
+            if (focus == HudChatTalkFocus.TellSelected && (string.IsNullOrEmpty(TargetName) || !Social.IsWorldTargetPlayer))
+                focus = HudChatTalkFocus.Say;
+
+            ActiveTalkFocus = focus;
+            if (chatTargetMenuBtn != null)
+            {
+                var label = focus switch
+                {
+                    HudChatTalkFocus.TellSelected => "Tell",
+                    HudChatTalkFocus.Fellowship => "Fellow",
+                    HudChatTalkFocus.Patron => "Patron",
+                    HudChatTalkFocus.Monarch => "Monarch",
+                    HudChatTalkFocus.Vassals => "Vassals",
+                    HudChatTalkFocus.Allegiance => "Alleg",
+                    HudChatTalkFocus.General => "General",
+                    HudChatTalkFocus.Trade => "Trade",
+                    HudChatTalkFocus.Lfg => "LFG",
+                    HudChatTalkFocus.Roleplay => "RP",
+                    HudChatTalkFocus.Society => "Society",
+                    HudChatTalkFocus.Olthoi => "Olthoi",
+                    _ => "Chat"
+                };
+                chatTargetMenuBtn.Text = label;
+                foreach (var child in chatTargetMenuBtn.Children)
+                    if (!string.IsNullOrEmpty(child.Text))
+                    {
+                        child.Text = label;
+                        break;
+                    }
+            }
+        }
+
+        public void ToggleTalkFocusDropdown()
+        {
+            if (chatTargetMenuBtn == null)
+                return;
+
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, chatTargetMenuBtn))
+            {
+                CloseDropdown();
+                return;
+            }
+
+            var hasPlayerTarget = !string.IsNullOrEmpty(TargetName) && Social.IsWorldTargetPlayer;
+            var entries = new List<DropdownEntry>(14)
+            {
+                new("Chat (Say)", string.Empty, (int)HudChatTalkFocus.Say, ActiveTalkFocus == HudChatTalkFocus.Say)
+            };
+            if (hasPlayerTarget)
+                entries.Add(new DropdownEntry($"Tell {TargetName}", string.Empty, (int)HudChatTalkFocus.TellSelected, ActiveTalkFocus == HudChatTalkFocus.TellSelected));
+            if (Social.InFellowship)
+                entries.Add(new DropdownEntry("Fellowship", string.Empty, (int)HudChatTalkFocus.Fellowship, ActiveTalkFocus == HudChatTalkFocus.Fellowship));
+            if (Social.Patron.HasValue)
+                entries.Add(new DropdownEntry("Patron", string.Empty, (int)HudChatTalkFocus.Patron, ActiveTalkFocus == HudChatTalkFocus.Patron));
+            if (Social.Monarch.HasValue)
+                entries.Add(new DropdownEntry("Monarch", string.Empty, (int)HudChatTalkFocus.Monarch, ActiveTalkFocus == HudChatTalkFocus.Monarch));
+            if (Social.Vassals.Count > 0)
+                entries.Add(new DropdownEntry("Vassals", string.Empty, (int)HudChatTalkFocus.Vassals, ActiveTalkFocus == HudChatTalkFocus.Vassals));
+            if (Social.HasAllegiance)
+                entries.Add(new DropdownEntry("Allegiance", string.Empty, (int)HudChatTalkFocus.Allegiance, ActiveTalkFocus == HudChatTalkFocus.Allegiance));
+
+            entries.Add(new DropdownEntry("General", string.Empty, (int)HudChatTalkFocus.General, ActiveTalkFocus == HudChatTalkFocus.General));
+            entries.Add(new DropdownEntry("Trade", string.Empty, (int)HudChatTalkFocus.Trade, ActiveTalkFocus == HudChatTalkFocus.Trade));
+            entries.Add(new DropdownEntry("LFG", string.Empty, (int)HudChatTalkFocus.Lfg, ActiveTalkFocus == HudChatTalkFocus.Lfg));
+            entries.Add(new DropdownEntry("Roleplay", string.Empty, (int)HudChatTalkFocus.Roleplay, ActiveTalkFocus == HudChatTalkFocus.Roleplay));
+            entries.Add(new DropdownEntry("Society", string.Empty, (int)HudChatTalkFocus.Society, ActiveTalkFocus == HudChatTalkFocus.Society));
+            if (IsPlayerOlthoi)
+                entries.Add(new DropdownEntry("Olthoi", string.Empty, (int)HudChatTalkFocus.Olthoi, ActiveTalkFocus == HudChatTalkFocus.Olthoi));
+            if (hasPlayerTarget)
+                entries.Add(new DropdownEntry($"Squelch {TargetName}", string.Empty, 100, false));
+
+            OpenDropdown(new ActiveDropdownState
+            {
+                Anchor = chatTargetMenuBtn,
+                Entries = entries,
+                OnSelected = tag =>
+                {
+                    if (tag == 100 && !string.IsNullOrEmpty(TargetName))
+                        TalkFocusSquelchToggled?.Invoke(TargetName);
+                    else if (tag >= 1 && tag <= 13)
+                        SetTalkFocus((HudChatTalkFocus)tag);
+                },
+                RowHeight = 18,
+                MaxVisibleRows = 10,
+                BgColor = new UiColor(26, 22, 18, 245),
+                HoverBgColor = new UiColor(72, 58, 36, 245),
+                BorderColor = new UiColor(132, 106, 62, 255),
+                TextColor = UiColor.White,
+                OutlineColor = UiColor.Black,
+                FontId = DefaultFontId
+            });
+        }
+
+        public void SyncChatOptionsToManager()
+        {
+            for (var i = 0; i < ChatManager.TabCount && i < Options.SavedChatFilters.Length; i++)
+                Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.SavedChatFilters[i]);
         }
 
         public void ToggleBookPageDropdown()
@@ -4548,6 +4661,8 @@ namespace Mag_ACClient.UI
             ShowTooltips = prefs.ShowTooltips;
             DefaultTooltipDelay = prefs.TooltipDelay;
             Chat.ShowTimestamps = prefs.ShowChatTimestamps;
+            Options.LoadPreferences(prefs);
+            SyncChatOptionsToManager();
             SetLockUi(prefs.LockUi);
             ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"));
             ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
@@ -10691,6 +10806,7 @@ namespace Mag_ACClient.UI
                         if (!Options.ChatDirty)
                             return;
                         Options.ApplyChatToPreferences();
+                        SyncChatOptionsToManager();
                         ChatOptionsApplied?.Invoke();
                     };
                 if (optionsChatResetBtn != null)
