@@ -12,6 +12,8 @@ using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
+    public readonly record struct TrackedContract(ContractTracker Tracker, double ReceivedAtSeconds);
+
     /// <summary>
     /// What the player's own character is like now: its properties, attributes, vitals and skills.
     /// They start as the description the server sends on entering the world, and follow the server's updates from then on.<para />
@@ -51,6 +53,9 @@ namespace Mag_ACClient.Core
         private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
         private readonly HashSet<uint> titles = new HashSet<uint>();
         private uint displayTitle;
+        private readonly Dictionary<uint, TrackedContract> contracts = new Dictionary<uint, TrackedContract>();
+        private uint displayContractId;
+        private HouseData? houseData;
 
         // The enchantments, in the retail client's four places for them, with receipt timestamps for live countdown rebasing.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
@@ -493,6 +498,34 @@ namespace Mag_ACClient.Core
             }
         }
 
+        public TrackedContract[] GetContracts()
+        {
+            lock (gate)
+            {
+                var copy = new TrackedContract[contracts.Count];
+                contracts.Values.CopyTo(copy, 0);
+                return copy;
+            }
+        }
+
+        public uint DisplayContractId
+        {
+            get
+            {
+                lock (gate)
+                    return displayContractId;
+            }
+        }
+
+        public HouseData? House
+        {
+            get
+            {
+                lock (gate)
+                    return houseData;
+            }
+        }
+
         /// <summary>
         /// Starts over for a new world session.
         /// </summary>
@@ -628,6 +661,54 @@ namespace Mag_ACClient.Core
                             if (updatedTitle.SetAsDisplayTitle)
                                 displayTitle = updatedTitle.TitleId;
                         });
+
+                    break;
+
+                case GameEventType.SendClientContractTrackerTable:
+                    if (message.TryReadEvent(out GameEventSendClientContractTrackerTable contractTable))
+                        Apply(() =>
+                        {
+                            contracts.Clear();
+                            if (contractTable.Contracts != null)
+                                foreach (var entry in contractTable.Contracts)
+                                    contracts[entry.ContractId] = new TrackedContract(entry.Tracker, nowSeconds);
+                        });
+
+                    break;
+
+                case GameEventType.SendClientContractTracker:
+                    if (message.TryReadEvent(out GameEventSendClientContractTracker contractUpdate))
+                        Apply(() =>
+                        {
+                            var id = contractUpdate.Tracker.ContractId;
+                            if (contractUpdate.DeleteContract)
+                            {
+                                contracts.Remove(id);
+                                if (displayContractId == id)
+                                    displayContractId = 0;
+                            }
+                            else
+                            {
+                                contracts[id] = new TrackedContract(contractUpdate.Tracker, nowSeconds);
+                                if (contractUpdate.SetAsDisplayContract)
+                                    displayContractId = id;
+                            }
+                        });
+
+                    break;
+
+                case GameEventType.HouseData:
+                    if (message.TryReadEvent(out GameEventHouseData houseEvent))
+                        Apply(() =>
+                        {
+                            houseData = houseEvent.Data.Type == HouseType.Undef ? null : houseEvent.Data;
+                        });
+
+                    break;
+
+                case GameEventType.HouseStatus:
+                    if (message.TryReadEvent(out GameEventHouseStatus houseStatus) && houseStatus.Error != WeenieError.None)
+                        Apply(() => houseData = null);
 
                     break;
 
@@ -1127,6 +1208,9 @@ namespace Mag_ACClient.Core
             vitae = null;
             titles.Clear();
             displayTitle = 0;
+            contracts.Clear();
+            displayContractId = 0;
+            houseData = null;
         }
     }
 }

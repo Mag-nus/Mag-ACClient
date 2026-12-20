@@ -414,6 +414,14 @@ namespace Mag_ACClient.Core
             Session.SendAction(new GameActionModifyAccountSquelch(squelch, playerName.Trim()));
         }
 
+        public void AbandonContract(uint contractId)
+        {
+            if (contractId == 0)
+                return;
+
+            Session.SendAction(new GameActionAbandonContract(contractId));
+        }
+
         /// <summary>
         /// Sets or clears the inscription text on an inscribable item (0x00BF).
         /// retail: Item_SetInscription
