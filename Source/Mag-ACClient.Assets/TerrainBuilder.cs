@@ -958,14 +958,14 @@ namespace Mag_ACClient.Assets
         public static Texture ReadTexture(uint id)
         {
             if (id >> 24 != 0x05)
-                return DatManager.PortalDat.ReadFromDat<Texture>(id);
+                return DatManager.PortalDat.ReadFromDatUncached<Texture>(id);
 
             foreach (var textureId in DatManager.PortalDat.ReadFromDat<SurfaceTexture>(id).Textures)
             {
                 if (DatManager.HighResDat != null && DatManager.HighResDat.AllFiles.ContainsKey(textureId))
-                    return DatManager.HighResDat.ReadFromDat<Texture>(textureId);
+                    return DatManager.HighResDat.ReadFromDatUncached<Texture>(textureId);
                 if (DatManager.PortalDat.AllFiles.ContainsKey(textureId))
-                    return DatManager.PortalDat.ReadFromDat<Texture>(textureId);
+                    return DatManager.PortalDat.ReadFromDatUncached<Texture>(textureId);
             }
             throw new InvalidOperationException($"Surface texture {id:X8} has no texture in the dats.");
         }

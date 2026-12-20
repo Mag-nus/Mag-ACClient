@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
@@ -20,6 +21,10 @@ namespace Mag_ACClient.Render
     /// </summary>
     internal sealed class WorldStreamer : IDisposable
     {
+        private const int MaxCompletedSurfaces = 8;
+        private const int MaxSurfacePoolArrayLength = 16 * 1024 * 1024;
+        private const int MaxSurfacePoolArraysPerBucket = 4;
+
         private readonly TerrainBuilder terrainBuilder;
         private readonly ObjectBuilder objectBuilder;
         private readonly Lock queueLock = new Lock();
@@ -36,8 +41,13 @@ namespace Mag_ACClient.Render
         private readonly CancellationTokenSource cts = new CancellationTokenSource();
         private readonly Thread[] workers;
 
+        private ArrayPool<byte> surfacePool = CreateSurfacePool();
+        private int completedSurfaceCount;
         private int generation;
         private bool disposed;
+
+        private static ArrayPool<byte> CreateSurfacePool() =>
+            ArrayPool<byte>.Create(MaxSurfacePoolArrayLength, MaxSurfacePoolArraysPerBucket);
 
         public WorldStreamer(TerrainBuilder terrainBuilder, ObjectBuilder objectBuilder, int workerCount = 0)
         {
@@ -123,6 +133,10 @@ namespace Mag_ACClient.Render
             var gen = CurrentGeneration;
             while (completedSurfaces.TryDequeue(out var item))
             {
+                var remaining = Interlocked.Decrement(ref completedSurfaceCount);
+                if (remaining < MaxCompletedSurfaces)
+                    SignalPendingSurfaceWork();
+
                 if (item.Generation == gen)
                 {
                     surface = item.Surface;
@@ -132,6 +146,18 @@ namespace Mag_ACClient.Render
             }
             surface = null;
             return false;
+        }
+
+        private void SignalPendingSurfaceWork()
+        {
+            if (disposed)
+                return;
+
+            var hasPending = false;
+            lock (queueLock)
+                hasPending = surfaceQueue.Count > 0;
+            if (hasPending)
+                workSignal.Release();
         }
 
         public bool TryDequeueObjectBlock(out BuiltObjectBlock payload)
@@ -168,6 +194,8 @@ namespace Mag_ACClient.Render
             }
 
             DrainCompleted();
+            // Swap the bounded pool on world reset so retained 4 MB mip staging buffers are released immediately on logoff.
+            Volatile.Write(ref surfacePool, CreateSurfacePool());
         }
 
         private void DrainCompleted()
@@ -176,7 +204,10 @@ namespace Mag_ACClient.Render
             {
             }
             while (completedSurfaces.TryDequeue(out var s))
+            {
+                Interlocked.Decrement(ref completedSurfaceCount);
                 s.Surface?.ReturnToPool();
+            }
             while (completedObjects.TryDequeue(out _))
             {
             }
@@ -214,7 +245,7 @@ namespace Mag_ACClient.Render
                         bestPrio = tp;
                         bestQueue = 1;
                     }
-                    if (surfaceQueue.TryPeek(out _, out var sp) && sp < bestPrio)
+                    if (surfaceQueue.TryPeek(out _, out var sp) && sp < bestPrio && Volatile.Read(ref completedSurfaceCount) < MaxCompletedSurfaces)
                     {
                         bestPrio = sp;
                         bestQueue = 2;
@@ -262,9 +293,13 @@ namespace Mag_ACClient.Render
                     {
                         if (sj.Generation == CurrentGeneration)
                         {
-                            var prepared = SurfaceCache.PrepareMips(terrainBuilder, sj.Coarse, sj.SurfaceIndex, sj.Size);
+                            var pool = Volatile.Read(ref surfacePool);
+                            var prepared = SurfaceCache.PrepareMips(terrainBuilder, sj.Coarse, sj.SurfaceIndex, sj.Size, pool);
                             if (sj.Generation == CurrentGeneration)
+                            {
+                                Interlocked.Increment(ref completedSurfaceCount);
                                 completedSurfaces.Enqueue(new CompletedSurface(prepared, sj.Generation));
+                            }
                             else
                                 prepared.ReturnToPool();
                         }

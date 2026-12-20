@@ -15,6 +15,7 @@ namespace Mag_ACClient.UI
     public sealed class UiFont
     {
         private readonly Dictionary<char, FontCharDesc> glyphs = new Dictionary<char, FontCharDesc>();
+        private readonly List<(int StartIndex, int Length, int Width)> wrapScratch = new List<(int, int, int)>(16);
 
         public uint FontId { get; }
         public int LineHeight { get; }
@@ -75,7 +76,7 @@ namespace Mag_ACClient.UI
             if (dat == null || !dat.AllFiles.ContainsKey(textureId))
                 return true;
 
-            var tex = dat.ReadFromDat<Texture>(textureId);
+            var tex = dat.ReadFromDatUncached<Texture>(textureId);
             return tex == null || tex.Id == 0 || tex.Format == SurfacePixelFormat.PFID_A8;
         }
 
@@ -84,7 +85,18 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text))
                 return (0, LineHeight);
 
-            var lines = WrapLineSpans(text, maxWidth, oneLine);
+            WrapLineSpansInto(text, maxWidth, oneLine, wrapScratch);
+            return MeasureWrappedLines(wrapScratch);
+        }
+
+        internal IReadOnlyList<(int StartIndex, int Length, int Width)> WrapLinesIntoScratch(string text, int maxWidth, bool oneLine)
+        {
+            WrapLineSpansInto(text, maxWidth, oneLine, wrapScratch);
+            return wrapScratch;
+        }
+
+        internal (int Width, int Height) MeasureWrappedLines(IReadOnlyList<(int StartIndex, int Length, int Width)> lines)
+        {
             var maxW = 0;
             for (var i = 0; i < lines.Count; i++)
                 maxW = Math.Max(maxW, lines[i].Width);
@@ -100,9 +112,9 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text))
                 return result;
 
-            var lines = WrapLineSpans(text, maxWidth, oneLine);
-            for (var i = 0; i < lines.Count; i++)
-                result.Add((lines[i].StartIndex, lines[i].Width, LineHeight));
+            WrapLineSpansInto(text, maxWidth, oneLine, wrapScratch);
+            for (var i = 0; i < wrapScratch.Count; i++)
+                result.Add((wrapScratch[i].StartIndex, wrapScratch[i].Width, LineHeight));
             return result;
         }
 
@@ -132,8 +144,36 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text) || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
 
+            WrapLineSpansInto(text, maxWidth, oneLine, wrapScratch);
+            EmitTextFromLines(
+                list, text, wrapScratch, x, y, maxWidth, color, outlineColor, clip,
+                horizontalJustification, colorRuns, selectionStart, selectionEnd,
+                truncateString, truncateLineIdx, truncateCharIdx, truncateLineWidth);
+        }
+
+        internal void EmitTextFromLines(
+            UiDrawList list,
+            string text,
+            IReadOnlyList<(int StartIndex, int Length, int Width)> lines,
+            int x,
+            int y,
+            int maxWidth,
+            UiColor color,
+            UiColor? outlineColor,
+            UiRect clip,
+            uint horizontalJustification = 0,
+            IReadOnlyList<(int Start, int Length, UiColor Color)> colorRuns = null,
+            int selectionStart = -1,
+            int selectionEnd = -1,
+            string truncateString = null,
+            int truncateLineIdx = -1,
+            int truncateCharIdx = -1,
+            int truncateLineWidth = 0)
+        {
+            if (string.IsNullOrEmpty(text) || lines.Count == 0 || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
+                return;
+
             var hasBg = outlineColor.HasValue && BackgroundTextureId != 0 && BackgroundWidth > 0 && BackgroundHeight > 0;
-            var lines = WrapLineSpans(text, maxWidth, oneLine);
             var lineCount = truncateLineIdx >= 0 && truncateLineIdx < lines.Count ? truncateLineIdx + 1 : lines.Count;
             var maxLineW = 0;
             for (var i = 0; i < lineCount; i++)
@@ -267,8 +307,19 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(ellipsis) || availW <= 0)
                 return (-1, -1, 0);
 
-            var lines = WrapLineSpans(text, availW, oneLine);
-            if (lines.Count == 0)
+            WrapLineSpansInto(text, availW, oneLine, wrapScratch);
+            return ComputeTruncationFromLines(text, wrapScratch, availW, availH, oneLine, ellipsis);
+        }
+
+        internal (int LineIndex, int CharIndex, int TruncatedLineWidth) ComputeTruncationFromLines(
+            string text,
+            IReadOnlyList<(int StartIndex, int Length, int Width)> lines,
+            int availW,
+            int availH,
+            bool oneLine,
+            string ellipsis)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(ellipsis) || availW <= 0 || lines.Count == 0)
                 return (-1, -1, 0);
 
             var overflow = oneLine ? lines[0].Width > availW : (lines.Count * LineHeight > availH && availH > 0);
@@ -307,11 +358,11 @@ namespace Mag_ACClient.UI
 
         // Retail GlyphList::Recalculate (acclient.c:174551-174636): breaks on newline or whitespace only (never '/'),
         // ignoring trailing whitespace width when checking wrap overflow.
-        private List<(int StartIndex, int Length, int Width)> WrapLineSpans(string text, int maxWidth, bool oneLine)
+        private void WrapLineSpansInto(string text, int maxWidth, bool oneLine, List<(int StartIndex, int Length, int Width)> result)
         {
-            var result = new List<(int, int, int)>();
+            result.Clear();
             if (string.IsNullOrEmpty(text))
-                return result;
+                return;
 
             if (oneLine)
             {
@@ -320,7 +371,7 @@ namespace Mag_ACClient.UI
                     if (text[i] != '\r' && text[i] != '\n')
                         w += CharAdvance(text[i]);
                 result.Add((0, text.Length, w));
-                return result;
+                return;
             }
 
             var lineStart = 0;
@@ -394,8 +445,6 @@ namespace Mag_ACClient.UI
                     break;
                 }
             }
-
-            return result;
         }
 
         // Retail line-break predicate sub_4729D0 (acclient.c:172901-172960).

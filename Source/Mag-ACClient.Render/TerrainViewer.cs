@@ -19,6 +19,33 @@ using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
 {
+    public readonly record struct FrameProfileSnapshot(
+        int SampleCount,
+        double UpdateAvgMs,
+        double StreamAvgMs,
+        double SkyAvgMs,
+        double TerrainAvgMs,
+        double OutdoorStaticAvgMs,
+        double BuildingsAvgMs,
+        double AnimatedAvgMs,
+        double TranslucentAvgMs,
+        double IndoorAvgMs,
+        double UiAvgMs,
+        double TotalRenderAvgMs,
+        double TotalRenderP95Ms,
+        double TotalRenderMaxMs,
+        double AllocKbPerFrame,
+        int LastTerrainDraws,
+        int LastObjectDraws,
+        int LastUiBatches,
+        int LastUiQuads,
+        int FullCacheCapacity,
+        int FullCacheSize,
+        int CoarseCacheCapacity,
+        int CoarseCacheSize,
+        int FullSurfaceCount,
+        int CoarseSurfaceCount);
+
     public readonly record struct RenderResourceSnapshot(
         int TerrainBlocks,
         int ObjectBlocks,
@@ -396,6 +423,12 @@ namespace Mag_ACClient.Render
         public RenderResourceSnapshot GetResourceSnapshot() =>
             viewer.GetResourceSnapshot();
 
+        public FrameProfileSnapshot GetFrameProfileSnapshot() =>
+            viewer.GetFrameProfileSnapshot();
+
+        public void ResetFrameProfile() =>
+            viewer.ResetFrameProfile();
+
         public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
             viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
 
@@ -633,6 +666,24 @@ void main()
         private int offscreenWidth;
         private int offscreenHeight;
         private long renderFrameCount;
+        private const int ProfileWindowSize = 120;
+        private readonly double[] profUpdateMs = new double[ProfileWindowSize];
+        private readonly double[] profStreamMs = new double[ProfileWindowSize];
+        private readonly double[] profSkyMs = new double[ProfileWindowSize];
+        private readonly double[] profTerrainMs = new double[ProfileWindowSize];
+        private readonly double[] profOutdoorStaticMs = new double[ProfileWindowSize];
+        private readonly double[] profBuildingsMs = new double[ProfileWindowSize];
+        private readonly double[] profAnimatedMs = new double[ProfileWindowSize];
+        private readonly double[] profTranslucentMs = new double[ProfileWindowSize];
+        private readonly double[] profIndoorMs = new double[ProfileWindowSize];
+        private readonly double[] profUiMs = new double[ProfileWindowSize];
+        private readonly double[] profTotalRenderMs = new double[ProfileWindowSize];
+        private readonly double[] profAllocKb = new double[ProfileWindowSize];
+        private int profCursor;
+        private int profCount;
+        private double lastUpdateMs;
+        private long lastUpdateAllocBytes;
+        private int lastTerrainDrawCalls;
 
         private bool UseOffscreenBuffer => options.ScreenshotPath != null || options.HeadlessWindow;
         internal (int Width, int Height) ViewportSize => UseOffscreenBuffer
@@ -1981,6 +2032,64 @@ void main()
             SetCursor(0u, 0, 0);
         }
 
+        internal void ResetFrameProfile()
+        {
+            profCursor = 0;
+            profCount = 0;
+        }
+
+        internal FrameProfileSnapshot GetFrameProfileSnapshot()
+        {
+            var n = profCount;
+            if (n == 0)
+                return new FrameProfileSnapshot(
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    lastTerrainDrawCalls, objectLayer?.LastFrameDrawCalls ?? 0, uiLayer?.LastFrameBatches ?? 0, uiLayer?.LastFrameQuads ?? 0,
+                    fullCache?.Capacity ?? 0, fullCache?.Size ?? 0, coarseCache?.Capacity ?? 0, coarseCache?.Size ?? 0,
+                    builder?.FullSurfaceCount ?? 0, builder?.CoarseSurfaceCount ?? 0);
+
+            double Avg(double[] arr)
+            {
+                var sum = 0.0;
+                for (var i = 0; i < n; i++)
+                    sum += arr[i];
+                return sum / n;
+            }
+
+            var sorted = new double[n];
+            Array.Copy(profTotalRenderMs, sorted, n);
+            Array.Sort(sorted);
+            var p95 = sorted[(int)((n - 1) * 0.95)];
+            var max = sorted[n - 1];
+
+            return new FrameProfileSnapshot(
+                SampleCount: n,
+                UpdateAvgMs: Avg(profUpdateMs),
+                StreamAvgMs: Avg(profStreamMs),
+                SkyAvgMs: Avg(profSkyMs),
+                TerrainAvgMs: Avg(profTerrainMs),
+                OutdoorStaticAvgMs: Avg(profOutdoorStaticMs),
+                BuildingsAvgMs: Avg(profBuildingsMs),
+                AnimatedAvgMs: Avg(profAnimatedMs),
+                TranslucentAvgMs: Avg(profTranslucentMs),
+                IndoorAvgMs: Avg(profIndoorMs),
+                UiAvgMs: Avg(profUiMs),
+                TotalRenderAvgMs: Avg(profTotalRenderMs),
+                TotalRenderP95Ms: p95,
+                TotalRenderMaxMs: max,
+                AllocKbPerFrame: Avg(profAllocKb),
+                LastTerrainDraws: lastTerrainDrawCalls,
+                LastObjectDraws: objectLayer?.LastFrameDrawCalls ?? 0,
+                LastUiBatches: uiLayer?.LastFrameBatches ?? 0,
+                LastUiQuads: uiLayer?.LastFrameQuads ?? 0,
+                FullCacheCapacity: fullCache?.Capacity ?? 0,
+                FullCacheSize: fullCache?.Size ?? 0,
+                CoarseCacheCapacity: coarseCache?.Capacity ?? 0,
+                CoarseCacheSize: coarseCache?.Size ?? 0,
+                FullSurfaceCount: builder?.FullSurfaceCount ?? 0,
+                CoarseSurfaceCount: builder?.CoarseSurfaceCount ?? 0);
+        }
+
         internal RenderResourceSnapshot GetResourceSnapshot() => new RenderResourceSnapshot(
             TerrainBlocks: terrainBlocks.Count,
             ObjectBlocks: objectBlocks.Count,
@@ -2317,16 +2426,7 @@ void main()
                     }
                 }
 
-                if (cachedIndoorCells.Count > MaxCachedIndoorCells)
-                {
-                    staleIndoorCellScratch.Clear();
-                    foreach (var cachedId in cachedIndoorCells.Keys)
-                        if (!viewerIndoorScene.Cells.ContainsKey(cachedId) && !IsCellInResidentBlockBuildings(cachedId))
-                            staleIndoorCellScratch.Add(cachedId);
-                    var excess = cachedIndoorCells.Count - MaxCachedIndoorCells;
-                    for (var i = 0; i < staleIndoorCellScratch.Count && i < excess; i++)
-                        cachedIndoorCells.Remove(staleIndoorCellScratch[i]);
-                }
+                TrimCachedIndoorCells();
             }
             else
             {
@@ -2627,6 +2727,7 @@ void main()
                 }
                 if (indoorListsDirty)
                     RebuildIndoorLists();
+                TrimCachedIndoorCells();
             }
             else
                 blockBuildingScenes.Remove(key);
@@ -3316,6 +3417,21 @@ void main()
 
         private void OnUpdate(double deltaTime)
         {
+            var updAlloc0 = GC.GetAllocatedBytesForCurrentThread();
+            var updTick0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            try
+            {
+                OnUpdateCore(deltaTime);
+            }
+            finally
+            {
+                lastUpdateMs = (System.Diagnostics.Stopwatch.GetTimestamp() - updTick0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                lastUpdateAllocBytes = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - updAlloc0);
+            }
+        }
+
+        private void OnUpdateCore(double deltaTime)
+        {
             // Compensate for Windows Fixed/Resizable border-switch framebuffer size lag so client area matches targetSize.
             if (pendingClientSize.HasValue && pendingResizeRetries < 6 && !options.HeadlessWindow && window != null)
             {
@@ -3673,6 +3789,13 @@ void main()
 
         private void OnRender(double deltaTime)
         {
+            var freqMs = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            var renderTick0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            var renderAlloc0 = GC.GetAllocatedBytesForCurrentThread();
+            double tStream = 0, tSky = 0, tTerrain = 0, tOutStatic = 0, tBuildings = 0, tAnim = 0, tTranslucent = 0, tIndoor = 0, tUi = 0;
+            lastTerrainDrawCalls = 0;
+            objectLayer?.ResetFrameDrawCalls();
+
             var size = UseOffscreenBuffer ? new Silk.NET.Maths.Vector2D<int>(offscreenWidth, offscreenHeight) : window.FramebufferSize;
             renderFrameCount++;
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
@@ -3680,7 +3803,9 @@ void main()
 
             if (!options.SkipWorldRender)
             {
+                var p0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 DrainStreamingUploads(inPortalSpace ? PortalUploadBudgetMs : InWorldUploadBudgetMs);
+                tStream = (System.Diagnostics.Stopwatch.GetTimestamp() - p0) * freqMs;
 
                 var aspect = size.X / (float)Math.Max(1, size.Y);
                 var vfov = GetVerticalFovRadians(aspect);
@@ -3729,8 +3854,11 @@ void main()
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                     if (renderOutdoor)
                     {
+                        var pSky0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, false, renderOrigin);
+                        tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky0) * freqMs;
 
+                        var pTer0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         gl.UseProgram(program);
                         gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
                         var forward = Forward;
@@ -3791,6 +3919,8 @@ void main()
                             gl.BindVertexArray(block.Vao);
                             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)block.Count);
                         }
+                        lastTerrainDrawCalls = visibleBlocks.Count;
+                        tTerrain = (System.Diagnostics.Stopwatch.GetTimestamp() - pTer0) * freqMs;
 
                         if (options.Verbose && !reported)
                         {
@@ -3809,17 +3939,34 @@ void main()
                         }
 
                         // Draw outdoor static shells before building portal interiors, then dynamic objects, translucency, particles, and after-sky weather (only when the viewer is outside).
+                        var pSt0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
+                        tOutStatic = (System.Diagnostics.Stopwatch.GetTimestamp() - pSt0) * freqMs;
+
+                        var pBld0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos);
+                        tBuildings = (System.Diagnostics.Stopwatch.GetTimestamp() - pBld0) * freqMs;
+
+                        var pAnim0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
+                        tAnim = (System.Diagnostics.Stopwatch.GetTimestamp() - pAnim0) * freqMs;
+
+                        var pTr0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         if (allEmitters != null)
                             objectLayer?.RenderParticles(allEmitters, viewProjection, Vector3.Zero, options.Sky, false, outdoorParticleFilter, cameraOrigin: renderOrigin);
+                        tTranslucent = (System.Diagnostics.Stopwatch.GetTimestamp() - pTr0) * freqMs;
+
                         if (viewerIndoorScene == null)
+                        {
+                            var pSky1 = System.Diagnostics.Stopwatch.GetTimestamp();
                             objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
+                            tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky1) * freqMs;
+                        }
 
                         if (viewerIndoorScene != null)
                         {
+                            var pInd0 = System.Diagnostics.Stopwatch.GetTimestamp();
                             // Clear Z only when an outdoor building portal drew or the interior has explicit non-dummy doorway/window outside portals, preserving foreground outdoor depth on open-air SeenOutside balconies/courtyards.
                             var hasNonDummyOutsidePortal = false;
                             if (indoorVis != null)
@@ -3834,22 +3981,49 @@ void main()
                                 gl.Clear(ClearBufferMask.DepthBufferBit);
 
                             objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
+                            tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                         }
                     }
                     else if (viewerIndoorScene != null)
                     {
+                        var pInd0 = System.Diagnostics.Stopwatch.GetTimestamp();
                         objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
+                        tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                     }
                 }
             }
 
             if (!uiHidden && ActiveScreen != null && uiLayer != null)
             {
-                ActiveScreen.Layout(size.X, size.Y);
+                var pUi0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != size.Y)
+                    ActiveScreen.Layout(size.X, size.Y);
                 ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());
                 uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
+                tUi = (System.Diagnostics.Stopwatch.GetTimestamp() - pUi0) * freqMs;
+            }
+
+            if (!inPortalSpace && !options.SkipWorldRender)
+            {
+                var totalMs = (System.Diagnostics.Stopwatch.GetTimestamp() - renderTick0) * freqMs;
+                var renderAlloc = Math.Max(0L, GC.GetAllocatedBytesForCurrentThread() - renderAlloc0);
+                profUpdateMs[profCursor] = lastUpdateMs;
+                profStreamMs[profCursor] = tStream;
+                profSkyMs[profCursor] = tSky;
+                profTerrainMs[profCursor] = tTerrain;
+                profOutdoorStaticMs[profCursor] = tOutStatic;
+                profBuildingsMs[profCursor] = tBuildings;
+                profAnimatedMs[profCursor] = tAnim;
+                profTranslucentMs[profCursor] = tTranslucent;
+                profIndoorMs[profCursor] = tIndoor;
+                profUiMs[profCursor] = tUi;
+                profTotalRenderMs[profCursor] = totalMs;
+                profAllocKb[profCursor] = (lastUpdateAllocBytes + renderAlloc) / 1024.0;
+                profCursor = (profCursor + 1) % ProfileWindowSize;
+                if (profCount < ProfileWindowSize)
+                    profCount++;
             }
 
             if (!uiHidden && characterPreview.Visible && characterPreview.InlineElementId == 0 && previewCharacter != null && objectLayer != null)
@@ -4139,12 +4313,29 @@ void main()
             return id;
         }
 
+        private void TrimCachedIndoorCells()
+        {
+            if (cachedIndoorCells.Count <= MaxCachedIndoorCells)
+                return;
+
+            staleIndoorCellScratch.Clear();
+            foreach (var cachedId in cachedIndoorCells.Keys)
+                if ((viewerIndoorScene == null || !viewerIndoorScene.Cells.ContainsKey(cachedId)) && !IsCellInResidentBlockBuildings(cachedId))
+                    staleIndoorCellScratch.Add(cachedId);
+            var excess = cachedIndoorCells.Count - MaxCachedIndoorCells;
+            for (var i = 0; i < staleIndoorCellScratch.Count && i < excess; i++)
+                cachedIndoorCells.Remove(staleIndoorCellScratch[i]);
+        }
+
         private void UploadTextures(TerrainTextures textures, bool reserveCapacity)
         {
+            // Account for the 4/3 full mipmap chain so TextureBudgetMb caps actual GPU + WDDM shadow VRAM, and cap coarse layers at 256 (ample for --radius 8).
+            var fullLayerBytes = (long)textures.MergedSize * textures.MergedSize * 4 * 4 / 3;
+            var coarseLayerBytes = (long)textures.MergedLodSize * textures.MergedLodSize * 4 * 4 / 3;
             var fullBudgetBytes = (long)(options.TextureBudgetMb * 0.85 * 1048576.0);
             var coarseBudgetBytes = (long)(options.TextureBudgetMb * 0.15 * 1048576.0);
-            var capacity = (int)Math.Max(1, fullBudgetBytes / ((long)textures.MergedSize * textures.MergedSize * 4));
-            var coarseCapacity = (int)Math.Max(1, coarseBudgetBytes / ((long)textures.MergedLodSize * textures.MergedLodSize * 4));
+            var capacity = (int)Math.Max(1, fullBudgetBytes / Math.Max(1L, fullLayerBytes));
+            var coarseCapacity = (int)Math.Clamp(coarseBudgetBytes / Math.Max(1L, coarseLayerBytes), 1, 256);
             fullCache = new SurfaceCache(gl, textures.MergedSize, builder.FullSurfaceCount, capacity, (i, dst) => builder.MergeSurfaceInto(false, i, dst), options.Trilinear, reserveCapacity);
             coarseCache = new SurfaceCache(gl, textures.MergedLodSize, builder.CoarseSurfaceCount, coarseCapacity, (i, dst) => builder.MergeSurfaceInto(true, i, dst), options.Trilinear, reserveCapacity);
 

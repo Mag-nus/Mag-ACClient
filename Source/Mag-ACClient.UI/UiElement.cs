@@ -142,6 +142,9 @@ namespace Mag_ACClient.UI
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
+        private List<UiElement> drawOrderScratch;
+        private bool isItemSlotEmpty;
+
         public uint ElementId { get; set; }
         public uint Type { get; set; }
         public uint UiReadOrder { get; set; }
@@ -833,8 +836,17 @@ namespace Mag_ACClient.UI
                 child.PopulateItemListSlots();
         }
 
+        public static void MarkItemSlotDirty(UiElement slot)
+        {
+            if (slot != null)
+                slot.isItemSlotEmpty = false;
+        }
+
         public static void ResetItemSlotEmpty(UiElement slot)
         {
+            if (slot.isItemSlotEmpty)
+                return;
+
             var icon = slot.FindById(ItemSlotIconChildId);
             if (icon != null)
             {
@@ -858,6 +870,7 @@ namespace Mag_ACClient.UI
                 text.Visible = false;
             }
             slot.TooltipText = null;
+            slot.isItemSlotEmpty = true;
         }
 
         private static void HideItemSlotOverlays(UiElement slot)
@@ -881,6 +894,7 @@ namespace Mag_ACClient.UI
             uint dragAcceptState = 0,
             string tooltip = null)
         {
+            slot.isItemSlotEmpty = false;
             var icon = slot.FindById(ItemSlotIconChildId);
             if (icon != null)
             {
@@ -1652,6 +1666,9 @@ namespace Mag_ACClient.UI
         /// </summary>
         public void Layout(UiRect parentBounds, int origParentW, int origParentH)
         {
+            if (!Visible)
+                return;
+
             var rel = UiAnchor.Resolve(
                 AuthoredX, AuthoredY, AuthoredWidth, AuthoredHeight,
                 LeftEdge, TopEdge, RightEdge, BottomEdge,
@@ -1661,8 +1678,8 @@ namespace Mag_ACClient.UI
 
             var childOrigW = AuthoredWidth > 0 ? AuthoredWidth : Bounds.Width;
             var childOrigH = AuthoredHeight > 0 ? AuthoredHeight : Bounds.Height;
-            foreach (var child in Children)
-                child.Layout(Bounds, childOrigW, childOrigH);
+            for (var i = 0; i < Children.Count; i++)
+                Children[i].Layout(Bounds, childOrigW, childOrigH);
         }
 
         /// <summary>
@@ -1677,7 +1694,7 @@ namespace Mag_ACClient.UI
                 return null;
 
             // Hit-test in exact reverse of draw order so later equal-ZLevel siblings (drawn on top) receive clicks first.
-            var drawOrder = Children.OrderByDescending(c => c.ZLevel).ThenBy(c => c.UiReadOrder).ToList();
+            var drawOrder = GetDrawOrderChildren();
             for (var i = drawOrder.Count - 1; i >= 0; i--)
             {
                 var hit = drawOrder[i].HitTest(x, y);
@@ -1687,6 +1704,45 @@ namespace Mag_ACClient.UI
 
             // Retail MouseHitTester::Recurse stops on m_bIsMouseVisible || ShouldBlockClicks (0x40).
             return (MouseVisible || BlocksClicks) && Bounds.Contains(x, y) ? this : null;
+        }
+
+        private List<UiElement> GetDrawOrderChildren()
+        {
+            var count = Children.Count;
+            if (count <= 1)
+                return Children;
+
+            var alreadySorted = true;
+            for (var i = 1; i < count; i++)
+            {
+                var prev = Children[i - 1];
+                var curr = Children[i];
+                if (prev.ZLevel < curr.ZLevel || (prev.ZLevel == curr.ZLevel && prev.UiReadOrder > curr.UiReadOrder))
+                {
+                    alreadySorted = false;
+                    break;
+                }
+            }
+            if (alreadySorted)
+                return Children;
+
+            drawOrderScratch ??= new List<UiElement>(count);
+            drawOrderScratch.Clear();
+            for (var i = 0; i < count; i++)
+                drawOrderScratch.Add(Children[i]);
+
+            for (var i = 1; i < count; i++)
+            {
+                var key = drawOrderScratch[i];
+                var j = i - 1;
+                while (j >= 0 && (drawOrderScratch[j].ZLevel < key.ZLevel || (drawOrderScratch[j].ZLevel == key.ZLevel && drawOrderScratch[j].UiReadOrder > key.UiReadOrder)))
+                {
+                    drawOrderScratch[j + 1] = drawOrderScratch[j];
+                    j--;
+                }
+                drawOrderScratch[j + 1] = key;
+            }
+            return drawOrderScratch;
         }
 
         public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
@@ -1718,7 +1774,13 @@ namespace Mag_ACClient.UI
             if (BackgroundColor.A > 0)
                 list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
 
-            var hasMeterChild = Children.Any(c => c.ElementId == 2u);
+            var hasMeterChild = false;
+            for (var i = 0; i < Children.Count; i++)
+                if (Children[i].ElementId == 2u)
+                {
+                    hasMeterChild = true;
+                    break;
+                }
             var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
             if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
             {
@@ -1779,13 +1841,14 @@ namespace Mag_ACClient.UI
                     var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
-                    var (_, th) = font.Measure(Text, availW, TextOneLine);
+                    var wrappedLines = font.WrapLinesIntoScratch(Text, availW, TextOneLine);
+                    var (_, th) = font.MeasureWrappedLines(wrappedLines);
 
                     var truncLine = -1;
                     var truncChar = -1;
                     var truncWidth = 0;
                     if (!string.IsNullOrEmpty(TruncateString) && !TextEditable && !TextSelectable)
-                        (truncLine, truncChar, truncWidth) = font.ComputeTruncation(Text, availW, availH, TextOneLine, TruncateString);
+                        (truncLine, truncChar, truncWidth) = font.ComputeTruncationFromLines(Text, wrappedLines, availW, availH, TextOneLine, TruncateString);
                     AutoTooltipText = AutoTooltipOnTruncate && truncLine >= 0 ? Text : null;
                     if (AutoTooltipText != null)
                         TooltipEnabled = true;
@@ -1828,9 +1891,9 @@ namespace Mag_ACClient.UI
                         var contentArg = Math.Max(scrollableH, font.LineHeight);
                         var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
                         var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
-                        font.EmitText(
-                            list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
-                            HorizontalJustification, TextOneLine, TextColorRuns,
+                        font.EmitTextFromLines(
+                            list, Text, wrappedLines, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
+                            HorizontalJustification, TextColorRuns,
                             SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth);
                     }
                 }
@@ -1972,9 +2035,14 @@ namespace Mag_ACClient.UI
 
         private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
         {
+            if (Children.Count == 0)
+                return;
+
             // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break by UiReadOrder.
-            foreach (var child in Children.OrderByDescending(c => c.ZLevel).ThenBy(c => c.UiReadOrder))
+            var drawOrder = GetDrawOrderChildren();
+            for (var i = 0; i < drawOrder.Count; i++)
             {
+                var child = drawOrder[i];
                 var childClip = effectiveClip;
                 if (child.ElementId == 2u && FillFraction < 1f)
                 {

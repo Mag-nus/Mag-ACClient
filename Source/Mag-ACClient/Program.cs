@@ -283,6 +283,10 @@ namespace Mag_ACClient
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
+            DatManager.CellDat?.ReleaseDirectoryTree();
+            DatManager.PortalDat?.ReleaseDirectoryTree();
+            DatManager.HighResDat?.ReleaseDirectoryTree();
+            DatManager.LanguageDat?.ReleaseDirectoryTree();
 
             if (!string.IsNullOrEmpty(host) || !string.IsNullOrEmpty(account))
             {

@@ -17,16 +17,18 @@ namespace Mag_ACClient.Render
         public int Size { get; init; }
         public int MipLevels { get; init; }
         public byte[][] MipBuffers { get; init; }
+        public ArrayPool<byte> Pool { get; init; }
 
         public void ReturnToPool()
         {
             if (MipBuffers == null)
                 return;
 
+            var pool = Pool ?? ArrayPool<byte>.Shared;
             for (var i = 0; i < MipBuffers.Length; i++)
                 if (MipBuffers[i] != null)
                 {
-                    ArrayPool<byte>.Shared.Return(MipBuffers[i]);
+                    pool.Return(MipBuffers[i]);
                     MipBuffers[i] = null;
                 }
         }
@@ -142,15 +144,16 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Prepares level 0 and all mip levels on a background thread using <see cref="ArrayPool{T}"/> buffers (zero LOH allocation).
+        /// Prepares level 0 and all mip levels on a background thread using a bounded <see cref="ArrayPool{T}"/> (zero LOH churn).
         /// </summary>
-        public static PreparedSurface PrepareMips(TerrainBuilder builder, bool coarse, int surfaceIndex, int size)
+        public static PreparedSurface PrepareMips(TerrainBuilder builder, bool coarse, int surfaceIndex, int size, ArrayPool<byte> pool = null)
         {
+            var activePool = pool ?? ArrayPool<byte>.Shared;
             var levels = ComputeMipLevels(size);
             var buffers = new byte[levels][];
             try
             {
-                var level0 = ArrayPool<byte>.Shared.Rent(size * size * 4);
+                var level0 = activePool.Rent(size * size * 4);
                 buffers[0] = level0;
                 builder.MergeSurfaceInto(coarse, surfaceIndex, level0);
 
@@ -161,7 +164,7 @@ namespace Mag_ACClient.Render
                 {
                     var dstW = Math.Max(1, srcW >> 1);
                     var dstH = Math.Max(1, srcH >> 1);
-                    var dst = ArrayPool<byte>.Shared.Rent(dstW * dstH * 4);
+                    var dst = activePool.Rent(dstW * dstH * 4);
                     buffers[level] = dst;
                     DownsampleBox2x2(src, srcW, srcH, dst, dstW, dstH);
                     src = dst;
@@ -175,14 +178,15 @@ namespace Mag_ACClient.Render
                     SurfaceIndex = surfaceIndex,
                     Size = size,
                     MipLevels = levels,
-                    MipBuffers = buffers
+                    MipBuffers = buffers,
+                    Pool = activePool
                 };
             }
             catch
             {
                 for (var i = 0; i < buffers.Length; i++)
                     if (buffers[i] != null)
-                        ArrayPool<byte>.Shared.Return(buffers[i]);
+                        activePool.Return(buffers[i]);
                 throw;
             }
         }

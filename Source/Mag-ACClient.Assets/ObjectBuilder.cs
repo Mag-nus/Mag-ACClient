@@ -158,6 +158,7 @@ namespace Mag_ACClient.Assets
 
         private const int MaxCachedCustomSurfaces = 1024;
         private const int MaxCachedGfxMeshes = 2048;
+        private const int MaxCachedSurfaces = 1024;
 
         public int CachedGfxMeshCount => gfxMeshes.Count;
         public int CachedSurfaceCount => surfaces.Count;
@@ -165,11 +166,12 @@ namespace Mag_ACClient.Assets
         public int CachedEnvironmentCount => environments.Count;
 
         /// <summary>
-        /// Clears transient geometry and customized-surface caches (called on world teardown so multi-hour sessions stay bounded).
+        /// Clears transient geometry and decoded surface caches (called on world teardown so multi-hour sessions stay bounded).
         /// </summary>
         public void ClearTransientCaches()
         {
             customizedSurfaces.Clear();
+            surfaces.Clear();
             gfxMeshes.Clear();
             environments.Clear();
         }
@@ -177,10 +179,12 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Enforces soft bounds on transient decoded mesh/surface caches during long streaming sessions.
         /// </summary>
-        public void TrimCaches(int maxCustomSurfaces = MaxCachedCustomSurfaces, int maxGfxMeshes = MaxCachedGfxMeshes)
+        public void TrimCaches(int maxCustomSurfaces = MaxCachedCustomSurfaces, int maxGfxMeshes = MaxCachedGfxMeshes, int maxSurfaces = MaxCachedSurfaces)
         {
             if (customizedSurfaces.Count > maxCustomSurfaces)
                 customizedSurfaces.Clear();
+            if (surfaces.Count > maxSurfaces)
+                surfaces.Clear();
             if (gfxMeshes.Count > maxGfxMeshes)
                 gfxMeshes.Clear();
         }

@@ -449,6 +449,19 @@ namespace Mag_ACClient
                     return StepOutcome.Done;
                 }
 
+                case "reset_profile":
+                    ctx.ResetFrameProfile();
+                    Pass(step, "profile window reset");
+                    return StepOutcome.Done;
+
+                case "profile_dump":
+                {
+                    var label = step.Args.Length > 0 ? step.Args[0] : $"profile_{stepIndex}";
+                    DumpProfileBreakdown(label, ctx);
+                    Pass(step, $"profile dumped ({label})");
+                    return StepOutcome.Done;
+                }
+
                 case "sample_metrics":
                 case "gc_sample_metrics":
                 {
@@ -630,6 +643,77 @@ namespace Mag_ACClient
                 r.ObjectTextures, r.ZeroRefObjectTextures, r.SharedGfxCount, r.AnimatedCacheCount, r.UiTextures,
                 r.BuilderGfxMeshes, r.BuilderCustomSurfaces, r.PortalDatCache, r.CellDatCache,
                 net?.DatagramsSent ?? 0, net?.DatagramsReceived ?? 0, net?.PacketsResent ?? 0, rttMs));
+        }
+
+        private void DumpProfileBreakdown(string label, TerrainViewerContext ctx)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+
+            var p = ctx.GetFrameProfileSnapshot();
+            var r = ctx.GetResourceSnapshot();
+            var gcInfo = GC.GetGCMemoryInfo();
+            var managedMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+            var heapSizeMb = gcInfo.HeapSizeBytes / (1024.0 * 1024.0);
+            var fragMb = gcInfo.FragmentedBytes / (1024.0 * 1024.0);
+            using var proc = Process.GetCurrentProcess();
+            var wsMb = proc.WorkingSet64 / (1024.0 * 1024.0);
+            var privMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+
+            var fullVramMb = (long)p.FullCacheCapacity * p.FullCacheSize * p.FullCacheSize * 4 * 4 / 3 / (1024.0 * 1024.0);
+            var coarseVramMb = (long)p.CoarseCacheCapacity * p.CoarseCacheSize * p.CoarseCacheSize * 4 * 4 / 3 / (1024.0 * 1024.0);
+
+            var portalByType = SummarizeDatCache(ACE.DatLoader.DatManager.PortalDat);
+            var highResByType = SummarizeDatCache(ACE.DatLoader.DatManager.HighResDat);
+            var cellByType = SummarizeDatCache(ACE.DatLoader.DatManager.CellDat);
+
+            Console.WriteLine(string.Format(
+                CultureInfo.InvariantCulture,
+                "[PROFILE:{0}] frames={1} | render avg={2:F2}ms p95={3:F2}ms max={4:F2}ms | upd={5:F2} stream={6:F2} sky={7:F2} ter={8:F2} static={9:F2} bld={10:F2} anim={11:F2} trans={12:F2} ind={13:F2} ui={14:F2} | alloc={15:F1}KB/f | draws T={16} Obj={17} UiB={18}({19}q)",
+                label, p.SampleCount, p.TotalRenderAvgMs, p.TotalRenderP95Ms, p.TotalRenderMaxMs,
+                p.UpdateAvgMs, p.StreamAvgMs, p.SkyAvgMs, p.TerrainAvgMs, p.OutdoorStaticAvgMs, p.BuildingsAvgMs,
+                p.AnimatedAvgMs, p.TranslucentAvgMs, p.IndoorAvgMs, p.UiAvgMs, p.AllocKbPerFrame,
+                p.LastTerrainDraws, p.LastObjectDraws, p.LastUiBatches, p.LastUiQuads));
+            Console.WriteLine(string.Format(
+                CultureInfo.InvariantCulture,
+                "[MEMORY:{0}] managed={1:F1}MB (heapSize={2:F1}MB frag={3:F1}MB gen={4}/{5}/{6}) ws={7:F1}MB priv={8:F1}MB | surfCache full={9}x{10}({11:F0}MB, used={12}) coarse={13}x{14}({15:F0}MB, used={16}) | cachedIndoor={17} objTex={18}(0ref={19}) sharedGfx={20}({21}d) anim={22}",
+                label, managedMb, heapSizeMb, fragMb, GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2),
+                wsMb, privMb, p.FullCacheCapacity, p.FullCacheSize, fullVramMb, p.FullSurfaceCount,
+                p.CoarseCacheCapacity, p.CoarseCacheSize, coarseVramMb, p.CoarseSurfaceCount,
+                r.CachedIndoorCells, r.ObjectTextures, r.ZeroRefObjectTextures, r.SharedGfxCount, r.SharedGfxDraws, r.AnimatedCacheCount));
+            Console.WriteLine($"[DATCACHE:{label}] Portal({r.PortalDatCache}): {portalByType} | HighRes: {highResByType} | Cell({r.CellDatCache}): {cellByType}");
+        }
+
+        private static string SummarizeDatCache(ACE.DatLoader.DatDatabase db)
+        {
+            if (db == null || db.FileCache.Count == 0)
+                return "empty";
+
+            var counts = new Dictionary<string, (int Count, long Bytes)>();
+            foreach (var kv in db.FileCache)
+            {
+                var name = kv.Value.GetType().Name;
+                long bytes = 0;
+                if (kv.Value is ACE.DatLoader.FileTypes.Texture tex && tex.SourceData != null)
+                    bytes = tex.SourceData.Length;
+                else if (db.AllFiles.TryGetValue(kv.Key, out var entry))
+                    bytes = entry.FileSize;
+
+                counts.TryGetValue(name, out var prev);
+                counts[name] = (prev.Count + 1, prev.Bytes + bytes);
+            }
+
+            var top = new List<KeyValuePair<string, (int Count, long Bytes)>>(counts);
+            top.Sort((a, b) => b.Value.Bytes.CompareTo(a.Value.Bytes));
+            var sb = new StringBuilder();
+            for (var i = 0; i < Math.Min(top.Count, 5); i++)
+            {
+                if (i > 0)
+                    sb.Append(", ");
+                sb.AppendFormat(CultureInfo.InvariantCulture, "{0}={1}({2:F1}MB)", top[i].Key, top[i].Value.Count, top[i].Value.Bytes / (1024.0 * 1024.0));
+            }
+            return sb.ToString();
         }
     }
 }

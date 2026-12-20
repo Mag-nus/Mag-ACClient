@@ -2994,13 +2994,31 @@ namespace Mag_ACClient
             }
         }
 
+        private int lastCoordNsTenths = int.MinValue;
+        private int lastCoordEwTenths = int.MinValue;
+        private string cachedCoordText = string.Empty;
+
+        private string FormatCoordinatesCached(Vector3 worldOrigin)
+        {
+            var ew = worldOrigin.X / 240f - 101.95f;
+            var ns = worldOrigin.Y / 240f - 101.95f;
+            var nsTenths = (int)MathF.Round(ns * 10f);
+            var ewTenths = (int)MathF.Round(ew * 10f);
+            if (nsTenths != lastCoordNsTenths || ewTenths != lastCoordEwTenths)
+            {
+                lastCoordNsTenths = nsTenths;
+                lastCoordEwTenths = ewTenths;
+                cachedCoordText = FormatCoordinates(worldOrigin);
+            }
+            return cachedCoordText;
+        }
+
         private void SyncHudState(TerrainViewerContext ctx, KnownObject[] allObjects, KnownObject player, double now)
         {
             var vitals = ComputeVitals(client.Character, options.Features.ShowHungerTicks);
             hud.Vitals = vitals;
-            hud.CoordinatesText = FormatCoordinates(playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero));
-
             var playerOrigin = playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero);
+            hud.CoordinatesText = FormatCoordinatesCached(playerOrigin);
             var playerCellId = playerBodyInitialized ? playerBody.CellId : (player?.Position.Cell ?? 0u);
             var playerOrient = playerBodyInitialized ? playerBody.Orientation : (player?.Position.Frame.Orientation ?? Quaternion.Identity);
             var playerIndoor = playerCellId != 0 && DatWorldCollision.IsIndoor(playerCellId);

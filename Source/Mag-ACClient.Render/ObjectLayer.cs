@@ -269,7 +269,45 @@ void main()
         private readonly HashSet<uint> outdoorBuildingCellIds = new HashSet<uint>();
         private readonly List<Draw> skyDraws = new List<Draw>();
         private readonly List<(uint ModelId, int Start, int Count)> skyPieceRanges = new List<(uint, int, int)>();
+        private sealed class BuildingPortalGroup
+        {
+            public readonly List<(uint Vao, int Count, ScreenRect Clip)> Portals = new List<(uint, int, ScreenRect)>();
+            public ScreenRect UnionClip = ScreenRect.Empty;
+            public readonly List<uint> CellOrder = new List<uint>();
+            public readonly Dictionary<uint, ScreenRect> CellRects = new Dictionary<uint, ScreenRect>();
+
+            public void Reset()
+            {
+                Portals.Clear();
+                UnionClip = ScreenRect.Empty;
+                CellOrder.Clear();
+                CellRects.Clear();
+            }
+        }
+
         private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
+        private readonly Dictionary<uint, (float BoundRadius, bool HasOpaque, bool HasTranslucent)> sharedGfxMeta = new Dictionary<uint, (float, bool, bool)>();
+        private readonly Dictionary<int, BuildingPortalGroup> visibleBuildingsScratch = new Dictionary<int, BuildingPortalGroup>();
+        private readonly Stack<BuildingPortalGroup> buildingGroupPool = new Stack<BuildingPortalGroup>();
+
+        private bool stateBlendValid;
+        private bool stateBlend;
+        private BlendingFactor stateSrc;
+        private BlendingFactor stateDst;
+        private bool stateUniformsValid;
+        private int stateUseSun;
+        private int stateDynLights;
+        private int stateTotalLights;
+        private int stateUseStaticLights;
+        private int stateDetailEnabled;
+        private float stateAlpha;
+        private int stateClip;
+        private float stateAlphaTestRef;
+        private int stateFogEnabled;
+        private float stateEmissive;
+        private float stateDiffuse;
+        private uint stateTexture;
+        private uint stateVao;
         private readonly List<DynamicObject> staticDynamicObjects = new List<DynamicObject>();
         private readonly List<DynamicObject> dynamicObjects = new List<DynamicObject>();
         private readonly Dictionary<(int X, int Y), BlockBucket> blockBuckets = new Dictionary<(int X, int Y), BlockBucket>();
@@ -936,8 +974,11 @@ void main()
                 return 0;
 
             for (var i = 0; i < stale.Count; i++)
+            {
+                sharedGfxMeta.Remove(stale[i]);
                 if (sharedGfxDraws.Remove(stale[i], out var list))
                     DeleteDraws(list);
+            }
             return stale.Count;
         }
 
@@ -972,6 +1013,24 @@ void main()
             }
         }
 
+        private static float ComputeMaxVertexRadius(float[] vertices)
+        {
+            if (vertices == null || vertices.Length < ObjectDraw.FloatsPerVertex)
+                return 1f;
+
+            var maxSq = 0f;
+            for (var i = 0; i < vertices.Length; i += ObjectDraw.FloatsPerVertex)
+            {
+                var x = vertices[i];
+                var y = vertices[i + 1];
+                var z = vertices[i + 2];
+                var sq = x * x + y * y + z * z;
+                if (sq > maxSq)
+                    maxSq = sq;
+            }
+            return MathF.Sqrt(maxSq) + 0.5f;
+        }
+
         private void RegisterSharedGfx(DynamicObject obj, Func<uint, List<ObjectDraw>> buildGfx)
         {
             foreach (var band in obj.Bands)
@@ -980,13 +1039,24 @@ void main()
                     continue;
 
                 var list = new List<Draw>();
+                var maxRadius = 1f;
+                var hasOpaque = false;
+                var hasTranslucent = false;
                 foreach (var d in buildGfx(band.GfxId))
                 {
                     var created = CreateDraw(d, null);
                     if (created != null)
+                    {
                         list.Add(created);
+                        maxRadius = MathF.Max(maxRadius, ComputeMaxVertexRadius(d.Vertices));
+                        if (created.BaseDepthWrite)
+                            hasOpaque = true;
+                        else
+                            hasTranslucent = true;
+                    }
                 }
                 sharedGfxDraws[band.GfxId] = list;
+                sharedGfxMeta[band.GfxId] = (maxRadius, hasOpaque, hasTranslucent);
             }
         }
 
@@ -1082,13 +1152,24 @@ void main()
                     continue;
 
                 var list = new List<Draw>();
+                var maxRadius = 1f;
+                var hasOpaque = false;
+                var hasTranslucent = false;
                 foreach (var d in animatedBuilder.BuildGfxDraws(band.GfxId))
                 {
                     var created = CreateDraw(d, null);
                     if (created != null)
+                    {
                         list.Add(created);
+                        maxRadius = MathF.Max(maxRadius, ComputeMaxVertexRadius(d.Vertices));
+                        if (created.BaseDepthWrite)
+                            hasOpaque = true;
+                        else
+                            hasTranslucent = true;
+                    }
                 }
                 sharedGfxDraws[band.GfxId] = list;
+                sharedGfxMeta[band.GfxId] = (maxRadius, hasOpaque, hasTranslucent);
             }
             return bands;
         }
@@ -1107,6 +1188,14 @@ void main()
         }
 
         public int DrawCount => draws.Count;
+        public int LastFrameDrawCalls { get; private set; }
+        private int currentFrameDrawCalls;
+
+        public void ResetFrameDrawCalls()
+        {
+            LastFrameDrawCalls = currentFrameDrawCalls;
+            currentFrameDrawCalls = 0;
+        }
         public int SkyDrawCount => skyDraws.Count;
         public int TextureCount => textures.Count;
         public int ZeroRefTextureCount
@@ -1453,6 +1542,7 @@ void main()
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
+            InvalidateDrawState();
             DrawList(draws, true, null);
             DrawDynamic(dynamicObjects, true);
             DrawAnimatedList(staticAnimatedObjects, true, animatedFilter);
@@ -1471,7 +1561,7 @@ void main()
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             DrawOutdoorStaticBuckets(false, frustumPlanes);
-            DrawDynamic(dynamicObjects, false);
+            DrawDynamic(dynamicObjects, false, frustumPlanes);
             DrawAnimatedList(staticAnimatedObjects, false, animatedFilter, frustumPlanes);
             gl.Disable(EnableCap.CullFace);
         }
@@ -1499,7 +1589,7 @@ void main()
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
             DrawOutdoorStaticBuckets(true, frustumPlanes);
-            DrawDynamic(dynamicObjects, true);
+            DrawDynamic(dynamicObjects, true, frustumPlanes);
             DrawAnimatedList(staticAnimatedObjects, true, animatedFilter, frustumPlanes);
             DrawAnimatedList(animatedObjects, true, animatedFilter, frustumPlanes);
             gl.DepthMask(true);
@@ -1645,6 +1735,7 @@ void main()
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
+            stateBlendValid = false;
             if (background != null)
                 DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity, translucent: true);
             DrawAnimatedObject(character, Vector3.Zero, rot, translucent: true);
@@ -1691,6 +1782,7 @@ void main()
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
+            stateBlendValid = false;
             DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: true);
             gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
@@ -1799,6 +1891,7 @@ void main()
 
             gl.Enable(EnableCap.Blend);
             gl.DepthMask(false);
+            stateBlendValid = false;
             gl.Enable(EnableCap.ScissorTest);
 
             for (var i = visibility.VisibleCells.Count - 1; i >= 0; i--)
@@ -1864,8 +1957,8 @@ void main()
 
             var stencilRef = 0;
             var usedStencil = false;
-            var pvsLights = new List<PointLight>();
-            var visibleBuildings = new Dictionary<int, (List<(uint Vao, int Count, ScreenRect Clip)> Portals, ScreenRect UnionClip, List<uint> CellOrder, Dictionary<uint, ScreenRect> CellRects)>();
+            var pvsLights = pvsLightScratch;
+            var visibleBuildings = visibleBuildingsScratch;
 
             foreach (var ((bx, by), block) in uploadedBlockBuildings)
             {
@@ -1873,6 +1966,11 @@ void main()
                 var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(bx, by));
                 var blockViewProj = blockModel * viewProjection;
 
+                foreach (var pooled in visibleBuildings.Values)
+                {
+                    pooled.Reset();
+                    buildingGroupPool.Push(pooled);
+                }
                 visibleBuildings.Clear();
                 foreach (var (portal, vao, _, count) in block.Portals)
                 {
@@ -1902,7 +2000,10 @@ void main()
                         continue;
 
                     if (!visibleBuildings.TryGetValue(portal.BuildingIndex, out var group))
-                        group = (new List<(uint, int, ScreenRect)>(), ScreenRect.Empty, new List<uint>(), new Dictionary<uint, ScreenRect>());
+                    {
+                        group = buildingGroupPool.Count > 0 ? buildingGroupPool.Pop() : new BuildingPortalGroup();
+                        visibleBuildings[portal.BuildingIndex] = group;
+                    }
 
                     group.Portals.Add((vao, count, clipped));
                     group.UnionClip = group.UnionClip.Union(clipped);
@@ -1916,7 +2017,6 @@ void main()
                             group.CellOrder.Add(cellId);
                         }
                     }
-                    visibleBuildings[portal.BuildingIndex] = group;
                 }
 
                 // Group openings per building so Pass B resets depth once across all visible doorways/windows without clobbering sibling portals.
@@ -1992,6 +2092,7 @@ void main()
                     gl.DepthFunc(DepthFunction.Lequal);
                     gl.Enable(EnableCap.CullFace);
                     gl.CullFace(TriangleFace.Back);
+                    InvalidateDrawState();
 
                     for (var i = group.CellOrder.Count - 1; i >= 0; i--)
                     {
@@ -2018,6 +2119,7 @@ void main()
 
                     gl.Enable(EnableCap.Blend);
                     gl.DepthMask(false);
+                    InvalidateDrawState();
                     for (var i = group.CellOrder.Count - 1; i >= 0; i--)
                     {
                         var cellId = group.CellOrder[i];
@@ -2112,12 +2214,24 @@ void main()
             return (band, target);
         }
 
-        private void DrawDynamic(List<DynamicObject> objects, bool translucent)
+        private static bool SphereInFrustum(Vector4[] planes, Vector3 center, float radius)
+        {
+            for (var i = 0; i < planes.Length; i++)
+            {
+                var p = planes[i];
+                if (p.X * center.X + p.Y * center.Y + p.Z * center.Z + p.W < -radius)
+                    return false;
+            }
+            return true;
+        }
+
+        private void DrawDynamic(List<DynamicObject> objects, bool translucent, Vector4[] frustumPlanes = null)
         {
             if (objects.Count == 0)
                 return;
 
             var cellOffset = cameraRelative ? renderOrigin.Local : Vector3.Zero;
+            var uploadedModel = false;
             if (translucent)
             {
                 translucentDynamicScratch.Clear();
@@ -2127,8 +2241,22 @@ void main()
                     var pos = cameraRelative
                         ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
                         : obj.WorldOrigin;
+                    var (band, _) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
+                    if (band.GfxId == 0 || !sharedGfxMeta.TryGetValue(band.GfxId, out var meta) || !meta.HasTranslucent)
+                        continue;
+
+                    if (frustumPlanes != null)
+                    {
+                        var maxScale = MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z)));
+                        if (!SphereInFrustum(frustumPlanes, pos, meta.BoundRadius * maxScale))
+                            continue;
+                    }
+
                     translucentDynamicScratch.Add((obj, pos, Vector3.DistanceSquared(pos, eye)));
                 }
+                if (translucentDynamicScratch.Count == 0)
+                    return;
+
                 translucentDynamicScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
                 for (var i = 0; i < translucentDynamicScratch.Count; i++)
                 {
@@ -2139,8 +2267,10 @@ void main()
 
                     var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                    foreach (var draw in meshDraws)
+                    uploadedModel = true;
+                    for (var j = 0; j < meshDraws.Count; j++)
                     {
+                        var draw = meshDraws[j];
                         draw.Indoor = obj.Indoor;
                         DrawOne(draw, true, null, useDetailOverride: obj.IsBuilding && !draw.BaseBlend);
                     }
@@ -2148,27 +2278,43 @@ void main()
             }
             else
             {
-                foreach (var obj in objects)
+                for (var i = 0; i < objects.Count; i++)
                 {
+                    var obj = objects[i];
                     var pos = cameraRelative
                         ? (obj.HasLocalOrigin ? renderOrigin.ToRelative(obj.BlockX, obj.BlockY, obj.LocalOrigin) : renderOrigin.ToRelativeWorld(obj.WorldOrigin))
                         : obj.WorldOrigin;
                     var (band, target) = SelectDegradeBand(obj.Bands, pos, eye, obj.Scale.Z, obj.Indoor, cellOffset);
-                    if (band.GfxId == 0 || !sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
+                    if (band.GfxId == 0 || !sharedGfxMeta.TryGetValue(band.GfxId, out var meta) || !meta.HasOpaque)
+                        continue;
+
+                    if (frustumPlanes != null)
+                    {
+                        var maxScale = MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z)));
+                        if (!SphereInFrustum(frustumPlanes, pos, meta.BoundRadius * maxScale))
+                            continue;
+                    }
+
+                    if (!sharedGfxDraws.TryGetValue(band.GfxId, out var meshDraws) || meshDraws.Count == 0)
                         continue;
 
                     var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                    foreach (var draw in meshDraws)
+                    uploadedModel = true;
+                    for (var j = 0; j < meshDraws.Count; j++)
                     {
+                        var draw = meshDraws[j];
                         draw.Indoor = obj.Indoor;
                         DrawOne(draw, false, null, useDetailOverride: obj.IsBuilding && !draw.BaseBlend);
                     }
                 }
             }
 
-            var identity = Matrix4x4.Identity;
-            gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
+            if (uploadedModel)
+            {
+                var identity = Matrix4x4.Identity;
+                gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
+            }
         }
 
         private static Matrix4x4 BuildBillboardMatrix(Vector3 origin, Quaternion orientation, Vector3 scale, int mode, Vector3 target)
@@ -2256,6 +2402,7 @@ void main()
                 gl.BindTexture(TextureTarget.Texture2D, detailTexture);
             }
             gl.ActiveTexture(TextureUnit.Texture0);
+            InvalidateDrawState();
             skyMode = skyPass;
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
@@ -2704,6 +2851,14 @@ void main()
                 DrawOne(draw, translucent, skyAfter);
         }
 
+        private void InvalidateDrawState()
+        {
+            stateBlendValid = false;
+            stateUniformsValid = false;
+            stateTexture = 0;
+            stateVao = 0;
+        }
+
         private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null, bool? useDetailOverride = null, bool forceWrap = false)
         {
             var surface = draw.Surface;
@@ -2744,13 +2899,27 @@ void main()
             if (translucent != null && depthWrite == translucent.Value)
                 return;
 
-            if (blend)
+            if (!stateBlendValid || blend != stateBlend)
             {
-                gl.Enable(EnableCap.Blend);
-                gl.BlendFunc(src, dst);
+                if (blend)
+                    gl.Enable(EnableCap.Blend);
+                else
+                    gl.Disable(EnableCap.Blend);
+                stateBlend = blend;
+                if (blend)
+                {
+                    gl.BlendFunc(src, dst);
+                    stateSrc = src;
+                    stateDst = dst;
+                }
+                stateBlendValid = true;
             }
-            else
-                gl.Disable(EnableCap.Blend);
+            else if (blend && (src != stateSrc || dst != stateDst))
+            {
+                gl.BlendFunc(src, dst);
+                stateSrc = src;
+                stateDst = dst;
+            }
 
             if (piece != null)
             {
@@ -2793,18 +2962,61 @@ void main()
                 : (surface.Emissive > 0f ? surface.Emissive : (emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : 0f)));
             var diffuse = diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : 1f);
 
-            gl.Uniform1(uUseSunLoc, draw.Indoor ? 0 : 1);
-            gl.Uniform1(uDynamicLightCountLoc, skyMode ? 0 : activeDynamicLightCount);
-            gl.Uniform1(uLightCountLoc, skyMode ? 0 : activeTotalLightCount);
-            gl.Uniform1(uUseStaticLightsLoc, !skyMode && draw.Indoor && !draw.HasBakedLights ? 1 : 0);
-            gl.Uniform1(uDetailEnabledLoc, wantDetail && targetDetailTex != 0 ? 1 : 0);
-            gl.Uniform1(uAlphaLoc, alpha);
-            gl.Uniform1(uClipLoc, alphaTest ? 1 : 0);
-            gl.Uniform1(uAlphaTestRefLoc, draw.AlphaTestRef);
-            gl.Uniform1(uFogEnabledLoc, !skyMode && !draw.HasAdditive ? 1 : 0);
-            gl.Uniform1(uEmissiveLoc, emissive);
-            gl.Uniform1(uDiffuseLoc, diffuse);
-            gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
+            var useSun = draw.Indoor ? 0 : 1;
+            var dynLights = skyMode ? 0 : activeDynamicLightCount;
+            var totalLights = skyMode ? 0 : activeTotalLightCount;
+            var useStaticLights = !skyMode && draw.Indoor && !draw.HasBakedLights ? 1 : 0;
+            var detailEnabled = wantDetail && targetDetailTex != 0 ? 1 : 0;
+            var clip = alphaTest ? 1 : 0;
+            var alphaTestRef = draw.AlphaTestRef;
+            var fogEnabled = !skyMode && !draw.HasAdditive ? 1 : 0;
+
+            if (!stateUniformsValid)
+            {
+                gl.Uniform1(uUseSunLoc, useSun);
+                gl.Uniform1(uDynamicLightCountLoc, dynLights);
+                gl.Uniform1(uLightCountLoc, totalLights);
+                gl.Uniform1(uUseStaticLightsLoc, useStaticLights);
+                gl.Uniform1(uDetailEnabledLoc, detailEnabled);
+                gl.Uniform1(uAlphaLoc, alpha);
+                gl.Uniform1(uClipLoc, clip);
+                gl.Uniform1(uAlphaTestRefLoc, alphaTestRef);
+                gl.Uniform1(uFogEnabledLoc, fogEnabled);
+                gl.Uniform1(uEmissiveLoc, emissive);
+                gl.Uniform1(uDiffuseLoc, diffuse);
+                stateUseSun = useSun;
+                stateDynLights = dynLights;
+                stateTotalLights = totalLights;
+                stateUseStaticLights = useStaticLights;
+                stateDetailEnabled = detailEnabled;
+                stateAlpha = alpha;
+                stateClip = clip;
+                stateAlphaTestRef = alphaTestRef;
+                stateFogEnabled = fogEnabled;
+                stateEmissive = emissive;
+                stateDiffuse = diffuse;
+                stateUniformsValid = true;
+            }
+            else
+            {
+                if (useSun != stateUseSun) { gl.Uniform1(uUseSunLoc, useSun); stateUseSun = useSun; }
+                if (dynLights != stateDynLights) { gl.Uniform1(uDynamicLightCountLoc, dynLights); stateDynLights = dynLights; }
+                if (totalLights != stateTotalLights) { gl.Uniform1(uLightCountLoc, totalLights); stateTotalLights = totalLights; }
+                if (useStaticLights != stateUseStaticLights) { gl.Uniform1(uUseStaticLightsLoc, useStaticLights); stateUseStaticLights = useStaticLights; }
+                if (detailEnabled != stateDetailEnabled) { gl.Uniform1(uDetailEnabledLoc, detailEnabled); stateDetailEnabled = detailEnabled; }
+                if (alpha != stateAlpha) { gl.Uniform1(uAlphaLoc, alpha); stateAlpha = alpha; }
+                if (clip != stateClip) { gl.Uniform1(uClipLoc, clip); stateClip = clip; }
+                if (alphaTestRef != stateAlphaTestRef) { gl.Uniform1(uAlphaTestRefLoc, alphaTestRef); stateAlphaTestRef = alphaTestRef; }
+                if (fogEnabled != stateFogEnabled) { gl.Uniform1(uFogEnabledLoc, fogEnabled); stateFogEnabled = fogEnabled; }
+                if (emissive != stateEmissive) { gl.Uniform1(uEmissiveLoc, emissive); stateEmissive = emissive; }
+                if (diffuse != stateDiffuse) { gl.Uniform1(uDiffuseLoc, diffuse); stateDiffuse = diffuse; }
+            }
+
+            if (draw.Texture != stateTexture)
+            {
+                gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
+                stateTexture = draw.Texture;
+            }
             var wantWrap = forceWrap || draw.Tiled || (piece != null && piece.TexVelocity != Vector2.Zero);
             if (!textureWrap.TryGetValue(draw.Texture, out var isWrap) || isWrap != wantWrap)
             {
@@ -2813,8 +3025,13 @@ void main()
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)wrap);
                 textureWrap[draw.Texture] = wantWrap;
             }
-            gl.BindVertexArray(draw.Vao);
+            if (draw.Vao != stateVao)
+            {
+                gl.BindVertexArray(draw.Vao);
+                stateVao = draw.Vao;
+            }
             gl.DrawArrays(PrimitiveType.Triangles, 0, (uint)draw.Count);
+            currentFrameDrawCalls++;
         }
 
         private uint Upload(ObjectSurface surface)

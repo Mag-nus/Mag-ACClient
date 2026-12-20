@@ -1248,6 +1248,22 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 720;
         private Func<uint, UiFont> currentFontResolver;
         private Func<ItemIconSpec, uint> currentIconResolver;
+        private Func<uint, (int Width, int Height)> activeGetTextureSize;
+        private Func<uint, UiFont> activeFontResolver;
+        private readonly Func<uint, UiFont> cachedResolveFontDelegate;
+        private readonly List<(ChatEntry Entry, int Height)> visibleChatScratch = new List<(ChatEntry, int)>(32);
+        private int lastHp = int.MinValue;
+        private int lastMaxHp = int.MinValue;
+        private int lastStam = int.MinValue;
+        private int lastMaxStam = int.MinValue;
+        private int lastMana = int.MinValue;
+        private int lastMaxMana = int.MinValue;
+        private string cachedHpText = string.Empty;
+        private string cachedStamText = string.Empty;
+        private string cachedManaText = string.Empty;
+
+        public int ViewportWidth => viewportWidth;
+        public int ViewportHeight => viewportHeight;
 
         public ClientFeatureFlags Flags { get; }
         public bool RetailLayoutsLoaded { get; }
@@ -1470,6 +1486,7 @@ namespace Mag_ACClient.UI
         public HudController(bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
         {
             Flags = flags ?? ClientFeatureFlags.CreateRetail();
+            cachedResolveFontDelegate = ResolveFontCached;
             root = new UiElement
             {
                 ElementId = LayoutMainHud,
@@ -5834,25 +5851,17 @@ namespace Mag_ACClient.UI
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
             currentIconResolver = iconResolver;
+            activeGetTextureSize = getTextureSize;
+            activeFontResolver = fontResolver;
             SyncLiveElements();
             Layout(viewportWidth, viewportHeight);
 
-            UiFont ResolveFont(uint id)
-            {
-                if (fontResolver != null)
-                    return fontResolver(id);
-
-                if (!fonts.TryGetValue(id, out var font))
-                    fonts[id] = font = UiFont.LoadFromDat(id, getTextureSize);
-                return font;
-            }
-
-            currentFontResolver = ResolveFont;
+            currentFontResolver = cachedResolveFontDelegate;
             var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
             UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
-            root.EmitDraws(list, getTextureSize, ResolveFont, fullClip);
+            root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
-            var overlayFont = ResolveFont(DefaultFontId);
+            var overlayFont = ResolveFontCached(DefaultFontId);
             DrawScreenNotices(list, overlayFont, fullClip);
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
@@ -5864,9 +5873,19 @@ namespace Mag_ACClient.UI
             if (HasActiveConfirmation)
                 DrawConfirmationModal(list, overlayFont, fullClip);
             else if (activeDropdown != null)
-                DrawActiveDropdown(list, getTextureSize, ResolveFont, fullClip);
+                DrawActiveDropdown(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             else if (!string.IsNullOrEmpty(ActiveTooltipText))
                 DrawTooltip(list, overlayFont, fullClip);
+        }
+
+        private UiFont ResolveFontCached(uint id)
+        {
+            if (activeFontResolver != null)
+                return activeFontResolver(id);
+
+            if (!fonts.TryGetValue(id, out var font))
+                fonts[id] = font = UiFont.LoadFromDat(id, activeGetTextureSize);
+            return font;
         }
 
         private void DrawActiveDropdown(
@@ -6078,11 +6097,35 @@ namespace Mag_ACClient.UI
             SyncHungerTickElement(manaMeter, Vitals.ManaFoodPool);
 
             if (hpText != null)
-                hpText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
+            {
+                if (Vitals.Health != lastHp || Vitals.MaxHealth != lastMaxHp)
+                {
+                    lastHp = Vitals.Health;
+                    lastMaxHp = Vitals.MaxHealth;
+                    cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
+                }
+                hpText.Text = cachedHpText;
+            }
             if (stamText != null)
-                stamText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
+            {
+                if (Vitals.Stamina != lastStam || Vitals.MaxStamina != lastMaxStam)
+                {
+                    lastStam = Vitals.Stamina;
+                    lastMaxStam = Vitals.MaxStamina;
+                    cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
+                }
+                stamText.Text = cachedStamText;
+            }
             if (manaText != null)
-                manaText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
+            {
+                if (Vitals.Mana != lastMana || Vitals.MaxMana != lastMaxMana)
+                {
+                    lastMana = Vitals.Mana;
+                    lastMaxMana = Vitals.MaxMana;
+                    cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
+                }
+                manaText.Text = cachedManaText;
+            }
 
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
@@ -6160,14 +6203,20 @@ namespace Mag_ACClient.UI
                 if (!ShowPanelsDock && ActiveTab == HudPanelTab.Book)
                     CommitBookPageIfDirty();
                 dockPanel.Visible = ShowPanelsDock;
-                SyncInventoryElements();
-                SyncBookElements();
+                if (ShowPanelsDock)
+                {
+                    if (ActiveTab == HudPanelTab.Inventory)
+                        SyncInventoryElements();
+                    else if (ActiveTab == HudPanelTab.Book)
+                        SyncBookElements();
+                }
             }
             if (mapPanel != null)
             {
                 if (panelsBody == null)
                     mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
-                SyncTreasureMapElements();
+                if (ShowPanelsDock && ActiveTab == HudPanelTab.Map)
+                    SyncTreasureMapElements();
             }
 
             SyncExamineElements();
@@ -6756,6 +6805,7 @@ namespace Mag_ACClient.UI
             if (dragEl == null)
                 return;
 
+            UiElement.MarkItemSlotDirty(slot);
             dragEl.Visible = true;
             if (dragEl.HasState(state))
                 dragEl.SetState(state);
@@ -11502,23 +11552,23 @@ namespace Mag_ACClient.UI
             var end = Math.Max(0, activeTab.Lines.Count - activeTab.ScrollOffset);
 
             // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
-            var visible = new List<(ChatEntry Entry, int Height)>();
+            visibleChatScratch.Clear();
             var usedH = 0;
             for (var i = end - 1; i >= 0; i--)
             {
                 var entry = activeTab.Lines[i];
                 var h = Math.Max(lineH, font.Measure(entry.Text, maxW).Height);
-                if (visible.Count > 0 && usedH + h > availableH)
+                if (visibleChatScratch.Count > 0 && usedH + h > availableH)
                     break;
-                visible.Add((entry, h));
+                visibleChatScratch.Add((entry, h));
                 usedH += h;
             }
 
             var y = logTop;
             var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, Math.Max(0, el.Bounds.Bottom - logTop)));
-            for (var i = visible.Count - 1; i >= 0; i--)
+            for (var i = visibleChatScratch.Count - 1; i >= 0; i--)
             {
-                var (entry, h) = visible[i];
+                var (entry, h) = visibleChatScratch[i];
                 font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip);
                 if (!string.IsNullOrEmpty(entry.TellTarget))
                 {

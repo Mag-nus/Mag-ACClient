@@ -42,6 +42,7 @@ namespace Mag_ACClient
         }
 
         private readonly Dictionary<uint, Tracked> tracked = new Dictionary<uint, Tracked>();
+        private readonly HashSet<uint> seenScratch = new HashSet<uint>();
 
         public IEnumerable<AnimatedObject> RootObjects
         {
@@ -166,7 +167,8 @@ namespace Mag_ACClient
         /// </summary>
         public void Sync(IEnumerable<KnownObject> objects, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots = null, float interpolationAlpha = 1f)
         {
-            var seen = new HashSet<uint>();
+            var seen = seenScratch;
+            seen.Clear();
             foreach (var obj in objects)
             {
                 if (obj.Physics.SetupId is not uint setupId || setupId == 0)

@@ -24,7 +24,7 @@ namespace ACE.DatLoader
 
         public DatDatabaseHeader Header { get; } = new DatDatabaseHeader();
 
-        public DatDirectory RootDirectory { get; }
+        public DatDirectory RootDirectory { get; private set; }
 
         public Dictionary<uint, DatFile> AllFiles { get; } = new Dictionary<uint, DatFile>();
 
@@ -67,6 +67,14 @@ namespace ACE.DatLoader
         }
 
         /// <summary>
+        /// Releases the parsed B-tree directory node graph after <see cref="AllFiles"/> has been populated.
+        /// </summary>
+        public void ReleaseDirectoryTree()
+        {
+            RootDirectory = null;
+        }
+
+        /// <summary>
         /// Clears the in-memory parsed record cache when it exceeds <paramref name="maxEntries"/> (or unconditionally when 0).
         /// </summary>
         public int TrimFileCache(int maxEntries = 0)
@@ -103,6 +111,26 @@ namespace ACE.DatLoader
             // Store this object in the FileCache
             obj = (T)FileCache.GetOrAdd(fileId, obj);
 
+            return obj;
+        }
+
+        /// <summary>
+        /// Reads and unpacks a file from the dat without inserting it into <see cref="FileCache"/> (returns an already-cached entry if present).
+        /// Use for large one-shot payloads such as textures that callers cache in decoded or GPU form.
+        /// </summary>
+        public T ReadFromDatUncached<T>(uint fileId) where T : FileType, new()
+        {
+            if (FileCache.TryGetValue(fileId, out FileType result))
+                return (T)result;
+
+            var datReader = GetReaderForFile(fileId);
+            var obj = new T();
+            if (datReader != null)
+            {
+                using (var memoryStream = new MemoryStream(datReader.Buffer))
+                using (var reader = new BinaryReader(memoryStream))
+                    obj.Unpack(reader);
+            }
             return obj;
         }
 

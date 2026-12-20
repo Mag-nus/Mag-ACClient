@@ -54,6 +54,8 @@ void main()
         public int TextureCount => textures.Count;
         public int CompositeIconCount => compositeIcons.Count;
         public int ReplaceBlackTextureCount => replaceBlackTextures.Count;
+        public int LastFrameBatches { get; private set; }
+        public int LastFrameQuads { get; private set; }
         private readonly List<(uint Texture, UiRect Scissor, byte BlitMode, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, byte, int, int, int)>(64);
 
         public UiLayer(GL gl)
@@ -250,6 +252,8 @@ void main()
                 gl.DrawArrays(PrimitiveType.Triangles, first, (uint)count);
             }
 
+            LastFrameQuads = drawList.Quads.Count;
+            LastFrameBatches = batches.Count;
             gl.Disable(EnableCap.ScissorTest);
             gl.Disable(EnableCap.Blend);
             gl.Enable(EnableCap.DepthTest);
