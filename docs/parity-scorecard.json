@@ -81,9 +81,18 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "docs/Mag-ACClient-comparison-harness.md EoR Holtburg captures (94-100% within 24)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "Sky.c", "CSkyDesc.c", "LScape.c", "GameTime.c", "CLandSurf.c", "CTexMerge.c",
+          "Render.c", "D3DPolyRender.c", "CGfxObj.c", "CSurface.c", "CMaterial.c"
+        ],
+        "methodsAudited": 278
+      },
+      "evidence": "White-box 100% method-coverage pass (278/278 behavioral methods across 11 sky/terrain/pipeline modules): retail 2-pass lit+fogged building/env detail equation with runtime BuildingDetailTextures toggle and separate TerrainDesc[2] EnvironmentDetailTiling, stock EoR LandscapeDetailTextures=false default & runtime toggle with retail 0.85 post-light single-pass blend equation, weather default ON & wired to !DisableMostWeatherEffects, after-sky weather gated to outside viewer, negative sky UV scroll wrap, retail surface.Diffuse/Emissive precedence & Base1ClipMap ONE/INVSRCALPHA blend, removed non-retail BlackKey & SurfaceType.Luminous override, 5-entry ImageShift[5], CreatureMode exact 0.30 ambient (no sun-boost inflation), headless Holtburg day/rain/dawn GPU verification, and 44/44 Assets.Tests + 90/90 UI.Tests",
       "gaps": [
-        "Verify water rendering/shorelines, weather layers, dynamic lighting, and building interior visibility from outside."
+        "Deferred P1/P2: LScape m_override_enabled fog/ambient lerp, animated weather Setup particle scripts (0x02000BA6 etc.), adaptive Render::CalcDegLevel, MultiPassAlpha soft clipmap pass, and live side-by-side EoR Holtburg verification."
       ]
     },
     {
@@ -92,10 +101,17 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "Slice 1C: GameTime sync (ClientConnection.ServerTime + SkyState.ComputeDayGroupAndPhase), /day PersistentAtDay lighting override with live fog, CullFace(Back), BlackKey fix, rain-cloud transparency, UV scroll preservation, unit tests",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "Sky.c", "CSkyDesc.c", "LScape.c", "GameTime.c"
+        ],
+        "methodsAudited": 78
+      },
+      "evidence": "White-box 100% method-coverage pass (78/78 behavioral methods across Sky/CSkyDesc/LScape/GameTime): SkyDesc::GetLighting/GetWorldFog/CalcPresentDayGroup verified exact match, surface.Emissive > 0 precedence verified against D3DPolyRender::RenderMeshSubset, negative UV velocity wrap, live weather option sync, stale retainedIndoorFog clear when fog disabled, and headless Holtburg night/dawn GPU renders verified",
       "gaps": [
-        "Sky object scripts and dynamic entity point lights at night (deferred to Slice 1D).",
-        "Needs in-game visual verification by user across day/night transitions."
+        "Deferred P1/P2: GameTime calendar/season string APIs, SkyDesc tick_size/light_tick_size cadence, weather Setup particle scripts, and live day/night transition check."
       ]
     },
     {
@@ -104,10 +120,17 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "Slice 1C: PortalVisibility (PView::ConstructView/ClipPortals/OtherPortalClip), SeenOutside outside-portal depth stamp + Z clear before PVS-filtered indoor entities/particles, outdoor block eviction on enclosed indoorOnly, PVS-scoped point lights + viewer light, retained indoor fog, unit tests + 00660100/A9B40100 smoke screenshots",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "CEnvCell.c", "CEnvironment.c", "CLandBlock.c", "CObjCell.c", "PView.c", "SmartBox.c"
+        ],
+        "methodsAudited": 240
+      },
+      "evidence": "White-box 100% method-coverage pass (240/240 behavioral methods across 6 EnvCell/PView/SmartBox modules): conditional SeenOutside Z-clear + ±12 cell-boundary dummy portal skip, PView per-portal expandedPortals fix (eliminating entry-portal re-expansion drop), removed hardcoded 192m building portal cap, shared 8-light D3DLIGHT_POINT hardware budget for unbaked indoor meshes (dynamic + nearest PVS static lights), baked EnvCell skips surface.Emissive, indoor StaticObjects excluded from environment detail texture, viewer light +2m Z offset gated on player != null, 44/44 Assets.Tests, and dungeon 00660100 GPU render verified",
       "gaps": [
-        "Dynamic entity point lights (torches/spells on animated entities, Slice 1D).",
-        "Needs in-game visual walkthrough across SeenOutside buildings and multi-room dungeons."
+        "Deferred P1: exact convex-polygon PView clipping + AdjustDrawList/AdjustCellPlace topological reorder, cross-cell shadow objects (CObjCell::add_shadow_object / CEnvCell::calc_clip_planes), async CEnvCell::PreFetchCells, and live multi-room walkthrough."
       ]
     },
     {

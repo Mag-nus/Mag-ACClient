@@ -74,12 +74,18 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("I", parsed.GetKeyBinding("MoveForward", 0, "W"));
 
             parsed.ApplyMouseTurningDefaults();
+            Assert.IsFalse(parsed.LandscapeDetailTextures, "Stock EoR defaults LandscapeDetailTextures off.");
+            Assert.IsTrue(parsed.BuildingDetailTextures);
             Assert.AreEqual(0.95f, parsed.CameraStiffness, 1e-3f);
             Assert.AreEqual(50f, parsed.CameraAdjustmentSpeed, 1e-3f);
             Assert.AreEqual(0.7f, parsed.MouseLookSensitivity, 1e-3f);
             Assert.IsFalse(parsed.AlignCameraToSlope);
             Assert.IsTrue(parsed.InvertMouseY);
             Assert.IsTrue(parsed.TurnWithTheMouse);
+
+            parsed.LandscapeDetailTextures = true;
+            parsed.ResetConfigDefaults();
+            Assert.IsFalse(parsed.LandscapeDetailTextures, "ResetConfigDefaults must keep LandscapeDetailTextures off for stock EoR.");
         }
 
         [TestMethod]

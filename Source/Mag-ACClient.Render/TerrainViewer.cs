@@ -74,6 +74,11 @@ namespace Mag_ACClient.Render
         public bool LandscapeDetail;
 
         /// <summary>
+        /// Draws the retail building and environment multiplicative detail texture (0x05001787) on buildings and EnvCell structures.
+        /// </summary>
+        public bool BuildingDetail = true;
+
+        /// <summary>
         /// The landscape texture detail setting: 0 Full, 1 half, 2 quarter, 3 sixteenth of the region's merge size.
         /// </summary>
         public int TextureDetail;
@@ -107,7 +112,7 @@ namespace Mag_ACClient.Render
         /// <summary>
         /// The client's weather effects option (off when the character has Disable Most Weather Effects): the sky's weather objects are only drawn when it is on.
         /// </summary>
-        public bool Weather;
+        public bool Weather = true;
 
         /// <summary>
         /// Debugging: draws only the sky pieces with these indexes (of those that pass the weather test).
@@ -312,6 +317,9 @@ namespace Mag_ACClient.Render
         public void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null) =>
             viewer.UpdateSky(dayGroup, timeOfDay, lightingTimeOfDay);
 
+        public void SetWeatherEnabled(bool enabled) =>
+            viewer.SetWeatherEnabled(enabled);
+
         public void PlaySoundWave(uint waveId, float volume = 1f, Vector3? position = null) =>
             viewer.PlaySoundWave(waveId, volume, position);
 
@@ -399,16 +407,16 @@ out vec4 oColor;
 
 void main()
 {
-    vec3 color = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r)).rgb;
+    vec3 lit = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r)).rgb * vLight;
 
-    // The detail texture is alpha blended over the ground and fades out between 10 m and 50 m from the camera.
+    // Retail single-pass detail (TEXOP_PREMODULATE + TEXOP_BLENDCURRENTALPHA): blends unlit detail over lit terrain with 0.85 fade cap between 10 m and 50 m.
     if (uDetailEnabled)
     {
         vec4 detail = texture(uDetail, vUv * uDetailTiling);
-        color = mix(color, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0));
+        lit = mix(lit, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0) * 0.85);
     }
 
-    oColor = vec4(mix(uFogColor, color * vLight, vFog), 1.0);
+    oColor = vec4(mix(uFogColor, lit, vFog), 1.0);
 }";
         private readonly TerrainViewerOptions options;
 
@@ -764,7 +772,7 @@ void main()
                     indoorOrigin = StreamIndoorCell(initialCell);
 
                 StreamTerrainAndObjects(options.BlockX, options.BlockY, (initialCell & 0xFFFF) >= 0x0100);
-                if (!indoorOnly && options.Sky.FogEnabled && options.Sky.FogEnd > 0f)
+                if (!indoorOnly && (!options.Sky.FogEnabled || options.Sky.FogEnd > 0f))
                     retainedIndoorFog = options.Sky;
                 var loaded = clock.ElapsedMilliseconds;
                 if (objectLayer != null)
@@ -1295,10 +1303,15 @@ void main()
 
             if (options.Objects)
             {
-                objectLayer = new ObjectLayer(gl, options.Trilinear);
+                objectLayer = new ObjectLayer(gl, options.Trilinear)
+                {
+                    BuildingDetailEnabled = options.BuildingDetail
+                };
                 objectLayer.SetObjectBuilder(objectBuilder);
                 if (textures.BuildingDetail != null)
                     objectLayer.SetDetailTexture(textures.BuildingDetailWidth, textures.BuildingDetailHeight, textures.BuildingDetail, textures.BuildingDetailTiling);
+                if (textures.EnvironmentDetail != null)
+                    objectLayer.SetEnvironmentDetailTexture(textures.EnvironmentDetailWidth, textures.EnvironmentDetailHeight, textures.EnvironmentDetail, textures.EnvironmentDetailTiling);
             }
 
             if (options.ScreenshotPath == null)
@@ -2298,11 +2311,21 @@ void main()
                 return;
 
             options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
-            if (!indoorOnly && options.Sky.FogEnabled && options.Sky.FogEnd > 0f)
+            if (!indoorOnly && (!options.Sky.FogEnabled || options.Sky.FogEnd > 0f))
                 retainedIndoorFog = options.Sky;
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
                 RebuildSkyObjects(dayGroup, timeOfDay);
             UpdateClearColor();
+        }
+
+        internal void SetWeatherEnabled(bool enabled)
+        {
+            if (options.Weather == enabled)
+                return;
+
+            options.Weather = enabled;
+            if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
         }
 
         private void RebuildSkyObjects(int dayGroup, float timeOfDay)
@@ -2396,7 +2419,11 @@ void main()
             }
 
             options.GameFovDegrees = prefs.FieldOfView;
-            options.LandscapeDetail = prefs.LandscapeDetailTextures;
+            options.LandscapeDetail = prefs.LandscapeDetailTextures && (options.Features?.LandscapeDetailTextures ?? false);
+            hasDetail = options.LandscapeDetail && detailTexture != 0;
+            options.BuildingDetail = prefs.BuildingDetailTextures;
+            if (objectLayer != null)
+                objectLayer.BuildingDetailEnabled = options.BuildingDetail;
             runByDefault = prefs.RunByDefault;
             if (options.Hud != null)
             {
@@ -3095,22 +3122,36 @@ void main()
                             skipBuildingCells = skipBuildingCellsScratch;
                         }
 
-                        // Draw outdoor static shells before building portal interiors, then dynamic objects, translucency, particles, and after-sky weather last so rain/snow overlays everything outdoors.
+                        // Draw outdoor static shells before building portal interiors, then dynamic objects, translucency, particles, and after-sky weather (only when the viewer is outside).
                         objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
-                        objectLayer?.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos);
+                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos);
                         objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         if (allEmitters != null)
                             objectLayer?.RenderParticles(allEmitters, viewProjection, Vector3.Zero, options.Sky, false, outdoorParticleFilter, cameraOrigin: renderOrigin);
-                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
+                        if (viewerIndoorScene == null)
+                            objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
+
+                        if (viewerIndoorScene != null)
+                        {
+                            // Clear Z only when an outdoor building portal drew or the interior has explicit non-dummy doorway/window outside portals, preserving foreground outdoor depth on open-air SeenOutside balconies/courtyards.
+                            var hasNonDummyOutsidePortal = false;
+                            if (indoorVis != null)
+                                for (var i = 0; i < indoorVis.VisibleOutsidePortals.Count; i++)
+                                    if (!indoorVis.VisibleOutsidePortals[i].Portal.IsCellBoundaryDummy)
+                                    {
+                                        hasNonDummyOutsidePortal = true;
+                                        break;
+                                    }
+
+                            if (outdoorBuildingPortalsDrawn || hasNonDummyOutsidePortal)
+                                gl.Clear(ClearBufferMask.DepthBufferBit);
+
+                            objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
+                        }
                     }
-
-                    if (viewerIndoorScene != null)
+                    else if (viewerIndoorScene != null)
                     {
-                        // Retail PView::DrawCells: when standing inside a SeenOutside building, clear Z before stamping outside portals and drawing the viewer's own rooms so terrain never covers basements.
-                        if (renderOutdoor)
-                            gl.Clear(ClearBufferMask.DepthBufferBit);
-
                         objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
                     }
                 }

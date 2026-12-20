@@ -165,6 +165,7 @@ namespace Mag_ACClient
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
+        private bool lastWeatherEnabled = true;
         private bool? localDayOverride;
         private double inWorldSeconds;
         private double lastFrameDt = 1.0 / 60.0;
@@ -699,6 +700,7 @@ namespace Mag_ACClient
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
+            lastWeatherEnabled = true;
             localDayOverride = null;
             if (hud != null && hud.Journal.Dirty)
                 hud.Journal.SaveToFile();
@@ -829,6 +831,7 @@ namespace Mag_ACClient
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
+            lastWeatherEnabled = true;
             localDayOverride = preferences != null && preferences.GetString("Render", "PersistentAtDay", null) != null
                 ? preferences.PersistentAtDay
                 : null;
@@ -2004,6 +2007,13 @@ namespace Mag_ACClient
 
             var firstSync = lastSkyDayGroup < 0;
             var persistentAtDay = localDayOverride ?? client.Character.HasOption(CharacterOptions2.PersistentAtDay);
+            var weatherEnabled = !client.Character.HasOption(CharacterOptions1.DisableMostWeatherEffects);
+            if (force || firstSync || weatherEnabled != lastWeatherEnabled)
+            {
+                lastWeatherEnabled = weatherEnabled;
+                ctx.SetWeatherEnabled(weatherEnabled);
+            }
+
             var serverTime = client.Session.Connection.ServerTime;
             if (!force && !(firstSync && serverTime.HasValue) && lastSkySyncSeconds >= 0.0 && persistentAtDay == lastPersistentAtDay && inWorldSeconds - lastSkySyncSeconds < 0.5)
                 return;

@@ -32,11 +32,6 @@ namespace Mag_ACClient.Assets
         public SurfaceType Flags;
 
         /// <summary>
-        /// An alpha-blended surface whose texture has no alpha of its own (all texels opaque): black stands for the transparent part, as in the star layer of the sky.
-        /// </summary>
-        public bool BlackKey;
-
-        /// <summary>
         /// True for paletted textures (P8/INDEX16), which retail alpha-tests at 100/255 instead of 200/255.
         /// </summary>
         public bool Paletted;
@@ -105,9 +100,14 @@ namespace Mag_ACClient.Assets
         public bool Indoor;
 
         /// <summary>
-        /// True for building shells and EnvCell geometry eligible for retail multiplicative detail texturing (0x05001787).
+        /// True for exterior building shells eligible for retail building detail texturing (TerrainDesc[1], 0x05001787).
         /// </summary>
         public bool IsBuilding;
+
+        /// <summary>
+        /// True for EnvCell wall/floor/ceiling geometry eligible for retail environment detail texturing (TerrainDesc[2], 0x05001787).
+        /// </summary>
+        public bool IsEnvCell;
 
         /// <summary>
         /// True when the polygon's Stippling bit (or SurfaceType.Stippled) enables tiled UV wrapping (D3DTADDRESS_WRAP); false uses CLAMP_TO_EDGE.
@@ -613,13 +613,15 @@ namespace Mag_ACClient.Assets
                 Origin = geomOrigin + cell.Position.Origin
             };
 
-            var groups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
-            AddEnvCellGeometry(groups, cell, geomOrigin, cellData.Portals);
+            var envGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
+            AddEnvCellGeometry(envGroups, cell, geomOrigin, cellData.Portals);
 
+            // Retail DrawEnvCell enables environment detail only for EnvCell structure geometry, resetting curr_detail_surface before StaticObjects (DrawPartCell).
+            var staticGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             foreach (var stab in cell.StaticObjects)
-                AddObject(groups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
+                AddObject(staticGroups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
 
-            foreach (var ((surfaceId, tiled), vertices) in groups)
+            foreach (var ((surfaceId, tiled), vertices) in envGroups)
             {
                 var surface = GetSurface(surfaceId);
                 cellData.Draws.Add(new ObjectDraw
@@ -627,7 +629,19 @@ namespace Mag_ACClient.Assets
                     Surface = surface,
                     Vertices = vertices.ToArray(),
                     Indoor = true,
-                    IsBuilding = true,
+                    IsEnvCell = true,
+                    Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
+                });
+            }
+
+            foreach (var ((surfaceId, tiled), vertices) in staticGroups)
+            {
+                var surface = GetSurface(surfaceId);
+                cellData.Draws.Add(new ObjectDraw
+                {
+                    Surface = surface,
+                    Vertices = vertices.ToArray(),
+                    Indoor = true,
                     Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
                 });
             }
@@ -897,9 +911,21 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     var verts = new Vector3[poly.VertexIds.Count];
+                    var allPosX = true;
+                    var allNegX = true;
+                    var allPosY = true;
+                    var allNegY = true;
                     for (var v = 0; v < poly.VertexIds.Count; v++)
                     {
                         var localPt = cellStruct.VertexArray.Vertices[(ushort)poly.VertexIds[v]].Origin;
+                        if (localPt.X != 12f)
+                            allPosX = false;
+                        if (localPt.X != -12f)
+                            allNegX = false;
+                        if (localPt.Y != 12f)
+                            allPosY = false;
+                        if (localPt.Y != -12f)
+                            allNegY = false;
                         verts[v] = Vector3.Transform(localPt, frame.Orientation) + frame.Origin + blockOrigin;
                     }
 
@@ -913,6 +939,7 @@ namespace Mag_ACClient.Assets
                         OtherPortalIndex = cp.OtherPortalId == 0xFFFF ? -1 : cp.OtherPortalId,
                         ExactMatch = cp.ExactMatch,
                         OutgoingFromPositiveSide = (cp.Flags & PortalFlags.PortalSide) != 0,
+                        IsCellBoundaryDummy = allPosX || allNegX || allPosY || allNegY,
                         WorldVertices = verts,
                         PlaneNormal = normal,
                         PlaneD = d,
@@ -1567,11 +1594,15 @@ namespace Mag_ACClient.Assets
         {
             var surface = DatManager.PortalDat.ReadFromDat<Surface>(surfaceId);
             var texId = textureOverrideId ?? surface.OrigTextureId;
-            var result = new ObjectSurface { Id = surfaceId, Flags = surface.Type, Alpha = surface.Type.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
-            if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
+            var flags = surface.Type;
+            // Retail CSurface::InitEnd promotes any translucency > 0.0002 to SurfaceType.Translucent (0x10).
+            if (surface.Translucency > 0.0002f)
+                flags |= SurfaceType.Translucent;
+            var result = new ObjectSurface { Id = surfaceId, Flags = flags, Alpha = flags.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
+            if (flags.HasFlag(SurfaceType.Base1Image) || flags.HasFlag(SurfaceType.Base1ClipMap))
             {
                 var texture = TerrainBuilder.ReadTexture(texId);
-                var clipMap = surface.Type.HasFlag(SurfaceType.Base1ClipMap);
+                var clipMap = flags.HasFlag(SurfaceType.Base1ClipMap);
                 result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, paletteOverride, clipMap);
                 result.Width = texture.Width;
                 result.Height = texture.Height;
@@ -1584,21 +1615,7 @@ namespace Mag_ACClient.Assets
                 result.Width = result.Height = 1;
             }
 
-            result.Description = $"{surfaceId:X8} type {surface.Type} tex {texId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
-            // Only additive alpha surfaces with opaque textures use black-keying; non-additive alpha layers (such as night stars 0x010015EF) keep black texels opaque.
-            if (surface.Type.HasFlag(SurfaceType.Alpha) && surface.Type.HasFlag(SurfaceType.Additive) && !surface.Type.HasFlag(SurfaceType.Base1ClipMap) && result.Width > 1)
-            {
-                result.BlackKey = true;
-                for (var i = 3; i < result.Rgba.Length; i += 4)
-                {
-                    if (result.Rgba[i] != 255)
-                    {
-                        result.BlackKey = false;
-                        break;
-                    }
-                }
-            }
-
+            result.Description = $"{surfaceId:X8} type {flags} tex {texId:X8} pal {surface.OrigPaletteId:X8} color {surface.ColorValue:X8} transl {surface.Translucency} lum {surface.Luminosity} diff {surface.Diffuse}";
             result.Emissive = surface.Luminosity;
             result.Diffuse = surface.Diffuse;
             return result;

@@ -180,7 +180,7 @@ namespace Mag_ACClient.UI
 
         public bool LandscapeDetailTextures
         {
-            get => GetBool("Render", "LandscapeDetailTextures", true);
+            get => GetBool("Render", "LandscapeDetailTextures", false);
             set => SetBool("Render", "LandscapeDetailTextures", value);
         }
 
@@ -253,7 +253,7 @@ namespace Mag_ACClient.UI
             AlignCameraToSlope = true;
             FieldOfView = 90f;
             LandscapeDrawDistance = 8;
-            LandscapeDetailTextures = true;
+            LandscapeDetailTextures = false;
             BuildingDetailTextures = true;
             TextureFiltering = "Trilinear";
             MouseLookSensitivity = 0.55f;

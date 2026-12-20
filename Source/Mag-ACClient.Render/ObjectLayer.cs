@@ -64,10 +64,10 @@ uniform bool uUseSun;
 uniform bool uUseStaticLights;
 uniform int uDynamicLightCount;
 uniform int uLightCount;
-uniform vec3 uLightPos[32];
-uniform vec3 uLightColor[32];
-uniform float uLightIntensity[32];
-uniform float uLightFalloff[32];
+uniform vec3 uLightPos[8];
+uniform vec3 uLightColor[8];
+uniform float uLightIntensity[8];
+uniform float uLightFalloff[8];
 out float vFog;
 out vec3 vSun;
 out vec3 vBakedLight;
@@ -82,9 +82,10 @@ void main()
     vec3 normal = nlen > 1e-6 ? nraw / nlen : vec3(0.0, 0.0, 1.0);
     vSun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
 
-    // Hardware D3DLIGHT_POINT dynamic lights (viewer light + indoor spawned animated lights): range = falloff * 1.5, 1/dist attenuation, max(N.L, 0).
+    // Retail shared 8-light D3DLIGHT_POINT budget: baked EnvCells use dynamic slots only; unbaked indoor meshes also include static PVS lights up to 8 total.
     vDynLight = vec3(0.0);
-    for (int i = 0; i < uDynamicLightCount; i++)
+    int hwLightCount = uUseStaticLights ? uLightCount : uDynamicLightCount;
+    for (int i = 0; i < hwLightCount; i++)
     {
         vec3 delta = uLightPos[i] - world;
         float dist = length(delta);
@@ -97,29 +98,7 @@ void main()
         }
     }
 
-    // Baked static EnvCell vertex lights (no 8-light cap); dynamic/unbaked indoor meshes also evaluate PVS static lights with calc_point_light.
     vBakedLight = aBakedLight;
-    if (uUseStaticLights)
-    {
-        for (int i = uDynamicLightCount; i < uLightCount; i++)
-        {
-            vec3 delta = uLightPos[i] - world;
-            float dist = length(delta);
-            float range = uLightFalloff[i] * 1.3;
-            if (dist < range)
-            {
-                float ndotl = dist > 0.001 ? dot(normal, delta / dist) : 1.0;
-                float wrap = (ndotl + 0.5) / 1.5;
-                if (wrap > 0.0)
-                {
-                    float invD2 = dist > 1.0 ? 1.0 / (dist * dist) : 1.0;
-                    float s = (1.0 - dist / range) * uLightIntensity[i] * wrap * invD2;
-                    vBakedLight += min(uLightColor[i] * s, uLightColor[i]);
-                }
-            }
-        }
-    }
-
     vAmbient = uAmbient;
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
@@ -143,8 +122,6 @@ uniform vec3 uFogColor;
 uniform float uAlpha;
 uniform bool uClip;
 uniform float uAlphaTestRef;
-uniform bool uLuminous;
-uniform bool uBlackKey;
 uniform bool uFogEnabled;
 uniform float uEmissive;
 uniform float uDiffuse;
@@ -152,20 +129,21 @@ out vec4 oColor;
 void main()
 {
     vec4 texel = texture(uTexture, vUv);
-    if (uBlackKey)
-        texel.a = max(texel.r, max(texel.g, texel.b));
     if (uClip && texel.a < uAlphaTestRef)
         discard;
-    // Retail fixed-function material: emissive + baked static lights + ambient + diffuse * (sun + hardware dynamic lights).
-    vec3 light = uLuminous ? vec3(1.0) : clamp(vec3(uEmissive) + vBakedLight + vAmbient + uDiffuse * (vSun + vDynLight), 0.0, 1.0);
-    vec3 baseColor = texel.rgb * light;
-    // Retail Building/Environment detail pass (D3DBLEND_DESTCOLOR, D3DBLEND_INVSRCALPHA): dst * (detail.rgb + (1 - detail.a)).
+    // Retail fixed-function material: emissive + baked static lights + ambient + diffuse * (sun + hardware point lights).
+    vec3 light = clamp(vec3(uEmissive) + vBakedLight + vAmbient + uDiffuse * (vSun + vDynLight), 0.0, 1.0);
+    vec3 color = texel.rgb * light;
+    if (uFogEnabled)
+        color = mix(uFogColor, color, vFog);
+    // Retail 2-pass Building/Environment detail (D3DBLEND_DESTCOLOR, D3DBLEND_INVSRCALPHA) runs with FFLighting and FFFogEnable active.
     if (uDetailEnabled)
     {
         vec4 detail = texture(uDetail, vUv * uDetailTiling);
-        baseColor = clamp(baseColor * (detail.rgb + vec3(1.0 - detail.a)), 0.0, 1.0);
+        vec3 detailLit = detail.rgb * light;
+        vec3 detailSrc = uFogEnabled ? mix(uFogColor, detailLit, vFog) : detailLit;
+        color = clamp(color * (detailSrc + vec3(1.0 - detail.a)), 0.0, 1.0);
     }
-    vec3 color = uFogEnabled ? mix(uFogColor, baseColor, vFog) : baseColor;
     oColor = vec4(color, uAlpha * texel.a);
 }";
 
@@ -178,13 +156,13 @@ void main()
             public uint Texture;
             public SkyPiece Piece;
             public bool Indoor;
+            public bool IsEnvCell;
             public bool BaseBlend;
             public BlendingFactor BaseSrc;
             public BlendingFactor BaseDst;
             public bool BaseAlphaTest;
             public bool BaseDepthWrite;
             public bool HasAdditive;
-            public bool IsLuminous;
             public bool HasBakedLights;
             public bool UseDetail;
             public bool Tiled;
@@ -240,7 +218,7 @@ void main()
         private const float ViewerLightIntensity = 2.25f;
         private const float ViewerLightHeight = 2f;
         private const int MaxDynamicLights = 8;
-        private const int MaxShaderLights = 32;
+        private const int MaxShaderLights = 8;
         private const long TextureEvictDelayFrames = 180;
         private const int MaxTextureDeletesPerFrame = 8;
 
@@ -268,8 +246,6 @@ void main()
         private readonly int uAlphaLoc;
         private readonly int uClipLoc;
         private readonly int uAlphaTestRefLoc;
-        private readonly int uLuminousLoc;
-        private readonly int uBlackKeyLoc;
         private readonly int uFogEnabledLoc;
         private readonly int uEmissiveLoc;
         private readonly int uDiffuseLoc;
@@ -279,6 +255,12 @@ void main()
         private readonly int[] uLightFalloffLoc = new int[MaxShaderLights];
         private uint detailTexture;
         private float detailTiling = 4f;
+        private uint envDetailTexture;
+        private float envDetailTiling = 4f;
+        private uint boundDetailTexture;
+        private float boundDetailTiling;
+
+        public bool BuildingDetailEnabled { get; set; } = true;
         private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
         private readonly Dictionary<uint, UploadedIndoorCell> indoorCellCache = new Dictionary<uint, UploadedIndoorCell>();
@@ -1104,8 +1086,6 @@ void main()
             uAlphaLoc = gl.GetUniformLocation(program, "uAlpha");
             uClipLoc = gl.GetUniformLocation(program, "uClip");
             uAlphaTestRefLoc = gl.GetUniformLocation(program, "uAlphaTestRef");
-            uLuminousLoc = gl.GetUniformLocation(program, "uLuminous");
-            uBlackKeyLoc = gl.GetUniformLocation(program, "uBlackKey");
             uFogEnabledLoc = gl.GetUniformLocation(program, "uFogEnabled");
             uEmissiveLoc = gl.GetUniformLocation(program, "uEmissive");
             uDiffuseLoc = gl.GetUniformLocation(program, "uDiffuse");
@@ -1129,8 +1109,27 @@ void main()
                 return;
 
             detailTiling = tiling > 0f ? tiling : 4f;
-            detailTexture = gl.GenTexture();
-            gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+            detailTexture = UploadDetailTexture(width, height, rgba);
+        }
+
+        public void SetEnvironmentDetailTexture(int width, int height, byte[] rgba, float tiling)
+        {
+            if (envDetailTexture != 0)
+            {
+                gl.DeleteTexture(envDetailTexture);
+                envDetailTexture = 0;
+            }
+            if (rgba == null || width <= 0 || height <= 0)
+                return;
+
+            envDetailTiling = tiling > 0f ? tiling : 4f;
+            envDetailTexture = UploadDetailTexture(width, height, rgba);
+        }
+
+        private uint UploadDetailTexture(int width, int height, byte[] rgba)
+        {
+            var handle = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, handle);
             fixed (byte* p = rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
             gl.GenerateMipmap(TextureTarget.Texture2D);
@@ -1139,6 +1138,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
             SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
+            return handle;
         }
 
         public void Add(ObjectDraw draw) => Add(draw, null);
@@ -1271,7 +1271,7 @@ void main()
             {
                 if (!blend)
                 {
-                    src = BlendingFactor.SrcAlpha;
+                    src = BlendingFactor.One;
                     dst = BlendingFactor.OneMinusSrcAlpha;
                 }
                 blend = true;
@@ -1295,36 +1295,39 @@ void main()
                 Texture = texture,
                 Piece = piece,
                 Indoor = draw.Indoor,
+                IsEnvCell = draw.IsEnvCell,
                 BaseBlend = blend,
                 BaseSrc = src,
                 BaseDst = dst,
                 BaseAlphaTest = alphaTest,
                 BaseDepthWrite = alphaTest || !blend,
                 HasAdditive = hasAdditive,
-                IsLuminous = flags.HasFlag(SurfaceType.Luminous),
                 HasBakedLights = hasBaked,
-                UseDetail = (draw.IsBuilding || draw.Indoor) && !blend && !flags.HasFlag(SurfaceType.Luminous),
+                UseDetail = (draw.IsBuilding || draw.IsEnvCell) && !blend,
                 Tiled = draw.Tiled || flags.HasFlag(SurfaceType.Stippled),
                 AlphaTestRef = surface.Paletted ? 100f / 255f : 200f / 255f
             };
         }
 
         /// <summary>
-        /// Advances per-model sky texture UV scrolling using retail's wrap rule (subtract 1.0 from the step once total >= 1.0).
+        /// Advances per-model sky texture UV scrolling, wrapping both positive and negative velocities modulo 1.0.
         /// </summary>
         public void Update(float deltaTime)
         {
             foreach (var (modelId, velocity) in texVelocities)
             {
                 var total = texTotals[modelId];
-                var du = deltaTime * velocity.X;
-                var dv = deltaTime * velocity.Y;
-                if (total.X >= 1f)
-                    du -= 1f;
-                if (total.Y >= 1f)
-                    dv -= 1f;
-                texTotals[modelId] = new Vector2(total.X + du, total.Y + dv);
+                texTotals[modelId] = WrapSkyUvOffset(total, velocity, deltaTime);
             }
+        }
+
+        internal static Vector2 WrapSkyUvOffset(Vector2 total, Vector2 velocity, float deltaTime)
+        {
+            var x = total.X + deltaTime * velocity.X;
+            var y = total.Y + deltaTime * velocity.Y;
+            x -= MathF.Truncate(x);
+            y -= MathF.Truncate(y);
+            return new Vector2(x, y);
         }
 
         /// <summary>
@@ -1544,7 +1547,7 @@ void main()
 
             // Retail Frame::set_heading uses clockwise-from-North heading: positive heading rotates CW from above (-angle around +Z).
             var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -headingDegrees * (MathF.PI / 180f));
-            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>());
+            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>(), applySunAmbientBoost: false);
             gl.Enable(EnableCap.DepthTest);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
@@ -1594,7 +1597,7 @@ void main()
                 FogColor = Vector3.Zero
             };
 
-            Begin(viewProj, eyePos, portalSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>());
+            Begin(viewProj, eyePos, portalSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>(), applySunAmbientBoost: false);
             gl.Disable(EnableCap.CullFace);
             DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: false);
 
@@ -1647,12 +1650,12 @@ void main()
             foreach (var cell in uploadedIndoorCells.Values)
                 pvsLightScratch.AddRange(cell.Lights);
 
-            var viewerLightPos = (playerRelPos ?? Vector3.Zero) + new Vector3(0f, 0f, ViewerLightHeight);
+            var viewerLightPos = playerRelPos.HasValue ? playerRelPos.Value + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero;
             Func<uint, bool> pvsCellFilter = cellId => cellId == 0 || uploadedIndoorCells.ContainsKey(cellId);
             Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLightScratch, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: pvsCellFilter);
             var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY));
 
-            // Retail PView::DrawCells: after clearing depth for a SeenOutside interior, stamp visible outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
+            // Retail PView::DrawCells: stamp visible non-dummy outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
             if (!indoorOnly && visibility.VisibleOutsidePortals.Count > 0)
             {
                 gl.ColorMask(false, false, false, false);
@@ -1666,7 +1669,7 @@ void main()
 
                 foreach (var (cellId, portal, clipRect) in visibility.VisibleOutsidePortals)
                 {
-                    if (!uploadedIndoorCells.TryGetValue(cellId, out var cell) || !cell.PortalMeshes.TryGetValue(portal.PortalIndex, out var mesh))
+                    if (portal.IsCellBoundaryDummy || !uploadedIndoorCells.TryGetValue(cellId, out var cell) || !cell.PortalMeshes.TryGetValue(portal.PortalIndex, out var mesh))
                         continue;
 
                     ApplyScissor(clipRect, viewportW, viewportH);
@@ -1738,9 +1741,9 @@ void main()
 
         /// <summary>
         /// Draws exterior buildings' interior EnvCells strictly through their visible doorway/window portals using stencil masking and
-        /// retail's far-plane depth reset inside each visible opening, preventing coplanar z-fighting with exterior building shells and terrain.
+        /// retail's far-plane depth reset inside each visible opening, returning true when at least one building portal was drawn.
         /// </summary>
-        public void RenderOutdoorBuildingInteriors(
+        public bool RenderOutdoorBuildingInteriors(
             Matrix4x4 viewProjection,
             RenderOrigin cameraOrigin,
             SkyState sky,
@@ -1752,10 +1755,9 @@ void main()
             Vector3? playerRelPos = null)
         {
             if (uploadedBlockBuildings.Count == 0 || viewportW <= 0 || viewportH <= 0)
-                return;
+                return false;
 
             const float PlaneBand = 0.0002f;
-            const float MaxPortalDistanceSq = 192f * 192f;
 
             var fogState = indoorFog ?? sky;
             var indoorSky = new SkyState
@@ -1770,7 +1772,7 @@ void main()
                 FogEnabled = fogState.FogEnabled
             };
 
-            var viewerLightPos = (playerRelPos ?? Vector3.Zero) + new Vector3(0f, 0f, ViewerLightHeight);
+            var viewerLightPos = playerRelPos.HasValue ? playerRelPos.Value + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero;
 
             var stencilRef = 0;
             var usedStencil = false;
@@ -1787,8 +1789,6 @@ void main()
                 foreach (var (portal, vao, _, count) in block.Portals)
                 {
                     if (skipCells != null && skipCells.Contains(portal.OtherCellId))
-                        continue;
-                    if (Vector3.DistanceSquared(viewerInBlock, portal.Center) > MaxPortalDistanceSq)
                         continue;
 
                     var dist = Vector3.Dot(viewerInBlock, portal.PlaneNormal) + portal.PlaneD;
@@ -1961,6 +1961,8 @@ void main()
                 gl.ColorMask(true, true, true, true);
                 gl.DepthMask(true);
             }
+
+            return usedStencil;
         }
 
         private void ApplyScissor(in ScreenRect rect, int viewportW, int viewportH)
@@ -2047,7 +2049,7 @@ void main()
                     foreach (var draw in meshDraws)
                     {
                         draw.Indoor = obj.Indoor;
-                        DrawOne(draw, true, null, useDetailOverride: (obj.IsBuilding || obj.Indoor) && !draw.BaseBlend && !draw.IsLuminous);
+                        DrawOne(draw, true, null, useDetailOverride: obj.IsBuilding && !draw.BaseBlend);
                     }
                 }
             }
@@ -2067,7 +2069,7 @@ void main()
                     foreach (var draw in meshDraws)
                     {
                         draw.Indoor = obj.Indoor;
-                        DrawOne(draw, false, null, useDetailOverride: (obj.IsBuilding || obj.Indoor) && !draw.BaseBlend && !draw.IsLuminous);
+                        DrawOne(draw, false, null, useDetailOverride: obj.IsBuilding && !draw.BaseBlend);
                     }
                 }
             }
@@ -2132,12 +2134,14 @@ void main()
             return Matrix4x4.CreateScale(scale) * rot * Matrix4x4.CreateTranslation(origin);
         }
 
-        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null)
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null, bool applySunAmbientBoost = true)
         {
             cameraRelative = cameraOrigin.HasValue;
             renderOrigin = cameraOrigin ?? default;
             var shaderEye = cameraRelative ? Vector3.Zero : eye;
-            var ambient = indoorOnly ? new Vector3(0.2f) : sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f);
+            var ambient = indoorOnly
+                ? new Vector3(0.2f)
+                : (applySunAmbientBoost ? sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f) : sky.AmbientColor * sky.AmbientLevel);
             gl.UseProgram(program);
             gl.VertexAttrib3(3, 0f, 0f, 0f);
             gl.UniformMatrix4(uViewProjLoc, 1, false, (float*)&viewProjection);
@@ -2151,6 +2155,8 @@ void main()
             gl.Uniform1(uDetailLoc, 1);
             gl.Uniform1(uDetailTilingLoc, detailTiling);
             gl.Uniform1(uDetailEnabledLoc, 0);
+            boundDetailTexture = detailTexture;
+            boundDetailTiling = detailTiling;
             if (detailTexture != 0)
             {
                 gl.ActiveTexture(TextureUnit.Texture1);
@@ -2165,7 +2171,7 @@ void main()
             activeDynamicLightCount = 0;
             activeTotalLightCount = 0;
 
-            // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors uses hardware D3DLIGHT_POINT dynamic lights + baked/PVS static lights.
+            // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors shares an 8-light D3DLIGHT_POINT budget (dynamic lights first, then nearest static PVS lights for unbaked meshes).
             if (!skyPass && (indoorOnly || includeViewerLight || overrideLights != null))
             {
                 activeLightBuffer.Clear();
@@ -2173,7 +2179,7 @@ void main()
                 {
                     activeLightBuffer.Add(new PointLight
                     {
-                        Position = viewerLightOrigin ?? (shaderEye + new Vector3(0f, 0f, ViewerLightHeight)),
+                        Position = viewerLightOrigin ?? shaderEye,
                         Color = Vector3.One,
                         Intensity = ViewerLightIntensity,
                         Falloff = ViewerLightFalloff
@@ -2206,7 +2212,7 @@ void main()
 
                 activeDynamicLightCount = activeLightBuffer.Count;
 
-                // Append static PVS lights for unbaked indoor meshes (players, NPCs, doors, particles); baked EnvCell geometry skips these slots.
+                // Append nearest in-range static PVS lights into remaining hardware slots (up to 8 total) for unbaked indoor meshes.
                 var sourceLights = overrideLights ?? (indoorOnly ? pointLights : null);
                 var remaining = MaxShaderLights - activeDynamicLightCount;
                 if (remaining > 0 && sourceLights != null && sourceLights.Count > 0)
@@ -2217,7 +2223,7 @@ void main()
                         var l = sourceLights[i];
                         var relPos = cameraRelative ? renderOrigin.ToRelativeWorld(l.Position) : l.Position;
                         var distSq = Vector3.DistanceSquared(relPos, shaderEye);
-                        var maxRange = l.Falloff * 1.3f + 32f;
+                        var maxRange = l.Falloff * 1.5f + 32f;
                         if (distSq <= maxRange * maxRange)
                             lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
                     }
@@ -2621,19 +2627,42 @@ void main()
                 gl.Uniform2(uUvOffsetLoc, uvOffset.X, uvOffset.Y);
             }
 
+            var wantDetail = !skyMode && BuildingDetailEnabled && (useDetailOverride ?? draw.UseDetail);
+            var targetDetailTex = draw.IsEnvCell && envDetailTexture != 0 ? envDetailTexture : detailTexture;
+            var targetDetailTiling = draw.IsEnvCell && envDetailTexture != 0 ? envDetailTiling : detailTiling;
+            if (wantDetail && targetDetailTex != 0)
+            {
+                if (boundDetailTexture != targetDetailTex)
+                {
+                    gl.ActiveTexture(TextureUnit.Texture1);
+                    gl.BindTexture(TextureTarget.Texture2D, targetDetailTex);
+                    gl.ActiveTexture(TextureUnit.Texture0);
+                    boundDetailTexture = targetDetailTex;
+                }
+                if (boundDetailTiling != targetDetailTiling)
+                {
+                    gl.Uniform1(uDetailTilingLoc, targetDetailTiling);
+                    boundDetailTiling = targetDetailTiling;
+                }
+            }
+
+            // Retail D3DPolyRender::RenderMeshSubset: baked EnvCells skip surface luminosity, surface.Emissive > 0 overrides CMaterial.Emissive, and surface.Diffuse is ignored without CMaterial.
+            var emissive = draw.HasBakedLights
+                ? 0f
+                : (surface.Emissive > 0f ? surface.Emissive : (emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : 0f)));
+            var diffuse = diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : 1f);
+
             gl.Uniform1(uUseSunLoc, draw.Indoor ? 0 : 1);
             gl.Uniform1(uDynamicLightCountLoc, skyMode ? 0 : activeDynamicLightCount);
             gl.Uniform1(uLightCountLoc, skyMode ? 0 : activeTotalLightCount);
             gl.Uniform1(uUseStaticLightsLoc, !skyMode && draw.Indoor && !draw.HasBakedLights ? 1 : 0);
-            gl.Uniform1(uDetailEnabledLoc, !skyMode && (useDetailOverride ?? draw.UseDetail) && detailTexture != 0 ? 1 : 0);
-            gl.Uniform1(uBlackKeyLoc, surface.BlackKey ? 1 : 0);
+            gl.Uniform1(uDetailEnabledLoc, wantDetail && targetDetailTex != 0 ? 1 : 0);
             gl.Uniform1(uAlphaLoc, alpha);
             gl.Uniform1(uClipLoc, alphaTest ? 1 : 0);
             gl.Uniform1(uAlphaTestRefLoc, draw.AlphaTestRef);
             gl.Uniform1(uFogEnabledLoc, !skyMode && !draw.HasAdditive ? 1 : 0);
-            gl.Uniform1(uLuminousLoc, draw.IsLuminous ? 1 : 0);
-            gl.Uniform1(uEmissiveLoc, emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : surface.Emissive));
-            gl.Uniform1(uDiffuseLoc, diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : surface.Diffuse));
+            gl.Uniform1(uEmissiveLoc, emissive);
+            gl.Uniform1(uDiffuseLoc, diffuse);
             gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
             var wantWrap = draw.Tiled || (piece != null && piece.TexVelocity != Vector2.Zero);
             if (!textureWrap.TryGetValue(draw.Texture, out var isWrap) || isWrap != wantWrap)
@@ -2706,6 +2735,11 @@ void main()
             {
                 gl.DeleteTexture(detailTexture);
                 detailTexture = 0;
+            }
+            if (envDetailTexture != 0)
+            {
+                gl.DeleteTexture(envDetailTexture);
+                envDetailTexture = 0;
             }
 
             gl.DeleteProgram(program);

@@ -563,6 +563,121 @@ namespace Mag_ACClient.Assets.Tests
             Assert.IsTrue(tavern.Cells[0xA9B40162u].Draws.Exists(d => d.Tiled), "Stippled EnvCell walls/floors must wrap (Repeat).");
         }
 
+        [TestMethod]
+        public void PortalVisibility_ReenteringCellViaSecondPortal_TraversesPriorEntryPortalOutward()
+        {
+            // Camera at origin looking +Y; room A (0x0100) sees room B (0x0101) through wide near portal pA0 (y=2),
+            // and also sees room C (0x0102) through narrow side portal pA1 (y=3), which links back into B via pC0 (y=4).
+            // B's original entry portal pB0 points into room D (0x0103) (modeled as a distinct target for pB0 when entered from pB1).
+            // First arrival at B uses wide view via entryPortal=0 (skipping pB0); second arrival via entryPortal=1 has a smaller view
+            // strictly inside the first view and must still traverse pB0 to reach D.
+            var view = Matrix4x4.CreateLookAt(Vector3.Zero, Vector3.UnitY, Vector3.UnitZ);
+            var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 2f, 1f, 0.1f, 100f);
+            var viewProj = view * proj;
+
+            IndoorPortalPoly MakeQuadPortal(int portalIndex, ushort otherCell, int otherPortal, float x0, float x1, float y, float z0, float z1)
+            {
+                var verts = new[]
+                {
+                    new Vector3(x0, y, z0),
+                    new Vector3(x1, y, z0),
+                    new Vector3(x1, y, z1),
+                    new Vector3(x0, y, z1)
+                };
+                var (n, d, c) = PortalVisibility.ComputePortalPlane(verts);
+                return new IndoorPortalPoly
+                {
+                    PortalIndex = portalIndex,
+                    OtherCellIndex = otherCell,
+                    OtherPortalIndex = otherPortal,
+                    ExactMatch = true,
+                    OutgoingFromPositiveSide = Vector3.Dot(Vector3.Zero, n) + d >= 0f,
+                    WorldVertices = verts,
+                    PlaneNormal = n,
+                    PlaneD = d,
+                    Center = c
+                };
+            }
+
+            var scene = new IndoorScene
+            {
+                RootCellId = 0x00010100u,
+                BlockPrefix = 0x00010000u,
+                Cells =
+                {
+                    [0x00010100u] = new IndoorCellData
+                    {
+                        CellId = 0x00010100u,
+                        Portals =
+                        {
+                            MakeQuadPortal(0, 0x0101, 0, -2f, 2f, 2f, -2f, 2f),
+                            MakeQuadPortal(1, 0x0102, 0, -1f, 1f, 3f, -1f, 1f)
+                        }
+                    },
+                    [0x00010101u] = new IndoorCellData
+                    {
+                        CellId = 0x00010101u,
+                        Portals =
+                        {
+                            MakeQuadPortal(0, 0x0103, 0, -0.5f, 0.5f, 5f, -0.5f, 0.5f)
+                        }
+                    },
+                    [0x00010102u] = new IndoorCellData
+                    {
+                        CellId = 0x00010102u,
+                        Portals =
+                        {
+                            MakeQuadPortal(1, 0x0101, 1, -0.8f, 0.8f, 4f, -0.8f, 0.8f)
+                        }
+                    },
+                    [0x00010103u] = new IndoorCellData { CellId = 0x00010103u }
+                }
+            };
+
+            var vis = PortalVisibility.Compute(scene, Vector3.Zero, in viewProj);
+            Assert.IsTrue(vis.ContainsCell(0x00010101u), "Expected cell B to be visible.");
+            Assert.IsTrue(vis.ContainsCell(0x00010102u), "Expected cell C to be visible.");
+            Assert.IsTrue(vis.ContainsCell(0x00010103u), "Expected re-entry into B through portal 1 to traverse prior entry portal 0 into cell D.");
+        }
+
+        [TestMethod]
+        public void TerrainBuilder_FiveEntryTextureShiftsAndEnvironmentDetail_AndIndoorStaticPropsSkipEnvDetail()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not present in workspace.");
+
+            DatManager.Initialize(dats, keepOpen: true, loadCell: true);
+            var terrain = new TerrainBuilder { TextureDetail = 4 };
+            Assert.AreEqual(8, terrain.MergeSize, "5th ImageShift entry (8) should clamp merged size to minimum 8.");
+            terrain.TextureDetail = 0;
+
+            var textures = terrain.GetTextures();
+            Assert.IsNotNull(textures.EnvironmentDetail);
+            Assert.AreEqual(4f, textures.EnvironmentDetailTiling, 1e-4f);
+
+            var objects = new ObjectBuilder(terrain);
+            var buildings = objects.BuildBlockBuildings(0xA9, 0xB4, localToBlock: true);
+            Assert.IsNotNull(buildings);
+            var hasEnvCellDraw = false;
+            var hasStaticPropDraw = false;
+            var hasIndoorDynamic = false;
+            foreach (var c in buildings.Cells.Values)
+            {
+                if (c.Draws.Exists(d => d.IsEnvCell && !d.IsBuilding))
+                    hasEnvCellDraw = true;
+                if (c.Draws.Exists(d => !d.IsEnvCell && !d.IsBuilding))
+                    hasStaticPropDraw = true;
+                foreach (var dyn in c.DynamicObjects)
+                {
+                    hasIndoorDynamic = true;
+                    Assert.IsFalse(dyn.IsBuilding, "Indoor StaticObjects DynamicObjects must not carry IsBuilding detail flag.");
+                }
+            }
+            Assert.IsTrue(hasEnvCellDraw, "Expected EnvCell geometry marked IsEnvCell.");
+            Assert.IsTrue(hasStaticPropDraw || hasIndoorDynamic, "Expected indoor StaticObjects draws or dynamic props without IsEnvCell/IsBuilding detail flags.");
+        }
+
         private static RegionDesc MakeTestRegion(int dayGroups, float dayLength, uint zeroYear, double zeroTimeOfYear, uint daysPerYear)
         {
             var region = new RegionDesc

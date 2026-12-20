@@ -73,6 +73,11 @@ namespace Mag_ACClient.Assets
         /// True when PortalFlags.PortalSide (bit 1) is set: outgoing when the viewer lies on the positive side of the polygon plane.
         /// </summary>
         public bool OutgoingFromPositiveSide;
+
+        /// <summary>
+        /// True when all cell-local vertices lie on a ±12 m cell boundary plane (skipped by retail D3DPolyRender::DrawPortalPolyInternal).
+        /// </summary>
+        public bool IsCellBoundaryDummy;
         public Vector3[] WorldVertices;
         public Vector3 PlaneNormal;
         public float PlaneD;
@@ -243,7 +248,7 @@ namespace Mag_ACClient.Assets
             var result = new PortalVisibilityResult();
             var cellOrder = new List<uint>();
             var cellViews = new Dictionary<uint, ScreenRect>();
-            var expandedViews = new Dictionary<uint, ScreenRect>();
+            var expandedPortals = new Dictionary<(uint CellId, int PortalIndex), ScreenRect>();
             var pending = new PriorityQueue<(uint CellId, int EntryPortal, ScreenRect View, int Depth), (float DistSq, int Seq)>();
             var seq = 0;
 
@@ -256,11 +261,6 @@ namespace Mag_ACClient.Assets
                 var (cellId, entryPortal, view, depth) = pending.Dequeue();
                 if (depth >= MaxTraversalDepth || !cells.TryGetValue(cellId, out var cell))
                     continue;
-
-                if (expandedViews.TryGetValue(cellId, out var prevExpanded) && prevExpanded.Contains(view))
-                    continue;
-
-                expandedViews[cellId] = prevExpanded.IsEmpty ? view : prevExpanded.Union(view);
 
                 foreach (var portal in cell.Portals)
                 {
@@ -311,6 +311,12 @@ namespace Mag_ACClient.Assets
                         }
                     }
 
+                    // Track expanded views per outgoing portal so re-entering a cell via another portal still traverses its prior entry portal outward.
+                    var portalKey = (cellId, portal.PortalIndex);
+                    if (expandedPortals.TryGetValue(portalKey, out var prevPortalClip) && prevPortalClip.Contains(clipped))
+                        continue;
+                    expandedPortals[portalKey] = prevPortalClip.IsEmpty ? clipped : prevPortalClip.Union(clipped);
+
                     if (!cellViews.TryGetValue(otherCellId, out var existing))
                     {
                         cellOrder.Add(otherCellId);
@@ -322,11 +328,8 @@ namespace Mag_ACClient.Assets
                         cellViews[otherCellId] = united;
                     }
 
-                    if (!expandedViews.TryGetValue(otherCellId, out var otherExpanded) || !otherExpanded.Contains(clipped))
-                    {
-                        var portalDistSq = Vector3.DistanceSquared(eye, portal.Center);
-                        pending.Enqueue((otherCellId, portal.OtherPortalIndex, clipped, depth + 1), (portalDistSq, seq++));
-                    }
+                    var portalDistSq = Vector3.DistanceSquared(eye, portal.Center);
+                    pending.Enqueue((otherCellId, portal.OtherPortalIndex, clipped, depth + 1), (portalDistSq, seq++));
                 }
             }
 

@@ -54,12 +54,20 @@ namespace Mag_ACClient.Assets
         public float DetailTiling;
 
         /// <summary>
-        /// Retail Building/Environment multiplicative detail texture (TerrainDesc[1]/[2], 0x05001787, tiling 4 in EoR).
+        /// Retail Building multiplicative detail texture (TerrainDesc[1], 0x05001787, tiling 4 in EoR).
         /// </summary>
         public byte[] BuildingDetail;
         public int BuildingDetailWidth;
         public int BuildingDetailHeight;
         public float BuildingDetailTiling;
+
+        /// <summary>
+        /// Retail Environment (EnvCell) multiplicative detail texture (TerrainDesc[2], 0x05001787, tiling 4 in EoR).
+        /// </summary>
+        public byte[] EnvironmentDetail;
+        public int EnvironmentDetailWidth;
+        public int EnvironmentDetailHeight;
+        public float EnvironmentDetailTiling;
     }
     /// <summary>
     /// The sides of a block that face a block of finer detail, which the block's edge is stitched to.
@@ -162,6 +170,27 @@ namespace Mag_ACClient.Assets
                     textures.BuildingDetailHeight = texture.Height;
                     textures.BuildingDetailTiling = bldDetail.DetailTexTiling > 0 ? bldDetail.DetailTexTiling : 4f;
                 }
+
+                var envDetail = texMerge.TerrainDesc.Count > 2 ? texMerge.TerrainDesc[2].TerrainTex : bldDetail;
+                if (envDetail.DetailTexGID == 0)
+                    envDetail = bldDetail;
+                if (envDetail.DetailTexGID != 0)
+                {
+                    if (envDetail.DetailTexGID == bldDetail.DetailTexGID && textures.BuildingDetail != null)
+                    {
+                        textures.EnvironmentDetail = textures.BuildingDetail;
+                        textures.EnvironmentDetailWidth = textures.BuildingDetailWidth;
+                        textures.EnvironmentDetailHeight = textures.BuildingDetailHeight;
+                    }
+                    else
+                    {
+                        var texture = ReadTexture(envDetail.DetailTexGID);
+                        textures.EnvironmentDetail = TextureDecoder.ToRgba(texture);
+                        textures.EnvironmentDetailWidth = texture.Width;
+                        textures.EnvironmentDetailHeight = texture.Height;
+                    }
+                    textures.EnvironmentDetailTiling = envDetail.DetailTexTiling > 0 ? envDetail.DetailTexTiling : 4f;
+                }
             }
 
             return textures;
@@ -253,10 +282,10 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// The texels of a merged cell texture: the region's base size shifted down by the landscape texture detail setting, at least 8.
         /// </summary>
-        public int MergeSize => Math.Max(8, (int)texMerge.BaseTexSize >> TextureShifts[Math.Min(TextureDetail, TextureShifts.Length - 1)]);
+        public int MergeSize => Math.Max(8, (int)texMerge.BaseTexSize >> TextureShifts[Math.Clamp(TextureDetail, 0, TextureShifts.Length - 1)]);
 
         /// <summary>
-        /// The landscape texture detail setting as an index into the retail shift table 0, 1, 2, 4 (Full, 1/2, 1/4, 1/16).
+        /// The landscape texture detail setting as an index into the retail ImageShift table 0, 1, 2, 4, 8.
         /// </summary>
         public int TextureDetail;
 
@@ -265,7 +294,7 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public bool Use2005TextureRescaling;
 
-        private static readonly int[] TextureShifts = { 0, 1, 2, 4 };
+        private static readonly int[] TextureShifts = { 0, 1, 2, 4, 8 };
 
         internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling, bool rescale2005 = false)
         {
