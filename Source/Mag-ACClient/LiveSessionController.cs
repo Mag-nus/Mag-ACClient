@@ -141,6 +141,9 @@ namespace Mag_ACClient
         private bool earlyStreamStarted;
         private TerrainViewerContext currentContext;
         private long lastCharacterVersion = -1;
+        private long lastSocialVersion = -1;
+        private long lastSocialCharacterVersion = -1;
+        private uint lastSocialTargetId;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastInventorySyncTime = -10.0;
@@ -648,6 +651,9 @@ namespace Mag_ACClient
             while (pendingFeedback.TryDequeue(out _))
                 ;
             lastCharacterVersion = -1;
+            lastSocialVersion = -1;
+            lastSocialCharacterVersion = -1;
+            lastSocialTargetId = 0;
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -760,6 +766,9 @@ namespace Mag_ACClient
                 ;
             openedCorpses.Clear();
             lastCharacterVersion = -1;
+            lastSocialVersion = -1;
+            lastSocialCharacterVersion = -1;
+            lastSocialTargetId = 0;
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -924,6 +933,81 @@ namespace Mag_ACClient
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.SetDisplayTitle(titleId);
+                },
+                CreateFellowshipRequested = (name, shareXp) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.CreateFellowship(name, shareXp);
+                },
+                QuitFellowshipRequested = disband =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.QuitFellowship(disband);
+                },
+                DismissFellowRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.DismissFellow(id);
+                },
+                RecruitFellowRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.RecruitFellow(id);
+                },
+                AssignFellowshipLeaderRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.AssignFellowshipLeader(id);
+                },
+                SetFellowshipOpenRequested = open =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetFellowshipOpen(open);
+                },
+                FellowshipPanelVisibilityChanged = open =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetFellowshipPanelOpen(open);
+                },
+                SwearAllegianceRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SwearAllegiance(id);
+                },
+                BreakAllegianceRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.BreakAllegiance(id);
+                },
+                AllegiancePanelVisibilityChanged = open =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetAllegiancePanelOpen(open);
+                },
+                AddFriendRequested = name =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.AddFriend(name);
+                },
+                RemoveFriendRequested = id =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.RemoveFriend(id);
+                },
+                SetCharacterSquelchRequested = (squelch, id, name) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetCharacterSquelch(squelch, id, name);
+                },
+                SetAccountSquelchRequested = (squelch, name) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SetAccountSquelch(squelch, name);
+                },
+                SelectWorldObjectRequested = id =>
+                {
+                    if (client != null && client.Objects.TryGet(id, out var known))
+                        SelectTarget(id, known);
                 },
                 SpellbookFilterChanged = mask =>
                 {
@@ -1648,9 +1732,23 @@ namespace Mag_ACClient
                             case GameEventType.InventoryServerSaveFailed:
                                 inventorySyncDirty = true;
                                 break;
+                            case GameEventType.PlayerDescription:
+                                client.SetAllegiancePanelOpen(true);
+                                break;
+                            case GameEventType.AllegianceLoginNotification:
+                                if (msg.TryReadEvent(out GameEventAllegianceLoginNotification allegLogin)
+                                    && client.Social.TryGetAllegianceMemberName(allegLogin.PlayerId, out var memberName))
+                                {
+                                    var statusLine = allegLogin.IsLoggedIn ? $"{memberName} is logged in." : $"{memberName} has logged out.";
+                                    hud?.AddChatMessage(statusLine, ChatManager.GetChannelColor(ChatMessageType.Allegiance), ChatMessageType.Allegiance);
+                                }
+                                break;
                             case GameEventType.CharacterConfirmationRequest:
                                 if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
-                                    hud?.ShowConfirmation(confirmReq.Type, confirmReq.ContextId, confirmReq.Text);
+                                {
+                                    var prompt = FormatConfirmationPrompt(confirmReq.Type, confirmReq.Text);
+                                    hud?.ShowConfirmation(confirmReq.Type, confirmReq.ContextId, prompt);
+                                }
                                 break;
                             case GameEventType.CharacterConfirmationDone:
                                 if (msg.TryReadEvent(out GameEventCharacterConfirmationDone confirmDone))
@@ -1952,6 +2050,15 @@ namespace Mag_ACClient
             {
                 SyncEnchantments();
                 lastEnchantSyncTime = now;
+            }
+
+            var socialVer = client.Social.Version;
+            if (socialVer != lastSocialVersion || charVer != lastSocialCharacterVersion || selectedTargetId != lastSocialTargetId)
+            {
+                lastSocialVersion = socialVer;
+                lastSocialCharacterVersion = charVer;
+                lastSocialTargetId = selectedTargetId;
+                SyncSocialState();
             }
 
             SyncPaperdollPreview(ctx, player);
@@ -3775,6 +3882,199 @@ namespace Mag_ACClient
             }
             sheet.InfoSummaryText = string.Join('\n', info);
         }
+
+        private static string FormatConfirmationPrompt(ConfirmationType type, string rawText)
+        {
+            if (string.IsNullOrWhiteSpace(rawText))
+                return "Do you accept?";
+
+            if (rawText.Contains(' '))
+                return rawText;
+
+            return type switch
+            {
+                ConfirmationType.SwearAllegiance => $"{rawText} would like to swear allegiance to you. Do you accept?",
+                ConfirmationType.Fellowship => $"{rawText} has invited you to join their fellowship. Do you accept?",
+                _ => rawText
+            };
+        }
+
+        private void SyncSocialState()
+        {
+            if (client == null || hud == null)
+                return;
+
+            var s = hud.Social;
+            var ch = client.Character;
+            var selfId = client.Objects.PlayerId;
+            s.SelfId = selfId;
+            s.WorldTargetId = selectedTargetId;
+            if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var targetObj))
+            {
+                s.WorldTargetName = targetObj.Name ?? string.Empty;
+                s.IsWorldTargetPlayer = targetObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player);
+            }
+            else
+            {
+                s.WorldTargetName = string.Empty;
+                s.IsWorldTargetPlayer = false;
+            }
+
+            var opt1 = ch.Options1;
+            var opt2 = ch.Options2;
+            s.IgnoreAllegianceRequests = opt1.HasFlag(CharacterOptions1.IgnoreAllegianceRequests);
+            s.IgnoreFellowshipRequests = opt1.HasFlag(CharacterOptions1.IgnoreFellowshipRequests);
+            s.AutoAcceptFellowship = opt1.HasFlag(CharacterOptions1.AutoAcceptFellowRequest);
+            s.ShareFellowshipXpOption = opt1.HasFlag(CharacterOptions1.FellowshipShareXP);
+            s.ShareFellowshipLootOption = opt1.HasFlag(CharacterOptions1.FellowshipShareLoot);
+            s.AppearOffline = opt2.HasFlag(CharacterOptions2.AppearOffline);
+
+            var fellowSnap = client.Social.GetFellowship();
+            s.InFellowship = fellowSnap.InFellowship;
+            s.FellowshipName = fellowSnap.Name;
+            s.FellowshipLeaderId = fellowSnap.LeaderId;
+            s.FellowshipShareXp = fellowSnap.ShareExperience;
+            s.FellowshipEvenShare = fellowSnap.EvenShare;
+            s.FellowshipIsOpen = fellowSnap.IsOpen;
+            s.FellowshipIsLocked = fellowSnap.IsLocked;
+            s.Fellows.Clear();
+            if (fellowSnap.InFellowship && fellowSnap.Fellows.Length > 0)
+            {
+                var xpList = DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(ACE.DatLoader.FileTypes.XpTable.FILE_ID)
+                    ? DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.XpTable>(ACE.DatLoader.FileTypes.XpTable.FILE_ID)?.CharacterLevelXPList
+                    : null;
+                var evenPct = HudSocialState.ComputeEvenSplitXpPercent(fellowSnap.Fellows.Length);
+                double totalLevelDelta = 0;
+                if (fellowSnap.ShareExperience && !fellowSnap.EvenShare && xpList != null && xpList.Count > 1)
+                    foreach (var f in fellowSnap.Fellows)
+                        totalLevelDelta += LevelXpDelta(xpList, (int)f.Level);
+
+                foreach (var f in fellowSnap.Fellows)
+                {
+                    var pct = 0;
+                    if (fellowSnap.ShareExperience)
+                    {
+                        if (fellowSnap.EvenShare || totalLevelDelta <= 0)
+                            pct = evenPct;
+                        else
+                            pct = Math.Clamp((int)(100.0 * LevelXpDelta(xpList, (int)f.Level) / totalLevelDelta), 0, 100);
+                    }
+                    s.Fellows.Add(new HudFellowEntry(f.CharacterId, f.Name ?? string.Empty, f.Level, pct, f.Health, f.MaxHealth, f.Stamina, f.MaxStamina, f.Mana, f.MaxMana));
+                }
+            }
+
+            var allegSnap = client.Social.GetAllegiance();
+            s.Vassals.Clear();
+            s.Monarch = null;
+            s.Patron = null;
+            s.WorldTargetInAllegiance = false;
+            if (allegSnap.Profile is AllegianceProfile profile && profile.Hierarchy.Monarch is AllegianceData monarchData)
+            {
+                s.HasAllegiance = true;
+                s.AllegianceName = profile.Hierarchy.AllegianceName ?? string.Empty;
+                s.TotalMembers = profile.TotalMembers;
+                s.TotalVassals = profile.TotalVassals;
+                s.Monarch = ToHudAllegianceMember(monarchData);
+                if (selectedTargetId == monarchData.CharacterId)
+                    s.WorldTargetInAllegiance = true;
+
+                uint patronId = 0;
+                AllegianceData selfData = monarchData.CharacterId == selfId ? monarchData : default;
+                var foundSelf = monarchData.CharacterId == selfId;
+                var recs = profile.Hierarchy.Records;
+                if (recs != null)
+                {
+                    for (var i = 0; i < recs.Count; i++)
+                    {
+                        var rec = recs[i];
+                        if (rec.Data.CharacterId == selectedTargetId)
+                            s.WorldTargetInAllegiance = true;
+                        if (rec.Data.CharacterId == selfId)
+                        {
+                            selfData = rec.Data;
+                            patronId = rec.TreeParentId;
+                            foundSelf = true;
+                        }
+                        else if (rec.TreeParentId == selfId)
+                            s.Vassals.Add(ToHudAllegianceMember(rec.Data));
+                    }
+
+                    if (patronId != 0)
+                    {
+                        if (patronId == monarchData.CharacterId)
+                            s.Patron = s.Monarch;
+                        else
+                            for (var i = 0; i < recs.Count; i++)
+                                if (recs[i].Data.CharacterId == patronId)
+                                {
+                                    s.Patron = ToHudAllegianceMember(recs[i].Data);
+                                    break;
+                                }
+                    }
+                }
+
+                s.Vassals.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                var rawRank = foundSelf ? selfData.Rank : (ushort)allegSnap.Rank;
+                var buffedRank = (ushort)Math.Max(rawRank, ch.GetInt(PropertyInt.AllegianceRank) ?? rawRank);
+                var heritage = foundSelf ? selfData.Heritage : (HeritageGroup)(ch.GetInt(PropertyInt.HeritageGroup) ?? 1);
+                var gender = foundSelf ? selfData.Gender : (Gender)(ch.GetInt(PropertyInt.Gender) ?? 1);
+                s.PlayerRank = rawRank;
+                s.PlayerBuffedRank = buffedRank;
+                s.PlayerRankTitle = HudSocialState.ResolveAllegianceRankTitle(heritage, gender, buffedRank);
+                s.PlayerCpTithed = foundSelf ? selfData.CpTithed : 0u;
+            }
+            else
+            {
+                s.HasAllegiance = false;
+                s.AllegianceName = string.Empty;
+                s.TotalMembers = 0;
+                s.TotalVassals = 0;
+                s.PlayerRank = 0;
+                s.PlayerBuffedRank = 0;
+                s.PlayerRankTitle = string.Empty;
+                s.PlayerCpTithed = 0;
+            }
+
+            s.Friends.Clear();
+            var rawFriends = client.Social.GetFriends();
+            for (var i = 0; i < rawFriends.Length; i++)
+            {
+                var f = rawFriends[i];
+                s.Friends.Add(new HudFriendEntry(f.Id, f.Name ?? string.Empty, f.IsOnline && !f.AppearsOffline));
+            }
+            s.Friends.Sort((a, b) =>
+            {
+                var onlineCmp = b.IsOnline.CompareTo(a.IsOnline);
+                return onlineCmp != 0 ? onlineCmp : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+
+            s.Squelches.Clear();
+            var rawSquelches = client.Social.GetSquelchedCharacters();
+            for (var i = 0; i < rawSquelches.Length; i++)
+            {
+                var sq = rawSquelches[i];
+                s.Squelches.Add(new HudSquelchEntry(sq.CharacterId, sq.Info.Name ?? string.Empty, sq.Info.IsAccount));
+            }
+            s.Squelches.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static double LevelXpDelta(List<ulong> xpList, int level)
+        {
+            if (xpList == null || xpList.Count < 2)
+                return 1.0;
+            var cur = Math.Clamp(level, 0, xpList.Count - 2);
+            var delta = xpList[cur + 1] > xpList[cur] ? xpList[cur + 1] - xpList[cur] : 1ul;
+            return delta;
+        }
+
+        private static HudAllegianceMember ToHudAllegianceMember(AllegianceData d) =>
+            new HudAllegianceMember(
+                d.CharacterId,
+                d.Name ?? string.Empty,
+                HudSocialState.ResolveAllegianceRankTitle(d.Heritage, d.Gender, d.Rank),
+                d.Rank,
+                d.CpTithed,
+                d.Flags.HasFlag(AllegianceIndex.LoggedIn));
 
         private static string FormatSkillFormula(ACE.DatLoader.Entity.SkillFormula formula)
         {

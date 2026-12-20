@@ -103,6 +103,7 @@ namespace Mag_ACClient.UI
             public uint[] ShortcutNumeralTextures;
             public uint[] ShortcutNumeralAltTextures;
             public uint[] ShortcutNumeralEmptyTextures;
+            public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs;
             public List<(uint TableOrWaveId, uint SoundType)> Sounds;
         }
 
@@ -180,6 +181,7 @@ namespace Mag_ACClient.UI
         public uint[] ShortcutNumeralTextures { get; private set; }
         public uint[] ShortcutNumeralAltTextures { get; private set; }
         public uint[] ShortcutNumeralEmptyTextures { get; private set; }
+        public List<(uint TabId, uint PageId, bool DefaultOpen)> PanelTabPairs { get; private set; }
 
         public UiRect Bounds { get; private set; }
         public UiElement Parent { get; private set; }
@@ -831,6 +833,7 @@ namespace Mag_ACClient.UI
             ShortcutNumeralTextures = null;
             ShortcutNumeralAltTextures = null;
             ShortcutNumeralEmptyTextures = null;
+            PanelTabPairs = null;
 
             ApplyVisual(baseVisual);
 
@@ -1022,6 +1025,26 @@ namespace Mag_ACClient.UI
                 target.ShortcutNumeralAltTextures = ExtractDataFileArray(pNumAlt);
             if (state.Properties.TryGetValue(0x1000005Eu, out var pNumEmpty))
                 target.ShortcutNumeralEmptyTextures = ExtractDataFileArray(pNumEmpty);
+
+            // Retail UIElement_Panel (Type 8) tab-to-page array: prop 46 (0x2E), items 47 (0x2F) with 48 tab, 49 page, 50 open.
+            if (state.Properties.TryGetValue(46u, out var pTabPairs) && pTabPairs.PropertyType == BasePropertyType.Array && pTabPairs.ValueArray != null)
+            {
+                var pairs = new List<(uint TabId, uint PageId, bool DefaultOpen)>(pTabPairs.ValueArray.Count);
+                foreach (var item in pTabPairs.ValueArray)
+                {
+                    if (item.PropertyType != BasePropertyType.Struct || item.ValueStruct == null)
+                        continue;
+                    if (!item.ValueStruct.TryGetValue(48u, out var pTab) || !item.ValueStruct.TryGetValue(49u, out var pPage))
+                        continue;
+                    var tabId = pTab.ValueEnum != 0 ? pTab.ValueEnum : (uint)pTab.ValueInt;
+                    var pageId = pPage.ValueEnum != 0 ? pPage.ValueEnum : (uint)pPage.ValueInt;
+                    var defaultOpen = item.ValueStruct.TryGetValue(50u, out var pOpen) && pOpen.ValueBool;
+                    if (tabId != 0 && pageId != 0 && tabId != pageId)
+                        pairs.Add((tabId, pageId, defaultOpen));
+                }
+                if (pairs.Count > 0)
+                    target.PanelTabPairs = pairs;
+            }
         }
 
         private static uint[] ExtractDataFileArray(BaseProperty prop)
@@ -1137,6 +1160,8 @@ namespace Mag_ACClient.UI
                 ShortcutNumeralAltTextures = sv.ShortcutNumeralAltTextures;
             if (sv.ShortcutNumeralEmptyTextures != null)
                 ShortcutNumeralEmptyTextures = sv.ShortcutNumeralEmptyTextures;
+            if (sv.PanelTabPairs != null)
+                PanelTabPairs = sv.PanelTabPairs;
         }
 
         /// <summary>

@@ -394,6 +394,60 @@ namespace Mag_ACClient.UI
         private const uint CharInfoScrollId = 0x1000011Eu;
         private const uint PanelsJournalSlotId = 0x10000559u;
         private const uint PanelsSocialSlotId = 0x1000018Fu;
+        private const uint SocialCloseBtnId = 0x10000290u;
+        private const uint SocialAllegiancePageId = 0x10000291u;
+        private const uint SocialFellowshipPageId = 0x10000292u;
+        private const uint SocialFriendsPageId = 0x10000513u;
+        private const uint SocialSquelchPageId = 0x1000054Au;
+        private const uint AllegPlayerNameId = 0x10000251u;
+        private const uint AllegPlayerFollowersId = 0x10000252u;
+        private const uint AllegPlayerRankId = 0x10000253u;
+        private const uint AllegRankStateBuffed = 0x10000014u;
+        private const uint AllegMonarchFieldId = 0x10000255u;
+        private const uint AllegMonarchLabelId = 0x10000256u;
+        private const uint AllegMonarchNameId = 0x10000257u;
+        private const uint AllegMonarchFollowersId = 0x10000258u;
+        private const uint AllegPatronFieldId = 0x1000025Au;
+        private const uint AllegPatronLabelId = 0x1000025Bu;
+        private const uint AllegPatronNameId = 0x1000025Cu;
+        private const uint AllegXpFrameId = 0x10000490u;
+        private const uint AllegXpValId = 0x10000492u;
+        private const uint AllegVassalsListId = 0x10000260u;
+        private const uint AllegVassalsScrollId = 0x10000261u;
+        private const uint AllegIgnoreOptId = 0x10000262u;
+        private const uint AllegSwearBtnId = 0x10000263u;
+        private const uint AllegBreakBtnId = 0x10000264u;
+        private const uint AllegKickBtnId = 0x10000265u;
+        private const uint FellowNotInFrameId = 0x1000026Bu;
+        private const uint FellowNameEntryId = 0x1000026Fu;
+        private const uint FellowOptIgnoreId = 0x10000270u;
+        private const uint FellowOptAutoAcceptId = 0x10000271u;
+        private const uint FellowOptShareXpId = 0x10000272u;
+        private const uint FellowOptShareLootId = 0x10000273u;
+        private const uint FellowCreateBtnId = 0x10000274u;
+        private const uint FellowInFrameId = 0x10000275u;
+        private const uint FellowTitleNameId = 0x10000276u;
+        private const uint FellowListId = 0x10000279u;
+        private const uint FellowScrollId = 0x1000027Au;
+        private const uint FellowLeaderBtnId = 0x1000027Bu;
+        private const uint FellowQuitBtnId = 0x1000027Cu;
+        private const uint FellowOpenBtnId = 0x1000027Du;
+        private const uint FellowRecruitBtnId = 0x1000027Eu;
+        private const uint FellowDismissBtnId = 0x1000027Fu;
+        private const uint FellowDisbandBtnId = 0x10000280u;
+        private const uint FriendsListId = 0x10000517u;
+        private const uint FriendsScrollId = 0x10000518u;
+        private const uint FriendsAppearOfflineId = 0x1000052Cu;
+        private const uint FriendsTellBtnId = 0x10000516u;
+        private const uint FriendsRemoveBtnId = 0x10000515u;
+        private const uint FriendsNameEntryId = 0x1000051Bu;
+        private const uint FriendsAddBtnId = 0x10000514u;
+        private const uint SquelchListId = 0x1000053Eu;
+        private const uint SquelchScrollId = 0x10000543u;
+        private const uint SquelchRemoveBtnId = 0x10000547u;
+        private const uint SquelchNameEntryId = 0x10000540u;
+        private const uint SquelchCharBtnId = 0x1000054Bu;
+        private const uint SquelchAccountBtnId = 0x1000054Cu;
         private const uint PanelsMagicSlotId = 0x10000190u;
         private const uint SpellbookPageContentId = 0x100002ACu;
         private const uint InventoryTitleId = 0x100001D3u;
@@ -496,6 +550,10 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
         private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint VassalId)> visibleSocialVassalRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint FellowId)> visibleSocialFellowRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint FriendId)> visibleSocialFriendRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, int SquelchIndex)> visibleSocialSquelchRows = new List<(UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
@@ -732,6 +790,52 @@ namespace Mag_ACClient.UI
         private int charAttrScrollOffset;
         private int charSkillScrollOffset;
         private int charTitleScrollOffset;
+        private UiElement socialAllegiancePageEl;
+        private UiElement socialFellowshipPageEl;
+        private UiElement socialFriendsPageEl;
+        private UiElement socialSquelchPageEl;
+        private UiElement allegVassalsListEl;
+        private UiElement allegVassalsScrollEl;
+        private UiElement allegIgnoreOptEl;
+        private UiElement allegSwearBtn;
+        private UiElement allegBreakBtn;
+        private UiElement allegKickBtn;
+        private UiElement fellowNotInFrameEl;
+        private UiElement fellowInFrameEl;
+        private UiElement fellowNameEntryEl;
+        private UiElement fellowOptIgnoreEl;
+        private UiElement fellowOptAutoAcceptEl;
+        private UiElement fellowOptShareXpEl;
+        private UiElement fellowOptShareLootEl;
+        private UiElement fellowCreateBtn;
+        private UiElement fellowListEl;
+        private UiElement fellowScrollEl;
+        private UiElement fellowLeaderBtn;
+        private UiElement fellowQuitBtn;
+        private UiElement fellowOpenBtn;
+        private UiElement fellowRecruitBtn;
+        private UiElement fellowDismissBtn;
+        private UiElement fellowDisbandBtn;
+        private UiElement friendsListEl;
+        private UiElement friendsScrollEl;
+        private UiElement friendsAppearOfflineEl;
+        private UiElement friendsTellBtn;
+        private UiElement friendsRemoveBtn;
+        private UiElement friendsNameEntryEl;
+        private UiElement friendsAddBtn;
+        private UiElement squelchListEl;
+        private UiElement squelchScrollEl;
+        private UiElement squelchRemoveBtn;
+        private UiElement squelchNameEntryEl;
+        private UiElement squelchCharBtn;
+        private UiElement squelchAccountBtn;
+        private int socialVassalScrollOffset;
+        private int socialFellowScrollOffset;
+        private int socialFriendScrollOffset;
+        private int socialSquelchScrollOffset;
+        private int socialFocusedInput;
+        private bool lastAllegiancePanelVisible;
+        private bool lastFellowshipPanelVisible;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;
@@ -822,7 +926,8 @@ namespace Mag_ACClient.UI
         public bool InscriptionFocused { get; set; }
         public bool BookEditFocused { get; set; }
         public bool StackSplitFocused { get; set; }
-        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused;
+        public bool SocialInputFocused => socialFocusedInput != 0;
+        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || SocialInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
@@ -847,6 +952,7 @@ namespace Mag_ACClient.UI
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
         public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
+        public HudSocialState Social { get; } = new HudSocialState();
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
@@ -906,6 +1012,21 @@ namespace Mag_ACClient.UI
         public Action<Skill, uint> RaiseSkillRequested { get; set; }
         public Action<Skill, int> TrainSkillRequested { get; set; }
         public Action<uint> SetDisplayTitleRequested { get; set; }
+        public Action<string, bool> CreateFellowshipRequested { get; set; }
+        public Action<bool> QuitFellowshipRequested { get; set; }
+        public Action<uint> DismissFellowRequested { get; set; }
+        public Action<uint> RecruitFellowRequested { get; set; }
+        public Action<uint> AssignFellowshipLeaderRequested { get; set; }
+        public Action<bool> SetFellowshipOpenRequested { get; set; }
+        public Action<bool> FellowshipPanelVisibilityChanged { get; set; }
+        public Action<uint> SwearAllegianceRequested { get; set; }
+        public Action<uint> BreakAllegianceRequested { get; set; }
+        public Action<bool> AllegiancePanelVisibilityChanged { get; set; }
+        public Action<string> AddFriendRequested { get; set; }
+        public Action<uint> RemoveFriendRequested { get; set; }
+        public Action<bool, uint, string> SetCharacterSquelchRequested { get; set; }
+        public Action<bool, string> SetAccountSquelchRequested { get; set; }
+        public Action<uint> SelectWorldObjectRequested { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
         public bool AdvancedCombatUi { get; set; }
@@ -1214,6 +1335,9 @@ namespace Mag_ACClient.UI
 
                     if (panelPages.TryGetValue(HudPanelTab.Paperdoll, out var charPage))
                         BindCharacterPanelElements(charPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Social, out var socialPage))
+                        BindSocialPanelElements(socialPage);
 
                     if (panelPages.TryGetValue(HudPanelTab.CharacterInfo, out var charInfoPage))
                     {
@@ -2388,7 +2512,7 @@ namespace Mag_ACClient.UI
                 SelectedStackSplitAmount = Math.Clamp(parsed, 1, SelectedItemStackCount);
         }
 
-        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false)
+        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepSocial = false)
         {
             if (!keepChat)
                 ChatFocused = false;
@@ -2404,6 +2528,8 @@ namespace Mag_ACClient.UI
             }
             if (!keepStackSplit && StackSplitFocused)
                 CommitStackSplitIfEditing();
+            if (!keepSocial)
+                socialFocusedInput = 0;
         }
 
         private void BindVendorElements(UiElement page)
@@ -2681,40 +2807,60 @@ namespace Mag_ACClient.UI
                 if (child.Type == 1 && child.AuthoredX >= 250 && child.AuthoredY <= 4 && child.AuthoredWidth <= 32)
                     child.Clicked = _ => ShowPanelsDock = false;
 
-            // Retail tabbed pages (type 0x8) pair top-row tab buttons (type 0xC at y=0) with stacked content sub-pages (y>=20, w>=250).
+            // Retail tabbed pages (type 0x8) declare explicit tab->page pairs in property 46 (UIElement_Panel).
             if (page.Type != 0x8u)
                 return;
 
-            var tabButtons = new List<UiElement>();
-            var subPages = new List<UiElement>();
-            foreach (var child in page.Children)
+            var pairs = new List<(UiElement Tab, UiElement Page, bool DefaultOpen)>();
+            if (page.PanelTabPairs != null && page.PanelTabPairs.Count > 0)
+                foreach (var (tabId, pageId, defaultOpen) in page.PanelTabPairs)
+                {
+                    var tabEl = page.FindById(tabId);
+                    var pageEl = page.FindById(pageId);
+                    if (tabEl != null && pageEl != null)
+                        pairs.Add((tabEl, pageEl, defaultOpen));
+                }
+
+            if (pairs.Count == 0)
             {
-                if (child.Type == 0xCu && child.AuthoredY <= 4 && child.AuthoredHeight <= 30)
-                    tabButtons.Add(child);
-                else if (child.AuthoredY >= 20 && child.AuthoredWidth >= 250)
-                    subPages.Add(child);
+                var tabButtons = new List<UiElement>();
+                var subPages = new List<UiElement>();
+                foreach (var child in page.Children)
+                {
+                    if (child.Type == 0xCu && child.AuthoredY <= 4 && child.AuthoredHeight <= 30)
+                        tabButtons.Add(child);
+                    else if (child.AuthoredY >= 20 && child.AuthoredWidth >= 250)
+                        subPages.Add(child);
+                }
+
+                if (tabButtons.Count == 0 || subPages.Count == 0)
+                    return;
+
+                tabButtons.Sort((a, b) => a.AuthoredX.CompareTo(b.AuthoredX));
+                subPages.Sort((a, b) => a.UiReadOrder.CompareTo(b.UiReadOrder));
+                var fallbackCount = Math.Min(tabButtons.Count, subPages.Count);
+                for (var i = 0; i < fallbackCount; i++)
+                    pairs.Add((tabButtons[i], subPages[i], i == 0));
             }
 
-            if (tabButtons.Count == 0 || subPages.Count == 0)
+            if (pairs.Count == 0)
                 return;
-
-            tabButtons.Sort((a, b) => a.AuthoredX.CompareTo(b.AuthoredX));
-            subPages.Sort((a, b) => a.UiReadOrder.CompareTo(b.UiReadOrder));
 
             void ShowSubTab(int activeIdx)
             {
-                for (var i = 0; i < subPages.Count; i++)
-                    subPages[i].Visible = i == activeIdx;
-                for (var i = 0; i < tabButtons.Count; i++)
-                    SyncButtonSelected(tabButtons[i], i == activeIdx);
+                for (var i = 0; i < pairs.Count; i++)
+                {
+                    pairs[i].Page.Visible = i == activeIdx;
+                    SyncButtonSelected(pairs[i].Tab, i == activeIdx);
+                }
             }
 
-            ShowSubTab(0);
-            var pairCount = Math.Min(tabButtons.Count, subPages.Count);
-            for (var i = 0; i < pairCount; i++)
+            var initialIdx = pairs.FindIndex(p => p.DefaultOpen);
+            ShowSubTab(initialIdx >= 0 ? initialIdx : 0);
+            for (var i = 0; i < pairs.Count; i++)
             {
                 var tabIdx = i;
-                tabButtons[i].Clicked = _ => ShowSubTab(tabIdx);
+                pairs[i].Tab.Clicked = _ => ShowSubTab(tabIdx);
             }
         }
 
@@ -2787,6 +2933,17 @@ namespace Mag_ACClient.UI
             if (HasOpenDropdown && key == ChatEditKey.Escape)
             {
                 CloseDropdown();
+                return true;
+            }
+
+            if (socialFocusedInput != 0)
+            {
+                if (key == ChatEditKey.Enter)
+                    HandleSocialInputChar('\r');
+                else if (key == ChatEditKey.Escape)
+                    HandleSocialInputChar('\x1B');
+                else if (key == ChatEditKey.Backspace)
+                    HandleSocialInputChar('\b');
                 return true;
             }
 
@@ -3872,6 +4029,42 @@ namespace Mag_ACClient.UI
                                 return true;
                             }
                 }
+                else if (ActiveTab == HudPanelTab.Social)
+                {
+                    if (socialAllegiancePageEl != null && socialAllegiancePageEl.Visible)
+                        foreach (var (rect, vassalId) in visibleSocialVassalRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Social.SelectedVassalId = vassalId;
+                                return true;
+                            }
+                    if (socialFellowshipPageEl != null && socialFellowshipPageEl.Visible)
+                        foreach (var (rect, fellowId) in visibleSocialFellowRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Social.SelectedFellowId = fellowId;
+                                SelectWorldObjectRequested?.Invoke(fellowId);
+                                return true;
+                            }
+                    if (socialFriendsPageEl != null && socialFriendsPageEl.Visible)
+                        foreach (var (rect, friendId) in visibleSocialFriendRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Social.SelectedFriendId = friendId;
+                                return true;
+                            }
+                    if (socialSquelchPageEl != null && socialSquelchPageEl.Visible)
+                        foreach (var (rect, sqIdx) in visibleSocialSquelchRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Social.SelectedSquelchIndex = sqIdx;
+                                return true;
+                            }
+                }
             }
 
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
@@ -3945,11 +4138,13 @@ namespace Mag_ACClient.UI
             if (hit != chatInputBox)
                 ChatFocused = false;
             if (hit != examineInscriptionEl && InscriptionFocused)
-                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true);
+                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true, keepSocial: true);
             if (hit != bookTextEl && BookEditFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true);
+                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true, keepSocial: true);
             if (hit != targetStackEntryEl && StackSplitFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true);
+                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepSocial: true);
+            if (socialFocusedInput != 0 && hit != fellowNameEntryEl && hit != friendsNameEntryEl && hit != squelchNameEntryEl)
+                socialFocusedInput = 0;
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -4239,7 +4434,8 @@ namespace Mag_ACClient.UI
         }
 
         private bool IsTextInputElement(UiElement el) =>
-            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox || el == targetStackEntryEl);
+            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox || el == targetStackEntryEl
+                || el == fellowNameEntryEl || el == friendsNameEntryEl || el == squelchNameEntryEl);
 
         private static UiElement FindHoverTarget(UiElement leaf)
         {
@@ -4298,6 +4494,12 @@ namespace Mag_ACClient.UI
             if (HasOpenDropdown && c == '\x1B')
             {
                 CloseDropdown();
+                return true;
+            }
+
+            if (socialFocusedInput != 0)
+            {
+                HandleSocialInputChar(c);
                 return true;
             }
 
@@ -4424,6 +4626,10 @@ namespace Mag_ACClient.UI
             visibleCharAttrRows.Clear();
             visibleCharSkillRows.Clear();
             visibleCharTitleRows.Clear();
+            visibleSocialVassalRows.Clear();
+            visibleSocialFellowRows.Clear();
+            visibleSocialFriendRows.Clear();
+            visibleSocialSquelchRows.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
@@ -5586,6 +5792,7 @@ namespace Mag_ACClient.UI
             }
 
             SyncCharacterPanels();
+            SyncSocialPanels();
         }
 
         private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
@@ -6895,6 +7102,829 @@ namespace Mag_ACClient.UI
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
                     visibleCharTitleRows.Add((clipped, entry.TitleId));
+                y += RowH;
+            }
+        }
+
+        private void BindSocialPanelElements(UiElement socialPage)
+        {
+            var closeBtn = socialPage.FindById(SocialCloseBtnId);
+            if (closeBtn != null)
+                closeBtn.Clicked = _ => ShowPanelsDock = false;
+
+            socialAllegiancePageEl = socialPage.FindById(SocialAllegiancePageId);
+            if (socialAllegiancePageEl != null)
+            {
+                allegVassalsListEl = socialAllegiancePageEl.FindById(AllegVassalsListId);
+                allegVassalsScrollEl = socialAllegiancePageEl.FindById(AllegVassalsScrollId);
+                allegIgnoreOptEl = socialAllegiancePageEl.FindById(AllegIgnoreOptId);
+                allegSwearBtn = socialAllegiancePageEl.FindById(AllegSwearBtnId);
+                allegBreakBtn = socialAllegiancePageEl.FindById(AllegBreakBtnId);
+                allegKickBtn = socialAllegiancePageEl.FindById(AllegKickBtnId);
+                if (allegVassalsListEl != null)
+                {
+                    allegVassalsListEl.ClipChildren = true;
+                    allegVassalsListEl.CustomDraw = DrawSocialVassalsList;
+                    allegVassalsListEl.Scrolled = (_, delta) => socialVassalScrollOffset = Math.Max(0, socialVassalScrollOffset - delta);
+                }
+                BindScrollbarArrows(allegVassalsScrollEl, () => socialVassalScrollOffset = Math.Max(0, socialVassalScrollOffset - 1), () => socialVassalScrollOffset++);
+                if (allegIgnoreOptEl != null)
+                {
+                    if (string.IsNullOrWhiteSpace(allegIgnoreOptEl.Text))
+                        allegIgnoreOptEl.Text = "Ignore Allegiance Requests";
+                    allegIgnoreOptEl.Clicked = _ =>
+                    {
+                        Social.IgnoreAllegianceRequests = !Social.IgnoreAllegianceRequests;
+                        CombatOptionToggled?.Invoke(CharacterOption.IgnoreAllegianceRequests, Social.IgnoreAllegianceRequests);
+                    };
+                }
+                if (allegSwearBtn != null)
+                    allegSwearBtn.Clicked = _ => TriggerSwearAllegiance();
+                if (allegBreakBtn != null)
+                    allegBreakBtn.Clicked = _ => TriggerBreakAllegiance();
+                if (allegKickBtn != null)
+                    allegKickBtn.Clicked = _ => TriggerKickVassal();
+            }
+
+            socialFellowshipPageEl = socialPage.FindById(SocialFellowshipPageId);
+            if (socialFellowshipPageEl != null)
+            {
+                fellowNotInFrameEl = socialFellowshipPageEl.FindById(FellowNotInFrameId);
+                fellowInFrameEl = socialFellowshipPageEl.FindById(FellowInFrameId);
+                fellowNameEntryEl = socialFellowshipPageEl.FindById(FellowNameEntryId);
+                fellowOptIgnoreEl = socialFellowshipPageEl.FindById(FellowOptIgnoreId);
+                fellowOptAutoAcceptEl = socialFellowshipPageEl.FindById(FellowOptAutoAcceptId);
+                fellowOptShareXpEl = socialFellowshipPageEl.FindById(FellowOptShareXpId);
+                fellowOptShareLootEl = socialFellowshipPageEl.FindById(FellowOptShareLootId);
+                fellowCreateBtn = socialFellowshipPageEl.FindById(FellowCreateBtnId);
+                fellowListEl = socialFellowshipPageEl.FindById(FellowListId);
+                fellowScrollEl = socialFellowshipPageEl.FindById(FellowScrollId);
+                fellowLeaderBtn = socialFellowshipPageEl.FindById(FellowLeaderBtnId);
+                fellowQuitBtn = socialFellowshipPageEl.FindById(FellowQuitBtnId);
+                fellowOpenBtn = socialFellowshipPageEl.FindById(FellowOpenBtnId);
+                fellowRecruitBtn = socialFellowshipPageEl.FindById(FellowRecruitBtnId);
+                fellowDismissBtn = socialFellowshipPageEl.FindById(FellowDismissBtnId);
+                fellowDisbandBtn = socialFellowshipPageEl.FindById(FellowDisbandBtnId);
+                if (fellowNameEntryEl != null)
+                    fellowNameEntryEl.Clicked = _ =>
+                    {
+                        BlurTextInputs(keepSocial: true);
+                        socialFocusedInput = 1;
+                    };
+                if (fellowOptIgnoreEl != null)
+                {
+                    if (string.IsNullOrWhiteSpace(fellowOptIgnoreEl.Text))
+                        fellowOptIgnoreEl.Text = "Ignore Fellowship Requests";
+                    fellowOptIgnoreEl.Clicked = _ =>
+                    {
+                        Social.IgnoreFellowshipRequests = !Social.IgnoreFellowshipRequests;
+                        CombatOptionToggled?.Invoke(CharacterOption.IgnoreFellowshipRequests, Social.IgnoreFellowshipRequests);
+                    };
+                }
+                if (fellowOptAutoAcceptEl != null)
+                {
+                    if (string.IsNullOrWhiteSpace(fellowOptAutoAcceptEl.Text))
+                        fellowOptAutoAcceptEl.Text = "Auto-Accept Fellowship Requests";
+                    fellowOptAutoAcceptEl.Clicked = _ =>
+                    {
+                        Social.AutoAcceptFellowship = !Social.AutoAcceptFellowship;
+                        CombatOptionToggled?.Invoke(CharacterOption.AutomaticallyAcceptFellowshipRequests, Social.AutoAcceptFellowship);
+                    };
+                }
+                if (fellowOptShareXpEl != null)
+                {
+                    if (string.IsNullOrWhiteSpace(fellowOptShareXpEl.Text))
+                        fellowOptShareXpEl.Text = "Share Fellowship Experience";
+                    fellowOptShareXpEl.Clicked = _ =>
+                    {
+                        Social.ShareFellowshipXpOption = !Social.ShareFellowshipXpOption;
+                        CombatOptionToggled?.Invoke(CharacterOption.ShareFellowshipExpAndLuminance, Social.ShareFellowshipXpOption);
+                    };
+                }
+                if (fellowOptShareLootEl != null)
+                {
+                    if (string.IsNullOrWhiteSpace(fellowOptShareLootEl.Text))
+                        fellowOptShareLootEl.Text = "Share Fellowship Loot";
+                    fellowOptShareLootEl.Clicked = _ =>
+                    {
+                        Social.ShareFellowshipLootOption = !Social.ShareFellowshipLootOption;
+                        CombatOptionToggled?.Invoke(CharacterOption.ShareFellowshipLoot, Social.ShareFellowshipLootOption);
+                    };
+                }
+                if (fellowCreateBtn != null)
+                    fellowCreateBtn.Clicked = _ => TriggerCreateFellowship();
+                if (fellowListEl != null)
+                {
+                    fellowListEl.ClipChildren = true;
+                    fellowListEl.CustomDraw = DrawSocialFellowsList;
+                    fellowListEl.Scrolled = (_, delta) => socialFellowScrollOffset = Math.Max(0, socialFellowScrollOffset - delta);
+                }
+                BindScrollbarArrows(fellowScrollEl, () => socialFellowScrollOffset = Math.Max(0, socialFellowScrollOffset - 1), () => socialFellowScrollOffset++);
+                if (fellowLeaderBtn != null)
+                    fellowLeaderBtn.Clicked = _ => TriggerAssignFellowLeader();
+                if (fellowQuitBtn != null)
+                    fellowQuitBtn.Clicked = _ => TriggerQuitFellowship();
+                if (fellowOpenBtn != null)
+                    fellowOpenBtn.Clicked = _ =>
+                    {
+                        if (Social.InFellowship && Social.FellowshipLeaderId == Social.SelfId)
+                            SetFellowshipOpenRequested?.Invoke(!Social.FellowshipIsOpen);
+                    };
+                if (fellowRecruitBtn != null)
+                    fellowRecruitBtn.Clicked = _ => TriggerRecruitFellow();
+                if (fellowDismissBtn != null)
+                    fellowDismissBtn.Clicked = _ => TriggerDismissFellow();
+                if (fellowDisbandBtn != null)
+                    fellowDisbandBtn.Clicked = _ =>
+                    {
+                        if (Social.InFellowship && Social.FellowshipLeaderId == Social.SelfId)
+                            QuitFellowshipRequested?.Invoke(true);
+                    };
+            }
+
+            socialFriendsPageEl = socialPage.FindById(SocialFriendsPageId);
+            if (socialFriendsPageEl != null)
+            {
+                friendsListEl = socialFriendsPageEl.FindById(FriendsListId);
+                friendsScrollEl = socialFriendsPageEl.FindById(FriendsScrollId);
+                friendsAppearOfflineEl = socialFriendsPageEl.FindById(FriendsAppearOfflineId);
+                friendsTellBtn = socialFriendsPageEl.FindById(FriendsTellBtnId);
+                friendsRemoveBtn = socialFriendsPageEl.FindById(FriendsRemoveBtnId);
+                friendsNameEntryEl = socialFriendsPageEl.FindById(FriendsNameEntryId);
+                friendsAddBtn = socialFriendsPageEl.FindById(FriendsAddBtnId);
+                if (friendsListEl != null)
+                {
+                    friendsListEl.ClipChildren = true;
+                    friendsListEl.CustomDraw = DrawSocialFriendsList;
+                    friendsListEl.Scrolled = (_, delta) => socialFriendScrollOffset = Math.Max(0, socialFriendScrollOffset - delta);
+                }
+                BindScrollbarArrows(friendsScrollEl, () => socialFriendScrollOffset = Math.Max(0, socialFriendScrollOffset - 1), () => socialFriendScrollOffset++);
+                if (friendsAppearOfflineEl != null)
+                    friendsAppearOfflineEl.Clicked = _ =>
+                    {
+                        Social.AppearOffline = !Social.AppearOffline;
+                        CombatOptionToggled?.Invoke(CharacterOption.AppearOffline, Social.AppearOffline);
+                    };
+                if (friendsTellBtn != null)
+                    friendsTellBtn.Clicked = _ => TriggerTellFriend();
+                if (friendsRemoveBtn != null)
+                    friendsRemoveBtn.Clicked = _ =>
+                    {
+                        if (Social.SelectedFriendId != 0)
+                            RemoveFriendRequested?.Invoke(Social.SelectedFriendId);
+                    };
+                if (friendsNameEntryEl != null)
+                    friendsNameEntryEl.Clicked = _ =>
+                    {
+                        BlurTextInputs(keepSocial: true);
+                        socialFocusedInput = 2;
+                    };
+                if (friendsAddBtn != null)
+                    friendsAddBtn.Clicked = _ => TriggerAddFriend();
+            }
+
+            socialSquelchPageEl = socialPage.FindById(SocialSquelchPageId);
+            if (socialSquelchPageEl != null)
+            {
+                squelchListEl = socialSquelchPageEl.FindById(SquelchListId);
+                squelchScrollEl = socialSquelchPageEl.FindById(SquelchScrollId);
+                squelchRemoveBtn = socialSquelchPageEl.FindById(SquelchRemoveBtnId);
+                squelchNameEntryEl = socialSquelchPageEl.FindById(SquelchNameEntryId);
+                squelchCharBtn = socialSquelchPageEl.FindById(SquelchCharBtnId);
+                squelchAccountBtn = socialSquelchPageEl.FindById(SquelchAccountBtnId);
+                if (squelchListEl != null)
+                {
+                    squelchListEl.ClipChildren = true;
+                    squelchListEl.CustomDraw = DrawSocialSquelchList;
+                    squelchListEl.Scrolled = (_, delta) => socialSquelchScrollOffset = Math.Max(0, socialSquelchScrollOffset - delta);
+                }
+                BindScrollbarArrows(squelchScrollEl, () => socialSquelchScrollOffset = Math.Max(0, socialSquelchScrollOffset - 1), () => socialSquelchScrollOffset++);
+                if (squelchRemoveBtn != null)
+                    squelchRemoveBtn.Clicked = _ => TriggerRemoveSquelch();
+                if (squelchNameEntryEl != null)
+                    squelchNameEntryEl.Clicked = _ =>
+                    {
+                        BlurTextInputs(keepSocial: true);
+                        socialFocusedInput = 3;
+                    };
+                if (squelchCharBtn != null)
+                    squelchCharBtn.Clicked = _ => TriggerAddSquelch(account: false);
+                if (squelchAccountBtn != null)
+                    squelchAccountBtn.Clicked = _ => TriggerAddSquelch(account: true);
+            }
+        }
+
+        private void HandleSocialInputChar(char c)
+        {
+            if (c == '\x1B')
+            {
+                socialFocusedInput = 0;
+                return;
+            }
+            if (c == '\r' || c == '\n')
+            {
+                if (socialFocusedInput == 1)
+                    TriggerCreateFellowship();
+                else if (socialFocusedInput == 2)
+                    TriggerAddFriend();
+                else if (socialFocusedInput == 3)
+                    TriggerAddSquelch(account: false);
+                socialFocusedInput = 0;
+                return;
+            }
+
+            var current = socialFocusedInput switch
+            {
+                1 => Social.FellowshipNameInput,
+                2 => Social.FriendNameInput,
+                3 => Social.SquelchNameInput,
+                _ => string.Empty
+            };
+            if (c == '\b')
+            {
+                if (current.Length > 0)
+                    current = current.Substring(0, current.Length - 1);
+            }
+            else if (!char.IsControl(c) && current.Length < 40)
+                current += c;
+            else
+                return;
+
+            if (socialFocusedInput == 1)
+                Social.FellowshipNameInput = current;
+            else if (socialFocusedInput == 2)
+                Social.FriendNameInput = current;
+            else if (socialFocusedInput == 3)
+                Social.SquelchNameInput = current;
+        }
+
+        private void SyncSocialPanels()
+        {
+            var socialOpen = ShowPanelsDock && ActiveTab == HudPanelTab.Social;
+            var allegVisible = socialOpen && socialAllegiancePageEl != null && socialAllegiancePageEl.Visible;
+            var fellowVisible = socialOpen && socialFellowshipPageEl != null && socialFellowshipPageEl.Visible;
+
+            if (allegVisible != lastAllegiancePanelVisible)
+            {
+                lastAllegiancePanelVisible = allegVisible;
+                AllegiancePanelVisibilityChanged?.Invoke(allegVisible);
+            }
+            if (fellowVisible != lastFellowshipPanelVisible)
+            {
+                lastFellowshipPanelVisible = fellowVisible;
+                FellowshipPanelVisibilityChanged?.Invoke(fellowVisible);
+            }
+
+            if (!socialOpen)
+                return;
+
+            if (allegVisible)
+                SyncAllegiancePage();
+            if (fellowVisible)
+                SyncFellowshipPage();
+            if (socialFriendsPageEl != null && socialFriendsPageEl.Visible)
+                SyncFriendsPage();
+            if (socialSquelchPageEl != null && socialSquelchPageEl.Visible)
+                SyncSquelchPage();
+        }
+
+        private void SyncAllegiancePage()
+        {
+            var s = Social;
+            var nameEl = socialAllegiancePageEl.FindById(AllegPlayerNameId);
+            if (nameEl != null)
+                nameEl.Text = s.HasAllegiance ? s.AllegianceName : "No Allegiance";
+
+            var followersEl = socialAllegiancePageEl.FindById(AllegPlayerFollowersId);
+            if (followersEl != null)
+                followersEl.Text = $"Followers: {(s.HasAllegiance ? s.TotalVassals : 0u)}";
+
+            var rankEl = socialAllegiancePageEl.FindById(AllegPlayerRankId);
+            if (rankEl != null)
+            {
+                if (!s.HasAllegiance)
+                {
+                    rankEl.Text = string.Empty;
+                    if (rankEl.HasState(UiElement.StateNormal))
+                        rankEl.SetState(UiElement.StateNormal);
+                }
+                else if (s.PlayerBuffedRank > s.PlayerRank)
+                {
+                    var diff = s.PlayerBuffedRank - s.PlayerRank;
+                    rankEl.Text = $"Rank: {s.PlayerRankTitle} [{s.PlayerBuffedRank} (+{diff})]";
+                    if (rankEl.HasState(AllegRankStateBuffed))
+                        rankEl.SetState(AllegRankStateBuffed);
+                }
+                else
+                {
+                    rankEl.Text = $"Rank: {s.PlayerRankTitle} [{s.PlayerRank}]";
+                    if (rankEl.HasState(UiElement.StateNormal))
+                        rankEl.SetState(UiElement.StateNormal);
+                }
+            }
+
+            var monarchField = socialAllegiancePageEl.FindById(AllegMonarchFieldId);
+            var patronField = socialAllegiancePageEl.FindById(AllegPatronFieldId);
+            var showMonarch = s.Monarch.HasValue && s.Monarch.Value.CharacterId != s.SelfId;
+            var patronIsMonarch = showMonarch && s.Patron.HasValue && s.Patron.Value.CharacterId == s.Monarch.Value.CharacterId;
+            if (monarchField != null)
+            {
+                monarchField.Visible = showMonarch;
+                if (showMonarch)
+                {
+                    var m = s.Monarch.Value;
+                    var state = m.IsOnline ? UiElement.StateNormal : UiElement.StateDisabled;
+                    if (monarchField.HasState(state))
+                        monarchField.SetState(state);
+                    var lbl = monarchField.FindById(AllegMonarchLabelId);
+                    if (lbl != null)
+                        lbl.Text = patronIsMonarch ? "PATRON/MONARCH" : "MONARCH";
+                    var mName = monarchField.FindById(AllegMonarchNameId);
+                    if (mName != null)
+                        mName.Text = string.IsNullOrEmpty(m.RankTitle) ? m.Name : $"{m.RankTitle} {m.Name}";
+                    var mFol = monarchField.FindById(AllegMonarchFollowersId);
+                    if (mFol != null)
+                        mFol.Text = $"Followers: {(s.TotalMembers > 0 ? s.TotalMembers - 1 : 0)}";
+                    var xpFrame = monarchField.FindById(AllegXpFrameId);
+                    if (xpFrame != null)
+                    {
+                        xpFrame.Visible = patronIsMonarch;
+                        var xpVal = xpFrame.FindById(AllegXpValId);
+                        if (xpVal != null)
+                            xpVal.Text = s.PlayerCpTithed.ToString("N0", CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+
+            var showPatron = s.Patron.HasValue && !patronIsMonarch;
+            if (patronField != null)
+            {
+                patronField.Visible = showPatron;
+                if (showPatron)
+                {
+                    var p = s.Patron.Value;
+                    var state = p.IsOnline ? UiElement.StateNormal : UiElement.StateDisabled;
+                    if (patronField.HasState(state))
+                        patronField.SetState(state);
+                    var pLabel = patronField.FindById(AllegPatronLabelId);
+                    if (pLabel != null)
+                        pLabel.Text = "PATRON";
+                    var pName = patronField.FindById(AllegPatronNameId);
+                    if (pName != null)
+                        pName.Text = string.IsNullOrEmpty(p.RankTitle) ? p.Name : $"{p.RankTitle} {p.Name}";
+                    var xpFrame = patronField.FindById(AllegXpFrameId);
+                    if (xpFrame != null)
+                    {
+                        xpFrame.Visible = true;
+                        var xpVal = xpFrame.FindById(AllegXpValId);
+                        if (xpVal != null)
+                            xpVal.Text = s.PlayerCpTithed.ToString("N0", CultureInfo.InvariantCulture);
+                    }
+                }
+            }
+
+            if (s.SelectedVassalId != 0 && !s.Vassals.Exists(v => v.CharacterId == s.SelectedVassalId))
+                s.SelectedVassalId = 0;
+
+            SyncButtonSelected(allegIgnoreOptEl, s.IgnoreAllegianceRequests);
+
+            var canSwear = !s.Patron.HasValue && s.IsWorldTargetPlayer && s.WorldTargetId != 0 && s.WorldTargetId != s.SelfId && !s.WorldTargetInAllegiance;
+            var canBreak = s.Patron.HasValue;
+            var canKick = s.SelectedVassalId != 0;
+            allegSwearBtn?.SyncButtonState(canSwear, ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
+            allegBreakBtn?.SyncButtonState(canBreak, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
+            allegKickBtn?.SyncButtonState(canKick, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
+        }
+
+        private void SyncFellowshipPage()
+        {
+            var s = Social;
+            if (fellowNotInFrameEl != null)
+                fellowNotInFrameEl.Visible = !s.InFellowship;
+            if (fellowInFrameEl != null)
+                fellowInFrameEl.Visible = s.InFellowship;
+
+            if (!s.InFellowship)
+            {
+                if (fellowNameEntryEl != null)
+                    fellowNameEntryEl.Text = socialFocusedInput == 1 ? s.FellowshipNameInput + "_" : s.FellowshipNameInput;
+                SyncButtonSelected(fellowOptIgnoreEl, s.IgnoreFellowshipRequests);
+                SyncButtonSelected(fellowOptAutoAcceptEl, s.AutoAcceptFellowship);
+                SyncButtonSelected(fellowOptShareXpEl, s.ShareFellowshipXpOption);
+                SyncButtonSelected(fellowOptShareLootEl, s.ShareFellowshipLootOption);
+                var canCreate = !string.IsNullOrWhiteSpace(s.FellowshipNameInput);
+                fellowCreateBtn?.SyncButtonState(canCreate, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
+                return;
+            }
+
+            var titleEl = socialFellowshipPageEl.FindById(FellowTitleNameId);
+            if (titleEl != null)
+                titleEl.Text = s.FellowshipName;
+
+            if (s.SelectedFellowId != 0 && !s.Fellows.Exists(f => f.CharacterId == s.SelectedFellowId))
+                s.SelectedFellowId = 0;
+
+            var isLeader = s.FellowshipLeaderId != 0 && s.FellowshipLeaderId == s.SelfId;
+            var hasOtherSelected = s.SelectedFellowId != 0 && s.SelectedFellowId != s.SelfId;
+            var targetAlreadyIn = s.WorldTargetId != 0 && s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId);
+            var canRecruit = (isLeader || s.FellowshipIsOpen) && s.IsWorldTargetPlayer && s.WorldTargetId != 0 && s.WorldTargetId != s.SelfId && !targetAlreadyIn && s.Fellows.Count < HudSocialState.MaxFellows;
+
+            fellowLeaderBtn?.SyncButtonState(isLeader && hasOtherSelected, ReferenceEquals(hoveredElement, fellowLeaderBtn), ReferenceEquals(pressedElement, fellowLeaderBtn));
+            fellowQuitBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, fellowQuitBtn), ReferenceEquals(pressedElement, fellowQuitBtn));
+            if (fellowOpenBtn != null)
+            {
+                fellowOpenBtn.Text = s.FellowshipIsOpen ? "Close" : "Open";
+                fellowOpenBtn.SyncButtonState(isLeader, ReferenceEquals(hoveredElement, fellowOpenBtn), ReferenceEquals(pressedElement, fellowOpenBtn));
+            }
+            fellowRecruitBtn?.SyncButtonState(canRecruit, ReferenceEquals(hoveredElement, fellowRecruitBtn), ReferenceEquals(pressedElement, fellowRecruitBtn));
+            fellowDismissBtn?.SyncButtonState(isLeader && hasOtherSelected, ReferenceEquals(hoveredElement, fellowDismissBtn), ReferenceEquals(pressedElement, fellowDismissBtn));
+            fellowDisbandBtn?.SyncButtonState(isLeader, ReferenceEquals(hoveredElement, fellowDisbandBtn), ReferenceEquals(pressedElement, fellowDisbandBtn));
+        }
+
+        private void SyncFriendsPage()
+        {
+            var s = Social;
+            if (s.SelectedFriendId != 0 && !s.Friends.Exists(f => f.CharacterId == s.SelectedFriendId))
+                s.SelectedFriendId = 0;
+
+            if (friendsNameEntryEl != null)
+                friendsNameEntryEl.Text = socialFocusedInput == 2 ? s.FriendNameInput + "_" : s.FriendNameInput;
+            SyncButtonSelected(friendsAppearOfflineEl, s.AppearOffline);
+
+            var selIdx = s.Friends.FindIndex(f => f.CharacterId == s.SelectedFriendId);
+            var canTell = selIdx >= 0 && s.Friends[selIdx].IsOnline;
+            var canRemove = selIdx >= 0;
+            var canAdd = !string.IsNullOrWhiteSpace(s.FriendNameInput) && s.Friends.Count < HudSocialState.MaxFriends;
+            friendsTellBtn?.SyncButtonState(canTell, ReferenceEquals(hoveredElement, friendsTellBtn), ReferenceEquals(pressedElement, friendsTellBtn));
+            friendsRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, friendsRemoveBtn), ReferenceEquals(pressedElement, friendsRemoveBtn));
+            friendsAddBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
+        }
+
+        private void SyncSquelchPage()
+        {
+            var s = Social;
+            if (s.SelectedSquelchIndex < 0 || s.SelectedSquelchIndex >= s.Squelches.Count)
+                s.SelectedSquelchIndex = -1;
+
+            if (squelchNameEntryEl != null)
+                squelchNameEntryEl.Text = socialFocusedInput == 3 ? s.SquelchNameInput + "_" : s.SquelchNameInput;
+
+            var canRemove = s.SelectedSquelchIndex >= 0;
+            var canAdd = !string.IsNullOrWhiteSpace(s.SquelchNameInput) && s.Squelches.Count < HudSocialState.MaxSquelches;
+            squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
+            squelchCharBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
+            squelchAccountBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
+        }
+
+        private void TriggerSwearAllegiance()
+        {
+            var s = Social;
+            if (s.Patron.HasValue || !s.IsWorldTargetPlayer || s.WorldTargetId == 0 || s.WorldTargetId == s.SelfId || s.WorldTargetInAllegiance)
+                return;
+
+            var targetId = s.WorldTargetId;
+            var targetName = string.IsNullOrEmpty(s.WorldTargetName) ? "this player" : s.WorldTargetName;
+            ShowLocalConfirmation($"Are you sure you want to swear allegiance to {targetName}?", accepted =>
+            {
+                if (accepted)
+                    SwearAllegianceRequested?.Invoke(targetId);
+            });
+        }
+
+        private void TriggerBreakAllegiance()
+        {
+            if (!Social.Patron.HasValue)
+                return;
+
+            var patron = Social.Patron.Value;
+            ShowLocalConfirmation($"Are you sure you want to break allegiance from {patron.Name}?", accepted =>
+            {
+                if (accepted)
+                    BreakAllegianceRequested?.Invoke(patron.CharacterId);
+            });
+        }
+
+        private void TriggerKickVassal()
+        {
+            var idx = Social.Vassals.FindIndex(v => v.CharacterId == Social.SelectedVassalId);
+            if (idx < 0)
+                return;
+
+            var vassal = Social.Vassals[idx];
+            ShowLocalConfirmation($"Are you sure you wish to kick {vassal.Name} from your allegiance?", accepted =>
+            {
+                if (accepted)
+                    BreakAllegianceRequested?.Invoke(vassal.CharacterId);
+            });
+        }
+
+        private void TriggerCreateFellowship()
+        {
+            var name = Social.FellowshipNameInput.Trim();
+            if (string.IsNullOrEmpty(name))
+                return;
+
+            CreateFellowshipRequested?.Invoke(name, Social.ShareFellowshipXpOption);
+            Social.FellowshipNameInput = string.Empty;
+        }
+
+        private void TriggerAssignFellowLeader()
+        {
+            var s = Social;
+            if (!s.InFellowship || s.FellowshipLeaderId != s.SelfId || s.SelectedFellowId == 0 || s.SelectedFellowId == s.SelfId)
+                return;
+
+            AssignFellowshipLeaderRequested?.Invoke(s.SelectedFellowId);
+        }
+
+        private void TriggerQuitFellowship()
+        {
+            var s = Social;
+            if (!s.InFellowship)
+                return;
+
+            // Retail passes leadership to the first non-leader fellow before quitting so the fellowship survives.
+            if (s.FellowshipLeaderId == s.SelfId)
+                for (var i = 0; i < s.Fellows.Count; i++)
+                    if (s.Fellows[i].CharacterId != s.SelfId)
+                    {
+                        AssignFellowshipLeaderRequested?.Invoke(s.Fellows[i].CharacterId);
+                        break;
+                    }
+
+            QuitFellowshipRequested?.Invoke(false);
+        }
+
+        private void TriggerRecruitFellow()
+        {
+            var s = Social;
+            if (!s.InFellowship || !s.IsWorldTargetPlayer || s.WorldTargetId == 0 || s.WorldTargetId == s.SelfId)
+                return;
+            if (s.FellowshipLeaderId != s.SelfId && !s.FellowshipIsOpen)
+                return;
+            if (s.Fellows.Count >= HudSocialState.MaxFellows || s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId))
+                return;
+
+            RecruitFellowRequested?.Invoke(s.WorldTargetId);
+        }
+
+        private void TriggerDismissFellow()
+        {
+            var s = Social;
+            if (!s.InFellowship || s.FellowshipLeaderId != s.SelfId || s.SelectedFellowId == 0 || s.SelectedFellowId == s.SelfId)
+                return;
+
+            DismissFellowRequested?.Invoke(s.SelectedFellowId);
+        }
+
+        private void TriggerTellFriend()
+        {
+            var idx = Social.Friends.FindIndex(f => f.CharacterId == Social.SelectedFriendId);
+            if (idx < 0 || !Social.Friends[idx].IsOnline)
+                return;
+
+            BlurTextInputs(keepChat: true);
+            Chat.BeginTell(Social.Friends[idx].Name);
+            ChatFocused = true;
+        }
+
+        private void TriggerAddFriend()
+        {
+            var name = Social.FriendNameInput.Trim();
+            if (string.IsNullOrEmpty(name) || Social.Friends.Count >= HudSocialState.MaxFriends)
+                return;
+
+            AddFriendRequested?.Invoke(name);
+            Social.FriendNameInput = string.Empty;
+        }
+
+        private void TriggerAddSquelch(bool account)
+        {
+            var name = Social.SquelchNameInput.Trim();
+            if (string.IsNullOrEmpty(name) || Social.Squelches.Count >= HudSocialState.MaxSquelches)
+                return;
+
+            if (account)
+                SetAccountSquelchRequested?.Invoke(true, name);
+            else
+                SetCharacterSquelchRequested?.Invoke(true, 0u, name);
+            Social.SquelchNameInput = string.Empty;
+        }
+
+        private void TriggerRemoveSquelch()
+        {
+            if (Social.SelectedSquelchIndex < 0 || Social.SelectedSquelchIndex >= Social.Squelches.Count)
+                return;
+
+            var entry = Social.Squelches[Social.SelectedSquelchIndex];
+            if (entry.IsAccount)
+                SetAccountSquelchRequested?.Invoke(false, entry.Name);
+            else
+                SetCharacterSquelchRequested?.Invoke(false, entry.CharacterId, entry.Name);
+        }
+
+        private void DrawSocialVassalsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var vassals = Social.Vassals;
+            if (font == null || vassals.Count == 0)
+            {
+                if (allegVassalsScrollEl != null)
+                    allegVassalsScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 26;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, vassals.Count - visibleRows);
+            socialVassalScrollOffset = Math.Clamp(socialVassalScrollOffset, 0, maxScroll);
+            if (allegVassalsScrollEl != null)
+            {
+                allegVassalsScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(allegVassalsScrollEl, socialVassalScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            for (var i = socialVassalScrollOffset; i < vassals.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var v = vassals[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Social.SelectedVassalId == v.CharacterId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var label = string.IsNullOrEmpty(v.RankTitle) ? v.Name : $"{v.RankTitle} {v.Name}";
+                if (!v.IsOnline)
+                    label += " (Offline)";
+                var xpText = v.CpTithed.ToString("N0", CultureInfo.InvariantCulture);
+                var xpW = Math.Max(52, font.Measure(xpText, 96, oneLine: true).Width + 4);
+                var nameW = Math.Max(20, rowRect.Width - xpW - 8);
+                var color = selected ? new UiColor(255, 240, 175, 255) : v.IsOnline ? UiColor.White : new UiColor(160, 160, 165, 255);
+                font.EmitText(list, label, rowRect.X + 4, y + 5, nameW, color, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, xpText, rowRect.Right - xpW - 2, y + 5, xpW, new UiColor(225, 210, 160, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSocialVassalRows.Add((clipped, v.CharacterId));
+                y += RowH;
+            }
+        }
+
+        private void DrawSocialFellowsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var fellows = Social.Fellows;
+            if (font == null || fellows.Count == 0)
+            {
+                if (fellowScrollEl != null)
+                    fellowScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 34;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, fellows.Count - visibleRows);
+            socialFellowScrollOffset = Math.Clamp(socialFellowScrollOffset, 0, maxScroll);
+            if (fellowScrollEl != null)
+            {
+                fellowScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(fellowScrollEl, socialFellowScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            for (var i = socialFellowScrollOffset; i < fellows.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var f = fellows[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Social.SelectedFellowId == f.CharacterId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var isLeader = f.CharacterId == Social.FellowshipLeaderId;
+                var nameText = isLeader ? $"* {f.Name}" : f.Name;
+                var statsText = $"{f.Level}/{f.XpPercent}%";
+                var statsW = Math.Max(54, font.Measure(statsText, 84, oneLine: true).Width + 4);
+                var nameW = Math.Max(20, rowRect.Width - statsW - 8);
+                var nameColor = selected ? new UiColor(255, 240, 175, 255) : isLeader ? new UiColor(255, 225, 130, 255) : UiColor.White;
+                font.EmitText(list, nameText, rowRect.X + 4, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, statsText, rowRect.Right - statsW - 2, y + 2, statsW, new UiColor(215, 225, 240, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var barY = y + 20;
+                var barGap = 4;
+                var barW = Math.Max(24, (rowRect.Width - 8 - barGap * 2) / 3);
+                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4, barY, barW, 10), f.Health, f.MaxHealth, new UiColor(180, 32, 32, 235), clip);
+                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4 + barW + barGap, barY, barW, 10), f.Stamina, f.MaxStamina, new UiColor(185, 145, 28, 235), clip);
+                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4 + (barW + barGap) * 2, barY, barW, 10), f.Mana, f.MaxMana, new UiColor(36, 95, 195, 235), clip);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSocialFellowRows.Add((clipped, f.CharacterId));
+                y += RowH;
+            }
+        }
+
+        private static void DrawFellowVitalBar(UiDrawList list, UiRect rect, uint current, uint max, UiColor fill, UiRect clip)
+        {
+            list.AddSolid(rect, new UiColor(24, 24, 28, 220), clip);
+            if (max > 0 && current > 0)
+            {
+                var frac = Math.Clamp(current / (float)max, 0f, 1f);
+                var w = (int)MathF.Round(rect.Width * frac);
+                if (w > 0)
+                    list.AddSolid(new UiRect(rect.X, rect.Y, w, rect.Height), fill, clip);
+            }
+        }
+
+        private void DrawSocialFriendsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var friends = Social.Friends;
+            if (font == null || friends.Count == 0)
+            {
+                if (friendsScrollEl != null)
+                    friendsScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 22;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, friends.Count - visibleRows);
+            socialFriendScrollOffset = Math.Clamp(socialFriendScrollOffset, 0, maxScroll);
+            if (friendsScrollEl != null)
+            {
+                friendsScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(friendsScrollEl, socialFriendScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            for (var i = socialFriendScrollOffset; i < friends.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var f = friends[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Social.SelectedFriendId == f.CharacterId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var statusText = f.IsOnline ? "Online" : "Offline";
+                var statusColor = f.IsOnline ? new UiColor(125, 235, 130, 255) : new UiColor(150, 150, 155, 255);
+                var statusW = 56;
+                var nameW = Math.Max(20, rowRect.Width - statusW - 8);
+                var nameColor = selected ? new UiColor(255, 240, 175, 255) : f.IsOnline ? UiColor.White : new UiColor(165, 165, 170, 255);
+                font.EmitText(list, f.Name, rowRect.X + 4, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, statusText, rowRect.Right - statusW - 2, y + 3, statusW, statusColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSocialFriendRows.Add((clipped, f.CharacterId));
+                y += RowH;
+            }
+        }
+
+        private void DrawSocialSquelchList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var squelches = Social.Squelches;
+            if (font == null || squelches.Count == 0)
+            {
+                if (squelchScrollEl != null)
+                    squelchScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 22;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, squelches.Count - visibleRows);
+            socialSquelchScrollOffset = Math.Clamp(socialSquelchScrollOffset, 0, maxScroll);
+            if (squelchScrollEl != null)
+            {
+                squelchScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(squelchScrollEl, socialSquelchScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            for (var i = socialSquelchScrollOffset; i < squelches.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var sq = squelches[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Social.SelectedSquelchIndex == i;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var tag = sq.IsAccount ? "Account" : "Character";
+                var tagColor = sq.IsAccount ? new UiColor(255, 180, 120, 255) : new UiColor(195, 205, 220, 255);
+                var tagW = 68;
+                var nameW = Math.Max(20, rowRect.Width - tagW - 8);
+                var nameColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                font.EmitText(list, sq.Name, rowRect.X + 4, y + 3, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, tag, rowRect.Right - tagW - 2, y + 3, tagW, tagColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleSocialSquelchRows.Add((clipped, i));
                 y += RowH;
             }
         }
