@@ -1,0 +1,154 @@
+using System;
+using System.IO;
+using System.Text;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.DatLoader;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.UI.Tests
+{
+    [TestClass]
+    public class CharacterPanelTests
+    {
+        private static bool TryLoadRetailDats()
+        {
+            if (DatManager.LanguageDat != null && DatManager.PortalDat != null)
+                return true;
+
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var dir = AppContext.BaseDirectory;
+            for (var i = 0; i < 8 && dir != null; i++, dir = Directory.GetParent(dir)?.FullName)
+            {
+                var candidate = Path.Combine(dir, "Dats");
+                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")))
+                {
+                    DatManager.Initialize(candidate, true);
+                    return DatManager.LanguageDat != null && DatManager.PortalDat != null;
+                }
+            }
+            return false;
+        }
+
+        [TestMethod]
+        public void ComputeXpCost_MatchesRetailSingleTenAndCapClamping()
+        {
+            var table = new uint[] { 0, 100, 300, 600, 1000, 1500 };
+
+            Assert.AreEqual(100u, HudCharacterSheetState.ComputeXpCost(table, 0, 0, 1, out var d1));
+            Assert.AreEqual(1, d1);
+
+            Assert.AreEqual(1500u, HudCharacterSheetState.ComputeXpCost(table, 0, 0, 10, out var d10));
+            Assert.AreEqual(5, d10);
+
+            // Partial XP already spent reduces cost of next point.
+            Assert.AreEqual(250u, HudCharacterSheetState.ComputeXpCost(table, 2, 350, 1, out var dPartial));
+            Assert.AreEqual(1, dPartial);
+
+            // At max rank returns 0.
+            Assert.AreEqual(0u, HudCharacterSheetState.ComputeXpCost(table, 5, 1500, 1, out var dMax));
+            Assert.AreEqual(0, dMax);
+        }
+
+        [TestMethod]
+        public void RetailCharacterPanel_SwitchesTabsRaisesStatsConfirmsTrainingAndSetsTitle()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true)
+            {
+                CharacterName = "Aldric",
+                ShowPanelsDock = true
+            };
+            hud.SelectTab(HudPanelTab.Paperdoll);
+
+            var sheet = hud.CharacterSheet;
+            sheet.Name = "Aldric";
+            sheet.HeritageGenderText = "Male Aluvian";
+            sheet.DisplayTitleId = 1u;
+            sheet.DisplayTitleName = "Vanguard";
+            sheet.Level = 25;
+            sheet.TotalExperience = 1_250_000;
+            sheet.UnassignedExperience = 50_000;
+            sheet.AvailableSkillCredits = 10;
+            sheet.Attributes.Add(new HudAttributeEntry((uint)PropertyAttribute.Strength, false, "Strength", 0, 60, 70, 70, 5, 500, 1000, 12000, 190, HudStatTone.Buffed, string.Empty));
+            sheet.Attributes.Add(new HudAttributeEntry((uint)PropertyAttribute2nd.MaxHealth, true, "Health", 0, 120, 120, 115, 10, 1000, 2000, 25000, 196, HudStatTone.Base, string.Empty));
+            sheet.Skills.Add(new HudSkillEntry((uint)Skill.HeavyWeapons, "Heavy Weapons", 0, SkillAdvancementClass.Specialized, 100, 115, 20, 4000, 1500, 18000, 226, 6, 0.4f, HudStatTone.Buffed, "(Str + Coord) / 3", string.Empty));
+            sheet.Skills.Add(new HudSkillEntry((uint)Skill.ItemTinkering, "Item Tinkering", 0, SkillAdvancementClass.Untrained, 20, 20, 0, 0, 0, 0, 208, 2, 0f, HudStatTone.Base, "(Focus + Coord) / 2", string.Empty));
+            sheet.Titles.Add(new HudTitleEntry(1u, "Vanguard"));
+            sheet.Titles.Add(new HudTitleEntry(2u, "Holtburg Hero"));
+
+            var drawList = new UiDrawList();
+            void Sync()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            void Click(uint id)
+            {
+                Sync();
+                var el = hud.FindElement(id);
+                Assert.IsNotNull(el, $"Missing element 0x{id:X8}.");
+                var cx = el.Bounds.X + el.Bounds.Width / 2;
+                var cy = el.Bounds.Y + el.Bounds.Height / 2;
+                hud.HandleMouseMove(cx, cy);
+                hud.HandleMouseDown(cx, cy);
+                hud.HandleMouseUp();
+                Sync();
+            }
+
+            // Raise +1 on Strength (selected by default) fires RaiseAttributeRequested.
+            PropertyAttribute raisedAttr = default;
+            uint raisedXp = 0;
+            hud.RaiseAttributeRequested = (a, x) =>
+            {
+                raisedAttr = a;
+                raisedXp = x;
+            };
+            Sync();
+            var attrRaiseBtn = hud.FindElement(0x1000022Bu)?.FindById(0x10000246u);
+            Assert.IsNotNull(attrRaiseBtn);
+            hud.HandleMouseMove(attrRaiseBtn.Bounds.X + attrRaiseBtn.Bounds.Width / 2, attrRaiseBtn.Bounds.Y + attrRaiseBtn.Bounds.Height / 2);
+            hud.HandleMouseDown(attrRaiseBtn.Bounds.X + attrRaiseBtn.Bounds.Width / 2, attrRaiseBtn.Bounds.Y + attrRaiseBtn.Bounds.Height / 2);
+            hud.HandleMouseUp();
+            Assert.AreEqual(PropertyAttribute.Strength, raisedAttr);
+            Assert.AreEqual(1000u, raisedXp);
+
+            // Switch to Skills tab (0x10000229), select untrained skill, click Train -> opens Yes/No confirmation -> Enter confirms.
+            Click(0x10000229u);
+            sheet.SelectedSkillId = (uint)Skill.ItemTinkering;
+            Sync();
+            Skill trainedSkill = default;
+            int trainedCredits = 0;
+            hud.TrainSkillRequested = (s, c) =>
+            {
+                trainedSkill = s;
+                trainedCredits = c;
+            };
+            var skillRaiseBtn = hud.FindElement(0x1000022Cu)?.FindById(0x10000246u);
+            Assert.IsNotNull(skillRaiseBtn);
+            hud.HandleMouseMove(skillRaiseBtn.Bounds.X + skillRaiseBtn.Bounds.Width / 2, skillRaiseBtn.Bounds.Y + skillRaiseBtn.Bounds.Height / 2);
+            hud.HandleMouseDown(skillRaiseBtn.Bounds.X + skillRaiseBtn.Bounds.Width / 2, skillRaiseBtn.Bounds.Y + skillRaiseBtn.Bounds.Height / 2);
+            hud.HandleMouseUp();
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.HandleChar('\r');
+            Assert.AreEqual(Skill.ItemTinkering, trainedSkill);
+            Assert.AreEqual(2, trainedCredits);
+
+            // Switch to Titles tab (0x10000538), select title #2, click Set as Display Title (0x10000535).
+            Click(0x10000538u);
+            sheet.SelectedTitleId = 2u;
+            uint chosenTitle = 0;
+            hud.SetDisplayTitleRequested = id => chosenTitle = id;
+            Click(0x10000535u);
+            Assert.AreEqual(2u, chosenTitle);
+
+            // Clicking Burden lamp opens CharacterInfo page (0x10000183).
+            Click(0x100000F7u);
+            Assert.AreEqual(HudPanelTab.CharacterInfo, hud.ActiveTab);
+        }
+    }
+}

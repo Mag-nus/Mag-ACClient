@@ -324,13 +324,21 @@ namespace Mag_ACClient.UI
                 return;
 
             var thumb = scrollEl.FindById(0x00000001u);
-            var up = scrollEl.FindById(0x10000072u);
-            var down = scrollEl.FindById(0x10000071u);
+            var btnA = scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(0x10000071u);
             if (thumb == null)
                 return;
 
-            var topY = up != null ? up.AuthoredY + up.AuthoredHeight : 0;
-            var botY = down != null ? down.AuthoredY : scrollEl.AuthoredHeight;
+            // Retail scrollbar layouts vary in which of 0x10000072/0x10000071 sits at top vs bottom; order by AuthoredY.
+            var topBtn = btnA != null && btnB != null
+                ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB)
+                : btnA ?? btnB;
+            var botBtn = btnA != null && btnB != null
+                ? (btnA.AuthoredY <= btnB.AuthoredY ? btnB : btnA)
+                : null;
+
+            var topY = topBtn != null ? topBtn.AuthoredY + topBtn.AuthoredHeight : 0;
+            var botY = botBtn != null ? botBtn.AuthoredY : scrollEl.AuthoredHeight;
             var travel = Math.Max(0, (botY - topY) - thumb.AuthoredHeight);
             var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
             thumb.AuthoredX = 0;

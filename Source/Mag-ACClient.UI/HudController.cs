@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using System.Text;
 
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
@@ -22,7 +24,8 @@ namespace Mag_ACClient.UI
         Vitae = 9,
         Buffs = 10,
         Debuffs = 11,
-        Book = 12
+        Book = 12,
+        CharacterInfo = 13
     }
 
     public enum HudPowerBarMode
@@ -353,6 +356,42 @@ namespace Mag_ACClient.UI
         private const uint PanelsMapSlotId = 0x1000018Cu;
         private const uint PanelsOptionsSlotId = 0x1000018Du;
         private const uint PanelsCharSlotId = 0x1000018Eu;
+        private const uint PanelsCharInfoSlotId = 0x10000183u;
+        private const uint CharAttrPageId = 0x1000022Bu;
+        private const uint CharSkillPageId = 0x1000022Cu;
+        private const uint CharTitlePageId = 0x10000539u;
+        private const uint CharHeaderNameId = 0x10000231u;
+        private const uint CharHeaderTitleId = 0x10000232u;
+        private const uint CharHeaderPkId = 0x10000233u;
+        private const uint CharHeaderLumLabelId = 0x100005C5u;
+        private const uint CharHeaderLumValueId = 0x100005C6u;
+        private const uint CharHeaderTotalXpId = 0x10000235u;
+        private const uint CharHeaderXpMeterId = 0x10000236u;
+        private const uint CharHeaderXpRemainId = 0x10000238u;
+        private const uint CharHeaderLevelId = 0x1000023Bu;
+        private const uint CharStatListId = 0x1000023Du;
+        private const uint CharStatScrollId = 0x1000023Eu;
+        private const uint CharFooterDefaultContainerId = 0x10000240u;
+        private const uint CharFooterBasicContainerId = 0x10000241u;
+        private const uint CharFooterSkillContainerId = 0x10000247u;
+        private const uint CharFooterTitleId = 0x1000024Eu;
+        private const uint CharFooterLine1LabelId = 0x10000242u;
+        private const uint CharFooterLine1ValId = 0x10000243u;
+        private const uint CharFooterLine2LabelId = 0x10000244u;
+        private const uint CharFooterLine2ValId = 0x10000245u;
+        private const uint CharFooterProgressId = 0x10000247u;
+        private const uint CharFooterRaiseBtnId = 0x10000246u;
+        private const uint CharFooterRaise10BtnId = 0x100005EBu;
+        private const uint CharFooterStateDefault = 0x10000011u;
+        private const uint CharFooterStateBasic = 0x10000012u;
+        private const uint CharFooterStateSkill = 0x10000013u;
+        private const uint CharCurrentTitleId = 0x1000052Fu;
+        private const uint CharTitleListId = 0x10000532u;
+        private const uint CharTitleScrollId = 0x10000533u;
+        private const uint CharSetTitleBtnId = 0x10000535u;
+        private const uint CharInfoTitleId = 0x100000FEu;
+        private const uint CharInfoTextId = 0x1000011Du;
+        private const uint CharInfoScrollId = 0x1000011Eu;
         private const uint PanelsJournalSlotId = 0x10000559u;
         private const uint PanelsSocialSlotId = 0x1000018Fu;
         private const uint PanelsMagicSlotId = 0x10000190u;
@@ -454,6 +493,9 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
         private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
+        private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
+        private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, uint TitleId)> visibleCharTitleRows = new List<(UiRect, uint)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
@@ -673,6 +715,23 @@ namespace Mag_ACClient.UI
         private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
         private UiElement mapPanel;
+        private UiElement charAttrPageEl;
+        private UiElement charAttrListEl;
+        private UiElement charAttrScrollEl;
+        private UiElement charSkillPageEl;
+        private UiElement charSkillListEl;
+        private UiElement charSkillScrollEl;
+        private UiElement charTitlePageEl;
+        private UiElement charCurrentTitleEl;
+        private UiElement charTitleListEl;
+        private UiElement charTitleScrollEl;
+        private UiElement charSetTitleBtn;
+        private UiElement charInfoTitleEl;
+        private UiElement charInfoTextEl;
+        private UiElement charInfoScrollEl;
+        private int charAttrScrollOffset;
+        private int charSkillScrollOffset;
+        private int charTitleScrollOffset;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;
@@ -787,6 +846,7 @@ namespace Mag_ACClient.UI
         public VendorState Vendor { get; } = new VendorState();
         public SecureTradeState Trade { get; } = new SecureTradeState();
         public BookState Book { get; } = new BookState();
+        public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
@@ -841,6 +901,11 @@ namespace Mag_ACClient.UI
         public Action<AttackHeight, float> AttackRequested { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
         public Action<CharacterOption, bool> CombatOptionToggled { get; set; }
+        public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
+        public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
+        public Action<Skill, uint> RaiseSkillRequested { get; set; }
+        public Action<Skill, int> TrainSkillRequested { get; set; }
+        public Action<uint> SetDisplayTitleRequested { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
         public bool AdvancedCombatUi { get; set; }
@@ -1144,7 +1209,32 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Buffs, PanelsBuffsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Debuffs, PanelsDebuffsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Book, PanelsBookSlotId);
+                    RegisterPanelPage(body, HudPanelTab.CharacterInfo, PanelsCharInfoSlotId);
                     vitaeTextEl = body.FindById(VitaeMainTextId);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Paperdoll, out var charPage))
+                        BindCharacterPanelElements(charPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.CharacterInfo, out var charInfoPage))
+                    {
+                        charInfoTitleEl = charInfoPage.FindById(CharInfoTitleId);
+                        charInfoTextEl = charInfoPage.FindById(CharInfoTextId);
+                        charInfoScrollEl = charInfoPage.FindById(CharInfoScrollId);
+                        if (charInfoTitleEl != null && string.IsNullOrWhiteSpace(charInfoTitleEl.Text))
+                            charInfoTitleEl.Text = "Character Information";
+                        if (charInfoTextEl != null)
+                        {
+                            charInfoTextEl.ClipChildren = true;
+                            charInfoTextEl.HorizontalJustification = 0u;
+                            charInfoTextEl.VerticalJustification = 0u;
+                            charInfoTextEl.Scrolled = (_, delta) => charInfoTextEl.ScrollText(-delta * 48);
+                        }
+                        if (charInfoScrollEl != null)
+                        {
+                            charInfoScrollEl.Visible = false;
+                            BindScrollbarArrows(charInfoScrollEl, () => charInfoTextEl?.ScrollText(-48), () => charInfoTextEl?.ScrollText(48));
+                        }
+                    }
 
                     if (panelPages.TryGetValue(HudPanelTab.Book, out var bookPage))
                     {
@@ -1478,7 +1568,7 @@ namespace Mag_ACClient.UI
                     vitaeLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Vitae);
                 burdenLampEl = indi.FindById(BurdenLampId);
                 if (burdenLampEl != null)
-                    burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Paperdoll);
+                    burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.CharacterInfo);
                 miniGameLampEl = indi.FindById(MiniGameLampId);
                 root.AddChild(indi);
             }
@@ -3755,6 +3845,33 @@ namespace Mag_ACClient.UI
                         return true;
                     }
                 }
+                else if (ActiveTab == HudPanelTab.Paperdoll)
+                {
+                    if (charAttrPageEl != null && charAttrPageEl.Visible)
+                        foreach (var (rect, attrIdx) in visibleCharAttrRows)
+                            if (rect.Contains(x, y))
+                            {
+                                ChatFocused = false;
+                                CharacterSheet.SelectedAttributeIndex = attrIdx;
+                                return true;
+                            }
+                    if (charSkillPageEl != null && charSkillPageEl.Visible)
+                        foreach (var (rect, skillId) in visibleCharSkillRows)
+                            if (rect.Contains(x, y))
+                            {
+                                ChatFocused = false;
+                                CharacterSheet.SelectedSkillId = skillId;
+                                return true;
+                            }
+                    if (charTitlePageEl != null && charTitlePageEl.Visible)
+                        foreach (var (rect, titleId) in visibleCharTitleRows)
+                            if (rect.Contains(x, y))
+                            {
+                                ChatFocused = false;
+                                CharacterSheet.SelectedTitleId = titleId;
+                                return true;
+                            }
+                }
             }
 
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
@@ -4304,6 +4421,9 @@ namespace Mag_ACClient.UI
             visibleSpellbarSlots.Clear();
             visibleComponentRows.Clear();
             visibleEffectRows.Clear();
+            visibleCharAttrRows.Clear();
+            visibleCharSkillRows.Clear();
+            visibleCharTitleRows.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
@@ -5464,6 +5584,8 @@ namespace Mag_ACClient.UI
                 if (spellbookDeleteBtn.HasState(state))
                     spellbookDeleteBtn.SetState(state);
             }
+
+            SyncCharacterPanels();
         }
 
         private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
@@ -6156,6 +6278,623 @@ namespace Mag_ACClient.UI
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
                     visibleEffectRows.Add((clipped, eff.SpellId, isBeneficial));
+                y += RowH;
+            }
+        }
+
+        private void BindCharacterPanelElements(UiElement charPage)
+        {
+            charAttrPageEl = charPage.FindById(CharAttrPageId);
+            if (charAttrPageEl != null)
+            {
+                charAttrListEl = charAttrPageEl.FindById(CharStatListId);
+                charAttrScrollEl = charAttrPageEl.FindById(CharStatScrollId);
+                if (charAttrListEl != null)
+                {
+                    charAttrListEl.ClipChildren = true;
+                    charAttrListEl.CustomDraw = DrawCharacterAttributesList;
+                    charAttrListEl.Scrolled = (_, delta) => charAttrScrollOffset = Math.Max(0, charAttrScrollOffset - delta);
+                }
+                BindScrollbarArrows(charAttrScrollEl, () => charAttrScrollOffset = Math.Max(0, charAttrScrollOffset - 1), () => charAttrScrollOffset++);
+                BindStatFooterButtons(charAttrPageEl, () => TriggerRaiseSelectedAttribute(raiseTen: false), () => TriggerRaiseSelectedAttribute(raiseTen: true));
+            }
+
+            charSkillPageEl = charPage.FindById(CharSkillPageId);
+            if (charSkillPageEl != null)
+            {
+                charSkillListEl = charSkillPageEl.FindById(CharStatListId);
+                charSkillScrollEl = charSkillPageEl.FindById(CharStatScrollId);
+                if (charSkillListEl != null)
+                {
+                    charSkillListEl.ClipChildren = true;
+                    charSkillListEl.CustomDraw = DrawCharacterSkillsList;
+                    charSkillListEl.Scrolled = (_, delta) => charSkillScrollOffset = Math.Max(0, charSkillScrollOffset - delta * 2);
+                }
+                BindScrollbarArrows(charSkillScrollEl, () => charSkillScrollOffset = Math.Max(0, charSkillScrollOffset - 1), () => charSkillScrollOffset++);
+                BindStatFooterButtons(charSkillPageEl, () => TriggerRaiseOrTrainSelectedSkill(raiseTen: false), () => TriggerRaiseOrTrainSelectedSkill(raiseTen: true));
+            }
+
+            charTitlePageEl = charPage.FindById(CharTitlePageId);
+            if (charTitlePageEl != null)
+            {
+                charCurrentTitleEl = charTitlePageEl.FindById(CharCurrentTitleId);
+                charTitleListEl = charTitlePageEl.FindById(CharTitleListId);
+                charTitleScrollEl = charTitlePageEl.FindById(CharTitleScrollId);
+                charSetTitleBtn = charTitlePageEl.FindById(CharSetTitleBtnId);
+                if (charTitleListEl != null)
+                {
+                    charTitleListEl.ClipChildren = true;
+                    charTitleListEl.CustomDraw = DrawCharacterTitlesList;
+                    charTitleListEl.Scrolled = (_, delta) => charTitleScrollOffset = Math.Max(0, charTitleScrollOffset - delta * 2);
+                }
+                BindScrollbarArrows(charTitleScrollEl, () => charTitleScrollOffset = Math.Max(0, charTitleScrollOffset - 1), () => charTitleScrollOffset++);
+                if (charSetTitleBtn != null)
+                    charSetTitleBtn.Clicked = _ => TriggerSetSelectedDisplayTitle();
+            }
+        }
+
+        private static void BindStatFooterButtons(UiElement pageEl, Action onRaise1, Action onRaise10)
+        {
+            var containerIds = new[] { CharFooterDefaultContainerId, CharFooterBasicContainerId, CharFooterSkillContainerId };
+            foreach (var cid in containerIds)
+            {
+                var container = pageEl.FindById(cid);
+                if (container == null)
+                    continue;
+                var btn1 = FindDescendantById(container, CharFooterRaiseBtnId);
+                var btn10 = FindDescendantById(container, CharFooterRaise10BtnId);
+                if (btn1 != null)
+                    btn1.Clicked = _ => onRaise1();
+                if (btn10 != null)
+                    btn10.Clicked = _ => onRaise10();
+                var meter = FindDescendantById(container, CharFooterProgressId);
+                if (meter != null && container.Children.Remove(meter))
+                    container.Children.Insert(0, meter);
+            }
+        }
+
+        private static UiElement GetActiveStatFooter(UiElement pageEl)
+        {
+            var containerId = pageEl.StateId switch
+            {
+                CharFooterStateBasic => CharFooterBasicContainerId,
+                CharFooterStateSkill => CharFooterSkillContainerId,
+                _ => CharFooterDefaultContainerId
+            };
+            return pageEl.FindById(containerId) ?? pageEl;
+        }
+
+        private static UiElement FindDescendantById(UiElement parent, uint elementId)
+        {
+            foreach (var child in parent.Children)
+            {
+                var found = child.FindById(elementId);
+                if (found != null)
+                    return found;
+            }
+            return null;
+        }
+
+        private static void BindScrollbarArrows(UiElement scrollEl, Action onUp, Action onDown)
+        {
+            if (scrollEl == null)
+                return;
+
+            // Retail scrollbar layouts vary in which of 0x10000072/0x10000071 sits at top vs bottom; bind by AuthoredY.
+            var btnA = scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(0x10000071u);
+            var upBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB) : btnA;
+            var downBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnB : btnA) : btnB;
+            if (upBtn != null)
+                upBtn.Clicked = _ => onUp();
+            if (downBtn != null)
+                downBtn.Clicked = _ => onDown();
+        }
+
+        private void SyncCharacterPanels()
+        {
+            if (charInfoTextEl != null)
+            {
+                charInfoTextEl.Text = string.IsNullOrWhiteSpace(CharacterSheet.InfoSummaryText)
+                    ? $"Name: {CharacterName}\nLevel: {CharacterSheet.Level}\nBurden: {BurdenPercent}%"
+                    : CharacterSheet.InfoSummaryText;
+                if (charInfoScrollEl != null)
+                {
+                    var scrollable = charInfoTextEl.MaxTextScrollPx > 0;
+                    charInfoScrollEl.Visible = scrollable;
+                    if (scrollable)
+                        UiElement.SyncVerticalScrollbarThumb(charInfoScrollEl, charInfoTextEl.TextScrollOffsetPx, charInfoTextEl.MaxTextScrollPx);
+                }
+            }
+
+            if (charAttrPageEl != null && charAttrPageEl.Visible)
+                SyncCharacterAttributesPage();
+            if (charSkillPageEl != null && charSkillPageEl.Visible)
+                SyncCharacterSkillsPage();
+            if (charTitlePageEl != null && charTitlePageEl.Visible)
+                SyncCharacterTitlesPage();
+        }
+
+        private void SyncStatManagementHeader(UiElement pageEl)
+        {
+            var sheet = CharacterSheet;
+            var nameEl = pageEl.FindById(CharHeaderNameId);
+            if (nameEl != null)
+                nameEl.Text = string.IsNullOrEmpty(sheet.Name) ? CharacterName : sheet.Name;
+
+            var titleEl = pageEl.FindById(CharHeaderTitleId);
+            if (titleEl != null)
+            {
+                var line = sheet.HeritageGenderText;
+                if (!string.IsNullOrWhiteSpace(sheet.DisplayTitleName))
+                    line = string.IsNullOrWhiteSpace(line) ? sheet.DisplayTitleName : $"{line} — {sheet.DisplayTitleName}";
+                titleEl.Text = line;
+            }
+
+            var pkEl = pageEl.FindById(CharHeaderPkId);
+            if (pkEl != null)
+                pkEl.Text = sheet.PkStatusText;
+
+            var showLum = sheet.Level >= 200 && sheet.MaxLuminance > 0;
+            var lumLabel = pageEl.FindById(CharHeaderLumLabelId);
+            var lumVal = pageEl.FindById(CharHeaderLumValueId);
+            if (lumLabel != null)
+                lumLabel.Visible = showLum;
+            if (lumVal != null)
+            {
+                lumVal.Visible = showLum;
+                if (showLum)
+                    lumVal.Text = string.Create(CultureInfo.InvariantCulture, $"{sheet.Luminance:N0} / {sheet.MaxLuminance:N0}");
+            }
+
+            var totalXpEl = pageEl.FindById(CharHeaderTotalXpId);
+            if (totalXpEl != null)
+                totalXpEl.Text = sheet.TotalExperience.ToString("N0", CultureInfo.InvariantCulture);
+
+            var xpMeter = pageEl.FindById(CharHeaderXpMeterId);
+            if (xpMeter != null)
+            {
+                var frac = sheet.IsMaxLevel ? 1f : Math.Clamp(sheet.LevelProgressFraction, 0f, 1f);
+                xpMeter.FillFraction = frac;
+                var fill = xpMeter.FindById(MeterFillId);
+                if (fill != null)
+                    fill.FillFraction = frac;
+            }
+
+            var xpRemain = pageEl.FindById(CharHeaderXpRemainId);
+            if (xpRemain != null)
+                xpRemain.Text = sheet.IsMaxLevel ? "Infinity!" : sheet.XpToNextLevel.ToString("N0", CultureInfo.InvariantCulture);
+
+            var levelEl = pageEl.FindById(CharHeaderLevelId);
+            if (levelEl != null)
+                levelEl.Text = sheet.Level.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private void SyncCharacterAttributesPage()
+        {
+            SyncStatManagementHeader(charAttrPageEl);
+
+            var sheet = CharacterSheet;
+            var hasSel = sheet.SelectedAttributeIndex >= 0 && sheet.SelectedAttributeIndex < sheet.Attributes.Count;
+            if (!hasSel && sheet.Attributes.Count > 0)
+            {
+                sheet.SelectedAttributeIndex = 0;
+                hasSel = true;
+            }
+
+            var targetState = hasSel ? CharFooterStateBasic : CharFooterStateDefault;
+            if (charAttrPageEl.HasState(targetState) && charAttrPageEl.StateId != targetState)
+                charAttrPageEl.SetState(targetState);
+
+            var footer = GetActiveStatFooter(charAttrPageEl);
+            var titleEl = FindDescendantById(footer, CharFooterTitleId);
+            var l1 = FindDescendantById(footer, CharFooterLine1LabelId);
+            var v1 = FindDescendantById(footer, CharFooterLine1ValId);
+            var l2 = FindDescendantById(footer, CharFooterLine2LabelId);
+            var v2 = FindDescendantById(footer, CharFooterLine2ValId);
+            var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
+            var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+            if (hasSel)
+            {
+                var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
+                if (titleEl != null)
+                    titleEl.Text = $"{entry.Name} (Base {entry.BaseValue})";
+                if (l1 != null)
+                    l1.Text = "XP to Raise:";
+                if (v1 != null)
+                    v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
+                if (l2 != null)
+                    l2.Text = "Unassigned XP:";
+                if (v2 != null)
+                    v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
+
+                var can1 = entry.CostPlus1 > 0 && sheet.UnassignedExperience >= entry.CostPlus1;
+                var can10 = entry.CostPlus10 > 0 && sheet.UnassignedExperience >= entry.CostPlus10;
+                if (raiseBtn != null)
+                {
+                    raiseBtn.Visible = true;
+                    raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                    raiseBtn.TooltipText = entry.CostPlus1 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {entry.Name} +1 ({entry.CostPlus1:N0} XP)") : $"{entry.Name} is at maximum ranks";
+                }
+                if (raise10Btn != null)
+                {
+                    raise10Btn.Visible = true;
+                    raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
+                    raise10Btn.TooltipText = entry.CostPlus10 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {entry.Name} +10 ({entry.CostPlus10:N0} XP)") : $"{entry.Name} is at maximum ranks";
+                }
+            }
+            else
+            {
+                if (raiseBtn != null)
+                    raiseBtn.SyncButtonState(false, false, false);
+                if (raise10Btn != null)
+                    raise10Btn.SyncButtonState(false, false, false);
+            }
+        }
+
+        private void SyncCharacterSkillsPage()
+        {
+            SyncStatManagementHeader(charSkillPageEl);
+
+            var sheet = CharacterSheet;
+            var selIdx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
+            if (selIdx < 0 && sheet.Skills.Count > 0)
+            {
+                var rows = BuildCharacterSkillRows();
+                for (var i = 0; i < rows.Count; i++)
+                    if (!rows[i].IsHeader)
+                    {
+                        sheet.SelectedSkillId = rows[i].Entry.SkillId;
+                        selIdx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
+                        break;
+                    }
+                if (selIdx < 0)
+                {
+                    selIdx = 0;
+                    sheet.SelectedSkillId = sheet.Skills[0].SkillId;
+                }
+            }
+
+            var hasSel = selIdx >= 0;
+            var isTrained = hasSel && (sheet.Skills[selIdx].Advancement == SkillAdvancementClass.Trained || sheet.Skills[selIdx].Advancement == SkillAdvancementClass.Specialized);
+            var targetState = !hasSel ? CharFooterStateDefault : isTrained ? CharFooterStateSkill : CharFooterStateBasic;
+            if (charSkillPageEl.HasState(targetState) && charSkillPageEl.StateId != targetState)
+                charSkillPageEl.SetState(targetState);
+
+            var footer = GetActiveStatFooter(charSkillPageEl);
+            var titleEl = FindDescendantById(footer, CharFooterTitleId);
+            var l1 = FindDescendantById(footer, CharFooterLine1LabelId);
+            var v1 = FindDescendantById(footer, CharFooterLine1ValId);
+            var l2 = FindDescendantById(footer, CharFooterLine2LabelId);
+            var v2 = FindDescendantById(footer, CharFooterLine2ValId);
+            var progEl = FindDescendantById(footer, CharFooterProgressId);
+            var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
+            var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+
+            if (hasSel)
+            {
+                var sk = sheet.Skills[selIdx];
+                if (titleEl != null)
+                    titleEl.Text = string.IsNullOrEmpty(sk.FormulaText) ? sk.Name : $"{sk.Name} ({sk.FormulaText})";
+
+                if (isTrained)
+                {
+                    if (l1 != null)
+                        l1.Text = "XP to Raise:";
+                    if (v1 != null)
+                        v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
+                    if (l2 != null)
+                        l2.Text = "Unassigned XP:";
+                    if (v2 != null)
+                        v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
+                    if (progEl != null)
+                    {
+                        progEl.Visible = true;
+                        progEl.FillFraction = Math.Clamp(sk.NextRankProgress, 0f, 1f);
+                        var fill = progEl.FindById(MeterFillId);
+                        if (fill != null)
+                            fill.FillFraction = progEl.FillFraction;
+                    }
+
+                    var can1 = sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
+                    var can10 = sk.CostPlus10 > 0 && sheet.UnassignedExperience >= sk.CostPlus10;
+                    if (raiseBtn != null)
+                    {
+                        raiseBtn.Visible = true;
+                        raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                        raiseBtn.TooltipText = sk.CostPlus1 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {sk.Name} +1 ({sk.CostPlus1:N0} XP)") : $"{sk.Name} is at maximum ranks";
+                    }
+                    if (raise10Btn != null)
+                    {
+                        raise10Btn.Visible = true;
+                        raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
+                        raise10Btn.TooltipText = sk.CostPlus10 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {sk.Name} +10 ({sk.CostPlus10:N0} XP)") : $"{sk.Name} is at maximum ranks";
+                    }
+                }
+                else
+                {
+                    if (l1 != null)
+                        l1.Text = "Credits to Train:";
+                    if (v1 != null)
+                        v1.Text = sk.TrainCreditCost > 0 ? sk.TrainCreditCost.ToString(CultureInfo.InvariantCulture) : "-";
+                    if (l2 != null)
+                        l2.Text = "Skill Credits:";
+                    if (v2 != null)
+                        v2.Text = sheet.AvailableSkillCredits.ToString(CultureInfo.InvariantCulture);
+                    if (progEl != null)
+                        progEl.Visible = false;
+
+                    var canTrain = sk.TrainCreditCost > 0 && sheet.AvailableSkillCredits >= sk.TrainCreditCost;
+                    if (raiseBtn != null)
+                    {
+                        raiseBtn.Visible = true;
+                        raiseBtn.SyncButtonState(canTrain, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
+                        raiseBtn.TooltipText = sk.TrainCreditCost > 0 ? $"Train {sk.Name} ({sk.TrainCreditCost} credits)" : $"{sk.Name} cannot be trained";
+                    }
+                    if (raise10Btn != null)
+                        raise10Btn.Visible = false;
+                }
+            }
+            else
+            {
+                if (raiseBtn != null)
+                    raiseBtn.SyncButtonState(false, false, false);
+                if (raise10Btn != null)
+                    raise10Btn.Visible = false;
+            }
+        }
+
+        private void SyncCharacterTitlesPage()
+        {
+            var sheet = CharacterSheet;
+            if (charCurrentTitleEl != null)
+                charCurrentTitleEl.Text = string.IsNullOrWhiteSpace(sheet.DisplayTitleName) ? "(None)" : sheet.DisplayTitleName;
+
+            if (sheet.SelectedTitleId == 0 && sheet.Titles.Count > 0)
+                sheet.SelectedTitleId = sheet.DisplayTitleId != 0 ? sheet.DisplayTitleId : sheet.Titles[0].TitleId;
+
+            if (charSetTitleBtn != null)
+            {
+                var canSet = sheet.SelectedTitleId != 0 && sheet.SelectedTitleId != sheet.DisplayTitleId;
+                charSetTitleBtn.SyncButtonState(canSet, ReferenceEquals(hoveredElement, charSetTitleBtn), ReferenceEquals(pressedElement, charSetTitleBtn));
+            }
+        }
+
+        private void TriggerRaiseSelectedAttribute(bool raiseTen)
+        {
+            var sheet = CharacterSheet;
+            if (sheet.SelectedAttributeIndex < 0 || sheet.SelectedAttributeIndex >= sheet.Attributes.Count)
+                return;
+
+            var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
+            var cost = raiseTen ? entry.CostPlus10 : entry.CostPlus1;
+            if (cost == 0 || sheet.UnassignedExperience < cost)
+                return;
+
+            if (entry.IsVital)
+                RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, cost);
+            else
+                RaiseAttributeRequested?.Invoke((PropertyAttribute)entry.Id, cost);
+        }
+
+        private void TriggerRaiseOrTrainSelectedSkill(bool raiseTen)
+        {
+            var sheet = CharacterSheet;
+            var idx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
+            if (idx < 0)
+                return;
+
+            var sk = sheet.Skills[idx];
+            var isTrained = sk.Advancement == SkillAdvancementClass.Trained || sk.Advancement == SkillAdvancementClass.Specialized;
+            if (isTrained)
+            {
+                var cost = raiseTen ? sk.CostPlus10 : sk.CostPlus1;
+                if (cost == 0 || sheet.UnassignedExperience < cost)
+                    return;
+
+                RaiseSkillRequested?.Invoke((Skill)sk.SkillId, cost);
+                return;
+            }
+
+            if (raiseTen || sk.TrainCreditCost <= 0 || sheet.AvailableSkillCredits < sk.TrainCreditCost)
+                return;
+
+            var skillEnum = (Skill)sk.SkillId;
+            var credits = sk.TrainCreditCost;
+            ShowLocalConfirmation($"Are you sure you want to spend {credits} credits to train {sk.Name}?", accepted =>
+            {
+                if (accepted)
+                    TrainSkillRequested?.Invoke(skillEnum, credits);
+            });
+        }
+
+        private void TriggerSetSelectedDisplayTitle()
+        {
+            var titleId = CharacterSheet.SelectedTitleId;
+            if (titleId == 0 || titleId == CharacterSheet.DisplayTitleId)
+                return;
+
+            SetDisplayTitleRequested?.Invoke(titleId);
+        }
+
+        private static UiColor StatToneColor(HudStatTone tone) => tone switch
+        {
+            HudStatTone.Buffed => new UiColor(135, 206, 255, 255),
+            HudStatTone.Debuffed => new UiColor(255, 110, 110, 255),
+            HudStatTone.Vitae => new UiColor(215, 140, 255, 255),
+            _ => UiColor.White
+        };
+
+        private void DrawCharacterAttributesList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var attrs = CharacterSheet.Attributes;
+            if (font == null || attrs.Count == 0)
+                return;
+
+            const int RowH = 22;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, attrs.Count - visibleRows);
+            charAttrScrollOffset = Math.Clamp(charAttrScrollOffset, 0, maxScroll);
+            if (charAttrScrollEl != null)
+            {
+                charAttrScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(charAttrScrollEl, charAttrScrollOffset, maxScroll);
+            }
+
+            var rightInset = charAttrScrollEl != null && maxScroll > 0 ? charAttrScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y + 2;
+            for (var i = charAttrScrollOffset; i < attrs.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var entry = attrs[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
+                var selected = CharacterSheet.SelectedAttributeIndex == i;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var textX = rowRect.X + 4;
+                if (entry.IconId != 0)
+                {
+                    list.AddImage(entry.IconId, new UiRect(rowRect.X + 2, y + 2, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 24;
+                }
+
+                var valText = entry.IsVital ? $"{entry.CurrentValue} / {entry.EffectiveValue}" : entry.EffectiveValue.ToString();
+                var valW = Math.Max(48, font.Measure(valText, 96, oneLine: true).Width + 4);
+                var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
+                font.EmitText(list, entry.Name, textX, y + 3, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 3, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleCharAttrRows.Add((clipped, i));
+                y += RowH;
+            }
+        }
+
+        private List<(bool IsHeader, string Title, HudSkillEntry Entry)> BuildCharacterSkillRows()
+        {
+            var rows = new List<(bool, string, HudSkillEntry)>();
+            var skills = CharacterSheet.Skills;
+            void AddGroup(string title, SkillAdvancementClass cls)
+            {
+                var addedHeader = false;
+                for (var i = 0; i < skills.Count; i++)
+                {
+                    if (skills[i].Advancement != cls)
+                        continue;
+                    if (!addedHeader)
+                    {
+                        rows.Add((true, title, default));
+                        addedHeader = true;
+                    }
+                    rows.Add((false, null, skills[i]));
+                }
+            }
+
+            AddGroup("Specialized Skills", SkillAdvancementClass.Specialized);
+            AddGroup("Trained Skills", SkillAdvancementClass.Trained);
+            AddGroup("Untrained Skills", SkillAdvancementClass.Untrained);
+            AddGroup("Unusable Skills", SkillAdvancementClass.Inactive);
+            return rows;
+        }
+
+        private void DrawCharacterSkillsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var rows = BuildCharacterSkillRows();
+            if (font == null || rows.Count == 0)
+                return;
+
+            const int RowH = 20;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, rows.Count - visibleRows);
+            charSkillScrollOffset = Math.Clamp(charSkillScrollOffset, 0, maxScroll);
+            if (charSkillScrollEl != null)
+            {
+                charSkillScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(charSkillScrollEl, charSkillScrollOffset, maxScroll);
+            }
+
+            var rightInset = charSkillScrollEl != null && maxScroll > 0 ? charSkillScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y + 2;
+            for (var i = charSkillScrollOffset; i < rows.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var (isHeader, headerTitle, sk) = rows[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
+                if (isHeader)
+                {
+                    list.AddSolid(rowRect, new UiColor(58, 48, 28, 225), clip);
+                    font.EmitText(list, headerTitle, rowRect.X + 6, y + 2, rowRect.Width - 12, new UiColor(245, 220, 150, 255), UiColor.Black, clip, oneLine: true);
+                    y += RowH;
+                    continue;
+                }
+
+                var selected = CharacterSheet.SelectedSkillId == sk.SkillId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var textX = rowRect.X + 4;
+                if (sk.IconId != 0)
+                {
+                    list.AddImage(sk.IconId, new UiRect(rowRect.X + 2, y + 1, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 24;
+                }
+
+                var valText = sk.Advancement == SkillAdvancementClass.Inactive ? "-" : sk.EffectiveValue.ToString();
+                var valW = 42;
+                var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
+                var nameColor = selected
+                    ? new UiColor(255, 240, 175, 255)
+                    : sk.Advancement == SkillAdvancementClass.Inactive ? new UiColor(150, 150, 155, 255) : UiColor.White;
+                font.EmitText(list, sk.Name, textX, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 2, valW, StatToneColor(sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleCharSkillRows.Add((clipped, sk.SkillId));
+                y += RowH;
+            }
+        }
+
+        private void DrawCharacterTitlesList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var titles = CharacterSheet.Titles;
+            if (font == null || titles.Count == 0)
+                return;
+
+            const int RowH = 20;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, titles.Count - visibleRows);
+            charTitleScrollOffset = Math.Clamp(charTitleScrollOffset, 0, maxScroll);
+            if (charTitleScrollEl != null)
+            {
+                charTitleScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(charTitleScrollEl, charTitleScrollOffset, maxScroll);
+            }
+
+            var rightInset = charTitleScrollEl != null && maxScroll > 0 ? charTitleScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y + 2;
+            for (var i = charTitleScrollOffset; i < titles.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var entry = titles[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
+                var selected = CharacterSheet.SelectedTitleId == entry.TitleId;
+                var isCurrent = CharacterSheet.DisplayTitleId == entry.TitleId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var label = isCurrent ? $"{entry.Name} *" : entry.Name;
+                var color = selected ? new UiColor(255, 240, 175, 255) : isCurrent ? new UiColor(180, 235, 180, 255) : UiColor.White;
+                font.EmitText(list, label, rowRect.X + 6, y + 2, rowRect.Width - 12, color, UiColor.Black, clip, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleCharTitleRows.Add((clipped, entry.TitleId));
                 y += RowH;
             }
         }

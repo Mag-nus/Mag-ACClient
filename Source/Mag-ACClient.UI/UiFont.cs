@@ -162,8 +162,11 @@ namespace Mag_ACClient.UI
         private List<string> WrapLines(string text, int maxWidth)
         {
             var result = new List<string>();
-            foreach (var paragraph in text.Split('\n'))
+            foreach (var rawParagraph in text.Split('\n'))
             {
+                var paragraph = rawParagraph.Length > 0 && rawParagraph[^1] == '\r'
+                    ? rawParagraph.Substring(0, rawParagraph.Length - 1)
+                    : rawParagraph;
                 if (maxWidth <= 0 || MeasureLine(paragraph) <= maxWidth)
                 {
                     result.Add(paragraph);

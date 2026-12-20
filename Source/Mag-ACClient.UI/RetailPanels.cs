@@ -518,4 +518,177 @@ namespace Mag_ACClient.UI
             return SpellFormulaResolver.Resolve(DatManager.PortalDat.SpellTable, spellId, accountName, flags.EnableSpellFormulaV4);
         }
     }
+
+    public enum HudStatTone
+    {
+        Base = 0,
+        Buffed = 1,
+        Debuffed = 2,
+        Vitae = 3
+    }
+
+    public readonly record struct HudAttributeEntry(
+        uint Id,
+        bool IsVital,
+        string Name,
+        uint IconId,
+        int BaseValue,
+        int EffectiveValue,
+        int CurrentValue,
+        int Ranks,
+        uint XpSpent,
+        uint CostPlus1,
+        uint CostPlus10,
+        int MaxRanks,
+        HudStatTone Tone,
+        string Description);
+
+    public readonly record struct HudSkillEntry(
+        uint SkillId,
+        string Name,
+        uint IconId,
+        SkillAdvancementClass Advancement,
+        int BaseValue,
+        int EffectiveValue,
+        int Ranks,
+        uint XpSpent,
+        uint CostPlus1,
+        uint CostPlus10,
+        int MaxRanks,
+        int TrainCreditCost,
+        float NextRankProgress,
+        HudStatTone Tone,
+        string FormulaText,
+        string Description);
+
+    public readonly record struct HudTitleEntry(uint TitleId, string Name);
+
+    /// <summary>
+    /// Snapshot of the player's Character panel (0x1000018E: Attributes, Skills, Titles) and Character Information page (0x10000183).
+    /// </summary>
+    public sealed class HudCharacterSheetState
+    {
+        public const uint AttributeIconDidMapperId = 0x25000006u;
+        public const uint VitalIconDidMapperId = 0x25000007u;
+        public const uint TitleEnumMapperId = 0x22000041u;
+        public const uint TitleStringTableId = 0x2300000Eu;
+
+        private static Dictionary<uint, uint> cachedAttrIcons;
+        private static Dictionary<uint, uint> cachedVitalIcons;
+        private static Dictionary<uint, string> cachedTitleEnumNames;
+
+        public string Name { get; set; } = string.Empty;
+        public string HeritageGenderText { get; set; } = string.Empty;
+        public string DisplayTitleName { get; set; } = string.Empty;
+        public uint DisplayTitleId { get; set; }
+        public string PkStatusText { get; set; } = string.Empty;
+        public int Level { get; set; } = 1;
+        public ulong TotalExperience { get; set; }
+        public ulong UnassignedExperience { get; set; }
+        public int AvailableSkillCredits { get; set; }
+        public ulong XpToNextLevel { get; set; }
+        public bool IsMaxLevel { get; set; }
+        public float LevelProgressFraction { get; set; }
+        public long Luminance { get; set; }
+        public long MaxLuminance { get; set; }
+        public string InfoSummaryText { get; set; } = string.Empty;
+
+        public List<HudAttributeEntry> Attributes { get; } = new List<HudAttributeEntry>();
+        public List<HudSkillEntry> Skills { get; } = new List<HudSkillEntry>();
+        public List<HudTitleEntry> Titles { get; } = new List<HudTitleEntry>();
+
+        public int SelectedAttributeIndex { get; set; } = -1;
+        public uint SelectedSkillId { get; set; }
+        public uint SelectedTitleId { get; set; }
+
+        public void Clear()
+        {
+            Name = string.Empty;
+            HeritageGenderText = string.Empty;
+            DisplayTitleName = string.Empty;
+            DisplayTitleId = 0;
+            PkStatusText = string.Empty;
+            Level = 1;
+            TotalExperience = 0;
+            UnassignedExperience = 0;
+            AvailableSkillCredits = 0;
+            XpToNextLevel = 0;
+            IsMaxLevel = false;
+            LevelProgressFraction = 0f;
+            Luminance = 0;
+            MaxLuminance = 0;
+            InfoSummaryText = string.Empty;
+            Attributes.Clear();
+            Skills.Clear();
+            Titles.Clear();
+            SelectedAttributeIndex = -1;
+            SelectedSkillId = 0;
+            SelectedTitleId = 0;
+        }
+
+        /// <summary>
+        /// Retail gmStatManagementUI XP cost for raising a stat by <paramref name="delta"/> points (clamped to table max).
+        /// </summary>
+        public static uint ComputeXpCost(IReadOnlyList<uint> xpTable, int currentRanks, uint xpSpent, int delta, out int actualDelta)
+        {
+            actualDelta = 0;
+            if (xpTable == null || xpTable.Count == 0 || delta <= 0)
+                return 0;
+
+            var maxRanks = xpTable.Count - 1;
+            if (currentRanks < 0 || currentRanks >= maxRanks)
+                return 0;
+
+            var targetRank = Math.Min(maxRanks, currentRanks + delta);
+            actualDelta = targetRank - currentRanks;
+            if (actualDelta <= 0)
+                return 0;
+
+            var targetTotal = xpTable[targetRank];
+            return targetTotal > xpSpent ? targetTotal - xpSpent : 0u;
+        }
+
+        /// <summary>
+        /// Resolves a character title ID through retail EnumMapper 0x22000041 -> AC string hash -> StringTable 0x2300000E.
+        /// </summary>
+        public static string ResolveTitleName(uint titleId)
+        {
+            if (titleId == 0)
+                return string.Empty;
+
+            if (cachedTitleEnumNames == null && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(TitleEnumMapperId))
+                cachedTitleEnumNames = DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.EnumMapper>(TitleEnumMapperId)?.IdToStringMap;
+
+            if (cachedTitleEnumNames != null && cachedTitleEnumNames.TryGetValue(titleId, out var token) && !string.IsNullOrEmpty(token))
+            {
+                var hash = ACE.DatLoader.FileTypes.SpellTable.ComputeHash(token);
+                var resolved = UiElement.ResolveStringTableText(TitleStringTableId, hash, null);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                    return resolved.Trim();
+            }
+
+            if (Enum.IsDefined(typeof(CharacterTitle), titleId))
+                return ((CharacterTitle)titleId).ToString();
+
+            return $"Title #{titleId}";
+        }
+
+        public static uint ResolveStatIcon(bool isVital, uint id)
+        {
+            var portal = DatManager.PortalDat;
+            if (portal == null)
+                return 0;
+
+            if (isVital)
+            {
+                if (cachedVitalIcons == null && portal.AllFiles.ContainsKey(VitalIconDidMapperId))
+                    cachedVitalIcons = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(VitalIconDidMapperId)?.ClientEnumToID;
+                return cachedVitalIcons != null && cachedVitalIcons.TryGetValue(id, out var vIcon) ? vIcon : 0u;
+            }
+
+            if (cachedAttrIcons == null && portal.AllFiles.ContainsKey(AttributeIconDidMapperId))
+                cachedAttrIcons = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(AttributeIconDidMapperId)?.ClientEnumToID;
+            return cachedAttrIcons != null && cachedAttrIcons.TryGetValue(id, out var aIcon) ? aIcon : 0u;
+        }
+    }
 }
