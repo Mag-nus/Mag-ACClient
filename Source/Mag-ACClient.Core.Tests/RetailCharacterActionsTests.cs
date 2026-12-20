@@ -93,5 +93,25 @@ namespace Mag_ACClient.Core.Tests
             var reader = new MessageReader(message.Data.AsSpan(12));
             return T.TryRead(ref reader, out action);
         }
+
+        [TestMethod]
+        public async Task SaveCharacterOptions_SendsSetCharacterOptionsPreservingState()
+        {
+            using var server = new ScriptedServer();
+            var client = TestWorld.NewClient(server);
+            await TestWorld.EnterAsync(server, client);
+
+            var opt1 = client.Character.Options1 | CharacterOptions1.AutoRepeatAttack | CharacterOptions1.CoordinatesOnRadar;
+            var opt2 = client.Character.Options2 | CharacterOptions2.TimeStamp;
+            client.SaveCharacterOptions(opt1, opt2);
+
+            var act = await server.ReceiveActionAsync(GameActionType.SetCharacterOptions).WaitAsync(Timeout);
+            Assert.IsTrue(TryReadAction(act, out GameActionSetCharacterOptions msg));
+            Assert.AreEqual(opt1, msg.Options.Options1);
+            Assert.AreEqual(opt2, msg.Options.Options2);
+            Assert.AreEqual(CharacterState.SpellBarCount, msg.Options.SpellBars.Count);
+            Assert.IsTrue(client.Character.HasOption(CharacterOptions1.AutoRepeatAttack));
+            Assert.IsTrue(client.Character.HasOption(CharacterOptions2.TimeStamp));
+        }
     }
 }

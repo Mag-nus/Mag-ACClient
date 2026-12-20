@@ -181,6 +181,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Saves the character's options bitfields and interface state to the server and updates <see cref="Character"/>.
+        /// retail: CPlayerModule::SaveToServer -> GameActionSetCharacterOptions (0x01A1)
+        /// </summary>
+        public void SaveCharacterOptions(ACE.Entity.Enum.CharacterOptions1 options1, ACE.Entity.Enum.CharacterOptions2 options2)
+        {
+            Character.SetOptions(options1, options2);
+            Session.SendAction(new GameActionSetCharacterOptions(Character.BuildPlayerOptions()));
+        }
+
+        /// <summary>
         /// Sets a toolbar shortcut slot on the server and updates <see cref="Character"/>.
         /// retail: PlayerModule::AddShortCut -> GameActionAddShortCut (0x019C)
         /// </summary>

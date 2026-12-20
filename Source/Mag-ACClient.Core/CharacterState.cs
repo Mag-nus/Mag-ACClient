@@ -244,6 +244,51 @@ namespace Mag_ACClient.Core
             return (Options2 & option) == option;
         }
 
+        internal void SetOptions(CharacterOptions1 options1, CharacterOptions2 options2)
+        {
+            lock (gate)
+            {
+                options1Override = options1;
+                options2Override = options2;
+            }
+
+            Interlocked.Increment(ref version);
+        }
+
+        public PlayerOptions BuildPlayerOptions()
+        {
+            lock (gate)
+            {
+                var opt1 = options1Override ?? description?.Options.Options1 ?? DefaultOptions1;
+                var opt2 = options2Override ?? description?.Options.Options2 ?? DefaultOptions2;
+
+                var scList = new List<Shortcut>(shortcuts.Count);
+                foreach (var sc in shortcuts.Values)
+                    scList.Add(sc);
+
+                var bars = new uint[SpellBarCount][];
+                for (var i = 0; i < SpellBarCount; i++)
+                    bars[i] = spellBars[i].ToArray();
+
+                var compList = new List<DesiredComponent>(desiredComponents.Count);
+                foreach (var pair in desiredComponents)
+                    compList.Add(new DesiredComponent(pair.Key, (int)pair.Value));
+
+                return new PlayerOptions
+                {
+                    Options1 = opt1,
+                    Options2 = opt2,
+                    Shortcuts = scList,
+                    SpellBars = bars,
+                    DesiredComponents = compList,
+                    SpellbookFilters = (uint)spellbookFilters,
+                    TimestampFormat = description?.Options.TimestampFormat,
+                    Generic = description?.Options.Generic,
+                    GameplayOptions = description?.Options.GameplayOptions ?? ReadOnlyMemory<byte>.Empty
+                };
+            }
+        }
+
         /// <summary>
         /// Whether the character has the spell in its spellbook now.
         /// </summary>
