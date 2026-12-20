@@ -519,6 +519,176 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Salvages one or more items with a salvaging tool (0x027D).
+        /// retail: Character_CreateTinkeringTool
+        /// </summary>
+        public void CreateTinkeringTool(uint toolId, IReadOnlyList<uint> items)
+        {
+            if (toolId != 0 && items != null && items.Count > 0)
+                Session.SendAction(new GameActionCreateTinkeringTool(toolId, items));
+        }
+
+        /// <summary>
+        /// Purchases a dwelling through its slumlord using the supplied payment items (0x021C).
+        /// retail: House_BuyHouse
+        /// </summary>
+        public void BuyHouse(uint slumlordId, IReadOnlyList<uint> items)
+        {
+            if (slumlordId != 0)
+                Session.SendAction(new GameActionBuyHouse(slumlordId, items ?? Array.Empty<uint>()));
+        }
+
+        /// <summary>
+        /// Pays rent on a dwelling through its slumlord using the supplied payment items (0x0221).
+        /// retail: House_RentHouse
+        /// </summary>
+        public void RentHouse(uint slumlordId, IReadOnlyList<uint> items)
+        {
+            if (slumlordId != 0 && items != null && items.Count > 0)
+                Session.SendAction(new GameActionRentHouse(slumlordId, items));
+        }
+
+        /// <summary>
+        /// Requests the player's current dwelling data (0x021E).
+        /// retail: House_QueryHouse
+        /// </summary>
+        public void QueryHouse() => Session.SendAction(new GameActionHouseQuery());
+
+        /// <summary>
+        /// Abandons the player's owned dwelling (0x021F).
+        /// retail: House_AbandonHouse
+        /// </summary>
+        public void AbandonHouse() => Session.SendAction(new GameActionAbandonHouse());
+
+        /// <summary>
+        /// Queries a slumlord for its house profile and payment requirements (0x0258).
+        /// retail: House_QueryLord
+        /// </summary>
+        public void QuerySlumlord(uint slumlordId)
+        {
+            if (slumlordId != 0)
+                Session.SendAction(new GameActionQueryLord(slumlordId));
+        }
+
+        /// <summary>
+        /// Teleports the character to their owned house (0x0262).
+        /// retail: House_TeleToHouse
+        /// </summary>
+        public void TeleToHouse() => Session.SendAction(new GameActionTeleToHouse());
+
+        /// <summary>
+        /// Teleports the character to their allegiance mansion (0x0278).
+        /// retail: House_TeleToMansion
+        /// </summary>
+        public void TeleToMansion() => Session.SendAction(new GameActionTeleToMansion());
+
+        /// <summary>
+        /// Sets whether the player's house is open to all visitors (0x0247).
+        /// retail: House_SetOpenHouseStatus
+        /// </summary>
+        public void SetOpenHouseStatus(bool open) => Session.SendAction(new GameActionSetOpenHouseStatus(open));
+
+        /// <summary>
+        /// Boots a guest from the player's house (0x024C).
+        /// retail: House_BootSpecificHouseGuest
+        /// </summary>
+        public void BootHouseGuest(string playerName)
+        {
+            if (!string.IsNullOrWhiteSpace(playerName))
+                Session.SendAction(new GameActionBootSpecificHouseGuest(playerName));
+        }
+
+        /// <summary>
+        /// Boots every visitor from the player's house (0x025F).
+        /// retail: House_BootEveryone
+        /// </summary>
+        public void BootAllHouseGuests() => Session.SendAction(new GameActionBootEveryone());
+
+        /// <summary>
+        /// Toggles visibility of house hooks (0x0266).
+        /// retail: House_SetHooksVisibility
+        /// </summary>
+        public void SetHouseHooksVisibility(bool visible) => Session.SendAction(new GameActionSetHooksVisibility(visible));
+
+        /// <summary>
+        /// Grants a character permanent guest access to the player's house (0x0245).
+        /// retail: House_AddPermanentGuest
+        /// </summary>
+        public void AddHouseGuest(string guestName)
+        {
+            if (!string.IsNullOrWhiteSpace(guestName))
+                Session.SendAction(new GameActionAddPermanentGuest(guestName));
+        }
+
+        /// <summary>
+        /// Revokes a character's permanent guest access to the player's house (0x0246).
+        /// retail: House_RemovePermanentGuest
+        /// </summary>
+        public void RemoveHouseGuest(string guestName)
+        {
+            if (!string.IsNullOrWhiteSpace(guestName))
+                Session.SendAction(new GameActionRemovePermanentGuest(guestName));
+        }
+
+        /// <summary>
+        /// Revokes permanent guest access for all guests on the player's house (0x024A).
+        /// retail: House_RemoveAllPermanentGuests
+        /// </summary>
+        public void RemoveAllHouseGuests() => Session.SendAction(new GameActionRemoveAllPermanentGuests());
+
+        /// <summary>
+        /// Grants or revokes house storage access for a guest (0x0248).
+        /// retail: House_ChangeStoragePermission
+        /// </summary>
+        public void ChangeHouseStoragePermission(string guestName, bool allowed)
+        {
+            if (!string.IsNullOrWhiteSpace(guestName))
+                Session.SendAction(new GameActionChangeStoragePermission(guestName, allowed));
+        }
+
+        /// <summary>
+        /// Grants house storage access to all current house guests (0x0263).
+        /// retail: House_AddAllStoragePermission
+        /// </summary>
+        public void AddAllHouseStoragePermission() => Session.SendAction(new GameActionAddAllStoragePermission());
+
+        /// <summary>
+        /// Revokes house storage access from all guests (0x0264).
+        /// retail: House_RemoveAllStoragePermission
+        /// </summary>
+        public void RemoveAllHouseStoragePermission() => Session.SendAction(new GameActionRemoveAllStoragePermission());
+
+        /// <summary>
+        /// Grants or revokes allegiance-wide guest access to the player's house (0x0250).
+        /// retail: House_ModifyAllegianceGuestPermission
+        /// </summary>
+        public void ModifyAllegianceHouseGuestPermission(bool add) => Session.SendAction(new GameActionModifyAllegianceGuestPermission(add));
+
+        /// <summary>
+        /// Grants or revokes allegiance-wide storage access to the player's house (0x0251).
+        /// retail: House_ModifyAllegianceStoragePermission
+        /// </summary>
+        public void ModifyAllegianceHouseStoragePermission(bool add) => Session.SendAction(new GameActionModifyAllegianceStoragePermission(add));
+
+        /// <summary>
+        /// Requests the full guest list of the player's house (0x0254).
+        /// retail: House_RequestFullGuestList
+        /// </summary>
+        public void RequestHouseGuestList() => Session.SendAction(new GameActionRequestFullGuestList());
+
+        /// <summary>
+        /// Lists available houses of the requested dwelling type (0x0270).
+        /// retail: House_ListAvailableHouses
+        /// </summary>
+        public void ListAvailableHouses(ACE.Entity.Enum.HouseType type) => Session.SendAction(new GameActionListAvailableHouses(type));
+
+        /// <summary>
+        /// Submits the player's chosen appearance changes from the barber UI (0x0311).
+        /// retail: Character_FinishBarber
+        /// </summary>
+        public void FinishBarber(GameActionFinishBarber barber) => Session.SendAction(barber);
+
+        /// <summary>
         /// Examines an object, and returns what the server tells about it.
         /// How much that is depends on how well the character's appraisal goes; <see cref="GameEventIdentifyObjectResponse.Success"/> says whether it did.
         /// A server may not answer for an object it doesn't know, so pass a way to give up.

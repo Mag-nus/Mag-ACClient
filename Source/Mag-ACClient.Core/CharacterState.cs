@@ -56,6 +56,14 @@ namespace Mag_ACClient.Core
         private readonly Dictionary<uint, TrackedContract> contracts = new Dictionary<uint, TrackedContract>();
         private uint displayContractId;
         private HouseData? houseData;
+        private GameEventHouseProfile? activeHouseProfile;
+        private long houseProfileVersion;
+        private uint? lastHouseTransaction;
+        private long houseTransactionVersion;
+        private GameEventSalvageOperationsResult? lastSalvageResult;
+        private long salvageResultVersion;
+        private GameEventStartBarber? activeBarber;
+        private long barberVersion;
 
         // The enchantments, in the retail client's four places for them, with receipt timestamps for live countdown rebasing.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
@@ -571,6 +579,50 @@ namespace Mag_ACClient.Core
             }
         }
 
+        public GameEventHouseProfile? ActiveHouseProfile
+        {
+            get
+            {
+                lock (gate)
+                    return activeHouseProfile;
+            }
+        }
+
+        public long HouseProfileVersion => Interlocked.Read(ref houseProfileVersion);
+
+        public uint? LastHouseTransaction
+        {
+            get
+            {
+                lock (gate)
+                    return lastHouseTransaction;
+            }
+        }
+
+        public long HouseTransactionVersion => Interlocked.Read(ref houseTransactionVersion);
+
+        public GameEventSalvageOperationsResult? LastSalvageResult
+        {
+            get
+            {
+                lock (gate)
+                    return lastSalvageResult;
+            }
+        }
+
+        public long SalvageResultVersion => Interlocked.Read(ref salvageResultVersion);
+
+        public GameEventStartBarber? ActiveBarber
+        {
+            get
+            {
+                lock (gate)
+                    return activeBarber;
+            }
+        }
+
+        public long BarberVersion => Interlocked.Read(ref barberVersion);
+
         /// <summary>
         /// Starts over for a new world session.
         /// </summary>
@@ -754,6 +806,74 @@ namespace Mag_ACClient.Core
                 case GameEventType.HouseStatus:
                     if (message.TryReadEvent(out GameEventHouseStatus houseStatus) && houseStatus.Error != WeenieError.None)
                         Apply(() => houseData = null);
+
+                    break;
+
+                case GameEventType.UpdateRentTime:
+                    if (message.TryReadEvent(out GameEventUpdateRentTime rentTime))
+                        Apply(() =>
+                        {
+                            if (houseData is HouseData existing)
+                            {
+                                // retail: gmHouseUI::RecvNotice_UpdateRentTime clears prior paid amounts when the rent cycle advances.
+                                var cleared = existing.Rent != null && existing.Rent.Count > 0
+                                    ? new HousePayment[existing.Rent.Count]
+                                    : Array.Empty<HousePayment>();
+                                for (var i = 0; i < cleared.Length; i++)
+                                    cleared[i] = existing.Rent[i] with { Paid = 0 };
+                                houseData = existing with { RentTime = rentTime.RentTime, Rent = cleared };
+                            }
+                        });
+
+                    break;
+
+                case GameEventType.UpdateRentPayment:
+                    if (message.TryReadEvent(out GameEventUpdateRentPayment rentPayment))
+                        Apply(() =>
+                        {
+                            if (houseData is HouseData existing)
+                                houseData = existing with { Rent = rentPayment.Rent ?? Array.Empty<HousePayment>() };
+                        });
+
+                    break;
+
+                case GameEventType.HouseProfile:
+                    if (message.TryReadEvent(out GameEventHouseProfile houseProfile))
+                        Apply(() =>
+                        {
+                            activeHouseProfile = houseProfile;
+                            Interlocked.Increment(ref houseProfileVersion);
+                        });
+
+                    break;
+
+                case GameEventType.HouseTransaction:
+                    if (message.TryReadEvent(out GameEventHouseTransaction houseTransaction))
+                        Apply(() =>
+                        {
+                            lastHouseTransaction = houseTransaction.NoticeType;
+                            Interlocked.Increment(ref houseTransactionVersion);
+                        });
+
+                    break;
+
+                case GameEventType.SalvageOperationsResult:
+                    if (message.TryReadEvent(out GameEventSalvageOperationsResult salvageResult))
+                        Apply(() =>
+                        {
+                            lastSalvageResult = salvageResult;
+                            Interlocked.Increment(ref salvageResultVersion);
+                        });
+
+                    break;
+
+                case GameEventType.StartBarber:
+                    if (message.TryReadEvent(out GameEventStartBarber barber))
+                        Apply(() =>
+                        {
+                            activeBarber = barber;
+                            Interlocked.Increment(ref barberVersion);
+                        });
 
                     break;
 
@@ -1256,6 +1376,10 @@ namespace Mag_ACClient.Core
             contracts.Clear();
             displayContractId = 0;
             houseData = null;
+            activeHouseProfile = null;
+            lastHouseTransaction = null;
+            lastSalvageResult = null;
+            activeBarber = null;
         }
     }
 }

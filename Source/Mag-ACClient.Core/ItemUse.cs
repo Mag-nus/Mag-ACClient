@@ -230,7 +230,7 @@ namespace Mag_ACClient.Core
                 case 4:
                     return new RetailUsePlan(RetailUseAction.Wear, null);
                 case 6:
-                    return new RetailUsePlan(RetailUseAction.Salvage, $"The retail client opens its salvaging panel when the {item.Name} is used, which isn't wired yet.");
+                    return new RetailUsePlan(RetailUseAction.Salvage, null);
                 case 7:
                     return new RetailUsePlan(RetailUseAction.BeginGame, $"The retail client begins a game when the {item.Name} is used, which isn't wired yet.");
                 case 8:
