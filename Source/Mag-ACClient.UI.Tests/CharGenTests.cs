@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -318,6 +319,125 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(ctrl.FindElement(0x100003F0u).Visible);
             Assert.IsFalse(ctrl.FindElement(0x100003F1u).Visible);
             Assert.IsFalse(ctrl.FindElement(0x100003F3u).Visible);
+        }
+
+        [TestMethod]
+        public void RealEorDats_CharGenSkillsArrowsScrollbarsGenderColorWheelAndNameFocus()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
+                DatManager.Initialize(dats, loadCell: false);
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            Assert.IsTrue(model.SetHeritage(1));
+            var ctrl = new CharGenController(model, targetSlot: 0, loadRetailLayouts: true);
+            Assert.IsTrue(ctrl.RetailLayoutsLoaded);
+
+            var drawList = new UiDrawList();
+            ctrl.Layout(1280, 720);
+
+            // Skills page emits retail template skill icon, lit/dim green arrow textures, retail info title/formula, and supports track drag at scaled viewport.
+            ctrl.GoToPage(CharGenPage.Skills);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004CB6u || q.TextureId == 0x06004CB7u), "Expected retail up-arrow texture on Skills page.");
+            Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004D3Fu), "Expected retail lit down-arrow texture on Skills page.");
+            Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004D3Du), "Expected retail template skill row icon 0x06004D3D on Skills page.");
+            var infoTitle = ctrl.FindElement(0x100003FBu)?.Text ?? string.Empty;
+            Assert.IsTrue(infoTitle.Contains("(") && infoTitle.EndsWith(")", StringComparison.Ordinal), "Expected '{name} ({score})' in Skills info title.");
+            var infoBody = ctrl.FindElement(0x100003FCu)?.Text ?? string.Empty;
+            Assert.IsTrue(infoBody.Contains("Formula : ", StringComparison.Ordinal), "Expected SkillBase description and formula in Skills info body.");
+
+            var skillsScroll = ctrl.FindElement(0x100003F8u);
+            var skillsThumb = skillsScroll.FindById(0x00000001u);
+            var thumbY0 = skillsThumb.Bounds.Y;
+            ctrl.HandleMouseDown(skillsScroll.Bounds.X + skillsScroll.Bounds.Width / 2, skillsScroll.Bounds.Bottom - 25);
+            ctrl.HandleMouseMove(skillsScroll.Bounds.X + skillsScroll.Bounds.Width / 2, skillsScroll.Bounds.Bottom - 20);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(skillsThumb.Bounds.Y > thumbY0, "Dragging Skills scrollbar track should move thumb downward.");
+
+            // Appearance page gender buttons use retail radio states 0x10000016/0x10000017 and stay visible when toggled.
+            ctrl.GoToPage(CharGenPage.Appearance);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var femaleBtn = ctrl.FindElement(0x100003A7u);
+            var maleBtn = ctrl.FindElement(0x100003A8u);
+            Assert.AreEqual(0x10000017u, maleBtn.StateId);
+            Assert.AreEqual(0x10000016u, femaleBtn.StateId);
+            ctrl.HandleMouseDown(femaleBtn.Bounds.X + 8, femaleBtn.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(femaleBtn.Visible && maleBtn.Visible);
+            Assert.AreEqual(0x10000017u, femaleBtn.StateId);
+            Assert.AreEqual(0x10000016u, maleBtn.StateId);
+
+            // Color wheel on Hair shows only valid swatches + active arrow and samples distinct non-gray palette colors.
+            var wheel = ctrl.FindElement(0x100003B9u);
+            var hairCount = Math.Min(9, model.CurrentSex.HairColorList.Count);
+            Assert.IsTrue(hairCount > 0);
+            var visibleSwatches = 0;
+            var visibleArrows = 0;
+            for (var i = 0; i < 9; i++)
+            {
+                if (wheel.FindById(0x1000030Fu + (uint)i).Visible)
+                    visibleSwatches++;
+                if (wheel.FindById(0x10000318u + (uint)i).Visible)
+                    visibleArrows++;
+            }
+            Assert.AreEqual(hairCount, visibleSwatches);
+            Assert.AreEqual(1, visibleArrows);
+            Assert.IsTrue(wheel.FindById(0x10000318u + (uint)model.HairColor).Visible);
+            Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Hair.");
+
+            var swatchQuads = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
+            Assert.AreEqual(hairCount, swatchQuads.Count);
+            Assert.IsTrue(swatchQuads.Select(q => q.Color).Distinct().Count() > 1, "Hair swatches should sample real hair colors instead of uniform gray.");
+
+            // Switching to Eyes hides the shade slider and samples real iris colors.
+            var eyesRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B0u);
+            ctrl.HandleMouseDown(eyesRow.Bounds.X + 8, eyesRow.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(ctrl.FindElement(0x10000321u).Visible, "Shade slider should hide for Eyes.");
+            var eyeSwatches = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
+            Assert.IsTrue(eyeSwatches.Any(q => q.Color.R > 0 || q.Color.G > 0 || q.Color.B > 0), "Eye swatches should sample real iris colors instead of black.");
+
+            // Switching to Skin shows 1 swatch from SkinPalSet and restores the shade slider.
+            var skinRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B3u);
+            ctrl.HandleMouseDown(skinRow.Bounds.X + 8, skinRow.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Skin.");
+            Assert.IsTrue(wheel.FindById(0x1000030Fu).Visible && !wheel.FindById(0x10000310u).Visible, "Skin should expose exactly 1 color wheel swatch.");
+            var skinSwatches = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
+            Assert.AreEqual(1, skinSwatches.Count);
+
+            // Summary page auto-focuses Name field, blurs on outside click, refocuses on field click, and drags Summary scrollbar.
+            ctrl.GoToPage(CharGenPage.Summary);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var nameEl = ctrl.FindElement(0x10000402u);
+            Assert.AreEqual("_", nameEl.Text);
+            ctrl.HandleMouseDown(4, 4);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("[ Name ]", nameEl.Text);
+            ctrl.HandleMouseDown(nameEl.Bounds.X + 8, nameEl.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("_", nameEl.Text);
+
+            var summaryScroll = ctrl.FindElement(0x10000401u);
+            var summaryThumb = summaryScroll.FindById(0x00000001u);
+            var sumThumbY0 = summaryThumb.Bounds.Y;
+            ctrl.HandleMouseDown(summaryScroll.Bounds.X + summaryScroll.Bounds.Width / 2, summaryScroll.Bounds.Bottom - 25);
+            ctrl.HandleMouseMove(summaryScroll.Bounds.X + summaryScroll.Bounds.Width / 2, summaryScroll.Bounds.Bottom - 20);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(summaryThumb.Bounds.Y > sumThumbY0, "Dragging Summary scrollbar track should move thumb downward.");
         }
 
         private static string FindDatsFolder()

@@ -3,7 +3,11 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
@@ -135,6 +139,12 @@ namespace Mag_ACClient.UI
         private const uint SkillsInfoBodyId = 0x100003FCu;
         private const uint SkillsDescId = 0x100003FDu;
 
+        private const uint SkillRowIconImg = 0x06004D3Du;
+        private const uint SkillArrowUpActiveImg = 0x06004CB6u;
+        private const uint SkillArrowUpDisabledImg = 0x06004CB7u;
+        private const uint SkillArrowDownActiveImg = 0x06004D3Fu;
+        private const int SkillRowHeight = 26;
+
         // Page 4 — Appearance (0x21000049:0x100003A6).
         private const uint AppFemaleBtnId = 0x100003A7u;
         private const uint AppMaleBtnId = 0x100003A8u;
@@ -155,6 +165,11 @@ namespace Mag_ACClient.UI
         {
             0x1000030Fu, 0x10000310u, 0x10000311u, 0x10000312u, 0x10000313u,
             0x10000314u, 0x10000315u, 0x10000316u, 0x10000317u
+        };
+        private static readonly uint[] ColorSwatchArrowIds =
+        {
+            0x10000318u, 0x10000319u, 0x1000031Au, 0x1000031Bu, 0x1000031Cu,
+            0x1000031Du, 0x1000031Eu, 0x1000031Fu, 0x10000320u
         };
 
         // Page 5 — Town (0x2100004A:0x10000407); header states and description IDs match retail gmCGTownPage.
@@ -239,8 +254,11 @@ namespace Mag_ACClient.UI
         private UiElement appRotateCcwBtnEl;
         private UiElement appZoomInBtnEl;
         private UiElement appZoomOutBtnEl;
-        private readonly List<UiElement> colorSwatchBtns = new List<UiElement>();
+        private readonly UiElement[] colorSwatchBtns = new UiElement[9];
+        private readonly UiElement[] colorSwatchArrows = new UiElement[9];
         private UiElement draggingTextScrollEl;
+        private int draggingListScroll; // 0 = none, 1 = skills, 2 = summary
+        private bool summaryNameFocused;
         private uint lastHeritageDescId;
         private uint lastSummaryHowToKey;
         private UiElement townHeaderEl;
@@ -339,14 +357,20 @@ namespace Mag_ACClient.UI
                 if (CurrentPage == CharGenPage.Heritage)
                     CurrentPage = CharGenPage.Appearance;
                 else if (CurrentPage == CharGenPage.Appearance)
+                {
                     CurrentPage = CharGenPage.Summary;
+                    summaryNameFocused = true;
+                }
                 return;
             }
 
             if (CurrentPage < CharGenPage.Summary)
                 CurrentPage++;
             if (CurrentPage == CharGenPage.Summary)
+            {
                 Model.FitTemplateToCharacter();
+                summaryNameFocused = true;
+            }
         }
 
         public void PreviousPage()
@@ -376,7 +400,12 @@ namespace Mag_ACClient.UI
 
             CurrentPage = page;
             if (page == CharGenPage.Summary)
+            {
                 Model.FitTemplateToCharacter();
+                summaryNameFocused = true;
+            }
+            else
+                summaryNameFocused = false;
         }
 
         public void RequestExitConfirmation()
@@ -679,19 +708,19 @@ namespace Mag_ACClient.UI
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B7u, AppearanceCategory.Trousers, () => Model.SetTrousersStyle(Model.TrousersStyle - 1), () => Model.SetTrousersStyle(Model.TrousersStyle + 1));
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B8u, AppearanceCategory.Footwear, () => Model.SetFootwearStyle(Model.FootwearStyle - 1), () => Model.SetFootwearStyle(Model.FootwearStyle + 1));
 
-                colorSwatchBtns.Clear();
+                Array.Clear(colorSwatchBtns);
+                Array.Clear(colorSwatchArrows);
                 var wheel = aPair.Page.FindById(AppColorWheelId);
                 if (wheel != null)
                     for (var i = 0; i < ColorSwatchButtonIds.Length; i++)
                     {
                         var swatchIdx = i;
                         var swatchBtn = wheel.FindById(ColorSwatchButtonIds[i]);
+                        colorSwatchBtns[i] = swatchBtn;
                         if (swatchBtn != null)
-                        {
                             swatchBtn.CustomDraw = (el, list, clip) => DrawColorSwatchFill(el, swatchIdx, list, clip);
-                            colorSwatchBtns.Add(swatchBtn);
-                        }
                         RegisterRetailButton(swatchBtn, () => ApplyColorWheelSwatch(swatchIdx));
+                        colorSwatchArrows[i] = wheel.FindById(ColorSwatchArrowIds[i]);
                     }
 
                 if (appViewportEl != null)
@@ -721,6 +750,21 @@ namespace Mag_ACClient.UI
                 summaryListEl = sumPair.Page.FindById(SummaryListId);
                 summaryScrollEl = sumPair.Page.FindById(SummaryScrollId);
                 summaryNameEl = sumPair.Page.FindById(SummaryNameInputId);
+                if (summaryNameEl != null)
+                {
+                    summaryNameEl.MouseVisible = true;
+                    summaryNameEl.PostCustomDraw = (el, list, clip) =>
+                    {
+                        if (!summaryNameFocused || CurrentPage != CharGenPage.Summary)
+                            return;
+                        var b = el.Bounds;
+                        var highlight = new UiColor(235, 198, 108, 220);
+                        list.AddSolid(new UiRect(b.X + 2, b.Y + 2, Math.Max(0, b.Width - 4), 1), highlight, clip);
+                        list.AddSolid(new UiRect(b.X + 2, b.Bottom - 3, Math.Max(0, b.Width - 4), 1), highlight, clip);
+                        list.AddSolid(new UiRect(b.X + 2, b.Y + 2, 1, Math.Max(0, b.Height - 4)), highlight, clip);
+                        list.AddSolid(new UiRect(b.Right - 3, b.Y + 2, 1, Math.Max(0, b.Height - 4)), highlight, clip);
+                    };
+                }
                 summaryHowToEl = sumPair.Page.FindById(SummaryHowToId);
                 BindScrollableTextButtons(summaryHowToEl);
                 summaryViewportEl = sumPair.Page.FindById(SummaryViewportElementId);
@@ -805,9 +849,6 @@ namespace Mag_ACClient.UI
                     if (Model.FootwearPaletteTemplates.Count > 0)
                         Model.SetFootwearColor(swatchIndex % Model.FootwearPaletteTemplates.Count);
                     break;
-                case AppearanceCategory.Skin:
-                    Model.SetSkinShade(swatchIndex / (double)Math.Max(1, ColorSwatchButtonIds.Length - 1));
-                    break;
             }
         }
 
@@ -817,6 +858,8 @@ namespace Mag_ACClient.UI
             switch (activeAppearanceCategory)
             {
                 case AppearanceCategory.Skin:
+                case AppearanceCategory.Nose:
+                case AppearanceCategory.Mouth:
                     Model.SetSkinShade(shade);
                     break;
                 case AppearanceCategory.Hair:
@@ -839,7 +882,7 @@ namespace Mag_ACClient.UI
 
         private double GetActiveShadeFraction() => activeAppearanceCategory switch
         {
-            AppearanceCategory.Skin => Model.SkinShade,
+            AppearanceCategory.Skin or AppearanceCategory.Nose or AppearanceCategory.Mouth => Model.SkinShade,
             AppearanceCategory.Hair => Model.HairShade,
             AppearanceCategory.Headgear => Model.HeadgearShade,
             AppearanceCategory.Shirt => Model.ShirtShade,
@@ -1049,22 +1092,70 @@ namespace Mag_ACClient.UI
             if (skillsCreditsValEl != null)
                 skillsCreditsValEl.Text = Model.RemainingSkillCredits.ToString();
 
+            if (selectedSkillId == 0)
+            {
+                var avail = Model.GetAvailableSkills();
+                if (avail.Count > 0)
+                    selectedSkillId = avail[0];
+            }
+
             if (selectedSkillId != 0)
             {
-                var (tCost, sCost) = Model.GetSkillCosts(selectedSkillId);
+                var level = Model.GetSkillLevel(selectedSkillId);
                 if (skillsInfoTitleEl != null)
-                    skillsInfoTitleEl.Text = $"{Model.GetSkillName(selectedSkillId)} (Score: {Model.ComputeSkillScore(selectedSkillId)})";
+                    skillsInfoTitleEl.Text = $"{Model.GetSkillName(selectedSkillId)} ({Model.ComputeSkillScore(selectedSkillId)})";
                 if (skillsInfoBodyEl != null)
-                    skillsInfoBodyEl.Text = $"Level: {Model.GetSkillLevel(selectedSkillId)}   Train Cost: {tCost}   Specialize Cost: {sCost}";
+                    skillsInfoBodyEl.Text = BuildSkillInfoBody(selectedSkillId, level);
             }
+        }
+
+        private string BuildSkillInfoBody(uint skillId, SkillAdvancementClass level)
+        {
+            var sb = DatManager.PortalDat?.SkillTable?.SkillBaseHash != null
+                && DatManager.PortalDat.SkillTable.SkillBaseHash.TryGetValue(skillId, out var entry)
+                    ? entry
+                    : null;
+            if (sb == null || string.IsNullOrWhiteSpace(sb.Description))
+            {
+                var (tCost, sCost) = Model.GetSkillCosts(skillId);
+                return $"Level: {level}   Train Cost: {tCost}   Specialize Cost: {sCost}";
+            }
+
+            var text = sb.Description.Trim();
+            if (level == SkillAdvancementClass.Specialized)
+                text += "\n\nSpecialized Bonus: +10";
+            else if (level == SkillAdvancementClass.Trained)
+                text += "\n\nTrained Bonus: +5";
+
+            var formula = FormatSkillFormula(sb.Formula);
+            if (!string.IsNullOrEmpty(formula))
+                text += "\nFormula : " + formula;
+            return text;
+        }
+
+        private static string FormatSkillFormula(SkillFormula f)
+        {
+            if (f == null || f.Z == 0 || f.Attr1 == 0)
+                return string.Empty;
+
+            var a1 = ((PropertyAttribute)f.Attr1).ToString();
+            var term1 = f.X > 1 ? $"{f.X} * {a1}" : a1;
+            if (f.Attr2 == 0)
+                return f.Z == 1 ? term1 : $"{term1} / {f.Z}";
+
+            var a2 = ((PropertyAttribute)f.Attr2).ToString();
+            var term2 = f.Y > 1 ? $"{f.Y} * {a2}" : a2;
+            return f.Z == 1 ? $"{term1} + {term2}" : $"({term1} + {term2}) / {f.Z}";
         }
 
         private void SyncRetailAppearancePage()
         {
             var genders = Model.GetGenderKeys();
             var isFemale = genders.Count > 1 && Model.Gender == (uint)genders[1];
-            appFemaleBtnEl?.SyncButtonState(genders.Count > 1, hoveredBtnEl == appFemaleBtnEl, pressedBtnEl == appFemaleBtnEl, selected: isFemale);
-            appMaleBtnEl?.SyncButtonState(genders.Count > 0, hoveredBtnEl == appMaleBtnEl, pressedBtnEl == appMaleBtnEl, selected: !isFemale);
+            if (appFemaleBtnEl != null)
+                SyncRadioOrButtonState(appFemaleBtnEl, genders.Count > 1, isFemale);
+            if (appMaleBtnEl != null)
+                SyncRadioOrButtonState(appMaleBtnEl, genders.Count > 0, !isFemale);
 
             var canShowClothes = !Model.IsOlthoi && !Model.IsGearKnight;
             if (!canShowClothes)
@@ -1090,10 +1181,40 @@ namespace Mag_ACClient.UI
             if (appClothesPanelEl != null)
                 appClothesPanelEl.Visible = appearanceClothesTab && canShowClothes;
 
+            var (swatchCount, activeSwatchIdx) = GetActiveColorWheelRange();
+            for (var i = 0; i < colorSwatchBtns.Length; i++)
+            {
+                if (colorSwatchBtns[i] != null)
+                    colorSwatchBtns[i].Visible = i < swatchCount;
+                if (colorSwatchArrows[i] != null)
+                    colorSwatchArrows[i].Visible = i < swatchCount && i == activeSwatchIdx;
+            }
+            if (appShadeSliderEl != null)
+                appShadeSliderEl.Visible = activeAppearanceCategory != AppearanceCategory.Eyes;
+
             appRotateCwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCwBtnEl, pressedBtnEl == appRotateCwBtnEl || holdingRotateCw);
             appRotateCcwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCcwBtnEl, pressedBtnEl == appRotateCcwBtnEl || holdingRotateCcw);
             appZoomInBtnEl?.SyncButtonState(!zoomedIn, hoveredBtnEl == appZoomInBtnEl, pressedBtnEl == appZoomInBtnEl, selected: zoomedIn);
             appZoomOutBtnEl?.SyncButtonState(zoomedIn, hoveredBtnEl == appZoomOutBtnEl, pressedBtnEl == appZoomOutBtnEl, selected: !zoomedIn);
+        }
+
+        private (int Count, int ActiveIndex) GetActiveColorWheelRange()
+        {
+            var sx = Model.CurrentSex;
+            if (sx == null)
+                return (0, -1);
+
+            return activeAppearanceCategory switch
+            {
+                AppearanceCategory.Hair => (Math.Min(9, sx.HairColorList.Count), Model.HairColor),
+                AppearanceCategory.Eyes => (Math.Min(9, sx.EyeColorList.Count), Model.EyeColor),
+                AppearanceCategory.Skin or AppearanceCategory.Nose or AppearanceCategory.Mouth => (sx.SkinPalSet != 0 ? 1 : 0, 0),
+                AppearanceCategory.Headgear => (Math.Min(9, Model.HeadgearPaletteTemplates.Count), Model.HeadgearColor),
+                AppearanceCategory.Shirt => (Math.Min(9, Model.ShirtPaletteTemplates.Count), Model.ShirtColor),
+                AppearanceCategory.Trousers => (Math.Min(9, Model.TrousersPaletteTemplates.Count), Model.TrousersColor),
+                AppearanceCategory.Footwear => (Math.Min(9, Model.FootwearPaletteTemplates.Count), Model.FootwearColor),
+                _ => (0, -1)
+            };
         }
 
         private void SyncRetailTownPage()
@@ -1134,7 +1255,9 @@ namespace Mag_ACClient.UI
         private void SyncRetailSummaryPage()
         {
             if (summaryNameEl != null)
-                summaryNameEl.Text = string.IsNullOrEmpty(Model.Name) ? "[ Name ]" : Model.Name + "_";
+                summaryNameEl.Text = string.IsNullOrEmpty(Model.Name) && !summaryNameFocused
+                    ? "[ Name ]"
+                    : Model.Name + (summaryNameFocused ? "_" : string.Empty);
 
             var howToKey = (Model.HeritageGroup << 4) | (Model.Gender & 0xFu);
             if (summaryHowToEl != null && lastSummaryHowToKey != howToKey)
@@ -1187,7 +1310,8 @@ namespace Mag_ACClient.UI
             if (CurrentPage == CharGenPage.Skills && skillsScrollEl != null)
             {
                 var rows = BuildGroupedSkillRows();
-                var visibleRows = Math.Max(1, (skillsListEl?.AuthoredHeight ?? 300) / 24);
+                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
+                var visibleRows = Math.Max(1, listH / SkillRowHeight);
                 var maxScroll = Math.Max(0, rows.Count - visibleRows);
                 skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
                 PositionVerticalScrollbarThumb(skillsScrollEl, skillScrollOffset, maxScroll);
@@ -1196,7 +1320,8 @@ namespace Mag_ACClient.UI
             if (CurrentPage == CharGenPage.Summary && summaryScrollEl != null)
             {
                 var lines = BuildSummaryLines();
-                var visibleRows = Math.Max(1, (summaryListEl?.AuthoredHeight ?? 435) / 20);
+                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
+                var visibleRows = Math.Max(1, listH / 20);
                 var maxScroll = Math.Max(0, lines.Count - visibleRows);
                 summaryScrollOffset = Math.Clamp(summaryScrollOffset, 0, maxScroll);
                 PositionVerticalScrollbarThumb(summaryScrollEl, summaryScrollOffset, maxScroll);
@@ -1207,79 +1332,93 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var rows = BuildGroupedSkillRows();
-            const int RowH = 24;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var visibleRows = Math.Max(1, el.Bounds.Height / SkillRowHeight);
             var maxScroll = Math.Max(0, rows.Count - visibleRows);
             skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
 
             for (var r = 0; r < visibleRows && r + skillScrollOffset < rows.Count; r++)
             {
                 var item = rows[r + skillScrollOffset];
-                var y = el.Bounds.Y + r * RowH;
-                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, RowH - 2);
+                var y = el.Bounds.Y + r * SkillRowHeight;
+                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, SkillRowHeight);
                 if (item.IsHeader)
                 {
-                    list.AddSolid(rowRect, new UiColor(64, 52, 32, 230), clip);
-                    font?.EmitText(list, item.HeaderTitle, rowRect.X + 6, rowRect.Y + 4, rowRect.Width - 12, new UiColor(245, 220, 150, 255), UiColor.Black, clip, oneLine: true);
+                    list.AddSolid(new UiRect(rowRect.X, rowRect.Y + 2, rowRect.Width, SkillRowHeight - 4), new UiColor(52, 42, 24, 215), clip);
+                    list.AddSolid(new UiRect(rowRect.X, rowRect.Bottom - 2, rowRect.Width, 1), new UiColor(168, 138, 72, 210), clip);
+                    font?.EmitText(list, item.HeaderTitle, rowRect.X + 4, rowRect.Y + 5, 220, new UiColor(245, 220, 150, 255), UiColor.Black, clip, oneLine: true);
+                    font?.EmitText(list, "Value", rowRect.X + 245, rowRect.Y + 5, 50, new UiColor(225, 200, 135, 255), UiColor.Black, clip, oneLine: true);
                     continue;
                 }
 
                 var skillId = item.SkillId;
                 var isSelected = selectedSkillId == skillId;
-                var bg = isSelected ? new UiColor(72, 62, 42, 210) : new UiColor(20, 18, 22, 140);
-                list.AddSolid(rowRect, bg, clip);
+                if (isSelected)
+                    list.AddSolid(new UiRect(rowRect.X, rowRect.Y + 1, rowRect.Width, SkillRowHeight - 2), new UiColor(72, 58, 34, 190), clip);
                 regions.Add(new ClickRegion(rowRect, () => selectedSkillId = skillId));
+
+                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X + 1, rowRect.Y + 1, 24, 24), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var level = Model.GetSkillLevel(skillId);
                 var (tCost, sCost) = Model.GetSkillCosts(skillId);
-                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 8, rowRect.Y + 4, Math.Max(40, rowRect.Width - 190), UiColor.White, UiColor.Black, clip, oneLine: true);
-                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.Right - 170, rowRect.Y + 4, 40, new UiColor(220, 240, 200, 255), UiColor.Black, clip, oneLine: true);
+                var nameColor = isSelected ? new UiColor(255, 232, 160, 255) : UiColor.White;
+                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 34, rowRect.Y + 5, 206, nameColor, UiColor.Black, clip, oneLine: true);
+                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + 252, rowRect.Y + 5, 42, new UiColor(235, 235, 215, 255), UiColor.Black, clip, oneLine: true);
 
-                var upCost = level == SkillAdvancementClass.Trained ? sCost : level == SkillAdvancementClass.Untrained ? tCost : 0;
-                var downCost = level == SkillAdvancementClass.Specialized ? sCost : level == SkillAdvancementClass.Trained ? tCost : 0;
+                var specDelta = sCost >= 999 || tCost < 0 ? 0 : Math.Max(0, sCost - tCost);
+                var upCost = level == SkillAdvancementClass.Trained ? specDelta : level == SkillAdvancementClass.Untrained && tCost < 999 ? Math.Max(0, tCost) : 0;
+                var downCost = level == SkillAdvancementClass.Specialized ? specDelta : level == SkillAdvancementClass.Trained ? Math.Max(0, tCost) : 0;
+                var canUp = upCost > 0 && Model.RemainingSkillCredits >= upCost;
+
                 if (upCost > 0)
-                    font?.EmitText(list, upCost.ToString(), rowRect.Right - 116, rowRect.Y + 4, 24, new UiColor(210, 210, 180, 255), UiColor.Black, clip, oneLine: true);
-                DrawButton(list, font, new UiRect(rowRect.Right - 90, rowRect.Y + 1, 24, RowH - 4), "+", new UiColor(46, 78, 52, 240), UiColor.White, () =>
                 {
-                    selectedSkillId = skillId;
-                    Model.UpgradeSkill(skillId);
-                }, clip);
-                DrawButton(list, font, new UiRect(rowRect.Right - 62, rowRect.Y + 1, 24, RowH - 4), "-", new UiColor(78, 46, 46, 240), UiColor.White, () =>
-                {
-                    selectedSkillId = skillId;
-                    Model.DowngradeSkill(skillId);
-                }, clip);
+                    font?.EmitText(list, upCost.ToString(), rowRect.X + 314, rowRect.Y + 5, 26, canUp ? new UiColor(245, 230, 175, 255) : new UiColor(145, 135, 115, 220), UiColor.Black, clip, oneLine: true);
+                    var upRect = new UiRect(rowRect.X + 342, rowRect.Y, 30, SkillRowHeight);
+                    list.AddImage(canUp ? SkillArrowUpActiveImg : SkillArrowUpDisabledImg, upRect, new Vector4(0f, 0f, 1f, 1f), canUp ? UiColor.White : new UiColor(160, 160, 160, 180), clip);
+                    if (canUp)
+                        regions.Add(new ClickRegion(upRect, () =>
+                        {
+                            selectedSkillId = skillId;
+                            Model.UpgradeSkill(skillId);
+                        }));
+                }
+
                 if (downCost > 0)
-                    font?.EmitText(list, downCost.ToString(), rowRect.Right - 34, rowRect.Y + 4, 28, new UiColor(210, 210, 180, 255), UiColor.Black, clip, oneLine: true);
+                {
+                    var downRect = new UiRect(rowRect.X + 372, rowRect.Y, 30, SkillRowHeight);
+                    list.AddImage(SkillArrowDownActiveImg, downRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    regions.Add(new ClickRegion(downRect, () =>
+                    {
+                        selectedSkillId = skillId;
+                        Model.DowngradeSkill(skillId);
+                    }));
+                    font?.EmitText(list, downCost.ToString(), rowRect.X + 403, rowRect.Y + 5, 22, new UiColor(245, 230, 175, 255), UiColor.Black, clip, oneLine: true);
+                }
             }
         }
 
         private List<(bool IsHeader, string HeaderTitle, uint SkillId)> BuildGroupedSkillRows()
         {
             var avail = Model.GetAvailableSkills();
+            var skillTable = DatManager.PortalDat?.SkillTable?.SkillBaseHash;
             var result = new List<(bool, string, uint)>();
             var spec = avail.Where(id => Model.GetSkillLevel(id) == SkillAdvancementClass.Specialized).ToList();
             var trained = avail.Where(id => Model.GetSkillLevel(id) == SkillAdvancementClass.Trained).ToList();
-            var untrained = avail.Where(id => Model.GetSkillLevel(id) != SkillAdvancementClass.Specialized && Model.GetSkillLevel(id) != SkillAdvancementClass.Trained).ToList();
+            var untrainedAll = avail.Where(id => Model.GetSkillLevel(id) != SkillAdvancementClass.Specialized && Model.GetSkillLevel(id) != SkillAdvancementClass.Trained).ToList();
+            var usable = untrainedAll.Where(id => skillTable == null || !skillTable.TryGetValue(id, out var sb) || sb.MinLevel <= 1).ToList();
+            var unusable = untrainedAll.Where(id => skillTable != null && skillTable.TryGetValue(id, out var sb) && sb.MinLevel > 1).ToList();
 
-            if (spec.Count > 0)
-            {
-                result.Add((true, "Specialized Skills", 0u));
-                foreach (var id in spec)
-                    result.Add((false, null, id));
-            }
-            if (trained.Count > 0)
-            {
-                result.Add((true, "Trained Skills", 0u));
-                foreach (var id in trained)
-                    result.Add((false, null, id));
-            }
-            if (untrained.Count > 0)
-            {
-                result.Add((true, "Untrained Skills", 0u));
-                foreach (var id in untrained)
-                    result.Add((false, null, id));
-            }
+            result.Add((true, "Specialized Skills", 0u));
+            foreach (var id in spec)
+                result.Add((false, null, id));
+            result.Add((true, "Trained Skills", 0u));
+            foreach (var id in trained)
+                result.Add((false, null, id));
+            result.Add((true, "Useable Untrained Skills", 0u));
+            foreach (var id in usable)
+                result.Add((false, null, id));
+            result.Add((true, "Unuseable Untrained Skills", 0u));
+            foreach (var id in unusable)
+                result.Add((false, null, id));
             return result;
         }
 
@@ -1374,9 +1513,10 @@ namespace Mag_ACClient.UI
             if (color.A == 0)
                 return;
 
-            var inset = Math.Max(7, Math.Min(el.Bounds.Width, el.Bounds.Height) / 3);
-            var fill = new UiRect(el.Bounds.X + inset, el.Bounds.Y + inset, Math.Max(2, el.Bounds.Width - inset * 2), Math.Max(2, el.Bounds.Height - inset * 2));
-            list.AddSolid(fill, color, clip);
+            var size = Math.Max(6, Math.Min(el.Bounds.Width, el.Bounds.Height) - 16);
+            var sx = el.Bounds.X + (el.Bounds.Width - size) / 2;
+            var sy = el.Bounds.Y + (el.Bounds.Height - size) / 2;
+            list.AddSolid(new UiRect(sx, sy, size, size), color, clip);
         }
 
         private UiColor ResolveSwatchColor(int swatchIdx)
@@ -1386,58 +1526,120 @@ namespace Mag_ACClient.UI
                 return UiColor.Transparent;
 
             var paletteId = 0u;
+            var sampleIdx = -1;
             switch (activeAppearanceCategory)
             {
                 case AppearanceCategory.Hair:
-                    if (sx.HairColorList.Count > 0)
-                        paletteId = sx.HairColorList[swatchIdx % sx.HairColorList.Count];
+                    if (swatchIdx < 0 || swatchIdx >= sx.HairColorList.Count)
+                        return UiColor.Transparent;
+                    paletteId = sx.HairColorList[swatchIdx];
+                    sampleIdx = 0xD0;
                     break;
                 case AppearanceCategory.Eyes:
-                    if (sx.EyeColorList.Count > 0)
-                        paletteId = sx.EyeColorList[swatchIdx % sx.EyeColorList.Count];
+                    if (swatchIdx < 0 || swatchIdx >= sx.EyeColorList.Count)
+                        return UiColor.Transparent;
+                    paletteId = sx.EyeColorList[swatchIdx];
+                    sampleIdx = 0x103;
                     break;
                 case AppearanceCategory.Skin:
-                    var shade = swatchIdx / (double)Math.Max(1, ColorSwatchButtonIds.Length - 1);
-                    var v = (byte)Math.Clamp((int)Math.Round(70 + shade * 165), 0, 255);
-                    return new UiColor(v, (byte)(v * 0.84), (byte)(v * 0.72), 255);
+                case AppearanceCategory.Nose:
+                case AppearanceCategory.Mouth:
+                    if (swatchIdx != 0 || sx.SkinPalSet == 0)
+                        return UiColor.Transparent;
+                    paletteId = sx.SkinPalSet;
+                    sampleIdx = 0xB0;
+                    break;
                 case AppearanceCategory.Headgear:
                 case AppearanceCategory.Shirt:
                 case AppearanceCategory.Trousers:
                 case AppearanceCategory.Footwear:
-                    var templates = activeAppearanceCategory switch
+                    var (gearList, gearStyle, templates) = activeAppearanceCategory switch
                     {
-                        AppearanceCategory.Headgear => Model.HeadgearPaletteTemplates,
-                        AppearanceCategory.Shirt => Model.ShirtPaletteTemplates,
-                        AppearanceCategory.Trousers => Model.TrousersPaletteTemplates,
-                        _ => Model.FootwearPaletteTemplates
+                        AppearanceCategory.Headgear => (sx.HeadgearList, Model.HeadgearStyle, Model.HeadgearPaletteTemplates),
+                        AppearanceCategory.Shirt => (sx.ShirtList, Model.ShirtStyle, Model.ShirtPaletteTemplates),
+                        AppearanceCategory.Trousers => (sx.PantsList, Model.TrousersStyle, Model.TrousersPaletteTemplates),
+                        _ => (sx.FootwearList, Model.FootwearStyle, Model.FootwearPaletteTemplates)
                     };
-                    if (templates.Count > 0)
-                        return PaletteTemplatePreviewColor(templates[swatchIdx % templates.Count]);
-                    return UiColor.Transparent;
+                    if (swatchIdx < 0 || swatchIdx >= templates.Count)
+                        return UiColor.Transparent;
+                    var tmplId = templates[swatchIdx];
+                    if (TryResolveClothingPaletteColor(gearList, gearStyle, tmplId, out var clothColor))
+                        return clothColor;
+                    return PaletteTemplatePreviewColor(tmplId);
                 default:
                     return UiColor.Transparent;
             }
 
-            if (paletteId == 0 || ACE.DatLoader.DatManager.PortalDat == null || !ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
-                return UiColor.Transparent;
+            return TrySamplePaletteColor(paletteId, sampleIdx, out var resolved) ? resolved : UiColor.Transparent;
+        }
 
-            if ((paletteId >> 24) == 0x0Fu)
+        private static bool TryResolveClothingPaletteColor(List<GearCG> gearList, int styleIdx, uint templateId, out UiColor color)
+        {
+            color = UiColor.Transparent;
+            if (DatManager.PortalDat == null || gearList == null || styleIdx < 0 || styleIdx >= gearList.Count)
+                return false;
+
+            var tableId = gearList[styleIdx].ClothingTable;
+            if (tableId == 0 || !DatManager.PortalDat.AllFiles.ContainsKey(tableId))
+                return false;
+
+            var table = DatManager.PortalDat.ReadFromDat<ClothingTable>(tableId);
+            if (table == null || !table.ClothingSubPalEffects.TryGetValue(templateId, out var effect) || effect.CloSubPalettes.Count == 0)
+                return false;
+
+            return TrySamplePaletteColor(effect.CloSubPalettes[0].PaletteSet, 0x520, out color);
+        }
+
+        // Retail gmCGAppearancePage::SetSelection averages the target entry across all palettes in a PaletteSet.
+        private static bool TrySamplePaletteColor(uint paletteOrSetId, int sampleIdx, out UiColor color)
+        {
+            color = UiColor.Transparent;
+            if (paletteOrSetId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(paletteOrSetId))
+                return false;
+
+            if ((paletteOrSetId >> 24) == 0x0Fu)
             {
-                var set = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.PaletteSet>(paletteId);
+                var set = DatManager.PortalDat.ReadFromDat<PaletteSet>(paletteOrSetId);
                 if (set?.PaletteList == null || set.PaletteList.Count == 0)
-                    return UiColor.Transparent;
-                paletteId = set.PaletteList[set.PaletteList.Count / 2];
+                    return false;
+
+                long rSum = 0;
+                long gSum = 0;
+                long bSum = 0;
+                var sampled = 0;
+                foreach (var palId in set.PaletteList)
+                    if (TrySampleSinglePalette(palId, sampleIdx, out var c))
+                    {
+                        rSum += c.R;
+                        gSum += c.G;
+                        bSum += c.B;
+                        sampled++;
+                    }
+
+                if (sampled == 0)
+                    return false;
+                color = new UiColor((byte)(rSum / sampled), (byte)(gSum / sampled), (byte)(bSum / sampled), 255);
+                return true;
             }
 
-            if ((paletteId >> 24) != 0x04u || !ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
-                return UiColor.Transparent;
+            return TrySampleSinglePalette(paletteOrSetId, sampleIdx, out color);
+        }
 
-            var pal = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Palette>(paletteId);
+        private static bool TrySampleSinglePalette(uint paletteId, int sampleIdx, out UiColor color)
+        {
+            color = UiColor.Transparent;
+            if ((paletteId >> 24) != 0x04u || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
+                return false;
+
+            var pal = DatManager.PortalDat.ReadFromDat<Palette>(paletteId);
             if (pal?.Colors == null || pal.Colors.Count == 0)
-                return UiColor.Transparent;
+                return false;
 
-            var sample = pal.Colors[pal.Colors.Count / 2];
-            return new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
+            var rawIdx = sampleIdx >= 0 ? sampleIdx : pal.Colors.Count / 2;
+            var idx = Math.Clamp(pal.Colors.Count == 256 ? rawIdx / 8 : rawIdx, 0, pal.Colors.Count - 1);
+            var sample = pal.Colors[idx];
+            color = new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
+            return true;
         }
 
         private static UiColor PaletteTemplatePreviewColor(uint templateId) => (templateId % 9u) switch
@@ -1737,6 +1939,16 @@ namespace Mag_ACClient.UI
 
             if (RetailLayoutsLoaded && root != null)
             {
+                if (CurrentPage == CharGenPage.Summary && summaryNameEl != null && summaryNameEl.Visible)
+                {
+                    if (summaryNameEl.Bounds.Contains(x, y))
+                    {
+                        summaryNameFocused = true;
+                        return true;
+                    }
+                    summaryNameFocused = false;
+                }
+
                 if (CurrentPage == CharGenPage.Profession)
                     foreach (var (attr, _, _, slider, _) in retailAttrRows)
                         if (slider != null && slider.Visible && slider.Bounds.Contains(x, y))
@@ -1751,6 +1963,30 @@ namespace Mag_ACClient.UI
                     draggingShadeSlider = true;
                     ApplyShadeSliderAtY(y);
                     return true;
+                }
+
+                if (CurrentPage == CharGenPage.Skills && skillsScrollEl != null && skillsScrollEl.Visible && skillsScrollEl.Bounds.Contains(x, y))
+                {
+                    var upBtn = skillsScrollEl.FindById(0x10000072u);
+                    var downBtn = skillsScrollEl.FindById(0x10000071u);
+                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
+                    {
+                        draggingListScroll = 1;
+                        ApplyListScrollbarAtY(skillsScrollEl, isSummary: false, y);
+                        return true;
+                    }
+                }
+
+                if (CurrentPage == CharGenPage.Summary && summaryScrollEl != null && summaryScrollEl.Visible && summaryScrollEl.Bounds.Contains(x, y))
+                {
+                    var upBtn = summaryScrollEl.FindById(0x10000072u);
+                    var downBtn = summaryScrollEl.FindById(0x10000071u);
+                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
+                    {
+                        draggingListScroll = 2;
+                        ApplyListScrollbarAtY(summaryScrollEl, isSummary: true, y);
+                        return true;
+                    }
                 }
 
                 var scrollTextEl = GetActiveScrollableTextElement();
@@ -1830,6 +2066,18 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (draggingListScroll == 1 && skillsScrollEl != null)
+            {
+                ApplyListScrollbarAtY(skillsScrollEl, isSummary: false, y);
+                return;
+            }
+
+            if (draggingListScroll == 2 && summaryScrollEl != null)
+            {
+                ApplyListScrollbarAtY(summaryScrollEl, isSummary: true, y);
+                return;
+            }
+
             if (RetailLayoutsLoaded)
                 hoveredBtnEl = FindRetailButtonAt(x, y);
         }
@@ -1840,6 +2088,7 @@ namespace Mag_ACClient.UI
             draggingAttrSlider = null;
             draggingShadeSlider = false;
             draggingTextScrollEl = null;
+            draggingListScroll = 0;
             var wasHoldingRotate = holdingRotateCw || holdingRotateCcw;
             holdingRotateCw = false;
             holdingRotateCcw = false;
@@ -1907,12 +2156,14 @@ namespace Mag_ACClient.UI
                 }
                 if (c == '\b')
                 {
+                    summaryNameFocused = true;
                     if (Model.Name.Length > 0)
                         Model.SetRawNameDraft(Model.Name.Substring(0, Model.Name.Length - 1));
                     return true;
                 }
                 if ((char.IsLetter(c) || c == ' ' || c == '-' || c == '\'') && Model.Name.Length < MaxCharacterNameLength)
                 {
+                    summaryNameFocused = true;
                     Model.SetRawNameDraft(Model.Name + c);
                     return true;
                 }
@@ -1943,6 +2194,35 @@ namespace Mag_ACClient.UI
 
             var frac = Math.Clamp((y - appShadeSliderEl.Bounds.Y) / (float)appShadeSliderEl.Bounds.Height, 0f, 1f);
             ApplyShadeFraction(1.0 - frac);
+        }
+
+        private void ApplyListScrollbarAtY(UiElement scrollEl, bool isSummary, int y)
+        {
+            var btnA = scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(0x10000071u);
+            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
+            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
+            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : scrollEl.Bounds.Y;
+            var trackBottom = botBtn != null ? botBtn.Bounds.Y : scrollEl.Bounds.Bottom;
+            var trackH = Math.Max(1, trackBottom - trackTop);
+            var frac = Math.Clamp((y - trackTop) / (float)trackH, 0f, 1f);
+
+            if (!isSummary)
+            {
+                var rows = BuildGroupedSkillRows();
+                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
+                var visibleRows = Math.Max(1, listH / SkillRowHeight);
+                var maxScroll = Math.Max(0, rows.Count - visibleRows);
+                skillScrollOffset = (int)MathF.Round(frac * maxScroll);
+            }
+            else
+            {
+                var lines = BuildSummaryLines();
+                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
+                var visibleRows = Math.Max(1, listH / 20);
+                var maxScroll = Math.Max(0, lines.Count - visibleRows);
+                summaryScrollOffset = (int)MathF.Round(frac * maxScroll);
+            }
         }
 
         private UiElement FindRetailButtonAt(int x, int y)
