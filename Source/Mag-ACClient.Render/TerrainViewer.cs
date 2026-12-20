@@ -223,6 +223,17 @@ namespace Mag_ACClient.Render
 
         public Vector3 CameraPosition => viewer.CameraPosition;
         public Vector3 CameraForward => viewer.CameraForward;
+        public uint CameraCell => viewer.CurrentCameraCell;
+        public Quaternion CameraOrientation => viewer.CurrentCameraOrientation;
+        public float FieldOfViewDegrees => viewer.CurrentFieldOfViewDegrees;
+        public SkyState CurrentSky => viewer.CurrentSkyState;
+        public int? SkyGroup => viewer.CurrentSkyGroup;
+        public float SkyTime => viewer.CurrentSkyTime;
+        public bool UiHidden
+        {
+            get => viewer.UiHidden;
+            set => viewer.UiHidden = value;
+        }
         public double ElapsedSeconds => viewer.ElapsedSeconds;
         public bool IsFirstPerson => viewer.IsFirstPerson;
         public bool InPortalSpace => viewer.InPortalSpace;
@@ -439,7 +450,10 @@ void main()
         private IndoorScene viewerIndoorScene;
         private PortalVisibilityResult lastIndoorVisibility;
         private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
+        private Vector2D<int>? pendingClientSize;
+        private int pendingResizeRetries;
         private bool inPortalSpace;
+        private bool uiHidden;
         private float? viewDistanceOverride;
         private float portalRollDegrees;
         private bool prewarmStalled;
@@ -562,6 +576,19 @@ void main()
 
         internal Vector3 CameraPosition => position;
         internal Vector3 CameraForward => Forward;
+        internal uint CurrentCameraCell => currentIndoorCell != 0
+            ? currentIndoorCell
+            : ((uint)(lastRenderOrigin.BlockX & 0xFF) << 24) | ((uint)(lastRenderOrigin.BlockY & 0xFF) << 16) | 1u;
+        internal Quaternion CurrentCameraOrientation => options.Orientation ?? Quaternion.CreateFromYawPitchRoll(0f, pitch, yaw);
+        internal float CurrentFieldOfViewDegrees => options.FovDegrees ?? options.GameFovDegrees;
+        internal SkyState CurrentSkyState => options.Sky;
+        internal int? CurrentSkyGroup => options.SkyGroup;
+        internal float CurrentSkyTime => options.SkyTime;
+        internal bool UiHidden
+        {
+            get => uiHidden;
+            set => uiHidden = value;
+        }
         internal double ElapsedSeconds => elapsedSeconds;
         internal bool IsFirstPerson => followCamera != null && followCamera.FirstPerson;
         internal bool InPortalSpace => inPortalSpace;
@@ -1517,17 +1544,18 @@ void main()
                 EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
             else if (window != null && options.ScreenshotPath == null)
             {
-                if (renderWorld)
-                {
-                    var borderless = options.Features != null && options.Features.BorderlessWorldWindow;
-                    window.WindowBorder = borderless ? WindowBorder.Hidden : WindowBorder.Resizable;
-                    window.Size = new Vector2D<int>(worldWidth, worldHeight);
-                }
-                else
-                {
-                    window.WindowBorder = WindowBorder.Fixed;
-                    window.Size = new Vector2D<int>(800, 600);
-                }
+                var borderless = renderWorld && options.Features != null && options.Features.BorderlessWorldWindow;
+                var targetBorder = renderWorld
+                    ? (borderless ? WindowBorder.Hidden : WindowBorder.Resizable)
+                    : WindowBorder.Fixed;
+                var targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
+                // Avoid re-applying WindowBorder when unchanged: GLFW's Win32 style reset shrinks Fixed client height by 19 px.
+                if (window.WindowBorder != targetBorder)
+                    window.WindowBorder = targetBorder;
+                if (window.FramebufferSize != targetSize)
+                    window.Size = targetSize;
+                pendingClientSize = targetSize;
+                pendingResizeRetries = 0;
             }
             if (screen != null)
                 EnsureUiLayerBound(screen);
@@ -2575,6 +2603,23 @@ void main()
 
         private void OnUpdate(double deltaTime)
         {
+            // Compensate for Windows Fixed/Resizable border-switch framebuffer size lag so client area matches targetSize.
+            if (pendingClientSize.HasValue && pendingResizeRetries < 6 && !options.HeadlessWindow && window != null)
+            {
+                var target = pendingClientSize.Value;
+                var fb = window.FramebufferSize;
+                if (fb.X > 0 && fb.Y > 0)
+                {
+                    if (fb.X == target.X && fb.Y == target.Y)
+                        pendingClientSize = null;
+                    else
+                    {
+                        pendingResizeRetries++;
+                        window.Size = new Vector2D<int>(window.Size.X + (target.X - fb.X), window.Size.Y + (target.Y - fb.Y));
+                    }
+                }
+            }
+
             elapsedSeconds += deltaTime;
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
             var chatFocused = options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation);
@@ -3059,7 +3104,7 @@ void main()
                 }
             }
 
-            if (ActiveScreen != null && uiLayer != null)
+            if (!uiHidden && ActiveScreen != null && uiLayer != null)
             {
                 ActiveScreen.Layout(size.X, size.Y);
                 ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
@@ -3068,7 +3113,7 @@ void main()
                 uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
             }
 
-            if (characterPreview.Visible && characterPreview.InlineElementId == 0 && previewCharacter != null && objectLayer != null)
+            if (!uiHidden && characterPreview.Visible && characterPreview.InlineElementId == 0 && previewCharacter != null && objectLayer != null)
             {
                 var vp = characterPreview.Viewport.Intersect(new UiRect(0, 0, size.X, size.Y));
                 if (vp.Width > 0 && vp.Height > 0)

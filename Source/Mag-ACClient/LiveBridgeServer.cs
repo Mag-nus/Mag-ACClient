@@ -1,0 +1,519 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Numerics;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+
+using Mag_ACClient.Render;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient
+{
+    /// <summary>
+    /// Loopback newline-delimited JSON RPC bridge (<c>--live-bridge &lt;port&gt;</c>) allowing external scripts to inspect UI trees,
+    /// camera/sky/lighting state, capture client-area screenshots, and dispatch input identically to the retail comparison harness.
+    /// </summary>
+    public sealed class LiveBridgeServer : IDisposable
+    {
+        private sealed class PendingCommand
+        {
+            public string RawLine { get; init; }
+            public ManualResetEventSlim Done { get; } = new ManualResetEventSlim(false);
+            public string Response { get; set; }
+            public bool WaitingScreenshot { get; set; }
+            public string ScreenshotPath { get; set; }
+            public long WaitUntilFrame { get; set; }
+        }
+
+        private readonly int port;
+        private readonly Func<string> getPhaseName;
+        private readonly ConcurrentQueue<PendingCommand> pending = new ConcurrentQueue<PendingCommand>();
+        private TcpListener listener;
+        private Thread acceptThread;
+        private volatile bool running;
+        private PendingCommand activeCommand;
+
+        public LiveBridgeServer(int port, Func<string> getPhaseName = null)
+        {
+            this.port = port;
+            this.getPhaseName = getPhaseName ?? (() => "Offline");
+        }
+
+        public void Start()
+        {
+            if (running || port <= 0)
+                return;
+
+            listener = new TcpListener(IPAddress.Loopback, port);
+            listener.Start();
+            running = true;
+            acceptThread = new Thread(AcceptLoop)
+            {
+                IsBackground = true,
+                Name = "Mag-ACClient.LiveBridge"
+            };
+            acceptThread.Start();
+            Console.WriteLine($"LiveBridge listening on 127.0.0.1:{port}");
+        }
+
+        public void Update(TerrainViewerContext ctx)
+        {
+            if (!running || ctx == null)
+                return;
+
+            if (activeCommand != null)
+            {
+                if (activeCommand.WaitingScreenshot)
+                {
+                    if (ctx.HasPendingScreenshot)
+                        return;
+                    var (w, h) = ctx.ViewportSize;
+                    activeCommand.Response = JsonSerializer.Serialize(new
+                    {
+                        ok = true,
+                        path = activeCommand.ScreenshotPath,
+                        width = w,
+                        height = h
+                    });
+                    activeCommand.Done.Set();
+                    activeCommand = null;
+                    return;
+                }
+
+                if (activeCommand.WaitUntilFrame > 0)
+                {
+                    if (ctx.RenderFrameCount < activeCommand.WaitUntilFrame)
+                        return;
+                    activeCommand.Response = JsonSerializer.Serialize(new
+                    {
+                        ok = true,
+                        frame = ctx.RenderFrameCount
+                    });
+                    activeCommand.Done.Set();
+                    activeCommand = null;
+                    return;
+                }
+            }
+
+            var budget = 8;
+            while (budget-- > 0 && pending.TryDequeue(out var cmd))
+            {
+                var asyncPending = ExecuteOnMainThread(cmd, ctx);
+                if (asyncPending)
+                {
+                    activeCommand = cmd;
+                    return;
+                }
+
+                cmd.Done.Set();
+            }
+        }
+
+        public void Dispose()
+        {
+            running = false;
+            try
+            {
+                listener?.Stop();
+            }
+            catch
+            {
+            }
+
+            if (activeCommand != null)
+            {
+                activeCommand.Response ??= ErrorJson("bridge closed");
+                activeCommand.Done.Set();
+                activeCommand = null;
+            }
+
+            while (pending.TryDequeue(out var cmd))
+            {
+                cmd.Response = ErrorJson("bridge closed");
+                cmd.Done.Set();
+            }
+        }
+
+        private void AcceptLoop()
+        {
+            while (running)
+            {
+                TcpClient client;
+                try
+                {
+                    client = listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    if (!running)
+                        break;
+                    Thread.Sleep(50);
+                    continue;
+                }
+
+                var worker = new Thread(HandleClient) { IsBackground = true };
+                worker.Start(client);
+            }
+        }
+
+        private void HandleClient(object state)
+        {
+            using var client = (TcpClient)state;
+            client.NoDelay = true;
+            try
+            {
+                using var stream = client.GetStream();
+                using var reader = new StreamReader(stream, new UTF8Encoding(false));
+                using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+                string line;
+                while (running && (line = reader.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (line.Length == 0)
+                        continue;
+
+                    var cmd = new PendingCommand { RawLine = line };
+                    pending.Enqueue(cmd);
+                    if (!cmd.Done.Wait(15000))
+                        writer.WriteLine(ErrorJson("command timed out"));
+                    else
+                        writer.WriteLine((cmd.Response ?? ErrorJson("empty response")).Replace("\r", string.Empty).Replace("\n", " "));
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private bool ExecuteOnMainThread(PendingCommand cmd, TerrainViewerContext ctx)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(cmd.RawLine);
+                var root = doc.RootElement;
+                var name = root.TryGetProperty("cmd", out var cmdProp) ? (cmdProp.GetString() ?? string.Empty).ToLowerInvariant() : string.Empty;
+                switch (name)
+                {
+                    case "ping":
+                    {
+                        var (w, h) = ctx.ViewportSize;
+                        var phase = getPhaseName();
+                        cmd.Response = JsonSerializer.Serialize(new
+                        {
+                            ok = true,
+                            client = "mag",
+                            phase,
+                            inWorld = phase == "InWorld",
+                            width = w,
+                            height = h,
+                            frame = ctx.RenderFrameCount,
+                            portal = ctx.InPortalSpace,
+                            pendingLoad = ctx.HasPendingWorldLoad
+                        });
+                        return false;
+                    }
+
+                    case "screenshot":
+                    {
+                        var path = GetString(root, "path");
+                        if (string.IsNullOrWhiteSpace(path))
+                        {
+                            cmd.Response = ErrorJson("missing path");
+                            return false;
+                        }
+                        var dir = Path.GetDirectoryName(path);
+                        if (!string.IsNullOrEmpty(dir))
+                            Directory.CreateDirectory(dir);
+                        ctx.RequestScreenshot(path);
+                        cmd.WaitingScreenshot = true;
+                        cmd.ScreenshotPath = path;
+                        return true;
+                    }
+
+                    case "dump_ui":
+                    {
+                        var visibleOnly = GetBool(root, "visibleOnly", true);
+                        var uiObj = BuildUiDump(ctx, visibleOnly);
+                        var path = GetString(root, "path");
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            var dir = Path.GetDirectoryName(path);
+                            if (!string.IsNullOrEmpty(dir))
+                                Directory.CreateDirectory(dir);
+                            File.WriteAllText(path, JsonSerializer.Serialize(uiObj, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+                            cmd.Response = JsonSerializer.Serialize(new { ok = true, path });
+                            return false;
+                        }
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, ui = uiObj });
+                        return false;
+                    }
+
+                    case "dump_state":
+                    {
+                        cmd.Response = JsonSerializer.Serialize(BuildStateDump(ctx));
+                        return false;
+                    }
+
+                    case "click_xy":
+                    {
+                        var x = GetInt(root, "x", 0);
+                        var y = GetInt(root, "y", 0);
+                        var right = string.Equals(GetString(root, "button"), "right", StringComparison.OrdinalIgnoreCase);
+                        var dbl = GetBool(root, "double", false);
+                        DispatchClick(ctx, x, y, right, dbl);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y });
+                        return false;
+                    }
+
+                    case "click_id":
+                    {
+                        var idStr = GetString(root, "id");
+                        if (!UiAutomation.TryParseElementId(idStr, out var id))
+                        {
+                            cmd.Response = ErrorJson("invalid element id");
+                            return false;
+                        }
+                        var el = ctx.ActiveScreen?.FindElement(id);
+                        if (el == null || el.Bounds.Width <= 0 || el.Bounds.Height <= 0)
+                        {
+                            cmd.Response = ErrorJson($"element 0x{id:X8} not found");
+                            return false;
+                        }
+                        var cx = el.Bounds.X + el.Bounds.Width / 2 + GetInt(root, "dx", 0);
+                        var cy = el.Bounds.Y + el.Bounds.Height / 2 + GetInt(root, "dy", 0);
+                        var right = string.Equals(GetString(root, "button"), "right", StringComparison.OrdinalIgnoreCase);
+                        var dbl = GetBool(root, "double", false);
+                        DispatchClick(ctx, cx, cy, right, dbl);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, id = $"{id:X8}", x = cx, y = cy, w = el.Bounds.Width, h = el.Bounds.Height });
+                        return false;
+                    }
+
+                    case "key":
+                    {
+                        var key = GetString(root, "key");
+                        if (string.IsNullOrEmpty(key) || !ctx.DispatchSpecialKey(key))
+                            cmd.Response = ErrorJson($"unknown key '{key}'");
+                        else
+                            cmd.Response = JsonSerializer.Serialize(new { ok = true, key });
+                        return false;
+                    }
+
+                    case "text":
+                    {
+                        var text = GetString(root, "text") ?? string.Empty;
+                        var screen = ctx.ActiveScreen;
+                        for (var i = 0; i < text.Length; i++)
+                            screen?.HandleChar(text[i]);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, length = text.Length });
+                        return false;
+                    }
+
+                    case "chat":
+                    {
+                        var text = GetString(root, "text");
+                        if (string.IsNullOrEmpty(text))
+                        {
+                            cmd.Response = ErrorJson("missing chat text");
+                            return false;
+                        }
+                        ctx.DispatchSpecialKey("Enter");
+                        var screen = ctx.ActiveScreen;
+                        for (var i = 0; i < text.Length; i++)
+                            screen?.HandleChar(text[i]);
+                        ctx.DispatchSpecialKey("Enter");
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true });
+                        return false;
+                    }
+
+                    case "ui_hide":
+                    {
+                        var hidden = GetBool(root, "hidden", true);
+                        ctx.UiHidden = hidden;
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, hidden });
+                        return false;
+                    }
+
+                    case "wait_frames":
+                    {
+                        var count = Math.Clamp(GetInt(root, "count", 3), 1, 120);
+                        cmd.WaitUntilFrame = ctx.RenderFrameCount + count;
+                        return true;
+                    }
+
+                    case "close":
+                    {
+                        ctx.Close();
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true });
+                        return false;
+                    }
+
+                    default:
+                        cmd.Response = ErrorJson($"unknown command: {name}");
+                        return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                cmd.Response = ErrorJson(ex.Message);
+                return false;
+            }
+        }
+
+        private static void DispatchClick(TerrainViewerContext ctx, int x, int y, bool right, bool dbl)
+        {
+            var screen = ctx.ActiveScreen;
+            if (screen == null)
+                return;
+
+            screen.HandleMouseMove(x, y);
+            if (right)
+            {
+                ctx.DispatchRightClick(x, y);
+                return;
+            }
+
+            screen.HandleMouseDown(x, y);
+            screen.HandleMouseUp();
+            if (dbl)
+            {
+                screen.HandleMouseDown(x, y);
+                screen.HandleMouseUp();
+            }
+        }
+
+        private object BuildUiDump(TerrainViewerContext ctx, bool visibleOnly)
+        {
+            var (w, h) = ctx.ViewportSize;
+            var elements = new List<object>();
+            var root = ctx.ActiveScreen?.RootElement;
+            if (root != null)
+                CollectElements(root, parentVisible: true, visibleOnly, elements);
+
+            return new
+            {
+                clientWidth = w,
+                clientHeight = h,
+                phase = getPhaseName(),
+                liveCount = elements.Count,
+                elements
+            };
+        }
+
+        private static void CollectElements(UiElement el, bool parentVisible, bool visibleOnly, List<object> output)
+        {
+            var effectiveVisible = parentVisible && el.Visible;
+            if (!visibleOnly || effectiveVisible)
+            {
+                var c = el.TextColor;
+                var argb = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+                var parentId = el.Parent != null ? el.Parent.ElementId : 0u;
+                output.Add(new
+                {
+                    id = $"{el.ElementId:X8}",
+                    parentId = $"{parentId:X8}",
+                    type = el.Type,
+                    state = $"{el.StateId:X8}",
+                    zLevel = el.ZLevel,
+                    ownVisible = el.Visible,
+                    visible = effectiveVisible,
+                    x = el.Bounds.X,
+                    y = el.Bounds.Y,
+                    w = el.Bounds.Width,
+                    h = el.Bounds.Height,
+                    imageDid = $"{el.ImageTextureId:X8}",
+                    maskDid = el.AlphaMaskTextureId != 0 ? $"{el.AlphaMaskTextureId:X8}" : null,
+                    text = el.Text,
+                    fontId = $"{el.FontId:X8}",
+                    textColor = $"{argb:X8}",
+                    hJust = el.HorizontalJustification,
+                    vJust = el.VerticalJustification,
+                    scrollY = el.TextScrollOffsetPx
+                });
+            }
+
+            for (var i = 0; i < el.Children.Count; i++)
+                CollectElements(el.Children[i], effectiveVisible, visibleOnly, output);
+        }
+
+        private object BuildStateDump(TerrainViewerContext ctx)
+        {
+            var (w, h) = ctx.ViewportSize;
+            var cell = ctx.CameraCell;
+            var bx = (int)(cell >> 24);
+            var by = (int)((cell >> 16) & 0xFF);
+            var pos = ctx.CameraPosition;
+            var local = new Vector3(pos.X - bx * 192f, pos.Y - by * 192f, pos.Z);
+            var q = ctx.CameraOrientation;
+            var sky = ctx.CurrentSky;
+            var phase = getPhaseName();
+
+            return new
+            {
+                ok = true,
+                client = "mag",
+                phase,
+                inWorld = phase == "InWorld",
+                camera = new
+                {
+                    cell = $"{cell:X8}",
+                    quaternionWXYZ = new[] { q.W, q.X, q.Y, q.Z },
+                    origin = new[] { local.X, local.Y, local.Z },
+                    worldPosition = new[] { pos.X, pos.Y, pos.Z },
+                    fovDeg = ctx.FieldOfViewDegrees,
+                    dayGroup = ctx.SkyGroup ?? -1,
+                    timeOfDay = ctx.SkyTime,
+                    lighting = new
+                    {
+                        ambientLevel = sky.AmbientLevel,
+                        ambientColor = $"{sky.AmbientColor:X8}",
+                        sunVector = new[] { sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z },
+                        sunColor = $"{sky.SunColor:X8}"
+                    },
+                    fog = new
+                    {
+                        enabled = sky.FogEnabled,
+                        color = new[] { sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z, 1f },
+                        start = sky.FogStart,
+                        end = sky.FogEnd
+                    },
+                    clientWidth = w,
+                    clientHeight = h
+                }
+            };
+        }
+
+        private static string GetString(JsonElement obj, string prop) =>
+            obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+        private static int GetInt(JsonElement obj, string prop, int fallback)
+        {
+            if (!obj.TryGetProperty(prop, out var el))
+                return fallback;
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var n))
+                return n;
+            if (el.ValueKind == JsonValueKind.String && int.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+                return parsed;
+            return fallback;
+        }
+
+        private static bool GetBool(JsonElement obj, string prop, bool fallback)
+        {
+            if (!obj.TryGetProperty(prop, out var el))
+                return fallback;
+            if (el.ValueKind == JsonValueKind.True)
+                return true;
+            if (el.ValueKind == JsonValueKind.False)
+                return false;
+            return fallback;
+        }
+
+        private static string ErrorJson(string error) =>
+            JsonSerializer.Serialize(new { ok = false, error = error ?? "error" });
+    }
+}

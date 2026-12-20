@@ -62,6 +62,7 @@ namespace Mag_ACClient
             var radiusSpecified = false;
             string uiScriptPath = null;
             string uiOutDir = null;
+            int liveBridgePort = 0;
             bool? headlessWindow = null;
             var options = new TerrainViewerOptions();
 
@@ -257,6 +258,9 @@ namespace Mag_ACClient
                     case "--ui-out":
                         uiOutDir = value;
                         break;
+                    case "--live-bridge":
+                        liveBridgePort = int.Parse(value, CultureInfo.InvariantCulture);
+                        break;
                     case "--headless":
                         headlessWindow = value == "on";
                         break;
@@ -291,8 +295,14 @@ namespace Mag_ACClient
 
                 LiveSessionController live = null;
                 UiAutomationRunner uiRunner = null;
+                LiveBridgeServer liveBridge = null;
                 if (!string.IsNullOrEmpty(uiScriptPath))
                     uiRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => live?.CurrentPhaseName ?? "Connecting");
+                if (liveBridgePort > 0)
+                {
+                    liveBridge = new LiveBridgeServer(liveBridgePort, () => live?.CurrentPhaseName ?? "Connecting");
+                    liveBridge.Start();
+                }
 
                 live = new LiveSessionController(new LiveSessionOptions
                 {
@@ -311,10 +321,20 @@ namespace Mag_ACClient
                     BurstOutputDirectory = burstOutputDir,
                     ExitAfterScreenshot = exitAfterScreenshot,
                     Verbose = options.Verbose,
-                    Automation = uiRunner
+                    Automation = uiRunner,
+                    LiveBridge = liveBridge
                 });
                 live.Attach(options);
-                new TerrainViewer(options).Run();
+                // Live sessions open on pre-game screens (800x600 Fixed); start SkipWorldRender true so Window.Create allocates exact 800x600 client bounds.
+                options.SkipWorldRender = true;
+                try
+                {
+                    new TerrainViewer(options).Run();
+                }
+                finally
+                {
+                    liveBridge?.Dispose();
+                }
                 return uiRunner != null ? uiRunner.ExitCode : 0;
             }
             if (lightFrom != null)
@@ -492,17 +512,37 @@ namespace Mag_ACClient
             }
 
             UiAutomationRunner offlineRunner = null;
+            LiveBridgeServer offlineBridge = null;
             if (!string.IsNullOrEmpty(uiScriptPath))
             {
                 if (headlessWindow ?? true)
                     options.HeadlessWindow = true;
                 offlineRunner = new UiAutomationRunner(uiScriptPath, uiOutDir, () => screenMode ?? "Offline");
-                options.OnHostUpdate = (_, ctx) => offlineRunner.Update(ctx);
+            }
+            if (liveBridgePort > 0)
+            {
+                offlineBridge = new LiveBridgeServer(liveBridgePort, () => screenMode ?? "Offline");
+                offlineBridge.Start();
+            }
+            if (offlineRunner != null || offlineBridge != null)
+            {
+                options.OnHostUpdate = (_, ctx) =>
+                {
+                    offlineRunner?.Update(ctx);
+                    offlineBridge?.Update(ctx);
+                };
             }
             else if (headlessWindow == true)
                 options.HeadlessWindow = true;
 
-            new TerrainViewer(options).Run();
+            try
+            {
+                new TerrainViewer(options).Run();
+            }
+            finally
+            {
+                offlineBridge?.Dispose();
+            }
             return offlineRunner != null ? offlineRunner.ExitCode : 0;
         }
 

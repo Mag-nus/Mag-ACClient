@@ -282,7 +282,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(model.GetAttribute(CharGenAttr.Strength).ToString(), strRow.FindById(0x100002EFu).Text);
             Assert.IsTrue(strRow.FindById(0x100002EEu).Visible);
 
-            // Appearance page emits inline 3D viewport 0x100003BB and smooth zoom lerp.
+            // Appearance page emits inline 3D viewport 0x100003BB, starts zoomed in on Face tab, and smoothly lerps zoom out/in.
             ctrl.GoToPage(CharGenPage.Appearance);
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(1, drawList.Viewports.Count);
@@ -290,15 +290,16 @@ namespace Mag_ACClient.UI.Tests
             var preview = ctrl.GetPreviewState();
             Assert.IsTrue(preview.Visible);
             Assert.AreEqual(CharGenController.AppearanceViewportElementId, preview.InlineElementId);
-
-            var zoomInBtn = ctrl.FindElement(0x10000325u);
-            ctrl.HandleMouseDown(zoomInBtn.Bounds.X + 10, zoomInBtn.Bounds.Y + 10);
-            ctrl.HandleMouseUp();
             Assert.IsTrue(ctrl.IsZoomedIn);
+
+            var zoomOutBtn = ctrl.FindElement(0x10000326u);
+            ctrl.HandleMouseDown(zoomOutBtn.Bounds.X + 10, zoomOutBtn.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            Assert.IsFalse(ctrl.IsZoomedIn);
             ctrl.Update(0.3);
             Assert.AreEqual(0.5f, ctrl.ZoomFactor, 0.05f);
             ctrl.Update(0.4);
-            Assert.AreEqual(1f, ctrl.ZoomFactor, 1e-4f);
+            Assert.AreEqual(0f, ctrl.ZoomFactor, 1e-4f);
 
             // Summary page emits inline 3D viewport 0x10000406 and supports multi-word typing and full backspace.
             ctrl.GoToPage(CharGenPage.Summary);
@@ -341,14 +342,21 @@ namespace Mag_ACClient.UI.Tests
             var drawList = new UiDrawList();
             ctrl.Layout(1280, 720);
 
-            // Skills page emits retail template skill icon, lit/dim green arrow textures, retail info title/formula, and supports track drag at scaled viewport.
+            // Skills page emits retail template skill icon, lit/dim green arrow textures, header bg, empty info box until clicked, and supports track drag at scaled viewport.
             ctrl.GoToPage(CharGenPage.Skills);
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004CB6u || q.TextureId == 0x06004CB7u), "Expected retail up-arrow texture on Skills page.");
             Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004D3Fu), "Expected retail lit down-arrow texture on Skills page.");
             Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004D3Du), "Expected retail template skill row icon 0x06004D3D on Skills page.");
+            Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06004D0Bu), "Expected retail group header background 0x06004D0B on Skills page.");
+            Assert.AreEqual(string.Empty, ctrl.FindElement(0x100003FBu)?.Text ?? string.Empty);
+
+            var skillsList = ctrl.FindElement(0x100003F7u);
+            ctrl.HandleMouseDown(skillsList.Bounds.X + 40, skillsList.Bounds.Y + 34);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             var infoTitle = ctrl.FindElement(0x100003FBu)?.Text ?? string.Empty;
-            Assert.IsTrue(infoTitle.Contains("(") && infoTitle.EndsWith(")", StringComparison.Ordinal), "Expected '{name} ({score})' in Skills info title.");
+            Assert.IsTrue(infoTitle.Contains("(") && infoTitle.EndsWith(")", StringComparison.Ordinal), "Expected '{name} ({score})' in Skills info title after clicking a skill.");
             var infoBody = ctrl.FindElement(0x100003FCu)?.Text ?? string.Empty;
             Assert.IsTrue(infoBody.Contains("Formula : ", StringComparison.Ordinal), "Expected SkillBase description and formula in Skills info body.");
 
@@ -375,27 +383,29 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0x10000017u, femaleBtn.StateId);
             Assert.AreEqual(0x10000016u, maleBtn.StateId);
 
-            // Color wheel on Hair shows only valid swatches + active arrow and samples distinct non-gray palette colors.
+            // Color wheel on Hair keeps all 9 slots visible (enabled only for valid colors), shows active arrow, and tints swatch sprites with distinct non-gray colors.
             var wheel = ctrl.FindElement(0x100003B9u);
             var hairCount = Math.Min(9, model.CurrentSex.HairColorList.Count);
             Assert.IsTrue(hairCount > 0);
-            var visibleSwatches = 0;
+            var enabledSwatches = 0;
             var visibleArrows = 0;
             for (var i = 0; i < 9; i++)
             {
-                if (wheel.FindById(0x1000030Fu + (uint)i).Visible)
-                    visibleSwatches++;
+                var sw = wheel.FindById(0x1000030Fu + (uint)i);
+                Assert.IsTrue(sw.Visible);
+                if (sw.Enabled)
+                    enabledSwatches++;
                 if (wheel.FindById(0x10000318u + (uint)i).Visible)
                     visibleArrows++;
             }
-            Assert.AreEqual(hairCount, visibleSwatches);
+            Assert.AreEqual(hairCount, enabledSwatches);
             Assert.AreEqual(1, visibleArrows);
             Assert.IsTrue(wheel.FindById(0x10000318u + (uint)model.HairColor).Visible);
             Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Hair.");
 
-            var swatchQuads = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
-            Assert.AreEqual(hairCount, swatchQuads.Count);
-            Assert.IsTrue(swatchQuads.Select(q => q.Color).Distinct().Count() > 1, "Hair swatches should sample real hair colors instead of uniform gray.");
+            var swatchQuads = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
+            Assert.AreEqual(9, swatchQuads.Count);
+            Assert.IsTrue(swatchQuads.Take(hairCount).Select(q => q.Color).Distinct().Count() > 1, "Hair swatches should sample real hair colors instead of uniform gray.");
 
             // Switching to Eyes hides the shade slider and samples real iris colors.
             var eyesRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B0u);
@@ -403,32 +413,32 @@ namespace Mag_ACClient.UI.Tests
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(ctrl.FindElement(0x10000321u).Visible, "Shade slider should hide for Eyes.");
-            var eyeSwatches = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
-            Assert.IsTrue(eyeSwatches.Any(q => q.Color.R > 0 || q.Color.G > 0 || q.Color.B > 0), "Eye swatches should sample real iris colors instead of black.");
+            var eyeSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
+            Assert.IsTrue(eyeSwatches.Take(Math.Min(9, model.CurrentSex.EyeColorList.Count)).Any(q => q.Color.R > 0 || q.Color.G > 0 || q.Color.B > 0), "Eye swatches should sample real iris colors instead of black.");
 
-            // Switching to Skin shows 1 swatch from SkinPalSet and restores the shade slider.
+            // Switching to Skin enables 1 swatch from SkinPalSet and restores the shade slider.
             var skinRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B3u);
             ctrl.HandleMouseDown(skinRow.Bounds.X + 8, skinRow.Bounds.Y + 8);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Skin.");
-            Assert.IsTrue(wheel.FindById(0x1000030Fu).Visible && !wheel.FindById(0x10000310u).Visible, "Skin should expose exactly 1 color wheel swatch.");
-            var skinSwatches = drawList.Quads.Where(q => q.TextureId == 0 && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width >= 6 && q.Dest.Width == q.Dest.Height).ToList();
-            Assert.AreEqual(1, skinSwatches.Count);
+            Assert.IsTrue(wheel.FindById(0x1000030Fu).Enabled && !wheel.FindById(0x10000310u).Enabled, "Skin should enable exactly 1 color wheel swatch.");
+            var skinSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
+            Assert.AreEqual(9, skinSwatches.Count);
 
-            // Summary page auto-focuses Name field, blurs on outside click, refocuses on field click, and drags Summary scrollbar.
+            // Summary page starts Name field unfocused ('[ Name ]'), focuses on click ('_'), blurs on outside click, and drags Summary scrollbar.
             ctrl.GoToPage(CharGenPage.Summary);
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             var nameEl = ctrl.FindElement(0x10000402u);
-            Assert.AreEqual("_", nameEl.Text);
-            ctrl.HandleMouseDown(4, 4);
-            ctrl.HandleMouseUp();
-            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("[ Name ]", nameEl.Text);
             ctrl.HandleMouseDown(nameEl.Bounds.X + 8, nameEl.Bounds.Y + 8);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("_", nameEl.Text);
+            ctrl.HandleMouseDown(4, 4);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("[ Name ]", nameEl.Text);
 
             var summaryScroll = ctrl.FindElement(0x10000401u);
             var summaryThumb = summaryScroll.FindById(0x00000001u);

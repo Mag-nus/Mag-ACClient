@@ -50,6 +50,7 @@ namespace Mag_ACClient
         public bool ExitAfterScreenshot { get; init; }
         public bool Verbose { get; init; }
         public UiAutomationRunner Automation { get; init; }
+        public LiveBridgeServer LiveBridge { get; init; }
         public string PreferencesPath { get; init; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Mag-ACClient",
@@ -305,6 +306,7 @@ namespace Mag_ACClient
             }
 
             options.Automation?.Update(ctx);
+            options.LiveBridge?.Update(ctx);
         }
 
         private void UpdateConnecting(double dt, TerrainViewerContext ctx)

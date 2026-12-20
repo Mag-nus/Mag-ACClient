@@ -556,8 +556,8 @@ namespace Mag_ACClient.UI
                     if (!touchedChildren.Contains(child.ElementId))
                         ReanchorSubtree(child, oldW, oldH, el.AuthoredWidth, el.AuthoredHeight);
 
-                // Retail UIElement_Scrollbar::ResizeTo pins horizontal dec/inc arrow buttons to left (0) and right (width - btnW) edges.
-                if (el.Type == ScrollbarElementType && el.baseVisual.ScrollbarIsHorizontal == true)
+                // Retail UIElement_Scrollbar::UpdateScrollingArea pins dec (0x77) to (0,0) and inc (0x78) to (w-btnW, h-btnH) unconditionally.
+                if (el.Type == ScrollbarElementType)
                 {
                     var decId = el.baseVisual.ScrollbarDecButtonId ?? 0u;
                     var incId = el.baseVisual.ScrollbarIncButtonId ?? 0u;
@@ -566,14 +566,20 @@ namespace Mag_ACClient.UI
                         if (decId != 0 && child.ElementId == decId)
                         {
                             child.AuthoredX = 0;
+                            child.AuthoredY = 0;
                             child.LeftEdge = 1;
                             child.RightEdge = 2;
+                            child.TopEdge = 1;
+                            child.BottomEdge = 2;
                         }
                         else if (incId != 0 && child.ElementId == incId)
                         {
                             child.AuthoredX = Math.Max(0, el.AuthoredWidth - child.AuthoredWidth);
+                            child.AuthoredY = Math.Max(0, el.AuthoredHeight - child.AuthoredHeight);
                             child.LeftEdge = 2;
                             child.RightEdge = 1;
+                            child.TopEdge = 2;
+                            child.BottomEdge = 1;
                         }
                     }
                 }
@@ -1010,12 +1016,12 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0xAu, out var pMenuRowLayout))
                 target.MenuRowTemplateLayoutId = pMenuRowLayout.ValueDataFile;
 
-            // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x79 horizontal flag.
+            // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x7B horizontal flag (0x79 is HideDisabled).
             if (state.Properties.TryGetValue(0x77u, out var pScrollDec))
                 target.ScrollbarDecButtonId = pScrollDec.ValueEnum != 0 ? pScrollDec.ValueEnum : (uint)pScrollDec.ValueInt;
             if (state.Properties.TryGetValue(0x78u, out var pScrollInc))
                 target.ScrollbarIncButtonId = pScrollInc.ValueEnum != 0 ? pScrollInc.ValueEnum : (uint)pScrollInc.ValueInt;
-            if (state.Properties.TryGetValue(0x79u, out var pScrollHoriz))
+            if (state.Properties.TryGetValue(0x7Bu, out var pScrollHoriz))
                 target.ScrollbarIsHorizontal = pScrollHoriz.ValueBool;
 
             // Retail UIElement_UIItem::SetShortcutNum numeral sprite arrays (0x10000042 normal, 0x10000043 alt, 0x1000005E empty).
