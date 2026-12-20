@@ -150,6 +150,9 @@ namespace Mag_ACClient.Core
         {
             if (spellId == 0)
                 return UseResult.Declined("No spell selected.");
+            // Retail ClientMagicSystem::CastSpell rejects concurrent casts immediately when busy.
+            if (IsBusy)
+                return UseResult.Declined("You are too busy to cast a spell.");
 
             await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
             if (inventory.IsRequestPending)
@@ -170,6 +173,8 @@ namespace Mag_ACClient.Core
                 return UseResult.Declined("No spell selected.");
             if (targetId == 0)
                 return UseResult.Declined("You must select a target for that spell.");
+            if (IsBusy)
+                return UseResult.Declined("You are too busy to cast a spell.");
 
             await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
             if (inventory.IsRequestPending)

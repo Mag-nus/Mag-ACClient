@@ -223,6 +223,11 @@ namespace Mag_ACClient.Core
 
         public void HandleLogOff() => world?.HandleLogOff();
 
+        public void YieldControlToServer() => world?.YieldControlToServer();
+
+        public bool IsPlayerInReadyPosition(CombatMode mode, bool considerAttackingReady = true) =>
+            world == null || world.IsPlayerInReadyPosition(mode, considerAttackingReady);
+
         /// <summary>
         /// Runs retail <c>SmartBox::update_viewer</c> (<c>0x5C</c> viewer + perfect-clip sphere sweep) against the live physics world.
         /// </summary>

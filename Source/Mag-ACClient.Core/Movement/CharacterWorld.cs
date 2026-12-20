@@ -207,6 +207,66 @@ namespace Mag_ACClient.Core.Movement
             FlushUnlessClosed();
         }
 
+        /// <summary>
+        /// Yields local movement/AutoRun control to the server before starting a combat attack or spell cast.
+        /// retail: CommandInterpreter::LoseControlToServer (cmdinterp->vfptr[16])
+        /// </summary>
+        public void YieldControlToServer()
+        {
+            lock (gate)
+                commands?.LoseControlToServer();
+            FlushUnlessClosed();
+        }
+
+        /// <summary>
+        /// Retail ClientCombatSystem::PlayerInReadyPosition (0x56BB30): checks that the player is in a ready combat stance
+        /// (not dead/sitting/sleeping; missile requires one of the 6 EoR missile combat stances and Ready substyle).
+        /// </summary>
+        public bool IsPlayerInReadyPosition(CombatMode combatMode, bool considerAttackingReady = true)
+        {
+            lock (gate)
+            {
+                if (player == null)
+                    return true;
+
+                var state = player.InqInterpretedMotionState();
+                if (state == null)
+                    return true;
+
+                var sub = (MotionCommand)state.ForwardCommand;
+                if (sub == MotionCommand.Dead || sub == MotionCommand.Sitting || sub == MotionCommand.Sleeping)
+                    return false;
+
+                var stance = (MotionStance)state.CurrentStyle;
+                if (combatMode == CombatMode.Missile)
+                {
+                    var isMissileStance = stance is MotionStance.BowCombat
+                        or MotionStance.CrossbowCombat
+                        or MotionStance.SlingCombat
+                        or MotionStance.ThrownWeaponCombat
+                        or MotionStance.AtlatlCombat
+                        or MotionStance.ThrownShieldCombat;
+                    if (!isMissileStance)
+                        return false;
+
+                    return sub == MotionCommand.Ready || sub == MotionCommand.Invalid;
+                }
+
+                if (combatMode == CombatMode.Melee)
+                {
+                    if (stance == MotionStance.NonCombat || stance == MotionStance.Magic || stance == MotionStance.Invalid)
+                        return false;
+
+                    if (!considerAttackingReady && !commands.IsStandingStill())
+                        return false;
+
+                    return true;
+                }
+
+                return false;
+            }
+        }
+
         public void CompleteEntry()
         {
         }

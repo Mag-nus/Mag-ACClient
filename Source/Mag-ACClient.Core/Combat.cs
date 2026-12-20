@@ -65,6 +65,50 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether an attack is currently auto-repeating.
+        /// </summary>
+        public bool IsRepeating
+        {
+            get
+            {
+                lock (gate)
+                    return repeating;
+            }
+        }
+
+        /// <summary>
+        /// Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): requires Creature type; allows FreePkStatus on
+        /// either party; players require mutual PK or PKLite; non-players require Attackable and not contained.
+        /// </summary>
+        public static bool IsObjectAttackable(KnownObject target, uint playerId, ObjectDescriptionFlag playerFlags)
+        {
+            if (target == null || target.Id == 0 || target.Id == playerId)
+                return false;
+
+            if ((target.Weenie.Type & ItemType.Creature) == 0)
+                return false;
+
+            var targetFlags = target.Weenie.ObjectFlags;
+            if ((playerFlags & ObjectDescriptionFlag.FreePkStatus) != 0 || (targetFlags & ObjectDescriptionFlag.FreePkStatus) != 0)
+                return true;
+
+            if ((targetFlags & ObjectDescriptionFlag.Player) != 0)
+                return ((playerFlags & ObjectDescriptionFlag.PlayerKiller) != 0 && (targetFlags & ObjectDescriptionFlag.PlayerKiller) != 0)
+                    || ((playerFlags & ObjectDescriptionFlag.PkLiteStatus) != 0 && (targetFlags & ObjectDescriptionFlag.PkLiteStatus) != 0);
+
+            return target.ContainerId == 0 && (targetFlags & ObjectDescriptionFlag.Attackable) != 0;
+        }
+
+        public bool IsAttackable(uint targetId)
+        {
+            if (!objects.TryGet(targetId, out var target))
+                return false;
+
+            var playerFlags = objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            return IsObjectAttackable(target, objects.PlayerId, playerFlags);
+        }
+
+        /// <summary>
         /// Whether the character's options have it repeat its attacks, which decides when an attack is over.
         /// Like the retail client, this reads the option each time it matters, so a change made during an attack counts when the server next
         /// says a blow is done.
@@ -276,8 +320,8 @@ namespace Mag_ACClient.Core
                 if (mode != CombatMode.Melee)
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in melee mode."));
 
-                // retail: ClientCombatSystem::StartAttackRequest, for a target that isn't a creature
-                if (!objects.TryGet(targetId, out var target) || (target.Weenie.Type & ItemType.Creature) == 0)
+                // retail: ClientCombatSystem::ObjectIsAttackable
+                if (!IsAttackable(targetId))
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
 
                 // retail: an attack asked for while one is out waits for the answer. Here the caller is told, and asks again if it still wants to.
@@ -312,7 +356,7 @@ namespace Mag_ACClient.Core
                 if (mode != CombatMode.Missile)
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "The character isn't in missile mode."));
 
-                if (!objects.TryGet(targetId, out var target) || (target.Weenie.Type & ItemType.Creature) == 0)
+                if (!IsAttackable(targetId))
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
 
                 if (pending != null)
@@ -539,17 +583,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Re-sends the attack action with an updated desired-power slider value on AttackDone while auto-repeating (matching retail client behaviour).
+        /// Re-sends the attack action with an updated desired-power slider value while auto-repeating without locking awaitingDone (retail _expectServerResponse = 0).
         /// </summary>
-        public void SendRepeatPowerUpdate(uint targetId, AttackHeight height, float power)
+        public void SendRepeatPowerUpdate(uint targetId, AttackHeight height, float power, bool allowWhileAwaitingDone = false)
         {
             CombatMode currentMode;
             lock (gate)
             {
-                if (pending == null || !repeating || awaitingDone)
+                if (pending == null || !repeating || (!allowWhileAwaitingDone && awaitingDone))
                     return;
                 currentMode = mode;
-                awaitingDone = true;
             }
 
             var clamped = Math.Clamp(power, 0f, 1f);

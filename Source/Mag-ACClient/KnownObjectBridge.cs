@@ -222,6 +222,8 @@ namespace Mag_ACClient
                 }
 
                 entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
+                if (obj.Physics.SoundTableId is uint stId && stId != 0)
+                    entry.Visual.SoundTableId = stId;
                 entry.Visual.Translucency = obj.Physics.Translucency ?? 0f;
                 entry.Visual.Hidden = obj.State.HasFlag(PhysicsState.Hidden);
                 entry.Visual.Sequencer.Hooks.IsCloaked = obj.State.HasFlag(PhysicsState.Cloaked);

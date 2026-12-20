@@ -305,6 +305,7 @@ namespace Mag_ACClient.UI
         private const uint DebuffsLampId = 0x100000F6u;
         private const uint BurdenLampId = 0x100000F7u;
         private const uint LinkLampId = 0x100000F8u;
+        private const uint IndicatorsLogoutBtnId = 0x100000FAu;
         private const uint BurdenStateUnder = 0x0Eu;
         private const uint BurdenStateOver = 0x0Fu;
         private const uint BurdenStateWayOver = 0x10u;
@@ -721,11 +722,13 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, SpellbookEntry> spellbookById = new Dictionary<uint, SpellbookEntry>();
         private readonly List<SpellComponentEntry> spellComponents = new List<SpellComponentEntry>();
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
+        private readonly uint[] selectedSpellPerTab = new uint[8];
+        private readonly bool[] endowmentSelectedPerTab = new bool[8];
         private readonly List<HudEnchantmentEntry> beneficialEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
-        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int)>();
+        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int, uint)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
         private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
         private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
@@ -1204,7 +1207,8 @@ namespace Mag_ACClient.UI
         private string stackSplitEditText = string.Empty;
         private bool stackSplitReplaceOnType;
         private bool chargingAttack;
-        private bool chargeFiredAuto;
+        private bool finishingClassicCharge;
+        private float targetClassicPower;
         private bool cosmeticAutoRepeatBar;
         private double attackChargeStartTime;
         private float attackChargeLevel;
@@ -1318,8 +1322,18 @@ namespace Mag_ACClient.UI
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
         public uint SelectedSpellbookSpellId { get; set; }
         public int ActiveSpellBarIndex { get; private set; }
-        public uint SelectedSpellBarSpellId { get; private set; }
-        public bool EndowmentSelected { get; private set; }
+        public uint SelectedSpellBarSpellId
+        {
+            get => selectedSpellPerTab[ActiveSpellBarIndex];
+            private set => selectedSpellPerTab[ActiveSpellBarIndex] = value;
+        }
+        public bool EndowmentSelected
+        {
+            get => endowmentSelectedPerTab[ActiveSpellBarIndex];
+            private set => endowmentSelectedPerTab[ActiveSpellBarIndex] = value;
+        }
+        public bool SelectedSpellRequiresTarget { get; set; }
+        public bool IsSelectedSpellTargetCompatible { get; set; } = true;
         public HudEndowmentInfo? CurrentEndowment { get; set; }
         public bool ShowSpellDurations { get; set; } = true;
         public bool MiniGameActive { get; set; }
@@ -1346,8 +1360,10 @@ namespace Mag_ACClient.UI
         public Action<uint> SpellRemoveRequested { get; set; }
         public Action<uint> SpellCastRequested { get; set; }
         public Action<uint> SpellRightClicked { get; set; }
+        public Action<uint> EndowmentRightClicked { get; set; }
         public Action<uint, int> SpellDroppedOnShortcut { get; set; }
         public Action EndowmentUseRequested { get; set; }
+        public Action<uint> ComponentRowClicked { get; set; }
         public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
         public Action<uint, string> InscriptionSubmitted { get; set; }
         public Action<uint> BookDataRequested { get; set; }
@@ -1364,7 +1380,9 @@ namespace Mag_ACClient.UI
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
+        public Func<bool> CanBeginAttackCharge { get; set; }
         public Action<AttackHeight, float> AttackRequested { get; set; }
+        public Action<AttackHeight, float> RepeatPowerFollowUpRequested { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
         public Action<CharacterOption, bool> CombatOptionToggled { get; set; }
         public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
@@ -1397,7 +1415,7 @@ namespace Mag_ACClient.UI
         public bool KeepTargetInViewOption { get; set; }
         public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
         public float DesiredAttackPower { get; set; } = 0.5f;
-        public bool IsChargingAttack => chargingAttack;
+        public bool IsChargingAttack => chargingAttack || finishingClassicCharge;
         public float AttackChargeLevel => attackChargeLevel;
         public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
         public float VitaeMultiplier { get; set; } = 1f;
@@ -2108,6 +2126,9 @@ namespace Mag_ACClient.UI
                 if (burdenLampEl != null)
                     burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.CharacterInfo);
                 miniGameLampEl = indi.FindById(MiniGameLampId);
+                var logoutBtn = indi.FindById(IndicatorsLogoutBtnId);
+                if (logoutBtn != null)
+                    logoutBtn.Clicked = _ => LeaveWorldRequested?.Invoke();
                 root.AddChild(indi);
             }
 
@@ -2453,11 +2474,13 @@ namespace Mag_ACClient.UI
             // Ignore OS key-repeat presses while already charging the same height.
             if (chargingAttack && chargingAttackHeight == height)
                 return;
+            if (CanBeginAttackCharge != null && !CanBeginAttackCharge())
+                return;
 
             SelectedAttackHeight = height;
             chargingAttackHeight = height;
             chargingAttack = true;
-            chargeFiredAuto = false;
+            finishingClassicCharge = false;
             cosmeticAutoRepeatBar = false;
             attackChargeStartTime = hudElapsedSeconds;
             attackChargeLevel = 0f;
@@ -2472,32 +2495,48 @@ namespace Mag_ACClient.UI
 
             var height = chargingAttackHeight;
             var level = attackChargeLevel;
-            var alreadyFired = chargeFiredAuto;
             chargingAttack = false;
-            chargeFiredAuto = false;
             mouseChargingAttack = false;
 
-            if (!alreadyFired)
+            if (AdvancedCombatUi)
             {
-                if (AdvancedCombatUi)
-                    AttackRequested?.Invoke(height, Math.Clamp(level, 0.01f, 1f));
-                else
-                {
-                    // Classic quick-click or release fires at DesiredAttackPower (power override -1.0 -> requested slider value).
-                    AttackRequested?.Invoke(height, Math.Clamp(DesiredAttackPower, 0f, 1f));
-                }
+                // Retail Advanced Combat sends raw power (down to 0.0) and keeps <PBAR> visible until AttackDone.
+                AttackRequested?.Invoke(height, Math.Clamp(level, 0f, 1f));
+                return;
             }
-            if (activePowerBarMode == HudPowerBarMode.AdvancedCombat)
+
+            // Retail Classic Combat: releasing early finishes filling to DesiredAttackPower before firing;
+            // holding past DesiredAttackPower fires at held power and queues a slider-power repeat follow-up.
+            var desired = Math.Clamp(DesiredAttackPower, 0f, 1f);
+            if (level < desired - 0.0001f)
             {
-                activePowerBarMode = HudPowerBarMode.None;
-                powerBarLevel = 0f;
+                finishingClassicCharge = true;
+                targetClassicPower = desired;
             }
+            else
+            {
+                var fired = Math.Clamp(level, 0f, 1f);
+                AttackRequested?.Invoke(height, fired);
+                if (fired > desired + 0.001f)
+                    RepeatPowerFollowUpRequested?.Invoke(height, desired);
+            }
+        }
+
+        public void FreezeAttackPowerBar(float requestedPower)
+        {
+            cosmeticAutoRepeatBar = false;
+            finishingClassicCharge = false;
+            var clamped = Math.Clamp(requestedPower, 0f, 1f);
+            attackChargeLevel = clamped;
+            powerBarLevel = clamped;
+            if (activePowerBarMode == HudPowerBarMode.None)
+                activePowerBarMode = AdvancedCombatUi ? HudPowerBarMode.AdvancedCombat : HudPowerBarMode.Combat;
         }
 
         public void CancelAttackCharge()
         {
             chargingAttack = false;
-            chargeFiredAuto = false;
+            finishingClassicCharge = false;
             cosmeticAutoRepeatBar = false;
             mouseChargingAttack = false;
             attackChargeLevel = 0f;
@@ -2514,6 +2553,7 @@ namespace Mag_ACClient.UI
                 return;
 
             cosmeticAutoRepeatBar = !AdvancedCombatUi;
+            finishingClassicCharge = false;
             attackChargeStartTime = hudElapsedSeconds;
             attackChargeLevel = 0f;
             powerBarLevel = 0f;
@@ -2523,8 +2563,12 @@ namespace Mag_ACClient.UI
 
         public void StepDesiredAttackPower(int notchDelta)
         {
-            const float Notch = 1f / 6f;
-            var next = Math.Clamp(DesiredAttackPower + notchDelta * Notch, 0f, 1f);
+            if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
+                return;
+
+            // Retail snaps to the nearest 1/6 notch before stepping.
+            var notch = (int)MathF.Floor((DesiredAttackPower + 1f / 12f) * 6f) + notchDelta;
+            var next = Math.Clamp(notch / 6f, 0f, 1f);
             if (MathF.Abs(next - DesiredAttackPower) > 0.001f)
             {
                 DesiredAttackPower = next;
@@ -2548,10 +2592,18 @@ namespace Mag_ACClient.UI
 
         public void UpdateVitae(float multiplier, int deathLevel, int characterLevel, long vitaeCpPool)
         {
+            var prevMult = VitaeMultiplier;
             VitaeMultiplier = Math.Clamp(multiplier, 0f, 1f);
             var (penalty, _, text) = CombatMessageFormatter.FormatVitaePanel(VitaeMultiplier, deathLevel, characterLevel, vitaeCpPool);
             VitaePenaltyPercent = penalty;
             VitaePanelText = text;
+
+            // Retail gmVitaeUI::RecvNotice_VitaeChanged auto-opens the Vitae panel when Vitae worsens.
+            if (VitaeMultiplier < prevMult - 0.0001f && (!ShowPanelsDock || ActiveTab != HudPanelTab.Vitae))
+            {
+                ShowPanelsDock = true;
+                SelectTab(HudPanelTab.Vitae);
+            }
         }
 
         private static UiElement BindMeter(UiElement rootEl, uint meterId)
@@ -3912,9 +3964,38 @@ namespace Mag_ACClient.UI
 
             ActiveSpellBarIndex = tabIndex;
             spellbarScrollOffset = 0;
-            EndowmentSelected = false;
+            ReconcileSpellbarSelection();
+        }
+
+        public void SelectFirstSpellBarTab() => SelectSpellBarTab(0);
+
+        public void SelectLastSpellBarTab() => SelectSpellBarTab(spellBars.Length - 1);
+
+        public void SelectFirstSpellBarSelection()
+        {
             var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            if (CurrentEndowment.HasValue)
+            {
+                EndowmentSelected = true;
+                return;
+            }
+            EndowmentSelected = false;
             SelectedSpellBarSpellId = drawable.Count > 0 ? drawable[0] : 0u;
+            spellbarScrollOffset = 0;
+        }
+
+        public void SelectLastSpellBarSelection()
+        {
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            if (drawable.Count > 0)
+            {
+                EndowmentSelected = false;
+                SelectedSpellBarSpellId = drawable[drawable.Count - 1];
+            }
+            else if (CurrentEndowment.HasValue)
+                EndowmentSelected = true;
+            else
+                SelectedSpellBarSpellId = 0u;
         }
 
         public void StepSpellBarTab(int delta)
@@ -4223,16 +4304,22 @@ namespace Mag_ACClient.UI
                 var duration = IsDualWieldStance ? 0.8 : 1.0;
                 attackChargeLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, 1f);
                 powerBarLevel = attackChargeLevel;
-                if (!AdvancedCombatUi && !chargeFiredAuto && attackChargeLevel >= DesiredAttackPower)
+            }
+            else if (finishingClassicCharge)
+            {
+                var duration = IsDualWieldStance ? 0.8 : 1.0;
+                attackChargeLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, targetClassicPower);
+                powerBarLevel = attackChargeLevel;
+                if (attackChargeLevel >= targetClassicPower - 0.0001f)
                 {
-                    chargeFiredAuto = true;
-                    AttackRequested?.Invoke(chargingAttackHeight, Math.Clamp(DesiredAttackPower, 0f, 1f));
+                    finishingClassicCharge = false;
+                    AttackRequested?.Invoke(chargingAttackHeight, targetClassicPower);
                 }
             }
             else if (cosmeticAutoRepeatBar && activePowerBarMode == HudPowerBarMode.Combat)
             {
                 var duration = IsDualWieldStance ? 0.8 : 1.0;
-                powerBarLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, Math.Clamp(DesiredAttackPower, 0.05f, 1f));
+                powerBarLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, Math.Clamp(DesiredAttackPower, 0f, 1f));
             }
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
@@ -4573,7 +4660,7 @@ namespace Mag_ACClient.UI
                         return true;
                     }
 
-                    foreach (var (rowRect, minusRect, plusRect, wcid, desired) in visibleComponentRows)
+                    foreach (var (rowRect, minusRect, plusRect, wcid, desired, sampleObjectId) in visibleComponentRows)
                     {
                         if (!rowRect.Contains(x, y))
                             continue;
@@ -4594,6 +4681,8 @@ namespace Mag_ACClient.UI
                             DesiredComponentLevelChanged?.Invoke(wcid, (uint)next);
                             return true;
                         }
+                        if (sampleObjectId != 0)
+                            ComponentRowClicked?.Invoke(sampleObjectId);
                         return true;
                     }
                 }
@@ -4869,7 +4958,10 @@ namespace Mag_ACClient.UI
             {
                 if (spellcastingEndowmentEl != null && spellcastingEndowmentEl.Visible && spellcastingEndowmentEl.Bounds.Contains(x, y) && CurrentEndowment.HasValue)
                 {
-                    SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
+                    if (EndowmentRightClicked != null)
+                        EndowmentRightClicked(CurrentEndowment.Value.ItemObjectId);
+                    else
+                        SpellRightClicked?.Invoke(CurrentEndowment.Value.SpellId);
                     return true;
                 }
                 foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
@@ -6455,17 +6547,44 @@ namespace Mag_ACClient.UI
             string caption = string.Empty;
             string castTip;
             var castEnabled = false;
+            var hasTarget = !string.IsNullOrEmpty(TargetName);
             if (EndowmentSelected && CurrentEndowment.HasValue)
             {
-                caption = CurrentEndowment.Value.SpellName;
-                castTip = $"USE the {CurrentEndowment.Value.ItemName}";
-                castEnabled = true;
+                var endow = CurrentEndowment.Value;
+                caption = $"{endow.ItemName} ({endow.SpellName})";
+                var needsTarget = endow.TargetType != ItemType.None && !endow.IsSelfTargeted;
+                if (!needsTarget)
+                {
+                    castTip = $"USE the {endow.ItemName}";
+                    castEnabled = true;
+                }
+                else if (!hasTarget)
+                    castTip = $"You must select a target for {endow.ItemName}";
+                else if (!IsSelectedSpellTargetCompatible)
+                    castTip = $"You must select an appropriate target for {endow.ItemName}";
+                else
+                {
+                    castTip = $"USE the {endow.ItemName} on {TargetName}";
+                    castEnabled = true;
+                }
             }
             else if (SelectedSpellBarSpellId != 0 && spellbookById.TryGetValue(SelectedSpellBarSpellId & 0xFFFFu, out var selSpell))
             {
                 caption = selSpell.Name;
-                castTip = $"CAST {selSpell.Name}";
-                castEnabled = true;
+                if (!SelectedSpellRequiresTarget)
+                {
+                    castTip = $"CAST {selSpell.Name}";
+                    castEnabled = true;
+                }
+                else if (!hasTarget)
+                    castTip = $"You must select a target for {selSpell.Name}";
+                else if (!IsSelectedSpellTargetCompatible)
+                    castTip = $"You must select an appropriate target for {selSpell.Name}";
+                else
+                {
+                    castTip = $"CAST {selSpell.Name} on {TargetName}";
+                    castEnabled = true;
+                }
             }
             else
                 castTip = hasAnySpell ? "Select a spell to cast" : "You have no spells ready to cast";
@@ -7190,6 +7309,8 @@ namespace Mag_ACClient.UI
                 else
                 {
                     var comp = item.Comp;
+                    if (comp.SampleObjectId != 0 && comp.SampleObjectId == selectedItemObjectId)
+                        list.AddSolid(rowRect, new UiColor(72, 62, 34, 210), clip);
                     var iconId = ResolveIcon(comp.Icon);
                     if (iconId != 0)
                         list.AddImage(iconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
@@ -7213,7 +7334,7 @@ namespace Mag_ACClient.UI
 
                     var clippedRow = rowRect.Intersect(clip);
                     if (!clippedRow.IsEmpty)
-                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount));
+                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
                 }
                 y += RowH;
             }

@@ -29,7 +29,12 @@ namespace Mag_ACClient.Audio
 
         void SetListener(Vector3 position, Vector3 forward, Vector3 up);
         void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f);
-        void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f);
+        int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
+        {
+            PlayWave(waveId, volume, worldPos, category, priority);
+            return -1;
+        }
+        void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false);
         int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient) => -1;
         void StopVoice(int voiceHandle) { }
         void StopAll() { }
@@ -197,8 +202,23 @@ namespace Mag_ACClient.Audio
                 al.DistanceModel(DistanceModel.None);
                 initialized = true;
             }
-            catch
+            catch (Exception ex)
             {
+                Console.Error.WriteLine($"[audio] OpenAL initialization failed: {ex.GetType().Name}: {ex.Message}");
+                if (alc != null)
+                {
+                    if (context != null)
+                    {
+                        alc.MakeContextCurrent(null);
+                        alc.DestroyContext(context);
+                        context = null;
+                    }
+                    if (device != null)
+                    {
+                        alc.CloseDevice(device);
+                        device = null;
+                    }
+                }
                 initialized = false;
             }
         }
@@ -254,26 +274,30 @@ namespace Mag_ACClient.Audio
             al.SetListenerProperty(ListenerFloatArray.Orientation, orientation);
         }
 
-        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
+        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f) =>
+            PlayWaveWithHandle(waveId, volume, worldPos, category, priority);
+
+        public int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
         {
             if (!initialized || waveId == 0)
-                return;
+                return -1;
 
             var catVol = GetEffectiveCategoryVolume(category);
             var dist = worldPos.HasValue ? Vector3.Distance(listenerPos, worldPos.Value) : 0f;
             var gain = SpatialAttenuation.ComputeGain(dist, volume, catVol);
             if (gain <= 0f)
-                return;
+                return -1;
 
             var buffer = EnsureBuffer(waveId);
             if (buffer == 0)
-                return;
+                return -1;
 
             var idx = AllocateVoice(priority);
             if (idx < 0)
-                return;
+                return -1;
 
             StartVoice(idx, buffer, volume, gain, worldPos, category, priority, looping: false);
+            return idx;
         }
 
         public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
@@ -305,14 +329,18 @@ namespace Mag_ACClient.Audio
             voices[voiceHandle].BaseVolume = 0f;
         }
 
-        public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f)
+        public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false)
         {
-            if (!initialized)
+            if (!initialized || soundTableId == 0)
                 return;
 
             var resolved = SoundTableResolver.ResolveFromDat(soundTableId, soundType);
             if (resolved.HasValue)
-                PlayWave(resolved.Value.WaveId, resolved.Value.Volume * Math.Clamp(volumeScale, 0f, 1f), worldPos, category, resolved.Value.Priority);
+            {
+                var clamped = Math.Clamp(volumeScale, 0f, 1f);
+                var vol = overrideVolume ? clamped : resolved.Value.Volume * clamped;
+                PlayWave(resolved.Value.WaveId, vol, worldPos, category, resolved.Value.Priority);
+            }
         }
 
         private int AllocateVoice(float priority)
@@ -386,7 +414,9 @@ namespace Mag_ACClient.Audio
             var decoded = WaveDecoder.LoadFromDat(waveId);
             if (decoded == null || !decoded.IsPcm || decoded.SampleRate <= 0 || decoded.Data.Length == 0)
             {
-                buffers[waveId] = 0;
+                // Avoid permanently negative-caching before PortalDat is loaded.
+                if (ACE.DatLoader.DatManager.PortalDat != null)
+                    buffers[waveId] = 0;
                 return 0;
             }
 
@@ -437,6 +467,7 @@ namespace Mag_ACClient.Audio
             foreach (var b in buffers.Values)
                 if (b != 0)
                     al.DeleteBuffer(b);
+            buffers.Clear();
 
             alc.MakeContextCurrent(null);
             if (context != null)

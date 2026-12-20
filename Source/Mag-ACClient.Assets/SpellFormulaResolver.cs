@@ -15,9 +15,128 @@ namespace Mag_ACClient.Assets
         public const uint SpellFlagBeneficial = 0x00000004u;
         public const uint SpellFlagSelfTargeted = 0x00000008u;
         public const ItemType ItemEnchantableTarget = (ItemType)0x00088B8Fu;
+        public const ItemType RedirectableItemTarget = (ItemType)0x00008107u;
         public const ItemType PortalMagicTarget = (ItemType)0x10010000u;
+        public const uint PrismaticTaperComponentId = 0xBCu;
 
         private const uint LowestTaperId = 63;
+
+        /// <summary>
+        /// Retail CSpellBase::InqScarabOnlyFormula (0x00597050): keeps only scarab components and appends 1..4 prismatic tapers (0xBC)
+        /// based on the highest scarab power level when the player holds a matching Focus or Infused Magic augmentation.
+        /// </summary>
+        public static List<uint> ResolveScarabOnly(IReadOnlyList<uint> decryptedFormula)
+        {
+            var result = new List<uint>(8);
+            if (decryptedFormula == null)
+                return result;
+
+            var maxPower = 0u;
+            var limit = System.Math.Min(8, decryptedFormula.Count);
+            for (var i = 0; i < limit; i++)
+            {
+                var comp = decryptedFormula[i];
+                if (comp == 0)
+                    break;
+
+                var power = GetScarabPowerLevel(comp);
+                if (power > 0)
+                {
+                    result.Add(comp);
+                    if (power > maxPower)
+                        maxPower = power;
+                }
+            }
+
+            var taperCount = maxPower switch
+            {
+                1u => 1,
+                2u => 2,
+                3u or 4u or 7u => 3,
+                5u or 6u or 8u or 9u or 10u => 4,
+                _ => 0
+            };
+            for (var i = 0; i < taperCount && result.Count < 8; i++)
+                result.Add(PrismaticTaperComponentId);
+
+            return result;
+        }
+
+        private static uint GetScarabPowerLevel(uint componentId) => componentId switch
+        {
+            1u => 1u,
+            2u => 2u,
+            3u => 3u,
+            4u => 4u,
+            5u => 5u,
+            6u => 6u,
+            0x6Eu => 7u,
+            0x6Fu => 7u,
+            0x70u => 8u,
+            0xC0u => 9u,
+            0xC1u => 10u,
+            _ => 0u
+        };
+
+        /// <summary>
+        /// Retail ClientMagicSystem::GetAppropriateSpellFormula Infused Magic PropertyInt mapping by school.
+        /// </summary>
+        public static ACE.Entity.Enum.Properties.PropertyInt? GetInfusedMagicProperty(MagicSchool school) => school switch
+        {
+            MagicSchool.WarMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedWarMagic,
+            MagicSchool.LifeMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedLifeMagic,
+            MagicSchool.ItemEnchantment => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedItemMagic,
+            MagicSchool.CreatureEnchantment => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedCreatureMagic,
+            MagicSchool.VoidMagic => ACE.Entity.Enum.Properties.PropertyInt.AugmentationInfusedVoidMagic,
+            _ => null
+        };
+
+        /// <summary>
+        /// Retail SpellComponentTable::SchoolOfMagic2WCID: returns the Foci WCID for a magic school.
+        /// </summary>
+        public static uint GetFocusWcidForSchool(MagicSchool school) => school switch
+        {
+            MagicSchool.WarMagic => 15271u,
+            MagicSchool.LifeMagic => 15270u,
+            MagicSchool.ItemEnchantment => 15269u,
+            MagicSchool.CreatureEnchantment => 15268u,
+            MagicSchool.VoidMagic => 43129u,
+            _ => 0u
+        };
+
+        /// <summary>
+        /// Retail ClientMagicSystem::ObjectCompatibleWithSpellTargetType (0x00567230):
+        /// returns null when compatible, or the retail error message when incompatible.
+        /// Allows redirectable item-enchantment spells (0x8107) on players and attackable creatures.
+        /// </summary>
+        public static string CheckTargetCompatibility(
+            ItemType spellTargetType,
+            ItemType objType,
+            ObjectDescriptionFlag objFlags,
+            bool isSelf,
+            uint stackSize,
+            string targetName)
+        {
+            if (spellTargetType == ItemType.None)
+                return null;
+
+            if ((spellTargetType & RedirectableItemTarget) == 0 && isSelf)
+                return "You cannot cast that spell on yourself.";
+
+            if (stackSize >= 2)
+                return "You cannot cast a spell on a stack of items.";
+
+            var isPlayer = isSelf || objFlags.HasFlag(ObjectDescriptionFlag.Player);
+            var isAttackableCreature = (objType & ItemType.Creature) != 0 && objFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+            var typeMismatch = (spellTargetType & objType) == 0
+                && !((spellTargetType & RedirectableItemTarget) != 0 && (isPlayer || isAttackableCreature));
+            var nonAttackableNpc = (objType & ItemType.Creature) != 0 && !isPlayer && !objFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+
+            if (typeMismatch || nonAttackableNpc)
+                return $"That spell cannot be cast on {targetName}.";
+
+            return null;
+        }
 
         public static List<uint> Resolve(SpellTable spellTable, uint spellId, string accountName, bool enableVersion4 = false)
         {

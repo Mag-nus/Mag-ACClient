@@ -70,6 +70,15 @@ namespace Mag_ACClient.Audio
         public void PlaySoundTableAt(uint soundTableId, Sound soundType, Vector3 worldPos) =>
             backend.PlaySoundTable(soundTableId, soundType, worldPos);
 
+        public void PlaySoundEvent(uint soundTableId, Sound soundType, Vector3? worldPos, float volume)
+        {
+            if (soundTableId == 0)
+                return;
+
+            // Retail SoundManager::PlaySoundA(SoundType, CPhysicsObj*, float) plays on Effect channel using packet volume directly.
+            backend.PlaySoundTable(soundTableId, soundType, worldPos, AudioCategory.Effect, volume, overrideVolume: true);
+        }
+
         public void PlayFootstep(uint soundTableId, Vector3 worldPos)
         {
             if (soundTableId == 0)

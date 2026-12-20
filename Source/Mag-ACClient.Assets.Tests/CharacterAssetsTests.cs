@@ -221,6 +221,22 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void SpellFormulaResolver_ScarabOnlyAndTargetCompatibility_MatchRetail()
+        {
+            // Level 1 scarab -> 1 prismatic taper (0xBC); level 4 -> 3; level 7 (0x70 = power 8) -> 4.
+            CollectionAssert.AreEqual(new uint[] { 1u, 0xBCu }, SpellFormulaResolver.ResolveScarabOnly(new uint[] { 1u, 63u, 15u, 25u, 45u }));
+            CollectionAssert.AreEqual(new uint[] { 4u, 0xBCu, 0xBCu, 0xBCu }, SpellFormulaResolver.ResolveScarabOnly(new uint[] { 4u, 63u, 63u, 15u, 25u, 45u }));
+            CollectionAssert.AreEqual(new uint[] { 0x70u, 0xBCu, 0xBCu, 0xBCu, 0xBCu }, SpellFormulaResolver.ResolveScarabOnly(new uint[] { 0x70u, 63u, 15u, 25u, 45u }));
+
+            // Redirectable item debuffs (0x8107) are allowed on attackable monsters and players, rejected on non-attackable NPCs and stacks.
+            Assert.IsNull(SpellFormulaResolver.CheckTargetCompatibility(SpellFormulaResolver.ItemEnchantableTarget, ItemType.Creature, ObjectDescriptionFlag.Attackable, isSelf: false, stackSize: 1, "Drudge"));
+            Assert.IsNull(SpellFormulaResolver.CheckTargetCompatibility(SpellFormulaResolver.ItemEnchantableTarget, ItemType.Creature, ObjectDescriptionFlag.Player, isSelf: true, stackSize: 1, "Self"));
+            Assert.IsNotNull(SpellFormulaResolver.CheckTargetCompatibility(SpellFormulaResolver.ItemEnchantableTarget, ItemType.Creature, ObjectDescriptionFlag.None, isSelf: false, stackSize: 1, "Vendor"));
+            Assert.IsNotNull(SpellFormulaResolver.CheckTargetCompatibility(SpellFormulaResolver.ItemEnchantableTarget, ItemType.MeleeWeapon, ObjectDescriptionFlag.None, isSelf: false, stackSize: 2, "Arrows"));
+            Assert.IsNotNull(SpellFormulaResolver.CheckTargetCompatibility(ItemType.Creature, ItemType.Creature, ObjectDescriptionFlag.Player, isSelf: true, stackSize: 1, "Self"));
+        }
+
+        [TestMethod]
         public void ItemIconComposite_CompositesBackgroundUnderlayIconOverlayAndReplacesWhite()
         {
             Assert.AreEqual(-1, ItemIconComposite.LowestSetBit(0));

@@ -74,7 +74,7 @@ namespace Mag_ACClient.Audio.Tests
             public bool WindowActive { get; set; } = true;
 
             public List<(uint WaveId, float Volume, Vector3? Pos, AudioCategory Category, float Priority)> Waves { get; } = new List<(uint, float, Vector3?, AudioCategory, float)>();
-            public List<(uint TableId, Sound SoundType, Vector3? Pos, AudioCategory Category)> TableCalls { get; } = new List<(uint, Sound, Vector3?, AudioCategory)>();
+            public List<(uint TableId, Sound SoundType, Vector3? Pos, AudioCategory Category, float VolumeScale, bool OverrideVolume)> TableCalls { get; } = new List<(uint, Sound, Vector3?, AudioCategory, float, bool)>();
             public List<(int Handle, uint WaveId, float Volume, AudioCategory Category)> LoopStarts { get; } = new List<(int, uint, float, AudioCategory)>();
             public List<int> StoppedHandles { get; } = new List<int>();
             private int nextHandle = 1;
@@ -82,8 +82,8 @@ namespace Mag_ACClient.Audio.Tests
             public void SetListener(Vector3 position, Vector3 forward, Vector3 up) { }
             public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f) =>
                 Waves.Add((waveId, volume, worldPos, category, priority));
-            public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f) =>
-                TableCalls.Add((soundTableId, soundType, worldPos, category));
+            public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false) =>
+                TableCalls.Add((soundTableId, soundType, worldPos, category, volumeScale, overrideVolume));
             public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
             {
                 var h = nextHandle++;
@@ -107,21 +107,27 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(AudioCategory.Interface, fake.Waves[0].Category);
 
             ctrl.PlayUiMediaSound(0, (uint)Sound.UI_ButtonPress);
-            Assert.AreEqual((0x2000004Bu, Sound.UI_ButtonPress, (Vector3?)null, AudioCategory.Interface), fake.TableCalls[0]);
+            Assert.AreEqual((0x2000004Bu, Sound.UI_ButtonPress, (Vector3?)null, AudioCategory.Interface, 1f, false), fake.TableCalls[0]);
+
+            // 0xF750 SoundEvent on local player routes to Effect (not Interface) and overrides volume directly.
+            ctrl.PlaySoundEvent(0x20000012u, Sound.Speak1, null, 0.42f);
+            Assert.AreEqual((0x20000012u, Sound.Speak1, (Vector3?)null, AudioCategory.Effect, 0.42f, true), fake.TableCalls[1]);
+            ctrl.PlaySoundEvent(0u, Sound.Speak1, null, 1f);
+            Assert.AreEqual(2, fake.TableCalls.Count, "SoundEvent with SoundTableId 0 must not fall back to UI sound table.");
 
             // Portal enter/exit on Interface.
             ctrl.PlayPortalEnter();
             ctrl.PlayPortalExit();
-            Assert.AreEqual(Sound.UI_EnterPortal, fake.TableCalls[1].SoundType);
-            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[1].Category);
-            Assert.AreEqual(Sound.UI_ExitPortal, fake.TableCalls[2].SoundType);
+            Assert.AreEqual(Sound.UI_EnterPortal, fake.TableCalls[2].SoundType);
+            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[2].Category);
+            Assert.AreEqual(Sound.UI_ExitPortal, fake.TableCalls[3].SoundType);
 
             // Alternating footsteps on Effect.
             ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
             ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
-            Assert.AreEqual(Sound.Footstep1, fake.TableCalls[3].SoundType);
-            Assert.AreEqual(AudioCategory.Effect, fake.TableCalls[3].Category);
-            Assert.AreEqual(Sound.Footstep2, fake.TableCalls[4].SoundType);
+            Assert.AreEqual(Sound.Footstep1, fake.TableCalls[4].SoundType);
+            Assert.AreEqual(AudioCategory.Effect, fake.TableCalls[4].Category);
+            Assert.AreEqual(Sound.Footstep2, fake.TableCalls[5].SoundType);
 
             // Retail /environ table including exact 115/116/124 gaps on Interface (PlaySoundFromCenter).
             Assert.AreEqual(Sound.UI_Roar, AudioTriggerController.MapEnvironSound(101));
@@ -132,7 +138,7 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(Sound.UI_Thunder6, AudioTriggerController.MapEnvironSound(123));
             Assert.IsNull(AudioTriggerController.MapEnvironSound(124));
             Assert.IsTrue(ctrl.PlayEnvironSound(118));
-            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[5].Category);
+            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[6].Category);
             Assert.IsFalse(ctrl.PlayEnvironSound(115));
         }
 
@@ -155,33 +161,43 @@ namespace Mag_ACClient.Audio.Tests
         }
 
         [TestMethod]
-        public void AmbientSoundScheduler_LoopsContinuousFiresIntermittentAndStopsIndoors()
+        public void AmbientSoundScheduler_MatchesRetailMinRateCadenceImmediateFireWeightingAndIndoors()
         {
             var fake = new FakeAudioBackend();
             var scheduler = new AmbientSoundScheduler(fake, () => 0.25);
 
+            // Retail CalcWeight: 1.0 inside 20 m, 400/d^2 beyond 20 m, 0 beyond 120 m.
+            Assert.AreEqual(1f, AmbientSoundScheduler.CalcWeight(100f), 1e-5f);
+            Assert.AreEqual(0.25f, AmbientSoundScheduler.CalcWeight(1600f), 1e-5f);
+            Assert.AreEqual(0f, AmbientSoundScheduler.CalcWeight(15000f), 1e-5f);
+            Assert.AreEqual(0, AmbientSoundScheduler.CalcDir(5f, 5f));
+            Assert.AreEqual(1, AmbientSoundScheduler.CalcDir(30f, 0f));
+
             var desc = new ACE.DatLoader.Entity.AmbientSTBDesc { STBId = 0x20000099u };
-            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient1, Volume = 0.6f, BaseChance = 0f });
-            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient2, Volume = 0.8f, BaseChance = 0.5f, MinRate = 2f, MaxRate = 2f });
+            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient1, Volume = 0.6f, BaseChance = 0f, MinRate = 1.5f });
+            desc.AmbientSounds.Add(new ACE.DatLoader.Entity.AmbientSoundDesc { SType = (uint)Sound.Ambient2, Volume = 0.8f, BaseChance = 0.5f, MinRate = 0.2f, MaxRate = 0.2f });
 
-            scheduler.SetActiveDesc(desc, (_, _) => new ResolvedSound(0x0A000555u, 0.5f, 0f));
-            Assert.AreEqual(1, fake.LoopStarts.Count);
-            Assert.AreEqual(0x0A000555u, fake.LoopStarts[0].WaveId);
-            Assert.AreEqual(0.3f, fake.LoopStarts[0].Volume, 1e-4f);
-            Assert.AreEqual(AudioCategory.Ambient, fake.LoopStarts[0].Category);
+            // Retail Ambient::UpdatePlayQueue triggers both continuous and intermittent immediately on entry with overrideVolume=true.
+            scheduler.SetActiveDesc(desc);
+            Assert.AreEqual(2, fake.TableCalls.Count);
+            Assert.AreEqual((0x20000099u, Sound.Ambient1, (Vector3?)null, AudioCategory.Ambient, 0.6f, true), fake.TableCalls[0]);
+            Assert.AreEqual(Sound.Ambient2, fake.TableCalls[1].SoundType);
+            Assert.AreEqual(0.8f, fake.TableCalls[1].VolumeScale, 1e-4f);
+            Assert.IsTrue(fake.TableCalls[1].OverrideVolume);
+            Assert.IsTrue(fake.TableCalls[1].Pos.HasValue);
 
-            scheduler.Tick(new Vector3(10f, 20f, 0f), 1.5);
-            Assert.AreEqual(0, fake.TableCalls.Count);
-            scheduler.Tick(new Vector3(10f, 20f, 0f), 1.0);
-            Assert.AreEqual(1, fake.TableCalls.Count);
-            Assert.AreEqual(AudioCategory.Ambient, fake.TableCalls[0].Category);
-            Assert.IsTrue(fake.TableCalls[0].Pos.HasValue);
+            // Sub-0.5s MinRate (0.2s) is honored without 0.5s clamp; continuous re-triggers on its 1.5s MinRate cadence.
+            scheduler.Tick(new Vector3(10f, 20f, 0f), 0.25);
+            Assert.AreEqual(3, fake.TableCalls.Count);
+            Assert.AreEqual(Sound.Ambient2, fake.TableCalls[2].SoundType);
 
-            // Entering indoors clears active ambient table and stops continuous loop.
-            scheduler.SetActiveDesc(null);
-            Assert.AreEqual(1, fake.StoppedHandles.Count);
-            Assert.AreEqual(fake.LoopStarts[0].Handle, fake.StoppedHandles[0]);
-            Assert.AreEqual(0, scheduler.ActiveLoopCount);
+            scheduler.Tick(new Vector3(10f, 20f, 0f), 1.30);
+            Assert.IsTrue(fake.TableCalls.Exists(c => c.SoundType == Sound.Ambient1 && c.Pos == null));
+
+            // Entering indoors (not SeenOutside) clears active ambient sounds.
+            scheduler.UpdateForPosition(0xA9B40100u, Vector3.Zero, 0.1, seenOutside: false);
+            Assert.AreEqual(0, scheduler.ActiveSoundCount);
+            Assert.AreEqual(0u, scheduler.ActiveStbId);
         }
 
         private static Wave MakeWave(uint id, ushort formatTag, ushort channels, uint sampleRate, ushort bitsPerSample, int payloadLen)

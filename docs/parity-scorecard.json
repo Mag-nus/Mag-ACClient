@@ -245,10 +245,20 @@
       "name": "Melee & missile combat (bar, stance, targeting, damage text, death)",
       "tier": 1,
       "wave": 3,
-      "verdict": "stub",
-      "evidence": "Combat.FireMissile / Core melee actions",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (Overpower & Atlatl/ThrownShield verified)",
+        "modules": [
+          "CombatSystem.c", "CM_Combat.c", "CombatManeuverTable.c", "CombatManeuver.c",
+          "gmCombatPanelUI.c", "gmCombatUI.c", "gmFloatyCombatPanelUI.c",
+          "gmPowerbarUI.c", "gmIndicatorsUI.c", "gmVitaeUI.c"
+        ],
+        "methodsAudited": 101
+      },
+      "evidence": "Pass 4 white-box audit & parity fixes: ObjectIsAttackable (PK/PKLite/FreePkStatus/Attackable), Classic overcharge & early-release finish-fill, Advanced <PBAR> hold until AttackDone, busy-attack queuing, PlayerInReadyPosition, CurrentAttacker IID AutoTarget, Vitae auto-open, and <INDI> Logout button 0x100000FA",
       "gaps": [
-        "Combat stance toggle, combat bar (height/power charge/auto-repeat), targeting indicator/cycling, damage text, and death/respawn flow."
+        "Minor P2 polish: combat squelch filter, child-to-parent GetAttackTarget, StringTable 0x23000003 checkbox labels, and runtime DDD progress mode on <PBAR>."
       ]
     },
     {
@@ -256,10 +266,20 @@
       "name": "Spellcasting (spellbar, casting, projectiles, buffs/enchantments)",
       "tier": 1,
       "wave": 3,
-      "verdict": "stub",
-      "evidence": "Combat.CastSpell wired in Core",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "MagicSystem.c", "CM_Magic.c", "CSpellBase.c", "CSpellTable.c",
+          "SpellFormula.c", "SpellComponentTable.c", "CSpellBook.c",
+          "CEnchantmentRegistry.c", "Enchantment.c", "gmSpellcastingUI.c"
+        ],
+        "methodsAudited": 169
+      },
+      "evidence": "Pass 4 white-box audit & parity fixes: unified Mult/Add enchantment dueling with rebased StartTime & AttackSkills/DefenseSkills flags, EnchantInt/Float/IsEnchanted/OnCooldown, expiry chat lines on Magic channel 7, redirectable item debuffs on attackable monsters, Foci/Infused scarab-only formula, busy-cast rejection, per-tab spellbar selection, quickslots 1..12, endowment item right-click & caption, and Cast button target compatibility",
       "gaps": [
-        "Spellbar tabs I-VII, casting windup/fizzle/cooldowns/gestures, projectiles, active enchantments/buff bar with timers, and endowment casting."
+        "Minor P2 polish: layered spell/component icon compositing and Effects panel category-dueling display."
       ]
     },
     {
@@ -267,10 +287,18 @@
       "name": "Audio (UI, combat, spells, footsteps, ambient & music)",
       "tier": 1,
       "wave": 4,
-      "verdict": "partial",
-      "evidence": "M6/M7 OpenAL 16-voice engine, SoundTableResolver, AudioTriggerController",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "SoundManager.c", "Ambient.c", "cstable.c", "CSoundDesc.c", "Soundbuf.c", "DBWave.c"
+        ],
+        "methodsAudited": 83
+      },
+      "evidence": "Pass 4 white-box audit & parity fixes: 0xF750 SoundEvent packet volume & Effect routing, KnownObjectBridge Physics.SoundTableId propagation, static scenery/script/portalTunnel audio wiring, AdminEnvirons 0xEA60, non-overlapping Interface portal hum stopped on exit, and distance-weighted 3x3 AmbientSoundScheduler with MinRate cadence & SeenOutside support",
       "gaps": [
-        "Verify spatial attenuation, ambient terrain/storm/portal loops, combat/spell/UI triggers, volume sliders, and mute."
+        "Minor P1/P2 polish: DirectSound-style ±15 dB stereo pan curve for stereo PCM waves and ACM/MP3 decode for the 1 MP3 wave (0x0A000393) in client_portal.dat."
       ]
     },
     {
@@ -289,10 +317,18 @@
       "name": "Spellbook & components panel",
       "tier": 2,
       "wave": 3,
-      "verdict": "partial",
-      "evidence": "Dock page 0x10000190 + SpellbookEntry list",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmSpellbookUI.c", "gmSpellComponentUI.c"
+        ],
+        "methodsAudited": 36
+      },
+      "evidence": "Pass 4 white-box audit & parity fixes: school/level filter intersection, component row selection & inventory highlight sync, Foci/Infused ExamineSpell formula & zero-owned missing-component fix",
       "gaps": [
-        "School/level filtering, component counts & restock, drag-to-spellbar, and spell research."
+        "Minor P2 polish: numeric keep-count text box (0..5000) and auto-selecting newly learned spells in spellbook."
       ]
     },
     {

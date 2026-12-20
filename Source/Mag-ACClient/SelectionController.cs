@@ -188,11 +188,13 @@ namespace Mag_ACClient
             var isSpecial = (flags & CompassSpecialFlags) != 0;
             var onRadar = IsShowableOnRadar(obj);
             var isVendor = flags.HasFlag(ObjectDescriptionFlag.Vendor);
-            // Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): non-PK players are not attackable by Monster / combat CompassItem keys.
+            // Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): FreePkStatus overrides, non-PK players are not attackable.
+            var isCreature = (obj.Weenie.Type & ItemType.Creature) != 0;
             var isPlayer = flags.HasFlag(ObjectDescriptionFlag.Player);
+            var freePk = isCreature && (playerFlags.HasFlag(ObjectDescriptionFlag.FreePkStatus) || flags.HasFlag(ObjectDescriptionFlag.FreePkStatus));
             var mutuallyPk = (playerFlags.HasFlag(ObjectDescriptionFlag.PlayerKiller) && flags.HasFlag(ObjectDescriptionFlag.PlayerKiller))
                 || (playerFlags.HasFlag(ObjectDescriptionFlag.PkLiteStatus) && flags.HasFlag(ObjectDescriptionFlag.PkLiteStatus));
-            var isAttackable = flags.HasFlag(ObjectDescriptionFlag.Attackable) && (!isPlayer || mutuallyPk);
+            var isAttackable = freePk || (isCreature && flags.HasFlag(ObjectDescriptionFlag.Attackable) && (!isPlayer || mutuallyPk));
 
             var passesKind = kind switch
             {

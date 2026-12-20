@@ -5,6 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 
+using Mag_ACClient.Assets;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
@@ -114,13 +115,21 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(hud.FindElement(0x100005EFu).Visible);
 
-            // Classic hold-to-charge: fills 0x10000050 (keeps <PBAR> hidden) and fires when reaching DesiredAttackPower (0.5).
+            // Classic hold-to-charge: keeps charging past DesiredAttackPower (overcharge) while held,
+            // fires at held power + queues slider repeat follow-up on release, and finishes filling on early release.
             AttackHeight? firedHeight = null;
             float firedPower = -1f;
+            AttackHeight? repeatFollowUpHeight = null;
+            float repeatFollowUpPower = -1f;
             hud.AttackRequested = (h, p) =>
             {
                 firedHeight = h;
                 firedPower = p;
+            };
+            hud.RepeatPowerFollowUpRequested = (h, p) =>
+            {
+                repeatFollowUpHeight = h;
+                repeatFollowUpPower = p;
             };
             hud.DesiredAttackPower = 0.5f;
             hud.BeginAttackCharge(AttackHeight.High);
@@ -130,12 +139,27 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0.25f, hud.FindElement(0x10000050u).FillFraction, 0.02f);
             Assert.IsNull(firedHeight);
 
-            hud.Update(0.30);
-            Assert.AreEqual(AttackHeight.High, firedHeight);
-            Assert.AreEqual(0.5f, firedPower, 0.01f);
+            // Holding past 0.5 overcharges to 0.75 without prematurely auto-firing.
+            hud.Update(0.50);
+            Assert.IsNull(firedHeight, "Holding attack in Classic mode must continue overcharging past DesiredAttackPower.");
             hud.ReleaseAttackCharge();
+            Assert.AreEqual(AttackHeight.High, firedHeight);
+            Assert.AreEqual(0.75f, firedPower, 0.02f);
+            Assert.AreEqual(AttackHeight.High, repeatFollowUpHeight);
+            Assert.AreEqual(0.5f, repeatFollowUpPower, 0.01f);
 
-            // AdvancedCombatUi hides <COMB> and shows <PBAR> on charge, firing actual charged level on release.
+            // Early release in Classic mode finishes filling to DesiredAttackPower before firing.
+            firedHeight = null;
+            firedPower = -1f;
+            hud.BeginAttackCharge(AttackHeight.Medium);
+            hud.Update(0.15);
+            hud.ReleaseAttackCharge();
+            Assert.IsNull(firedHeight, "Early release in Classic mode must finish filling to DesiredAttackPower first.");
+            hud.Update(0.40);
+            Assert.AreEqual(AttackHeight.Medium, firedHeight);
+            Assert.AreEqual(0.5f, firedPower, 0.01f);
+
+            // AdvancedCombatUi hides <COMB> and shows <PBAR> on charge, firing actual charged level on release and holding <PBAR> until CancelAttackCharge.
             firedHeight = null;
             firedPower = -1f;
             hud.AdvancedCombatUi = true;
@@ -149,24 +173,97 @@ namespace Mag_ACClient.UI.Tests
             hud.ReleaseAttackCharge();
             Assert.AreEqual(AttackHeight.Low, firedHeight);
             Assert.AreEqual(0.5f, firedPower, 0.02f);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(hud.FindElement(0x10000613u).Visible, "Advanced Combat <PBAR> stays visible until AttackDone.");
+            hud.CancelAttackCharge();
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(hud.FindElement(0x10000613u).Visible);
 
-            // 7-notch power step.
+            // 7-notch power step snaps to 1/6 notches and is ignored in Peace mode.
             hud.AdvancedCombatUi = false;
-            hud.DesiredAttackPower = 0.5f;
+            hud.DesiredAttackPower = 0.52f;
             hud.StepDesiredAttackPower(1);
             Assert.AreEqual(0.5f + 1f / 6f, hud.DesiredAttackPower, 1e-3f);
+            hud.CurrentCombatMode = CombatMode.NonCombat;
+            var beforePeace = hud.DesiredAttackPower;
+            hud.StepDesiredAttackPower(1);
+            Assert.AreEqual(beforePeace, hud.DesiredAttackPower, 1e-4f);
 
-            // Vitae lamp (<INDI> 0x100000F4) updates state & Vitae panel text.
+            // Indicators Logout button (0x100000FA = 268435706) fires LeaveWorldRequested.
+            var logoutFired = false;
+            hud.LeaveWorldRequested = () => logoutFired = true;
+            var logoutBtn = hud.FindElement(0x100000FAu);
+            Assert.IsNotNull(logoutBtn);
+            logoutBtn.Clicked?.Invoke(logoutBtn);
+            Assert.IsTrue(logoutFired);
+
+            // Vitae lamp (<INDI> 0x100000F4) updates state, Vitae panel text, and auto-opens Vitae tab on worsening.
             var vitaeLamp = hud.FindElement(0x100000F4u);
             Assert.IsNotNull(vitaeLamp);
+            hud.ShowPanelsDock = false;
             hud.UpdateVitae(1.0f, 0, 50, 0);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(UiElement.StateDisabled, vitaeLamp.StateId);
+            Assert.IsFalse(hud.ShowPanelsDock);
 
             hud.UpdateVitae(0.90f, 50, 50, 0);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(UiElement.StateNormal, vitaeLamp.StateId);
             Assert.AreEqual(10, hud.VitaePenaltyPercent);
+            Assert.IsTrue(hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Vitae, "Worsening Vitae must auto-open the Vitae panel.");
+        }
+
+        [TestMethod]
+        public void Spellbar_PerTabSelectionEndowmentCaptionAndCastButtonCompat_MatchRetail()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.CurrentCombatMode = CombatMode.Magic;
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1, ManaCost = 10 },
+                new SpellbookEntry { SpellId = 2, Name = "Heal Self I", School = MagicSchool.LifeMagic, Level = 1, ManaCost = 10 },
+                new SpellbookEntry { SpellId = 3, Name = "Strength Other I", School = MagicSchool.CreatureEnchantment, Level = 1, ManaCost = 15 }
+            });
+            hud.SetSpellBars(new[] { new uint[] { 1, 2 }, new uint[] { 3 } });
+
+            // Select slot 2 on tab 0, switch to tab 1, switch back to tab 0 -> tab 0 remembers spell 2.
+            hud.SelectSpellBarTab(0);
+            hud.StepSpellBarSelection(1);
+            Assert.AreEqual(2u, hud.SelectedSpellBarSpellId);
+            hud.SelectSpellBarTab(1);
+            Assert.AreEqual(3u, hud.SelectedSpellBarSpellId);
+            hud.SelectSpellBarTab(0);
+            Assert.AreEqual(2u, hud.SelectedSpellBarSpellId);
+
+            // Targeted spell disables Cast button when target missing or incompatible, enables with target name when valid.
+            var drawList = new UiDrawList();
+            hud.SelectedSpellRequiresTarget = true;
+            hud.IsSelectedSpellTargetCompatible = false;
+            hud.TargetName = string.Empty;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var castBtn = hud.FindElement(0x100000B2u);
+            Assert.IsNotNull(castBtn);
+            Assert.AreEqual(UiElement.StateDisabled, castBtn.StateId);
+            StringAssert.Contains(castBtn.TooltipText, "select a target");
+
+            hud.TargetName = "Drudge";
+            hud.IsSelectedSpellTargetCompatible = true;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StateNormal, castBtn.StateId);
+            Assert.AreEqual("CAST Heal Self I on Drudge", castBtn.TooltipText);
+
+            // Endowment caption shows "ItemName (SpellName)".
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80001234u, "Silver Wand", 1, "Flame Bolt I", 0x06001000u, new ItemIconSpec(0x06001000u), ItemType.Creature, false);
+            hud.SelectFirstSpellBarSelection();
+            Assert.IsTrue(hud.EndowmentSelected);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var captionEl = hud.FindElement(0x1000048Bu);
+            Assert.IsNotNull(captionEl);
+            Assert.AreEqual("Silver Wand (Flame Bolt I)", captionEl.Text);
         }
     }
 }

@@ -324,8 +324,26 @@ namespace Mag_ACClient.Render
         public void PlaySoundWave(uint waveId, float volume = 1f, Vector3? position = null) =>
             viewer.PlaySoundWave(waveId, volume, position);
 
+        public int PlayUiWaveHandle(uint waveId, float volume = 1f) =>
+            viewer.PlayUiWaveHandle(waveId, volume);
+
+        public void StopAudioVoice(int voiceHandle) =>
+            viewer.StopAudioVoice(voiceHandle);
+
+        public void PlaySoundEvent(uint soundTableId, Sound soundType, Vector3? position, float volume) =>
+            viewer.PlaySoundEvent(soundTableId, soundType, position, volume);
+
         public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? position = null) =>
             viewer.PlaySoundTable(soundTableId, soundType, position);
+
+        public void PlayPortalEnter() =>
+            viewer.PlayPortalEnter();
+
+        public void PlayPortalExit() =>
+            viewer.PlayPortalExit();
+
+        public void PlayEnvironSound(int environId) =>
+            viewer.PlayEnvironSound(environId);
 
         public void PlayFootstep(uint soundTableId, Vector3 position) =>
             viewer.PlayFootstep(soundTableId, position);
@@ -342,11 +360,11 @@ namespace Mag_ACClient.Render
         public void ApplyPreferences(ClientPreferencesStore prefs) =>
             viewer.ApplyPreferences(prefs);
 
-        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null) =>
-            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId);
+        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
+            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
 
-        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null) =>
-            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor, getCellId);
+        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
+            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor, getCellId, soundTableId);
 
         public void RequestScreenshot(string path) =>
             viewer.RequestScreenshot(path);
@@ -1030,6 +1048,25 @@ void main()
                         options.Hud.ActivateShortcut(idx);
                     return;
                 }
+                if (!altHeld && !ctrlHeld && !inPortalSpace && options.Hud.CurrentCombatMode == CombatMode.Magic)
+                {
+                    // Retail ID_InputMap_MagicCombat supports 12 quickslots (0x10000065..70): 0, -, = map to slots 10..12.
+                    if (key == Key.Number0)
+                    {
+                        options.Hud.CastSpellBarQuickSlot(9);
+                        return;
+                    }
+                    if (key == Key.Minus)
+                    {
+                        options.Hud.CastSpellBarQuickSlot(10);
+                        return;
+                    }
+                    if (key == Key.Equal)
+                    {
+                        options.Hud.CastSpellBarQuickSlot(11);
+                        return;
+                    }
+                }
             }
 
             if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)
@@ -1079,6 +1116,9 @@ void main()
 
             if (options.PlayerBody != null && followCamera != null)
             {
+                var combatKb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var shiftHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ShiftLeft) || combatKb.IsKeyPressed(Key.ShiftRight));
+                var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
                 switch (key)
                 {
                     case Key.GraveAccent:
@@ -1088,45 +1128,65 @@ void main()
                     case Key.PageUp:
                         if (!inPortalSpace)
                         {
-                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
-                                options.Hud.StepSpellBarTab(1);
-                            else
+                            if (combatMode == CombatMode.Magic)
+                            {
+                                if (shiftHeldCombat)
+                                    options.Hud.SelectLastSpellBarTab();
+                                else
+                                    options.Hud.StepSpellBarTab(1);
+                            }
+                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(1);
                         }
                         break;
                     case Key.Insert:
                         if (!inPortalSpace)
                         {
-                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
-                                options.Hud.StepSpellBarTab(-1);
-                            else
+                            if (combatMode == CombatMode.Magic)
+                            {
+                                if (shiftHeldCombat)
+                                    options.Hud.SelectFirstSpellBarTab();
+                                else
+                                    options.Hud.StepSpellBarTab(-1);
+                            }
+                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(-1);
                         }
                         break;
                     case Key.PageDown:
                         if (!inPortalSpace)
                         {
-                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
-                                options.Hud.StepSpellBarSelection(1);
-                            else
+                            if (combatMode == CombatMode.Magic)
+                            {
+                                if (shiftHeldCombat)
+                                    options.Hud.SelectLastSpellBarSelection();
+                                else
+                                    options.Hud.StepSpellBarSelection(1);
+                            }
+                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.OnAttackKey?.Invoke(AttackHeight.High, true);
                         }
                         break;
                     case Key.End:
                         if (!inPortalSpace)
                         {
-                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
+                            if (combatMode == CombatMode.Magic)
                                 options.Hud.CastSelectedSpell();
-                            else
+                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
                         }
                         break;
                     case Key.Delete:
                         if (!inPortalSpace)
                         {
-                            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
-                                options.Hud.StepSpellBarSelection(-1);
-                            else
+                            if (combatMode == CombatMode.Magic)
+                            {
+                                if (shiftHeldCombat)
+                                    options.Hud.SelectFirstSpellBarSelection();
+                                else
+                                    options.Hud.StepSpellBarSelection(-1);
+                            }
+                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.OnAttackKey?.Invoke(AttackHeight.Low, true);
                         }
                         break;
@@ -1347,8 +1407,45 @@ void main()
             foreach (var (runner, getOrigin, _, _, _) in options.ScriptRunners)
             {
                 runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
-                runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(AudioTriggerController.EorUiSoundTableId, st, getOrigin());
+                runner.SoundTableTriggered = null;
             }
+            if (portalTunnel != null)
+            {
+                portalTunnel.SoundTriggered = (waveId, vol, _) => audioBackend?.PlayWave(waveId, vol, null, AudioCategory.Interface);
+                portalTunnel.SoundTableTriggered = (tableId, st, _) =>
+                {
+                    if (tableId != 0)
+                        audioBackend?.PlaySoundTable(tableId, st, null, AudioCategory.Interface);
+                };
+            }
+            foreach (var anim in combinedStaticAnimated)
+                WireStaticAnimatedAudio(anim);
+            foreach (var list in blockScripts.Values)
+                foreach (var (runner, placement) in list)
+                    WireStaticScriptAudio(runner, placement);
+            foreach (var (runner, placement) in indoorScripts)
+                WireStaticScriptAudio(runner, placement);
+        }
+
+        private void WireStaticAnimatedAudio(AnimatedObject anim)
+        {
+            if (audioTriggers == null || anim.SoundTriggered != null)
+                return;
+
+            anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
+            anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
+        }
+
+        private void WireStaticScriptAudio(PhysicsScriptRunner runner, StaticScriptPlacement placement)
+        {
+            if (audioTriggers == null)
+                return;
+
+            var origin = placement.Origin;
+            var tableId = placement.SoundTableId;
+            runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, origin);
+            if (tableId != 0)
+                runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(tableId, st, origin);
         }
 
         private void UpdateClearColor()
@@ -1395,7 +1492,18 @@ void main()
         private void EnsurePortalTunnel(bool restartAnimation)
         {
             if (portalTunnel == null && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelSetupId))
+            {
                 portalTunnel = new AnimatedObject(PortalTunnelSetupId) { IsLocalPlayer = true };
+                if (audioBackend != null)
+                {
+                    portalTunnel.SoundTriggered = (waveId, vol, _) => audioBackend.PlayWave(waveId, vol, null, AudioCategory.Interface);
+                    portalTunnel.SoundTableTriggered = (tableId, st, _) =>
+                    {
+                        if (tableId != 0)
+                            audioBackend.PlaySoundTable(tableId, st, null, AudioCategory.Interface);
+                    };
+                }
+            }
 
             if (restartAnimation && portalTunnel != null && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelAnimId))
             {
@@ -1500,6 +1608,7 @@ void main()
             rightDragActive = false;
             middleMouseDown = false;
             EndMouseLook();
+            ambientScheduler?.Reset();
             audioBackend?.StopAll();
 
             if (worldInitialized)
@@ -1831,7 +1940,7 @@ void main()
                 indoorScripts.AddRange(list);
         }
 
-        private static void AddStaticScript(List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> target, StaticScriptPlacement placement)
+        private void AddStaticScript(List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> target, StaticScriptPlacement placement)
         {
             var runner = new PhysicsScriptRunner();
             if (!runner.QueueScript(placement.ScriptId))
@@ -1839,6 +1948,7 @@ void main()
 
             // Advance one tiny step so initial emitters materialize even on single-frame headless screenshots.
             runner.Update(0.016, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+            WireStaticScriptAudio(runner, placement);
             target.Add((runner, placement));
         }
 
@@ -1858,10 +1968,16 @@ void main()
             foreach (var list in blockAnimated.Values)
                 foreach (var anim in list)
                     if (combinedStaticAnimSet.Add(anim))
+                    {
+                        WireStaticAnimatedAudio(anim);
                         combinedStaticAnimated.Add(anim);
+                    }
             foreach (var anim in indoorAnimated)
                 if (combinedStaticAnimSet.Add(anim))
+                {
+                    WireStaticAnimatedAudio(anim);
                     combinedStaticAnimated.Add(anim);
+                }
 
             objectLayer?.SetStaticAnimatedObjects(combinedStaticAnimated);
         }
@@ -2387,6 +2503,18 @@ void main()
             audioBackend.PlayWave(waveId, volume, pos);
         }
 
+        internal int PlayUiWaveHandle(uint waveId, float volume) =>
+            audioBackend?.PlayWaveWithHandle(waveId, volume, null, AudioCategory.Interface) ?? -1;
+
+        internal void StopAudioVoice(int voiceHandle)
+        {
+            if (voiceHandle >= 0)
+                audioBackend?.StopVoice(voiceHandle);
+        }
+
+        internal void PlaySoundEvent(uint soundTableId, Sound soundType, Vector3? pos, float volume) =>
+            audioTriggers?.PlaySoundEvent(soundTableId, soundType, pos, volume);
+
         internal void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? pos)
         {
             if (audioTriggers == null)
@@ -2398,6 +2526,12 @@ void main()
                 audioTriggers.PlayUiMediaSound(soundTableId, (uint)soundType);
         }
 
+        internal void PlayPortalEnter() => audioTriggers?.PlayPortalEnter();
+
+        internal void PlayPortalExit() => audioTriggers?.PlayPortalExit();
+
+        internal void PlayEnvironSound(int environId) => audioTriggers?.PlayEnvironSound(environId);
+
         internal void PlayFootstep(uint soundTableId, Vector3 pos) =>
             audioTriggers?.PlayFootstep(soundTableId, pos);
 
@@ -2405,7 +2539,7 @@ void main()
             audioTriggers?.PlayCombatSwing(soundTableId, attackSound, pos);
 
         internal void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
-            ambientScheduler?.UpdateForCell(cellId, listenerPos, dt);
+            ambientScheduler?.UpdateForPosition(cellId, listenerPos, dt, seenOutside: viewerIndoorScene?.RootSeenOutside ?? false);
 
         internal void StopAmbientAudio() =>
             ambientScheduler?.Reset();
@@ -2454,30 +2588,31 @@ void main()
             }
         }
 
-        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null)
+        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
         {
             var runner = new PhysicsScriptRunner();
             if (!runner.QueueScript(scriptId))
                 return;
 
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId);
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
         }
 
-        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null)
+        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
         {
             var runner = new PhysicsScriptRunner();
             if (!runner.QueueFromTable(scriptTableId, scriptType, modIntensity))
                 return;
 
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId);
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
         }
 
-        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId)
+        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId, uint soundTableId)
         {
             if (audioTriggers != null)
             {
                 runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
-                runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(AudioTriggerController.EorUiSoundTableId, st, getOrigin());
+                if (soundTableId != 0)
+                    runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(soundTableId, st, getOrigin());
             }
             options.ScriptRunners.Add((runner, getOrigin, getOrientation, indoor, getCellId));
         }

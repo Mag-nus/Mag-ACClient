@@ -120,6 +120,7 @@ namespace Mag_ACClient.Assets
     public sealed class StaticScriptPlacement
     {
         public uint ScriptId;
+        public uint SoundTableId;
         public Vector3 Origin;
         public Quaternion Orientation;
         public bool Indoor;

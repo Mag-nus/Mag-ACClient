@@ -1036,6 +1036,7 @@ namespace Mag_ACClient.Assets
                     scriptTarget.Add(new StaticScriptPlacement
                     {
                         ScriptId = setup.DefaultScript,
+                        SoundTableId = setup.DefaultSoundTable,
                         Origin = frame.Origin + worldOriginBase,
                         Orientation = frame.Orientation,
                         Indoor = indoor,

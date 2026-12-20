@@ -85,7 +85,7 @@ namespace Mag_ACClient.Core.Movement
 
             version = current;
 
-            var enchantments = character.GetEnchantments();
+            var enchantments = character.GetTimedEnchantments();
             var capacity = EncumbranceSystem.EncumbranceCapacity(GetAttribute(PropertyAttribute.Strength, enchantments),
                 character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
 
@@ -100,7 +100,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: CACQualities::InqAttribute
         /// </summary>
-        private int GetAttribute(PropertyAttribute attribute, Enchantment[] enchantments)
+        private int GetAttribute(PropertyAttribute attribute, (Enchantment Enchantment, double ReceivedAt)[] enchantments)
         {
             var value = character.GetAttribute(attribute) is AttributeState state ? (int)(state.Initial + state.Ranks) : DefaultStrength;
             var least = value < 10 ? 1 : 10;
@@ -111,7 +111,7 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// retail: CACQualities::InqSkill
         /// </summary>
-        private int GetSkill(Skill skill, Enchantment[] enchantments)
+        private int GetSkill(Skill skill, (Enchantment Enchantment, double ReceivedAt)[] enchantments)
         {
             var state = character.GetSkill(skill);
             var advancement = state?.Advancement ?? SkillAdvancementClass.Untrained;
@@ -150,20 +150,20 @@ namespace Mag_ACClient.Core.Movement
         /// A value with the enchantments on it: vitae, then what scales it, then what adds to it.
         /// retail: CEnchantmentRegistry::EnchantSkill, CEnchantmentRegistry::EnchantAttribute
         /// </summary>
-        private static int Enchant(int value, Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
+        private static int Enchant(int value, (Enchantment Enchantment, double ReceivedAt)[] enchantments, EnchantmentTypeFlags kind, uint key)
         {
             var result = (float)value;
 
             if (kind == EnchantmentTypeFlags.Skill)
             {
-                foreach (var enchantment in enchantments)
+                foreach (var (enchantment, _) in enchantments)
                 {
                     if ((enchantment.StatModType & EnchantmentTypeFlags.Vitae) != 0)
                         result *= enchantment.StatModValue;
                 }
             }
 
-            foreach (var enchantment in Strongest(enchantments, kind, key))
+            foreach (var enchantment in CharacterState.DuelEnchantments(enchantments, kind, key))
             {
                 if ((enchantment.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
                     result *= enchantment.StatModValue;
@@ -172,42 +172,6 @@ namespace Mag_ACClient.Core.Movement
             }
 
             return result <= 0.5f ? 0 : (int)Math.Floor(result + 0.5f);
-        }
-
-        /// <summary>
-        /// The enchantments that count for a value: of each spell category only the strongest, and of two as strong the later.
-        /// retail: CEnchantmentRegistry::CullEnchantmentsFromList, Enchantment::Duel
-        /// </summary>
-        private static List<Enchantment> Strongest(Enchantment[] enchantments, EnchantmentTypeFlags kind, uint key)
-        {
-            // What scales comes before what adds, as the character's state gives them.
-            var strongest = new List<Enchantment>();
-
-            foreach (var enchantment in enchantments)
-            {
-                var flags = enchantment.StatModType;
-
-                if ((flags & kind) == 0 || (flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0)
-                    continue;
-
-                if ((flags & EnchantmentTypeFlags.MultipleStat) == 0 && enchantment.StatModKey != key)
-                    continue;
-
-                var rival = strongest.FindIndex(other => other.SpellCategory == enchantment.SpellCategory);
-
-                if (rival >= 0)
-                {
-                    var other = strongest[rival];
-                    if (other.PowerLevel > enchantment.PowerLevel || other.PowerLevel == enchantment.PowerLevel && other.StartTime > enchantment.StartTime)
-                        continue;
-
-                    strongest.RemoveAt(rival);
-                }
-
-                strongest.Add(enchantment);
-            }
-
-            return strongest;
         }
     }
 }

@@ -540,6 +540,144 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Retail Enchantment::AffectsAttackSkills (0x573E10).
+        /// </summary>
+        public static bool IsAttackSkill(uint skillId) => skillId is 0x21u or 0x22u or 0x29u or 0x2Bu or 0x2Cu or 0x2Du or 0x2Eu or 0x2Fu or 0x31u;
+
+        /// <summary>
+        /// Retail Enchantment::AffectsDefenseSkills (0x573E80).
+        /// </summary>
+        public static bool IsDefenseSkill(uint skillId) => skillId is 6u or 7u or 15u or 0x30u;
+
+        /// <summary>
+        /// Retail CEnchantmentRegistry::CullEnchantmentsFromList + Enchantment::Duel:
+        /// duels Multiplicative and Additive enchantments together in one per-SpellCategory map, excludes Vitae/Cooldown,
+        /// matches AttackSkills/DefenseSkills flags, and breaks equal-PowerLevel ties by newer rebased StartTime.
+        /// </summary>
+        public static List<Enchantment> DuelEnchantments((Enchantment Enchantment, double ReceivedAt)[] timed, EnchantmentTypeFlags statFlag, uint statKey)
+        {
+            var winners = new Dictionary<SpellCategory, (Enchantment Ench, double RebasedStart)>();
+            var categoryOrder = new List<SpellCategory>();
+
+            foreach (var (ench, receivedAt) in timed)
+            {
+                var flags = ench.StatModType;
+                if ((flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0)
+                    continue;
+                if ((flags & statFlag) == 0)
+                    continue;
+                if ((flags & (EnchantmentTypeFlags.Multiplicative | EnchantmentTypeFlags.Additive)) == 0)
+                    continue;
+
+                var keyMatch = (flags & EnchantmentTypeFlags.MultipleStat) != 0 || ench.StatModKey == statKey;
+                if (!keyMatch && statFlag == EnchantmentTypeFlags.Skill)
+                    keyMatch = ((flags & EnchantmentTypeFlags.AttackSkills) != 0 && IsAttackSkill(statKey))
+                        || ((flags & EnchantmentTypeFlags.DefenseSkills) != 0 && IsDefenseSkill(statKey));
+                if (!keyMatch)
+                    continue;
+
+                var rebasedStart = receivedAt + ench.StartTime;
+                if (winners.TryGetValue(ench.SpellCategory, out var prev))
+                {
+                    if (ench.PowerLevel > prev.Ench.PowerLevel
+                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart > prev.RebasedStart))
+                        winners[ench.SpellCategory] = (ench, rebasedStart);
+                }
+                else
+                {
+                    winners[ench.SpellCategory] = (ench, rebasedStart);
+                    categoryOrder.Add(ench.SpellCategory);
+                }
+            }
+
+            // Apply multiplicative winners before additive winners, matching retail CEnchantmentRegistry.
+            var result = new List<Enchantment>(categoryOrder.Count);
+            foreach (var cat in categoryOrder)
+                if ((winners[cat].Ench.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
+                    result.Add(winners[cat].Ench);
+            foreach (var cat in categoryOrder)
+                if ((winners[cat].Ench.StatModType & EnchantmentTypeFlags.Multiplicative) == 0)
+                    result.Add(winners[cat].Ench);
+            return result;
+        }
+
+        public (double Mult, double Add) GetDueledModifiers(EnchantmentTypeFlags statFlag, uint statKey)
+        {
+            var dueled = DuelEnchantments(GetTimedEnchantments(), statFlag, statKey);
+            double mult = 1.0;
+            double add = 0.0;
+            foreach (var e in dueled)
+            {
+                if ((e.StatModType & EnchantmentTypeFlags.Multiplicative) != 0)
+                    mult *= e.StatModValue;
+                else
+                    add += e.StatModValue;
+            }
+            return (mult, add);
+        }
+
+        /// <summary>
+        /// Retail CEnchantmentRegistry::EnchantInt (0x573430).
+        /// </summary>
+        public int EnchantInt(PropertyInt property, int baseValue)
+        {
+            var (mult, add) = GetDueledModifiers(EnchantmentTypeFlags.Int, (uint)property);
+            return (int)Math.Floor(baseValue * mult + add + 0.5);
+        }
+
+        /// <summary>
+        /// Retail CEnchantmentRegistry::EnchantFloat (0x573570).
+        /// </summary>
+        public double EnchantFloat(PropertyFloat property, double baseValue)
+        {
+            var (mult, add) = GetDueledModifiers(EnchantmentTypeFlags.Float, (uint)property);
+            return baseValue * mult + add;
+        }
+
+        /// <summary>
+        /// Retail CEnchantmentRegistry::IsEnchanted (0x5726D0).
+        /// </summary>
+        public bool IsEnchanted(uint spellId)
+        {
+            var baseId = spellId & 0xFFFFu;
+            lock (gate)
+            {
+                foreach (var e in multiplicative)
+                    if (e.SpellId == baseId)
+                        return true;
+                foreach (var e in additive)
+                    if (e.SpellId == baseId)
+                        return true;
+                return vitae is Enchantment v && v.SpellId == baseId;
+            }
+        }
+
+        /// <summary>
+        /// Retail CEnchantmentRegistry::OnCooldown (0x572D10).
+        /// </summary>
+        public bool OnCooldown(uint spellId, double nowSeconds)
+        {
+            var baseId = spellId & 0xFFFFu;
+            lock (gate)
+            {
+                for (var i = 0; i < cooldowns.Count; i++)
+                {
+                    var cd = cooldowns[i];
+                    if (cd.SpellId != baseId)
+                        continue;
+
+                    if (cd.Duration < 0.0)
+                        return true;
+
+                    var receivedAt = enchantmentReceivedAt.GetValueOrDefault(IdOf(cd));
+                    if (receivedAt + cd.StartTime + cd.Duration > nowSeconds)
+                        return true;
+                }
+                return false;
+            }
+        }
+
+        /// <summary>
         /// The penalty the character carries after dying, or null.
         /// </summary>
         public Enchantment? Vitae
