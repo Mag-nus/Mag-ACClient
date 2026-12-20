@@ -14,6 +14,7 @@ ACE's rewritten libraries have one type for each packet, message and physics obj
 | Job | Client (Core) | ACE | How they differ |
 |---|---|---|---|
 | Property updates | `Networking/PropertyUpdate`, one reader for all of them | A definition for each in `ACE.Networking` | The client looks up the kind and reads the value in one place. It also reads the 16 removals, which ACE.Server never sends. The library has a definition for one of them. |
+| Character creation | `Creation/CharacterCreator`, `Creation/CharacterName` | `PlayerFactory.Create` in `ACE.Server`, on a `CharacterCreateInfo` | The client holds the player's choices to the retail client's rules as they are made, and builds the request. The server checks the request that arrives and makes the character. Each reads the same table in the dat file. |
 | Item moves | `Networking/ItemMove`, one shape for three events | `GameEventItemServerSaysContainId`, `GameEventWieldItem`, `GameEventItemServerSaysMoveItem` | The client reads each with the library and keeps one shape. |
 | The client's own place without the dat files | `Movement/StandingCharacter`, `OwnPositionRules` | `ACE.Physics` in the client role, which `Movement/CharacterWorld` uses | Only for a client without the dat files: its character stands where the server puts it. |
 | The skills that movement takes | `Movement/CharacterAbilities` | `CreatureSkill`, `EnchantmentManager` in ACE.Server | The client works out what the retail client does, from what it was told. ACE works from the stored character. |

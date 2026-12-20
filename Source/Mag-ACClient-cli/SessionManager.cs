@@ -105,10 +105,10 @@ namespace Mag_ACClient.Cli
         /// Starts no more sessions, and logs out the ones that are connected one at a time, in the order they started.
         /// Asked again, it changes the time between logouts for the sessions that are left.
         /// </summary>
-        /// <param name="delay">The time between one session's logout and the next, or null for the launch delay.</param>
+        /// <param name="delay">The time between one session's logout and the next, or null for half the launch delay.</param>
         public void Quit(TimeSpan? delay = null)
         {
-            var pace = delay ?? launchDelay;
+            var pace = delay ?? launchDelay / 2;
             CancellationTokenSource changed;
 
             lock (quitGate)
@@ -120,7 +120,7 @@ namespace Mag_ACClient.Cli
 
             if (changed != null)
             {
-                log.LogInformation("Logging out the rest {Seconds:0.#} s apart", pace.TotalSeconds);
+                log.LogInformation("Logging out the rest {Seconds:0.##} s apart", pace.TotalSeconds);
                 changed.Cancel();
                 return;
             }
@@ -182,7 +182,7 @@ namespace Mag_ACClient.Cli
                 connected += IsConnected(runner) ? 1 : 0;
 
             if (connected > 1)
-                log.LogInformation("Logging out {Count} sessions, {Seconds:0.#} s apart", connected, pace.TotalSeconds);
+                log.LogInformation("Logging out {Count} sessions, {Seconds:0.##} s apart", connected, pace.TotalSeconds);
 
             long? lastLogout = null;
             foreach (var runner in runners)

@@ -195,9 +195,11 @@ namespace ACE.Physics.Common
             if (!HasTarget || TargetInfo.ObjectId != update.ObjectId)
                 return;
 
-            var prevContextId = TargetInfo.ContextId;
+            // what the target tells replaces all but the context this watcher gave
+            var contextId = TargetInfo.ContextId;
+
             TargetInfo = update;
-            TargetInfo.ContextId = prevContextId;
+            TargetInfo.ContextId = contextId;
 
             TargetInfo.LastUpdateTime = Now;
             TargetInfo.InterpolatedHeading = PhysicsObj.Position.GetOffset(TargetInfo.InterpolatedPosition);

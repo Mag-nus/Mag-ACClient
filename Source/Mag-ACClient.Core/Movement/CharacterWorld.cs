@@ -5,6 +5,7 @@ using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
+using ACE.DatLoader.FileTypes;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
@@ -346,6 +347,48 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
+        /// Lists every object that has a place of its own in the world, the character among them, as it is this moment.
+        /// What is carried, worn or wielded is left out.
+        /// </summary>
+        public void ReadBodies(List<SceneBody> into)
+        {
+            lock (gate)
+            {
+                foreach (var pair in objects)
+                {
+                    var body = pair.Value.Body;
+
+                    if (pair.Value.HolderId == 0 && body.Position.IsInWorld)
+                        into.Add(new SceneBody(pair.Key, body.Position, body.GetRadius(), body.GetHeight()));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The ground of a landblock, or null if the dat file has none there.
+        /// </summary>
+        /// <param name="landblock">Its number, as <see cref="WorldPosition.Landblock"/> gives it.</param>
+        public TerrainPatch ReadTerrain(uint landblock)
+        {
+            var landblockId = landblock << 16 | 0xFFFF;
+
+            lock (gate)
+            {
+                if (world == null)
+                    return null;
+
+                if (landblocks.TryGetValue(landblockId, out var loaded))
+                    return TerrainPatch.From(loaded);
+
+                if (!physics.Data.CellDat.AllFiles.ContainsKey(landblockId))
+                    return null;
+
+                // Only the ground is wanted, so this one is made without its buildings and objects, and isn't kept.
+                return TerrainPatch.From(new Landblock(world, physics.Data.CellDat.ReadFromDat<CellLandblock>(landblockId)));
+            }
+        }
+
+        /// <summary>
         /// Gathers power for a jump, and jumps when there is enough.
         /// </summary>
         public bool Jump(float power)
@@ -544,7 +587,7 @@ namespace Mag_ACClient.Core.Movement
                 return pos.Cell == 0 ? null : world.GetLandCell(pos.Cell);
             }
 
-            var env = originCell as EnvCell ?? world.GetLandCell(pos.Cell) as EnvCell;
+            var env = originCell as ACE.Physics.Common.EnvCell ?? world.GetLandCell(pos.Cell) as ACE.Physics.Common.EnvCell;
             if (env == null)
                 return null;
 
@@ -913,7 +956,7 @@ namespace Mag_ACClient.Core.Movement
                 return null;
 
             var body = PhysicsObj.MakeObject(world, setupId, created.ObjectId, dynamic: true);
-            if (body.PartArray == null)
+            if (body == null || body.PartArray == null)
                 return null;
 
             if (created.Appearance.AnimPartChanges is { Count: > 0 })

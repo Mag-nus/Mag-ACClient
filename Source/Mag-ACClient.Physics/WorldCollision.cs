@@ -251,6 +251,17 @@ namespace Mag_ACClient.Physics
             return false;
         }
 
+        private static PhysicsObj CreateProbeObject(PhysicsWorld world, uint objectId, bool sightObj)
+        {
+            var probe = new PhysicsObj(world)
+            {
+                Id = objectId,
+                IsSightObj = sightObj
+            };
+            probe.State &= ~PhysicsState.Static;
+            return probe;
+        }
+
         private bool SweepProbe(uint playerCellId, Vector3 pivotLocal, Vector3 soughtLocal, Quaternion soughtOrientation, float radius, bool sightRay, out Vector3 realizedLocal, out uint realizedCellId)
         {
             realizedLocal = soughtLocal;
@@ -274,8 +285,8 @@ namespace Mag_ACClient.Physics
 
             // Non-zero Id ensures ObjCell.FindObjCollisions does not skip DAT buildings and scenery (whose Id is 0).
             var probe = sightRay
-                ? (rayProbe ??= PhysicsObj.MakeObject(world, 0, 0xFFFFFFFE, dynamic: true, sightObj: true))
-                : (viewerProbe ??= PhysicsObj.MakeObject(world, 0, 0xFFFFFFFF, dynamic: true));
+                ? (rayProbe ??= CreateProbeObject(world, 0xFFFFFFFE, sightObj: true))
+                : (viewerProbe ??= CreateProbeObject(world, 0xFFFFFFFF, sightObj: false));
             AceSphere[] spheres;
             if (MathF.Abs(radius - PhysicsConstants.ViewerSphereRadius) < 1e-5f)
                 spheres = DefaultViewerSpheres;

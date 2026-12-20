@@ -10,6 +10,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Mag-ACClient-cli.Tests" />
     <InternalsVisibleTo Include="Mag-ACClient-tui.Tests" />
+    <InternalsVisibleTo Include="Mag-ACClient.Tests" />
   </ItemGroup>
 
   <ItemGroup>

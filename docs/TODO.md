@@ -30,7 +30,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestone: log in to an ACE server and read the character list. A throwaway runner did it; the app itself doesn't yet.
 - [x] Carry the client side into ACE, and move the clients onto the library written there (2026-12-15).
 - [x] Handle the server's messages where they arrive, through the library's handler rather than its channel (2026-12-17).
-- [ ] Run the clients on the rewritten library against an ACE server. Only tests, captures and a replay server have run on it.
+- [x] Run the CLI on the rewritten library against an ACE server: 300 sessions in the world, each running the load test (2026-12-19).
+- [ ] Run the terminal client on the rewritten library against an ACE server.
 - [ ] The gaps listed under "Not done yet" in [ACE.Networking.md](ACE.Networking.md#client-code).
 
 ## Headless client: Mag-ACClient-cli
@@ -39,7 +40,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestone 1: arguments and config, named loggers, one session into the world, the command input.
 - [x] Milestone 2: many idle sessions from an accounts file, started a set time apart, logging in again when dropped.
 - [x] Run it against an ACE server: a hundred sessions, with memory and CPU measured, and logging in again after a drop (2026-12-01).
-- [ ] A run long enough to show whether memory settles, and more than a hundred sessions once characters can move apart.
+- [ ] A run long enough to show whether memory settles, and more than 300 sessions once characters can move apart.
+- [ ] Spend less on each object a session sees when the dat files are loaded: 11 KB for a character in view, against 2.3 KB without the files, and ten times the CPU ([measured](Mag-ACClient-cli.md#milestones)). Most of it is the bodies and their parts.
 - [ ] `Net.ComputeUniquePort`, and a published Native AOT build: `serilog.json` is read by reflection, which trimming may break.
 - [x] Milestone 3: Lua scripts, with `/script` and `/scripts`. What a script can do is in [Scripting.md](Scripting.md).
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
@@ -109,8 +111,20 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 ## Rendering and UI
 
-- [ ] Choose a rendering stack.
+- [x] Choose a rendering stack: Silk.NET for the window and input, and OpenGL kept to what OpenGL ES 3.0 has.
+- [x] The graphical client's first screens, in its own design: logging in, the character list, character creation and deleting a character.
+- [x] Enter the world from the character list, and leave it with retail's key, Shift+Escape. The world is a plain view: the ground by the dat files' heights in flat colors, a post for each object, and its name.
+- [x] The console: what the character hears, and a line to type that follows retail's chat entry (its keys, its 100 lines of history) and takes no command retail doesn't have.
+- [ ] Try the world in the real window and against a live server. Its keys (Enter, Tab, Shift+Escape, pasting, a held key) have only been pressed by tests.
+- [ ] Move the character and the camera: the world has no controls yet.
+- [ ] The server's questions (`CharacterConfirmationRequest`) have no window in the graphical client and go unanswered. A popup's text goes to the console.
+- [ ] The console: selecting and copying text, and the retail commands `Chat.Submit` doesn't do yet.
+- [ ] Enter the world at once as a character just made, as retail does. The client goes back to the list.
+- [ ] Draw the character on the looks page, which now chooses the face and hair by number.
+- [ ] Restore a deleted character: retail's list has it (`0xF7D9`), and Core has no call for it yet.
+- [ ] The first screens' text field: a caret that moves, as the console's line has.
+- [ ] Try the graphical client on a scaled display (Windows at 125% or more, or two pixels to a unit). The window takes the display's scale for its fonts, its layout and its first size; that is written and has only been seen in a test's picture.
 - [ ] Texture decoding to raw pixels, without `System.Drawing`, so the graphical client runs on Linux, and possibly web and mobile. Keep the `Bitmap` export for ACE's tools; make the change in ACE.
-- [ ] Terrain and buildings from `client_cell_1.dat`.
+- [ ] Buildings, scenery, and the insides of buildings and dungeons from `client_cell_1.dat`. Indoors the world view shows only the objects.
 - [ ] Models and animations from `client_portal.dat`.
-- [ ] UI: chat, character info, inventory.
+- [ ] UI: character info, inventory.

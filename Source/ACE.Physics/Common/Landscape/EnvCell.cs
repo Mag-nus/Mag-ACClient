@@ -219,7 +219,7 @@ namespace ACE.Physics.Common
                 return;
 
             var portal = Portals[portalId];
-            var portalPoly = CellStructure.Portals[portalId];
+            var portalPoly = portalPolygons[portalId];
 
             foreach (var part in parts.Parts)
             {
@@ -450,6 +450,10 @@ namespace ACE.Physics.Common
             foreach (var stab in StaticObjectStabs)
             {
                 var staticObj = PhysicsObj.MakeObject(world, stab.Id, 0, false);
+
+                if (staticObj == null)
+                    continue;
+
                 staticObj.DatObject = true;
                 staticObj.AddObjToCell(this, stab.Frame.ToWorldFrame());
 

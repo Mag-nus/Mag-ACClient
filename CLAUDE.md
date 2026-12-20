@@ -40,6 +40,16 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 - The server's messages are handled on the thread that receives them, with the connection locked. Send only through `ClientSession`, and never wait in a handler: `docs/ACE.Networking.md`, under "Client code", says why.
 - Client code goes in `Source/Mag-ACClient.Core/` (namespace `Mag_ACClient.Core`): the session in `Networking/`, what moves the character in `Movement/`.
 
+## The graphical client
+
+- What a screen shows of the game (heritages, skills, towns, costs) is read from the dat files at run time. None of it is kept in the repo.
+- A screen draws into a `DrawList`, and `World/` builds the world's view as a `WorldFrame`. Neither calls OpenGL, so both run in a test. Only `Rendering/GlRenderer`, `Rendering/WorldRenderer` and `ClientWindow` touch the graphics card, on the thread that owns the context.
+- The renderer keeps to what OpenGL ES 3.0 has.
+- A screen is laid out in units, not pixels. `ClientWindow.PixelsPerUnit` is the display's scale, and the fonts are drawn at that many pixels, so nothing is stretched.
+- Rules a screen enforces (credits, costs, the name's form, what the request carries) are retail's and live in `Source/Mag-ACClient.Core/Creation/`, for any client to use.
+- The console takes no command retail doesn't have. A typed line goes to `Chat.Submit`, and nothing catches it first: no `/quit`, `/logout` or `/script` as the terminal client has.
+- Keys are retail's: the dat's default keymap (`0x14000000`) says which action a key is, and the decompilation says what the action does.
+
 ## Docs
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
@@ -55,9 +65,11 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
-`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests` and `Source/Mag-ACClient-tui.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
+`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests`, `Source/Mag-ACClient-tui.Tests` and `Source/Mag-ACClient.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
+
+The graphical client's tests run its screens with no window and read what they write. `ScreenPictureTests` also draws each with OpenGL, off-screen, and is inconclusive without a display. Set `MAG_ACCLIENT_PICTURES=<folder>` to keep a PNG of each, and look at them after changing a screen. `LiveTests` there makes a character on a real server and deletes that same one: it takes the two variables above, and `MAG_ACCLIENT_LIVE_ACCOUNT_LINE=<n>` to pick the account. Run it only when the user has said to connect.
 
 To run the message readers, the object table, the trades or the character's movement over every capture in a folder of that collection, set `ACE_CAPTURE_SWEEP=<folder>` (and `ACE_CAPTURE_SWEEP_LIMIT=<files>` to cap it). Do it after changing a reader, the table, the trade or anything in `Movement/`. All of them take about 30 minutes for 120 captures. Run it from a copy of the test project's `bin` folder, beside a link to `resources`, if you want to build meanwhile.
 

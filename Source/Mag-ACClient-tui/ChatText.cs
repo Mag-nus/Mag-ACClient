@@ -7,43 +7,14 @@ using Mag_ACClient.Tui.Drawing;
 namespace Mag_ACClient.Tui
 {
     /// <summary>
-    /// Turns what the character hears into lines for the chat window.
-    /// The wording is this client's own: the retail client's is in the dat files, which this client doesn't read yet.
+    /// Turns what the character hears into lines for the chat window, in <see cref="ChatWording"/>'s words.
     /// The colors follow Holtburger's.
     /// </summary>
     internal static class ChatText
     {
         public static ChatLine From(ChatMessage chat, uint characterId)
         {
-            return new ChatLine(Word(chat, characterId), ColorOf(chat), KindOf(chat));
-        }
-
-        private static string Word(ChatMessage chat, uint characterId)
-        {
-            switch (chat.Kind)
-            {
-                case ChatKind.Speech:
-                    return chat.SenderId == characterId && characterId != 0 ? $"You say, \"{chat.Text}\"" : $"{chat.SenderName} says, \"{chat.Text}\"";
-
-                case ChatKind.Emote:
-                    return $"{chat.SenderName} {chat.Text}";
-
-                case ChatKind.Tell:
-                    return $"{chat.SenderName} tells you, \"{chat.Text}\"";
-
-                // The server sends the character's own words back with no name on them.
-                case ChatKind.Channel:
-                    return $"[{chat.Channel}] {(string.IsNullOrEmpty(chat.SenderName) ? "You" : chat.SenderName)} says, \"{chat.Text}\"";
-
-                case ChatKind.Room:
-                    return $"[{chat.RoomType}] {chat.SenderName} says, \"{chat.Text}\"";
-
-                case ChatKind.Error:
-                    return string.IsNullOrEmpty(chat.Text) ? $"{chat.Error.Error}" : chat.Text;
-
-                default:
-                    return chat.Text ?? string.Empty;
-            }
+            return new ChatLine(ChatWording.Of(chat, characterId), ColorOf(chat), KindOf(chat));
         }
 
         private static ChatLineKind KindOf(ChatMessage chat)

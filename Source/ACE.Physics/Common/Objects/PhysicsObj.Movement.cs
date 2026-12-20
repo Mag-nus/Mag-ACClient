@@ -504,6 +504,7 @@ namespace ACE.Physics.Common
             if (target == null)
                 return;
 
+            // a target that another object carries: the hold is on the carrier
             if (target.Parent != null)
                 target = target.Parent;
 
