@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using Mag_ACClient.Assets;
+
+namespace Mag_ACClient.UI
+{
+    public sealed partial class HudController
+    {
+        public void SetTalkFocus(HudChatTalkFocus focus)
+        {
+            if (focus == HudChatTalkFocus.TellSelected && (string.IsNullOrEmpty(TargetName) || !Social.IsWorldTargetPlayer))
+                focus = HudChatTalkFocus.Say;
+
+            ActiveTalkFocus = focus;
+            if (chatTargetMenuBtn != null)
+            {
+                var label = focus switch
+                {
+                    HudChatTalkFocus.TellSelected => "Tell",
+                    HudChatTalkFocus.Fellowship => "Fellow",
+                    HudChatTalkFocus.Patron => "Patron",
+                    HudChatTalkFocus.Monarch => "Monarch",
+                    HudChatTalkFocus.Vassals => "Vassals",
+                    HudChatTalkFocus.Allegiance => "Alleg",
+                    HudChatTalkFocus.General => "General",
+                    HudChatTalkFocus.Trade => "Trade",
+                    HudChatTalkFocus.Lfg => "LFG",
+                    HudChatTalkFocus.Roleplay => "RP",
+                    HudChatTalkFocus.Society => "Society",
+                    HudChatTalkFocus.Olthoi => "Olthoi",
+                    _ => "Chat"
+                };
+                chatTargetMenuBtn.Text = label;
+                foreach (var child in chatTargetMenuBtn.Children)
+                    if (!string.IsNullOrEmpty(child.Text))
+                    {
+                        child.Text = label;
+                        break;
+                    }
+            }
+        }
+
+        public void ToggleTalkFocusDropdown()
+        {
+            if (chatTargetMenuBtn == null)
+                return;
+
+            if (activeDropdown != null && ReferenceEquals(activeDropdown.Anchor, chatTargetMenuBtn))
+            {
+                CloseDropdown();
+                return;
+            }
+
+            var hasPlayerTarget = !string.IsNullOrEmpty(TargetName) && Social.IsWorldTargetPlayer;
+            var entries = new List<DropdownEntry>(14)
+            {
+                new("Chat (Say)", string.Empty, (int)HudChatTalkFocus.Say, ActiveTalkFocus == HudChatTalkFocus.Say)
+            };
+            if (hasPlayerTarget)
+                entries.Add(new DropdownEntry($"Tell {TargetName}", string.Empty, (int)HudChatTalkFocus.TellSelected, ActiveTalkFocus == HudChatTalkFocus.TellSelected));
+            if (Social.InFellowship)
+                entries.Add(new DropdownEntry("Fellowship", string.Empty, (int)HudChatTalkFocus.Fellowship, ActiveTalkFocus == HudChatTalkFocus.Fellowship));
+            if (Social.Patron.HasValue)
+                entries.Add(new DropdownEntry("Patron", string.Empty, (int)HudChatTalkFocus.Patron, ActiveTalkFocus == HudChatTalkFocus.Patron));
+            if (Social.Monarch.HasValue)
+                entries.Add(new DropdownEntry("Monarch", string.Empty, (int)HudChatTalkFocus.Monarch, ActiveTalkFocus == HudChatTalkFocus.Monarch));
+            if (Social.Vassals.Count > 0)
+                entries.Add(new DropdownEntry("Vassals", string.Empty, (int)HudChatTalkFocus.Vassals, ActiveTalkFocus == HudChatTalkFocus.Vassals));
+            if (Social.HasAllegiance)
+                entries.Add(new DropdownEntry("Allegiance", string.Empty, (int)HudChatTalkFocus.Allegiance, ActiveTalkFocus == HudChatTalkFocus.Allegiance));
+
+            entries.Add(new DropdownEntry("General", string.Empty, (int)HudChatTalkFocus.General, ActiveTalkFocus == HudChatTalkFocus.General));
+            entries.Add(new DropdownEntry("Trade", string.Empty, (int)HudChatTalkFocus.Trade, ActiveTalkFocus == HudChatTalkFocus.Trade));
+            entries.Add(new DropdownEntry("LFG", string.Empty, (int)HudChatTalkFocus.Lfg, ActiveTalkFocus == HudChatTalkFocus.Lfg));
+            entries.Add(new DropdownEntry("Roleplay", string.Empty, (int)HudChatTalkFocus.Roleplay, ActiveTalkFocus == HudChatTalkFocus.Roleplay));
+            entries.Add(new DropdownEntry("Society", string.Empty, (int)HudChatTalkFocus.Society, ActiveTalkFocus == HudChatTalkFocus.Society));
+            if (IsPlayerOlthoi)
+                entries.Add(new DropdownEntry("Olthoi", string.Empty, (int)HudChatTalkFocus.Olthoi, ActiveTalkFocus == HudChatTalkFocus.Olthoi));
+            if (hasPlayerTarget)
+                entries.Add(new DropdownEntry($"Squelch {TargetName}", string.Empty, 100, false));
+
+            OpenDropdown(new ActiveDropdownState
+            {
+                Anchor = chatTargetMenuBtn,
+                Entries = entries,
+                OnSelected = tag =>
+                {
+                    if (tag == 100 && !string.IsNullOrEmpty(TargetName))
+                        TalkFocusSquelchToggled?.Invoke(TargetName);
+                    else if (tag >= 1 && tag <= 13)
+                        SetTalkFocus((HudChatTalkFocus)tag);
+                },
+                RowHeight = 18,
+                MaxVisibleRows = 10,
+                BgColor = new UiColor(26, 22, 18, 245),
+                HoverBgColor = new UiColor(72, 58, 36, 245),
+                BorderColor = new UiColor(132, 106, 62, 255),
+                TextColor = UiColor.White,
+                OutlineColor = UiColor.Black,
+                FontId = DefaultFontId
+            });
+        }
+
+        public void SyncChatOptionsToManager()
+        {
+            for (var i = 0; i < ChatManager.TabCount && i < Options.SavedChatFilters.Length; i++)
+                Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.SavedChatFilters[i]);
+        }
+
+        public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast, string senderName = null)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            if ((int)type == ChatManager.TransientNoticeChannel)
+            {
+                var (clean, _) = ChatManager.ParseMarkup(text);
+                // Retail EoR 11.6096 gmSpewBoxUI::Update forces spew-box text to opaque yellow (255, 255, 0, 255).
+                AddScreenNotice(clean, new UiColor(255, 255, 0, 255));
+                return;
+            }
+
+            Chat.AddMessage(text, type, color, senderName);
+            chatLinesCompat.Clear();
+            foreach (var entry in Chat.Tabs[0].Lines)
+                chatLinesCompat.Add((entry.Text, entry.Color));
+        }
+
+        public void ToggleChatMaximize()
+        {
+            if (chatPanel == null)
+                return;
+
+            const int ExpandedHeight = 260;
+            if (!chatMaximized)
+            {
+                chatSavedY = chatPanel.AuthoredY;
+                chatSavedHeight = chatPanel.AuthoredHeight;
+                chatMaximized = true;
+                var newH = Math.Max(ExpandedHeight, chatSavedHeight);
+                var deltaH = newH - chatSavedHeight;
+                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, newH);
+
+                // Retail gmMainChatUI::OnMaximizeButton grows down only when in upper half with room; otherwise shifts up clamped to viewport.
+                var growDown = chatPanel.Bounds.Y + newH < viewportHeight && chatPanel.Bounds.Y < viewportHeight / 2;
+                if (!growDown)
+                    chatPanel.AuthoredY = Math.Max(0, chatSavedY - deltaH);
+            }
+            else
+            {
+                chatMaximized = false;
+                var restoreH = chatSavedHeight > 0 ? chatSavedHeight : 100;
+                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, restoreH);
+                chatPanel.AuthoredY = chatSavedY;
+            }
+
+            if (chatMaximizeBtn != null)
+            {
+                var state = chatMaximized ? ChatMaximizeStateExpanded : ChatMaximizeStateRestored;
+                if (chatMaximizeBtn.HasState(state))
+                    chatMaximizeBtn.SetState(state);
+            }
+            Layout(viewportWidth, viewportHeight);
+        }
+
+        public bool HandleChatKey(ChatEditKey key)
+        {
+            if (HasActiveConfirmation)
+            {
+                if (key == ChatEditKey.Enter)
+                    RespondToConfirmation(true);
+                else if (key == ChatEditKey.Escape)
+                    RespondToConfirmation(false);
+                return true;
+            }
+
+            if (HasOpenDropdown)
+            {
+                if (key == ChatEditKey.Escape)
+                {
+                    CloseDropdown();
+                    return true;
+                }
+                if (key == ChatEditKey.Up || key == ChatEditKey.Down)
+                {
+                    var count = activeDropdown.Entries.Count;
+                    if (count > 0)
+                    {
+                        var cur = activeDropdown.HoveredIndex >= 0
+                            ? activeDropdown.HoveredIndex
+                            : activeDropdown.Entries.FindIndex(e => e.Selected);
+                        var delta = key == ChatEditKey.Up ? -1 : 1;
+                        var next = cur < 0 ? (delta > 0 ? 0 : count - 1) : ((cur + delta) % count + count) % count;
+                        activeDropdown.HoveredIndex = next;
+                        if (next < activeDropdown.ScrollOffset)
+                            activeDropdown.ScrollOffset = next;
+                        else if (next >= activeDropdown.ScrollOffset + activeDropdown.MaxVisibleRows)
+                            activeDropdown.ScrollOffset = next - activeDropdown.MaxVisibleRows + 1;
+                    }
+                    return true;
+                }
+                if (key == ChatEditKey.Enter)
+                {
+                    var idx = activeDropdown.HoveredIndex >= 0
+                        ? activeDropdown.HoveredIndex
+                        : activeDropdown.Entries.FindIndex(e => e.Selected);
+                    if (idx >= 0 && idx < activeDropdown.Entries.Count)
+                    {
+                        var value = activeDropdown.Entries[idx].Tag;
+                        var cb = activeDropdown.OnSelected;
+                        CloseDropdown();
+                        cb?.Invoke(value);
+                    }
+                    else
+                        CloseDropdown();
+                    return true;
+                }
+            }
+
+            if (Barber.IsOpen && key == ChatEditKey.Escape)
+            {
+                CloseBarberModal(notifyCancelled: true);
+                return true;
+            }
+
+            if (socialFocusedInput != 0)
+            {
+                if (key == ChatEditKey.Enter)
+                    HandleSocialInputChar('\r');
+                else if (key == ChatEditKey.Escape)
+                    HandleSocialInputChar('\x1B');
+                else if (key == ChatEditKey.Backspace)
+                    HandleSocialInputChar('\b');
+                return true;
+            }
+
+            if (journalFocusedInput != 0)
+            {
+                if (key == ChatEditKey.Enter)
+                    HandleJournalInputChar('\r');
+                else if (key == ChatEditKey.Escape)
+                    HandleJournalInputChar('\x1B');
+                else if (key == ChatEditKey.Backspace)
+                    HandleJournalInputChar('\b');
+                return true;
+            }
+
+            if (StackSplitFocused)
+            {
+                if (key == ChatEditKey.Enter)
+                    CommitStackSplitIfEditing();
+                else if (key == ChatEditKey.Escape)
+                {
+                    StackSplitFocused = false;
+                    stackSplitReplaceOnType = false;
+                }
+                else if (key == ChatEditKey.Backspace)
+                {
+                    if (stackSplitReplaceOnType)
+                    {
+                        stackSplitEditText = string.Empty;
+                        stackSplitReplaceOnType = false;
+                    }
+                    else if (stackSplitEditText.Length > 0)
+                        stackSplitEditText = stackSplitEditText.Substring(0, stackSplitEditText.Length - 1);
+                }
+                return true;
+            }
+
+            if (InscriptionFocused)
+            {
+                if (key == ChatEditKey.Enter)
+                {
+                    CommitInscriptionIfChanged();
+                    InscriptionFocused = false;
+                }
+                else if (key == ChatEditKey.Escape)
+                {
+                    inscriptionEditText = CurrentExamine?.Inscription ?? string.Empty;
+                    InscriptionFocused = false;
+                }
+                else if (key == ChatEditKey.Backspace && inscriptionEditText.Length > 0)
+                    inscriptionEditText = inscriptionEditText.Substring(0, inscriptionEditText.Length - 1);
+                return true;
+            }
+
+            if (BookEditFocused && Book.IsOpen && Book.CanEditCurrentPage)
+            {
+                if (key == ChatEditKey.Escape)
+                {
+                    CommitBookPageIfDirty();
+                    BookEditFocused = false;
+                }
+                else if (key == ChatEditKey.Enter && Book.EditText.Length < Book.MaxCharactersPerPage)
+                {
+                    Book.EditText += '\n';
+                    Book.Dirty = true;
+                }
+                else if (key == ChatEditKey.Backspace && Book.EditText.Length > 0)
+                {
+                    Book.EditText = Book.EditText.Substring(0, Book.EditText.Length - 1);
+                    Book.Dirty = true;
+                }
+                return true;
+            }
+
+            if (!ChatFocused)
+                return false;
+
+            switch (key)
+            {
+                case ChatEditKey.Enter:
+                    SubmitCurrentChatInput();
+                    return true;
+                case ChatEditKey.Escape:
+                    ChatFocused = false;
+                    return true;
+                case ChatEditKey.Backspace:
+                    Chat.Backspace();
+                    return true;
+                case ChatEditKey.Delete:
+                    Chat.Delete();
+                    return true;
+                case ChatEditKey.Left:
+                    Chat.MoveLeft();
+                    return true;
+                case ChatEditKey.Right:
+                    Chat.MoveRight();
+                    return true;
+                case ChatEditKey.Home:
+                    Chat.MoveHome();
+                    return true;
+                case ChatEditKey.End:
+                    Chat.MoveEnd();
+                    return true;
+                case ChatEditKey.Up:
+                    Chat.HistoryUp();
+                    return true;
+                case ChatEditKey.Down:
+                    Chat.HistoryDown();
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private void SubmitCurrentChatInput()
+        {
+            var submitted = Chat.Submit();
+            ChatFocused = StayInChatMode;
+            if (!string.IsNullOrWhiteSpace(submitted))
+            {
+                if (LocalEchoSubmittedChat)
+                    AddChatMessage("> " + submitted, ChatManager.GetChannelColor(ChatMessageType.OutgoingTell), ChatMessageType.OutgoingTell);
+                ChatSubmitted?.Invoke(submitted);
+            }
+        }
+
+        private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
+        {
+            visibleTellLinks.Clear();
+
+            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
+            if (font == null)
+                return;
+
+            var activeTab = Chat.ActiveTab;
+            var lineH = Math.Max(12, font.LineHeight);
+            var logTop = el.Bounds.Y + 2;
+            var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
+            if (chatScrollEl != null)
+            {
+                var visibleLines = Math.Max(1, availableH / lineH);
+                var maxScroll = Math.Max(0, activeTab.Lines.Count - visibleLines);
+                var thumbPos = Math.Clamp(maxScroll - activeTab.ScrollOffset, 0, maxScroll);
+                UiElement.SyncVerticalScrollbarThumb(chatScrollEl, thumbPos, maxScroll, visibleLines);
+            }
+            if (activeTab.Lines.Count == 0)
+                return;
+
+            var maxW = Math.Max(0, el.Bounds.Width - 8);
+            var end = Math.Max(0, activeTab.Lines.Count - activeTab.ScrollOffset);
+
+            // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
+            visibleChatScratch.Clear();
+            var usedH = 0;
+            for (var i = end - 1; i >= 0; i--)
+            {
+                var entry = activeTab.Lines[i];
+                var h = Math.Max(lineH, font.Measure(entry.Text, maxW).Height);
+                if (visibleChatScratch.Count > 0 && usedH + h > availableH)
+                    break;
+                visibleChatScratch.Add((entry, h));
+                usedH += h;
+            }
+
+            var y = logTop;
+            var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, Math.Max(0, el.Bounds.Bottom - logTop)));
+            for (var i = visibleChatScratch.Count - 1; i >= 0; i--)
+            {
+                var (entry, h) = visibleChatScratch[i];
+                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip);
+                if (!string.IsNullOrEmpty(entry.TellTarget))
+                {
+                    var clippedLink = new UiRect(el.Bounds.X + 4, y, maxW, h).Intersect(logClip);
+                    if (!clippedLink.IsEmpty)
+                        visibleTellLinks.Add((clippedLink, entry.TellTarget));
+                }
+                y += h;
+            }
+        }
+    }
+}

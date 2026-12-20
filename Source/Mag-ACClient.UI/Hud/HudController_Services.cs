@@ -1,0 +1,512 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using Mag_ACClient.Assets;
+
+namespace Mag_ACClient.UI
+{
+    public sealed partial class HudController
+    {
+        public void OpenSalvagePanel(uint toolId, string toolName = "Ust")
+        {
+            if (toolId == 0)
+                return;
+
+            Slumlord.Close();
+            Salvage.Open(toolId, toolName);
+            SyncGroundContainerElements();
+        }
+
+        public void CloseSalvagePanel(bool notify = false)
+        {
+            if (!Salvage.IsOpen)
+                return;
+
+            Salvage.Close();
+            SyncGroundContainerElements();
+            if (notify)
+                SalvageClosed?.Invoke();
+        }
+
+        public void CloseSlumlordPanel(bool notify = false)
+        {
+            if (!Slumlord.IsOpen)
+                return;
+
+            Slumlord.Close();
+            SyncGroundContainerElements();
+            if (notify)
+                SlumlordClosed?.Invoke();
+        }
+
+        public void CloseBarberModal(bool notifyCancelled = false)
+        {
+            if (!Barber.IsOpen)
+                return;
+
+            Barber.Close();
+            draggingBarberShade = false;
+            barberRotateDir = 0;
+            if (barberModalPanel != null)
+                barberModalPanel.Visible = false;
+            if (notifyCancelled)
+                BarberCancelled?.Invoke();
+        }
+
+        private void BindSalvageElements(UiElement page)
+        {
+            salvageItemsListEl = page.FindById(SalvageItemsListId);
+            salvageScrollEl = page.FindById(SalvageScrollId);
+            salvageBtnEl = page.FindById(SalvageButtonId);
+            salvageWarningTextEl = page.FindById(SalvageWarningTextId);
+            var closeBtn = page.FindById(SalvageCloseBtnId);
+
+            if (salvageItemsListEl != null)
+                salvageItemsListEl.Scrolled = (_, delta) =>
+                {
+                    var max = Math.Max(0, Salvage.Items.Count - Math.Max(1, salvageItemsListEl.Children.Count));
+                    Salvage.ScrollOffset = Math.Clamp(Salvage.ScrollOffset - delta, 0, max);
+                };
+
+            BindScrollbarArrows(
+                salvageScrollEl,
+                () => Salvage.ScrollOffset = Math.Max(0, Salvage.ScrollOffset - 1),
+                () =>
+                {
+                    var visible = Math.Max(1, salvageItemsListEl?.Children.Count ?? 1);
+                    Salvage.ScrollOffset = Math.Min(Math.Max(0, Salvage.Items.Count - visible), Salvage.ScrollOffset + 1);
+                });
+
+            if (salvageBtnEl != null)
+                salvageBtnEl.Clicked = _ => ExecuteSalvageAction();
+
+            if (closeBtn != null)
+                closeBtn.Clicked = _ => CloseSalvagePanel(notify: true);
+        }
+
+        private void ExecuteSalvageAction()
+        {
+            if (!Salvage.CanSalvage)
+                return;
+
+            var toolId = Salvage.ToolId;
+            var ids = new List<uint>(Salvage.Items.Count);
+            for (var i = 0; i < Salvage.Items.Count; i++)
+                ids.Add(Salvage.Items[i].ObjectId);
+
+            Salvage.ClearItems();
+            SalvageRequested?.Invoke(toolId, ids);
+        }
+
+        private void SyncSalvageElements()
+        {
+            if (salvageWarningTextEl != null)
+                salvageWarningTextEl.Text = Salvage.FormatHeaderText();
+
+            if (salvageBtnEl != null)
+            {
+                salvageBtnEl.Enabled = Salvage.CanSalvage;
+                var state = Salvage.CanSalvage ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (salvageBtnEl.HasState(state))
+                    salvageBtnEl.SetState(state);
+            }
+
+            if (salvageItemsListEl != null && salvageItemsListEl.Children.Count > 0)
+            {
+                var maxScroll = Math.Max(0, Salvage.Items.Count - salvageItemsListEl.Children.Count);
+                Salvage.ScrollOffset = Math.Clamp(Salvage.ScrollOffset, 0, maxScroll);
+                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
+                {
+                    var slot = salvageItemsListEl.Children[i];
+                    var idx = Salvage.ScrollOffset + i;
+                    if (idx < Salvage.Items.Count)
+                    {
+                        var item = Salvage.Items[idx];
+                        UiElement.SetItemSlotContent(
+                            slot,
+                            ResolveIcon(item.Icon),
+                            stackCount: item.StackCount,
+                            tooltip: item.Name);
+                    }
+                    else
+                        UiElement.SetItemSlotContent(slot, 0);
+                }
+            }
+        }
+
+        private void DrawHouseSummaryList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null)
+                return;
+
+            var nowUnix = CurrentUnixSeconds > 0 ? CurrentUnixSeconds : DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var lines = House.BuildSummaryLines(nowUnix);
+            var lineH = Math.Max(14, font.LineHeight + 2);
+            var maxW = Math.Max(40, el.Bounds.Width - 12);
+            var visibleLines = Math.Max(1, (el.Bounds.Height - 8) / lineH);
+            var maxScroll = Math.Max(0, lines.Count - visibleLines);
+            houseScrollOffset = Math.Clamp(houseScrollOffset, 0, maxScroll);
+
+            var y = el.Bounds.Y + 4;
+            for (var i = houseScrollOffset; i < lines.Count && y < el.Bounds.Bottom - 4; i++)
+            {
+                var text = lines[i];
+                if (string.IsNullOrEmpty(text))
+                {
+                    y += lineH / 2;
+                    continue;
+                }
+                var color = text.StartsWith("Maintenance Status: Payment due", StringComparison.Ordinal)
+                    ? new UiColor(255, 130, 110, 255)
+                    : text.EndsWith(':')
+                        ? new UiColor(245, 220, 145, 255)
+                        : UiColor.White;
+                font.EmitText(list, text, el.Bounds.X + 6, y, maxW, color, UiColor.Black, clip);
+                var h = Math.Max(lineH, font.Measure(text, maxW).Height + 2);
+                y += h;
+            }
+        }
+
+        private void BindSlumlordElements(UiElement page)
+        {
+            slumlordBuyTabBtn = page.FindById(SlumlordBuyTabId);
+            slumlordMaintTabBtn = page.FindById(SlumlordMaintTabId);
+            slumlordBuyPageEl = page.FindById(SlumlordBuyPageId);
+            slumlordBuyReqEl = page.FindById(SlumlordBuyReqTextId);
+            slumlordBuyOwnerEl = page.FindById(SlumlordBuyOwnerId);
+            slumlordBuyBtnEl = page.FindById(SlumlordBuyBtnId);
+            slumlordBuyListEl = page.FindById(SlumlordBuyListId);
+            slumlordBuyScrollEl = page.FindById(SlumlordBuyScrollId);
+            slumlordMaintPageEl = page.FindById(SlumlordMaintPageId);
+            slumlordMaintReqEl = page.FindById(SlumlordMaintReqTextId);
+            slumlordMaintOwnerEl = page.FindById(SlumlordMaintOwnerId);
+            slumlordMaintBtnEl = page.FindById(SlumlordMaintBtnId);
+            slumlordMaintListEl = page.FindById(SlumlordMaintListId);
+            slumlordMaintScrollEl = page.FindById(SlumlordMaintScrollId);
+            var closeBtn = page.FindById(SlumlordCloseBtnId);
+
+            if (slumlordBuyTabBtn != null)
+                slumlordBuyTabBtn.Clicked = _ => Slumlord.ActiveTab = 0;
+            if (slumlordMaintTabBtn != null)
+                slumlordMaintTabBtn.Clicked = _ => Slumlord.ActiveTab = 1;
+            if (slumlordBuyBtnEl != null)
+                slumlordBuyBtnEl.Clicked = _ => ExecuteSlumlordBuy();
+            if (slumlordMaintBtnEl != null)
+                slumlordMaintBtnEl.Clicked = _ => ExecuteSlumlordRent();
+            if (closeBtn != null)
+                closeBtn.Clicked = _ => CloseSlumlordPanel(notify: true);
+
+            if (slumlordBuyListEl != null)
+                slumlordBuyListEl.Scrolled = (_, delta) =>
+                {
+                    var max = Math.Max(0, Slumlord.BuyStagedItems.Count - Math.Max(1, slumlordBuyListEl.Children.Count));
+                    Slumlord.BuyScrollOffset = Math.Clamp(Slumlord.BuyScrollOffset - delta, 0, max);
+                };
+            if (slumlordMaintListEl != null)
+                slumlordMaintListEl.Scrolled = (_, delta) =>
+                {
+                    var max = Math.Max(0, Slumlord.RentStagedItems.Count - Math.Max(1, slumlordMaintListEl.Children.Count));
+                    Slumlord.RentScrollOffset = Math.Clamp(Slumlord.RentScrollOffset - delta, 0, max);
+                };
+
+            BindScrollbarArrows(
+                slumlordBuyScrollEl,
+                () => Slumlord.BuyScrollOffset = Math.Max(0, Slumlord.BuyScrollOffset - 1),
+                () => Slumlord.BuyScrollOffset = Math.Min(Math.Max(0, Slumlord.BuyStagedItems.Count - Math.Max(1, slumlordBuyListEl?.Children.Count ?? 1)), Slumlord.BuyScrollOffset + 1));
+            BindScrollbarArrows(
+                slumlordMaintScrollEl,
+                () => Slumlord.RentScrollOffset = Math.Max(0, Slumlord.RentScrollOffset - 1),
+                () => Slumlord.RentScrollOffset = Math.Min(Math.Max(0, Slumlord.RentStagedItems.Count - Math.Max(1, slumlordMaintListEl?.Children.Count ?? 1)), Slumlord.RentScrollOffset + 1));
+        }
+
+        private void ExecuteSlumlordBuy()
+        {
+            if (!Slumlord.IsBuyEnabled())
+                return;
+
+            var slumlordId = Slumlord.SlumlordId;
+            var ids = new List<uint>(Slumlord.BuyStagedItems.Count);
+            for (var i = 0; i < Slumlord.BuyStagedItems.Count; i++)
+                ids.Add(Slumlord.BuyStagedItems[i].ObjectId);
+
+            if (!Slumlord.IsApartment)
+            {
+                ShowLocalConfirmation(
+                    "Purchasing this house starts a 30-day cooldown before you can purchase another landscape dwelling. Continue?",
+                    accepted =>
+                    {
+                        if (!accepted || !Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
+                            return;
+                        Slumlord.BuyStagedItems.Clear();
+                        SlumlordBuyRequested?.Invoke(slumlordId, ids);
+                    });
+                return;
+            }
+
+            Slumlord.BuyStagedItems.Clear();
+            SlumlordBuyRequested?.Invoke(slumlordId, ids);
+        }
+
+        private void ExecuteSlumlordRent()
+        {
+            if (!Slumlord.IsRentEnabled())
+                return;
+
+            var slumlordId = Slumlord.SlumlordId;
+            var ids = new List<uint>(Slumlord.RentStagedItems.Count);
+            for (var i = 0; i < Slumlord.RentStagedItems.Count; i++)
+                ids.Add(Slumlord.RentStagedItems[i].ObjectId);
+
+            var isProxyRent = Slumlord.OwnerId != 0 && MainPackId != 0 && Slumlord.OwnerId != MainPackId;
+            if (isProxyRent)
+            {
+                var owner = string.IsNullOrWhiteSpace(Slumlord.OwnerName) ? "another player" : Slumlord.OwnerName;
+                ShowLocalConfirmation(
+                    $"You are about to pay maintenance for {owner}'s house. Continue?",
+                    accepted =>
+                    {
+                        if (!accepted || !Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
+                            return;
+                        Slumlord.RentStagedItems.Clear();
+                        SlumlordRentRequested?.Invoke(slumlordId, ids);
+                    });
+                return;
+            }
+
+            Slumlord.RentStagedItems.Clear();
+            SlumlordRentRequested?.Invoke(slumlordId, ids);
+        }
+
+        private void SyncSlumlordElements()
+        {
+            var isBuy = Slumlord.ActiveTab == 0;
+            if (slumlordBuyPageEl != null)
+                slumlordBuyPageEl.Visible = isBuy;
+            if (slumlordMaintPageEl != null)
+                slumlordMaintPageEl.Visible = !isBuy;
+            SyncButtonSelected(slumlordBuyTabBtn, isBuy);
+            SyncButtonSelected(slumlordMaintTabBtn, !isBuy);
+
+            var ownerText = Slumlord.FormatOwnerText();
+            if (slumlordBuyOwnerEl != null)
+                slumlordBuyOwnerEl.Text = ownerText;
+            if (slumlordMaintOwnerEl != null)
+                slumlordMaintOwnerEl.Text = ownerText;
+
+            if (slumlordBuyReqEl != null)
+                slumlordBuyReqEl.Text = Slumlord.FormatRequirementsText(buyTab: true);
+            if (slumlordMaintReqEl != null)
+                slumlordMaintReqEl.Text = Slumlord.FormatRequirementsText(buyTab: false);
+
+            var buyEnabled = Slumlord.IsBuyEnabled();
+            if (slumlordBuyBtnEl != null)
+            {
+                slumlordBuyBtnEl.Enabled = buyEnabled;
+                var state = buyEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (slumlordBuyBtnEl.HasState(state))
+                    slumlordBuyBtnEl.SetState(state);
+            }
+
+            var rentEnabled = Slumlord.IsRentEnabled();
+            if (slumlordMaintBtnEl != null)
+            {
+                slumlordMaintBtnEl.Enabled = rentEnabled;
+                var state = rentEnabled ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (slumlordMaintBtnEl.HasState(state))
+                    slumlordMaintBtnEl.SetState(state);
+            }
+
+            SyncHorizontalStagedList(slumlordBuyListEl, Slumlord.BuyStagedItems, Slumlord.BuyScrollOffset);
+            SyncHorizontalStagedList(slumlordMaintListEl, Slumlord.RentStagedItems, Slumlord.RentScrollOffset);
+        }
+
+        private void SyncHorizontalStagedList(UiElement listEl, List<HudItemEntry> items, int scrollOffset)
+        {
+            if (listEl == null || listEl.Children.Count == 0)
+                return;
+
+            var clampedScroll = Math.Clamp(scrollOffset, 0, Math.Max(0, items.Count - listEl.Children.Count));
+            for (var i = 0; i < listEl.Children.Count; i++)
+            {
+                var slot = listEl.Children[i];
+                var idx = clampedScroll + i;
+                if (idx < items.Count)
+                {
+                    var item = items[idx];
+                    UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), stackCount: item.StackCount, tooltip: item.Name);
+                }
+                else
+                    UiElement.SetItemSlotContent(slot, 0);
+            }
+        }
+
+        private void BindBarberModalElements(UiElement modal)
+        {
+            barberViewportEl = modal.FindById(BarberViewportElementId);
+            if (barberViewportEl != null)
+                barberViewportEl.CustomDraw = (el, list, clip) => list.AddViewport(BarberViewportElementId, el.Bounds, clip);
+
+            barberRotateCwBtn = modal.FindById(BarberRotateCwId);
+            barberRotateCcwBtn = modal.FindById(BarberRotateCcwId);
+
+            uint[] spinnerIds = { BarberHairSpinId, BarberEyesSpinId, BarberNoseSpinId, BarberMouthSpinId, BarberSkinSpinId };
+            for (var i = 0; i < spinnerIds.Length; i++)
+            {
+                var category = i;
+                var spinner = modal.FindById(spinnerIds[i]);
+                barberSpinners[i] = spinner;
+                if (spinner == null)
+                    continue;
+
+                spinner.Clicked = _ => Barber.ActiveCategory = category;
+                var left = spinner.FindById(BarberSpinLeftId);
+                var right = spinner.FindById(BarberSpinRightId);
+                if (category == HudBarberState.CategorySkin)
+                {
+                    if (left != null)
+                        left.Visible = false;
+                    if (right != null)
+                        right.Visible = false;
+                }
+                else
+                {
+                    if (left != null)
+                        left.Clicked = _ => Barber.CycleCategory(category, -1);
+                    if (right != null)
+                        right.Clicked = _ => Barber.CycleCategory(category, 1);
+                }
+            }
+
+            barberColorWheelEl = modal.FindById(BarberColorWheelId);
+            if (barberColorWheelEl != null)
+            {
+                for (var i = 0; i < BarberColorSpotIds.Length; i++)
+                {
+                    var spotIdx = i;
+                    var spot = barberColorWheelEl.FindById(BarberColorSpotIds[i]);
+                    barberColorSpots[i] = spot;
+                    if (spot != null)
+                    {
+                        spot.Clicked = _ => Barber.SelectColorSpot(spotIdx);
+                        spot.CustomDraw = (el, list, clip) =>
+                        {
+                            if (el.Bounds.Width < 10 || el.Bounds.Height < 10)
+                                return;
+                            var color = Barber.GetSwatchColor(spotIdx);
+                            if (color.A == 0)
+                                return;
+                            var size = Math.Max(6, Math.Min(el.Bounds.Width, el.Bounds.Height) - 16);
+                            var sx = el.Bounds.X + (el.Bounds.Width - size) / 2;
+                            var sy = el.Bounds.Y + (el.Bounds.Height - size) / 2;
+                            list.AddSolid(new UiRect(sx, sy, size, size), color, clip);
+                        };
+                    }
+                    barberColorArrows[i] = barberColorWheelEl.FindById(BarberColorArrowIds[i]);
+                }
+                barberShadeScrollEl = barberColorWheelEl.FindById(BarberShadeScrollId);
+            }
+
+            barberOption1Btn = modal.FindById(BarberOption1Id);
+            if (barberOption1Btn != null)
+                barberOption1Btn.Clicked = _ => Barber.ToggleOption1();
+            var opt2 = modal.FindById(BarberOption2Id);
+            if (opt2 != null)
+                opt2.Visible = false;
+            var opt3 = modal.FindById(BarberOption3Id);
+            if (opt3 != null)
+                opt3.Visible = false;
+
+            var applyBtn = modal.FindById(BarberApplyBtnId);
+            if (applyBtn != null)
+                applyBtn.Clicked = _ =>
+                {
+                    if (!Barber.IsOpen)
+                        return;
+                    var finish = Barber.BuildFinishData();
+                    CloseBarberModal(notifyCancelled: false);
+                    BarberApplied?.Invoke(finish);
+                };
+
+            var cancelBtn = modal.FindById(BarberCancelBtnId);
+            if (cancelBtn != null)
+                cancelBtn.Clicked = _ => CloseBarberModal(notifyCancelled: true);
+        }
+
+        private void UpdateBarberShadeFromY(int y)
+        {
+            if (barberShadeScrollEl == null || barberShadeScrollEl.Bounds.Height <= 0)
+                return;
+
+            var frac = 1.0 - Math.Clamp((y - barberShadeScrollEl.Bounds.Y) / (double)barberShadeScrollEl.Bounds.Height, 0.0, 1.0);
+            Barber.SetShade(frac);
+        }
+
+        private void SyncBarberModal()
+        {
+            if (barberModalPanel == null)
+                return;
+
+            barberModalPanel.Visible = Barber.IsOpen;
+            if (!Barber.IsOpen)
+                return;
+
+            if (barberSpinners[HudBarberState.CategoryNose] != null)
+                barberSpinners[HudBarberState.CategoryNose].Visible = Barber.ShowNoseAndMouth;
+            if (barberSpinners[HudBarberState.CategoryMouth] != null)
+                barberSpinners[HudBarberState.CategoryMouth].Visible = Barber.ShowNoseAndMouth;
+            if (barberSpinners[HudBarberState.CategoryEyes] is UiElement eyesSpin)
+            {
+                var left = eyesSpin.FindById(BarberSpinLeftId);
+                var right = eyesSpin.FindById(BarberSpinRightId);
+                if (left != null)
+                    left.Visible = Barber.ShowEyesArrows;
+                if (right != null)
+                    right.Visible = Barber.ShowEyesArrows;
+            }
+
+            for (var i = 0; i < barberSpinners.Length; i++)
+                if (barberSpinners[i] != null)
+                    SyncButtonSelected(barberSpinners[i], Barber.ActiveCategory == i);
+
+            var activeColorCount = Barber.ActiveColorCount;
+            var activeColorIdx = Barber.ActiveColorIndex;
+            for (var i = 0; i < barberColorSpots.Length; i++)
+            {
+                if (barberColorSpots[i] != null)
+                    barberColorSpots[i].Visible = i < activeColorCount;
+                if (barberColorArrows[i] != null)
+                    barberColorArrows[i].Visible = i < activeColorCount && i == activeColorIdx;
+            }
+
+            if (barberShadeScrollEl != null)
+            {
+                barberShadeScrollEl.Visible = Barber.ShowShadeSlider;
+                var thumb = barberShadeScrollEl.FindById(0x00000001u);
+                if (thumb != null)
+                {
+                    var frac = (float)Math.Clamp(1.0 - Barber.ActiveShade, 0.0, 1.0);
+                    var travel = Math.Max(0, barberShadeScrollEl.AuthoredHeight - thumb.AuthoredHeight);
+                    thumb.AuthoredX = 0;
+                    thumb.AuthoredY = (int)MathF.Round(travel * frac);
+                }
+            }
+
+            if (barberOption1Btn != null)
+            {
+                barberOption1Btn.Visible = Barber.SupportsOption1;
+                if (Barber.SupportsOption1)
+                {
+                    if (!string.IsNullOrEmpty(Barber.Option1Label))
+                        barberOption1Btn.Text = Barber.Option1Label;
+                    SyncButtonSelected(barberOption1Btn, Barber.Option1);
+                }
+            }
+        }
+    }
+}

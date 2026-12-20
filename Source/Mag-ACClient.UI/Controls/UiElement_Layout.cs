@@ -1,0 +1,601 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
+
+namespace Mag_ACClient.UI
+{
+    public sealed partial class UiElement
+    {
+        /// <summary>
+        /// Instantiates retail empty <c>UiItemWidget</c> slot children from layout <c>0x21000037</c> for every
+        /// <c>UIElement_ItemList</c> (<c>0x10000031</c>) in this subtree (toolbar shortcuts, paperdoll slots, pack strips, backpack grid).
+        /// </summary>
+        public void PopulateItemListSlots()
+        {
+            if (Type == ItemListElementType && ItemSlotTemplateId != 0 && Children.Count == 0)
+            {
+                var probe = FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+                if (probe != null && probe.AuthoredWidth > 0 && probe.AuthoredHeight > 0)
+                {
+                    var slotW = probe.AuthoredWidth;
+                    var slotH = probe.AuthoredHeight;
+                    var cols = ItemListColumns > 0 ? ItemListColumns : Math.Max(1, AuthoredWidth / slotW);
+                    var rows = Math.Max(1, AuthoredHeight / slotH);
+                    var maxVisible = cols * rows;
+                    var count = ItemListSlotCount > 0 ? Math.Min(ItemListSlotCount, maxVisible) : maxVisible;
+                    ClipChildren = true;
+
+                    for (var i = 0; i < count; i++)
+                    {
+                        var slot = i == 0 ? probe : FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+                        if (slot == null)
+                            break;
+
+                        slot.AuthoredX = (i % cols) * slotW;
+                        slot.AuthoredY = (i / cols) * slotH;
+                        slot.LeftEdge = 0;
+                        slot.TopEdge = 0;
+                        slot.RightEdge = 0;
+                        slot.BottomEdge = 0;
+                        ResetItemSlotEmpty(slot);
+                        AddChild(slot);
+                    }
+                }
+                return;
+            }
+
+            foreach (var child in Children)
+                child.PopulateItemListSlots();
+        }
+
+        public static void MarkItemSlotDirty(UiElement slot)
+        {
+            if (slot != null)
+                slot.isItemSlotEmpty = false;
+        }
+
+        public static void ResetItemSlotEmpty(UiElement slot)
+        {
+            if (slot.isItemSlotEmpty)
+                return;
+
+            var icon = slot.FindById(ItemSlotIconChildId);
+            if (icon != null)
+            {
+                icon.ImageTextureId = 0;
+                icon.SetState(ItemSlotEmptyState);
+            }
+
+            HideChild(slot, ItemSlotCapacityBarId);
+            HideChild(slot, ItemSlotStructureBarId);
+            HideChild(slot, ItemSlotSelectedChildId);
+            HideChild(slot, ItemSlotOpenContainerId);
+            HideChild(slot, ItemSlotGhostId);
+            HideChild(slot, ItemSlotNumeralId);
+            HideChild(slot, ItemSlotDragAcceptId);
+            HideChild(slot, ItemSlotQuantityId);
+            HideItemSlotOverlays(slot);
+            var text = slot.FindById(ItemSlotTextId);
+            if (text != null)
+            {
+                text.Text = string.Empty;
+                text.Visible = false;
+            }
+            slot.TooltipText = null;
+            slot.isItemSlotEmpty = true;
+        }
+
+        private static void HideItemSlotOverlays(UiElement slot)
+        {
+            HideChild(slot, ItemSlotStatusOverlay1Id);
+            HideChild(slot, ItemSlotStatusOverlay2Id);
+            for (var id = ItemSlotCooldownFirstId; id <= ItemSlotCooldownLastId; id++)
+                HideChild(slot, id);
+        }
+
+        public static void SetItemSlotContent(
+            UiElement slot,
+            uint iconTextureId,
+            bool selected = false,
+            bool openContainer = false,
+            int stackCount = 0,
+            float? capacityFraction = null,
+            float? structureFraction = null,
+            bool ghosted = false,
+            int shortcutNumeral = 0,
+            uint dragAcceptState = 0,
+            string tooltip = null)
+        {
+            slot.isItemSlotEmpty = false;
+            var icon = slot.FindById(ItemSlotIconChildId);
+            if (icon != null)
+            {
+                icon.SetState(ItemSlotOccupiedState);
+                icon.ImageTextureId = iconTextureId;
+            }
+
+            SetSlotBar(slot, ItemSlotCapacityBarId, capacityFraction.HasValue && capacityFraction.Value > 0f, capacityFraction ?? 0f);
+            SetSlotBar(slot, ItemSlotStructureBarId, structureFraction.HasValue && structureFraction.Value < 1f, structureFraction ?? 1f);
+
+            var sel = slot.FindById(ItemSlotSelectedChildId);
+            if (sel != null)
+                sel.Visible = selected;
+            var open = slot.FindById(ItemSlotOpenContainerId);
+            if (open != null)
+                open.Visible = openContainer;
+            var ghost = slot.FindById(ItemSlotGhostId);
+            if (ghost != null)
+                ghost.Visible = ghosted;
+
+            var countText = stackCount > 1 ? stackCount.ToString() : string.Empty;
+            var textEl = slot.FindById(ItemSlotTextId);
+            if (textEl != null)
+            {
+                textEl.Text = countText;
+                textEl.Visible = stackCount > 1;
+            }
+            HideChild(slot, ItemSlotQuantityId);
+            HideItemSlotOverlays(slot);
+
+            var numeral = slot.FindById(ItemSlotNumeralId);
+            if (numeral != null)
+            {
+                numeral.Text = null;
+                if (shortcutNumeral > 0)
+                {
+                    var idx = shortcutNumeral - 1;
+                    var arr = numeral.ShortcutNumeralTextures;
+                    uint texId;
+                    if (arr != null && arr.Length > 0)
+                        texId = arr[Math.Min(idx, arr.Length - 1)];
+                    else
+                        texId = idx < 9 ? 0x060019EDu + (uint)idx : 0x060074D1u;
+                    numeral.ImageTextureId = texId;
+                    numeral.Visible = texId != 0;
+                }
+                else
+                    numeral.Visible = false;
+            }
+
+            var dragEl = slot.FindById(ItemSlotDragAcceptId);
+            if (dragEl != null)
+            {
+                if (dragAcceptState != 0 && dragAcceptState != DragAcceptStateNone)
+                {
+                    dragEl.Visible = true;
+                    if (dragEl.HasState(dragAcceptState))
+                        dragEl.SetState(dragAcceptState);
+                }
+                else
+                    dragEl.Visible = false;
+            }
+
+            slot.TooltipText = tooltip;
+        }
+
+        private static void SetSlotBar(UiElement slot, uint barId, bool visible, float fraction)
+        {
+            var bar = slot.FindById(barId);
+            if (bar == null)
+                return;
+
+            bar.Visible = visible;
+            if (!visible)
+                return;
+
+            var clamped = Math.Clamp(fraction, 0f, 1f);
+            bar.FillFraction = clamped;
+            var fill = bar.FindById(2u);
+            if (fill != null)
+                fill.FillFraction = clamped;
+        }
+
+        private static void HideChild(UiElement parent, uint id)
+        {
+            var el = parent.FindById(id);
+            if (el != null)
+                el.Visible = false;
+        }
+
+        /// <summary>
+        /// Resolves this element and its subtree for a parent rect resized from (<paramref name="origParentW"/>, <paramref name="origParentH"/>).
+        /// </summary>
+        public void Layout(UiRect parentBounds, int origParentW, int origParentH)
+        {
+            if (!Visible)
+                return;
+
+            var rel = UiAnchor.Resolve(
+                AuthoredX, AuthoredY, AuthoredWidth, AuthoredHeight,
+                LeftEdge, TopEdge, RightEdge, BottomEdge,
+                origParentW, origParentH,
+                parentBounds.Width, parentBounds.Height);
+            Bounds = new UiRect(parentBounds.X + rel.X, parentBounds.Y + rel.Y, rel.Width, rel.Height);
+
+            var childOrigW = AuthoredWidth > 0 ? AuthoredWidth : Bounds.Width;
+            var childOrigH = AuthoredHeight > 0 ? AuthoredHeight : Bounds.Height;
+            for (var i = 0; i < Children.Count; i++)
+                Children[i].Layout(Bounds, childOrigW, childOrigH);
+        }
+
+        /// <summary>
+        /// Returns the frontmost visible element under (<paramref name="x"/>, <paramref name="y"/>); lower ZLevel is frontmost (disabled controls still absorb hit-tests per retail).
+        /// </summary>
+        public UiElement HitTest(int x, int y)
+        {
+            if (!Visible)
+                return null;
+
+            if (ClipChildren && !Bounds.Contains(x, y))
+                return null;
+
+            // Hit-test in exact reverse of draw order so later equal-ZLevel siblings (drawn on top) receive clicks first.
+            var drawOrder = GetDrawOrderChildren();
+            for (var i = drawOrder.Count - 1; i >= 0; i--)
+            {
+                var hit = drawOrder[i].HitTest(x, y);
+                if (hit != null)
+                    return hit;
+            }
+
+            // Retail MouseHitTester::Recurse stops on m_bIsMouseVisible || ShouldBlockClicks (0x40).
+            return (MouseVisible || BlocksClicks) && Bounds.Contains(x, y) ? this : null;
+        }
+
+        private List<UiElement> GetDrawOrderChildren()
+        {
+            var count = Children.Count;
+            if (count <= 1)
+                return Children;
+
+            var alreadySorted = true;
+            for (var i = 1; i < count; i++)
+            {
+                var prev = Children[i - 1];
+                var curr = Children[i];
+                if (prev.ZLevel < curr.ZLevel || (prev.ZLevel == curr.ZLevel && prev.UiReadOrder > curr.UiReadOrder))
+                {
+                    alreadySorted = false;
+                    break;
+                }
+            }
+            if (alreadySorted)
+                return Children;
+
+            drawOrderScratch ??= new List<UiElement>(count);
+            drawOrderScratch.Clear();
+            for (var i = 0; i < count; i++)
+                drawOrderScratch.Add(Children[i]);
+
+            for (var i = 1; i < count; i++)
+            {
+                var key = drawOrderScratch[i];
+                var j = i - 1;
+                while (j >= 0 && (drawOrderScratch[j].ZLevel < key.ZLevel || (drawOrderScratch[j].ZLevel == key.ZLevel && drawOrderScratch[j].UiReadOrder > key.UiReadOrder)))
+                {
+                    drawOrderScratch[j + 1] = drawOrderScratch[j];
+                    j--;
+                }
+                drawOrderScratch[j + 1] = key;
+            }
+            return drawOrderScratch;
+        }
+
+        public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
+        {
+            if (!Visible)
+                return;
+
+            // Retail UIRegion::DrawChildren clips every region and its descendants to its own Bounds; UIRegion.Alpha modulates only this region's image, never hiding children.
+            var effectiveClip = Bounds.Width > 0 && Bounds.Height > 0 ? clip.Intersect(Bounds) : clip;
+            if (effectiveClip.IsEmpty)
+                return;
+
+            if (DrawAfterChildren)
+            {
+                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+                EmitSelf(list, getTextureSize, getFont, effectiveClip);
+            }
+            else
+            {
+                EmitSelf(list, getTextureSize, getFont, effectiveClip);
+                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+            }
+
+            PostCustomDraw?.Invoke(this, list, effectiveClip);
+        }
+
+        private void EmitSelf(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
+        {
+            if (BackgroundColor.A > 0)
+                list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
+
+            var hasMeterChild = false;
+            for (var i = 0; i < Children.Count; i++)
+                if (Children[i].ElementId == 2u)
+                {
+                    hasMeterChild = true;
+                    break;
+                }
+            var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
+            if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
+            {
+                var (tw, th) = getTextureSize(ImageTextureId);
+                if (tw > 0 && th > 0)
+                {
+                    var drawClip = effectiveClip;
+                    if (!hasMeterChild && !isFrameMeter && FillFraction < 1f)
+                        drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
+                    // Retail UIRegion::SetImageByDID (acclient.c:674249): DrawMode 1 -> Blit_Normal (0, opaque), 2 -> Blit_3Alpha (1), 3 -> Blit_4Alpha (2); unset (0) defaults to Blit_4Alpha for programmatic sprites.
+                    var blitMode = ImageDrawMode switch
+                    {
+                        1u => (byte)0,
+                        2u => (byte)1,
+                        _ => (byte)2
+                    };
+                    var alphaByte = (byte)Math.Clamp((int)(Alpha * 255f), 0, 255);
+                    if (!drawClip.IsEmpty && alphaByte > 0)
+                    {
+                        var imgColor = blitMode == 0 ? UiColor.White : UiColor.White.WithAlpha(Alpha);
+                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, imgColor, drawClip, TilingOffsetX, TilingOffsetY, blitMode);
+                    }
+                }
+            }
+
+            if (BorderColor.A > 0 && Bounds.Width >= 2 && Bounds.Height >= 2)
+            {
+                var bc = BorderColor.WithAlpha(Alpha);
+                list.AddSolid(new UiRect(Bounds.X, Bounds.Y, Bounds.Width, 1), bc, effectiveClip);
+                list.AddSolid(new UiRect(Bounds.X, Bounds.Bottom - 1, Bounds.Width, 1), bc, effectiveClip);
+                list.AddSolid(new UiRect(Bounds.X, Bounds.Y, 1, Bounds.Height), bc, effectiveClip);
+                list.AddSolid(new UiRect(Bounds.Right - 1, Bounds.Y, 1, Bounds.Height), bc, effectiveClip);
+            }
+
+            CustomDraw?.Invoke(this, list, effectiveClip);
+
+            if (string.IsNullOrEmpty(Text))
+            {
+                AutoTooltipText = null;
+                if (Type == 12u)
+                {
+                    MaxTextScrollPx = 0;
+                    TextScrollOffsetPx = 0;
+                    var emptySb = FindTextScrollbar();
+                    if (emptySb != null)
+                        emptySb.Visible = false;
+                }
+            }
+            else
+            {
+                var font = getFont(FontId);
+                if (font != null)
+                {
+                    // Retail UIElement_Text::DetermineMarginValues (acclient.c:161057): clamp margins to box dimensions.
+                    var mt = Math.Min(Math.Max(0, MarginTop > 0 ? MarginTop : TextPaddingY), Math.Max(0, Bounds.Height));
+                    var mb = Math.Min(Math.Max(0, MarginBottom > 0 ? MarginBottom : TextPaddingY), Math.Max(0, Bounds.Height - mt));
+                    var ml = Math.Min(Math.Max(0, MarginLeft > 0 ? MarginLeft : TextPaddingX), Math.Max(0, Bounds.Width));
+                    var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
+                    var availW = Math.Max(0, Bounds.Width - ml - mr);
+                    var availH = Math.Max(0, Bounds.Height - mt - mb);
+                    var wrappedLines = font.WrapLinesIntoScratch(Text, availW, TextOneLine);
+                    var (_, th) = font.MeasureWrappedLines(wrappedLines);
+
+                    var truncLine = -1;
+                    var truncChar = -1;
+                    var truncWidth = 0;
+                    if (!string.IsNullOrEmpty(TruncateString) && !TextEditable && !TextSelectable)
+                        (truncLine, truncChar, truncWidth) = font.ComputeTruncationFromLines(Text, wrappedLines, availW, availH, TextOneLine, TruncateString);
+                    AutoTooltipText = AutoTooltipOnTruncate && truncLine >= 0 ? Text : null;
+                    if (AutoTooltipText != null)
+                        TooltipEnabled = true;
+
+                    var scrollY = 0;
+                    if (!TextOneLine && Type == 12u)
+                    {
+                        var sb = FindTextScrollbar();
+                        if (sb != null)
+                        {
+                            if (th > availH && availH > 0)
+                            {
+                                MaxTextScrollPx = Math.Max(0, th - availH);
+                                TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
+                                scrollY = TextScrollOffsetPx;
+                                sb.Visible = true;
+                                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx, availH);
+                            }
+                            else
+                            {
+                                MaxTextScrollPx = 0;
+                                TextScrollOffsetPx = 0;
+                                sb.Visible = false;
+                            }
+                        }
+                        else
+                        {
+                            MaxTextScrollPx = 0;
+                            TextScrollOffsetPx = 0;
+                        }
+                    }
+
+                    // Retail UIElement_Text::DrawSelf (acclient.c:162500-162555) clips glyphs to full Bounds (never margin-inset),
+                    // passes max(scrollableHeight, fontHeight) including top+bottom margins to CalcJustification, and does not modulate glyph alpha by UIRegion.Alpha.
+                    var textClip = effectiveClip.Intersect(Bounds);
+                    if (!textClip.IsEmpty)
+                    {
+                        var scrollableH = th + mt + mb;
+                        var paperH = Math.Max(scrollableH, Bounds.Height);
+                        var contentArg = Math.Max(scrollableH, font.LineHeight);
+                        var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
+                        var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
+                        font.EmitTextFromLines(
+                            list, Text, wrappedLines, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
+                            HorizontalJustification, TextColorRuns,
+                            SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Advances retail MediaType.Animation frame loops and smooth UIElement_Meter target fills across this subtree.
+        /// </summary>
+        public void UpdateAnimations(double dt)
+        {
+            if (dt <= 0.0 || !Visible)
+                return;
+
+            if (AnimationFrames != null && AnimationFrames.Length > 1 && AnimationDuration > 0f)
+            {
+                animationElapsed += dt;
+                if (AnimationLoops)
+                    animationElapsed %= AnimationDuration;
+                else if (animationElapsed > AnimationDuration)
+                    animationElapsed = AnimationDuration;
+
+                var t = Math.Clamp((float)(animationElapsed / AnimationDuration), 0f, 1f);
+                var idx = Math.Clamp((int)((AnimationFrames.Length - 1) * t + 0.5f), 0, AnimationFrames.Length - 1);
+                var frameTex = AnimationFrames[idx];
+                if (frameTex != 0)
+                    ImageTextureId = frameTex;
+            }
+
+            if (fadeActive && fadeDuration > 0f)
+            {
+                fadeElapsed += dt;
+                var t = Math.Clamp((float)(fadeElapsed / fadeDuration), 0f, 1f);
+                Alpha = fadeStartAlpha + (fadeEndAlpha - fadeStartAlpha) * t;
+                if (t >= 1f)
+                    fadeActive = false;
+            }
+
+            if (MeterTargetFraction.HasValue)
+            {
+                var target = Math.Clamp(MeterTargetFraction.Value, 0f, 1f);
+                if (MeterAnimate && MeterAnimDuration > 0f)
+                {
+                    meterAnimElapsed += dt;
+                    var t = Math.Clamp((float)(meterAnimElapsed / MeterAnimDuration), 0f, 1f);
+                    FillFraction = meterAnimStart + (target - meterAnimStart) * t;
+                    if (t >= 1f)
+                        MeterTargetFraction = null;
+                }
+                else
+                {
+                    FillFraction = target;
+                    MeterTargetFraction = null;
+                }
+            }
+
+            UpdateMeterFrame();
+
+            for (var i = 0; i < Children.Count; i++)
+                Children[i].UpdateAnimations(dt);
+        }
+
+        /// <summary>
+        /// Updates a button's retail visual state (Disabled, Pressed, Hover, Selected, or Normal) when those states exist on the element.
+        /// Retail UIElement_Button::UpdateState_ shows Hover (2/7) when pressed and dragged off, and Pressed (3/8) only while pressed and hovered.
+        /// </summary>
+        public void SyncButtonState(bool enabled, bool hovered, bool pressed, bool selected = false)
+        {
+            Enabled = enabled;
+            uint targetState;
+            if (!enabled)
+            {
+                if (HasState(StateDisabled))
+                    targetState = StateDisabled;
+                else if (selected && HasState(StateSelected))
+                    targetState = StateSelected;
+                else if (HasState(StateNormal))
+                    targetState = StateNormal;
+                else
+                    return;
+            }
+            else if (pressed && hovered && selected && HasState(StateSelectedPressed))
+                targetState = StateSelectedPressed;
+            else if (pressed && hovered && HasState(StatePressed))
+                targetState = StatePressed;
+            else if ((hovered || pressed) && selected && HasState(StateSelectedHover))
+                targetState = StateSelectedHover;
+            else if ((hovered || pressed) && HasState(StateHover))
+                targetState = StateHover;
+            else if (selected && HasState(StateSelected))
+                targetState = StateSelected;
+            else if (HasState(StateNormal))
+                targetState = StateNormal;
+            else
+                return;
+
+            if (StateId != targetState)
+                SetState(targetState);
+        }
+
+        private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
+        {
+            if (Children.Count == 0)
+                return;
+
+            // Draw back-to-front: higher ZLevel drawn first, lower ZLevel (-1) drawn last (on top); tie-break by UiReadOrder.
+            var drawOrder = GetDrawOrderChildren();
+            for (var i = 0; i < drawOrder.Count; i++)
+            {
+                var child = drawOrder[i];
+                var childClip = effectiveClip;
+                if (child.ElementId == 2u && FillFraction < 1f)
+                {
+                    if (MeterMoveFill)
+                    {
+                        var savedBounds = child.Bounds;
+                        // Retail UIElement_Meter::UpdateChild shifts child 2 by parent meter Bounds dimensions, not child bounds.
+                        child.Bounds = ComputeMeterMovedBounds(savedBounds, Bounds, FillFraction, FillDirection);
+                        childClip = effectiveClip.Intersect(savedBounds);
+                        if (!childClip.IsEmpty)
+                            child.EmitDraws(list, getTextureSize, getFont, childClip);
+                        child.Bounds = savedBounds;
+                        continue;
+                    }
+                    childClip = effectiveClip.Intersect(ComputeMeterClip(child.Bounds, FillFraction, FillDirection));
+                }
+                if (!childClip.IsEmpty)
+                    child.EmitDraws(list, getTextureSize, getFont, childClip);
+            }
+        }
+
+        private static UiRect ComputeMeterMovedBounds(UiRect rect, UiRect meterBounds, float fraction, uint direction)
+        {
+            var l = Math.Clamp(fraction, 0f, 1f);
+            var spanW = meterBounds.Width > 0 ? meterBounds.Width : rect.Width;
+            var spanH = meterBounds.Height > 0 ? meterBounds.Height : rect.Height;
+            return direction switch
+            {
+                MeterDirectionTop => new UiRect(rect.X, rect.Y - (int)(spanH * (1f - l)), rect.Width, rect.Height),
+                MeterDirectionRight => new UiRect(rect.X + (int)(spanW * (1f - l)), rect.Y, rect.Width, rect.Height),
+                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(spanH * (1f - l)), rect.Width, rect.Height),
+                _ => new UiRect(rect.X - (int)(spanW * (1f - l)), rect.Y, rect.Width, rect.Height)
+            };
+        }
+
+        // Retail UIElement_Meter::DrawChildren (acclient.c:172694): clips fill rect in direction 1=L, 2=T, 3=R, 4=B.
+        private static UiRect ComputeMeterClip(UiRect rect, float fraction, uint direction)
+        {
+            var l = Math.Clamp(fraction, 0f, 1f);
+            if (l <= 0f)
+                return new UiRect(rect.X, rect.Y, 0, 0);
+            if (l >= 1f)
+                return rect;
+
+            return direction switch
+            {
+                MeterDirectionTop => new UiRect(rect.X, rect.Y, rect.Width, (int)(rect.Height * l)),
+                MeterDirectionRight => new UiRect(rect.X + (int)(rect.Width * (1f - l)), rect.Y, (int)(rect.Width * l), rect.Height),
+                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(rect.Height * (1f - l)), rect.Width, (int)(rect.Height * l)),
+                _ => new UiRect(rect.X, rect.Y, (int)(rect.Width * l), rect.Height)
+            };
+        }
+    }
+}
