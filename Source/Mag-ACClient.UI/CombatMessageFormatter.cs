@@ -231,9 +231,10 @@ namespace Mag_ACClient.UI
             var level = (uint)Math.Max(1, deathLevel > 0 ? deathLevel : characterLevel);
             var threshold = (long)((Math.Pow(level, 2.5) * 2.5 + 20.0) * Math.Pow(clamped, 5.0) + 0.5);
             var needed = Math.Max(0L, threshold - vitaeCpPool);
+            var neededText = needed.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
             var text = $"Due to your recent death, you have temporarily lost {penaltyPct}% of your Vitae, or life force.\n\n" +
                 $"This means that your health, stamina, mana, and skills are temporarily reduced by {penaltyPct}%. A reduction of less than 15% will not hinder you much, while a large reduction will significantly reduce your effectiveness.\n\n" +
-                $"You will regain 1% of your Vitae once you earn {needed:N0} more experience.";
+                $"You will regain 1% of your Vitae once you earn {neededText} more experience.";
             return (penaltyPct, needed, text);
         }
 

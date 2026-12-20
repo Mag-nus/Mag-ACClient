@@ -1370,8 +1370,12 @@ namespace Mag_ACClient.UI
                             TextScrollOffsetPx = 0;
                         }
 
-                        var boxRect = new UiRect(Bounds.X + ml, Bounds.Y + mt, availW, availH);
-                        textClip = effectiveClip.Intersect(boxRect);
+                        // Skip boxRect clipping on tiny non-clipping Type 12 labels (e.g. 10px 'd'/'h'/'m' with 5px right margin).
+                        if (ClipChildren || sb != null || (Bounds.Height >= 22 && Bounds.Width >= 24))
+                        {
+                            var boxRect = new UiRect(Bounds.X + ml, Bounds.Y + mt, availW, availH);
+                            textClip = effectiveClip.Intersect(boxRect);
+                        }
                     }
 
                     if (!textClip.IsEmpty)

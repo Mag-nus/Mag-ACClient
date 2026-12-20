@@ -1704,7 +1704,13 @@ namespace Mag_ACClient.UI
                             foreach (var (btnId, bit, tip) in SpellbookSchoolButtons)
                                 BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
                             foreach (var (btnId, bit, tip) in SpellbookLevelButtons)
+                            {
                                 BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
+                                // Retail level checkboxes inherit a 90px template whose empty right half overlaps Delete (0x100002A5).
+                                var lvlBtn = spellbookPanelEl.FindById(btnId);
+                                if (lvlBtn != null && lvlBtn.AuthoredWidth > 38)
+                                    lvlBtn.AuthoredWidth = 38;
+                            }
 
                             spellbookDeleteBtn = spellbookPanelEl.FindById(SpellbookDeleteBtnId);
                             if (spellbookDeleteBtn != null)
@@ -4416,9 +4422,14 @@ namespace Mag_ACClient.UI
 
                 if (slotHit.Item != null)
                 {
-                    var split = slotHit.Item.ObjectId == selectedItemObjectId && SelectedItemStackCount >= 2 && SelectedStackSplitAmount < slotHit.Item.StackCount
-                        ? SelectedStackSplitAmount
-                        : 0;
+                    var split = 0;
+                    if (slotHit.Item.StackCount >= 2)
+                    {
+                        if (slotHit.Item.ObjectId == selectedItemObjectId && SelectedItemStackCount >= 2 && SelectedStackSplitAmount >= 1 && SelectedStackSplitAmount < slotHit.Item.StackCount)
+                            split = SelectedStackSplitAmount;
+                        else if (ShiftHeld)
+                            split = Math.Max(1, slotHit.Item.StackCount / 2);
+                    }
                     var payload = new HudItemDragPayload(
                         slotHit.Item,
                         slotHit.Source,

@@ -3706,9 +3706,11 @@ namespace Mag_ACClient
         private static int ApplyVitalModifiers(CharacterState character, PropertyAttribute2nd vital, int baseMax)
         {
             var (mult, add) = SumDueledEnchantments(character.GetEnchantments(), EnchantmentTypeFlags.SecondAtt, (uint)vital);
+            // Retail and ACE multiply base * mult * vitae left-to-right in single-precision float before rounding.
+            var scaled = (float)baseMax * (float)mult;
             if (character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
-                mult *= vitae.StatModValue;
-            return Math.Max(1, RoundHalfUp(baseMax * mult + add));
+                scaled *= vitae.StatModValue;
+            return Math.Max(1, RoundHalfUp(scaled + (float)add));
         }
 
         private static int GetRawAttribute(CharacterState character, PropertyAttribute attr, int fallback)
@@ -3761,10 +3763,11 @@ namespace Mag_ACClient
             baseVal += GetSkilledAugmentationBonus(character, skill);
 
             var (mult, add) = SumDueledEnchantments(character.GetEnchantments(), EnchantmentTypeFlags.Skill, (uint)skill);
+            var scaled = (float)baseVal * (float)mult;
             if (character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
-                mult *= vitae.StatModValue;
+                scaled *= vitae.StatModValue;
 
-            var eff = RoundHalfUp(baseVal * mult + add);
+            var eff = RoundHalfUp(scaled + (float)add);
             if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
                 eff += 5;
             if (adv == SkillAdvancementClass.Specialized)
