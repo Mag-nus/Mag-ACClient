@@ -102,6 +102,7 @@ namespace Mag_ACClient
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
         private string latestAnnouncement = string.Empty;
+        private string lastPregamePopupString;
         private long dddTotalBytes;
         private long dddReceivedBytes;
         private string enteringCharacterName;
@@ -420,6 +421,10 @@ namespace Mag_ACClient
                 return;
             }
 
+            // Retail gmCharGenMainUI::gmCharGenMainUI randomizes the character on entry (skipped under deterministic automation/live-bridge runs).
+            if (options.Automation == null && options.LiveBridge == null)
+                model.RandomizeAll(Random.Shared);
+
             var slot = (uint)(client.Session.Characters?.Characters.Count ?? 0);
             phase = Phase.CharacterCreate;
             charGen = new CharGenController(model, slot)
@@ -467,9 +472,12 @@ namespace Mag_ACClient
                 if (inner is LoginRejectedException rej && rej.ErrorCode is uint code)
                     errMsg = rej.Message.Contains("character error", StringComparison.OrdinalIgnoreCase)
                         ? FormatCharacterError((CharacterError)code)
-                        : FormatCharacterCreateResponse((CharacterGenerationVerificationResponse)code);
+                        : !string.IsNullOrWhiteSpace(lastPregamePopupString) && (CharacterGenerationVerificationResponse)code == CharacterGenerationVerificationResponse.Pending
+                            ? lastPregamePopupString
+                            : FormatCharacterCreateResponse((CharacterGenerationVerificationResponse)code);
                 else
                     errMsg = FormatTaskError("Could not create character", task.Exception);
+                lastPregamePopupString = null;
 
                 if (client == null || client.Session.State == ClientSessionState.Closed)
                     ShowDisconnected(ctx, errMsg);
@@ -573,6 +581,16 @@ namespace Mag_ACClient
                                 charGen.ShowError("Character Error", msgText);
                             else
                                 pregame?.ShowDialog("Character Error", msgText);
+                        }
+                        break;
+
+                    case GameMessageOpcode.GameEvent:
+                        if (data.Length >= 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == (uint)GameEventType.PopupString)
+                        {
+                            var r = new MessageReader(data.Slice(16));
+                            var popup = r.ReadString16();
+                            if (!r.Failed && !string.IsNullOrWhiteSpace(popup))
+                                lastPregamePopupString = popup.Trim();
                         }
                         break;
 
@@ -714,11 +732,15 @@ namespace Mag_ACClient
 
         public static string FormatCharacterCreateResponse(CharacterGenerationVerificationResponse response) => response switch
         {
-            CharacterGenerationVerificationResponse.NameInUse => "That character name is already in use.",
-            CharacterGenerationVerificationResponse.NameBanned => "That character name is not allowed.",
+            CharacterGenerationVerificationResponse.NameInUse =>
+                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameReserved"), "That character name is already in use."),
+            CharacterGenerationVerificationResponse.NameBanned =>
+                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameBanned"), "That character name is not allowed."),
             CharacterGenerationVerificationResponse.Corrupt => "Character data was rejected by the server.",
-            CharacterGenerationVerificationResponse.DatabaseDown => "The character database is currently unavailable.",
-            CharacterGenerationVerificationResponse.AdminPrivilegeDenied => "Administrative privileges are required for that character.",
+            CharacterGenerationVerificationResponse.DatabaseDown =>
+                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameDBDown"), "The character database is currently unavailable."),
+            CharacterGenerationVerificationResponse.AdminPrivilegeDenied =>
+                PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_Character_Err_NameAdminDenied"), "Administrative privileges are required for that character."),
             _ => $"The server rejected the character request ({response})."
         };
 

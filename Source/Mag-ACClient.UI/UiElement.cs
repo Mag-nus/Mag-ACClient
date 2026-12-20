@@ -23,8 +23,16 @@ namespace Mag_ACClient.UI
         public const uint StateTabUnselected = 0xBu;
         public const uint StateTabSelected = 0xCu;
         public const uint StateDisabled = 0xDu;
+        public const uint DragbarElementType = 2u;
         public const uint MenuElementType = 6u;
+        public const uint ResizeBarElementType = 9u;
         public const uint ScrollbarElementType = 11u;
+
+        // Retail UIElement_ResizeBar border edge flags (0x2A Bottom, 0x2B Right, 0x2C Left, 0x2D Top).
+        public const byte ResizeEdgeBottom = 1;
+        public const byte ResizeEdgeRight = 2;
+        public const byte ResizeEdgeLeft = 4;
+        public const byte ResizeEdgeTop = 8;
         public const uint ItemListElementType = 0x10000031u;
         public const uint LayoutItemSlot = 0x21000037u;
         public const uint ItemSlotEmptyState = 0x1000001Cu;
@@ -62,9 +70,19 @@ namespace Mag_ACClient.UI
             public uint[] AnimationFrames;
             public float? AnimationDuration;
             public bool AnimationLoops;
+            public float? FadeStartAlpha;
+            public float? FadeEndAlpha;
+            public float? FadeDuration;
             public uint? AlphaMaskTextureId;
             public bool? Visible;
             public bool? BlocksClicks;
+            public bool? Draggable;
+            public byte? ResizeEdges;
+            public bool? ButtonIsCheckBox;
+            public bool? ButtonClickWhenDisabled;
+            public bool? ButtonHotClick;
+            public float? ButtonHotClickDelay;
+            public float? ButtonHotClickRepeat;
             public float? Alpha;
             public bool? DrawAfterChildren;
             public int? TilingOffsetX;
@@ -113,6 +131,10 @@ namespace Mag_ACClient.UI
             public uint? ScrollbarDecButtonId;
             public uint? ScrollbarIncButtonId;
             public bool? ScrollbarIsHorizontal;
+            public bool? ScrollbarHideDisabled;
+            public bool? ScrollbarMoveToTouched;
+            public bool? ScrollbarProportional;
+            public int? ScrollbarMinThumbSize;
             public uint[] ShortcutNumeralTextures;
             public uint[] ShortcutNumeralAltTextures;
             public uint[] ShortcutNumeralEmptyTextures;
@@ -139,6 +161,12 @@ namespace Mag_ACClient.UI
         public bool BlocksClicks { get; set; }
         public bool ClipChildren { get; set; }
         public bool Draggable { get; set; }
+        public byte ResizeEdges { get; set; }
+        public bool ButtonIsCheckBox { get; set; }
+        public bool ButtonClickWhenDisabled { get; set; }
+        public bool ButtonHotClick { get; set; }
+        public float ButtonHotClickDelay { get; set; } = 0.5f;
+        public float ButtonHotClickRepeat { get; set; } = 0.125f;
         public bool DrawAfterChildren { get; set; }
         public int TilingOffsetX { get; set; }
         public int TilingOffsetY { get; set; }
@@ -167,6 +195,11 @@ namespace Mag_ACClient.UI
         public float AnimationDuration { get; private set; }
         public bool AnimationLoops { get; private set; }
         private double animationElapsed;
+        private float fadeStartAlpha;
+        private float fadeEndAlpha;
+        private float fadeDuration;
+        private double fadeElapsed;
+        private bool fadeActive;
         public uint ItemSlotTemplateId { get; set; }
         public int ItemListColumns { get; set; }
         public int ItemListSlotCount { get; set; }
@@ -211,6 +244,15 @@ namespace Mag_ACClient.UI
         public uint ScrollbarDecButtonId { get; set; }
         public uint ScrollbarIncButtonId { get; set; }
         public bool ScrollbarIsHorizontal { get; set; }
+        public bool ScrollbarHideDisabled { get; set; }
+        public bool ScrollbarMoveToTouched { get; set; }
+        public bool ScrollbarProportional { get; set; }
+        public int ScrollbarMinThumbSize { get; set; }
+        public int ScrollbarLastOffset { get; private set; }
+        public int ScrollbarLastMaxOffset { get; private set; }
+        public int ScrollbarLastVisibleSpan { get; private set; }
+        public Action ScrollbarStepUp { get; set; }
+        public Action ScrollbarStepDown { get; set; }
         public uint[] ShortcutNumeralTextures { get; private set; }
         public uint[] ShortcutNumeralAltTextures { get; private set; }
         public uint[] ShortcutNumeralEmptyTextures { get; private set; }
@@ -243,13 +285,14 @@ namespace Mag_ACClient.UI
         {
             var prevHadState = stateVisuals.TryGetValue(StateId, out var prevSv);
             var prevPassedToChildren = prevHadState && prevSv.PassToChildren;
+            var nextHasState = stateVisuals.TryGetValue(stateId, out var sv);
 
             if (prevHadState && stateId != StateId)
                 RestoreOverriddenBaseProperties(prevSv);
 
-            StateId = stateId;
-            if (stateVisuals.TryGetValue(stateId, out var sv))
+            if (nextHasState)
             {
+                StateId = stateId;
                 ApplyVisual(sv);
                 if (sv.PassToChildren)
                     foreach (var child in Children)
@@ -260,12 +303,24 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (prevPassedToChildren)
+            if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
+            {
+                StateId = stateId;
+                ImageTextureId = texId;
+                if (prevPassedToChildren)
+                    foreach (var child in Children)
+                        child.SetState(StateNormal);
+                return;
+            }
+
+            // Retail UIElement::SetState falls back to state 0 when stateId is undefined (without clobbering runtime properties like Text).
+            StateId = 0u;
+            if (baseVisual.PassToChildren)
+                foreach (var child in Children)
+                    child.SetState(0u);
+            else if (prevPassedToChildren)
                 foreach (var child in Children)
                     child.SetState(StateNormal);
-
-            if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
-                ImageTextureId = texId;
         }
 
         private void RestoreOverriddenBaseProperties(StateVisual prevSv)
@@ -370,13 +425,21 @@ namespace Mag_ACClient.UI
             if (scrollEl == null)
                 return;
 
+            scrollEl.ScrollbarLastOffset = offset;
+            scrollEl.ScrollbarLastMaxOffset = Math.Max(0, maxOffset);
+            scrollEl.ScrollbarLastVisibleSpan = visibleSpan;
+
             var thumb = scrollEl.FindById(0x00000001u);
-            var btnA = scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(0x10000071u);
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
+            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
+            if (btnA == btnB)
+                btnB = null;
             if (thumb == null)
                 return;
 
-            // Retail scrollbar layouts vary in which of 0x10000072/0x10000071 sits at top vs bottom; order by AuthoredY.
+            // Retail scrollbar layouts vary in which arrow sits at top vs bottom; order by AuthoredY.
             var topBtn = btnA != null && btnB != null
                 ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB)
                 : btnA ?? btnB;
@@ -387,13 +450,15 @@ namespace Mag_ACClient.UI
             var topY = topBtn != null ? topBtn.AuthoredY + topBtn.AuthoredHeight : 0;
             var botY = botBtn != null ? botBtn.AuthoredY : scrollEl.AuthoredHeight;
             var trackH = Math.Max(0, botY - topY);
-            // Only resize multi-part stretchable thumbs (e.g. HUD 3-part scrollbar); fixed single-sprite thumbs (e.g. CharGen 37x39 diamond) keep their authored height.
-            if (visibleSpan > 0 && trackH > 0 && thumb.Children.Count > 0)
+            // Resize proportional / multi-part stretchable thumbs using DAT 0x82/0x89; fixed single-sprite thumbs keep authored height.
+            var proportional = scrollEl.ScrollbarProportional || thumb.Children.Count > 0;
+            if (visibleSpan > 0 && trackH > 0 && proportional)
             {
+                var minH = Math.Min(scrollEl.ScrollbarMinThumbSize > 0 ? scrollEl.ScrollbarMinThumbSize : 16, trackH);
                 var totalSpan = visibleSpan + Math.Max(0, maxOffset);
                 var targetH = maxOffset <= 0
                     ? trackH
-                    : Math.Clamp((int)MathF.Round(trackH * (visibleSpan / (float)totalSpan)), Math.Min(16, trackH), trackH);
+                    : Math.Clamp((int)MathF.Round(trackH * (visibleSpan / (float)totalSpan)), minH, trackH);
                 if (thumb.AuthoredHeight != targetH)
                     thumb.ResizeAuthored(thumb.AuthoredWidth, targetH);
             }
@@ -704,7 +769,26 @@ namespace Mag_ACClient.UI
                 FillFraction = clamped;
                 MeterTargetFraction = null;
                 meterAnimElapsed = 0.0;
+                UpdateMeterFrame();
             }
+        }
+
+        public void UpdateMeterFrame()
+        {
+            if (MeterFrameTextures == null || MeterFrameTextures.Length == 0)
+                return;
+            if (!MeterFrameMode && ImageTextureId != 0 && Array.IndexOf(MeterFrameTextures, ImageTextureId) < 0)
+                return;
+
+            var idx = Math.Clamp((int)((MeterFrameTextures.Length - 1) * Math.Clamp(FillFraction, 0f, 1f) + 0.5f), 0, MeterFrameTextures.Length - 1);
+            var tex = MeterFrameTextures[idx];
+            if (tex != 0)
+            {
+                ImageTextureId = tex;
+                ImageDrawMode = MeterFrameDrawMode;
+            }
+            else if (MeterFrameMode)
+                ImageTextureId = 0;
         }
 
         /// <summary>
@@ -945,6 +1029,16 @@ namespace Mag_ACClient.UI
             ScrollbarDecButtonId = 0;
             ScrollbarIncButtonId = 0;
             ScrollbarIsHorizontal = false;
+            ScrollbarHideDisabled = false;
+            ScrollbarMoveToTouched = false;
+            ScrollbarProportional = false;
+            ScrollbarMinThumbSize = 0;
+            ResizeEdges = 0;
+            ButtonIsCheckBox = false;
+            ButtonClickWhenDisabled = false;
+            ButtonHotClick = false;
+            ButtonHotClickDelay = 0.5f;
+            ButtonHotClickRepeat = 0.125f;
             ShortcutNumeralTextures = null;
             ShortcutNumeralAltTextures = null;
             ShortcutNumeralEmptyTextures = null;
@@ -965,6 +1059,7 @@ namespace Mag_ACClient.UI
                     foreach (var child in Children)
                         child.SetState(initialState);
             }
+            UpdateMeterFrame();
 
             // Retail UIElement_Field (Type 3), tab hosts (Type 8), and CharGen page fields (0x10000039..3E) start mouse-transparent unless they block clicks or draw/press themselves, so overlapping containers never mask lower-Z sibling bars.
             var isContainerField = Type == 3u || Type == 8u || (Type >= 0x10000039u && Type <= 0x1000003Eu);
@@ -1008,10 +1103,57 @@ namespace Mag_ACClient.UI
                     target.Sounds ??= new List<(uint, uint)>();
                     target.Sounds.Add((media.File, media.SType));
                 }
+                else if (media.Type == MediaType.Fade)
+                {
+                    target.FadeStartAlpha = Math.Clamp(media.StartAlpha, 0f, 1f);
+                    target.FadeEndAlpha = Math.Clamp(media.EndAlpha, 0f, 1f);
+                    target.FadeDuration = Math.Max(0f, media.Duration);
+                }
             }
+
+            if (state.Properties.TryGetValue(0x3Au, out var pDraggable))
+                target.Draggable = pDraggable.ValueBool;
 
             if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
                 target.Visible = !pHidden.ValueBool;
+
+            // Retail UIElement_ResizeBar border edge booleans: 0x2A Bottom, 0x2B Right, 0x2C Left, 0x2D Top.
+            byte resizeEdges = target.ResizeEdges ?? 0;
+            var hasResizeEdge = false;
+            if (state.Properties.TryGetValue(0x2Au, out var pEdgeB))
+            {
+                hasResizeEdge = true;
+                if (pEdgeB.ValueBool) resizeEdges |= ResizeEdgeBottom; else resizeEdges &= unchecked((byte)~ResizeEdgeBottom);
+            }
+            if (state.Properties.TryGetValue(0x2Bu, out var pEdgeR))
+            {
+                hasResizeEdge = true;
+                if (pEdgeR.ValueBool) resizeEdges |= ResizeEdgeRight; else resizeEdges &= unchecked((byte)~ResizeEdgeRight);
+            }
+            if (state.Properties.TryGetValue(0x2Cu, out var pEdgeL))
+            {
+                hasResizeEdge = true;
+                if (pEdgeL.ValueBool) resizeEdges |= ResizeEdgeLeft; else resizeEdges &= unchecked((byte)~ResizeEdgeLeft);
+            }
+            if (state.Properties.TryGetValue(0x2Du, out var pEdgeT))
+            {
+                hasResizeEdge = true;
+                if (pEdgeT.ValueBool) resizeEdges |= ResizeEdgeTop; else resizeEdges &= unchecked((byte)~ResizeEdgeTop);
+            }
+            if (hasResizeEdge)
+                target.ResizeEdges = resizeEdges;
+
+            // Retail UIElement_Button properties: 0xB CheckBox, 0xC ClickWhenDisabled, 0xF HotClick, 0x10 Delay, 0x11 Repeat.
+            if (state.Properties.TryGetValue(0xBu, out var pBtnCheck))
+                target.ButtonIsCheckBox = pBtnCheck.ValueBool;
+            if (state.Properties.TryGetValue(0xCu, out var pBtnClickDis))
+                target.ButtonClickWhenDisabled = pBtnClickDis.ValueBool;
+            if (state.Properties.TryGetValue(0xFu, out var pBtnHotClick))
+                target.ButtonHotClick = pBtnHotClick.ValueBool;
+            if (state.Properties.TryGetValue(0x10u, out var pBtnHotDelay) && pBtnHotDelay.ValueFloat >= 0f)
+                target.ButtonHotClickDelay = pBtnHotDelay.ValueFloat;
+            if (state.Properties.TryGetValue(0x11u, out var pBtnHotRepeat) && pBtnHotRepeat.ValueFloat > 0f)
+                target.ButtonHotClickRepeat = pBtnHotRepeat.ValueFloat;
 
             // Retail UIElement::ResizeTo clamp limits: 0x3C maxHeight, 0x3D maxWidth, 0x3E minHeight, 0x3F minWidth.
             if (state.Properties.TryGetValue(0x3Cu, out var pMaxH))
@@ -1088,7 +1230,8 @@ namespace Mag_ACClient.UI
                     target.Text = resolved;
             }
 
-            if (state.Properties.TryGetValue(0x13u, out var pSelectable))
+            // Retail UIElement_Text::OnSetAttribute uses 0x27 for Selectable (not 0x13).
+            if (state.Properties.TryGetValue(0x27u, out var pSelectable))
                 target.TextSelectable = pSelectable.ValueBool;
             if (state.Properties.TryGetValue(0x14u, out var pHJust))
                 target.HorizontalJustification = pHJust.ValueEnum != 0 ? pHJust.ValueEnum : (uint)pHJust.ValueInt;
@@ -1167,13 +1310,21 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0xAu, out var pMenuRowLayout))
                 target.MenuRowTemplateLayoutId = pMenuRowLayout.ValueDataFile;
 
-            // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x7B horizontal flag (0x79 is HideDisabled).
+            // Retail UIElement_Scrollbar (Type 11) properties: 0x77 dec button, 0x78 inc button, 0x79 hideDisabled, 0x7B horizontal, 0x7C moveToTouched, 0x82 proportional, 0x89 minThumbSize.
             if (state.Properties.TryGetValue(0x77u, out var pScrollDec))
                 target.ScrollbarDecButtonId = pScrollDec.ValueEnum != 0 ? pScrollDec.ValueEnum : (uint)pScrollDec.ValueInt;
             if (state.Properties.TryGetValue(0x78u, out var pScrollInc))
                 target.ScrollbarIncButtonId = pScrollInc.ValueEnum != 0 ? pScrollInc.ValueEnum : (uint)pScrollInc.ValueInt;
+            if (state.Properties.TryGetValue(0x79u, out var pScrollHideDis))
+                target.ScrollbarHideDisabled = pScrollHideDis.ValueBool;
             if (state.Properties.TryGetValue(0x7Bu, out var pScrollHoriz))
                 target.ScrollbarIsHorizontal = pScrollHoriz.ValueBool;
+            if (state.Properties.TryGetValue(0x7Cu, out var pScrollTouch))
+                target.ScrollbarMoveToTouched = pScrollTouch.ValueBool;
+            if (state.Properties.TryGetValue(0x82u, out var pScrollProp))
+                target.ScrollbarProportional = pScrollProp.ValueBool;
+            if (state.Properties.TryGetValue(0x89u, out var pScrollMinThumb) && pScrollMinThumb.ValueInt > 0)
+                target.ScrollbarMinThumbSize = pScrollMinThumb.ValueInt;
 
             // Retail UIElement_UIItem::SetShortcutNum numeral sprite arrays (0x10000042 normal, 0x10000043 alt, 0x1000005E empty).
             if (state.Properties.TryGetValue(0x10000042u, out var pNumNormal))
@@ -1235,12 +1386,35 @@ namespace Mag_ACClient.UI
                 AnimationLoops = false;
                 animationElapsed = 0.0;
             }
+            if (sv.FadeDuration.HasValue)
+            {
+                fadeStartAlpha = sv.FadeStartAlpha ?? Alpha;
+                fadeEndAlpha = sv.FadeEndAlpha ?? 1f;
+                fadeDuration = sv.FadeDuration.Value;
+                fadeElapsed = 0.0;
+                fadeActive = fadeDuration > 0f;
+                Alpha = fadeActive ? fadeStartAlpha : fadeEndAlpha;
+            }
             if (sv.AlphaMaskTextureId.HasValue)
                 AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
             if (sv.Visible.HasValue)
                 Visible = sv.Visible.Value;
             if (sv.BlocksClicks.HasValue)
                 BlocksClicks = sv.BlocksClicks.Value;
+            if (sv.Draggable.HasValue)
+                Draggable = sv.Draggable.Value;
+            if (sv.ResizeEdges.HasValue)
+                ResizeEdges = sv.ResizeEdges.Value;
+            if (sv.ButtonIsCheckBox.HasValue)
+                ButtonIsCheckBox = sv.ButtonIsCheckBox.Value;
+            if (sv.ButtonClickWhenDisabled.HasValue)
+                ButtonClickWhenDisabled = sv.ButtonClickWhenDisabled.Value;
+            if (sv.ButtonHotClick.HasValue)
+                ButtonHotClick = sv.ButtonHotClick.Value;
+            if (sv.ButtonHotClickDelay.HasValue)
+                ButtonHotClickDelay = sv.ButtonHotClickDelay.Value;
+            if (sv.ButtonHotClickRepeat.HasValue)
+                ButtonHotClickRepeat = sv.ButtonHotClickRepeat.Value;
             if (sv.Alpha.HasValue)
                 Alpha = sv.Alpha.Value;
             if (sv.MaxWidth.HasValue)
@@ -1337,6 +1511,14 @@ namespace Mag_ACClient.UI
                 ScrollbarIncButtonId = sv.ScrollbarIncButtonId.Value;
             if (sv.ScrollbarIsHorizontal.HasValue)
                 ScrollbarIsHorizontal = sv.ScrollbarIsHorizontal.Value;
+            if (sv.ScrollbarHideDisabled.HasValue)
+                ScrollbarHideDisabled = sv.ScrollbarHideDisabled.Value;
+            if (sv.ScrollbarMoveToTouched.HasValue)
+                ScrollbarMoveToTouched = sv.ScrollbarMoveToTouched.Value;
+            if (sv.ScrollbarProportional.HasValue)
+                ScrollbarProportional = sv.ScrollbarProportional.Value;
+            if (sv.ScrollbarMinThumbSize.HasValue)
+                ScrollbarMinThumbSize = sv.ScrollbarMinThumbSize.Value;
             if (sv.ShortcutNumeralTextures != null)
                 ShortcutNumeralTextures = sv.ShortcutNumeralTextures;
             if (sv.ShortcutNumeralAltTextures != null)
@@ -1503,15 +1685,16 @@ namespace Mag_ACClient.UI
                     return hit;
             }
 
-            return MouseVisible && Bounds.Contains(x, y) ? this : null;
+            // Retail MouseHitTester::Recurse stops on m_bIsMouseVisible || ShouldBlockClicks (0x40).
+            return (MouseVisible || BlocksClicks) && Bounds.Contains(x, y) ? this : null;
         }
 
         public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
         {
-            if (!Visible || Alpha <= 0f)
+            if (!Visible)
                 return;
 
-            // Retail UIRegion::DrawChildren (acclient.c:674445) clips every region and its descendants to its own Bounds.
+            // Retail UIRegion::DrawChildren clips every region and its descendants to its own Bounds; UIRegion.Alpha modulates only this region's image, never hiding children.
             var effectiveClip = Bounds.Width > 0 && Bounds.Height > 0 ? clip.Intersect(Bounds) : clip;
             if (effectiveClip.IsEmpty)
                 return;
@@ -1604,6 +1787,8 @@ namespace Mag_ACClient.UI
                     if (!string.IsNullOrEmpty(TruncateString) && !TextEditable && !TextSelectable)
                         (truncLine, truncChar, truncWidth) = font.ComputeTruncation(Text, availW, availH, TextOneLine, TruncateString);
                     AutoTooltipText = AutoTooltipOnTruncate && truncLine >= 0 ? Text : null;
+                    if (AutoTooltipText != null)
+                        TooltipEnabled = true;
 
                     var scrollY = 0;
                     if (!TextOneLine && Type == 12u)
@@ -1675,6 +1860,15 @@ namespace Mag_ACClient.UI
                     ImageTextureId = frameTex;
             }
 
+            if (fadeActive && fadeDuration > 0f)
+            {
+                fadeElapsed += dt;
+                var t = Math.Clamp((float)(fadeElapsed / fadeDuration), 0f, 1f);
+                Alpha = fadeStartAlpha + (fadeEndAlpha - fadeStartAlpha) * t;
+                if (t >= 1f)
+                    fadeActive = false;
+            }
+
             if (MeterTargetFraction.HasValue)
             {
                 var target = Math.Clamp(MeterTargetFraction.Value, 0f, 1f);
@@ -1693,15 +1887,7 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            if (MeterFrameTextures != null && MeterFrameTextures.Length > 0 && (MeterFrameMode || ImageTextureId == 0 || Array.IndexOf(MeterFrameTextures, ImageTextureId) >= 0))
-            {
-                var idx = Math.Clamp((int)((MeterFrameTextures.Length - 1) * Math.Clamp(FillFraction, 0f, 1f) + 0.5f), 0, MeterFrameTextures.Length - 1);
-                if (MeterFrameTextures[idx] != 0)
-                {
-                    ImageTextureId = MeterFrameTextures[idx];
-                    ImageDrawMode = MeterFrameDrawMode;
-                }
-            }
+            UpdateMeterFrame();
 
             for (var i = 0; i < Children.Count; i++)
                 Children[i].UpdateAnimations(dt);
@@ -1709,6 +1895,7 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Updates a button's retail visual state (Disabled, Pressed, Hover, Selected, or Normal) when those states exist on the element.
+        /// Retail UIElement_Button::UpdateState_ shows Hover (2/7) when pressed and dragged off, and Pressed (3/8) only while pressed and hovered.
         /// </summary>
         public void SyncButtonState(bool enabled, bool hovered, bool pressed, bool selected = false)
         {
@@ -1725,13 +1912,13 @@ namespace Mag_ACClient.UI
                 else
                     return;
             }
-            else if (pressed && selected && HasState(StateSelectedPressed))
+            else if (pressed && hovered && selected && HasState(StateSelectedPressed))
                 targetState = StateSelectedPressed;
-            else if (pressed && HasState(StatePressed))
+            else if (pressed && hovered && HasState(StatePressed))
                 targetState = StatePressed;
-            else if (hovered && selected && HasState(StateSelectedHover))
+            else if ((hovered || pressed) && selected && HasState(StateSelectedHover))
                 targetState = StateSelectedHover;
-            else if (hovered && HasState(StateHover))
+            else if ((hovered || pressed) && HasState(StateHover))
                 targetState = StateHover;
             else if (selected && HasState(StateSelected))
                 targetState = StateSelected;
@@ -1794,7 +1981,8 @@ namespace Mag_ACClient.UI
                     if (MeterMoveFill)
                     {
                         var savedBounds = child.Bounds;
-                        child.Bounds = ComputeMeterMovedBounds(savedBounds, FillFraction, FillDirection);
+                        // Retail UIElement_Meter::UpdateChild shifts child 2 by parent meter Bounds dimensions, not child bounds.
+                        child.Bounds = ComputeMeterMovedBounds(savedBounds, Bounds, FillFraction, FillDirection);
                         childClip = effectiveClip.Intersect(savedBounds);
                         if (!childClip.IsEmpty)
                             child.EmitDraws(list, getTextureSize, getFont, childClip);
@@ -1808,15 +1996,17 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static UiRect ComputeMeterMovedBounds(UiRect rect, float fraction, uint direction)
+        private static UiRect ComputeMeterMovedBounds(UiRect rect, UiRect meterBounds, float fraction, uint direction)
         {
             var l = Math.Clamp(fraction, 0f, 1f);
+            var spanW = meterBounds.Width > 0 ? meterBounds.Width : rect.Width;
+            var spanH = meterBounds.Height > 0 ? meterBounds.Height : rect.Height;
             return direction switch
             {
-                MeterDirectionTop => new UiRect(rect.X, rect.Y - (int)(rect.Height * (1f - l)), rect.Width, rect.Height),
-                MeterDirectionRight => new UiRect(rect.X + (int)(rect.Width * (1f - l)), rect.Y, rect.Width, rect.Height),
-                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(rect.Height * (1f - l)), rect.Width, rect.Height),
-                _ => new UiRect(rect.X - (int)(rect.Width * (1f - l)), rect.Y, rect.Width, rect.Height)
+                MeterDirectionTop => new UiRect(rect.X, rect.Y - (int)(spanH * (1f - l)), rect.Width, rect.Height),
+                MeterDirectionRight => new UiRect(rect.X + (int)(spanW * (1f - l)), rect.Y, rect.Width, rect.Height),
+                MeterDirectionBottom => new UiRect(rect.X, rect.Y + (int)(spanH * (1f - l)), rect.Width, rect.Height),
+                _ => new UiRect(rect.X - (int)(spanW * (1f - l)), rect.Y, rect.Width, rect.Height)
             };
         }
 

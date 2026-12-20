@@ -49,9 +49,19 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2B: DAT-driven CharGenModel (0x0E000002 + 0x0E000004, round-robin attribute balancing/locks, heritage skill overrides/scores, FitTemplateToCharacter, bucket-order clothing palette templates, FormatName, 55-skill 0xF656 wire result), 6-page CharGenController with Olthoi page-skipping/Gear Knight rules/confirm modals, live 3D turntable preview in ObjectLayer/TerrainViewer with retail camera heights, LiveSessionController Phase.CharacterCreate, and CharGenTests (+5 tests incl. real EoR DATs & wire checksum round-trip)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmCharGenMainUI.c", "gmCGHeritagePage.c", "gmCGProfessionPage.c", "gmCGSkillsPage.c",
+          "gmCGAppearancePage.c", "gmCGTownPage.c", "gmCGSummaryPage.c", "gmCG3DView.c",
+          "CharGenState.c", "CCharGenState.c", "ACCharGenResult.c", "CM_CharGen.c"
+        ],
+        "methodsAudited": 188
+      },
+      "evidence": "White-box 100% method-coverage pilot (188/188 behavioral methods across 12 retail modules): dynamic SkillTable TotalNumSkills, MasterDidMapper[12] ClassId, empty clothing uint.MaxValue (-1), VerifyResult preflight, tab-scoped RandomizeAppearance vs RandomizeClothing, greedy-fill RandomizeSkills, exclude-current RNG, N/(N+1) headgear odds, SetHeritage template preservation & PrimaryStartAreas randomization, Profession Health (End+1)/2, locked slider visuals/block, live FitTemplateToCharacter, editable attribute boxes, headgear decoupled from zoom (Face tab only), GearKnight/Olthoi relabeling/arrow-disable/Skin Y=90 shift, Summary fixed 180-deg non-draggable preview + auto-focus + DoNameLimitDialog, Escape -> DoExit, CreatureMode 0.30/2.0 white lighting, 0x23000002 verification strings + Pending GameEventPopupString, and 90/90 Mag-ACClient.UI.Tests passing",
       "gaps": [
-        "Uses a clean programmatic wizard UI rather than mounting the raw 0x21000038/0x21000046..4B DAT frames directly; visual polish and live ACE-EoR character creation test pending user verification."
+        "Optional P2: non-ToD account MakeToDWarningDialog, 2D ClientCharGenState::UpdateTrueFacePal thumbnail palette, Skills header tooltips, and live ACE-EoR interactive verification of the new fixes."
       ]
     },
     {
@@ -140,9 +150,21 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2C-1: UiElement MouseVisible pass-through & Hover/Pressed/MouseUp button lifecycle, retail 0x49/0x4B/0x50 hover tooltips (delay + 10s expiry, UiFont.Measure), gmSpewBoxUI 5s fading screen notices, queued server confirmation dialogs (0x0274/0x0276 -> 0x0275), Shift-10px drag snap & viewport clamping, retail UserPreferences.ini persistence (ClientPreferencesStore), and HudParityTests (+5 tests)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "UIElementManager.c", "UIElement.c", "UIRegion.c", "MediaMachine.c",
+          "UIElement_Text.c", "GlyphList.c", "UIElement_Button.c", "UIElement_Scrollbar.c",
+          "UIElement_Scrollable.c", "UIElement_ListBox.c", "UIElement_Menu.c", "UIElement_Meter.c",
+          "UIElement_Viewport.c", "UIElement_Dragbar.c", "UIElement_ResizeBar.c", "UIElement_Panel.c",
+          "UIElement_Field.c", "UIElement_GroupBox.c"
+        ],
+        "methodsAudited": 583
+      },
+      "evidence": "White-box 100% method-coverage pilot (583/583 behavioral methods across 18 UI engine modules): HudController.Update ticks root.UpdateAnimations(dt) + SetMeterTarget, MeterMoveFill uses parent meter Bounds + UpdateMeterFrame, TextSelectable fixed to 0x27, Alpha==0 preserves children, BlocksClicks HitTest absorption, SyncButtonState pressed-drag-off -> Hover, generic HUD scrollbar relative thumb drag + >100px snap-back + track page-click + HotClick arrow repeat, interactive Type 9 UIElement_ResizeBar handles with 0x2A..0x2D edges & 0x3C..0x3F clamps, Type 2 Dragbar state 3/1 + Shift-10px truncation with bottom-edge Y bypass, 4px drag threshold, UI-element tooltip intra-element persistence & +32/+32 offset, Dropdown Up/Down/Enter nav & auto-close on anchor hide, MediaType.Fade interpolation, and 90/90 Mag-ACClient.UI.Tests passing",
       "gaps": [
-        "Pixel-verified EoR A/B comparison across resolutions and user in-game verification of tooltips, drag snap/persistence, and confirmation dialogs."
+        "Deferred UI Engine subsystems: interactive UIElement_Text caret/selection/clipboard/TextTag engine, full MediaMachine multi-command timelines, OS DAT cursors, generic UIElement_ListBox/GroupBox/Field drag-rollover engines, and live side-by-side interactive sweep."
       ]
     },
     {

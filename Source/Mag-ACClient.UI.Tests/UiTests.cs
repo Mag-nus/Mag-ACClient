@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
@@ -649,6 +650,173 @@ namespace Mag_ACClient.UI.Tests
             var font = new Font();
             font.Unpack(r);
             return font;
+        }
+
+        [TestMethod]
+        public void WhiteBoxUiEngine_AlphaZeroPreservesChildrenBlocksClicksButtonDragOffAndMeterMoveFill()
+        {
+            // Alpha == 0 hides parent's own image/bg only, NOT its children (UIRegion::DrawHere).
+            var parent = new UiElement
+            {
+                ElementId = 1,
+                AuthoredWidth = 100,
+                AuthoredHeight = 40,
+                Alpha = 0f,
+                BackgroundColor = new UiColor(255, 0, 0, 255)
+            };
+            var child = new UiElement
+            {
+                ElementId = 2,
+                AuthoredWidth = 50,
+                AuthoredHeight = 20,
+                BackgroundColor = new UiColor(0, 255, 0, 255)
+            };
+            parent.AddChild(child);
+            parent.Layout(new UiRect(0, 0, 100, 40), 100, 40);
+            var dl = new UiDrawList();
+            parent.EmitDraws(dl, _ => (16, 16), _ => null, new UiRect(0, 0, 100, 40));
+            Assert.AreEqual(1, dl.Quads.Count, "Child must still draw when parent Alpha == 0.");
+            Assert.AreEqual(255, dl.Quads[0].Color.G);
+
+            // BlocksClicks absorbs HitTest even when MouseVisible == false.
+            var blocker = new UiElement
+            {
+                ElementId = 3,
+                AuthoredWidth = 100,
+                AuthoredHeight = 40,
+                MouseVisible = false,
+                BlocksClicks = true
+            };
+            blocker.Layout(new UiRect(0, 0, 100, 40), 100, 40);
+            Assert.AreSame(blocker, blocker.HitTest(20, 20));
+
+            // Button pressed + dragged off transitions to Hover (2), NOT Pressed (3).
+            var btn = new UiElement { ElementId = 4 };
+            btn.StateImages[UiElement.StateNormal] = 10;
+            btn.StateImages[UiElement.StateHover] = 11;
+            btn.StateImages[UiElement.StatePressed] = 12;
+            // Register state visuals via SetState fallback test using real DAT-like states:
+            var desc = new ElementDesc { ElementId = 4, Width = 40, Height = 20 };
+            desc.States[UiElement.StateNormal] = new StateDesc { StateId = UiElement.StateNormal };
+            desc.States[UiElement.StateHover] = new StateDesc { StateId = UiElement.StateHover };
+            desc.States[UiElement.StatePressed] = new StateDesc { StateId = UiElement.StatePressed };
+            var builtBtn = UiElement.FromElementDesc(desc);
+            builtBtn.SyncButtonState(enabled: true, hovered: false, pressed: true);
+            Assert.AreEqual(UiElement.StateHover, builtBtn.StateId, "Pressed + dragged off must show StateHover (2), not StatePressed (3).");
+            builtBtn.SyncButtonState(enabled: true, hovered: true, pressed: true);
+            Assert.AreEqual(UiElement.StatePressed, builtBtn.StateId);
+
+            // MeterMoveFill shifts child 2 by parent meter Bounds dimensions, not child bounds.
+            var meter = new UiElement
+            {
+                ElementId = 10,
+                AuthoredWidth = 200,
+                AuthoredHeight = 20,
+                MeterMoveFill = true,
+                FillDirection = UiElement.MeterDirectionLeft,
+                FillFraction = 0.5f
+            };
+            var fillChild = new UiElement
+            {
+                ElementId = 2,
+                AuthoredX = 10,
+                AuthoredWidth = 150,
+                AuthoredHeight = 20,
+                BackgroundColor = new UiColor(0, 0, 255, 255)
+            };
+            meter.AddChild(fillChild);
+            meter.Layout(new UiRect(0, 0, 200, 20), 200, 20);
+            var meterList = new UiDrawList();
+            meter.EmitDraws(meterList, _ => (16, 16), _ => null, new UiRect(0, 0, 200, 20));
+            Assert.AreEqual(1, meterList.Quads.Count);
+            // Offset = -(int)(200 * 0.5) = -100, so X = 10 - 100 = -90 (not 10 - 75 = -65).
+            Assert.AreEqual(-90, meterList.Quads[0].Dest.X);
+
+            // UIElement_Text Selectable parses from DAT property 0x27 (not 0x13).
+            var textDesc = new ElementDesc { ElementId = 20, Type = 12, Width = 100, Height = 20 };
+            textDesc.Properties[0x27u] = new BaseProperty { Id = 0x27u, PropertyType = BasePropertyType.Bool, ValueBool = true };
+            var textEl = UiElement.FromElementDesc(textDesc);
+            Assert.IsTrue(textEl.TextSelectable);
+        }
+
+        [TestMethod]
+        public void WhiteBoxHudEngine_UpdateTicksAnimationsResizeBarDragScrollbarAndUiTooltipPersistence()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.Layout(800, 600);
+            hud.SetLockUi(false);
+
+            // HudController.Update(dt) advances smooth UIElement_Meter animations.
+            var animMeter = new UiElement
+            {
+                ElementId = 500,
+                AuthoredWidth = 100,
+                AuthoredHeight = 16,
+                MeterAnimate = true,
+                MeterAnimDuration = 1.0f,
+                FillFraction = 1.0f
+            };
+            hud.RootElement.AddChild(animMeter);
+            animMeter.SetMeterTarget(0.0f);
+            hud.Update(0.5);
+            Assert.AreEqual(0.5f, animMeter.FillFraction, 0.05f);
+
+            // Interactive ResizeBar (Type 9) resizes unlocked parent panel within MinWidth..MaxWidth.
+            var panel = new UiElement
+            {
+                ElementId = 600,
+                AuthoredX = 100,
+                AuthoredY = 100,
+                AuthoredWidth = 200,
+                AuthoredHeight = 150,
+                MinWidth = 150,
+                MaxWidth = 300,
+                MinHeight = 100,
+                MaxHeight = 250
+            };
+            var resizeHandle = new UiElement
+            {
+                ElementId = 601,
+                Type = UiElement.ResizeBarElementType,
+                ResizeEdges = (byte)(UiElement.ResizeEdgeRight | UiElement.ResizeEdgeBottom),
+                AuthoredX = 180,
+                AuthoredY = 130,
+                AuthoredWidth = 20,
+                AuthoredHeight = 20,
+                MouseVisible = true
+            };
+            panel.AddChild(resizeHandle);
+            hud.RootElement.AddChild(panel);
+            hud.Layout(800, 600);
+
+            hud.HandleMouseDown(290, 240);
+            hud.HandleMouseMove(340, 270);
+            hud.HandleMouseUp();
+            Assert.AreEqual(250, panel.Bounds.Width);
+            Assert.AreEqual(180, panel.Bounds.Height);
+
+            // UI-element tooltip persists when moving cursor inside the same hovered element.
+            var tipBtn = new UiElement
+            {
+                ElementId = 700,
+                AuthoredX = 400,
+                AuthoredY = 400,
+                AuthoredWidth = 100,
+                AuthoredHeight = 40,
+                MouseVisible = true,
+                TooltipEnabled = true,
+                TooltipText = "Persistent Tip",
+                Clicked = _ => { }
+            };
+            hud.RootElement.AddChild(tipBtn);
+            hud.Layout(800, 600);
+            hud.HandleMouseMove(420, 420);
+            hud.Update(0.35);
+            Assert.AreEqual("Persistent Tip", hud.ActiveTooltipText);
+            hud.HandleMouseMove(450, 420);
+            Assert.AreEqual("Persistent Tip", hud.ActiveTooltipText, "Moving inside the same hovered UI element must not kill its active tooltip.");
+            hud.HandleMouseMove(10, 10);
+            Assert.IsNull(hud.ActiveTooltipText, "Leaving the hovered UI element must clear its tooltip.");
         }
     }
 }

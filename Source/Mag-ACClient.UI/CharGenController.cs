@@ -236,6 +236,7 @@ namespace Mag_ACClient.UI
         private readonly uint targetSlot;
 
         private UiElement root;
+        private UiElement pagesHostEl;
         private UiElement backBtnEl;
         private UiElement nextBtnEl;
         private UiElement finishBtnEl;
@@ -273,8 +274,16 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] colorSwatchArrows = new UiElement[9];
         private UiElement draggingTextScrollEl;
         private int draggingListScroll; // 0 = none, 1 = skills, 2 = summary
+        private int scrollDragGrabY;
+        private int scrollDragResetOffset;
+        private int scrollDragCenterX;
         private bool summaryNameFocused;
+        private bool summaryNamePromptPending = true;
+        private CharGenAttr? focusedAttrInput;
+        private string attrInputDraft = string.Empty;
+        private bool attrInputSelectAll;
         private uint lastHeritageDescId;
+        private uint lastAppearanceHeritageId;
         private uint lastSummaryHowToKey;
         private UiElement townHeaderEl;
         private UiElement townDescEl;
@@ -283,6 +292,10 @@ namespace Mag_ACClient.UI
         private UiElement summaryNameEl;
         private UiElement summaryHowToEl;
         private UiElement summaryViewportEl;
+        private double repeatHoldElapsed;
+        private double repeatNextFire;
+        private Action repeatAction;
+        private UiElement repeatElement;
 
         private UiElement hoveredBtnEl;
         private UiElement pressedBtnEl;
@@ -370,16 +383,14 @@ namespace Mag_ACClient.UI
             if (Model.IsOlthoi)
             {
                 if (CurrentPage == CharGenPage.Heritage)
-                    CurrentPage = CharGenPage.Appearance;
+                    GoToPage(CharGenPage.Appearance);
                 else if (CurrentPage == CharGenPage.Appearance)
-                    CurrentPage = CharGenPage.Summary;
+                    GoToPage(CharGenPage.Summary);
                 return;
             }
 
             if (CurrentPage < CharGenPage.Summary)
-                CurrentPage++;
-            if (CurrentPage == CharGenPage.Summary)
-                Model.FitTemplateToCharacter();
+                GoToPage(CurrentPage + 1);
         }
 
         public void PreviousPage()
@@ -393,13 +404,13 @@ namespace Mag_ACClient.UI
             if (Model.IsOlthoi)
             {
                 if (CurrentPage == CharGenPage.Summary)
-                    CurrentPage = CharGenPage.Appearance;
+                    GoToPage(CharGenPage.Appearance);
                 else if (CurrentPage == CharGenPage.Appearance)
-                    CurrentPage = CharGenPage.Heritage;
+                    GoToPage(CharGenPage.Heritage);
                 return;
             }
 
-            CurrentPage--;
+            GoToPage(CurrentPage - 1);
         }
 
         public void GoToPage(CharGenPage page)
@@ -407,12 +418,22 @@ namespace Mag_ACClient.UI
             if (Model.IsOlthoi && (page == CharGenPage.Profession || page == CharGenPage.Skills || page == CharGenPage.Town))
                 return;
 
+            CommitFocusedAttrInput();
             CurrentPage = page;
-            summaryNameFocused = false;
             if (page != CharGenPage.Appearance)
                 rotateDirection = 0;
-            if (page == CharGenPage.Summary)
+
+            if (page == CharGenPage.Profession || page == CharGenPage.Summary)
                 Model.FitTemplateToCharacter();
+
+            if (page == CharGenPage.Summary)
+            {
+                // Retail gmCGSummaryPage::Update focuses the name box and selects ID_CharGen_NamePrompt if no name has been entered.
+                summaryNameFocused = true;
+                summaryNamePromptPending = string.IsNullOrEmpty(Model.Name);
+            }
+            else
+                summaryNameFocused = false;
         }
 
         public void RequestExitConfirmation()
@@ -430,15 +451,20 @@ namespace Mag_ACClient.UI
                 dialog.ShowConfirm(
                     "Randomize Character",
                     PregameController.GetRetailString(StrCharGenRandomizeWarning, "Randomizing your character will reset all customizations. Continue?"),
-                    () => Model.RandomizePage(CharGenPage.Summary, rng));
+                    () =>
+                    {
+                        Model.RandomizePage(CharGenPage.Summary, rng);
+                        summaryNamePromptPending = true;
+                    });
                 return;
             }
 
-            Model.RandomizePage(CurrentPage, rng);
+            Model.RandomizePage(CurrentPage, rng, clothesTab: appearanceClothesTab);
         }
 
         public void RequestFinish()
         {
+            CommitFocusedAttrInput();
             var formatted = CharGenModel.FormatName(Model.Name);
             if (string.IsNullOrEmpty(formatted))
             {
@@ -462,6 +488,11 @@ namespace Mag_ACClient.UI
         private void SubmitCreation()
         {
             var result = Model.BuildResult(targetSlot);
+            if (!Model.VerifyResult(result, out var verifyErr))
+            {
+                ShowError("Character Creation Error", verifyErr);
+                return;
+            }
             ShowWait(PregameController.GetRetailString(PregameController.StrPleaseWait, "Creating character..."));
             CreateSubmitted?.Invoke(result);
         }
@@ -472,6 +503,18 @@ namespace Mag_ACClient.UI
                 return;
 
             root?.UpdateAnimations(dt);
+
+            // Retail UIElement_Button / UIElement_Scrollbar HotClick hold-repeat (0.5s initial, 0.125s repeat while cursor stays over target).
+            if (repeatAction != null && repeatElement != null)
+            {
+                repeatHoldElapsed += dt;
+                if (repeatHoldElapsed >= repeatNextFire)
+                {
+                    repeatNextFire = repeatHoldElapsed + 0.125;
+                    if (repeatElement.Bounds.Contains(lastMouseX, lastMouseY))
+                        repeatAction();
+                }
+            }
 
             if (rotateDirection != 0 && CurrentPage == CharGenPage.Appearance)
                 headingDegrees = (headingDegrees + rotateDirection * TurntableDegreesPerSecond * (float)dt + 360f) % 360f;
@@ -524,14 +567,18 @@ namespace Mag_ACClient.UI
             if (!showPreview)
                 return default;
 
+            // Retail gmCGAppearancePage::SetChoice hides headgear on Face tab only (not when zooming in on Clothes tab).
             var isFacePose = CurrentPage == CharGenPage.Appearance && zoomedIn;
-            var (setupId, bgSetupId, spec) = Model.BuildAppearanceSpec(hideHeadgear: isFacePose);
+            var hideHeadgear = CurrentPage == CharGenPage.Appearance && !appearanceClothesTab;
+            var (setupId, bgSetupId, spec) = Model.BuildAppearanceSpec(hideHeadgear: hideHeadgear);
             var bodyCam = GetPreviewCameraPosition(Model.HeritageGroup, faceZoom: false);
             var faceCam = GetPreviewCameraPosition(Model.HeritageGroup, faceZoom: true);
             var effectiveZoom = CurrentPage == CharGenPage.Appearance ? zoomFactor : 0f;
             var camPos = Vector3.Lerp(bodyCam, faceCam, Math.Clamp(effectiveZoom, 0f, 1f));
             var (animId, animFps) = ResolvePreviewAnimation(isFacePose);
-            var previewVersion = (Model.AppearanceVersion << 1) | (isFacePose ? 1 : 0);
+            // Retail gmCGSummaryPage uses an independent gmCG3DView fixed at 180 deg heading.
+            var previewHeading = CurrentPage == CharGenPage.Summary ? InitialHeadingDegrees : headingDegrees;
+            var previewVersion = (Model.AppearanceVersion << 2) | (isFacePose ? 1 : 0) | (hideHeadgear ? 2 : 0);
             return new CharacterPreviewState(
                 Visible: true,
                 Viewport: rect,
@@ -539,7 +586,7 @@ namespace Mag_ACClient.UI
                 BackgroundSetupId: bgSetupId,
                 AppearanceVersion: previewVersion,
                 Appearance: spec,
-                HeadingDegrees: headingDegrees,
+                HeadingDegrees: previewHeading,
                 CameraPosition: camPos,
                 IsOlthoi: Model.IsOlthoi,
                 InlineElementId: inlineId,
@@ -599,11 +646,11 @@ namespace Mag_ACClient.UI
             retailAttrRows.Clear();
 
             var navBar = root.FindById(TopNavBarId);
-            var pagesHost = root.FindById(PagesHostId);
+            pagesHostEl = root.FindById(PagesHostId);
             foreach (var (pg, btnId, pageElId) in PageMappings)
             {
                 var tab = navBar?.FindById(btnId) ?? root.FindById(btnId);
-                var pageEl = pagesHost?.FindById(pageElId) ?? root.FindById(pageElId);
+                var pageEl = pagesHostEl?.FindById(pageElId) ?? root.FindById(pageElId);
                 retailPages[pg] = (tab, pageEl);
                 var captured = pg;
                 RegisterRetailButton(tab, () => GoToPage(captured));
@@ -642,7 +689,7 @@ namespace Mag_ACClient.UI
                     if (available && string.IsNullOrWhiteSpace(btn.Text) && Model.CharGenTable.HeritageGroups.TryGetValue(hId, out var hg))
                         btn.Text = hg.Name;
                     var capturedId = hId;
-                    RegisterRetailButton(btn, () => Model.SetHeritage(capturedId));
+                    RegisterRetailButton(btn, () => Model.SetHeritage(capturedId, rng));
                 }
             }
 
@@ -750,7 +797,18 @@ namespace Mag_ACClient.UI
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B0u, AppearanceCategory.Eyes, () => Model.SetEyesStrip(Model.EyesStrip - 1), () => Model.SetEyesStrip(Model.EyesStrip + 1));
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B1u, AppearanceCategory.Nose, () => Model.SetNoseStrip(Model.NoseStrip - 1), () => Model.SetNoseStrip(Model.NoseStrip + 1));
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B2u, AppearanceCategory.Mouth, () => Model.SetMouthStrip(Model.MouthStrip - 1), () => Model.SetMouthStrip(Model.MouthStrip + 1));
-                BindAppearanceSpinner(appFacePanelEl, 0x100003B3u, AppearanceCategory.Skin, () => Model.SetSkinShade(Model.SkinShade - 0.1), () => Model.SetSkinShade(Model.SkinShade + 0.1));
+                // Retail gmCGAppearancePage::InitializePage permanently hides Skin row spinner arrows (0x1000030A/0x1000030B).
+                var skinRowEl = appFacePanelEl?.FindById(0x100003B3u);
+                if (skinRowEl != null)
+                {
+                    RegisterRetailButton(skinRowEl, () => activeAppearanceCategory = AppearanceCategory.Skin);
+                    var skinLeft = skinRowEl.FindById(AppSpinnerLeftId);
+                    var skinRight = skinRowEl.FindById(AppSpinnerRightId);
+                    if (skinLeft != null)
+                        skinLeft.Visible = false;
+                    if (skinRight != null)
+                        skinRight.Visible = false;
+                }
 
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B5u, AppearanceCategory.Headgear, () => Model.SetHeadgearStyle(Model.HeadgearStyle - 1), () => Model.SetHeadgearStyle(Model.HeadgearStyle + 1));
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B6u, AppearanceCategory.Shirt, () => Model.SetShirtStyle(Model.ShirtStyle - 1), () => Model.SetShirtStyle(Model.ShirtStyle + 1));
@@ -1022,6 +1080,23 @@ namespace Mag_ACClient.UI
 
         private void SyncRetailTree()
         {
+            // Retail gmCharGenMainUI::SetProgressState sets 0x10000025..0x1000002A on m_pMasterPage (0x100003D0).
+            if (pagesHostEl != null)
+            {
+                var progressState = CurrentPage switch
+                {
+                    CharGenPage.Heritage => 0x10000025u,
+                    CharGenPage.Profession => 0x10000026u,
+                    CharGenPage.Skills => 0x10000027u,
+                    CharGenPage.Appearance => 0x10000028u,
+                    CharGenPage.Town => 0x10000029u,
+                    CharGenPage.Summary => 0x1000002Au,
+                    _ => 0x10000025u
+                };
+                if (pagesHostEl.HasState(progressState) && pagesHostEl.StateId != progressState)
+                    pagesHostEl.SetState(progressState);
+            }
+
             foreach (var (pg, pair) in retailPages)
             {
                 var skipped = Model.IsOlthoi && (pg == CharGenPage.Profession || pg == CharGenPage.Skills || pg == CharGenPage.Town);
@@ -1161,23 +1236,30 @@ namespace Mag_ACClient.UI
 
             if (profCreditsValEl != null)
                 profCreditsValEl.Text = Model.RemainingAttributeCredits.ToString();
+            // Retail gmCGProfessionPage::UpdateAttributeValues computes Health = (int)(Endurance * 0.5 + 0.5).
             if (profHealthValEl != null)
-                profHealthValEl.Text = (Model.GetAttribute(CharGenAttr.Endurance) / 2).ToString();
+                profHealthValEl.Text = ((Model.GetAttribute(CharGenAttr.Endurance) + 1) / 2).ToString();
             if (profStaminaValEl != null)
                 profStaminaValEl.Text = Model.GetAttribute(CharGenAttr.Endurance).ToString();
             if (profManaValEl != null)
                 profManaValEl.Text = Model.GetAttribute(CharGenAttr.Self).ToString();
 
-            foreach (var (attr, _, lockBtn, _, valEl) in retailAttrRows)
+            foreach (var (attr, _, lockBtn, slider, valEl) in retailAttrRows)
             {
+                var locked = Model.IsLocked(attr);
                 if (valEl != null)
-                    valEl.Text = Model.GetAttribute(attr).ToString();
-                if (lockBtn != null)
                 {
-                    var state = Model.IsLocked(attr) ? AttrLockLockedState : AttrLockUnlockedState;
-                    if (lockBtn.HasState(state) && lockBtn.StateId != state)
-                        lockBtn.SetState(state);
+                    var editing = focusedAttrInput == attr && !locked;
+                    valEl.Text = editing ? attrInputDraft : Model.GetAttribute(attr).ToString();
+                    valEl.SelectionStart = editing && attrInputSelectAll ? 0 : -1;
+                    valEl.SelectionEnd = editing && attrInputSelectAll ? valEl.Text.Length : -1;
                 }
+                // Retail gmCGProfessionPage::SetLock applies 0x10000018/0x10000019 to both lock button and slider.
+                var state = locked ? AttrLockLockedState : AttrLockUnlockedState;
+                if (lockBtn != null && lockBtn.HasState(state) && lockBtn.StateId != state)
+                    lockBtn.SetState(state);
+                if (slider != null && slider.HasState(state) && slider.StateId != state)
+                    slider.SetState(state);
             }
         }
 
@@ -1230,24 +1312,34 @@ namespace Mag_ACClient.UI
 
         private static string FormatSkillFormula(SkillFormula f)
         {
-            if (f == null || f.Z == 0 || f.Attr1 == 0)
+            if (f == null || f.Z == 0)
                 return string.Empty;
 
-            var a1 = ((PropertyAttribute)f.Attr1).ToString();
-            var term1 = f.X > 1 ? $"({f.X} x {a1})" : a1;
+            var hasA1 = f.Attr1 != 0 && f.X >= 1;
+            var hasA2 = f.Attr2 != 0 && f.Y >= 1;
+            if (!hasA1 && !hasA2 && f.W == 0)
+                return string.Empty;
+
+            var term1 = hasA1
+                ? (f.X > 1 ? $"({f.X} x {(PropertyAttribute)f.Attr1})" : ((PropertyAttribute)f.Attr1).ToString())
+                : string.Empty;
+            var term2 = hasA2
+                ? (f.Y > 1 ? $"({f.Y} x {(PropertyAttribute)f.Attr2})" : ((PropertyAttribute)f.Attr2).ToString())
+                : string.Empty;
+
             string body;
-            if (f.Attr2 == 0)
-                body = term1;
-            else
-            {
-                var a2 = ((PropertyAttribute)f.Attr2).ToString();
-                var term2 = f.Y > 1 ? $"({f.Y} x {a2})" : a2;
+            if (hasA1 && hasA2)
                 body = $"({term1} + {term2})";
-            }
+            else if (hasA1)
+                body = term1;
+            else if (hasA2)
+                body = term2;
+            else
+                body = f.W.ToString();
 
             if (f.Z != 1)
                 body += $" / {f.Z}";
-            if (f.W != 0)
+            if (f.W != 0 && (hasA1 || hasA2))
                 body += $" +{f.W}";
             return body;
         }
@@ -1275,14 +1367,66 @@ namespace Mag_ACClient.UI
             if (appFacePanelEl != null)
             {
                 appFacePanelEl.Visible = !appearanceClothesTab;
+                var hairEl = appFacePanelEl.FindById(0x100003AFu);
+                var eyesEl = appFacePanelEl.FindById(0x100003B0u);
                 var noseEl = appFacePanelEl.FindById(0x100003B1u);
                 var mouthEl = appFacePanelEl.FindById(0x100003B2u);
+                var skinEl = appFacePanelEl.FindById(0x100003B3u);
                 if (noseEl != null)
                     noseEl.Visible = canShowClothes;
                 if (mouthEl != null)
                     mouthEl.Visible = canShowClothes;
+
+                // Retail gmCGAppearancePage::Update relabels Hair/Eyes/Skin, disables Eyes arrows, and shifts Skin Y=90 for Gear Knight/Olthoi.
+                if (lastAppearanceHeritageId != Model.HeritageGroup)
+                {
+                    lastAppearanceHeritageId = Model.HeritageGroup;
+                    if (Model.IsGearKnight)
+                    {
+                        if (hairEl != null)
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head");
+                        if (eyesEl != null)
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"), "Core");
+                        if (skinEl != null)
+                        {
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"), "Armor");
+                            skinEl.AuthoredY = 90;
+                        }
+                        zoomedIn = true;
+                        appearanceClothesTab = false;
+                        activeAppearanceCategory = AppearanceCategory.Hair;
+                    }
+                    else if (Model.IsOlthoi)
+                    {
+                        if (hairEl != null)
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"), "Head");
+                        if (eyesEl != null)
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"), "Eyes");
+                        if (skinEl != null)
+                        {
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"), "Carapace");
+                            skinEl.AuthoredY = 90;
+                        }
+                        zoomedIn = true;
+                        appearanceClothesTab = false;
+                        activeAppearanceCategory = AppearanceCategory.Hair;
+                    }
+                    else
+                    {
+                        if (hairEl != null)
+                            hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_HairStyle"), "Hair Style");
+                        if (eyesEl != null)
+                            eyesEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Eyes"), "Eyes");
+                        if (skinEl != null)
+                        {
+                            skinEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_Skin"), "Skin");
+                            skinEl.AuthoredY = 180;
+                        }
+                    }
+                }
+
                 SyncAppearanceCategoryRow(appFacePanelEl, 0x100003AFu, AppearanceCategory.Hair, hasSpinner: true);
-                SyncAppearanceCategoryRow(appFacePanelEl, 0x100003B0u, AppearanceCategory.Eyes, hasSpinner: true);
+                SyncAppearanceCategoryRow(appFacePanelEl, 0x100003B0u, AppearanceCategory.Eyes, hasSpinner: canShowClothes);
                 SyncAppearanceCategoryRow(appFacePanelEl, 0x100003B1u, AppearanceCategory.Nose, hasSpinner: true);
                 SyncAppearanceCategoryRow(appFacePanelEl, 0x100003B2u, AppearanceCategory.Mouth, hasSpinner: true);
                 SyncAppearanceCategoryRow(appFacePanelEl, 0x100003B3u, AppearanceCategory.Skin, hasSpinner: false);
@@ -1310,10 +1454,11 @@ namespace Mag_ACClient.UI
             if (appShadeSliderEl != null)
                 appShadeSliderEl.Visible = activeAppearanceCategory != AppearanceCategory.Eyes;
 
+            // Retail gmCGAppearancePage::ZoomIn/ZoomOut toggle Selected (6) vs Normal (1), never Disabled (13).
             appRotateCwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCwBtnEl, pressedBtnEl == appRotateCwBtnEl, selected: rotateDirection == 1);
             appRotateCcwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCcwBtnEl, pressedBtnEl == appRotateCcwBtnEl, selected: rotateDirection == -1);
-            appZoomInBtnEl?.SyncButtonState(!zoomedIn, hoveredBtnEl == appZoomInBtnEl, pressedBtnEl == appZoomInBtnEl, selected: zoomedIn);
-            appZoomOutBtnEl?.SyncButtonState(zoomedIn, hoveredBtnEl == appZoomOutBtnEl, pressedBtnEl == appZoomOutBtnEl, selected: !zoomedIn);
+            appZoomInBtnEl?.SyncButtonState(true, hoveredBtnEl == appZoomInBtnEl, pressedBtnEl == appZoomInBtnEl, selected: zoomedIn);
+            appZoomOutBtnEl?.SyncButtonState(true, hoveredBtnEl == appZoomOutBtnEl, pressedBtnEl == appZoomOutBtnEl, selected: !zoomedIn);
         }
 
         private void SyncAppearanceCategoryRow(UiElement panel, uint rowId, AppearanceCategory cat, bool hasSpinner)
@@ -1356,19 +1501,20 @@ namespace Mag_ACClient.UI
             if (!retailPages.TryGetValue(CharGenPage.Town, out var tPair) || tPair.Page == null)
                 return;
 
-            var available = Model.GetAvailableStartAreas();
+            // Retail gmCGTownPage::SetTown keeps all 4 town pins visible and sets states 0x10000034..0x10000037 on gmCGTownPage (0x100003D5).
             foreach (var (areaIdx, pinId, headerState, descStringId, fallbackDesc) in TownMappings)
             {
                 var pin = tPair.Page.FindById(pinId);
-                var isAvail = available.Contains((int)areaIdx);
                 var selected = Model.StartArea == areaIdx;
                 if (pin != null)
                 {
-                    pin.Visible = isAvail;
-                    pin.SyncButtonState(isAvail, hoveredBtnEl == pin, pressedBtnEl == pin, selected: selected);
+                    pin.Visible = true;
+                    pin.SyncButtonState(true, hoveredBtnEl == pin, pressedBtnEl == pin, selected: selected);
                 }
                 if (selected)
                 {
+                    if (tPair.Page.HasState(headerState) && tPair.Page.StateId != headerState)
+                        tPair.Page.SetState(headerState);
                     if (townHeaderEl != null)
                     {
                         if (townHeaderEl.HasState(headerState) && townHeaderEl.StateId != headerState)
@@ -1390,11 +1536,12 @@ namespace Mag_ACClient.UI
         {
             if (summaryNameEl != null)
             {
-                var placeholder = string.IsNullOrEmpty(Model.Name) && !summaryNameFocused;
+                var placeholder = string.IsNullOrEmpty(Model.Name) && (summaryNamePromptPending || !summaryNameFocused);
+                var prompt = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NamePrompt"), "[ Name ]");
                 summaryNameEl.Text = placeholder
-                    ? "[ Name ]"
+                    ? prompt
                     : Model.Name + (summaryNameFocused ? "_" : string.Empty);
-                // Retail selects placeholder "[ Name ]" via UIElement_Text selection highlight (inverts RGB over glyph advance span).
+                // Retail selects ID_CharGen_NamePrompt via UIElement_Text selection highlight (inverts RGB over glyph advance span).
                 summaryNameEl.TextColor = UiColor.White;
                 summaryNameEl.SelectionStart = placeholder ? 0 : -1;
                 summaryNameEl.SelectionEnd = placeholder ? summaryNameEl.Text.Length : -1;
@@ -1473,9 +1620,14 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
             var lineH = font?.LineHeight ?? 14;
+            var sx = el.AuthoredWidth > 0 ? el.Bounds.Width / (float)el.AuthoredWidth : 1f;
+            var sy = el.AuthoredHeight > 0 ? el.Bounds.Height / (float)el.AuthoredHeight : 1f;
+            int SX(int v) => (int)MathF.Round(v * sx);
+            int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
+            var rowH = SY(SkillRowHeight);
             var rows = BuildGroupedSkillRows();
-            var fullVisibleRows = Math.Max(1, el.Bounds.Height / SkillRowHeight);
-            var drawRows = Math.Max(1, (el.Bounds.Height + SkillRowHeight - 1) / SkillRowHeight);
+            var fullVisibleRows = Math.Max(1, el.Bounds.Height / rowH);
+            var drawRows = Math.Max(1, (el.Bounds.Height + rowH - 1) / rowH);
             var maxScroll = Math.Max(0, rows.Count - fullVisibleRows);
             skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
             var retailGrey = new UiColor(163, 163, 163, 255);
@@ -1483,14 +1635,18 @@ namespace Mag_ACClient.UI
             for (var r = 0; r < drawRows && r + skillScrollOffset < rows.Count; r++)
             {
                 var item = rows[r + skillScrollOffset];
-                var y = el.Bounds.Y + r * SkillRowHeight;
-                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, SkillRowHeight);
-                var textY = rowRect.Y + ((SkillRowHeight >> 1) - (lineH >> 1));
+                var y = el.Bounds.Y + r * rowH;
+                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
+                var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
                 if (item.IsHeader)
                 {
                     list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, item.HeaderTitle, rowRect.X + 7, textY, 175, UiColor.White, null, clip, oneLine: true);
-                    font?.EmitText(list, "Skill Level", rowRect.X + 232, textY, 107, UiColor.White, null, clip, oneLine: true);
+                    font?.EmitText(list, item.HeaderTitle, rowRect.X + SX(7), textY, SX(175), UiColor.White, null, clip, oneLine: true);
+                    font?.EmitText(list, "Skill Level", rowRect.X + SX(232), textY, SX(107), UiColor.White, null, clip, oneLine: true);
+                    // Retail gmCGSkillsPage::ShowSkillsText clears the info box when a section header is clicked.
+                    var hdrClip = rowRect.Intersect(clip);
+                    if (!hdrClip.IsEmpty)
+                        regions.Add(new ClickRegion(hdrClip, () => selectedSkillId = 0));
                     continue;
                 }
 
@@ -1500,14 +1656,14 @@ namespace Mag_ACClient.UI
                 if (!rowClip.IsEmpty)
                     regions.Add(new ClickRegion(rowClip, () => selectedSkillId = skillId));
 
-                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X, rowRect.Y, 26, 26), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X, rowRect.Y, SX(26), rowH), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var level = Model.GetSkillLevel(skillId);
                 var (tCost, sCost) = Model.GetSkillCosts(skillId);
                 // Retail selected skill row turns text pure white with no background fill bar; unselected rows stay #A3A3A3 grey.
                 var rowColor = isSelected ? UiColor.White : retailGrey;
-                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 37, textY, 200, rowColor, null, clip, oneLine: true);
-                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + 255, textY, 34, rowColor, null, clip, oneLine: true);
+                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + SX(37), textY, SX(200), rowColor, null, clip, oneLine: true);
+                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + SX(255), textY, SX(34), rowColor, null, clip, oneLine: true);
 
                 var upForbidden = (level == SkillAdvancementClass.Trained && sCost >= 999) || (level == SkillAdvancementClass.Untrained && tCost >= 999);
                 var specDelta = sCost >= 999 || tCost < 0 ? 0 : Math.Max(0, sCost - tCost);
@@ -1517,18 +1673,19 @@ namespace Mag_ACClient.UI
                 var canDown = downCost > 0;
 
                 if (!upForbidden)
-                    font?.EmitText(list, upCost.ToString(), rowRect.X + 325, textY, 34, retailGrey, null, clip, oneLine: true);
-                var upRect = new UiRect(rowRect.X + 346, rowRect.Y, 30, SkillRowHeight);
+                    font?.EmitText(list, upCost.ToString(), rowRect.X + SX(325), textY, SX(34), retailGrey, null, clip, oneLine: true);
+                var upRect = new UiRect(rowRect.X + SX(346), rowRect.Y, SX(30), rowH);
                 list.AddImage(canUp ? SkillArrowUpActiveImg : SkillArrowUpDisabledImg, upRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var upHit = new UiRect(rowRect.X + 346, rowRect.Y, 27, SkillRowHeight).Intersect(clip);
+                var upHit = new UiRect(rowRect.X + SX(346), rowRect.Y, SX(27), rowH).Intersect(clip);
                 if (canUp && !upHit.IsEmpty)
                     regions.Add(new ClickRegion(upHit, () =>
                     {
                         selectedSkillId = skillId;
                         Model.UpgradeSkill(skillId);
+                        UiSoundTriggered?.Invoke(0x2000004Bu, 0x10000001u);
                     }));
 
-                var downRect = new UiRect(rowRect.X + 373, rowRect.Y, 30, SkillRowHeight);
+                var downRect = new UiRect(rowRect.X + SX(373), rowRect.Y, SX(30), rowH);
                 list.AddImage(canDown ? SkillArrowDownActiveImg : SkillArrowDownDisabledImg, downRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 var downHit = downRect.Intersect(clip);
                 if (canDown && !downHit.IsEmpty)
@@ -1536,8 +1693,9 @@ namespace Mag_ACClient.UI
                     {
                         selectedSkillId = skillId;
                         Model.DowngradeSkill(skillId);
+                        UiSoundTriggered?.Invoke(0x2000004Bu, 0x10000001u);
                     }));
-                font?.EmitText(list, downCost.ToString(), rowRect.X + 403, textY, 34, retailGrey, null, clip, oneLine: true);
+                font?.EmitText(list, downCost.ToString(), rowRect.X + SX(403), textY, SX(34), retailGrey, null, clip, oneLine: true);
             }
         }
 
@@ -1571,30 +1729,34 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(0x40000009u) ?? currentFontResolver?.Invoke(DefaultFontId);
             var lineH = font?.LineHeight ?? 16;
+            var sx = el.AuthoredWidth > 0 ? el.Bounds.Width / (float)el.AuthoredWidth : 1f;
+            var sy = el.AuthoredHeight > 0 ? el.Bounds.Height / (float)el.AuthoredHeight : 1f;
+            int SX(int v) => (int)MathF.Round(v * sx);
+            int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
             var lines = BuildSummaryLines();
-            const int RowH = 20;
-            var fullVisibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var drawRows = Math.Max(1, (el.Bounds.Height + RowH - 1) / RowH);
+            var rowH = SY(20);
+            var fullVisibleRows = Math.Max(1, el.Bounds.Height / rowH);
+            var drawRows = Math.Max(1, (el.Bounds.Height + rowH - 1) / rowH);
             var maxScroll = Math.Max(0, lines.Count - fullVisibleRows);
             summaryScrollOffset = Math.Clamp(summaryScrollOffset, 0, maxScroll);
 
             for (var r = 0; r < drawRows && r + summaryScrollOffset < lines.Count; r++)
             {
                 var (header, left, right) = lines[r + summaryScrollOffset];
-                var y = el.Bounds.Y + r * RowH;
-                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, RowH);
-                var textY = rowRect.Y + ((RowH >> 1) - (lineH >> 1));
+                var y = el.Bounds.Y + r * rowH;
+                var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
+                var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
                 if (header)
                 {
                     list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, left, rowRect.X, textY, 250, new UiColor(255, 255, 0, 255), null, clip, horizontalJustification: 1u, oneLine: true);
+                    font?.EmitText(list, left, rowRect.X, textY, SX(250), new UiColor(255, 255, 0, 255), null, clip, horizontalJustification: 1u, oneLine: true);
                 }
                 else
                 {
                     var textColor = string.IsNullOrEmpty(right) ? UiColor.White : new UiColor(163, 163, 163, 255);
-                    font?.EmitText(list, left, rowRect.X + 7, textY, 175, textColor, null, clip, oneLine: true);
+                    font?.EmitText(list, left, rowRect.X + SX(7), textY, SX(175), textColor, null, clip, oneLine: true);
                     if (!string.IsNullOrEmpty(right))
-                        font?.EmitText(list, right, rowRect.X + 150, textY, 80, new UiColor(163, 163, 163, 255), null, clip, horizontalJustification: 3u, oneLine: true);
+                        font?.EmitText(list, right, rowRect.X + SX(150), textY, SX(80), new UiColor(163, 163, 163, 255), null, clip, horizontalJustification: 3u, oneLine: true);
                 }
             }
         }
@@ -1710,41 +1872,23 @@ namespace Mag_ACClient.UI
                 case AppearanceCategory.Shirt:
                 case AppearanceCategory.Trousers:
                 case AppearanceCategory.Footwear:
-                    var (gearList, gearStyle, templates) = activeAppearanceCategory switch
+                    var (templates, palSets) = activeAppearanceCategory switch
                     {
-                        AppearanceCategory.Headgear => (sx.HeadgearList, Model.HeadgearStyle, Model.HeadgearPaletteTemplates),
-                        AppearanceCategory.Shirt => (sx.ShirtList, Model.ShirtStyle, Model.ShirtPaletteTemplates),
-                        AppearanceCategory.Trousers => (sx.PantsList, Model.TrousersStyle, Model.TrousersPaletteTemplates),
-                        _ => (sx.FootwearList, Model.FootwearStyle, Model.FootwearPaletteTemplates)
+                        AppearanceCategory.Headgear => (Model.HeadgearPaletteTemplates, Model.HeadgearPalSetIds),
+                        AppearanceCategory.Shirt => (Model.ShirtPaletteTemplates, Model.ShirtPalSetIds),
+                        AppearanceCategory.Trousers => (Model.TrousersPaletteTemplates, Model.TrousersPalSetIds),
+                        _ => (Model.FootwearPaletteTemplates, Model.FootwearPalSetIds)
                     };
                     if (swatchIdx < 0 || swatchIdx >= templates.Count)
                         return UiColor.Transparent;
-                    var tmplId = templates[swatchIdx];
-                    if (TryResolveClothingPaletteColor(gearList, gearStyle, tmplId, out var clothColor))
+                    if (swatchIdx < palSets.Count && TrySamplePaletteColor(palSets[swatchIdx], 0x520, out var clothColor))
                         return clothColor;
-                    return PaletteTemplatePreviewColor(tmplId);
+                    return PaletteTemplatePreviewColor(templates[swatchIdx]);
                 default:
                     return UiColor.Transparent;
             }
 
             return TrySamplePaletteColor(paletteId, sampleIdx, out var resolved) ? resolved : UiColor.Transparent;
-        }
-
-        private static bool TryResolveClothingPaletteColor(List<GearCG> gearList, int styleIdx, uint templateId, out UiColor color)
-        {
-            color = UiColor.Transparent;
-            if (DatManager.PortalDat == null || gearList == null || styleIdx < 0 || styleIdx >= gearList.Count)
-                return false;
-
-            var tableId = gearList[styleIdx].ClothingTable;
-            if (tableId == 0 || !DatManager.PortalDat.AllFiles.ContainsKey(tableId))
-                return false;
-
-            var table = DatManager.PortalDat.ReadFromDat<ClothingTable>(tableId);
-            if (table == null || !table.ClothingSubPalEffects.TryGetValue(templateId, out var effect) || effect.CloSubPalettes.Count == 0)
-                return false;
-
-            return TrySamplePaletteColor(effect.CloSubPalettes[0].PaletteSet, 0x520, out color);
         }
 
         // Retail gmCGAppearancePage::SetSelection averages the target entry across all palettes in a PaletteSet.
@@ -1832,7 +1976,7 @@ namespace Mag_ACClient.UI
             };
         }
 
-        private static uint ComputeRetailStringHash(string key)
+        public static uint ComputeRetailStringHash(string key)
         {
             uint h = 0;
             for (var i = 0; i < key.Length; i++)
@@ -1853,24 +1997,6 @@ namespace Mag_ACClient.UI
             CharGenPage.Summary => summaryHowToEl,
             _ => null
         };
-
-        private void ApplyTextScrollbarAtY(UiElement textEl, int y)
-        {
-            var sb = textEl?.FindTextScrollbar();
-            if (sb == null || !sb.Visible || textEl.MaxTextScrollPx <= 0 || sb.Bounds.Height <= 0)
-                return;
-
-            var btnA = sb.FindById(0x10000072u);
-            var btnB = sb.FindById(0x10000071u);
-            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
-            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
-            var topY = topBtn != null ? topBtn.Bounds.Bottom : sb.Bounds.Y;
-            var botY = botBtn != null ? botBtn.Bounds.Y : sb.Bounds.Bottom;
-            var span = Math.Max(1, botY - topY);
-            var frac = Math.Clamp((y - topY) / (float)span, 0f, 1f);
-            textEl.TextScrollOffsetPx = (int)MathF.Round(frac * textEl.MaxTextScrollPx);
-            UiElement.SyncVerticalScrollbarThumb(sb, textEl.TextScrollOffsetPx, textEl.MaxTextScrollPx);
-        }
 
         private void DrawHelpOverlay(UiDrawList list, UiFont font, UiRect full)
         {
@@ -2085,11 +2211,13 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
+            // Retail gmCGSummaryPage 3D preview is fixed at 180 deg and non-draggable; only Appearance turntable drags.
             var activePreviewRect = RetailLayoutsLoaded
-                ? (CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : CurrentPage == CharGenPage.Summary ? summaryViewportEl?.Bounds ?? default : default)
-                : previewViewportRect;
+                ? (CurrentPage == CharGenPage.Appearance ? appViewportEl?.Bounds ?? default : default)
+                : (CurrentPage == CharGenPage.Appearance ? previewViewportRect : default);
             if (!activePreviewRect.IsEmpty && activePreviewRect.Contains(x, y))
             {
+                rotateDirection = 0;
                 draggingTurntable = true;
                 dragStartX = x;
                 dragStartHeading = headingDegrees;
@@ -2103,19 +2231,42 @@ namespace Mag_ACClient.UI
                     if (summaryNameEl.Bounds.Contains(x, y))
                     {
                         summaryNameFocused = true;
+                        summaryNamePromptPending = false;
                         return true;
                     }
                     summaryNameFocused = false;
+                    if (string.IsNullOrEmpty(Model.Name))
+                        summaryNamePromptPending = true;
                 }
 
                 if (CurrentPage == CharGenPage.Profession)
-                    foreach (var (attr, _, _, slider, _) in retailAttrRows)
-                        if (slider != null && slider.Visible && slider.Bounds.Contains(x, y))
+                {
+                    foreach (var (attr, _, _, slider, valEl) in retailAttrRows)
+                    {
+                        if (valEl != null && valEl.Visible && valEl.Bounds.Contains(x, y))
                         {
-                            draggingAttrSlider = attr;
-                            ApplyAttrSliderAtX(attr, slider, x);
+                            if (!Model.IsLocked(attr))
+                            {
+                                CommitFocusedAttrInput();
+                                focusedAttrInput = attr;
+                                attrInputDraft = Model.GetAttribute(attr).ToString();
+                                attrInputSelectAll = true;
+                            }
                             return true;
                         }
+                        if (slider != null && slider.Visible && slider.Bounds.Contains(x, y))
+                        {
+                            CommitFocusedAttrInput();
+                            if (!Model.IsLocked(attr))
+                            {
+                                draggingAttrSlider = attr;
+                                ApplyAttrSliderAtX(attr, slider, x);
+                            }
+                            return true;
+                        }
+                    }
+                    CommitFocusedAttrInput();
+                }
 
                 if (CurrentPage == CharGenPage.Appearance && appShadeSliderEl != null && appShadeSliderEl.Visible && appShadeSliderEl.Bounds.Contains(x, y))
                 {
@@ -2126,40 +2277,22 @@ namespace Mag_ACClient.UI
 
                 if (CurrentPage == CharGenPage.Skills && skillsScrollEl != null && skillsScrollEl.Visible && skillsScrollEl.Bounds.Contains(x, y))
                 {
-                    var upBtn = skillsScrollEl.FindById(0x10000072u);
-                    var downBtn = skillsScrollEl.FindById(0x10000071u);
-                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
-                    {
-                        draggingListScroll = 1;
-                        ApplyListScrollbarAtY(skillsScrollEl, isSummary: false, y);
+                    if (TryBeginListScrollbarInteraction(skillsScrollEl, isSummary: false, x, y))
                         return true;
-                    }
                 }
 
                 if (CurrentPage == CharGenPage.Summary && summaryScrollEl != null && summaryScrollEl.Visible && summaryScrollEl.Bounds.Contains(x, y))
                 {
-                    var upBtn = summaryScrollEl.FindById(0x10000072u);
-                    var downBtn = summaryScrollEl.FindById(0x10000071u);
-                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
-                    {
-                        draggingListScroll = 2;
-                        ApplyListScrollbarAtY(summaryScrollEl, isSummary: true, y);
+                    if (TryBeginListScrollbarInteraction(summaryScrollEl, isSummary: true, x, y))
                         return true;
-                    }
                 }
 
                 var scrollTextEl = GetActiveScrollableTextElement();
                 var textSb = scrollTextEl?.FindTextScrollbar();
                 if (textSb != null && textSb.Visible && textSb.Bounds.Contains(x, y))
                 {
-                    var upBtn = textSb.FindById(0x10000072u);
-                    var downBtn = textSb.FindById(0x10000071u);
-                    if ((upBtn == null || !upBtn.Bounds.Contains(x, y)) && (downBtn == null || !downBtn.Bounds.Contains(x, y)))
-                    {
-                        draggingTextScrollEl = scrollTextEl;
-                        ApplyTextScrollbarAtY(scrollTextEl, y);
+                    if (TryBeginTextScrollbarInteraction(scrollTextEl, textSb, x, y))
                         return true;
-                    }
                 }
 
                 var btn = FindRetailButtonAt(x, y);
@@ -2170,6 +2303,14 @@ namespace Mag_ACClient.UI
 
                     pressedBtnEl = btn;
                     hoveredBtnEl = btn;
+
+                    // Retail UIElement_Scrollbar enables HotClick (0.5s initial, 0.125s repeat) on scrollbar arrows.
+                    if (btn.ElementId == 0x10000071u || btn.ElementId == 0x10000072u)
+                    {
+                        btn.Clicked?.Invoke(btn);
+                        StartRepeat(btn, () => btn.Clicked?.Invoke(btn));
+                        pressedBtnEl = null;
+                    }
 
                     foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
                         UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -2217,19 +2358,19 @@ namespace Mag_ACClient.UI
 
             if (draggingTextScrollEl != null)
             {
-                ApplyTextScrollbarAtY(draggingTextScrollEl, y);
+                DragTextScrollbar(draggingTextScrollEl, x, y);
                 return;
             }
 
             if (draggingListScroll == 1 && skillsScrollEl != null)
             {
-                ApplyListScrollbarAtY(skillsScrollEl, isSummary: false, y);
+                DragListScrollbar(skillsScrollEl, isSummary: false, x, y);
                 return;
             }
 
             if (draggingListScroll == 2 && summaryScrollEl != null)
             {
-                ApplyListScrollbarAtY(summaryScrollEl, isSummary: true, y);
+                DragListScrollbar(summaryScrollEl, isSummary: true, x, y);
                 return;
             }
 
@@ -2244,6 +2385,8 @@ namespace Mag_ACClient.UI
             draggingShadeSlider = false;
             draggingTextScrollEl = null;
             draggingListScroll = 0;
+            repeatAction = null;
+            repeatElement = null;
 
             if (HasActiveModal)
             {
@@ -2293,9 +2436,47 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            // Retail gmCharGenMainUI::ListenToGlobalMessage maps Escape directly to DoExit() from any page.
             if (c == '\x1B')
             {
-                PreviousPage();
+                if (focusedAttrInput.HasValue)
+                {
+                    focusedAttrInput = null;
+                    return true;
+                }
+                RequestExitConfirmation();
+                return true;
+            }
+
+            if (CurrentPage == CharGenPage.Profession && focusedAttrInput is CharGenAttr editAttr)
+            {
+                if (c == '\r' || c == '\n')
+                {
+                    CommitFocusedAttrInput();
+                    return true;
+                }
+                if (c == '\b')
+                {
+                    if (attrInputSelectAll)
+                    {
+                        attrInputDraft = string.Empty;
+                        attrInputSelectAll = false;
+                    }
+                    else if (attrInputDraft.Length > 0)
+                        attrInputDraft = attrInputDraft.Substring(0, attrInputDraft.Length - 1);
+                    return true;
+                }
+                if (c >= '0' && c <= '9')
+                {
+                    if (attrInputSelectAll)
+                    {
+                        attrInputDraft = string.Empty;
+                        attrInputSelectAll = false;
+                    }
+                    if (attrInputDraft.Length < 3)
+                        attrInputDraft += c;
+                    return true;
+                }
                 return true;
             }
 
@@ -2309,34 +2490,64 @@ namespace Mag_ACClient.UI
                 if (c == '\b')
                 {
                     summaryNameFocused = true;
+                    summaryNamePromptPending = false;
                     if (Model.Name.Length > 0)
                         Model.SetRawNameDraft(Model.Name.Substring(0, Model.Name.Length - 1));
                     return true;
                 }
-                if ((char.IsLetter(c) || c == ' ' || c == '-' || c == '\'') && Model.Name.Length < MaxCharacterNameLength)
+                // Retail NameInputFilter accepts ASCII letters, space, hyphen, and apostrophe; >32 chars triggers ID_CharGen_NameTooLong.
+                if ((c < 128 && char.IsAsciiLetter(c)) || c == ' ' || c == '-' || c == '\'')
                 {
                     summaryNameFocused = true;
+                    summaryNamePromptPending = false;
+                    if (Model.Name.Length >= MaxCharacterNameLength)
+                    {
+                        ShowError("Name Too Long", PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NameTooLong"), "Character names cannot exceed 32 characters."));
+                        return true;
+                    }
                     Model.SetRawNameDraft(Model.Name + c);
                     return true;
                 }
-            }
-            else if (c == '\r' || c == '\n')
-            {
-                NextPage();
-                return true;
             }
 
             return false;
         }
 
-        private void ApplyAttrSliderAtX(CharGenAttr attr, UiElement slider, int x)
+        private void CommitFocusedAttrInput()
         {
-            if (slider.Bounds.Width <= 0)
+            if (focusedAttrInput is not CharGenAttr attr)
                 return;
 
-            var frac = Math.Clamp((x - slider.Bounds.X) / (float)slider.Bounds.Width, 0f, 1f);
+            focusedAttrInput = null;
+            attrInputSelectAll = false;
+            if (!Model.IsLocked(attr) && int.TryParse(attrInputDraft, out var parsed))
+            {
+                Model.SetAttribute(attr, Math.Clamp(parsed, CharGenModel.AttrMin, CharGenModel.AttrMax));
+                Model.FitTemplateToCharacter();
+            }
+        }
+
+        private void StartRepeat(UiElement target, Action action)
+        {
+            repeatElement = target;
+            repeatAction = action;
+            repeatHoldElapsed = 0.0;
+            repeatNextFire = 0.5;
+        }
+
+        private void ApplyAttrSliderAtX(CharGenAttr attr, UiElement slider, int x)
+        {
+            if (slider.Bounds.Width <= 0 || Model.IsLocked(attr))
+                return;
+
+            // Retail UIElement_Scrollbar::PointToPosition centers on thumb half-width.
+            var thumb = slider.FindById(0x00000001u);
+            var thumbW = thumb != null ? thumb.Bounds.Width : 0;
+            var activeW = Math.Max(1, slider.Bounds.Width - thumbW);
+            var frac = Math.Clamp((x - slider.Bounds.X - thumbW * 0.5f) / activeW, 0f, 1f);
             var targetVal = Math.Clamp((int)MathF.Round(frac * CharGenModel.AttrMax), CharGenModel.AttrMin, CharGenModel.AttrMax);
             Model.SetAttribute(attr, targetVal);
+            Model.FitTemplateToCharacter();
         }
 
         private void ApplyShadeSliderAtY(int y)
@@ -2344,28 +2555,47 @@ namespace Mag_ACClient.UI
             if (appShadeSliderEl == null || appShadeSliderEl.Bounds.Height <= 0)
                 return;
 
-            var frac = Math.Clamp((y - appShadeSliderEl.Bounds.Y) / (float)appShadeSliderEl.Bounds.Height, 0f, 1f);
+            var thumb = appShadeSliderEl.FindById(0x00000001u);
+            var thumbH = thumb != null ? thumb.Bounds.Height : 0;
+            var activeH = Math.Max(1, appShadeSliderEl.Bounds.Height - thumbH);
+            var frac = Math.Clamp((y - appShadeSliderEl.Bounds.Y - thumbH * 0.5f) / activeH, 0f, 1f);
             ApplyShadeFraction(frac);
         }
 
-        private void ApplyListScrollbarAtY(UiElement scrollEl, bool isSummary, int y)
+        private bool TryBeginListScrollbarInteraction(UiElement scrollEl, bool isSummary, int x, int y)
         {
-            var btnA = scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(0x10000071u);
-            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
-            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
-            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : scrollEl.Bounds.Y;
-            var trackBottom = botBtn != null ? botBtn.Bounds.Y : scrollEl.Bounds.Bottom;
-            var trackH = Math.Max(1, trackBottom - trackTop);
-            var frac = Math.Clamp((y - trackTop) / (float)trackH, 0f, 1f);
+            var upBtn = scrollEl.FindById(0x10000072u);
+            var downBtn = scrollEl.FindById(0x10000071u);
+            if ((upBtn != null && upBtn.Bounds.Contains(x, y)) || (downBtn != null && downBtn.Bounds.Contains(x, y)))
+                return false;
 
+            var thumb = scrollEl.FindById(0x00000001u);
+            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
+            {
+                draggingListScroll = isSummary ? 2 : 1;
+                scrollDragGrabY = y;
+                scrollDragResetOffset = isSummary ? summaryScrollOffset : skillScrollOffset;
+                scrollDragCenterX = scrollEl.Bounds.X + scrollEl.Bounds.Width / 2;
+                return true;
+            }
+
+            // Retail UIElement_Scrollbar::HandlePageClick pages up/down when clicking the track above or below the thumb.
+            var pageDir = thumb != null && y < thumb.Bounds.Y ? -1 : 1;
+            Action pageStep = () => PageListScrollbar(isSummary, pageDir);
+            pageStep();
+            StartRepeat(scrollEl, pageStep);
+            return true;
+        }
+
+        private void PageListScrollbar(bool isSummary, int dir)
+        {
             if (!isSummary)
             {
                 var rows = BuildGroupedSkillRows();
                 var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
                 var visibleRows = Math.Max(1, listH / SkillRowHeight);
                 var maxScroll = Math.Max(0, rows.Count - visibleRows);
-                skillScrollOffset = (int)MathF.Round(frac * maxScroll);
+                skillScrollOffset = Math.Clamp(skillScrollOffset + dir * Math.Max(1, visibleRows - 1), 0, maxScroll);
             }
             else
             {
@@ -2373,8 +2603,97 @@ namespace Mag_ACClient.UI
                 var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
                 var visibleRows = Math.Max(1, listH / 20);
                 var maxScroll = Math.Max(0, lines.Count - visibleRows);
-                summaryScrollOffset = (int)MathF.Round(frac * maxScroll);
+                summaryScrollOffset = Math.Clamp(summaryScrollOffset + dir * Math.Max(1, visibleRows - 1), 0, maxScroll);
             }
+        }
+
+        private void DragListScrollbar(UiElement scrollEl, bool isSummary, int x, int y)
+        {
+            // Retail UIElement_Scrollbar::ScrollNPixelsFromReset snaps back if cursor pulls >100px off-axis.
+            if (Math.Abs(x - scrollDragCenterX) > 100)
+            {
+                if (isSummary)
+                    summaryScrollOffset = scrollDragResetOffset;
+                else
+                    skillScrollOffset = scrollDragResetOffset;
+                return;
+            }
+
+            var btnA = scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(0x10000071u);
+            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
+            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
+            var thumb = scrollEl.FindById(0x00000001u);
+            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : scrollEl.Bounds.Y;
+            var trackBottom = botBtn != null ? botBtn.Bounds.Y : scrollEl.Bounds.Bottom;
+            var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
+            var deltaFrac = (y - scrollDragGrabY) / (float)activeH;
+
+            if (!isSummary)
+            {
+                var rows = BuildGroupedSkillRows();
+                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
+                var visibleRows = Math.Max(1, listH / SkillRowHeight);
+                var maxScroll = Math.Max(0, rows.Count - visibleRows);
+                skillScrollOffset = Math.Clamp(scrollDragResetOffset + (int)MathF.Round(deltaFrac * maxScroll), 0, maxScroll);
+            }
+            else
+            {
+                var lines = BuildSummaryLines();
+                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
+                var visibleRows = Math.Max(1, listH / 20);
+                var maxScroll = Math.Max(0, lines.Count - visibleRows);
+                summaryScrollOffset = Math.Clamp(scrollDragResetOffset + (int)MathF.Round(deltaFrac * maxScroll), 0, maxScroll);
+            }
+        }
+
+        private bool TryBeginTextScrollbarInteraction(UiElement textEl, UiElement textSb, int x, int y)
+        {
+            var upBtn = textSb.FindById(0x10000072u);
+            var downBtn = textSb.FindById(0x10000071u);
+            if ((upBtn != null && upBtn.Bounds.Contains(x, y)) || (downBtn != null && downBtn.Bounds.Contains(x, y)))
+                return false;
+
+            var thumb = textSb.FindById(0x00000001u);
+            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
+            {
+                draggingTextScrollEl = textEl;
+                scrollDragGrabY = y;
+                scrollDragResetOffset = textEl.TextScrollOffsetPx;
+                scrollDragCenterX = textSb.Bounds.X + textSb.Bounds.Width / 2;
+                return true;
+            }
+
+            var pageDir = thumb != null && y < thumb.Bounds.Y ? -1 : 1;
+            var pagePx = Math.Max(48, textEl.Bounds.Height - 24);
+            Action pageStep = () => textEl.ScrollText(pageDir * pagePx);
+            pageStep();
+            StartRepeat(textSb, pageStep);
+            return true;
+        }
+
+        private void DragTextScrollbar(UiElement textEl, int x, int y)
+        {
+            var sb = textEl.FindTextScrollbar();
+            if (sb == null || textEl.MaxTextScrollPx <= 0)
+                return;
+
+            if (Math.Abs(x - scrollDragCenterX) > 100)
+            {
+                textEl.TextScrollOffsetPx = scrollDragResetOffset;
+                return;
+            }
+
+            var btnA = sb.FindById(0x10000072u);
+            var btnB = sb.FindById(0x10000071u);
+            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
+            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
+            var thumb = sb.FindById(0x00000001u);
+            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : sb.Bounds.Y;
+            var trackBottom = botBtn != null ? botBtn.Bounds.Y : sb.Bounds.Bottom;
+            var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
+            var deltaPx = (int)MathF.Round((y - scrollDragGrabY) / (float)activeH * textEl.MaxTextScrollPx);
+            textEl.TextScrollOffsetPx = Math.Clamp(scrollDragResetOffset + deltaPx, 0, textEl.MaxTextScrollPx);
         }
 
         private UiElement FindRetailButtonAt(int x, int y)

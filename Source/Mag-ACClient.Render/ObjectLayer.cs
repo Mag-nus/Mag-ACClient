@@ -1530,12 +1530,13 @@ void main()
             var view = Matrix4x4.CreateLookAt(cameraPos, cameraPos + Vector3.UnitY, Vector3.UnitZ);
             var proj = CreateOpenGlPerspective(vfovRadians, Math.Max(0.1f, aspect), 0.1f, 200f);
             var viewProj = view * proj;
+            // Retail gmCG3DView::Update / CreatureMode::CreatureMode lighting: ambient 0.30 white, directional light (0.3, -1.9, 0.65) intensity 2.0 white.
             var previewSky = new SkyState
             {
-                AmbientLevel = 0.55f,
-                AmbientColor = new Vector3(0.95f, 0.95f, 1f),
-                SunVector = Vector3.Normalize(new Vector3(0.30f, -1.90f, 0.65f)),
-                SunColor = new Vector3(0.92f, 0.90f, 0.86f),
+                AmbientLevel = 0.3f,
+                AmbientColor = Vector3.One,
+                SunVector = Vector3.Normalize(new Vector3(0.30f, -1.90f, 0.65f)) * 2f,
+                SunColor = Vector3.One,
                 FogStart = 0f,
                 FogEnd = 0f,
                 FogColor = Vector3.Zero

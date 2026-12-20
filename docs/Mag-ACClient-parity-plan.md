@@ -21,42 +21,27 @@ Code organization and broad cleanup are deliberately deferred to **Wave 6**, onc
 
 Every visual, behavioural, protocol, or physics question is settled against retail truth in this order:
 
-1. **Static binary & RE truth:**
-   - `acclient-AI-RE` (`2015-10 11.6096/acclient.c`, `symbol_transplant_11.6096.tsv`, `docs/`)
-   - **IDA** against the retail EoR IDB
-   - Mattekar's reverse-engineering notes (`mattekar-project/re/wire/` — 236 subsystem specs — and `re/offsets/`)
-2. **Live retail ground truth (`ClassicACETester` Decal plugin — preferred over debuggers):**
-   - Stock EoR borderless `acclient.exe` running against `ACE-EoR` (UDP 9010) with `ClassicACETester` capturing clean screenshots + camera/lighting/fog sidecars, live UI element dumps, and Mattekar-inspired **shadow-state recordings** (inbound/outbound messages + inputs + per-tick retail physics/motion/animation/state snapshots).
+1. **Primary ground truth — White-box `acclient` decompilation & RE:**
+   - `acclient-AI-RE`: `2013-09 11.4186/acclient-src/src/` (full PDB-named, struct-typed decompile split into 795 original Turbine `.obj` modules — >99.5% byte-identical to EoR `11.6096`) + `2015-10 11.6096/docs/13-client-differences-2013-vs-2015.md` (the exact 46-function EoR delta) + `2015-10 11.6096/acclient.c` & `symbol_transplant_11.6096.tsv`.
+   - **IDA** against the retail EoR IDB whenever Hex-Rays output has ambiguous offsets, vtables, or types.
+2. **Verification net — Live retail ground truth (`ClassicACETester` Decal plugin — preferred over debuggers):**
+   - Stock EoR borderless `acclient.exe` running against `ACE-EoR` (UDP 9010) with `ClassicACETester` + `tools/compare_live.py` capturing clean screenshots, live UI element dumps, hit-test/hover sweeps, action transitions, camera/lighting/fog sidecars, and **shadow-state recordings** (inbound/outbound messages + inputs + per-tick retail physics/motion/animation/state snapshots).
    - Retail pcaps (`ac-pcap`).
    - `x64dbg` is reserved strictly as a last resort (crashes/exceptions or offline single-stepping), never for live server sessions where pausing risks disconnects.
-3. **Cross-reference clients (for auditing & oracle test ideas):**
-   1. `Dereth` (`dereth/testkit/src/behaviours/` — 21 domains — and `DIVERGENCES.md`)
-   2. `mattekar-project` (`re/wire/`, `re/offsets/`, `datpipe/`)
-   3. `webac` (`verification/scorecard.json`, `MaterialFactory.ts`)
-   4. `OpenAC`, `Thwargle-ACE`, `holtburger`, `ACViewer`
+3. **Optional second opinion — Open-source reference clients / RE notes:**
+   - Consulted only when a second opinion or quick protocol pointer is helpful (`acclient.c` always supersedes them): `mattekar-project` (`re/wire/`, `re/offsets/`), `Dereth`, `webac`, `OpenAC`, `Thwargle-ACE`, `holtburger`, `ACViewer`.
 
 ---
 
-## Four Discovery Channels
+## White-Box Method-Coverage Workflow (Adopted 2026-12-20)
 
-1. **Top-down subsystem audits:** Compare each domain (Dereth's 21 behaviour domains + Mattekar's `re/wire/` specs + `parity-scorecard.json`) against our current implementation to surface missing features and silent divergences before writing code.
-2. **Expanded visual A/B harness:** Automated EoR captures (`ClassicACETester` + `tools/compare_retail.py` + `tools/diff_terrain.py`) covering pregame screens, outdoor day/night/water/weather, indoor EnvCells & dungeons, characters/creatures, and full HUD + dock panels across multiple resolutions.
-3. **Offline shadow-state replay:** Record retail scenarios via `ClassicACETester` (messages + inputs + per-tick retail physics/motion/animation/UI snapshots) and replay them deterministically in `Mag-ACClient` tests, reporting the exact frame and field of the first divergence.
-4. **Structured live-play passes:**
-   - **Solo "First Hour" playthrough** against `ACE-EoR` (login → create character → portal space → starter town → NPCs → loot/equip/containers → vendor → combat/magic → death/vitae → XP spend → relog).
-   - **Two-client side-by-side play** (retail EoR client + `Mag-ACClient` logged into `ACE-EoR` together) to verify remote appearance, animations, interpolation, trade, fellowship, and tells.
+Every subsystem parity pass treats `acclient.c` as the **primary sieve** and live/visual/shadow tooling as the **verification net**:
 
----
-
-## Repeatable Fix Loop
-
-Every parity slice follows five steps:
-
-1. **Reproduce & capture** (screenshot pair, shadow trace, or minimal repro).
-2. **Verify retail truth** (Mattekar `re/wire` → Dereth → `acclient.c` / IDA → `ClassicACETester`).
-3. **Implement the minimal faithful fix** (keeping renderer free of network dependencies and upstream files minimally touched).
-4. **Lock in a regression test** (unit/oracle test, shadow-replay assertion, or headless visual test).
-5. **Update `docs/parity-scorecard.json`** (`missing` → `partial` → `close` → `match`, or `deliberate-divergence`) with evidence.
+1. **Module & class inventory (`tools/ac_re.py`):** Enumerate every function in the subsystem's retail `.c` module(s) (and direct base-class virtuals), flag any functions in the 46-function `11.4186 -> 11.6096` EoR delta, and extract dispatch entry points (`ListenToElementMessage`, `ListenToGlobalMessage`, `RecvNotice_*`, `OnAction`, `UseTime`, `Draw`, `SetAttributes`, `Start`/`End`) plus referenced DAT/element/string IDs.
+2. **Exhaustive method-to-spec audit (before editing C#):** Walk every function in the inventory across six mandatory axes — **State & Defaults**, **Lifecycle**, **Input & Controls**, **Per-Frame & Timed Dynamics**, **Network & Notices**, and **Visual / 3D / Audio** — classifying each as `MATCH`, `DIFF`, `MISSING`, or `PLUMBING` (zero silent skips). Resolve any decompiler ambiguity in IDA.
+3. **Single-pass faithful implementation:** Implement all `DIFF` and `MISSING` items in one coherent pass (matching exact retail behavior and math, not Turbine's C++ structure; keep renderer network-free and upstream files minimally touched).
+4. **Behavioral + visual verification:** Lock in unit/headless behavioral tests covering dynamic rules (clicks, animation FPS/freeze, timers, key handlers, state transitions) and run live side-by-side static + interactive sweeps (`tools/compare_live.py`, `UiDumper`, `ShadowRecorder`).
+5. **Scorecard coverage update:** Record the audited retail modules/classes and commit in `docs/parity-scorecard.json` alongside status (`missing` → `partial` → `close` → `match`, or `deliberate-divergence`).
 
 ---
 

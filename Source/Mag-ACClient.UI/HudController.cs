@@ -1150,6 +1150,26 @@ namespace Mag_ACClient.UI
         private bool hasHoveredSavedState;
         private UiElement pressedElement;
         private uint pressedSavedState;
+        private UiElement resizingHandle;
+        private UiElement resizingPanel;
+        private int resizeStartMouseX;
+        private int resizeStartMouseY;
+        private int resizeStartX;
+        private int resizeStartY;
+        private int resizeStartW;
+        private int resizeStartH;
+        private bool resizedThisGesture;
+        private UiElement draggingDragbar;
+        private UiElement draggingHudScrollbar;
+        private int hudScrollGrabY;
+        private int hudScrollResetOffset;
+        private int hudScrollAppliedOffset;
+        private int hudScrollCenterX;
+        private UiElement hudRepeatElement;
+        private Action hudRepeatAction;
+        private double hudRepeatElapsed;
+        private double hudRepeatNextFire;
+        private double hudRepeatInterval = 0.125;
         private int lastMouseX;
         private int lastMouseY;
         private double hoverIdleSeconds;
@@ -3393,10 +3413,47 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            if (HasOpenDropdown && key == ChatEditKey.Escape)
+            if (HasOpenDropdown)
             {
-                CloseDropdown();
-                return true;
+                if (key == ChatEditKey.Escape)
+                {
+                    CloseDropdown();
+                    return true;
+                }
+                if (key == ChatEditKey.Up || key == ChatEditKey.Down)
+                {
+                    var count = activeDropdown.Entries.Count;
+                    if (count > 0)
+                    {
+                        var cur = activeDropdown.HoveredIndex >= 0
+                            ? activeDropdown.HoveredIndex
+                            : activeDropdown.Entries.FindIndex(e => e.Selected);
+                        var delta = key == ChatEditKey.Up ? -1 : 1;
+                        var next = cur < 0 ? (delta > 0 ? 0 : count - 1) : ((cur + delta) % count + count) % count;
+                        activeDropdown.HoveredIndex = next;
+                        if (next < activeDropdown.ScrollOffset)
+                            activeDropdown.ScrollOffset = next;
+                        else if (next >= activeDropdown.ScrollOffset + activeDropdown.MaxVisibleRows)
+                            activeDropdown.ScrollOffset = next - activeDropdown.MaxVisibleRows + 1;
+                    }
+                    return true;
+                }
+                if (key == ChatEditKey.Enter)
+                {
+                    var idx = activeDropdown.HoveredIndex >= 0
+                        ? activeDropdown.HoveredIndex
+                        : activeDropdown.Entries.FindIndex(e => e.Selected);
+                    if (idx >= 0 && idx < activeDropdown.Entries.Count)
+                    {
+                        var value = activeDropdown.Entries[idx].Tag;
+                        var cb = activeDropdown.OnSelected;
+                        CloseDropdown();
+                        cb?.Invoke(value);
+                    }
+                    else
+                        CloseDropdown();
+                    return true;
+                }
             }
 
             if (Barber.IsOpen && key == ChatEditKey.Escape)
@@ -4141,6 +4198,24 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            // Retail UIElementManager::UseTime ticks Global_Loop (3) every frame for MediaType.Animation, Fade, and UIElement_Meter.
+            root?.UpdateAnimations(dt);
+
+            if (activeDropdown != null && !IsElementHierarchyVisible(activeDropdown.Anchor))
+                CloseDropdown();
+
+            // Retail UIElement_Button / UIElement_Scrollbar HotClick hold-repeat (0.5s initial, 0.125s repeat while cursor stays over target).
+            if (hudRepeatAction != null && hudRepeatElement != null)
+            {
+                hudRepeatElapsed += dt;
+                if (hudRepeatElapsed >= hudRepeatNextFire)
+                {
+                    hudRepeatNextFire = hudRepeatElapsed + hudRepeatInterval;
+                    if (hudRepeatElement.Visible && hudRepeatElement.Bounds.Contains(lastMouseX, lastMouseY))
+                        hudRepeatAction();
+                }
+            }
+
             if (Barber.IsOpen && barberRotateDir != 0)
                 Barber.HeadingDegrees = (Barber.HeadingDegrees + barberRotateDir * 120f * (float)dt + 360f) % 360f;
             if (chargingAttack)
@@ -4166,7 +4241,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || pressedElement != null || activeItemDrag.HasValue || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (draggingElement != null || resizingPanel != null || draggingHudScrollbar != null || pressedElement != null || activeItemDrag.HasValue || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -4717,12 +4792,25 @@ namespace Mag_ACClient.UI
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
+            // Retail UIElement_Scrollbar thumb drag (relative delta + >100px snap-back) and track page-click + hold-repeat across all HUD scrollbars.
+            if (TryBeginHudScrollbarInteraction(hit, x, y))
+                return true;
+
+            // Retail UIElement_ResizeBar (Type 9): unlocked border/corner handles resize parent panel clamped to 0x3C..0x3F.
+            if (!LockUi && TryBeginHudResize(hit, x, y))
+                return true;
+
             for (var cur = hit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
                     if (!cur.Enabled || (cur.StateId == UiElement.StateDisabled && cur != buffsLampEl && cur != debuffsLampEl && cur != vitaeLampEl))
                         return true;
-                    if (cur.HasPressedState && !IsTextInputElement(cur) && cur.Type != UiElement.MenuElementType)
+                    if (cur.ButtonHotClick)
+                    {
+                        cur.Clicked(cur);
+                        StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
+                    }
+                    else if (cur.HasPressedState && !IsTextInputElement(cur) && cur.Type != UiElement.MenuElementType)
                     {
                         RestoreHoverState();
                         pressedElement = cur;
@@ -4738,7 +4826,7 @@ namespace Mag_ACClient.UI
                     break;
                 }
 
-            if (!LockUi && pressedElement == null)
+            if (!LockUi && pressedElement == null && hudRepeatAction == null)
                 for (var cur = hit; cur != null; cur = cur.Parent)
                     if (cur.Draggable)
                     {
@@ -4746,6 +4834,9 @@ namespace Mag_ACClient.UI
                         draggedThisGesture = false;
                         dragOffsetX = x - cur.Bounds.X;
                         dragOffsetY = y - cur.Bounds.Y;
+                        draggingDragbar = FindAncestorByType(hit, UiElement.DragbarElementType);
+                        if (draggingDragbar != null && draggingDragbar.HasState(UiElement.StatePressed))
+                            draggingDragbar.SetState(UiElement.StatePressed);
                         break;
                     }
             return true;
@@ -4850,7 +4941,24 @@ namespace Mag_ACClient.UI
             draggingStackSlider = false;
             draggingPowerSlider = false;
             draggingBarberShade = false;
+            draggingHudScrollbar = null;
+            hudRepeatAction = null;
+            hudRepeatElement = null;
             barberRotateDir = 0;
+
+            if (resizingHandle != null)
+            {
+                if (resizingHandle.HasState(UiElement.StateNormal))
+                    resizingHandle.SetState(UiElement.StateNormal);
+                var finishedResize = resizedThisGesture;
+                resizingHandle = null;
+                resizingPanel = null;
+                resizedThisGesture = false;
+                if (finishedResize)
+                    LayoutChanged?.Invoke();
+                return;
+            }
+
             if (mouseChargingAttack)
             {
                 ReleaseAttackCharge();
@@ -4892,6 +5000,9 @@ namespace Mag_ACClient.UI
             }
 
             var finishedDrag = draggingElement != null && draggedThisGesture;
+            if (draggingDragbar != null && draggingDragbar.HasState(UiElement.StateNormal))
+                draggingDragbar.SetState(UiElement.StateNormal);
+            draggingDragbar = null;
             draggingElement = null;
             draggedThisGesture = false;
             if (finishedDrag)
@@ -4910,13 +5021,26 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseMove(int x, int y)
         {
-            if (Math.Abs(x - lastMouseX) >= 2 || Math.Abs(y - lastMouseY) >= 2)
+            // Retail UIElementManager keeps UI-element tooltips alive while moving inside the same hovered element; 3D world hover resets on >=2px movement.
+            if (hoveredElement == null && (Math.Abs(x - lastMouseX) >= 2 || Math.Abs(y - lastMouseY) >= 2))
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
             }
             lastMouseX = x;
             lastMouseY = y;
+
+            if (draggingHudScrollbar != null)
+            {
+                DragHudScrollbar(x, y);
+                return;
+            }
+
+            if (resizingPanel != null && resizingHandle != null)
+            {
+                ApplyHudResize(x, y);
+                return;
+            }
 
             if (draggingStackSlider)
             {
@@ -4934,11 +5058,12 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            // Retail UIElementManager::StartDragandDrop uses 4px drag threshold (dx^2 + dy^2 >= 0x10).
             if (pendingSpellDrag.HasValue && !activeSpellDrag.HasValue)
             {
                 var dx = x - pendingSpellDrag.Value.StartX;
                 var dy = y - pendingSpellDrag.Value.StartY;
-                if (dx * dx + dy * dy >= 25)
+                if (dx * dx + dy * dy >= 16)
                     activeSpellDrag = pendingSpellDrag.Value.Payload;
             }
 
@@ -4949,7 +5074,7 @@ namespace Mag_ACClient.UI
             {
                 var dx = x - pendingItemDrag.Value.StartX;
                 var dy = y - pendingItemDrag.Value.StartY;
-                if (dx * dx + dy * dy >= 25)
+                if (dx * dx + dy * dy >= 16)
                     activeItemDrag = pendingItemDrag.Value.Payload;
             }
 
@@ -4960,16 +5085,17 @@ namespace Mag_ACClient.UI
             {
                 var targetX = x - dragOffsetX;
                 var targetY = y - dragOffsetY;
-                if (ShiftHeld)
-                {
-                    targetX = (int)Math.Round(targetX / 10.0) * 10;
-                    targetY = (int)Math.Round(targetY / 10.0) * 10;
-                }
-
                 var maxX = Math.Max(0, viewportWidth - draggingElement.Bounds.Width);
                 var maxY = Math.Max(0, viewportHeight - draggingElement.Bounds.Height);
                 targetX = Math.Clamp(targetX, 0, maxX);
                 targetY = Math.Clamp(targetY, 0, maxY);
+                // Retail UIElement::MouseMoveElement truncates Shift-snap to 10px multiples and skips Y snap at the bottom edge.
+                if (ShiftHeld)
+                {
+                    targetX -= targetX % 10;
+                    if (targetY < maxY)
+                        targetY -= targetY % 10;
+                }
 
                 draggingElement.LeftEdge = 1;
                 draggingElement.RightEdge = 0;
@@ -5436,8 +5562,9 @@ namespace Mag_ACClient.UI
             var (measuredW, measuredH) = font.Measure(ActiveTooltipText, MaxWrapWidth, oneLine: false);
             var tipW = Math.Min(MaxWrapWidth + Pad * 2, Math.Max(60, measuredW + Pad * 2));
             var tipH = Math.Max(font.LineHeight, measuredH) + Pad * 2;
-            var tx = Math.Clamp(lastMouseX + 14, 4, Math.Max(4, viewportWidth - tipW - 4));
-            var ty = Math.Clamp(lastMouseY + 18, 4, Math.Max(4, viewportHeight - tipH - 4));
+            // Retail UIElementManager::StartTooltip offsets by (+32, +32) clamped to [0, display - size].
+            var tx = Math.Clamp(lastMouseX + 32, 0, Math.Max(0, viewportWidth - tipW));
+            var ty = Math.Clamp(lastMouseY + 32, 0, Math.Max(0, viewportHeight - tipH));
             var box = new UiRect(tx, ty, tipW, tipH);
 
             list.AddSolid(box, new UiColor(18, 18, 26, 238), fullClip);
@@ -5490,11 +5617,11 @@ namespace Mag_ACClient.UI
         private void SyncLiveElements()
         {
             if (hpFill != null)
-                hpFill.FillFraction = Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f;
+                hpFill.SetMeterTarget(Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f);
             if (stamFill != null)
-                stamFill.FillFraction = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
+                stamFill.SetMeterTarget(Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f);
             if (manaFill != null)
-                manaFill.FillFraction = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
+                manaFill.SetMeterTarget(Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f);
 
             SyncHungerTickElement(hpMeter, Vitals.HealthFoodPool);
             SyncHungerTickElement(stamMeter, Vitals.StaminaFoodPool);
@@ -5525,7 +5652,7 @@ namespace Mag_ACClient.UI
             {
                 targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana;
                 var fill = targetHealthEl.FindById(MeterFillId) ?? targetHealthEl;
-                fill.FillFraction = Math.Clamp(TargetHealthFraction, 0f, 1f);
+                fill.SetMeterTarget(Math.Clamp(TargetHealthFraction, 0f, 1f));
             }
             if (targetItemManaEl != null)
             {
@@ -5533,7 +5660,7 @@ namespace Mag_ACClient.UI
                 if (showItemMana)
                 {
                     var fill = targetItemManaEl.FindById(MeterFillId) ?? targetItemManaEl;
-                    fill.FillFraction = Math.Clamp(TargetItemManaFraction.Value, 0f, 1f);
+                    fill.SetMeterTarget(Math.Clamp(TargetItemManaFraction.Value, 0f, 1f));
                 }
             }
             if (targetStackEntryEl != null)
@@ -6194,10 +6321,7 @@ namespace Mag_ACClient.UI
                 if (combatActualPowerEl != null)
                 {
                     var level = activePowerBarMode == HudPowerBarMode.Combat ? powerBarLevel : 0f;
-                    combatActualPowerEl.FillFraction = Math.Clamp(level, 0f, 1f);
-                    var fill = combatActualPowerEl.FindById(MeterFillId);
-                    if (fill != null)
-                        fill.FillFraction = Math.Clamp(level, 0f, 1f);
+                    combatActualPowerEl.SetMeterTarget(Math.Clamp(level, 0f, 1f));
                 }
 
                 if (combatDesiredPowerEl != null)
@@ -6241,13 +6365,7 @@ namespace Mag_ACClient.UI
                     if (powerBarRecklessnessEl != null)
                         powerBarRecklessnessEl.Visible = activePowerBarMode == HudPowerBarMode.AdvancedCombat && CurrentCombatMode == CombatMode.Melee && RecklessnessTrained;
                     if (powerBarMeterEl != null)
-                    {
-                        var clamped = Math.Clamp(powerBarLevel, 0f, 1f);
-                        powerBarMeterEl.FillFraction = clamped;
-                        var fill = powerBarMeterEl.FindById(MeterFillId);
-                        if (fill != null)
-                            fill.FillFraction = clamped;
-                    }
+                        powerBarMeterEl.SetMeterTarget(Math.Clamp(powerBarLevel, 0f, 1f));
                     if (powerBarTextEl != null)
                         powerBarTextEl.Text = activePowerBarMode == HudPowerBarMode.Jump ? "Jump" : CurrentCombatMode == CombatMode.Missile ? "Accuracy" : "Power";
                 }
@@ -7281,15 +7399,208 @@ namespace Mag_ACClient.UI
             if (scrollEl == null)
                 return;
 
-            // Retail scrollbar layouts vary in which of 0x10000072/0x10000071 sits at top vs bottom; bind by AuthoredY.
-            var btnA = scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(0x10000071u);
+            scrollEl.ScrollbarStepUp = onUp;
+            scrollEl.ScrollbarStepDown = onDown;
+
+            // Retail scrollbar layouts vary in which arrow sits at top vs bottom; resolve via 0x77/0x78 with 0x10000072/71 fallback and order by AuthoredY.
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
+            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
+            if (btnA == btnB)
+                btnB = null;
             var upBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB) : btnA;
             var downBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnB : btnA) : btnB;
             if (upBtn != null)
+            {
+                upBtn.ButtonHotClick = true;
                 upBtn.Clicked = _ => onUp();
+            }
             if (downBtn != null)
+            {
+                downBtn.ButtonHotClick = true;
                 downBtn.Clicked = _ => onDown();
+            }
+        }
+
+        private void StartHudRepeat(UiElement target, Action action, double delay = 0.5, double interval = 0.125)
+        {
+            hudRepeatElement = target;
+            hudRepeatAction = action;
+            hudRepeatElapsed = 0.0;
+            hudRepeatNextFire = Math.Max(0.05, delay);
+            hudRepeatInterval = Math.Max(0.03, interval);
+        }
+
+        private static bool IsElementHierarchyVisible(UiElement el)
+        {
+            for (var cur = el; cur != null; cur = cur.Parent)
+                if (!cur.Visible)
+                    return false;
+            return el != null;
+        }
+
+        private static UiElement FindAncestorByType(UiElement el, uint type)
+        {
+            for (var cur = el; cur != null; cur = cur.Parent)
+                if (cur.Type == type)
+                    return cur;
+            return null;
+        }
+
+        private bool TryBeginHudScrollbarInteraction(UiElement hit, int x, int y)
+        {
+            UiElement scrollEl = null;
+            for (var cur = hit; cur != null; cur = cur.Parent)
+                if (cur.ScrollbarStepUp != null && cur.ScrollbarStepDown != null)
+                {
+                    scrollEl = cur;
+                    break;
+                }
+            if (scrollEl == null || scrollEl.ScrollbarIsHorizontal)
+                return false;
+
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
+            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
+            if ((btnA != null && btnA.Bounds.Contains(x, y)) || (btnB != null && btnB.Bounds.Contains(x, y)))
+                return false;
+
+            var thumb = scrollEl.FindById(0x00000001u);
+            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
+            {
+                draggingHudScrollbar = scrollEl;
+                hudScrollGrabY = y;
+                hudScrollResetOffset = scrollEl.ScrollbarLastOffset;
+                hudScrollAppliedOffset = scrollEl.ScrollbarLastOffset;
+                hudScrollCenterX = scrollEl.Bounds.X + scrollEl.Bounds.Width / 2;
+                return true;
+            }
+
+            // Retail UIElement_Scrollbar::HandlePageClick pages up/down on track clicks with 0.5s/0.125s HotClick repeat.
+            var pageDir = thumb != null && y < thumb.Bounds.Y ? -1 : 1;
+            var pageSteps = Math.Max(1, scrollEl.ScrollbarLastVisibleSpan > 1 ? Math.Min(scrollEl.ScrollbarLastVisibleSpan - 1, 12) : 5);
+            Action pageAction = () =>
+            {
+                var step = pageDir < 0 ? scrollEl.ScrollbarStepUp : scrollEl.ScrollbarStepDown;
+                for (var i = 0; i < pageSteps; i++)
+                    step?.Invoke();
+            };
+            pageAction();
+            StartHudRepeat(scrollEl, pageAction);
+            return true;
+        }
+
+        private void DragHudScrollbar(int x, int y)
+        {
+            var sb = draggingHudScrollbar;
+            if (sb == null || sb.ScrollbarLastMaxOffset <= 0)
+                return;
+
+            // Retail UIElement_Scrollbar::ScrollNPixelsFromReset snaps back if cursor pulls >100px off-axis.
+            int targetOffset;
+            if (Math.Abs(x - hudScrollCenterX) > 100)
+                targetOffset = hudScrollResetOffset;
+            else
+            {
+                var decId = sb.ScrollbarDecButtonId != 0 ? sb.ScrollbarDecButtonId : 0x10000072u;
+                var incId = sb.ScrollbarIncButtonId != 0 ? sb.ScrollbarIncButtonId : 0x10000071u;
+                var btnA = sb.FindById(decId) ?? sb.FindById(0x10000072u);
+                var btnB = sb.FindById(incId) ?? sb.FindById(0x10000071u);
+                if (btnA == btnB)
+                    btnB = null;
+                var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
+                var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
+                var thumb = sb.FindById(0x00000001u);
+                var trackTop = topBtn != null ? topBtn.Bounds.Bottom : sb.Bounds.Y;
+                var trackBottom = botBtn != null ? botBtn.Bounds.Y : sb.Bounds.Bottom;
+                var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
+                var deltaFrac = (y - hudScrollGrabY) / (float)activeH;
+                targetOffset = Math.Clamp(hudScrollResetOffset + (int)MathF.Round(deltaFrac * sb.ScrollbarLastMaxOffset), 0, sb.ScrollbarLastMaxOffset);
+            }
+
+            var diff = targetOffset - hudScrollAppliedOffset;
+            if (diff == 0)
+                return;
+            var step = diff > 0 ? sb.ScrollbarStepDown : sb.ScrollbarStepUp;
+            var count = Math.Min(Math.Abs(diff), 64);
+            for (var i = 0; i < count; i++)
+                step?.Invoke();
+            hudScrollAppliedOffset += diff > 0 ? count : -count;
+        }
+
+        private bool TryBeginHudResize(UiElement hit, int x, int y)
+        {
+            var handle = FindAncestorByType(hit, UiElement.ResizeBarElementType);
+            if (handle == null || handle.ResizeEdges == 0 || handle.Parent == null || handle.Parent == root)
+                return false;
+
+            resizingHandle = handle;
+            resizingPanel = handle.Parent;
+            resizeStartMouseX = x;
+            resizeStartMouseY = y;
+            resizeStartX = resizingPanel.Bounds.X;
+            resizeStartY = resizingPanel.Bounds.Y;
+            resizeStartW = resizingPanel.Bounds.Width;
+            resizeStartH = resizingPanel.Bounds.Height;
+            resizedThisGesture = false;
+            if (handle.HasState(UiElement.StatePressed))
+                handle.SetState(UiElement.StatePressed);
+            return true;
+        }
+
+        private void ApplyHudResize(int x, int y)
+        {
+            var panel = resizingPanel;
+            var edges = resizingHandle.ResizeEdges;
+            var dx = x - resizeStartMouseX;
+            var dy = y - resizeStartMouseY;
+
+            var minW = panel.MinWidth > 0 ? panel.MinWidth : 64;
+            var minH = panel.MinHeight > 0 ? panel.MinHeight : 48;
+            var maxW = panel.MaxWidth > 0 ? Math.Min(panel.MaxWidth, viewportWidth) : viewportWidth;
+            var maxH = panel.MaxHeight > 0 ? Math.Min(panel.MaxHeight, viewportHeight) : viewportHeight;
+
+            var newX = resizeStartX;
+            var newY = resizeStartY;
+            var newW = resizeStartW;
+            var newH = resizeStartH;
+
+            if ((edges & UiElement.ResizeEdgeRight) != 0)
+                newW = Math.Clamp(resizeStartW + dx, minW, Math.Min(maxW, viewportWidth - newX));
+            else if ((edges & UiElement.ResizeEdgeLeft) != 0)
+            {
+                var rightEdge = resizeStartX + resizeStartW;
+                newW = Math.Clamp(resizeStartW - dx, minW, Math.Min(maxW, rightEdge));
+                newX = rightEdge - newW;
+            }
+
+            if ((edges & UiElement.ResizeEdgeBottom) != 0)
+                newH = Math.Clamp(resizeStartH + dy, minH, Math.Min(maxH, viewportHeight - newY));
+            else if ((edges & UiElement.ResizeEdgeTop) != 0)
+            {
+                var bottomEdge = resizeStartY + resizeStartH;
+                newH = Math.Clamp(resizeStartH - dy, minH, Math.Min(maxH, bottomEdge));
+                newY = bottomEdge - newH;
+            }
+
+            if (ShiftHeld)
+            {
+                newW = Math.Clamp(newW - newW % 10, minW, maxW);
+                newH = Math.Clamp(newH - newH % 10, minH, maxH);
+            }
+
+            panel.LeftEdge = 1;
+            panel.RightEdge = 0;
+            panel.TopEdge = 1;
+            panel.BottomEdge = 0;
+            panel.AuthoredX = Math.Clamp(newX, 0, Math.Max(0, viewportWidth - newW));
+            panel.AuthoredY = Math.Clamp(newY, 0, Math.Max(0, viewportHeight - newH));
+            panel.ResizeAuthored(newW, newH);
+            userMovedPanels.Add(panel);
+            resizedThisGesture = true;
+            Layout(viewportWidth, viewportHeight);
         }
 
         private void SyncCharacterPanels()

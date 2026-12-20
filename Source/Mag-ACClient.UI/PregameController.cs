@@ -1,6 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
+using System.Text;
+
+using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.Entity.Enum;
+using LayoutDesc = ACE.DatLoader.FileTypes.LayoutDesc;
 
 using Mag_ACClient.Assets;
 
@@ -92,18 +99,27 @@ namespace Mag_ACClient.UI
         private const uint RowSelectedBottomId = 0x06005EABu;
         private const int MinRowDivisor = 0x14;
 
-        private static readonly string[] CreditsLines =
+        private const uint CreditsTextFieldId = 0x10000390u;
+        private const uint CreditsPictureFieldId = 0x10000393u;
+        private const uint CreditsTextElemPropId = 0x10000002u;
+        private const uint CreditsTableDidPropId = 0x10000003u;
+        private const uint CreditsSpeedPropId = 0x10000004u;
+        private const uint CreditsPicturesPropId = 0x10000005u;
+
+        private static readonly string[] CreditsIntroHeader =
         {
+            "Mag-ACClient",
+            "Open-source client for Asheron's Call",
+            "",
+            "",
             "ASHERON'S CALL",
             "",
             "Originally created by Turbine Entertainment Software",
-            "End of Retail (1999 - 2017)",
-            "",
-            "Mag-ACClient",
-            "Open-source graphical client for Asheron's Call",
-            "",
-            "Click anywhere or press Escape to return to Character Select."
+            "1999 - 2017"
         };
+
+        private static readonly string CreditsDismissHint =
+            "Click anywhere or press Escape to return to Character Select.";
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<CharacterSlotInfo> sortedCharacters = new List<CharacterSlotInfo>();
@@ -121,6 +137,16 @@ namespace Mag_ACClient.UI
         private double deleteCountdownAccum;
         private double creditsScrollOffset;
         private bool showingCredits;
+        private bool creditsLoaded;
+        private string[] creditsLines;
+        private uint[] creditsPictures;
+        private UiElement creditsTextFieldEl;
+        private UiElement creditsPictureFieldEl;
+        private uint creditsFontId = DefaultFontId;
+        private UiColor creditsTextColor = UiColor.White;
+        private uint creditsHJust = 1u;
+        private int creditsDesignWidth = 800;
+        private int creditsDesignHeight = 600;
         private bool useCustomConnectMessage;
         private Func<uint, UiFont> currentFontResolver;
 
@@ -523,11 +549,14 @@ namespace Mag_ACClient.UI
             }
         }
 
+        public IReadOnlyList<string> CreditsLines => EnsureCreditsLoaded();
+
         public void ShowCredits()
         {
             if (Mode != PregameScreenMode.CharacterSelect || HasActiveModal)
                 return;
 
+            EnsureCreditsLoaded();
             showingCredits = true;
             creditsScrollOffset = 0.0;
         }
@@ -536,6 +565,155 @@ namespace Mag_ACClient.UI
         {
             showingCredits = false;
             creditsScrollOffset = 0.0;
+        }
+
+        private string[] EnsureCreditsLoaded()
+        {
+            if (creditsLoaded && creditsLines != null)
+                return creditsLines;
+
+            creditsLoaded = true;
+            var lines = new List<string>(CreditsIntroHeader);
+            var pics = new List<uint>();
+
+            // Retail gmCreditsUI::gmCreditsUI / Initialize (0x004E70A0 / 0x004E7310): resolve layout enum 0x10000004 via DidMapper 0x2500000E (fallback 0x21000003), then read text/picture fields & ID_Credits1..N.
+            var creditsLayoutId = ResolveCreditsLayoutDid();
+            if (DatManager.LanguageDat != null && creditsLayoutId != 0 && DatManager.LanguageDat.AllFiles.ContainsKey(creditsLayoutId))
+            {
+                var layout = DatManager.LanguageDat.ReadFromDat<LayoutDesc>(creditsLayoutId);
+                if (layout != null)
+                {
+                    creditsDesignWidth = layout.DisplayWidth > 0 ? layout.DisplayWidth : 800;
+                    creditsDesignHeight = layout.DisplayHeight > 0 ? layout.DisplayHeight : 600;
+
+                    if (TryFindDesc(layout, CreditsPictureFieldId, out var picDesc))
+                    {
+                        creditsPictureFieldEl = UiElement.FromElementDesc(picDesc, layout);
+                        if (TryFindProperty(picDesc, layout, CreditsPicturesPropId, out var picProp)
+                            && picProp.PropertyType == BasePropertyType.Array && picProp.ValueArray != null)
+                            foreach (var item in picProp.ValueArray)
+                                if (item.ValueDataFile != 0)
+                                    pics.Add(item.ValueDataFile);
+                    }
+
+                    if (TryFindDesc(layout, CreditsTextFieldId, out var textFieldDesc))
+                    {
+                        creditsTextFieldEl = UiElement.FromElementDesc(textFieldDesc, layout);
+                        if (TryFindProperty(textFieldDesc, layout, CreditsTextElemPropId, out var textElemProp))
+                        {
+                            var textElemId = textElemProp.ValueEnum != 0 ? textElemProp.ValueEnum : (uint)textElemProp.ValueInt;
+                            var textAreaEl = textElemId != 0 ? creditsTextFieldEl?.FindById(textElemId) : null;
+                            if (textAreaEl != null)
+                            {
+                                if (textAreaEl.FontId != 0)
+                                    creditsFontId = textAreaEl.FontId;
+                                creditsTextColor = textAreaEl.TextColor;
+                                creditsHJust = textAreaEl.HorizontalJustification;
+                            }
+                        }
+
+                        if (TryFindProperty(textFieldDesc, layout, CreditsTableDidPropId, out var tableProp))
+                        {
+                            var tableDid = tableProp.ValueDataFile != 0 ? tableProp.ValueDataFile : tableProp.ValueEnum;
+                            if (tableDid != 0)
+                                AppendRetailCreditChunks(tableDid, lines);
+                        }
+                    }
+                }
+            }
+
+            // Fallback: scan language StringTables for ID_Credits1 if the layout didn't resolve a table DID directly.
+            if (lines.Count == CreditsIntroHeader.Length && DatManager.LanguageDat != null)
+            {
+                var id1Hash = CharGenController.ComputeRetailStringHash("ID_Credits1");
+                foreach (var fileId in DatManager.LanguageDat.AllFiles.Keys)
+                    if ((fileId >> 24) == 0x23u && UiElement.ResolveStringTableText(fileId, id1Hash, null) != null)
+                    {
+                        AppendRetailCreditChunks(fileId, lines);
+                        break;
+                    }
+            }
+
+            creditsPictures = pics.ToArray();
+            creditsLines = lines.ToArray();
+            return creditsLines;
+        }
+
+        private static void AppendRetailCreditChunks(uint tableDid, List<string> lines)
+        {
+            var sb = new StringBuilder();
+            for (var i = 1; i <= 500; i++)
+            {
+                var hash = CharGenController.ComputeRetailStringHash($"ID_Credits{i}");
+                var chunk = UiElement.ResolveStringTableText(tableDid, hash, null);
+                if (chunk == null)
+                    break;
+                sb.Append(chunk);
+            }
+
+            if (sb.Length > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add(string.Empty);
+                var normalized = sb.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
+                foreach (var rawLine in normalized.Split('\n'))
+                    lines.Add(rawLine);
+            }
+        }
+
+        private static uint ResolveCreditsLayoutDid()
+        {
+            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(0x2500000Eu))
+            {
+                var mapper = DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x2500000Eu);
+                if (mapper != null && mapper.ClientEnumToID.TryGetValue(0x10000004u, out var did) && did != 0)
+                    return did;
+            }
+            return LayoutCredits;
+        }
+
+        private static bool TryFindDesc(LayoutDesc layout, uint elementId, out ElementDesc found)
+        {
+            if (layout.Elements.TryGetValue(elementId, out found))
+                return true;
+            foreach (var rootDesc in layout.Elements.Values)
+                if (TryFindDescRecursive(rootDesc, elementId, out found))
+                    return true;
+            found = null;
+            return false;
+        }
+
+        private static bool TryFindDescRecursive(ElementDesc node, uint elementId, out ElementDesc found)
+        {
+            if (node.ElementId == elementId)
+            {
+                found = node;
+                return true;
+            }
+            foreach (var child in node.Children.Values)
+                if (TryFindDescRecursive(child, elementId, out found))
+                    return true;
+            found = null;
+            return false;
+        }
+
+        private static bool TryFindProperty(ElementDesc desc, LayoutDesc currentLayout, uint propId, out BaseProperty prop, int depth = 0)
+        {
+            if (desc.Properties.TryGetValue(propId, out prop))
+                return true;
+            foreach (var st in desc.States.Values)
+                if (st.Properties.TryGetValue(propId, out prop))
+                    return true;
+            if (desc.BaseElement != 0 && depth < 16)
+            {
+                var baseLayout = desc.BaseLayout != 0 && DatManager.LanguageDat != null && DatManager.LanguageDat.AllFiles.ContainsKey(desc.BaseLayout)
+                    ? DatManager.LanguageDat.ReadFromDat<LayoutDesc>(desc.BaseLayout)
+                    : currentLayout;
+                if (baseLayout != null && baseLayout.Elements.TryGetValue(desc.BaseElement, out var baseDesc))
+                    return TryFindProperty(baseDesc, baseLayout, propId, out prop, depth + 1);
+            }
+            prop = null;
+            return false;
         }
 
         public void RequestExitConfirmation()
@@ -676,7 +854,7 @@ namespace Mag_ACClient.UI
             }
 
             if (showingCredits)
-                DrawCreditsOverlay(list, ResolveFont(DefaultFontId), fullClip);
+                DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);
@@ -737,24 +915,100 @@ namespace Mag_ACClient.UI
             font?.EmitText(list, "Reconnect (R)", bx + 8, by + 7, btnW - 16, UiColor.White, UiColor.Black, reconnectBtnRect, horizontalJustification: 1u, oneLine: true);
         }
 
-        private void DrawCreditsOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        private void DrawCreditsOverlay(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> resolveFont, UiRect fullClip)
         {
-            list.AddSolid(fullClip, new UiColor(0, 0, 0, 230), fullClip);
+            list.AddSolid(fullClip, new UiColor(0, 0, 0, 245), fullClip);
+
+            var lines = EnsureCreditsLoaded();
+            var font = resolveFont(creditsFontId) ?? resolveFont(DefaultFontId);
             if (font == null)
                 return;
 
-            var lineH = Math.Max(22, font.LineHeight + 8);
-            var totalH = CreditsLines.Length * lineH;
-            var startY = (viewportHeight - totalH) / 2 - (int)(creditsScrollOffset % Math.Max(1, viewportHeight / 3));
-            for (var i = 0; i < CreditsLines.Length; i++)
+            // Render retail scrolling concept-art picture column when LayoutCredits (0x21000003) defines m_pictureField.
+            if (creditsPictureFieldEl != null && creditsPictures != null && creditsPictures.Length > 0)
             {
-                var text = CreditsLines[i];
-                if (string.IsNullOrEmpty(text))
-                    continue;
+                creditsPictureFieldEl.Layout(fullClip, creditsDesignWidth, creditsDesignHeight);
+                var picArea = creditsPictureFieldEl.Bounds.Intersect(fullClip);
+                if (!picArea.IsEmpty)
+                {
+                    var totalPicH = 0;
+                    var picSizes = new (int W, int H)[creditsPictures.Length];
+                    for (var i = 0; i < creditsPictures.Length; i++)
+                    {
+                        var (tw, th) = getTextureSize(creditsPictures[i]);
+                        if (tw <= 0 || th <= 0)
+                            (tw, th) = (picArea.Width, Math.Max(120, picArea.Width * 3 / 4));
+                        var drawW = Math.Min(tw, picArea.Width);
+                        var drawH = tw > 0 ? Math.Max(1, (int)MathF.Round(th * (drawW / (float)tw))) : th;
+                        picSizes[i] = (drawW, drawH);
+                        totalPicH += drawH + 1;
+                    }
 
-                var color = i == 0 || i == 5 ? new UiColor(245, 220, 150, 255) : UiColor.White;
-                font.EmitText(list, text, 40, startY + i * lineH, Math.Max(0, viewportWidth - 80), color, UiColor.Black, fullClip, horizontalJustification: 1u, oneLine: true);
+                    if (totalPicH > 0)
+                    {
+                        var scrollPx = (int)creditsScrollOffset % totalPicH;
+                        var y = picArea.Y + picArea.Height / 2 - scrollPx;
+                        for (var pass = 0; pass < 2 && y < picArea.Bottom; pass++)
+                        {
+                            for (var i = 0; i < creditsPictures.Length && y < picArea.Bottom; i++)
+                            {
+                                var (dw, dh) = picSizes[i];
+                                if (y + dh > picArea.Y)
+                                {
+                                    var px = picArea.X + Math.Max(0, (picArea.Width - dw) / 2);
+                                    list.AddImage(creditsPictures[i], new UiRect(px, y, dw, dh), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
+                                }
+                                y += dh + 1;
+                            }
+                        }
+                    }
+                }
             }
+
+            UiRect textArea;
+            if (creditsTextFieldEl != null)
+            {
+                creditsTextFieldEl.Layout(fullClip, creditsDesignWidth, creditsDesignHeight);
+                textArea = creditsTextFieldEl.Bounds.Intersect(fullClip);
+                if (textArea.Width < 120 || textArea.Height < 120)
+                    textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 68));
+            }
+            else
+                textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 68));
+
+            var hintH = Math.Max(22, font.LineHeight + 8);
+            var textClip = new UiRect(textArea.X, textArea.Y, textArea.Width, Math.Max(0, Math.Min(textArea.Height, viewportHeight - textArea.Y - hintH - 6)));
+            var lineH = Math.Max(20, font.LineHeight + 5);
+            var yCursor = textClip.Y + (int)(textClip.Height * 0.42f) - (int)creditsScrollOffset;
+            var gold = new UiColor(245, 220, 150, 255);
+
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (string.IsNullOrEmpty(line))
+                {
+                    yCursor += lineH;
+                    continue;
+                }
+
+                var (_, measuredH) = font.Measure(line, textClip.Width, oneLine: false);
+                var rowH = Math.Max(lineH, measuredH + 4);
+                if (yCursor + rowH >= textClip.Y && yCursor < textClip.Bottom)
+                {
+                    var isTitle = i == 0 || i == 4;
+                    var color = isTitle ? gold : creditsTextColor;
+                    font.EmitText(list, line, textClip.X, yCursor, textClip.Width, color, UiColor.Black, textClip, horizontalJustification: creditsHJust, oneLine: false);
+                }
+                yCursor += rowH;
+            }
+
+            // Auto-close once the full credits roll has scrolled past the top (retail gmCreditsUI::ScrollText).
+            if (yCursor < textClip.Y - lineH)
+                HideCredits();
+
+            var hintFont = resolveFont(DefaultFontId) ?? font;
+            var hintRect = new UiRect(20, viewportHeight - hintH - 4, Math.Max(0, viewportWidth - 40), hintH);
+            hintFont.EmitText(list, CreditsDismissHint, hintRect.X, hintRect.Y + 3, hintRect.Width, new UiColor(175, 175, 185, 220), UiColor.Black, fullClip, horizontalJustification: 1u, oneLine: true);
         }
 
         public bool ContainsPoint(int x, int y) => HasActiveModal || showingCredits || reconnectBtnRect.Contains(x, y) || root?.HitTest(x, y) != null;

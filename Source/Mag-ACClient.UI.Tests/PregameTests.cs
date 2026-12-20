@@ -319,10 +319,22 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(deleteBtn.Visible);
             Assert.IsTrue(restoreBtn.Visible && restoreBtn.Enabled);
 
-            // Clicking Credits opens Credits overlay; retail 0x2100003C dialogs render cleanly.
+            // Clicking Credits opens Credits overlay with Mag-ACClient -> Turbine -> original DAT credits; retail 0x2100003C dialogs render cleanly.
             cs.HandleMouseDown(creditsBtn.Bounds.X + 10, creditsBtn.Bounds.Y + 10);
             cs.HandleMouseUp();
             Assert.IsTrue(cs.IsShowingCredits);
+            var credits = cs.CreditsLines;
+            var magIdx = -1;
+            var turbineIdx = -1;
+            for (var i = 0; i < credits.Count; i++)
+            {
+                if (magIdx < 0 && credits[i].Contains("Mag-ACClient", StringComparison.Ordinal))
+                    magIdx = i;
+                if (turbineIdx < 0 && credits[i].Contains("Turbine Entertainment Software", StringComparison.Ordinal))
+                    turbineIdx = i;
+            }
+            Assert.IsTrue(magIdx >= 0 && turbineIdx > magIdx, "Credits must open with Mag-ACClient followed by Turbine text.");
+            Assert.IsTrue(credits.Count > 25, $"Expected original retail DAT credits appended after Turbine intro, got {credits.Count} lines.");
             cs.HideCredits();
 
             cs.RequestExitConfirmation();

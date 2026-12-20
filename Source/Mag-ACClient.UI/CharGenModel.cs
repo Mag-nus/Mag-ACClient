@@ -42,7 +42,7 @@ namespace Mag_ACClient.UI
     /// </summary>
     public sealed class CharGenModel
     {
-        public const int TotalNumSkills = 55;
+        public const int DefaultTotalNumSkills = 55;
         public const int AttrMin = 10;
         public const int AttrMax = 100;
         public const int DefaultAttr = 50;
@@ -52,6 +52,15 @@ namespace Mag_ACClient.UI
         public const uint HeritageTumerok = 7u;
         public const uint HeritageOlthoi = 12u;
         public const uint HeritageOlthoiAcid = 13u;
+
+        private const uint MasterDidMapperId = 0x25000000u;
+        private const uint WeenieClassMapperEnum = 12u;
+        private const uint EnumClassHuman = 0x10000003u;
+        private const uint EnumClassHumanAdmin = 0x10000004u;
+        private const uint EnumClassOlthoiSoldier = 0x10000090u;
+        private const uint EnumClassOlthoiSpitter = 0x10000091u;
+        private const uint EnumClassOlthoiSoldierAdmin = 0x10000092u;
+        private const uint EnumClassOlthoiSpitterAdmin = 0x10000093u;
 
         // Retail enum order used by absolute-remaining-credits calculations.
         public static readonly CharGenAttr[] AllAttributes =
@@ -88,14 +97,19 @@ namespace Mag_ACClient.UI
 
         private readonly int[] attributeValues = { AttrMin, AttrMin, AttrMin, AttrMin, AttrMin, AttrMin };
         private readonly bool[] attributeLocks = new bool[7];
-        private readonly SkillAdvancementClass[] skillLevels = new SkillAdvancementClass[TotalNumSkills];
+        private readonly SkillAdvancementClass[] skillLevels;
         private uint balanceStart = (uint)CharGenAttr.Strength;
 
         private readonly List<uint> headgearPaletteTemplateIds = new List<uint>();
         private readonly List<uint> shirtPaletteTemplateIds = new List<uint>();
         private readonly List<uint> trousersPaletteTemplateIds = new List<uint>();
         private readonly List<uint> footwearPaletteTemplateIds = new List<uint>();
+        private readonly List<uint> headgearPalSetIds = new List<uint>();
+        private readonly List<uint> shirtPalSetIds = new List<uint>();
+        private readonly List<uint> trousersPalSetIds = new List<uint>();
+        private readonly List<uint> footwearPalSetIds = new List<uint>();
 
+        public int TotalNumSkills { get; }
         public IReadOnlyList<uint> AvailableHeritages { get; }
         public uint HeritageGroup { get; private set; }
         public uint Gender { get; private set; }
@@ -134,6 +148,10 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<uint> ShirtPaletteTemplates => shirtPaletteTemplateIds;
         public IReadOnlyList<uint> TrousersPaletteTemplates => trousersPaletteTemplateIds;
         public IReadOnlyList<uint> FootwearPaletteTemplates => footwearPaletteTemplateIds;
+        public IReadOnlyList<uint> HeadgearPalSetIds => headgearPalSetIds;
+        public IReadOnlyList<uint> ShirtPalSetIds => shirtPalSetIds;
+        public IReadOnlyList<uint> TrousersPalSetIds => trousersPalSetIds;
+        public IReadOnlyList<uint> FootwearPalSetIds => footwearPalSetIds;
 
         public bool IsOlthoi => HeritageGroup == HeritageOlthoi || HeritageGroup == HeritageOlthoiAcid;
         public bool IsGearKnight => HeritageGroup == HeritageGearKnight;
@@ -158,6 +176,14 @@ namespace Mag_ACClient.UI
             this.loadClothing = loadClothing ?? DefaultLoadClothing;
             this.loadPaletteSet = loadPaletteSet ?? DefaultLoadPaletteSet;
             this.flags = flags ?? ClientFeatureFlags.CreateRetail();
+
+            // Retail CharGenState::CharGenState computes totalNumSkills = max(SkillTable key) + 1.
+            var maxSkillId = 0u;
+            foreach (var key in skillTable.SkillBaseHash.Keys)
+                if (key > maxSkillId)
+                    maxSkillId = key;
+            TotalNumSkills = maxSkillId > 0 ? (int)maxSkillId + 1 : DefaultTotalNumSkills;
+            skillLevels = new SkillAdvancementClass[TotalNumSkills];
 
             AvailableHeritages = charGen.HeritageGroups
                 .Where(kv => kv.Value != null && kv.Value.Genders.Count > 0)
@@ -194,7 +220,36 @@ namespace Mag_ACClient.UI
             return DatManager.PortalDat.ReadFromDat<PaletteSet>(id);
         }
 
-        public bool SetHeritage(uint heritageId)
+        public void Reset()
+        {
+            Name = string.Empty;
+            Array.Clear(attributeLocks, 0, attributeLocks.Length);
+            balanceStart = (uint)CharGenAttr.Strength;
+            TemplateIndex = -1;
+            EyesStrip = 0;
+            NoseStrip = 0;
+            MouthStrip = 0;
+            HairColor = 0;
+            EyeColor = 0;
+            HairStyle = 0;
+            HeadgearStyle = -1;
+            HeadgearColor = 0;
+            ShirtStyle = 0;
+            ShirtColor = 0;
+            TrousersStyle = 0;
+            TrousersColor = 0;
+            FootwearStyle = 0;
+            FootwearColor = 0;
+            SkinShade = 0.5;
+            HairShade = 0.5;
+            HeadgearShade = 0.5;
+            ShirtShade = 0.5;
+            TrousersShade = 0.5;
+            FootwearShade = 0.5;
+            AppearanceVersion++;
+        }
+
+        public bool SetHeritage(uint heritageId, Random rng = null)
         {
             if (!charGen.HeritageGroups.TryGetValue(heritageId, out var hg) || hg.Genders.Count == 0)
                 return false;
@@ -210,11 +265,19 @@ namespace Mag_ACClient.UI
 
             ConstrainAppearanceToSex();
 
-            var towns = GetAvailableStartAreas();
-            StartArea = towns.Count > 0 ? (uint)towns[0] : 0u;
+            if (rng != null)
+                RandomizeStartArea(rng);
+            else
+            {
+                var towns = GetAvailableStartAreas();
+                StartArea = towns.Count > 0 ? (uint)towns[0] : 0u;
+            }
 
+            // Retail CharGenState::SetHeritageGroup preserves the current template index across non-Olthoi heritages.
             if (IsOlthoi)
                 ApplyTemplate(0);
+            else if (TemplateIndex >= 0 && TemplateIndex < hg.Templates.Count)
+                ApplyTemplate(TemplateIndex);
             else if (hg.Templates.Count > 1)
                 ApplyTemplate(1);
             else
@@ -274,6 +337,9 @@ namespace Mag_ACClient.UI
 
         public int SetAttribute(CharGenAttr attr, int value, bool balance = true)
         {
+            if (balance && IsLocked(attr))
+                return GetAttribute(attr);
+
             value = Math.Clamp(value, AttrMin, AttrMax);
             var current = GetAttribute(attr);
             if (value > current)
@@ -702,7 +768,7 @@ namespace Mag_ACClient.UI
             else if (style >= sx.HeadgearList.Count)
                 style = -1;
             HeadgearStyle = style;
-            RefreshClothingColors(sx.HeadgearList, HeadgearStyle, sx.ClothingColorsList, headgearPaletteTemplateIds, out var clampedColor, HeadgearColor);
+            RefreshClothingColors(sx.HeadgearList, HeadgearStyle, sx.ClothingColorsList, headgearPaletteTemplateIds, headgearPalSetIds, out var clampedColor, HeadgearColor);
             HeadgearColor = clampedColor;
             AppearanceVersion++;
         }
@@ -725,9 +791,14 @@ namespace Mag_ACClient.UI
         {
             var sx = CurrentSex;
             if (sx == null || sx.ShirtList.Count == 0)
+            {
+                ShirtStyle = -1;
+                shirtPaletteTemplateIds.Clear();
+                shirtPalSetIds.Clear();
                 return;
+            }
             ShirtStyle = WrapIndex(style, sx.ShirtList.Count);
-            RefreshClothingColors(sx.ShirtList, ShirtStyle, sx.ClothingColorsList, shirtPaletteTemplateIds, out var clampedColor, ShirtColor);
+            RefreshClothingColors(sx.ShirtList, ShirtStyle, sx.ClothingColorsList, shirtPaletteTemplateIds, shirtPalSetIds, out var clampedColor, ShirtColor);
             ShirtColor = clampedColor;
             AppearanceVersion++;
         }
@@ -750,9 +821,14 @@ namespace Mag_ACClient.UI
         {
             var sx = CurrentSex;
             if (sx == null || sx.PantsList.Count == 0)
+            {
+                TrousersStyle = -1;
+                trousersPaletteTemplateIds.Clear();
+                trousersPalSetIds.Clear();
                 return;
+            }
             TrousersStyle = WrapIndex(style, sx.PantsList.Count);
-            RefreshClothingColors(sx.PantsList, TrousersStyle, sx.ClothingColorsList, trousersPaletteTemplateIds, out var clampedColor, TrousersColor);
+            RefreshClothingColors(sx.PantsList, TrousersStyle, sx.ClothingColorsList, trousersPaletteTemplateIds, trousersPalSetIds, out var clampedColor, TrousersColor);
             TrousersColor = clampedColor;
             AppearanceVersion++;
         }
@@ -775,9 +851,14 @@ namespace Mag_ACClient.UI
         {
             var sx = CurrentSex;
             if (sx == null || sx.FootwearList.Count == 0)
+            {
+                FootwearStyle = -1;
+                footwearPaletteTemplateIds.Clear();
+                footwearPalSetIds.Clear();
                 return;
+            }
             FootwearStyle = WrapIndex(style, sx.FootwearList.Count);
-            RefreshClothingColors(sx.FootwearList, FootwearStyle, sx.ClothingColorsList, footwearPaletteTemplateIds, out var clampedColor, FootwearColor);
+            RefreshClothingColors(sx.FootwearList, FootwearStyle, sx.ClothingColorsList, footwearPaletteTemplateIds, footwearPalSetIds, out var clampedColor, FootwearColor);
             FootwearColor = clampedColor;
             AppearanceVersion++;
         }
@@ -809,19 +890,20 @@ namespace Mag_ACClient.UI
             NoseStrip = ClampIndex(NoseStrip, sx.NoseStripList.Count);
             MouthStrip = ClampIndex(MouthStrip, sx.MouthStripList.Count);
 
+            // Retail CharGenState::ConstrainAllByGender sets empty clothing lists to -1 (0xFFFFFFFF on wire).
             if (HeadgearStyle >= sx.HeadgearList.Count)
                 HeadgearStyle = -1;
-            ShirtStyle = ClampIndex(ShirtStyle, sx.ShirtList.Count);
-            TrousersStyle = ClampIndex(TrousersStyle, sx.PantsList.Count);
-            FootwearStyle = ClampIndex(FootwearStyle, sx.FootwearList.Count);
+            ShirtStyle = ClampClothingStyle(ShirtStyle, sx.ShirtList.Count);
+            TrousersStyle = ClampClothingStyle(TrousersStyle, sx.PantsList.Count);
+            FootwearStyle = ClampClothingStyle(FootwearStyle, sx.FootwearList.Count);
 
-            RefreshClothingColors(sx.HeadgearList, HeadgearStyle, sx.ClothingColorsList, headgearPaletteTemplateIds, out var hgCol, HeadgearColor);
+            RefreshClothingColors(sx.HeadgearList, HeadgearStyle, sx.ClothingColorsList, headgearPaletteTemplateIds, headgearPalSetIds, out var hgCol, HeadgearColor);
             HeadgearColor = hgCol;
-            RefreshClothingColors(sx.ShirtList, ShirtStyle, sx.ClothingColorsList, shirtPaletteTemplateIds, out var shCol, ShirtColor);
+            RefreshClothingColors(sx.ShirtList, ShirtStyle, sx.ClothingColorsList, shirtPaletteTemplateIds, shirtPalSetIds, out var shCol, ShirtColor);
             ShirtColor = shCol;
-            RefreshClothingColors(sx.PantsList, TrousersStyle, sx.ClothingColorsList, trousersPaletteTemplateIds, out var trCol, TrousersColor);
+            RefreshClothingColors(sx.PantsList, TrousersStyle, sx.ClothingColorsList, trousersPaletteTemplateIds, trousersPalSetIds, out var trCol, TrousersColor);
             TrousersColor = trCol;
-            RefreshClothingColors(sx.FootwearList, FootwearStyle, sx.ClothingColorsList, footwearPaletteTemplateIds, out var fwCol, FootwearColor);
+            RefreshClothingColors(sx.FootwearList, FootwearStyle, sx.ClothingColorsList, footwearPaletteTemplateIds, footwearPalSetIds, out var fwCol, FootwearColor);
             FootwearColor = fwCol;
         }
 
@@ -830,10 +912,12 @@ namespace Mag_ACClient.UI
             int style,
             IReadOnlyList<uint> allowedColors,
             List<uint> destIds,
+            List<uint> destPalSets,
             out int clampedColor,
             int currentColor)
         {
             destIds.Clear();
+            destPalSets.Clear();
             clampedColor = 0;
             if (style < 0 || style >= gearList.Count || allowedColors == null || allowedColors.Count == 0)
                 return;
@@ -859,7 +943,10 @@ namespace Mag_ACClient.UI
                     continue;
                 foreach (var key in byBucket[b])
                     if (allowed.Contains(key) && table.ClothingSubPalEffects.TryGetValue(key, out var subEff) && subEff.CloSubPalettes.Count > 0)
+                    {
                         destIds.Add(key);
+                        destPalSets.Add(subEff.CloSubPalettes[0].PaletteSet);
+                    }
             }
 
             if (destIds.Count > 0)
@@ -903,7 +990,12 @@ namespace Mag_ACClient.UI
 
         public bool TrySetName(string raw)
         {
-            if (string.IsNullOrEmpty(raw) || raw.Length > NameMaxChars)
+            if (string.IsNullOrEmpty(raw))
+            {
+                Name = string.Empty;
+                return false;
+            }
+            if (raw.Length > NameMaxChars)
                 return false;
 
             var formatted = FormatName(raw);
@@ -925,7 +1017,7 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(input))
                 return string.Empty;
 
-            var trimmed = input.TrimEnd(' ');
+            var trimmed = input.TrimStart('[', ']', ' ').TrimEnd(' ');
             if (trimmed.Length > NameMaxChars)
                 trimmed = trimmed.Substring(0, NameMaxChars);
 
@@ -1005,107 +1097,198 @@ namespace Mag_ACClient.UI
         public void RandomizeAll(Random rng)
         {
             rng ??= Random.Shared;
-            RandomizePage(CharGenPage.Heritage, rng);
+            Reset();
+            RandomizeHeritageGroup(rng);
+            var genders = GetGenderKeys();
+            if (genders.Count > 0)
+                SetGender((uint)genders[rng.Next(genders.Count)]);
             if (!IsOlthoi)
             {
-                RandomizePage(CharGenPage.Profession, rng);
-                RandomizePage(CharGenPage.Town, rng);
+                RandomizeTemplate(rng);
+                RandomizeStartArea(rng);
             }
-            RandomizePage(CharGenPage.Appearance, rng);
+            RandomizeAppearance(rng);
+            RandomizeClothing(rng);
         }
 
-        public void RandomizePage(CharGenPage page, Random rng)
+        public void RandomizeHeritageGroup(Random rng)
+        {
+            rng ??= Random.Shared;
+            // Retail CharGenState::RandomizeHeritageGroup rolls 1..4 (with ToD) or 1..3 (pre-ToD) without changing gender.
+            var maxId = flags.LimitRandomHeritageToOriginalThree ? 3u : 4u;
+            var pool = AvailableHeritages.Where(h => h <= maxId).ToList();
+            if (pool.Count == 0)
+                pool = AvailableHeritages.ToList();
+            if (pool.Count == 0)
+                return;
+
+            var curIdx = pool.IndexOf(HeritageGroup);
+            var pick = pool[NextExcluding(rng, pool.Count, curIdx)];
+            SetHeritage(pick, rng);
+        }
+
+        public void RandomizeTemplate(Random rng)
+        {
+            rng ??= Random.Shared;
+            var hg = CurrentHeritage;
+            if (hg == null || hg.Templates.Count == 0)
+                return;
+            if (IsOlthoi)
+            {
+                ApplyTemplate(0);
+                return;
+            }
+            if (hg.Templates.Count <= 1)
+                return;
+
+            var curOffset = TemplateIndex >= 1 ? TemplateIndex - 1 : -1;
+            ApplyTemplate(1 + NextExcluding(rng, hg.Templates.Count - 1, curOffset));
+        }
+
+        public void RandomizeSkills(Random rng)
+        {
+            rng ??= Random.Shared;
+            if (IsOlthoi)
+                return;
+
+            // Retail CharGenState::RandomizeSkills: 100 random attempts + sequential greedy fill pass to 0 remaining credits.
+            ResetSkillLevels();
+            var avail = GetAvailableSkills();
+            if (avail.Count == 0)
+                return;
+
+            for (var attempt = 0; attempt < 100 && RemainingSkillCredits > 0; attempt++)
+            {
+                var skill = avail[rng.Next(avail.Count)];
+                var level = GetSkillLevel(skill);
+                if (level == SkillAdvancementClass.Untrained && (attempt & 1) == 1)
+                    SetSkillLevel(skill, SkillAdvancementClass.Trained);
+                else if (level == SkillAdvancementClass.Trained)
+                    SetSkillLevel(skill, SkillAdvancementClass.Specialized);
+            }
+
+            for (var skillId = 1u; skillId < TotalNumSkills && RemainingSkillCredits > 0; skillId++)
+            {
+                var level = GetSkillLevel(skillId);
+                if (level == SkillAdvancementClass.Untrained)
+                    SetSkillLevel(skillId, SkillAdvancementClass.Trained);
+                else if (level == SkillAdvancementClass.Trained)
+                    SetSkillLevel(skillId, SkillAdvancementClass.Specialized);
+            }
+        }
+
+        public void RandomizeAppearance(Random rng)
+        {
+            rng ??= Random.Shared;
+            var sx = CurrentSex;
+            if (sx == null)
+                return;
+
+            if (sx.HairStyleList.Count > 0)
+                HairStyle = NextExcluding(rng, sx.HairStyleList.Count, HairStyle);
+            if (sx.HairColorList.Count > 0)
+                HairColor = NextExcluding(rng, sx.HairColorList.Count, HairColor);
+            if (sx.EyeStripList.Count > 0)
+                EyesStrip = NextExcluding(rng, sx.EyeStripList.Count, EyesStrip);
+            if (sx.EyeColorList.Count > 0)
+                EyeColor = NextExcluding(rng, sx.EyeColorList.Count, EyeColor);
+            if (sx.NoseStripList.Count > 0)
+                NoseStrip = NextExcluding(rng, sx.NoseStripList.Count, NoseStrip);
+            if (sx.MouthStripList.Count > 0)
+                MouthStrip = NextExcluding(rng, sx.MouthStripList.Count, MouthStrip);
+            SkinShade = rng.NextDouble();
+            HairShade = rng.NextDouble();
+            AppearanceVersion++;
+        }
+
+        public void RandomizeClothing(Random rng)
+        {
+            rng ??= Random.Shared;
+            var sx = CurrentSex;
+            if (sx == null || IsOlthoi || IsGearKnight)
+                return;
+
+            // Retail CharGenState::RandomizeHeadgear picks uniformly across (-1 .. Count - 1), excluding current.
+            if (sx.HeadgearList.Count > 0)
+            {
+                var nextHg = NextExcluding(rng, sx.HeadgearList.Count + 1, HeadgearStyle + 1) - 1;
+                SetHeadgearStyle(nextHg);
+            }
+            if (headgearPaletteTemplateIds.Count > 0)
+                HeadgearColor = NextExcluding(rng, headgearPaletteTemplateIds.Count, HeadgearColor);
+
+            if (sx.ShirtList.Count > 0)
+                SetShirtStyle(NextExcluding(rng, sx.ShirtList.Count, ShirtStyle));
+            if (shirtPaletteTemplateIds.Count > 0)
+                ShirtColor = NextExcluding(rng, shirtPaletteTemplateIds.Count, ShirtColor);
+
+            if (sx.PantsList.Count > 0)
+                SetTrousersStyle(NextExcluding(rng, sx.PantsList.Count, TrousersStyle));
+            if (trousersPaletteTemplateIds.Count > 0)
+                TrousersColor = NextExcluding(rng, trousersPaletteTemplateIds.Count, TrousersColor);
+
+            if (sx.FootwearList.Count > 0)
+                SetFootwearStyle(NextExcluding(rng, sx.FootwearList.Count, FootwearStyle));
+            if (footwearPaletteTemplateIds.Count > 0)
+                FootwearColor = NextExcluding(rng, footwearPaletteTemplateIds.Count, FootwearColor);
+
+            HeadgearShade = rng.NextDouble();
+            ShirtShade = rng.NextDouble();
+            TrousersShade = rng.NextDouble();
+            FootwearShade = rng.NextDouble();
+            AppearanceVersion++;
+        }
+
+        public void RandomizeStartArea(Random rng)
+        {
+            rng ??= Random.Shared;
+            var hg = CurrentHeritage;
+            var pool = new List<int>();
+            if (hg != null)
+                foreach (var idx in hg.PrimaryStartAreas)
+                    if (idx >= 0 && idx < charGen.StarterAreas.Count && !pool.Contains(idx))
+                        pool.Add(idx);
+            if (pool.Count == 0)
+                for (var i = 0; i < charGen.StarterAreas.Count; i++)
+                    pool.Add(i);
+            if (pool.Count > 0)
+                StartArea = (uint)pool[NextExcluding(rng, pool.Count, pool.IndexOf((int)StartArea))];
+        }
+
+        public void RandomizePage(CharGenPage page, Random rng, bool clothesTab = false)
         {
             rng ??= Random.Shared;
             switch (page)
             {
                 case CharGenPage.Heritage:
-                {
-                    var pool = flags.LimitRandomHeritageToOriginalThree
-                        ? AvailableHeritages.Where(h => h <= 3).ToList()
-                        : AvailableHeritages.ToList();
-                    if (pool.Count == 0)
-                        break;
-                    var pick = pool[rng.Next(pool.Count)];
-                    SetHeritage(pick);
-                    var genders = GetGenderKeys();
-                    if (genders.Count > 0)
-                        SetGender((uint)genders[rng.Next(genders.Count)]);
+                    RandomizeHeritageGroup(rng);
                     break;
-                }
                 case CharGenPage.Profession:
-                {
-                    var hg = CurrentHeritage;
-                    if (hg != null && hg.Templates.Count > 1 && !IsOlthoi)
-                        ApplyTemplate(1 + rng.Next(hg.Templates.Count - 1));
+                    RandomizeTemplate(rng);
                     break;
-                }
                 case CharGenPage.Skills:
-                {
-                    if (IsOlthoi)
-                        break;
-                    ResetSkillLevels();
-                    var avail = GetAvailableSkills().ToList();
-                    for (var attempt = 0; attempt < 24 && RemainingSkillCredits > 0 && avail.Count > 0; attempt++)
-                    {
-                        var skill = avail[rng.Next(avail.Count)];
-                        if (GetSkillLevel(skill) == SkillAdvancementClass.Untrained)
-                            SetSkillLevel(skill, SkillAdvancementClass.Trained);
-                        else if (GetSkillLevel(skill) == SkillAdvancementClass.Trained && rng.Next(3) == 0)
-                            SetSkillLevel(skill, SkillAdvancementClass.Specialized);
-                    }
+                    RandomizeSkills(rng);
                     break;
-                }
                 case CharGenPage.Appearance:
-                {
-                    var sx = CurrentSex;
-                    if (sx == null)
-                        break;
-                    if (sx.HairStyleList.Count > 0)
-                        HairStyle = rng.Next(sx.HairStyleList.Count);
-                    if (sx.HairColorList.Count > 0)
-                        HairColor = rng.Next(sx.HairColorList.Count);
-                    if (sx.EyeStripList.Count > 0)
-                        EyesStrip = rng.Next(sx.EyeStripList.Count);
-                    if (sx.EyeColorList.Count > 0)
-                        EyeColor = rng.Next(sx.EyeColorList.Count);
-                    if (sx.NoseStripList.Count > 0)
-                        NoseStrip = rng.Next(sx.NoseStripList.Count);
-                    if (sx.MouthStripList.Count > 0)
-                        MouthStrip = rng.Next(sx.MouthStripList.Count);
-                    SkinShade = rng.NextDouble();
-                    HairShade = rng.NextDouble();
-                    if (!IsOlthoi && !IsGearKnight)
-                    {
-                        if (sx.HeadgearList.Count > 0)
-                            SetHeadgearStyle(rng.Next(4) == 0 ? rng.Next(sx.HeadgearList.Count) : -1);
-                        if (headgearPaletteTemplateIds.Count > 0)
-                            HeadgearColor = rng.Next(headgearPaletteTemplateIds.Count);
-                        if (sx.ShirtList.Count > 0)
-                            SetShirtStyle(rng.Next(sx.ShirtList.Count));
-                        if (shirtPaletteTemplateIds.Count > 0)
-                            ShirtColor = rng.Next(shirtPaletteTemplateIds.Count);
-                        if (sx.PantsList.Count > 0)
-                            SetTrousersStyle(rng.Next(sx.PantsList.Count));
-                        if (trousersPaletteTemplateIds.Count > 0)
-                            TrousersColor = rng.Next(trousersPaletteTemplateIds.Count);
-                        if (sx.FootwearList.Count > 0)
-                            SetFootwearStyle(rng.Next(sx.FootwearList.Count));
-                        if (footwearPaletteTemplateIds.Count > 0)
-                            FootwearColor = rng.Next(footwearPaletteTemplateIds.Count);
-                        HeadgearShade = rng.NextDouble();
-                        ShirtShade = rng.NextDouble();
-                        TrousersShade = rng.NextDouble();
-                        FootwearShade = rng.NextDouble();
-                    }
-                    AppearanceVersion++;
+                    if (clothesTab)
+                        RandomizeClothing(rng);
+                    else
+                        RandomizeAppearance(rng);
                     break;
-                }
                 case CharGenPage.Town:
                 {
                     var towns = GetAvailableStartAreas();
                     if (towns.Count > 0)
-                        StartArea = (uint)towns[rng.Next(towns.Count)];
+                    {
+                        var curIdx = -1;
+                        for (var i = 0; i < towns.Count; i++)
+                            if (towns[i] == (int)StartArea)
+                            {
+                                curIdx = i;
+                                break;
+                            }
+                        StartArea = (uint)towns[NextExcluding(rng, towns.Count, curIdx)];
+                    }
                     break;
                 }
                 case CharGenPage.Summary:
@@ -1284,11 +1467,11 @@ namespace Mag_ACClient.UI
                 HairStyle: (uint)Math.Max(0, HairStyle),
                 HeadgearStyle: HeadgearStyle < 0 ? uint.MaxValue : (uint)HeadgearStyle,
                 HeadgearColor: ResolvePaletteTemplateId(HeadgearColor, headgearPaletteTemplateIds),
-                ShirtStyle: (uint)Math.Max(0, ShirtStyle),
+                ShirtStyle: ShirtStyle < 0 ? uint.MaxValue : (uint)ShirtStyle,
                 ShirtColor: ResolvePaletteTemplateId(ShirtColor, shirtPaletteTemplateIds),
-                TrousersStyle: (uint)Math.Max(0, TrousersStyle),
+                TrousersStyle: TrousersStyle < 0 ? uint.MaxValue : (uint)TrousersStyle,
                 TrousersColor: ResolvePaletteTemplateId(TrousersColor, trousersPaletteTemplateIds),
-                FootwearStyle: (uint)Math.Max(0, FootwearStyle),
+                FootwearStyle: FootwearStyle < 0 ? uint.MaxValue : (uint)FootwearStyle,
                 FootwearColor: ResolvePaletteTemplateId(FootwearColor, footwearPaletteTemplateIds),
                 SkinShade: Math.Clamp(SkinShade, 0.0, 1.0),
                 HairShade: Math.Clamp(HairShade, 0.0, 1.0),
@@ -1312,7 +1495,7 @@ namespace Mag_ACClient.UI
                 Focus: (uint)GetAttribute(CharGenAttr.Focus),
                 Self: (uint)GetAttribute(CharGenAttr.Self),
                 Slot: slot,
-                ClassId: 0u,
+                ClassId: ResolvePlayerClassId(HeritageGroup, isAdmin: false),
                 Skills: skillsCopy,
                 Name: Name,
                 StartArea: StartArea,
@@ -1320,11 +1503,170 @@ namespace Mag_ACClient.UI
                 IsEnvoy: false);
         }
 
+        /// <summary>
+        /// Retail ACCharGenResult::VerifyCharacterGenerationResult client-side preflight validation.
+        /// </summary>
+        public bool VerifyResult(CharacterGenerationResult result, out string error)
+        {
+            error = null;
+            var hId = (uint)result.Heritage;
+            if (!charGen.HeritageGroups.TryGetValue(hId, out var hg) || hg == null)
+            {
+                error = $"Invalid heritage group {hId}.";
+                return false;
+            }
+            if (!hg.Genders.TryGetValue((int)result.Gender, out var sx) || sx == null)
+            {
+                error = $"Invalid gender {result.Gender} for heritage {hId}.";
+                return false;
+            }
+
+            var ap = result.Appearance;
+            if (!ValidShade(ap.SkinShade) || !ValidShade(ap.HairShade) || !ValidShade(ap.HeadgearShade)
+                || !ValidShade(ap.ShirtShade) || !ValidShade(ap.TrousersShade) || !ValidShade(ap.FootwearShade))
+            {
+                error = "Appearance shade out of [0, 1] range.";
+                return false;
+            }
+
+            if ((sx.EyeStripList.Count > 0 && ap.Eyes >= (uint)sx.EyeStripList.Count)
+                || (sx.NoseStripList.Count > 0 && ap.Nose >= (uint)sx.NoseStripList.Count)
+                || (sx.MouthStripList.Count > 0 && ap.Mouth >= (uint)sx.MouthStripList.Count)
+                || (sx.HairColorList.Count > 0 && ap.HairColor >= (uint)sx.HairColorList.Count)
+                || (sx.EyeColorList.Count > 0 && ap.EyeColor >= (uint)sx.EyeColorList.Count)
+                || (sx.HairStyleList.Count > 0 && ap.HairStyle >= (uint)sx.HairStyleList.Count))
+            {
+                error = "Face/hair appearance index out of range.";
+                return false;
+            }
+
+            if ((ap.HeadgearStyle != uint.MaxValue && ap.HeadgearStyle >= (uint)sx.HeadgearList.Count)
+                || (ap.ShirtStyle != uint.MaxValue && ap.ShirtStyle >= (uint)sx.ShirtList.Count)
+                || (ap.TrousersStyle != uint.MaxValue && ap.TrousersStyle >= (uint)sx.PantsList.Count)
+                || (ap.FootwearStyle != uint.MaxValue && ap.FootwearStyle >= (uint)sx.FootwearList.Count))
+            {
+                error = "Clothing style index out of range.";
+                return false;
+            }
+
+            var attrs = new[] { result.Strength, result.Endurance, result.Coordination, result.Quickness, result.Focus, result.Self };
+            var attrSum = 0L;
+            foreach (var a in attrs)
+            {
+                if (a < AttrMin || a > AttrMax)
+                {
+                    error = $"Attribute {a} outside [{AttrMin}, {AttrMax}].";
+                    return false;
+                }
+                attrSum += a;
+            }
+            if (attrSum > hg.AttributeCredits)
+            {
+                error = $"Attribute sum {attrSum} exceeds budget {hg.AttributeCredits}.";
+                return false;
+            }
+
+            if (result.Skills == null || result.Skills.Count != TotalNumSkills)
+            {
+                error = $"Skill count {result.Skills?.Count ?? 0} does not match expected {TotalNumSkills}.";
+                return false;
+            }
+            var usedSkillCredits = 0;
+            for (var i = 1; i < result.Skills.Count; i++)
+            {
+                var (tCost, sCost) = GetSkillCostsForHeritage(hg, (uint)i);
+                usedSkillCredits += SkillCost(result.Skills[i], tCost, sCost);
+            }
+            if (usedSkillCredits > hg.SkillCredits)
+            {
+                error = $"Skill credit cost {usedSkillCredits} exceeds budget {hg.SkillCredits}.";
+                return false;
+            }
+
+            if (string.IsNullOrEmpty(result.Name) || result.Name.Length > NameMaxChars || !string.Equals(FormatName(result.Name), result.Name, StringComparison.Ordinal))
+            {
+                error = "Character name failed formatting validation.";
+                return false;
+            }
+            if (result.Template < 0 || result.Template >= hg.Templates.Count)
+            {
+                error = $"Template index {result.Template} out of range.";
+                return false;
+            }
+            if (result.StartArea >= (uint)charGen.StarterAreas.Count)
+            {
+                error = $"Start area {result.StartArea} out of range.";
+                return false;
+            }
+            return true;
+        }
+
+        private (int TrainedCost, int SpecializedCost) GetSkillCostsForHeritage(HeritageGroupCG hg, uint skillId)
+        {
+            var trained = -1;
+            var specialized = -1;
+            if (skillTable.SkillBaseHash.TryGetValue(skillId, out var sb))
+            {
+                trained = sb.TrainedCost;
+                specialized = sb.SpecializedCost;
+            }
+            foreach (var ov in hg.Skills)
+                if (ov.SkillNum == skillId)
+                {
+                    trained = ov.NormalCost;
+                    specialized = ov.PrimaryCost;
+                    break;
+                }
+            return (trained, specialized);
+        }
+
+        // Retail CharGenState::GetCharGenResult resolves player WCID via MasterDidMapper[12].
+        private static uint ResolvePlayerClassId(uint heritageGroup, bool isAdmin)
+        {
+            var classEnum = heritageGroup switch
+            {
+                HeritageOlthoi => isAdmin ? EnumClassOlthoiSoldierAdmin : EnumClassOlthoiSoldier,
+                HeritageOlthoiAcid => isAdmin ? EnumClassOlthoiSpitterAdmin : EnumClassOlthoiSpitter,
+                _ => isAdmin ? EnumClassHumanAdmin : EnumClassHuman
+            };
+
+            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
+            {
+                var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
+                if (master != null && (master.ClientEnumToID.TryGetValue(WeenieClassMapperEnum, out var mapperId)
+                    || master.ServerEnumToID.TryGetValue(WeenieClassMapperEnum, out mapperId))
+                    && DatManager.PortalDat.AllFiles.ContainsKey(mapperId))
+                {
+                    var mapper = DatManager.PortalDat.ReadFromDat<DidMapper>(mapperId);
+                    if (mapper != null && (mapper.ClientEnumToID.TryGetValue(classEnum, out var wcid)
+                        || mapper.ServerEnumToID.TryGetValue(classEnum, out wcid)))
+                        return wcid;
+                }
+            }
+            return 1u;
+        }
+
+        private static bool ValidShade(double s) => !double.IsNaN(s) && s >= 0.0 && s <= 1.0;
+
+        // Retail CharGenState::GetRandomInt(range, exclude): skips current index when range > 1.
+        private static int NextExcluding(Random rng, int count, int exclude)
+        {
+            if (count <= 1)
+                return 0;
+            if (exclude < 0 || exclude >= count)
+                return rng.Next(count);
+            var pick = rng.Next(count - 1);
+            return pick >= exclude ? pick + 1 : pick;
+        }
+
         private static uint ResolvePaletteTemplateId(int colorIndex, IReadOnlyList<uint> ids) =>
             colorIndex >= 0 && colorIndex < ids.Count ? ids[colorIndex] : 0u;
 
         private static int ClampIndex(int index, int count) =>
             count <= 0 ? 0 : Math.Clamp(index, 0, count - 1);
+
+        private static int ClampClothingStyle(int index, int count) =>
+            count <= 0 ? -1 : Math.Clamp(index, 0, count - 1);
 
         private static int WrapIndex(int index, int count) =>
             count <= 0 ? 0 : ((index % count) + count) % count;

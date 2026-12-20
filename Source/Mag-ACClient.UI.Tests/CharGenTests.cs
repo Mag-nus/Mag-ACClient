@@ -196,9 +196,12 @@ namespace Mag_ACClient.UI.Tests
 
             model.TrySetName("Aldric IV");
             var result = model.BuildResult(slot: 2);
-            Assert.AreEqual(CharGenModel.TotalNumSkills, result.Skills.Count);
+            Assert.AreEqual(model.TotalNumSkills, result.Skills.Count);
+            Assert.IsTrue(model.VerifyResult(result, out var verifyErr), verifyErr);
+            Assert.AreNotEqual(0u, result.ClassId);
             Assert.AreEqual(0, result.Template);
             Assert.AreEqual(uint.MaxValue, result.Appearance.HeadgearStyle);
+            Assert.AreEqual(uint.MaxValue, result.Appearance.ShirtStyle);
             Assert.AreEqual("Aldric IV", result.Name);
             Assert.AreEqual(2u, result.Slot);
 
@@ -521,6 +524,133 @@ namespace Mag_ACClient.UI.Tests
             ctrl.HandleMouseUp();
             ctrl.Update(0.5);
             Assert.AreEqual(startHeading, ctrl.HeadingDegrees, 0.1f);
+        }
+
+        [TestMethod]
+        public void WhiteBoxCharGenState_DynamicSkillCountEmptyClothingVerifyAndRandomizeRules()
+        {
+            var model = CreateSyntheticModel();
+            // Synthetic skill table max key is 34 -> TotalNumSkills must be 35 (not hardcoded 55).
+            Assert.AreEqual(35, model.TotalNumSkills);
+            Assert.AreEqual("Test", CharGenModel.FormatName("[ ] Test"));
+
+            // Locked attribute refuses SetAttribute when balancing.
+            model.ApplyDefaultTemplate();
+            model.SetLocked(CharGenAttr.Strength, true);
+            Assert.AreEqual(50, model.SetAttribute(CharGenAttr.Strength, 80, balance: true));
+
+            // RandomizeSkills greedy-fill spends down available skill credits.
+            model.RandomizeSkills(new Random(42));
+            Assert.IsTrue(model.RemainingSkillCredits <= 6, $"Expected greedy fill to spend credits, remaining={model.RemainingSkillCredits}");
+
+            // RandomizeAll calls Reset() clearing Name.
+            model.TrySetName("Aldric");
+            Assert.AreEqual("Aldric", model.Name);
+            model.RandomizeAll(new Random(7));
+            Assert.AreEqual(string.Empty, model.Name);
+
+            // Empty clothing lists emit uint.MaxValue (-1) and VerifyResult rejects invalid payloads.
+            model.TrySetName("Aldric");
+            var res = model.BuildResult(0);
+            Assert.AreEqual(uint.MaxValue, res.Appearance.ShirtStyle);
+            Assert.AreEqual(uint.MaxValue, res.Appearance.TrousersStyle);
+            Assert.AreEqual(uint.MaxValue, res.Appearance.FootwearStyle);
+            Assert.IsTrue(model.VerifyResult(res, out _));
+            Assert.IsFalse(model.VerifyResult(res with { Strength = 200u }, out _));
+            Assert.IsFalse(model.VerifyResult(res with { Name = string.Empty }, out _));
+        }
+
+        [TestMethod]
+        public void WhiteBoxCharGenUi_ProfessionHealthLocksHeadgearTabGkSummaryAndEscape()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
+                DatManager.Initialize(dats, loadCell: false);
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            Assert.IsTrue(model.SetHeritage(1));
+            var ctrl = new CharGenController(model, targetSlot: 0, loadRetailLayouts: true);
+            ctrl.Layout(800, 600);
+            var drawList = new UiDrawList();
+
+            // Master page progress state updates per page when defined on 0x100003D0 (0x10000025..0x1000002A).
+            var masterPage = ctrl.FindElement(0x100003D0u);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsNotNull(masterPage);
+
+            // Profession page: odd Endurance 55 -> Health = 28 ((End + 1) / 2); locked slider gets state 0x10000019 and ignores drags.
+            ctrl.GoToPage(CharGenPage.Profession);
+            model.SetAttribute(CharGenAttr.Endurance, 55);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            if (masterPage.HasState(0x10000026u))
+                Assert.AreEqual(0x10000026u, masterPage.StateId);
+            Assert.AreEqual("28", ctrl.FindElement(0x100003E3u).FindById(0x100002F3u).Text);
+
+            var strRow = ctrl.FindElement(0x100003E6u);
+            var strSlider = strRow.FindById(0x100002EEu);
+            var strBefore = model.GetAttribute(CharGenAttr.Strength);
+            model.SetLocked(CharGenAttr.Strength, true);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(0x10000019u, strSlider.StateId);
+            ctrl.HandleMouseDown(strSlider.Bounds.X + strSlider.Bounds.Width - 5, strSlider.Bounds.Y + 4);
+            ctrl.HandleMouseUp();
+            Assert.AreEqual(strBefore, model.GetAttribute(CharGenAttr.Strength));
+
+            // Appearance: Clothes tab + Zoom In keeps headgear visible (only Face tab hides headgear); zoom buttons stay Enabled.
+            model.SetLocked(CharGenAttr.Strength, false);
+            model.SetHeadgearStyle(0);
+            ctrl.GoToPage(CharGenPage.Appearance);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var skinRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B3u);
+            Assert.IsFalse(skinRow.FindById(0x1000030Au).Visible, "Skin spinner left arrow must be hidden.");
+            Assert.IsTrue(ctrl.FindElement(0x10000325u).Enabled && ctrl.FindElement(0x10000326u).Enabled, "Zoom buttons stay enabled (Selected vs Normal).");
+
+            var clothesTab = ctrl.FindElement(0x100003AAu);
+            ctrl.HandleMouseDown(clothesTab.Bounds.X + 8, clothesTab.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            var zoomInBtn = ctrl.FindElement(0x10000325u);
+            ctrl.HandleMouseDown(zoomInBtn.Bounds.X + 8, zoomInBtn.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            Assert.IsTrue(ctrl.IsZoomedIn);
+            var clothesZoomPreview = ctrl.GetPreviewState();
+            var withHat = model.BuildAppearanceSpec(hideHeadgear: false).Appearance;
+            Assert.AreEqual(withHat.PartSwaps.Count, clothesZoomPreview.Appearance.PartSwaps.Count, "Zooming in on Clothes tab must keep headgear visible.");
+
+            // Appearance rotation does not leak onto Summary page (Summary stays fixed at 180 deg).
+            var cwBtn = ctrl.FindElement(0x10000323u);
+            ctrl.HandleMouseDown(cwBtn.Bounds.X + 8, cwBtn.Bounds.Y + 8);
+            ctrl.HandleMouseUp();
+            ctrl.Update(0.5);
+            Assert.AreNotEqual(180f, ctrl.HeadingDegrees);
+
+            // Gear Knight (HG 6) shifts Skin row to Y=90; restoring Aluvian returns Y=180.
+            model.SetHeritage(CharGenModel.HeritageGearKnight);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(90, skinRow.AuthoredY);
+            model.SetHeritage(1);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(180, skinRow.AuthoredY);
+
+            // Summary page fixes preview at 180 deg and triggers DoNameLimitDialog beyond 32 chars.
+            ctrl.GoToPage(CharGenPage.Summary);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(180f, ctrl.GetPreviewState().HeadingDegrees, 1e-4f);
+            for (var i = 0; i < 32; i++)
+                ctrl.HandleChar('a');
+            Assert.IsFalse(ctrl.HasActiveModal);
+            ctrl.HandleChar('b');
+            Assert.IsTrue(ctrl.HasActiveModal, "Typing past 32 characters must trigger retail NameTooLong dialog.");
+            ctrl.DismissModal();
+
+            // Escape triggers Exit confirmation from any page (not stepping back).
+            ctrl.HandleChar('\x1B');
+            Assert.IsTrue(ctrl.HasActiveModal);
+            Assert.AreEqual(CharGenPage.Summary, ctrl.CurrentPage);
         }
 
         private static string FindDatsFolder()
