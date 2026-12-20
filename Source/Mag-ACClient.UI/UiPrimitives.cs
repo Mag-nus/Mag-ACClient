@@ -165,7 +165,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Draws a native 1:1 image clipped to <paramref name="dest"/>, tiling when the image is smaller than <paramref name="dest"/> (retail UIRegion::DrawSelf).
         /// </summary>
-        public void AddNativeTiled(uint textureId, int texWidth, int texHeight, UiRect dest, UiColor color, UiRect clip)
+        public void AddNativeTiled(uint textureId, int texWidth, int texHeight, UiRect dest, UiColor color, UiRect clip, int tileOffsetX = 0, int tileOffsetY = 0)
         {
             if (textureId == 0 || texWidth <= 0 || texHeight <= 0 || dest.IsEmpty || color.A == 0 || clip.IsEmpty)
                 return;
@@ -174,17 +174,30 @@ namespace Mag_ACClient.UI
             if (clipped.IsEmpty)
                 return;
 
-            for (var y = dest.Y; y < dest.Bottom; y += texHeight)
+            var offX = ((tileOffsetX % texWidth) + texWidth) % texWidth;
+            var offY = ((tileOffsetY % texHeight) + texHeight) % texHeight;
+            var startX = dest.X - offX;
+            var startY = dest.Y - offY;
+
+            for (var y = startY; y < dest.Bottom; y += texHeight)
             {
-                var tileH = Math.Min(texHeight, dest.Bottom - y);
-                var v1 = tileH / (float)texHeight;
-                for (var x = dest.X; x < dest.Right; x += texWidth)
+                var y0 = Math.Max(y, dest.Y);
+                var y1 = Math.Min(y + texHeight, dest.Bottom);
+                if (y1 <= y0)
+                    continue;
+                var v0 = (y0 - y) / (float)texHeight;
+                var v1 = (y1 - y) / (float)texHeight;
+                for (var x = startX; x < dest.Right; x += texWidth)
                 {
-                    var tileW = Math.Min(texWidth, dest.Right - x);
-                    var u1 = tileW / (float)texWidth;
-                    var tileRect = new UiRect(x, y, tileW, tileH);
+                    var x0 = Math.Max(x, dest.X);
+                    var x1 = Math.Min(x + texWidth, dest.Right);
+                    if (x1 <= x0)
+                        continue;
+                    var u0 = (x0 - x) / (float)texWidth;
+                    var u1 = (x1 - x) / (float)texWidth;
+                    var tileRect = new UiRect(x0, y0, x1 - x0, y1 - y0);
                     if (!tileRect.Intersect(clipped).IsEmpty)
-                        Quads.Add(new UiQuad { TextureId = textureId, Dest = tileRect, Uv = new Vector4(0f, 0f, u1, v1), Color = color, Clip = clipped });
+                        Quads.Add(new UiQuad { TextureId = textureId, Dest = tileRect, Uv = new Vector4(u0, v0, u1, v1), Color = color, Clip = clipped });
                 }
             }
         }

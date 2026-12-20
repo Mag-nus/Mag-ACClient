@@ -365,6 +365,89 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(hud.ChatFocused, "Submitting chat with Enter must clear ChatFocused so movement keys resume.");
         }
 
+        [TestMethod]
+        public void UiFont_TwoPassOutlinesEmitAllBackgroundsBeforeForegrounds()
+        {
+            var font = new UiFont(MakeTestFont(fgTex: 0x06000001u, bgTex: 0x06000002u, hBefore: 0, width: 6, height: 10, hAfter: 1, vBefore: 0, border: 2), 64, 64, 64, 64);
+            var list = new UiDrawList();
+            font.EmitText(list, "AAA", 10, 10, 100, UiColor.White, UiColor.Black, new UiRect(0, 0, 200, 100));
+
+            Assert.AreEqual(6, list.Quads.Count);
+            Assert.AreEqual(0x06000002u, list.Quads[0].TextureId);
+            Assert.AreEqual(0x06000002u, list.Quads[1].TextureId);
+            Assert.AreEqual(0x06000002u, list.Quads[2].TextureId);
+            Assert.AreEqual(0x06000001u, list.Quads[3].TextureId);
+            Assert.AreEqual(0x06000001u, list.Quads[4].TextureId);
+            Assert.AreEqual(0x06000001u, list.Quads[5].TextureId);
+        }
+
+        [TestMethod]
+        public void UiElement_NormalizeRetailStringTableText_TrimsExcessSpacesAndUnescapes()
+        {
+            var normalized = UiElement.NormalizeRetailStringTableText("Sentence one.  Sentence two.\\n\\qQuoted\\q\\t\\tEnd");
+            Assert.AreEqual("Sentence one. Sentence two.\n\"Quoted\"\t\tEnd", normalized);
+        }
+
+        [TestMethod]
+        public void UiElement_TextClipsToFullBoundsNotMarginsAndMatchesRetailVerticalJustification()
+        {
+            var font = new UiFont(MakeTestFont(fgTex: 0x06000001u, bgTex: 0u, hBefore: 0, width: 6, height: 12, hAfter: 0, vBefore: 0, border: 0), 64, 64);
+            var el = new UiElement
+            {
+                Type = 12u,
+                AuthoredX = 10,
+                AuthoredY = 20,
+                AuthoredWidth = 100,
+                AuthoredHeight = 54,
+                MarginLeft = 60,
+                MarginTop = 7,
+                VerticalJustification = 1u,
+                Text = "A"
+            };
+            el.Layout(new UiRect(0, 0, 800, 600), 800, 600);
+
+            var list = new UiDrawList();
+            el.EmitDraws(list, _ => (0, 0), _ => font, new UiRect(0, 0, 800, 600));
+
+            Assert.AreEqual(1, list.Quads.Count);
+            // Clip rect is full Bounds (10,20,100x54), never inset by margins.
+            Assert.AreEqual(new UiRect(10, 20, 100, 54), list.Quads[0].Clip);
+            // Retail CalcJustification passes scrollableH = lineH + margT + margB (12 + 7 = 19) against availH = 54 - 7 = 47:
+            // y = 20 + 7 + ((47 >> 1) - (19 >> 1)) = 27 + (23 - 9) = 41.
+            Assert.AreEqual(41, list.Quads[0].Dest.Y);
+        }
+
+        [TestMethod]
+        public void UiElement_SyncVerticalScrollbarThumb_PreservesFixedSingleSpriteHeight()
+        {
+            var sb = new UiElement { Type = 11u, AuthoredWidth = 37, AuthoredHeight = 420 };
+            var up = new UiElement { ElementId = 0x10000071u, AuthoredY = 0, AuthoredWidth = 37, AuthoredHeight = 17 };
+            var down = new UiElement { ElementId = 0x10000072u, AuthoredY = 403, AuthoredWidth = 37, AuthoredHeight = 17 };
+            var thumb = new UiElement { ElementId = 1u, AuthoredY = 17, AuthoredWidth = 37, AuthoredHeight = 39 };
+            sb.AddChild(up);
+            sb.AddChild(down);
+            sb.AddChild(thumb);
+            sb.Layout(new UiRect(0, 0, 800, 600), 800, 600);
+
+            UiElement.SyncVerticalScrollbarThumb(sb, offset: 0, maxOffset: 20, visibleSpan: 400);
+            Assert.AreEqual(39, thumb.AuthoredHeight);
+        }
+
+        [TestMethod]
+        public void UiElement_DrawChildren_ClipsToParentBounds()
+        {
+            var parent = new UiElement { AuthoredX = 10, AuthoredY = 10, AuthoredWidth = 100, AuthoredHeight = 50 };
+            var child = new UiElement { AuthoredX = 0, AuthoredY = 46, AuthoredWidth = 100, AuthoredHeight = 7, BackgroundColor = UiColor.White };
+            parent.AddChild(child);
+            parent.Layout(new UiRect(0, 0, 800, 600), 800, 600);
+
+            var list = new UiDrawList();
+            parent.EmitDraws(list, _ => (0, 0), _ => null, new UiRect(0, 0, 800, 600));
+
+            Assert.AreEqual(1, list.Quads.Count);
+            Assert.AreEqual(new UiRect(10, 56, 100, 4), list.Quads[0].Clip);
+        }
+
         private static Font MakeTestFont(uint fgTex, uint bgTex, sbyte hBefore, byte width, byte height, sbyte hAfter, sbyte vBefore, uint border)
         {
             using var ms = new MemoryStream();

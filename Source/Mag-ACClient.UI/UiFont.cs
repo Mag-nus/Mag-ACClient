@@ -62,16 +62,31 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text))
                 return (0, LineHeight);
 
-            var lines = oneLine ? new List<string> { text.Replace("\r", string.Empty).Replace("\n", " ") } : WrapLines(text, maxWidth);
+            var lines = WrapLineSpans(text, maxWidth, oneLine);
             var maxW = 0;
-            foreach (var line in lines)
-                maxW = Math.Max(maxW, MeasureLine(line));
-            return (maxW, lines.Count * LineHeight);
+            for (var i = 0; i < lines.Count; i++)
+                maxW = Math.Max(maxW, lines[i].Width);
+            return (maxW, Math.Max(1, lines.Count) * LineHeight);
         }
 
         /// <summary>
-        /// Emits background outline quads (if <paramref name="outlineColor"/> is set) and foreground glyph quads into <paramref name="list"/>.
-        /// When <paramref name="horizontalJustification"/> is 1 (center) or 3/5 (right), each wrapped line is aligned inside <paramref name="maxWidth"/>.
+        /// Computes wrapped line start indices, pixel widths, and heights matching retail <c>GlyphLine</c> metrics.
+        /// </summary>
+        public List<(int StartIndex, int Width, int Height)> ComputeLineMetrics(string text, int maxWidth = 0, bool oneLine = false)
+        {
+            var result = new List<(int, int, int)>();
+            if (string.IsNullOrEmpty(text))
+                return result;
+
+            var lines = WrapLineSpans(text, maxWidth, oneLine);
+            for (var i = 0; i < lines.Count; i++)
+                result.Add((lines[i].StartIndex, lines[i].Width, LineHeight));
+            return result;
+        }
+
+        /// <summary>
+        /// Emits background outline quads (Pass 0, if <paramref name="outlineColor"/> is set) and foreground glyph quads (Pass 1)
+        /// matching retail two-pass <c>UIElement_Text::DrawSelf</c>, with optional per-range color runs.
         /// </summary>
         public void EmitText(
             UiDrawList list,
@@ -83,146 +98,205 @@ namespace Mag_ACClient.UI
             UiColor? outlineColor,
             UiRect clip,
             uint horizontalJustification = 0,
-            bool oneLine = false)
+            bool oneLine = false,
+            IReadOnlyList<(int Start, int Length, UiColor Color)> colorRuns = null)
         {
             if (string.IsNullOrEmpty(text) || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
 
             var hasBg = outlineColor.HasValue && BackgroundTextureId != 0 && BackgroundWidth > 0 && BackgroundHeight > 0;
-            var lines = oneLine ? new List<string> { text.Replace("\r", string.Empty).Replace("\n", " ") } : WrapLines(text, maxWidth);
-            var lineY = y;
+            var lines = WrapLineSpans(text, maxWidth, oneLine);
+            var maxLineW = 0;
+            for (var i = 0; i < lines.Count; i++)
+                maxLineW = Math.Max(maxLineW, lines[i].Width);
+            // Retail UIElement_Text::CalcJustification shares one span = max(availW, maxLineW) across all lines.
+            var sharedSpan = Math.Max(maxWidth, maxLineW);
 
-            foreach (var line in lines)
+            var startPass = outlineColor.HasValue ? 0 : 1;
+            for (var pass = startPass; pass < 2; pass++)
             {
-                var lineOffsetX = 0;
-                if (horizontalJustification != 0 && maxWidth > 0)
+                var lineY = y;
+                for (var li = 0; li < lines.Count; li++)
                 {
-                    var lineW = MeasureLine(line);
-                    var span = Math.Max(maxWidth, lineW);
-                    lineOffsetX = horizontalJustification switch
+                    var span = lines[li];
+                    var lineOffsetX = 0;
+                    if (horizontalJustification != 0 && sharedSpan > 0)
                     {
-                        1u => (span >> 1) - (lineW >> 1),
-                        3u or 5u => span - lineW,
-                        _ => 0
-                    };
-                }
-
-                var cursorX = x + lineOffsetX;
-                foreach (var c in line)
-                {
-                    if (!TryGetGlyph(c, out var g))
-                    {
-                        if (c == ' ')
-                            cursorX += SpaceAdvance();
-                        continue;
+                        lineOffsetX = horizontalJustification switch
+                        {
+                            1u => (sharedSpan >> 1) - (span.Width >> 1),
+                            3u or 5u => sharedSpan - span.Width,
+                            _ => 0
+                        };
                     }
 
-                    var hBefore = (sbyte)g.HorizontalOffsetBefore;
-                    var hAfter = (sbyte)g.HorizontalOffsetAfter;
-                    var vBefore = (sbyte)g.VerticalOffsetBefore;
-                    var gx = cursorX + hBefore;
-                    var gy = lineY + vBefore;
-                    if (g.Width > 0 && g.Height > 0)
+                    var cursorX = x + lineOffsetX;
+                    var endIdx = span.StartIndex + span.Length;
+                    for (var ci = span.StartIndex; ci < endIdx; ci++)
                     {
-                        if (outlineColor.HasValue)
+                        var c = text[ci];
+                        if (c == '\r' || c == '\n')
+                            continue;
+                        if (!TryGetGlyph(c, out var g))
                         {
-                            var oc = outlineColor.Value;
-                            if (hasBg)
+                            if (c == ' ')
+                                cursorX += SpaceAdvance();
+                            continue;
+                        }
+
+                        var hBefore = (sbyte)g.HorizontalOffsetBefore;
+                        var hAfter = (sbyte)g.HorizontalOffsetAfter;
+                        var vBefore = (sbyte)g.VerticalOffsetBefore;
+                        var gx = cursorX + hBefore;
+                        var gy = lineY + vBefore;
+                        if (g.Width > 0 && g.Height > 0)
+                        {
+                            if (pass == 0)
                             {
-                                var bx = HorizontalBorder;
-                                var by = VerticalBorder;
-                                var bgRect = new UiRect(gx - bx, gy - by, g.Width + 2 * bx, g.Height + 2 * by);
-                                var bgUv = new Vector4(
-                                    (g.OffsetX - bx) / (float)BackgroundWidth,
-                                    (g.OffsetY - by) / (float)BackgroundHeight,
-                                    (g.OffsetX + g.Width + bx) / (float)BackgroundWidth,
-                                    (g.OffsetY + g.Height + by) / (float)BackgroundHeight);
-                                list.AddImage(BackgroundTextureId, bgRect, bgUv, oc, clip);
+                                var oc = outlineColor.Value;
+                                if (hasBg)
+                                {
+                                    var bx = HorizontalBorder;
+                                    var by = VerticalBorder;
+                                    var bgRect = new UiRect(gx - bx, gy - by, g.Width + 2 * bx, g.Height + 2 * by);
+                                    var bgUv = new Vector4(
+                                        (g.OffsetX - bx) / (float)BackgroundWidth,
+                                        (g.OffsetY - by) / (float)BackgroundHeight,
+                                        (g.OffsetX + g.Width + bx) / (float)BackgroundWidth,
+                                        (g.OffsetY + g.Height + by) / (float)BackgroundHeight);
+                                    list.AddImage(BackgroundTextureId, bgRect, bgUv, oc, clip);
+                                }
+                                else
+                                {
+                                    var uv = GlyphUv(g);
+                                    for (var oy = -1; oy <= 1; oy++)
+                                        for (var ox = -1; ox <= 1; ox++)
+                                            if (ox != 0 || oy != 0)
+                                                list.AddImage(ForegroundTextureId, new UiRect(gx + ox, gy + oy, g.Width, g.Height), uv, oc, clip);
+                                }
                             }
                             else
                             {
-                                var uv = GlyphUv(g);
-                                for (var oy = -1; oy <= 1; oy++)
-                                    for (var ox = -1; ox <= 1; ox++)
-                                        if (ox != 0 || oy != 0)
-                                            list.AddImage(ForegroundTextureId, new UiRect(gx + ox, gy + oy, g.Width, g.Height), uv, oc, clip);
+                                var glyphColor = ResolveGlyphColor(ci, color, colorRuns);
+                                list.AddImage(ForegroundTextureId, new UiRect(gx, gy, g.Width, g.Height), GlyphUv(g), glyphColor, clip);
                             }
                         }
 
-                        list.AddImage(ForegroundTextureId, new UiRect(gx, gy, g.Width, g.Height), GlyphUv(g), color, clip);
+                        cursorX = gx + g.Width + hAfter;
                     }
 
-                    cursorX = gx + g.Width + hAfter;
+                    lineY += LineHeight;
                 }
-
-                lineY += LineHeight;
             }
         }
 
-        private List<string> WrapLines(string text, int maxWidth)
+        private static UiColor ResolveGlyphColor(int charIndex, UiColor defaultColor, IReadOnlyList<(int Start, int Length, UiColor Color)> runs)
         {
-            var result = new List<string>();
-            foreach (var rawParagraph in text.Split('\n'))
+            if (runs == null)
+                return defaultColor;
+
+            for (var i = 0; i < runs.Count; i++)
+                if (charIndex >= runs[i].Start && charIndex < runs[i].Start + runs[i].Length)
+                    return runs[i].Color;
+            return defaultColor;
+        }
+
+        // Retail GlyphList::Recalculate (acclient.c:174551-174636): breaks on newline or whitespace only (never '/'),
+        // ignoring trailing whitespace width when checking wrap overflow.
+        private List<(int StartIndex, int Length, int Width)> WrapLineSpans(string text, int maxWidth, bool oneLine)
+        {
+            var result = new List<(int, int, int)>();
+            if (string.IsNullOrEmpty(text))
+                return result;
+
+            if (oneLine)
             {
-                var paragraph = rawParagraph.Length > 0 && rawParagraph[^1] == '\r'
-                    ? rawParagraph.Substring(0, rawParagraph.Length - 1)
-                    : rawParagraph;
-                if (maxWidth <= 0 || MeasureLine(paragraph) <= maxWidth)
+                var w = 0;
+                for (var i = 0; i < text.Length; i++)
+                    if (text[i] != '\r' && text[i] != '\n')
+                        w += CharAdvance(text[i]);
+                result.Add((0, text.Length, w));
+                return result;
+            }
+
+            var lineStart = 0;
+            var pos = 0;
+            while (pos <= text.Length)
+            {
+                var nl = text.IndexOf('\n', pos);
+                var paraEnd = nl >= 0 ? nl : text.Length;
+                var paraLen = paraEnd - lineStart;
+                if (paraLen > 0 && text[lineStart + paraLen - 1] == '\r')
+                    paraLen--;
+
+                var paraW = MeasureSpan(text, lineStart, paraLen);
+                if (maxWidth <= 0 || paraW <= maxWidth)
+                    result.Add((lineStart, paraLen, paraW));
+                else
                 {
-                    result.Add(paragraph);
-                    continue;
+                    var segStart = lineStart;
+                    var segLimit = lineStart + paraLen;
+                    while (segStart < segLimit)
+                    {
+                        var curW = 0;
+                        var lastSpace = -1;
+                        var lastSpaceW = 0;
+                        var i = segStart;
+                        for (; i < segLimit; i++)
+                        {
+                            var ch = text[i];
+                            var adv = CharAdvance(ch);
+                            var isWs = ch == ' ' || ch == '\t' || ch == '\r';
+                            var testW = isWs ? curW : curW + adv;
+                            if (i > segStart && testW > maxWidth)
+                                break;
+                            if (isWs)
+                            {
+                                lastSpace = i;
+                                lastSpaceW = curW;
+                            }
+                            curW += adv;
+                        }
+
+                        if (i >= segLimit)
+                        {
+                            result.Add((segStart, segLimit - segStart, curW));
+                            break;
+                        }
+
+                        if (lastSpace > segStart)
+                        {
+                            result.Add((segStart, lastSpace - segStart, lastSpaceW));
+                            segStart = lastSpace + 1;
+                        }
+                        else
+                        {
+                            result.Add((segStart, i - segStart, curW));
+                            segStart = i;
+                        }
+                    }
                 }
 
-                var start = 0;
-                while (start < paragraph.Length)
+                if (nl < 0)
+                    break;
+                pos = nl + 1;
+                lineStart = pos;
+                if (pos == text.Length)
                 {
-                    var curW = 0;
-                    var lastSpace = -1;
-                    var lastSlash = -1;
-                    var i = start;
-                    for (; i < paragraph.Length; i++)
-                    {
-                        var adv = CharAdvance(paragraph[i]);
-                        if (paragraph[i] == ' ')
-                            lastSpace = i;
-                        else if (paragraph[i] == '/')
-                            lastSlash = i;
-                        if (i > start && curW + adv > maxWidth)
-                            break;
-                        curW += adv;
-                    }
-
-                    if (i >= paragraph.Length)
-                    {
-                        result.Add(paragraph.Substring(start));
-                        break;
-                    }
-
-                    if (lastSpace > start)
-                    {
-                        result.Add(paragraph.Substring(start, lastSpace - start));
-                        start = lastSpace + 1;
-                    }
-                    else if (lastSlash > start)
-                    {
-                        result.Add(paragraph.Substring(start, lastSlash - start + 1));
-                        start = lastSlash + 1;
-                    }
-                    else
-                    {
-                        result.Add(paragraph.Substring(start, i - start));
-                        start = i;
-                    }
+                    result.Add((pos, 0, 0));
+                    break;
                 }
             }
+
             return result;
         }
 
-        private int MeasureLine(string line)
+        private int MeasureSpan(string text, int start, int length)
         {
             var w = 0;
-            foreach (var c in line)
-                w += CharAdvance(c);
+            var end = start + length;
+            for (var i = start; i < end; i++)
+                w += CharAdvance(text[i]);
             return w;
         }
 

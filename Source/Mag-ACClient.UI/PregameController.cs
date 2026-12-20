@@ -932,14 +932,15 @@ namespace Mag_ACClient.UI
 
         private void DrawCharacterRows(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            // Retail character list row template 0x100003A5 -> 0x1000047F: Font 0x40000009, color 0xFFFFF2CC, marginLeft=6, vJust=4 (top), no outline.
+            var font = currentFontResolver?.Invoke(0x40000009u) ?? currentFontResolver?.Invoke(DefaultFontId);
             var rowH = ComputeCharRowHeight(el.Bounds.Height, NumAllowedCharacters, sortedCharacters.Count);
             if (rowH <= 0)
                 return;
 
-            var textColor = new UiColor(235, 235, 225, 255);
+            var textColor = new UiColor(255, 242, 204, 255);
             // Retail gmCharacterManagementUI renders characters pending deletion in red (0xFFFF0000).
-            var deletedColor = new UiColor(255, 48, 48, 255);
+            var deletedColor = new UiColor(255, 0, 0, 255);
             for (var i = 0; i < sortedCharacters.Count; i++)
             {
                 var y = el.Bounds.Y + i * rowH;
@@ -962,8 +963,7 @@ namespace Mag_ACClient.UI
                         ? $"{sortedCharacters[i].Name} ({FormatDeleteCountdown(sortedCharacters[i].SecondsGreyedOut)})"
                         : $"{sortedCharacters[i].Name} (Deleted)")
                     : sortedCharacters[i].Name;
-                var textY = y + Math.Max(0, (rowH - (font?.LineHeight ?? 12)) / 2);
-                font?.EmitText(list, label, el.Bounds.X + 8, textY, Math.Max(0, el.Bounds.Width - 16), pending ? deletedColor : textColor, UiColor.Black, clip, oneLine: true);
+                font?.EmitText(list, label, el.Bounds.X + 6, y, Math.Max(0, el.Bounds.Width - 6), pending ? deletedColor : textColor, null, clip, oneLine: true);
             }
         }
     }

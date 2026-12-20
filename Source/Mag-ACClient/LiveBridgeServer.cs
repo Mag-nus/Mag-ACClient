@@ -34,6 +34,7 @@ namespace Mag_ACClient
         private readonly int port;
         private readonly Func<string> getPhaseName;
         private readonly ConcurrentQueue<PendingCommand> pending = new ConcurrentQueue<PendingCommand>();
+        private readonly Dictionary<uint, UiFont> dumpFontCache = new Dictionary<uint, UiFont>();
         private TcpListener listener;
         private Thread acceptThread;
         private volatile bool running;
@@ -294,6 +295,45 @@ namespace Mag_ACClient
                         return false;
                     }
 
+                    case "hover_xy":
+                    {
+                        var x = GetInt(root, "x", 0);
+                        var y = GetInt(root, "y", 0);
+                        ctx.ActiveScreen?.HandleMouseMove(x, y);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y });
+                        return false;
+                    }
+
+                    case "hover_id":
+                    {
+                        var idStr = GetString(root, "id");
+                        if (!UiAutomation.TryParseElementId(idStr, out var id))
+                        {
+                            cmd.Response = ErrorJson("invalid element id");
+                            return false;
+                        }
+                        var el = ctx.ActiveScreen?.FindElement(id);
+                        if (el == null || el.Bounds.Width <= 0 || el.Bounds.Height <= 0)
+                        {
+                            cmd.Response = ErrorJson($"element 0x{id:X8} not found");
+                            return false;
+                        }
+                        var cx = el.Bounds.X + el.Bounds.Width / 2 + GetInt(root, "dx", 0);
+                        var cy = el.Bounds.Y + el.Bounds.Height / 2 + GetInt(root, "dy", 0);
+                        ctx.ActiveScreen?.HandleMouseMove(cx, cy);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, id = $"{id:X8}", x = cx, y = cy, w = el.Bounds.Width, h = el.Bounds.Height });
+                        return false;
+                    }
+
+                    case "hittest":
+                    {
+                        var x = GetInt(root, "x", 0);
+                        var y = GetInt(root, "y", 0);
+                        var hit = ctx.ActiveScreen?.RootElement?.HitTest(x, y);
+                        cmd.Response = JsonSerializer.Serialize(new { ok = true, x, y, id = hit != null ? $"{hit.ElementId:X8}" : "00000000" });
+                        return false;
+                    }
+
                     case "key":
                     {
                         var key = GetString(root, "key");
@@ -405,14 +445,59 @@ namespace Mag_ACClient
             };
         }
 
-        private static void CollectElements(UiElement el, bool parentVisible, bool visibleOnly, List<object> output)
+        private UiFont GetDumpFont(uint fontId)
+        {
+            if (fontId == 0)
+                return null;
+            if (dumpFontCache.TryGetValue(fontId, out var cached))
+                return cached;
+
+            var loaded = UiFont.LoadFromDat(fontId, _ => (256, 256));
+            dumpFontCache[fontId] = loaded;
+            return loaded;
+        }
+
+        private void CollectElements(UiElement el, bool parentVisible, bool visibleOnly, List<object> output)
         {
             var effectiveVisible = parentVisible && el.Visible;
             if (!visibleOnly || effectiveVisible)
             {
                 var c = el.TextColor;
                 var argb = ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+                var oc = el.TextOutlineColor ?? UiColor.Black;
+                var outlineArgb = ((uint)oc.A << 24) | ((uint)oc.R << 16) | ((uint)oc.G << 8) | oc.B;
                 var parentId = el.Parent != null ? el.Parent.ElementId : 0u;
+                var blitMode = el.ImageDrawMode == 2u ? 1 : (el.ImageDrawMode == 3u ? 2 : 0);
+                var mt = Math.Min(Math.Max(0, el.MarginTop > 0 ? el.MarginTop : el.TextPaddingY), Math.Max(0, el.Bounds.Height));
+                var mb = Math.Min(Math.Max(0, el.MarginBottom > 0 ? el.MarginBottom : el.TextPaddingY), Math.Max(0, el.Bounds.Height - mt));
+                var ml = Math.Min(Math.Max(0, el.MarginLeft > 0 ? el.MarginLeft : el.TextPaddingX), Math.Max(0, el.Bounds.Width));
+                var mr = Math.Min(Math.Max(0, el.MarginRight > 0 ? el.MarginRight : el.TextPaddingX), Math.Max(0, el.Bounds.Width - ml));
+
+                object[] linesObj = null;
+                int? scrollableH = null;
+                if (el.Type == 12u || !string.IsNullOrEmpty(el.Text))
+                {
+                    var font = GetDumpFont(el.FontId);
+                    if (font != null && !string.IsNullOrEmpty(el.Text))
+                    {
+                        var availW = Math.Max(0, el.Bounds.Width - ml - mr);
+                        var metrics = font.ComputeLineMetrics(el.Text, availW, el.TextOneLine);
+                        linesObj = new object[metrics.Count];
+                        var totalH = 0;
+                        for (var i = 0; i < metrics.Count; i++)
+                        {
+                            linesObj[i] = new { idx = metrics[i].StartIndex, w = metrics[i].Width, h = metrics[i].Height };
+                            totalH += metrics[i].Height;
+                        }
+                        scrollableH = totalH + mt + mb;
+                    }
+                    else
+                    {
+                        linesObj = Array.Empty<object>();
+                        scrollableH = mt + mb;
+                    }
+                }
+
                 output.Add(new
                 {
                     id = $"{el.ElementId:X8}",
@@ -427,13 +512,24 @@ namespace Mag_ACClient
                     w = el.Bounds.Width,
                     h = el.Bounds.Height,
                     imageDid = $"{el.ImageTextureId:X8}",
+                    blitMode,
+                    alpha = MathF.Round(el.Alpha, 3),
+                    drawAfterChildren = el.DrawAfterChildren,
+                    tilingOffset = new[] { el.TilingOffsetX, el.TilingOffsetY },
                     maskDid = el.AlphaMaskTextureId != 0 ? $"{el.AlphaMaskTextureId:X8}" : null,
                     text = el.Text,
                     fontId = $"{el.FontId:X8}",
                     textColor = $"{argb:X8}",
                     hJust = el.HorizontalJustification,
                     vJust = el.VerticalJustification,
-                    scrollY = el.TextScrollOffsetPx
+                    outlineEnabled = el.TextOutlineEnabled,
+                    outlineColor = $"{outlineArgb:X8}",
+                    oneLine = el.TextOneLine,
+                    margins = new[] { ml, mr, mt, mb },
+                    scrollX = 0,
+                    scrollY = el.TextScrollOffsetPx,
+                    scrollableH,
+                    lines = linesObj
                 });
             }
 

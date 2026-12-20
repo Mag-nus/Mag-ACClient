@@ -1043,10 +1043,31 @@ namespace Mag_ACClient.UI
                         var bonusHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageBonusSkillsHeader, string.Empty);
                         var bonusSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, bonusSkillsId, string.Empty);
                         var lore = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, loreId, string.Empty);
-                        var combined = string.Concat(startHdr, startSkills, bonusHdr, bonusSkills);
-                        if (!string.IsNullOrEmpty(combined) && !combined.EndsWith("\n\n", StringComparison.Ordinal))
-                            combined = combined.TrimEnd('\r', '\n') + "\n\n";
-                        heritageDescEl.Text = (combined + lore).TrimEnd('\r', '\n');
+
+                        var green = new UiColor(0, 255, 0, 255);
+                        var runs = new List<(int Start, int Length, UiColor Color)>();
+                        var sb = new System.Text.StringBuilder();
+                        if (!string.IsNullOrEmpty(startHdr))
+                        {
+                            runs.Add((sb.Length, startHdr.Length, green));
+                            sb.Append(startHdr);
+                        }
+                        if (!string.IsNullOrEmpty(startSkills))
+                            sb.Append(startSkills);
+                        if (!string.IsNullOrEmpty(bonusHdr))
+                        {
+                            runs.Add((sb.Length, bonusHdr.Length, green));
+                            sb.Append(bonusHdr);
+                        }
+                        if (!string.IsNullOrEmpty(bonusSkills))
+                            sb.Append(bonusSkills);
+                        if (sb.Length > 0 && !sb.ToString().EndsWith("\n\n\n", StringComparison.Ordinal))
+                            sb.Append('\n');
+                        if (!string.IsNullOrEmpty(lore))
+                            sb.Append(lore);
+
+                        heritageDescEl.Text = sb.ToString();
+                        heritageDescEl.TextColorRuns = runs.Count > 0 ? runs : null;
                     }
                 }
             }
@@ -1312,6 +1333,7 @@ namespace Mag_ACClient.UI
                 summaryNameEl.Text = placeholder
                     ? "[ Name ]"
                     : Model.Name + (summaryNameFocused ? "_" : string.Empty);
+                // Retail selects placeholder "[ Name ]" on a white highlight box, inverting glyph color to black while focused/edited text draws white.
                 summaryNameEl.TextColor = placeholder ? UiColor.Black : UiColor.White;
             }
 
@@ -1326,12 +1348,7 @@ namespace Mag_ACClient.UI
                     ? UiElement.ResolveStringTableText(PregameController.PregameStringTableId, ComputeRetailStringHash(namesKey), string.Empty)
                     : string.Empty;
                 var outro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowToEnd, string.Empty);
-                var combined = intro;
-                if (!string.IsNullOrWhiteSpace(namesText))
-                    combined = combined.TrimEnd('\r', '\n') + "\n\n" + namesText.TrimEnd('\r', '\n');
-                if (!string.IsNullOrWhiteSpace(outro))
-                    combined = combined.TrimEnd('\r', '\n') + "\n\n" + outro.TrimEnd('\r', '\n');
-                summaryHowToEl.Text = combined;
+                summaryHowToEl.Text = string.Concat(intro, namesText, outro);
             }
         }
 
@@ -1345,9 +1362,10 @@ namespace Mag_ACClient.UI
                     var thumb = slider.FindById(0x00000001u);
                     if (thumb == null)
                         continue;
-                    var frac = Math.Clamp((Model.GetAttribute(attr) - CharGenModel.AttrMin) / (float)(CharGenModel.AttrMax - CharGenModel.AttrMin), 0f, 1f);
+                    // Retail maps attribute slider range over 0..100 (thumb at 10% for attr=10, 100% for attr=100).
+                    var frac = Math.Clamp(Model.GetAttribute(attr) / (float)CharGenModel.AttrMax, 0f, 1f);
                     var travel = Math.Max(0, slider.AuthoredWidth - thumb.AuthoredWidth);
-                    thumb.AuthoredX = (int)MathF.Round(travel * frac);
+                    thumb.AuthoredX = (int)(travel * frac);
                     thumb.AuthoredY = 0;
                     var fillBar = slider.FindById(0x00000004u);
                     if (fillBar != null)
@@ -1389,22 +1407,26 @@ namespace Mag_ACClient.UI
 
         private void DrawRetailSkillsList(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
+            var lineH = font?.LineHeight ?? 14;
             var rows = BuildGroupedSkillRows();
-            var visibleRows = Math.Max(1, el.Bounds.Height / SkillRowHeight);
-            var maxScroll = Math.Max(0, rows.Count - visibleRows);
+            var fullVisibleRows = Math.Max(1, el.Bounds.Height / SkillRowHeight);
+            var drawRows = Math.Max(1, (el.Bounds.Height + SkillRowHeight - 1) / SkillRowHeight);
+            var maxScroll = Math.Max(0, rows.Count - fullVisibleRows);
             skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
+            var retailGrey = new UiColor(163, 163, 163, 255);
 
-            for (var r = 0; r < visibleRows && r + skillScrollOffset < rows.Count; r++)
+            for (var r = 0; r < drawRows && r + skillScrollOffset < rows.Count; r++)
             {
                 var item = rows[r + skillScrollOffset];
                 var y = el.Bounds.Y + r * SkillRowHeight;
                 var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, SkillRowHeight);
+                var textY = rowRect.Y + ((SkillRowHeight >> 1) - (lineH >> 1));
                 if (item.IsHeader)
                 {
                     list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, item.HeaderTitle, rowRect.X + 4, rowRect.Y + 5, 220, new UiColor(245, 220, 150, 255), UiColor.Black, clip, oneLine: true);
-                    font?.EmitText(list, "Skill Level", rowRect.X + 240, rowRect.Y + 5, 107, new UiColor(225, 200, 135, 255), UiColor.Black, clip, oneLine: true);
+                    font?.EmitText(list, item.HeaderTitle, rowRect.X + 7, textY, 175, UiColor.White, null, clip, oneLine: true);
+                    font?.EmitText(list, "Skill Level", rowRect.X + 232, textY, 107, UiColor.White, null, clip, oneLine: true);
                     continue;
                 }
 
@@ -1412,15 +1434,17 @@ namespace Mag_ACClient.UI
                 var isSelected = selectedSkillId == skillId;
                 if (isSelected)
                     list.AddSolid(new UiRect(rowRect.X, rowRect.Y + 1, rowRect.Width, SkillRowHeight - 2), new UiColor(72, 58, 34, 190), clip);
-                regions.Add(new ClickRegion(rowRect, () => selectedSkillId = skillId));
+                var rowClip = rowRect.Intersect(clip);
+                if (!rowClip.IsEmpty)
+                    regions.Add(new ClickRegion(rowClip, () => selectedSkillId = skillId));
 
-                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X + 1, rowRect.Y + 1, 24, 24), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                list.AddImage(SkillRowIconImg, new UiRect(rowRect.X, rowRect.Y, 26, 26), new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var level = Model.GetSkillLevel(skillId);
                 var (tCost, sCost) = Model.GetSkillCosts(skillId);
-                var nameColor = isSelected ? new UiColor(255, 232, 160, 255) : UiColor.White;
-                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 34, rowRect.Y + 5, 206, nameColor, UiColor.Black, clip, oneLine: true);
-                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + 252, rowRect.Y + 5, 42, new UiColor(235, 235, 215, 255), UiColor.Black, clip, oneLine: true);
+                var rowColor = isSelected ? new UiColor(255, 232, 160, 255) : retailGrey;
+                font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 37, textY, 200, rowColor, null, clip, oneLine: true);
+                font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + 255, textY, 34, rowColor, null, clip, oneLine: true);
 
                 var upForbidden = (level == SkillAdvancementClass.Trained && sCost >= 999) || (level == SkillAdvancementClass.Untrained && tCost >= 999);
                 var specDelta = sCost >= 999 || tCost < 0 ? 0 : Math.Max(0, sCost - tCost);
@@ -1430,25 +1454,27 @@ namespace Mag_ACClient.UI
                 var canDown = downCost > 0;
 
                 if (!upForbidden)
-                    font?.EmitText(list, upCost.ToString(), rowRect.X + 314, rowRect.Y + 5, 26, canUp ? new UiColor(245, 230, 175, 255) : new UiColor(145, 135, 115, 220), UiColor.Black, clip, oneLine: true);
-                var upRect = new UiRect(rowRect.X + 342, rowRect.Y, 30, SkillRowHeight);
+                    font?.EmitText(list, upCost.ToString(), rowRect.X + 325, textY, 34, retailGrey, null, clip, oneLine: true);
+                var upRect = new UiRect(rowRect.X + 346, rowRect.Y, 30, SkillRowHeight);
                 list.AddImage(canUp ? SkillArrowUpActiveImg : SkillArrowUpDisabledImg, upRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                if (canUp)
-                    regions.Add(new ClickRegion(upRect, () =>
+                var upHit = new UiRect(rowRect.X + 346, rowRect.Y, 27, SkillRowHeight).Intersect(clip);
+                if (canUp && !upHit.IsEmpty)
+                    regions.Add(new ClickRegion(upHit, () =>
                     {
                         selectedSkillId = skillId;
                         Model.UpgradeSkill(skillId);
                     }));
 
-                var downRect = new UiRect(rowRect.X + 372, rowRect.Y, 30, SkillRowHeight);
+                var downRect = new UiRect(rowRect.X + 373, rowRect.Y, 30, SkillRowHeight);
                 list.AddImage(canDown ? SkillArrowDownActiveImg : SkillArrowDownDisabledImg, downRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                if (canDown)
-                    regions.Add(new ClickRegion(downRect, () =>
+                var downHit = downRect.Intersect(clip);
+                if (canDown && !downHit.IsEmpty)
+                    regions.Add(new ClickRegion(downHit, () =>
                     {
                         selectedSkillId = skillId;
                         Model.DowngradeSkill(skillId);
                     }));
-                font?.EmitText(list, downCost.ToString(), rowRect.X + 403, rowRect.Y + 5, 22, canDown ? new UiColor(245, 230, 175, 255) : new UiColor(145, 135, 115, 220), UiColor.Black, clip, oneLine: true);
+                font?.EmitText(list, downCost.ToString(), rowRect.X + 403, textY, 34, retailGrey, null, clip, oneLine: true);
             }
         }
 
@@ -1480,29 +1506,32 @@ namespace Mag_ACClient.UI
 
         private void DrawRetailSummaryList(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var font = currentFontResolver?.Invoke(0x40000009u) ?? currentFontResolver?.Invoke(DefaultFontId);
+            var lineH = font?.LineHeight ?? 16;
             var lines = BuildSummaryLines();
             const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, lines.Count - visibleRows);
+            var fullVisibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var drawRows = Math.Max(1, (el.Bounds.Height + RowH - 1) / RowH);
+            var maxScroll = Math.Max(0, lines.Count - fullVisibleRows);
             summaryScrollOffset = Math.Clamp(summaryScrollOffset, 0, maxScroll);
 
-            for (var r = 0; r < visibleRows && r + summaryScrollOffset < lines.Count; r++)
+            for (var r = 0; r < drawRows && r + summaryScrollOffset < lines.Count; r++)
             {
                 var (header, left, right) = lines[r + summaryScrollOffset];
                 var y = el.Bounds.Y + r * RowH;
                 var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, RowH);
+                var textY = rowRect.Y + ((RowH >> 1) - (lineH >> 1));
                 if (header)
                 {
                     list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font?.EmitText(list, left, rowRect.X + 4, rowRect.Y + 3, rowRect.Width - 8, new UiColor(255, 232, 84, 255), UiColor.Black, clip, horizontalJustification: 1u, oneLine: true);
+                    font?.EmitText(list, left, rowRect.X, textY, 250, new UiColor(255, 255, 0, 255), null, clip, horizontalJustification: 1u, oneLine: true);
                 }
                 else
                 {
-                    var textColor = string.IsNullOrEmpty(right) ? UiColor.White : new UiColor(178, 178, 178, 255);
-                    font?.EmitText(list, left, rowRect.X + 6, rowRect.Y + 3, Math.Max(40, rowRect.Width - 54), textColor, UiColor.Black, clip, oneLine: true);
+                    var textColor = string.IsNullOrEmpty(right) ? UiColor.White : new UiColor(163, 163, 163, 255);
+                    font?.EmitText(list, left, rowRect.X + 7, textY, 175, textColor, null, clip, oneLine: true);
                     if (!string.IsNullOrEmpty(right))
-                        font?.EmitText(list, right, rowRect.Right - 48, rowRect.Y + 3, 42, new UiColor(178, 178, 178, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                        font?.EmitText(list, right, rowRect.X + 150, textY, 80, new UiColor(163, 163, 163, 255), null, clip, horizontalJustification: 3u, oneLine: true);
                 }
             }
         }
@@ -2248,7 +2277,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var frac = Math.Clamp((x - slider.Bounds.X) / (float)slider.Bounds.Width, 0f, 1f);
-            var targetVal = CharGenModel.AttrMin + (int)MathF.Round(frac * (CharGenModel.AttrMax - CharGenModel.AttrMin));
+            var targetVal = Math.Clamp((int)MathF.Round(frac * CharGenModel.AttrMax), CharGenModel.AttrMin, CharGenModel.AttrMax);
             Model.SetAttribute(attr, targetVal);
         }
 

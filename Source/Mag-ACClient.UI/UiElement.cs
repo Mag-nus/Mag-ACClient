@@ -67,6 +67,8 @@ namespace Mag_ACClient.UI
             public bool? BlocksClicks;
             public float? Alpha;
             public bool? DrawAfterChildren;
+            public int? TilingOffsetX;
+            public int? TilingOffsetY;
             public float? MeterPosition;
             public float? MeterTargetPosition;
             public uint? MeterDirection;
@@ -127,6 +129,8 @@ namespace Mag_ACClient.UI
         public bool ClipChildren { get; set; }
         public bool Draggable { get; set; }
         public bool DrawAfterChildren { get; set; }
+        public int TilingOffsetX { get; set; }
+        public int TilingOffsetY { get; set; }
         public string TooltipText { get; set; }
         public bool TooltipEnabled { get; set; } = true;
         public float TooltipDelay { get; set; } = 0.25f;
@@ -154,6 +158,7 @@ namespace Mag_ACClient.UI
         public UiColor BackgroundColor { get; set; } = UiColor.Transparent;
         public UiColor BorderColor { get; set; } = UiColor.Transparent;
         public string Text { get; set; }
+        public IReadOnlyList<(int Start, int Length, UiColor Color)> TextColorRuns { get; set; }
         public uint FontId { get; set; } = 0x40000000u;
         public UiColor TextColor { get; set; } = UiColor.White;
         public bool TextOneLine { get; set; }
@@ -161,8 +166,8 @@ namespace Mag_ACClient.UI
         public UiColor? TextOutlineColor { get; set; } = UiColor.Black;
         public int TextPaddingX { get; set; }
         public int TextPaddingY { get; set; }
-        public uint HorizontalJustification { get; set; }
-        public uint VerticalJustification { get; set; }
+        public uint HorizontalJustification { get; set; } = 2u;
+        public uint VerticalJustification { get; set; } = 4u;
         public int MarginLeft { get; set; }
         public int MarginTop { get; set; }
         public int MarginRight { get; set; }
@@ -248,6 +253,10 @@ namespace Mag_ACClient.UI
                 Alpha = baseVisual.Alpha ?? normalSv?.Alpha ?? 1f;
             if (prevSv.DrawAfterChildren.HasValue)
                 DrawAfterChildren = baseVisual.DrawAfterChildren ?? normalSv?.DrawAfterChildren ?? false;
+            if (prevSv.TilingOffsetX.HasValue)
+                TilingOffsetX = baseVisual.TilingOffsetX ?? normalSv?.TilingOffsetX ?? 0;
+            if (prevSv.TilingOffsetY.HasValue)
+                TilingOffsetY = baseVisual.TilingOffsetY ?? normalSv?.TilingOffsetY ?? 0;
             if (prevSv.FontId.HasValue)
                 FontId = baseVisual.FontId ?? normalSv?.FontId ?? 0x40000000u;
             if (prevSv.TextColor.HasValue)
@@ -259,9 +268,9 @@ namespace Mag_ACClient.UI
             if (prevSv.TextOutlineColor.HasValue)
                 TextOutlineColor = baseVisual.TextOutlineColor ?? normalSv?.TextOutlineColor ?? UiColor.Black;
             if (prevSv.HorizontalJustification.HasValue)
-                HorizontalJustification = baseVisual.HorizontalJustification ?? normalSv?.HorizontalJustification ?? 0;
+                HorizontalJustification = baseVisual.HorizontalJustification ?? normalSv?.HorizontalJustification ?? 2u;
             if (prevSv.VerticalJustification.HasValue)
-                VerticalJustification = baseVisual.VerticalJustification ?? normalSv?.VerticalJustification ?? 0;
+                VerticalJustification = baseVisual.VerticalJustification ?? normalSv?.VerticalJustification ?? 4u;
             if (prevSv.MarginLeft.HasValue)
                 MarginLeft = baseVisual.MarginLeft ?? normalSv?.MarginLeft ?? 0;
             if (prevSv.MarginRight.HasValue)
@@ -342,7 +351,8 @@ namespace Mag_ACClient.UI
             var topY = topBtn != null ? topBtn.AuthoredY + topBtn.AuthoredHeight : 0;
             var botY = botBtn != null ? botBtn.AuthoredY : scrollEl.AuthoredHeight;
             var trackH = Math.Max(0, botY - topY);
-            if (visibleSpan > 0 && trackH > 0)
+            // Only resize multi-part stretchable thumbs (e.g. HUD 3-part scrollbar); fixed single-sprite thumbs (e.g. CharGen 37x39 diamond) keep their authored height.
+            if (visibleSpan > 0 && trackH > 0 && thumb.Children.Count > 0)
             {
                 var totalSpan = visibleSpan + Math.Max(0, maxOffset);
                 var targetH = maxOffset <= 0
@@ -818,19 +828,22 @@ namespace Mag_ACClient.UI
             BlocksClicks = false;
             Alpha = 1f;
             DrawAfterChildren = false;
+            TilingOffsetX = 0;
+            TilingOffsetY = 0;
             FillFraction = 1f;
             FillDirection = MeterDirectionLeft;
             ImageTextureId = 0;
             ImageDrawMode = 0;
             AlphaMaskTextureId = 0;
             Text = null;
+            TextColorRuns = null;
             FontId = 0x40000000u;
             TextColor = UiColor.White;
             TextOneLine = false;
             TextOutlineEnabled = false;
             TextOutlineColor = UiColor.Black;
-            HorizontalJustification = 0;
-            VerticalJustification = 0;
+            HorizontalJustification = 2u;
+            VerticalJustification = 4u;
             MarginLeft = 0;
             MarginRight = 0;
             MarginTop = 0;
@@ -923,6 +936,18 @@ namespace Mag_ACClient.UI
 
             if (state.Properties.TryGetValue(0x53u, out var pDrawAfter))
                 target.DrawAfterChildren = pDrawAfter.ValueBool;
+
+            if (state.Properties.TryGetValue(0x54u, out var pTileX))
+                target.TilingOffsetX = pTileX.ValueInt;
+            if (state.Properties.TryGetValue(0x55u, out var pTileY))
+                target.TilingOffsetY = pTileY.ValueInt;
+            if (state.Properties.TryGetValue(0x56u, out var pTileStruct) && pTileStruct.PropertyType == BasePropertyType.Struct && pTileStruct.ValueStruct != null)
+            {
+                if (pTileStruct.ValueStruct.TryGetValue(0x54u, out var stx))
+                    target.TilingOffsetX = stx.ValueInt;
+                if (pTileStruct.ValueStruct.TryGetValue(0x55u, out var sty))
+                    target.TilingOffsetY = sty.ValueInt;
+            }
 
             if (state.Properties.TryGetValue(0x66u, out var pMeterTarget))
                 target.MeterTargetPosition = pMeterTarget.ValueFloat;
@@ -1105,6 +1130,10 @@ namespace Mag_ACClient.UI
                 Alpha = sv.Alpha.Value;
             if (sv.DrawAfterChildren.HasValue)
                 DrawAfterChildren = sv.DrawAfterChildren.Value;
+            if (sv.TilingOffsetX.HasValue)
+                TilingOffsetX = sv.TilingOffsetX.Value;
+            if (sv.TilingOffsetY.HasValue)
+                TilingOffsetY = sv.TilingOffsetY.Value;
             if (sv.MeterPosition.HasValue)
                 FillFraction = sv.MeterPosition.Value;
             if (sv.MeterTargetPosition.HasValue)
@@ -1195,16 +1224,64 @@ namespace Mag_ACClient.UI
                 child.ApplyFloatyLockState(locked);
         }
 
-        // Retail UIElement_Text::CalcJustification @ 0x00467260: 1 = center, 3/5 = far edge, else near edge (never negative on overflow).
-        private static int CalcJustification(int boxAvail, int contentSize, uint justification)
+        // Retail UIElement_Text::CalcJustification @ 0x004674F0: 1 = center, 3/5 = far edge, else near edge (may be negative when content exceeds boxAvail).
+        private static int CalcJustification(int boxAvail, int contentSize, uint justification) => justification switch
         {
-            var span = Math.Max(boxAvail, contentSize);
-            return justification switch
+            1u => (boxAvail >> 1) - (contentSize >> 1),
+            3u or 5u => boxAvail - contentSize,
+            _ => 0
+        };
+
+        // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (collapse raw space/tab runs) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).
+        public static string NormalizeRetailStringTableText(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return raw;
+
+            var trimmed = new System.Text.StringBuilder(raw.Length);
+            var prevSpace = false;
+            for (var i = 0; i < raw.Length; i++)
             {
-                1u => (span >> 1) - (contentSize >> 1),
-                3u or 5u => span - contentSize,
-                _ => 0
-            };
+                var ch = raw[i];
+                if (ch == ' ' || ch == '\t')
+                {
+                    if (!prevSpace)
+                        trimmed.Append(ch);
+                    prevSpace = true;
+                }
+                else
+                {
+                    trimmed.Append(ch);
+                    prevSpace = false;
+                }
+            }
+
+            var sb = new System.Text.StringBuilder(trimmed.Length);
+            for (var i = 0; i < trimmed.Length; i++)
+            {
+                var ch = trimmed[i];
+                if (ch == '\\' && i + 1 < trimmed.Length)
+                {
+                    var next = trimmed[i + 1];
+                    char unescaped = next switch
+                    {
+                        'n' => '\n',
+                        'r' => '\r',
+                        't' => '\t',
+                        'q' => '"',
+                        '[' or ']' or '!' or '{' or '}' or '#' or '\\' or '|' or '^' or '$' => next,
+                        _ => '\0'
+                    };
+                    if (unescaped != '\0')
+                    {
+                        sb.Append(unescaped);
+                        i++;
+                        continue;
+                    }
+                }
+                sb.Append(ch);
+            }
+            return sb.ToString();
         }
 
         private static string ResolveStringInfo(StringInfo info)
@@ -1220,7 +1297,7 @@ namespace Mag_ACClient.UI
                     var table = DatManager.LanguageDat.ReadFromDat<StringTable>(info.TableId);
                     foreach (var entry in table.StringTableData)
                         if (entry.Strings.Count > 0)
-                            map[entry.Id] = string.Concat(entry.Strings).Replace("\\n", "\n");
+                            map[entry.Id] = NormalizeRetailStringTableText(string.Concat(entry.Strings));
                 }
                 StringTableCache[info.TableId] = map;
             }
@@ -1282,7 +1359,8 @@ namespace Mag_ACClient.UI
             if (!Visible || Alpha <= 0f)
                 return;
 
-            var effectiveClip = ClipChildren ? clip.Intersect(Bounds) : clip;
+            // Retail UIRegion::DrawChildren (acclient.c:674445) clips every region and its descendants to its own Bounds.
+            var effectiveClip = Bounds.Width > 0 && Bounds.Height > 0 ? clip.Intersect(Bounds) : clip;
             if (effectiveClip.IsEmpty)
                 return;
 
@@ -1315,7 +1393,7 @@ namespace Mag_ACClient.UI
                     if (!hasMeterChild && FillFraction < 1f)
                         drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
                     if (!drawClip.IsEmpty)
-                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, UiColor.White.WithAlpha(Alpha), drawClip);
+                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, UiColor.White.WithAlpha(Alpha), drawClip, TilingOffsetX, TilingOffsetY);
                 }
             }
 
@@ -1346,16 +1424,16 @@ namespace Mag_ACClient.UI
                 var font = getFont(FontId);
                 if (font != null)
                 {
-                    var ml = MarginLeft > 0 ? MarginLeft : TextPaddingX;
-                    var mt = MarginTop > 0 ? MarginTop : TextPaddingY;
-                    var mr = MarginRight > 0 ? MarginRight : TextPaddingX;
-                    var mb = MarginBottom > 0 ? MarginBottom : TextPaddingY;
+                    // Retail UIElement_Text::DetermineMarginValues (acclient.c:161057): clamp margins to box dimensions.
+                    var mt = Math.Min(Math.Max(0, MarginTop > 0 ? MarginTop : TextPaddingY), Math.Max(0, Bounds.Height));
+                    var mb = Math.Min(Math.Max(0, MarginBottom > 0 ? MarginBottom : TextPaddingY), Math.Max(0, Bounds.Height - mt));
+                    var ml = Math.Min(Math.Max(0, MarginLeft > 0 ? MarginLeft : TextPaddingX), Math.Max(0, Bounds.Width));
+                    var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
                     var (_, th) = font.Measure(Text, availW, TextOneLine);
 
                     var scrollY = 0;
-                    var textClip = effectiveClip;
                     if (!TextOneLine && Type == 12u)
                     {
                         var sb = FindTextScrollbar();
@@ -1363,16 +1441,11 @@ namespace Mag_ACClient.UI
                         {
                             if (th > availH && availH > 0)
                             {
-                                var sbLeft = sb.Bounds.Width > 0
-                                    ? sb.Bounds.X - Bounds.X
-                                    : sb.AuthoredX > 0 ? sb.AuthoredX : Math.Max(0, Bounds.Width - sb.AuthoredWidth);
-                                availW = Math.Max(16, Math.Min(availW, sbLeft - ml - 4));
-                                (_, th) = font.Measure(Text, availW, oneLine: false);
                                 MaxTextScrollPx = Math.Max(0, th - availH);
                                 TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
                                 scrollY = TextScrollOffsetPx;
                                 sb.Visible = true;
-                                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx);
+                                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx, availH);
                             }
                             else
                             {
@@ -1386,20 +1459,19 @@ namespace Mag_ACClient.UI
                             MaxTextScrollPx = 0;
                             TextScrollOffsetPx = 0;
                         }
-
-                        // Skip boxRect clipping on tiny non-clipping Type 12 labels (e.g. 10px 'd'/'h'/'m' with 5px right margin).
-                        if (ClipChildren || sb != null || (Bounds.Height >= 22 && Bounds.Width >= 24))
-                        {
-                            var boxRect = new UiRect(Bounds.X + ml, Bounds.Y + mt, availW, availH);
-                            textClip = effectiveClip.Intersect(boxRect);
-                        }
                     }
 
+                    // Retail UIElement_Text::DrawSelf (acclient.c:162500-162555) clips glyphs to full Bounds (never margin-inset),
+                    // passes max(scrollableHeight, fontHeight) including top+bottom margins to CalcJustification, and does not modulate glyph alpha by UIRegion.Alpha.
+                    var textClip = effectiveClip.Intersect(Bounds);
                     if (!textClip.IsEmpty)
                     {
-                        var oy = scrollY > 0 || MaxTextScrollPx > 0 ? -scrollY : CalcJustification(availH, th, VerticalJustification);
-                        var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value.WithAlpha(Alpha) : (UiColor?)null;
-                        font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor.WithAlpha(Alpha), outline, textClip, HorizontalJustification, TextOneLine);
+                        var scrollableH = th + mt + mb;
+                        var paperH = Math.Max(scrollableH, Bounds.Height);
+                        var contentArg = Math.Max(scrollableH, font.LineHeight);
+                        var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
+                        var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
+                        font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip, HorizontalJustification, TextOneLine, TextColorRuns);
                     }
                 }
             }
@@ -1504,7 +1576,7 @@ namespace Mag_ACClient.UI
                             {
                                 var arr = new string[entry.Strings.Count];
                                 for (var i = 0; i < arr.Length; i++)
-                                    arr[i] = entry.Strings[i]?.Replace("\\n", "\n") ?? string.Empty;
+                                    arr[i] = NormalizeRetailStringTableText(entry.Strings[i] ?? string.Empty);
                                 map[entry.Id] = arr;
                             }
                 }
