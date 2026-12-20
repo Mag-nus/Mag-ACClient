@@ -403,28 +403,33 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(wheel.FindById(0x10000318u + (uint)model.HairColor).Visible);
             Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Hair.");
 
-            var swatchQuads = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
-            Assert.AreEqual(9, swatchQuads.Count);
-            Assert.IsTrue(swatchQuads.Take(hairCount).Select(q => q.Color).Distinct().Count() > 1, "Hair swatches should sample real hair colors instead of uniform gray.");
+            var activeSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D46u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)).ToList();
+            var emptySwatches = drawList.Quads.Where(q => q.TextureId == 0x06005DA5u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)).ToList();
+            Assert.AreEqual(hairCount, activeSwatches.Count);
+            Assert.AreEqual(9 - hairCount, emptySwatches.Count);
+            Assert.IsTrue(activeSwatches.Select(q => q.ReplaceBlackColor).Distinct().Count() > 1, "Hair swatches should sample real hair colors instead of uniform gray.");
 
-            // Switching to Eyes hides the shade slider and samples real iris colors.
+            // Switching to Eyes hides the shade slider, shows GradientPlug (0x06005DA6), and samples real iris colors.
             var eyesRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B0u);
             ctrl.HandleMouseDown(eyesRow.Bounds.X + 8, eyesRow.Bounds.Y + 8);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(ctrl.FindElement(0x10000321u).Visible, "Shade slider should hide for Eyes.");
-            var eyeSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
-            Assert.IsTrue(eyeSwatches.Take(Math.Min(9, model.CurrentSex.EyeColorList.Count)).Any(q => q.Color.R > 0 || q.Color.G > 0 || q.Color.B > 0), "Eye swatches should sample real iris colors instead of black.");
+            Assert.IsTrue(drawList.Quads.Any(q => q.TextureId == 0x06005DA6u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)), "Eyes grad disc should draw GradientPlug (0x06005DA6).");
+            var eyeSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D46u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)).ToList();
+            Assert.IsTrue(eyeSwatches.Take(Math.Min(9, model.CurrentSex.EyeColorList.Count)).Any(q => q.ReplaceBlackColor.R > 0 || q.ReplaceBlackColor.G > 0 || q.ReplaceBlackColor.B > 0), "Eye swatches should sample real iris colors instead of black.");
 
-            // Switching to Skin enables 1 swatch from SkinPalSet and restores the shade slider.
+            // Switching to Skin enables 1 swatch (0x06004D46) + 8 empty slots (0x06005DA5) and restores the shade slider.
             var skinRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B3u);
             ctrl.HandleMouseDown(skinRow.Bounds.X + 8, skinRow.Bounds.Y + 8);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(ctrl.FindElement(0x10000321u).Visible, "Shade slider should be visible for Skin.");
             Assert.IsTrue(wheel.FindById(0x1000030Fu).Enabled && !wheel.FindById(0x10000310u).Enabled, "Skin should enable exactly 1 color wheel swatch.");
-            var skinSwatches = drawList.Quads.Where(q => q.TextureId == 0x06004D45u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Dest.Width < 40).ToList();
-            Assert.AreEqual(9, skinSwatches.Count);
+            var skinActive = drawList.Quads.Where(q => q.TextureId == 0x06004D46u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)).ToList();
+            var skinEmpty = drawList.Quads.Where(q => q.TextureId == 0x06005DA5u && wheel.Bounds.Contains(q.Dest.X, q.Dest.Y)).ToList();
+            Assert.AreEqual(1, skinActive.Count);
+            Assert.AreEqual(8, skinEmpty.Count);
 
             // Summary page starts Name field unfocused ('[ Name ]'), focuses on click ('_'), blurs on outside click, and drags Summary scrollbar.
             ctrl.GoToPage(CharGenPage.Summary);

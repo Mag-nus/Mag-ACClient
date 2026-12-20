@@ -1587,6 +1587,18 @@ namespace Mag_ACClient.UI
         public int AwaitingSlot { get; set; } = -1;
         public List<HudKeyBindingEntry> Entries { get; } = BuildDefaultEntries();
 
+        public bool Dirty
+        {
+            get
+            {
+                for (var i = 0; i < Entries.Count; i++)
+                    for (var s = 0; s < 3; s++)
+                        if (!string.Equals(Entries[i].Binds[s], Entries[i].SavedBinds[s], StringComparison.Ordinal))
+                            return true;
+                return false;
+            }
+        }
+
         private static List<HudKeyBindingEntry> BuildDefaultEntries()
         {
             static HudKeyBindingEntry Make(int cat, string key, string label, string b1, string b2 = "", string b3 = "")

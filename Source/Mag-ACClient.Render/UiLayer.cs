@@ -46,10 +46,11 @@ void main()
         private readonly int viewportLocation;
         private readonly int textureLocation;
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
+        private readonly Dictionary<(uint TextureId, uint Argb), uint> replaceBlackTextures = new Dictionary<(uint, uint), uint>();
         private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
         private uint nextDynamicTextureId = 0x80000001u;
         private float[] batchVerts = new float[6 * 8 * 256];
-        private readonly List<(uint Texture, UiRect Scissor, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, int, int, int)>(64);
+        private readonly List<(uint Texture, UiRect Scissor, byte BlitMode, int FirstVertex, int VertexCount, int ViewportIndex)> batches = new List<(uint, UiRect, byte, int, int, int)>(64);
 
         public UiLayer(GL gl)
         {
@@ -125,6 +126,7 @@ void main()
             var vertCount = 0;
             uint curTex = 0;
             var curScissor = default(UiRect);
+            byte curBlitMode = 2;
             var batchStart = 0;
             var batchVertCount = 0;
 
@@ -134,16 +136,22 @@ void main()
                 {
                     if (batchVertCount > 0)
                     {
-                        batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
+                        batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
                         batchStart = vertCount;
                         batchVertCount = 0;
                     }
-                    batches.Add((0, default, 0, 0, vpCursor));
+                    batches.Add((0, default, 2, 0, 0, vpCursor));
                     vpCursor++;
                 }
 
                 var q = drawList.Quads[qi];
-                var texHandle = q.TextureId == 0 ? whiteTexture : EnsureTexture(q.TextureId).Handle;
+                uint texHandle;
+                if (q.TextureId == 0)
+                    texHandle = whiteTexture;
+                else if (q.ReplaceBlackColor.A > 0)
+                    texHandle = EnsureReplaceBlackTexture(q.TextureId, q.ReplaceBlackColor);
+                else
+                    texHandle = EnsureTexture(q.TextureId).Handle;
                 if (texHandle == 0)
                     continue;
 
@@ -151,21 +159,22 @@ void main()
                 if (clamped.IsEmpty)
                     continue;
 
-                if (batchVertCount > 0 && (texHandle != curTex || clamped != curScissor))
+                if (batchVertCount > 0 && (texHandle != curTex || clamped != curScissor || q.BlitMode != curBlitMode))
                 {
-                    batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
+                    batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
                     batchStart = vertCount;
                     batchVertCount = 0;
                 }
 
                 curTex = texHandle;
                 curScissor = clamped;
+                curBlitMode = q.BlitMode;
 
                 var neededFloats = (vertCount + 6) * 8;
                 if (neededFloats > batchVerts.Length)
                     Array.Resize(ref batchVerts, Math.Max(batchVerts.Length * 2, neededFloats));
 
-                var c = q.Color.ToVector4();
+                var c = q.BlitMode == 0 ? new Vector4(q.Color.R / 255f, q.Color.G / 255f, q.Color.B / 255f, 1f) : q.Color.ToVector4();
                 float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
                 float u0 = q.Uv.X, v0 = q.Uv.Y, u1 = q.Uv.Z, v1 = q.Uv.W;
 
@@ -180,11 +189,11 @@ void main()
             }
 
             if (batchVertCount > 0)
-                batches.Add((curTex, curScissor, batchStart, batchVertCount, -1));
+                batches.Add((curTex, curScissor, curBlitMode, batchStart, batchVertCount, -1));
 
             while (vpCursor < viewports.Count)
             {
-                batches.Add((0, default, 0, 0, vpCursor));
+                batches.Add((0, default, 2, 0, 0, vpCursor));
                 vpCursor++;
             }
 
@@ -200,9 +209,10 @@ void main()
             uint boundTex = 0;
             var boundScissor = default(UiRect);
             var hasScissor = false;
+            byte boundBlitMode = 2;
             for (var i = 0; i < batches.Count; i++)
             {
-                var (tex, scissor, first, count, vpIndex) = batches[i];
+                var (tex, scissor, blitMode, first, count, vpIndex) = batches[i];
                 if (vpIndex >= 0)
                 {
                     if (onViewport != null)
@@ -212,10 +222,16 @@ void main()
                         BeginUiPass(viewportWidth, viewportHeight);
                         boundTex = 0;
                         hasScissor = false;
+                        boundBlitMode = 2;
                     }
                     continue;
                 }
 
+                if (blitMode != boundBlitMode)
+                {
+                    ApplyBlitMode(blitMode);
+                    boundBlitMode = blitMode;
+                }
                 if (!hasScissor || scissor != boundScissor)
                 {
                     gl.Scissor(scissor.X, viewportHeight - scissor.Bottom, (uint)scissor.Width, (uint)scissor.Height);
@@ -233,6 +249,24 @@ void main()
             gl.Disable(EnableCap.ScissorTest);
             gl.Disable(EnableCap.Blend);
             gl.Enable(EnableCap.DepthTest);
+        }
+
+        private void ApplyBlitMode(byte blitMode)
+        {
+            if (blitMode == 0)
+            {
+                gl.Disable(EnableCap.Blend);
+                return;
+            }
+
+            gl.Enable(EnableCap.Blend);
+            if (blitMode == 1)
+                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.One);
+            else if (blitMode == 3)
+                // Retail SurfaceWindow::NotColorBits hardware equivalent: dst.rgb = 1 - dst.rgb (alpha preserved).
+                gl.BlendFuncSeparate(BlendingFactor.OneMinusDstColor, BlendingFactor.Zero, BlendingFactor.Zero, BlendingFactor.One);
+            else
+                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
         }
 
         private void BeginUiPass(int viewportWidth, int viewportHeight)
@@ -262,6 +296,42 @@ void main()
             batchVerts[o + 5] = c.Y;
             batchVerts[o + 6] = c.Z;
             batchVerts[o + 7] = c.W;
+        }
+
+        // Retail SurfaceWindow::ReplaceColor((0,0,0,1), swatchColor): replaces exact opaque black 0xFF000000 pixels (used by CharGen color wheel swatches).
+        private uint EnsureReplaceBlackTexture(uint textureId, UiColor replacement)
+        {
+            var argb = ((uint)replacement.A << 24) | ((uint)replacement.R << 16) | ((uint)replacement.G << 8) | replacement.B;
+            var key = (textureId, argb);
+            if (replaceBlackTextures.TryGetValue(key, out var cached))
+                return cached;
+
+            var tex = TerrainBuilder.ReadTexture(textureId);
+            if (tex == null || tex.SourceData == null)
+            {
+                replaceBlackTextures[key] = 0;
+                return 0;
+            }
+
+            var rgba = TextureDecoder.ToRgba(tex, out var width, out var height);
+            if (width <= 0 || height <= 0)
+            {
+                replaceBlackTextures[key] = 0;
+                return 0;
+            }
+
+            for (var i = 0; i + 3 < rgba.Length; i += 4)
+                if (rgba[i] == 0 && rgba[i + 1] == 0 && rgba[i + 2] == 0 && rgba[i + 3] == 255)
+                {
+                    rgba[i] = replacement.R;
+                    rgba[i + 1] = replacement.G;
+                    rgba[i + 2] = replacement.B;
+                    rgba[i + 3] = replacement.A;
+                }
+
+            var handle = UploadRgba(width, height, rgba);
+            replaceBlackTextures[key] = handle;
+            return handle;
         }
 
         private (uint Handle, int Width, int Height) EnsureTexture(uint textureId)
@@ -324,6 +394,9 @@ void main()
             foreach (var entry in textures.Values)
                 if (entry.Handle != 0)
                     gl.DeleteTexture(entry.Handle);
+            foreach (var handle in replaceBlackTextures.Values)
+                if (handle != 0)
+                    gl.DeleteTexture(handle);
             gl.DeleteProgram(program);
         }
     }

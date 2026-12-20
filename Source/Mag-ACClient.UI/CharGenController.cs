@@ -160,7 +160,9 @@ namespace Mag_ACClient.UI
         private const uint AppColorWheelId = 0x100003B9u;
         private const uint AppColorWheelShadeDiscId = 0x1000030Eu;
         private const uint AppColorWheelShadeDiscImg = 0x06004D45u;
+        private const uint AppColorWheelGradPlugImg = 0x06005DA6u;
         private const uint AppColorWheelSwatchImg = 0x06004D46u;
+        private const uint AppColorWheelSwatchEmptyImg = 0x06005DA5u;
         private const uint AppShadeSliderId = 0x10000321u;
         private const uint AppRotateCwId = 0x10000323u;
         private const uint AppRotateCcwId = 0x10000324u;
@@ -686,7 +688,8 @@ namespace Mag_ACClient.UI
                 RegisterRetailButton(appClothesTabEl, () =>
                 {
                     appearanceClothesTab = true;
-                    activeAppearanceCategory = AppearanceCategory.Shirt;
+                    // Retail gmCGAppearancePage selects Headgear (0x100003B5) by default when switching to Clothes tab.
+                    activeAppearanceCategory = AppearanceCategory.Headgear;
                     zoomedIn = false;
                 });
                 RegisterRetailButton(appZoomInBtnEl, () => zoomedIn = true);
@@ -716,6 +719,12 @@ namespace Mag_ACClient.UI
                         shadeDisc.ImageTextureId = 0;
                         shadeDisc.CustomDraw = (el, list, clip) =>
                         {
+                            // Retail gmCGAppearancePage::DoGradDisk: Eyes uses unmodified GradientPlug (0x06005DA6); others tint ColorRing (0x06004D45).
+                            if (activeAppearanceCategory == AppearanceCategory.Eyes)
+                            {
+                                list.AddImage(AppColorWheelGradPlugImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                                return;
+                            }
                             var (_, activeIdx) = GetActiveColorWheelRange();
                             var tint = activeIdx >= 0 ? ResolveSwatchColor(activeIdx) : UiColor.White;
                             if (tint.A == 0)
@@ -768,13 +777,6 @@ namespace Mag_ACClient.UI
                 if (summaryNameEl != null)
                 {
                     summaryNameEl.MouseVisible = true;
-                    summaryNameEl.CustomDraw = (el, list, clip) =>
-                    {
-                        if (CurrentPage != CharGenPage.Summary || summaryNameFocused || !string.IsNullOrEmpty(Model.Name))
-                            return;
-                        var b = el.Bounds;
-                        list.AddSolid(new UiRect(b.X + 6, b.Y + 4, Math.Min(80, Math.Max(0, b.Width - 12)), Math.Min(22, Math.Max(0, b.Height - 8))), UiColor.White, clip);
-                    };
                     summaryNameEl.PostCustomDraw = (el, list, clip) =>
                     {
                         if (!summaryNameFocused || CurrentPage != CharGenPage.Summary)
@@ -1333,8 +1335,10 @@ namespace Mag_ACClient.UI
                 summaryNameEl.Text = placeholder
                     ? "[ Name ]"
                     : Model.Name + (summaryNameFocused ? "_" : string.Empty);
-                // Retail selects placeholder "[ Name ]" on a white highlight box, inverting glyph color to black while focused/edited text draws white.
-                summaryNameEl.TextColor = placeholder ? UiColor.Black : UiColor.White;
+                // Retail selects placeholder "[ Name ]" via UIElement_Text selection highlight (inverts RGB over glyph advance span).
+                summaryNameEl.TextColor = UiColor.White;
+                summaryNameEl.SelectionStart = placeholder ? 0 : -1;
+                summaryNameEl.SelectionEnd = placeholder ? summaryNameEl.Text.Length : -1;
             }
 
             var howToKey = (Model.HeritageGroup << 4) | (Model.Gender & 0xFu);
@@ -1377,10 +1381,11 @@ namespace Mag_ACClient.UI
                 var thumb = appShadeSliderEl.FindById(0x00000001u);
                 if (thumb != null)
                 {
-                    var frac = (float)Math.Clamp(1.0 - GetActiveShadeFraction(), 0.0, 1.0);
+                    // Retail gmCGAppearancePage shade slider maps 0.0 (dark) at top to 1.0 (bright) at bottom without inversion.
+                    var frac = (float)Math.Clamp(GetActiveShadeFraction(), 0.0, 1.0);
                     var travel = Math.Max(0, appShadeSliderEl.AuthoredHeight - thumb.AuthoredHeight);
                     thumb.AuthoredX = 0;
-                    thumb.AuthoredY = (int)MathF.Round(travel * frac);
+                    thumb.AuthoredY = (int)(travel * frac);
                 }
             }
 
@@ -1597,18 +1602,20 @@ namespace Mag_ACClient.UI
                 btn.SyncButtonState(enabled, hoveredBtnEl == btn, pressedBtnEl == btn, selected: selected);
         }
 
+        // Retail gmCGAppearancePage::DoColorSpots: unused slots draw ColorEmpty (0x06005DA5); active slots draw ColorBullet (0x06004D46) replacing 0xFF000000 black pixels with swatch color.
         private void DrawColorSwatchFill(UiElement el, int swatchIdx, UiDrawList list, UiRect clip)
         {
             if (el.Bounds.Width < 10 || el.Bounds.Height < 10)
                 return;
 
-            var color = ResolveSwatchColor(swatchIdx);
-            var fill = color.A != 0 ? color : new UiColor(215, 178, 92, 255);
-            list.AddImage(AppColorWheelSwatchImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-            var size = Math.Max(6, Math.Min(el.Bounds.Width, el.Bounds.Height) - 16);
-            var sx = el.Bounds.X + (el.Bounds.Width - size) / 2;
-            var sy = el.Bounds.Y + (el.Bounds.Height - size) / 2;
-            list.AddImage(AppColorWheelShadeDiscImg, new UiRect(sx, sy, size, size), new Vector4(0f, 0f, 1f, 1f), fill, clip);
+            var (swatchCount, _) = GetActiveColorWheelRange();
+            var color = swatchIdx < swatchCount ? ResolveSwatchColor(swatchIdx) : UiColor.Transparent;
+            if (color.A == 0)
+            {
+                list.AddImage(AppColorWheelSwatchEmptyImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                return;
+            }
+            list.AddImage(AppColorWheelSwatchImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
         }
 
         private UiColor ResolveSwatchColor(int swatchIdx)
@@ -2287,7 +2294,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var frac = Math.Clamp((y - appShadeSliderEl.Bounds.Y) / (float)appShadeSliderEl.Bounds.Height, 0f, 1f);
-            ApplyShadeFraction(1.0 - frac);
+            ApplyShadeFraction(frac);
         }
 
         private void ApplyListScrollbarAtY(UiElement scrollEl, bool isSummary, int y)

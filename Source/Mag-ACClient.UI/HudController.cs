@@ -1081,19 +1081,23 @@ namespace Mag_ACClient.UI
         private UiElement optionsCharListEl;
         private UiElement optionsCharScrollEl;
         private UiElement optionsCharApplyBtn;
+        private UiElement optionsCharResetBtn;
         private UiElement optionsChatPageEl;
         private UiElement optionsChatListEl;
         private UiElement optionsChatScrollEl;
         private UiElement optionsChatApplyBtn;
+        private UiElement optionsChatResetBtn;
         private UiElement optionsConfigPageEl;
         private UiElement optionsConfigListEl;
         private UiElement optionsConfigScrollEl;
         private UiElement optionsConfigApplyBtn;
+        private UiElement optionsConfigResetBtn;
         private int optionsCharScrollOffset;
         private int optionsChatScrollOffset;
         private int optionsConfigScrollOffset;
         private UiElement keyboardModalPanel;
         private UiElement keyboardFileLabelEl;
+        private UiElement keyboardRevertBtn;
         private readonly UiElement[] keyboardTabBtns = new UiElement[6];
         private readonly UiElement[] keyboardTabPages = new UiElement[6];
         private readonly UiElement[] keyboardListScrolls = new UiElement[6];
@@ -4172,7 +4176,7 @@ namespace Mag_ACClient.UI
             hoverIdleSeconds += dt;
             var tipElement = FindTooltipElement(hoveredElement);
             var tipText = ResolveDynamicTooltip(lastMouseX, lastMouseY)
-                ?? (tipElement != null ? tipElement.TooltipText : hoveredElement == null ? WorldHoverTooltip : null);
+                ?? (tipElement != null ? tipElement.EffectiveTooltipText : hoveredElement == null ? WorldHoverTooltip : null);
             var delay = tipElement != null ? tipElement.TooltipDelay : DefaultTooltipDelay;
             if (!string.IsNullOrEmpty(tipText) && hoverIdleSeconds >= delay && hoverIdleSeconds <= delay + 10.0)
                 ActiveTooltipText = tipText;
@@ -4251,7 +4255,7 @@ namespace Mag_ACClient.UI
         private static UiElement FindTooltipElement(UiElement start)
         {
             for (var cur = start; cur != null; cur = cur.Parent)
-                if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.TooltipText))
+                if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.EffectiveTooltipText))
                     return cur;
             return null;
         }
@@ -5017,7 +5021,7 @@ namespace Mag_ACClient.UI
                 hoveredElement = hoverTarget;
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
-                if (hoveredElement != null && !IsTextInputElement(hoveredElement))
+                if (hoveredElement != null && hoveredElement.Enabled && hoveredElement.StateId != UiElement.StateDisabled && !IsTextInputElement(hoveredElement))
                 {
                     var hoverState = hoveredElement.StateId >= UiElement.StateSelected && hoveredElement.StateId <= UiElement.StateSelectedPressed
                         ? UiElement.StateSelectedHover
@@ -5497,11 +5501,11 @@ namespace Mag_ACClient.UI
             SyncHungerTickElement(manaMeter, Vitals.ManaFoodPool);
 
             if (hpText != null)
-                hpText.Text = $"{Vitals.Health}/{Vitals.MaxHealth}";
+                hpText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
             if (stamText != null)
-                stamText.Text = $"{Vitals.Stamina}/{Vitals.MaxStamina}";
+                stamText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
             if (manaText != null)
-                manaText.Text = $"{Vitals.Mana}/{Vitals.MaxMana}";
+                manaText.Text = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
 
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
@@ -5835,7 +5839,7 @@ namespace Mag_ACClient.UI
             var viewingSidePack = ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId;
             var activePack = viewingSidePack ? sidePacks.Find(p => p.ObjectId == ActiveInventoryContainerId) : null;
             if (invContentsEl != null)
-                invContentsEl.Text = activePack != null ? $"Contents of {activePack.Name}" : "Contents of Back-pack";
+                invContentsEl.Text = activePack != null ? $"Contents of {activePack.Name}" : "Contents of Backpack";
             if (invBurdenTextEl != null)
                 invBurdenTextEl.Text = $"{Math.Clamp(BurdenPercent, 0, 300)}%";
             if (invBurdenMeterEl != null)
@@ -6852,7 +6856,7 @@ namespace Mag_ACClient.UI
                         ? new HudItemEntry
                         {
                             ObjectId = MainPackId,
-                            Name = string.IsNullOrEmpty(CharacterName) ? "Back-pack" : CharacterName,
+                            Name = string.IsNullOrEmpty(CharacterName) ? "Backpack" : CharacterName,
                             Icon = new ItemIconSpec(0, IsPlayer: true),
                             IsContainer = true
                         }
@@ -7878,7 +7882,7 @@ namespace Mag_ACClient.UI
                 if (fellowOptAutoAcceptEl != null)
                 {
                     if (string.IsNullOrWhiteSpace(fellowOptAutoAcceptEl.Text))
-                        fellowOptAutoAcceptEl.Text = "Auto-Accept Fellowship Requests";
+                        fellowOptAutoAcceptEl.Text = "Automatically Accept Fellowship Requests";
                     fellowOptAutoAcceptEl.Clicked = _ =>
                     {
                         Social.AutoAcceptFellowship = !Social.AutoAcceptFellowship;
@@ -7888,7 +7892,7 @@ namespace Mag_ACClient.UI
                 if (fellowOptShareXpEl != null)
                 {
                     if (string.IsNullOrWhiteSpace(fellowOptShareXpEl.Text))
-                        fellowOptShareXpEl.Text = "Share Fellowship Experience";
+                        fellowOptShareXpEl.Text = "Share Fellowship Experience and Luminance";
                     fellowOptShareXpEl.Clicked = _ =>
                     {
                         Social.ShareFellowshipXpOption = !Social.ShareFellowshipXpOption;
@@ -9602,12 +9606,9 @@ namespace Mag_ACClient.UI
                     contractTimerEl.Text = string.Empty;
             }
 
-            if (contractAbandonBtn != null)
-            {
-                var state = hasSelection ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (contractAbandonBtn.HasState(state))
-                    contractAbandonBtn.SetState(state);
-            }
+            // Retail keeps Contract Abandon in StateNormal (#00FF7F) even when no contract is selected; click handler guards on selection.
+            if (contractAbandonBtn != null && contractAbandonBtn.HasState(UiElement.StateNormal))
+                contractAbandonBtn.SetState(UiElement.StateNormal);
         }
 
         private void SyncJournalPage()
@@ -9661,27 +9662,24 @@ namespace Mag_ACClient.UI
 
             var atFirst = Journal.CurrentPageIndex <= 0;
             var atLast = Journal.CurrentPageIndex >= Journal.Pages.Count - 1;
-            if (journalFirstBtnEl != null && journalFirstBtnEl.HasState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal))
-                journalFirstBtnEl.SetState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal);
+            // Retail leaves First/Last text links in StateNormal (#00FF7F) and only disables Prev/Next arrows at bounds.
+            if (journalFirstBtnEl != null && journalFirstBtnEl.HasState(UiElement.StateNormal))
+                journalFirstBtnEl.SetState(UiElement.StateNormal);
             if (journalPrevBtnEl != null && journalPrevBtnEl.HasState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal))
                 journalPrevBtnEl.SetState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal);
             if (journalNextBtnEl != null && journalNextBtnEl.HasState(atLast ? UiElement.StateDisabled : UiElement.StateNormal))
                 journalNextBtnEl.SetState(atLast ? UiElement.StateDisabled : UiElement.StateNormal);
-            if (journalLastBtnEl != null && journalLastBtnEl.HasState(atLast ? UiElement.StateDisabled : UiElement.StateNormal))
-                journalLastBtnEl.SetState(atLast ? UiElement.StateDisabled : UiElement.StateNormal);
+            if (journalLastBtnEl != null && journalLastBtnEl.HasState(UiElement.StateNormal))
+                journalLastBtnEl.SetState(UiElement.StateNormal);
         }
 
         private void SyncPageListPage()
         {
             if (pageListSearchEntryEl != null)
                 pageListSearchEntryEl.Text = journalFocusedInput == 8 ? Journal.SearchQuery + "_" : Journal.SearchQuery;
-            if (pageListDeleteBtnEl != null)
-            {
-                var canDelete = Journal.SelectedListPageNumber > 0 && Journal.Pages.Exists(p => p.PageNumber == Journal.SelectedListPageNumber);
-                var state = canDelete ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (pageListDeleteBtnEl.HasState(state))
-                    pageListDeleteBtnEl.SetState(state);
-            }
+            // Retail keeps Page List Delete text link in StateNormal (#00FF7F); click handler guards on selection.
+            if (pageListDeleteBtnEl != null && pageListDeleteBtnEl.HasState(UiElement.StateNormal))
+                pageListDeleteBtnEl.SetState(UiElement.StateNormal);
         }
 
         private void DrawContractsList(UiElement el, UiDrawList list, UiRect clip)
@@ -9873,7 +9871,7 @@ namespace Mag_ACClient.UI
                 optionsCharListEl = optionsCharPageEl.FindById(OptionsCharListId);
                 optionsCharScrollEl = optionsCharPageEl.FindById(OptionsCharScrollId);
                 optionsCharApplyBtn = optionsCharPageEl.FindById(OptionsApplyBtnId);
-                var resetBtn = optionsCharPageEl.FindById(OptionsResetBtnId);
+                optionsCharResetBtn = optionsCharPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsCharPageEl.FindById(OptionsDefaultBtnId);
                 if (optionsCharListEl != null)
                 {
@@ -9891,8 +9889,8 @@ namespace Mag_ACClient.UI
                         Options.SavedOptions2 = Options.PendingOptions2;
                         CharacterOptionsApplied?.Invoke(Options.PendingOptions1, Options.PendingOptions2);
                     };
-                if (resetBtn != null)
-                    resetBtn.Clicked = _ => Options.ResetCharacterOptions();
+                if (optionsCharResetBtn != null)
+                    optionsCharResetBtn.Clicked = _ => Options.ResetCharacterOptions();
                 if (defBtn != null)
                     defBtn.Clicked = _ => Options.RestoreCharacterDefaults();
             }
@@ -9903,7 +9901,7 @@ namespace Mag_ACClient.UI
                 optionsChatListEl = optionsChatPageEl.FindById(OptionsChatListId);
                 optionsChatScrollEl = optionsChatPageEl.FindById(OptionsConfigScrollId);
                 optionsChatApplyBtn = optionsChatPageEl.FindById(OptionsApplyBtnId);
-                var resetBtn = optionsChatPageEl.FindById(OptionsResetBtnId);
+                optionsChatResetBtn = optionsChatPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsChatPageEl.FindById(OptionsDefaultBtnId);
                 if (optionsChatListEl != null)
                 {
@@ -9920,8 +9918,8 @@ namespace Mag_ACClient.UI
                         Options.ApplyChatToPreferences();
                         ChatOptionsApplied?.Invoke();
                     };
-                if (resetBtn != null)
-                    resetBtn.Clicked = _ => Options.ResetChatOptions();
+                if (optionsChatResetBtn != null)
+                    optionsChatResetBtn.Clicked = _ => Options.ResetChatOptions();
                 if (defBtn != null)
                     defBtn.Clicked = _ => Options.RestoreChatDefaults();
             }
@@ -9932,7 +9930,7 @@ namespace Mag_ACClient.UI
                 optionsConfigListEl = optionsConfigPageEl.FindById(OptionsConfigListId);
                 optionsConfigScrollEl = optionsConfigPageEl.FindById(OptionsConfigScrollId);
                 optionsConfigApplyBtn = optionsConfigPageEl.FindById(OptionsApplyBtnId);
-                var resetBtn = optionsConfigPageEl.FindById(OptionsResetBtnId);
+                optionsConfigResetBtn = optionsConfigPageEl.FindById(OptionsResetBtnId);
                 var defBtn = optionsConfigPageEl.FindById(OptionsDefaultBtnId);
                 if (optionsConfigListEl != null)
                 {
@@ -9949,8 +9947,8 @@ namespace Mag_ACClient.UI
                         Options.ApplyConfigToPreferences();
                         ConfigOptionsApplied?.Invoke();
                     };
-                if (resetBtn != null)
-                    resetBtn.Clicked = _ => Options.ResetConfigOptions();
+                if (optionsConfigResetBtn != null)
+                    optionsConfigResetBtn.Clicked = _ => Options.ResetConfigOptions();
                 if (defBtn != null)
                     defBtn.Clicked = _ => Options.RestoreConfigDefaults();
             }
@@ -10002,9 +10000,9 @@ namespace Mag_ACClient.UI
             if (defBtn != null)
                 defBtn.Clicked = _ => Keyboard.RestoreDefaults();
 
-            var revBtn = kb.FindById(KeyboardRevertBtnId);
-            if (revBtn != null)
-                revBtn.Clicked = _ => Keyboard.Revert();
+            keyboardRevertBtn = kb.FindById(KeyboardRevertBtnId);
+            if (keyboardRevertBtn != null)
+                keyboardRevertBtn.Clicked = _ => Keyboard.Revert();
 
             var okBtn = kb.FindById(KeyboardOkBtnId);
             if (okBtn != null)
@@ -10218,14 +10216,18 @@ namespace Mag_ACClient.UI
                 return;
 
             SetButtonEnabledState(optionsCharApplyBtn, Options.CharacterDirty);
+            SetButtonEnabledState(optionsCharResetBtn, Options.CharacterDirty);
             SetButtonEnabledState(optionsChatApplyBtn, Options.ChatDirty);
+            SetButtonEnabledState(optionsChatResetBtn, Options.ChatDirty);
             SetButtonEnabledState(optionsConfigApplyBtn, Options.ConfigDirty);
+            SetButtonEnabledState(optionsConfigResetBtn, Options.ConfigDirty);
         }
 
         private static void SetButtonEnabledState(UiElement btn, bool enabled)
         {
             if (btn == null)
                 return;
+            btn.Enabled = enabled;
             var state = enabled ? UiElement.StateNormal : UiElement.StateDisabled;
             if (btn.HasState(state))
                 btn.SetState(state);
@@ -10240,6 +10242,7 @@ namespace Mag_ACClient.UI
                 return;
             if (keyboardFileLabelEl != null)
                 keyboardFileLabelEl.Text = Keyboard.KeymapFile;
+            SetButtonEnabledState(keyboardRevertBtn, Keyboard.Dirty);
         }
 
         private static void DrawCheckboxGlyph(UiDrawList list, UiRect box, bool checkedVal, UiRect clip)
@@ -10268,7 +10271,7 @@ namespace Mag_ACClient.UI
 
         private void DrawCharOptionsList(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
             if (font == null)
                 return;
 
@@ -10307,7 +10310,7 @@ namespace Mag_ACClient.UI
 
         private void DrawChatOptionsList(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
             if (font == null)
                 return;
 
@@ -10357,7 +10360,7 @@ namespace Mag_ACClient.UI
 
         private void DrawConfigOptionsList(UiElement el, UiDrawList list, UiRect clip)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
             if (font == null)
                 return;
 
@@ -10437,47 +10440,70 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private static readonly string[] KeyboardCategoryTitles = { "Movement", "Camera", "Combat", "UI", "CharacterSettings", "Emotes" };
+
         private void DrawKeyboardCategoryList(int catIndex, UiElement el, UiDrawList list, UiRect clip)
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             if (font == null)
                 return;
 
+            var titleFont = currentFontResolver?.Invoke(0x4000000Cu) ?? font;
             var entries = Keyboard.GetCategoryEntries(catIndex);
-            const int RowH = 22;
+            // Retail Keyboard Config uses 40px rows: one gold category header row followed by command rows with three 100x32 3-slice red keycap buttons.
+            const int RowH = 40;
+            var totalRows = entries.Count + 1;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, entries.Count - visibleRows);
+            var maxScroll = Math.Max(0, totalRows - visibleRows);
             keyboardScrollOffsets[catIndex] = Math.Clamp(keyboardScrollOffsets[catIndex], 0, maxScroll);
             var scrollEl = keyboardListScrolls[catIndex];
             if (scrollEl != null)
             {
                 scrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(scrollEl, keyboardScrollOffsets[catIndex], maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(scrollEl, keyboardScrollOffsets[catIndex], maxScroll, visibleRows);
             }
 
-            var y = el.Bounds.Y + 2;
-            var rowW = Math.Max(0, el.Bounds.Width - 6);
-            var bindColW = Math.Clamp((rowW - 140) / 3, 52, 92);
-            var labelW = Math.Max(60, rowW - bindColW * 3 - 12);
-            for (var i = keyboardScrollOffsets[catIndex]; i < entries.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var y = el.Bounds.Y;
+            var bindColW = 100;
+            var labelW = Math.Max(80, Math.Min(266, el.Bounds.Width - bindColW * 3 - 4));
+            var startX = el.Bounds.X + el.Bounds.Width - bindColW * 3;
+            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
+            for (var r = keyboardScrollOffsets[catIndex]; r < totalRows && y < el.Bounds.Bottom; r++)
             {
-                var entry = entries[i];
-                font.EmitText(list, entry.Label, el.Bounds.X + 4, y + 3, labelW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                var bx = el.Bounds.X + 8 + labelW;
+                if (r == 0)
+                {
+                    var catTitle = catIndex >= 0 && catIndex < KeyboardCategoryTitles.Length ? KeyboardCategoryTitles[catIndex] : string.Empty;
+                    var titleY = y + Math.Max(0, (RowH - titleFont.LineHeight) / 2);
+                    titleFont.EmitText(list, catTitle, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, clip, oneLine: true);
+                    y += RowH;
+                    continue;
+                }
+
+                var entry = entries[r - 1];
+                var labelY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
+                font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, clip, oneLine: true);
                 for (var s = 0; s < 3; s++)
                 {
-                    var cellRect = new UiRect(bx, y + 2, bindColW - 3, RowH - 4);
+                    var cellRect = new UiRect(startX + s * bindColW, y + 4, bindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
-                    var bg = awaiting ? new UiColor(98, 76, 30, 240) : new UiColor(24, 28, 34, 225);
-                    list.AddSolid(cellRect, bg, clip);
-                    var text = awaiting ? "[Press Key]" : (string.IsNullOrEmpty(entry.Binds[s]) ? "-" : entry.Binds[s]);
-                    var fg = awaiting ? new UiColor(255, 235, 130, 255) : (string.IsNullOrEmpty(entry.Binds[s]) ? new UiColor(125, 125, 130, 255) : new UiColor(220, 235, 255, 255));
-                    font.EmitText(list, text, cellRect.X + 3, y + 3, cellRect.Width - 6, fg, UiColor.Black, clip, horizontalJustification: 1u, oneLine: true);
+                    var hasBind = !string.IsNullOrEmpty(entry.Binds[s]);
+                    if (awaiting || hasBind)
+                    {
+                        var capW = Math.Min(32, cellRect.Width / 2);
+                        var midW = Math.Max(0, cellRect.Width - capW * 2);
+                        var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
+                        list.AddImage(0x06004C96u, new UiRect(cellRect.X, cellRect.Y, capW, 32), fullUv, tint, clip);
+                        if (midW > 0)
+                            list.AddImage(0x06004C99u, new UiRect(cellRect.X + capW, cellRect.Y, midW, 32), fullUv, tint, clip);
+                        list.AddImage(0x06004C9Cu, new UiRect(cellRect.Right - capW, cellRect.Y, capW, 32), fullUv, tint, clip);
+                        var text = awaiting ? "[Press Key]" : entry.Binds[s];
+                        var textY = cellRect.Y + Math.Max(0, (32 - font.LineHeight) / 2);
+                        font.EmitText(list, text, cellRect.X + 4, textY, cellRect.Width - 8, UiColor.White, UiColor.Black, clip, horizontalJustification: 1u, oneLine: true);
+                    }
                     var clipped = cellRect.Intersect(clip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));
-                    bx += bindColW;
                 }
                 y += RowH;
             }

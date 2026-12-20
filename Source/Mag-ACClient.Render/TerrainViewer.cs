@@ -941,14 +941,7 @@ void main()
             }
 
             if (options.Hud != null && options.Hud.Keyboard.IsOpen)
-            {
-                if (key == Key.Escape)
-                {
-                    options.Hud.Keyboard.Revert();
-                    options.Hud.SetKeyboardModalOpen(false);
-                }
                 return;
-            }
 
             if (options.Hud != null && options.Hud.AnyTextInputFocused)
             {

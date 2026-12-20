@@ -266,9 +266,10 @@ namespace Mag_ACClient.UI
                     PatchStatusMessage = GetRetailString(StrPatchingData, "Patching data...");
                     break;
                 case DataPatchPhase.Progress:
-                    var pct = totalBytes > 0 ? Math.Clamp((int)Math.Round(100.0 * completedBytes / totalBytes), 0, 100) : 0;
-                    var totalKb = Math.Max(1L, (totalBytes + 1023L) / 1024L);
-                    PatchProgress = totalBytes > 0 ? Math.Clamp((float)completedBytes / totalBytes, 0f, 1f) : PatchProgress;
+                    var lvl = totalBytes > 0 ? Math.Clamp((float)completedBytes / totalBytes, 0f, 1f) : PatchProgress;
+                    var pct = Math.Clamp((int)(lvl * 100f), 0, 100);
+                    var totalKb = totalBytes > 0 ? totalBytes >> 10 : 0L;
+                    PatchProgress = lvl;
                     PatchStatusMessage = FormatPatchProgressMessage(pct, totalKb);
                     break;
                 case DataPatchPhase.Done:

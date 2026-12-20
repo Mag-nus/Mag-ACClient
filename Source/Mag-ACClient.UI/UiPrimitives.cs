@@ -119,6 +119,14 @@ namespace Mag_ACClient.UI
         public Vector4 Uv { get; init; } // u0, v0, u1, v1
         public UiColor Color { get; init; }
         public UiRect Clip { get; init; }
+        /// <summary>
+        /// Retail UIRegion BlitMode: 0 = Blit_Normal (opaque SrcCopy), 1 = Blit_3Alpha (RGB blend preserving dst alpha), 2 = Blit_4Alpha (4-channel SrcOver), 3 = RGB Invert (OneMinusDstColor, Zero; retail SurfaceWindow::NotColorBits).
+        /// </summary>
+        public byte BlitMode { get; init; }
+        /// <summary>
+        /// When A &gt; 0, replaces exact opaque black (0xFF000000) pixels in the texture with this color (retail SurfaceWindow::ReplaceColor).
+        /// </summary>
+        public UiColor ReplaceBlackColor { get; init; }
     }
 
     /// <summary>
@@ -146,26 +154,26 @@ namespace Mag_ACClient.UI
             Viewports.Add(new UiViewportSlot(Quads.Count, elementId, bounds, clipped));
         }
 
-        public void AddSolid(UiRect dest, UiColor color, UiRect clip)
+        public void AddSolid(UiRect dest, UiColor color, UiRect clip, byte blitMode = 2)
         {
             if (dest.IsEmpty || color.A == 0 || clip.IsEmpty)
                 return;
 
-            Quads.Add(new UiQuad { TextureId = 0, Dest = dest, Uv = new Vector4(0f, 0f, 1f, 1f), Color = color, Clip = clip });
+            Quads.Add(new UiQuad { TextureId = 0, Dest = dest, Uv = new Vector4(0f, 0f, 1f, 1f), Color = color, Clip = clip, BlitMode = blitMode });
         }
 
-        public void AddImage(uint textureId, UiRect dest, Vector4 uv, UiColor color, UiRect clip)
+        public void AddImage(uint textureId, UiRect dest, Vector4 uv, UiColor color, UiRect clip, byte blitMode = 2, UiColor replaceBlackColor = default)
         {
             if (textureId == 0 || dest.IsEmpty || color.A == 0 || clip.IsEmpty)
                 return;
 
-            Quads.Add(new UiQuad { TextureId = textureId, Dest = dest, Uv = uv, Color = color, Clip = clip });
+            Quads.Add(new UiQuad { TextureId = textureId, Dest = dest, Uv = uv, Color = color, Clip = clip, BlitMode = blitMode, ReplaceBlackColor = replaceBlackColor });
         }
 
         /// <summary>
         /// Draws a native 1:1 image clipped to <paramref name="dest"/>, tiling when the image is smaller than <paramref name="dest"/> (retail UIRegion::DrawSelf).
         /// </summary>
-        public void AddNativeTiled(uint textureId, int texWidth, int texHeight, UiRect dest, UiColor color, UiRect clip, int tileOffsetX = 0, int tileOffsetY = 0)
+        public void AddNativeTiled(uint textureId, int texWidth, int texHeight, UiRect dest, UiColor color, UiRect clip, int tileOffsetX = 0, int tileOffsetY = 0, byte blitMode = 2)
         {
             if (textureId == 0 || texWidth <= 0 || texHeight <= 0 || dest.IsEmpty || color.A == 0 || clip.IsEmpty)
                 return;
@@ -197,7 +205,7 @@ namespace Mag_ACClient.UI
                     var u1 = (x1 - x) / (float)texWidth;
                     var tileRect = new UiRect(x0, y0, x1 - x0, y1 - y0);
                     if (!tileRect.Intersect(clipped).IsEmpty)
-                        Quads.Add(new UiQuad { TextureId = textureId, Dest = tileRect, Uv = new Vector4(u0, v0, u1, v1), Color = color, Clip = clipped });
+                        Quads.Add(new UiQuad { TextureId = textureId, Dest = tileRect, Uv = new Vector4(u0, v0, u1, v1), Color = color, Clip = clipped, BlitMode = blitMode });
                 }
             }
         }

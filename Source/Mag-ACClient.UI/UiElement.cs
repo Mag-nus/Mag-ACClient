@@ -72,9 +72,16 @@ namespace Mag_ACClient.UI
             public float? MeterPosition;
             public float? MeterTargetPosition;
             public uint? MeterDirection;
+            public bool? MeterFrameMode;
             public bool? MeterMoveFill;
-            public float? MeterAnimRate;
+            public bool? MeterAnimate;
+            public float? MeterAnimDuration;
             public uint[] MeterFrameTextures;
+            public uint? MeterFrameDrawMode;
+            public int? MaxWidth;
+            public int? MaxHeight;
+            public int? MinWidth;
+            public int? MinHeight;
             public uint? ItemSlotTemplateId;
             public int? ItemListColumns;
             public int? ItemListSlotCount;
@@ -82,6 +89,10 @@ namespace Mag_ACClient.UI
             public uint? FontId;
             public UiColor? TextColor;
             public bool? TextOneLine;
+            public bool? TextEditable;
+            public bool? TextSelectable;
+            public string TruncateString;
+            public bool? AutoTooltipOnTruncate;
             public bool? TextOutlineEnabled;
             public UiColor? TextOutlineColor;
             public uint? HorizontalJustification;
@@ -132,15 +143,26 @@ namespace Mag_ACClient.UI
         public int TilingOffsetX { get; set; }
         public int TilingOffsetY { get; set; }
         public string TooltipText { get; set; }
+        public string AutoTooltipText { get; private set; }
+        public string EffectiveTooltipText => !string.IsNullOrEmpty(TooltipText) ? TooltipText : AutoTooltipText;
         public bool TooltipEnabled { get; set; } = true;
         public float TooltipDelay { get; set; } = 0.25f;
         public float Alpha { get; set; } = 1f;
+        public int MaxWidth { get; set; }
+        public int MaxHeight { get; set; }
+        public int MinWidth { get; set; }
+        public int MinHeight { get; set; }
         public float FillFraction { get; set; } = 1f;
-        public float? MeterTargetFraction { get; set; }
-        public float MeterAnimRate { get; set; }
+        public float? MeterTargetFraction { get; private set; }
+        public bool MeterFrameMode { get; set; }
         public bool MeterMoveFill { get; set; }
+        public bool MeterAnimate { get; set; }
+        public float MeterAnimDuration { get; set; }
         public uint[] MeterFrameTextures { get; set; }
+        public uint MeterFrameDrawMode { get; set; } = 1u;
         public uint FillDirection { get; set; } = MeterDirectionLeft;
+        private float meterAnimStart;
+        private double meterAnimElapsed;
         public uint[] AnimationFrames { get; private set; }
         public float AnimationDuration { get; private set; }
         public bool AnimationLoops { get; private set; }
@@ -162,6 +184,12 @@ namespace Mag_ACClient.UI
         public uint FontId { get; set; } = 0x40000000u;
         public UiColor TextColor { get; set; } = UiColor.White;
         public bool TextOneLine { get; set; }
+        public bool TextEditable { get; set; }
+        public bool TextSelectable { get; set; }
+        public string TruncateString { get; set; }
+        public bool AutoTooltipOnTruncate { get; set; }
+        public int SelectionStart { get; set; } = -1;
+        public int SelectionEnd { get; set; } = -1;
         public bool TextOutlineEnabled { get; set; }
         public UiColor? TextOutlineColor { get; set; } = UiColor.Black;
         public int TextPaddingX { get; set; }
@@ -263,6 +291,14 @@ namespace Mag_ACClient.UI
                 TextColor = baseVisual.TextColor ?? normalSv?.TextColor ?? UiColor.White;
             if (prevSv.TextOneLine.HasValue)
                 TextOneLine = baseVisual.TextOneLine ?? normalSv?.TextOneLine ?? false;
+            if (prevSv.TextEditable.HasValue)
+                TextEditable = baseVisual.TextEditable ?? normalSv?.TextEditable ?? false;
+            if (prevSv.TextSelectable.HasValue)
+                TextSelectable = baseVisual.TextSelectable ?? normalSv?.TextSelectable ?? false;
+            if (prevSv.TruncateString != null)
+                TruncateString = baseVisual.TruncateString ?? normalSv?.TruncateString;
+            if (prevSv.AutoTooltipOnTruncate.HasValue)
+                AutoTooltipOnTruncate = baseVisual.AutoTooltipOnTruncate ?? normalSv?.AutoTooltipOnTruncate ?? false;
             if (prevSv.TextOutlineEnabled.HasValue)
                 TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? normalSv?.TextOutlineEnabled ?? false;
             if (prevSv.TextOutlineColor.HasValue)
@@ -627,10 +663,19 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Resizes this element's authored dimensions and re-anchors all descendant elements using their retail edge rules.
+        /// Resizes this element's authored dimensions (clamped to retail <c>0x3C..0x3F</c> max/min limits) and re-anchors all descendant elements using their retail edge rules.
         /// </summary>
         public void ResizeAuthored(int newWidth, int newHeight)
         {
+            if (MaxWidth > 0 && newWidth > MaxWidth)
+                newWidth = MaxWidth;
+            if (MaxHeight > 0 && newHeight > MaxHeight)
+                newHeight = MaxHeight;
+            if (MinWidth > 0 && newWidth < MinWidth)
+                newWidth = MinWidth;
+            if (MinHeight > 0 && newHeight < MinHeight)
+                newHeight = MinHeight;
+
             var oldW = AuthoredWidth;
             var oldH = AuthoredHeight;
             if (oldW == newWidth && oldH == newHeight)
@@ -640,6 +685,26 @@ namespace Mag_ACClient.UI
             AuthoredHeight = newHeight;
             foreach (var child in Children)
                 ReanchorSubtree(child, oldW, oldH, newWidth, newHeight);
+        }
+
+        /// <summary>
+        /// Sets the retail <c>UIElement_Meter</c> target fill level (<c>0x66</c>); animates over <see cref="MeterAnimDuration"/> seconds when <see cref="MeterAnimate"/> (<c>0x6A</c>) is enabled, else snaps immediately.
+        /// </summary>
+        public void SetMeterTarget(float target)
+        {
+            var clamped = Math.Clamp(target, 0f, 1f);
+            if (MeterAnimate && MeterAnimDuration > 0f)
+            {
+                meterAnimStart = FillFraction;
+                meterAnimElapsed = 0.0;
+                MeterTargetFraction = clamped;
+            }
+            else
+            {
+                FillFraction = clamped;
+                MeterTargetFraction = null;
+                meterAnimElapsed = 0.0;
+            }
         }
 
         /// <summary>
@@ -827,10 +892,23 @@ namespace Mag_ACClient.UI
             Visible = true;
             BlocksClicks = false;
             Alpha = 1f;
+            MaxWidth = 0;
+            MaxHeight = 0;
+            MinWidth = 0;
+            MinHeight = 0;
             DrawAfterChildren = false;
             TilingOffsetX = 0;
             TilingOffsetY = 0;
             FillFraction = 1f;
+            MeterTargetFraction = null;
+            MeterFrameMode = false;
+            MeterMoveFill = false;
+            MeterAnimate = false;
+            MeterAnimDuration = 0f;
+            MeterFrameTextures = null;
+            MeterFrameDrawMode = 1u;
+            meterAnimStart = 1f;
+            meterAnimElapsed = 0.0;
             FillDirection = MeterDirectionLeft;
             ImageTextureId = 0;
             ImageDrawMode = 0;
@@ -840,6 +918,13 @@ namespace Mag_ACClient.UI
             FontId = 0x40000000u;
             TextColor = UiColor.White;
             TextOneLine = false;
+            TextEditable = false;
+            TextSelectable = false;
+            TruncateString = null;
+            AutoTooltipOnTruncate = false;
+            AutoTooltipText = null;
+            SelectionStart = -1;
+            SelectionEnd = -1;
             TextOutlineEnabled = false;
             TextOutlineColor = UiColor.Black;
             HorizontalJustification = 2u;
@@ -928,6 +1013,16 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
                 target.Visible = !pHidden.ValueBool;
 
+            // Retail UIElement::ResizeTo clamp limits: 0x3C maxHeight, 0x3D maxWidth, 0x3E minHeight, 0x3F minWidth.
+            if (state.Properties.TryGetValue(0x3Cu, out var pMaxH))
+                target.MaxHeight = pMaxH.ValueInt;
+            if (state.Properties.TryGetValue(0x3Du, out var pMaxW))
+                target.MaxWidth = pMaxW.ValueInt;
+            if (state.Properties.TryGetValue(0x3Eu, out var pMinH))
+                target.MinHeight = pMinH.ValueInt;
+            if (state.Properties.TryGetValue(0x3Fu, out var pMinW))
+                target.MinWidth = pMinW.ValueInt;
+
             if (state.Properties.TryGetValue(0x40u, out var pBlocksClicks))
                 target.BlocksClicks = pBlocksClicks.ValueBool;
 
@@ -949,8 +1044,12 @@ namespace Mag_ACClient.UI
                     target.TilingOffsetY = sty.ValueInt;
             }
 
+            // Retail UIElement_Meter properties: 0x66 target, 0x67 frameMode, 0x68 moveFill, 0x69 current, 0x6A animate(bool), 0x6B animDuration(sec), 0x6D frames, 0x6E frameDrawMode, 0x6F fillDir.
             if (state.Properties.TryGetValue(0x66u, out var pMeterTarget))
                 target.MeterTargetPosition = pMeterTarget.ValueFloat;
+
+            if (state.Properties.TryGetValue(0x67u, out var pMeterFrameMode))
+                target.MeterFrameMode = pMeterFrameMode.ValueBool;
 
             if (state.Properties.TryGetValue(0x68u, out var pMeterMoveFill))
                 target.MeterMoveFill = pMeterMoveFill.ValueBool;
@@ -958,13 +1057,17 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x69u, out var pMeterPos))
                 target.MeterPosition = pMeterPos.ValueFloat;
 
-            if (state.Properties.TryGetValue(0x6Au, out var pMeterRateA) && pMeterRateA.ValueFloat > 0f)
-                target.MeterAnimRate = pMeterRateA.ValueFloat;
-            else if (state.Properties.TryGetValue(0x6Bu, out var pMeterRateB) && pMeterRateB.ValueFloat > 0f)
-                target.MeterAnimRate = pMeterRateB.ValueFloat;
+            if (state.Properties.TryGetValue(0x6Au, out var pMeterAnimate))
+                target.MeterAnimate = pMeterAnimate.ValueBool;
+
+            if (state.Properties.TryGetValue(0x6Bu, out var pMeterAnimDur) && pMeterAnimDur.ValueFloat >= 0f)
+                target.MeterAnimDuration = pMeterAnimDur.ValueFloat;
 
             if (state.Properties.TryGetValue(0x6Du, out var pMeterFrames))
                 target.MeterFrameTextures = ExtractDataFileArray(pMeterFrames);
+
+            if (state.Properties.TryGetValue(0x6Eu, out var pMeterFrameDrawMode))
+                target.MeterFrameDrawMode = pMeterFrameDrawMode.ValueEnum != 0 ? pMeterFrameDrawMode.ValueEnum : (uint)pMeterFrameDrawMode.ValueInt;
 
             if (state.Properties.TryGetValue(0x6Fu, out var pMeterDir))
                 target.MeterDirection = pMeterDir.ValueEnum != 0 ? pMeterDir.ValueEnum : (uint)pMeterDir.ValueInt;
@@ -985,12 +1088,24 @@ namespace Mag_ACClient.UI
                     target.Text = resolved;
             }
 
+            if (state.Properties.TryGetValue(0x13u, out var pSelectable))
+                target.TextSelectable = pSelectable.ValueBool;
             if (state.Properties.TryGetValue(0x14u, out var pHJust))
                 target.HorizontalJustification = pHJust.ValueEnum != 0 ? pHJust.ValueEnum : (uint)pHJust.ValueInt;
             if (state.Properties.TryGetValue(0x15u, out var pVJust))
                 target.VerticalJustification = pVJust.ValueEnum != 0 ? pVJust.ValueEnum : (uint)pVJust.ValueInt;
+            if (state.Properties.TryGetValue(0x16u, out var pEditable))
+                target.TextEditable = pEditable.ValueBool;
             if (state.Properties.TryGetValue(0x20u, out var pOneLine))
                 target.TextOneLine = pOneLine.ValueBool;
+            if (state.Properties.TryGetValue(0xC7u, out var pTrunc) && pTrunc.PropertyType == BasePropertyType.StringInfo && pTrunc.ValueString != null)
+            {
+                var truncStr = ResolveStringInfo(pTrunc.ValueString);
+                if (!string.IsNullOrEmpty(truncStr))
+                    target.TruncateString = truncStr;
+            }
+            if (state.Properties.TryGetValue(0xD0u, out var pAutoTip))
+                target.AutoTooltipOnTruncate = pAutoTip.ValueBool;
 
             // Retail margin attribute order: 0x23 Left, 0x24 Right, 0x25 Top, 0x26 Bottom.
             if (state.Properties.TryGetValue(0x23u, out var pML))
@@ -1128,6 +1243,14 @@ namespace Mag_ACClient.UI
                 BlocksClicks = sv.BlocksClicks.Value;
             if (sv.Alpha.HasValue)
                 Alpha = sv.Alpha.Value;
+            if (sv.MaxWidth.HasValue)
+                MaxWidth = sv.MaxWidth.Value;
+            if (sv.MaxHeight.HasValue)
+                MaxHeight = sv.MaxHeight.Value;
+            if (sv.MinWidth.HasValue)
+                MinWidth = sv.MinWidth.Value;
+            if (sv.MinHeight.HasValue)
+                MinHeight = sv.MinHeight.Value;
             if (sv.DrawAfterChildren.HasValue)
                 DrawAfterChildren = sv.DrawAfterChildren.Value;
             if (sv.TilingOffsetX.HasValue)
@@ -1136,14 +1259,20 @@ namespace Mag_ACClient.UI
                 TilingOffsetY = sv.TilingOffsetY.Value;
             if (sv.MeterPosition.HasValue)
                 FillFraction = sv.MeterPosition.Value;
-            if (sv.MeterTargetPosition.HasValue)
-                MeterTargetFraction = sv.MeterTargetPosition.Value;
-            if (sv.MeterAnimRate.HasValue)
-                MeterAnimRate = sv.MeterAnimRate.Value;
+            if (sv.MeterFrameMode.HasValue)
+                MeterFrameMode = sv.MeterFrameMode.Value;
             if (sv.MeterMoveFill.HasValue)
                 MeterMoveFill = sv.MeterMoveFill.Value;
+            if (sv.MeterAnimate.HasValue)
+                MeterAnimate = sv.MeterAnimate.Value;
+            if (sv.MeterAnimDuration.HasValue)
+                MeterAnimDuration = sv.MeterAnimDuration.Value;
+            if (sv.MeterTargetPosition.HasValue)
+                SetMeterTarget(sv.MeterTargetPosition.Value);
             if (sv.MeterFrameTextures != null)
                 MeterFrameTextures = sv.MeterFrameTextures;
+            if (sv.MeterFrameDrawMode.HasValue)
+                MeterFrameDrawMode = sv.MeterFrameDrawMode.Value;
             if (sv.MeterDirection.HasValue && sv.MeterDirection.Value != 0)
                 FillDirection = sv.MeterDirection.Value;
             if (sv.ItemSlotTemplateId.HasValue)
@@ -1160,6 +1289,14 @@ namespace Mag_ACClient.UI
                 TextColor = sv.TextColor.Value;
             if (sv.TextOneLine.HasValue)
                 TextOneLine = sv.TextOneLine.Value;
+            if (sv.TextEditable.HasValue)
+                TextEditable = sv.TextEditable.Value;
+            if (sv.TextSelectable.HasValue)
+                TextSelectable = sv.TextSelectable.Value;
+            if (sv.TruncateString != null)
+                TruncateString = sv.TruncateString;
+            if (sv.AutoTooltipOnTruncate.HasValue)
+                AutoTooltipOnTruncate = sv.AutoTooltipOnTruncate.Value;
             if (sv.TextOutlineEnabled.HasValue)
                 TextOutlineEnabled = sv.TextOutlineEnabled.Value;
             if (sv.TextOutlineColor.HasValue)
@@ -1232,28 +1369,43 @@ namespace Mag_ACClient.UI
             _ => 0
         };
 
-        // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (collapse raw space/tab runs) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).
+        // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (strip leading whitespace + collapse space/tab runs unless {{keepspaces}}) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).
         public static string NormalizeRetailStringTableText(string raw)
         {
             if (string.IsNullOrEmpty(raw))
                 return raw;
 
-            var trimmed = new System.Text.StringBuilder(raw.Length);
-            var prevSpace = false;
-            for (var i = 0; i < raw.Length; i++)
+            const string KeepSpacesTag = "{{keepspaces}}";
+            var keepSpaces = raw.IndexOf(KeepSpacesTag, StringComparison.OrdinalIgnoreCase) >= 0;
+            var source = keepSpaces ? raw.Replace(KeepSpacesTag, string.Empty, StringComparison.OrdinalIgnoreCase) : raw;
+
+            string trimmed;
+            if (keepSpaces)
+                trimmed = source;
+            else
             {
-                var ch = raw[i];
-                if (ch == ' ' || ch == '\t')
+                var start = 0;
+                while (start < source.Length && (source[start] == ' ' || source[start] == '\t' || source[start] == '\n' || source[start] == '\r' || source[start] == '\f'))
+                    start++;
+
+                var trimSb = new System.Text.StringBuilder(source.Length - start);
+                var prevSpace = false;
+                for (var i = start; i < source.Length; i++)
                 {
-                    if (!prevSpace)
-                        trimmed.Append(ch);
-                    prevSpace = true;
+                    var ch = source[i];
+                    if (ch == ' ' || ch == '\t')
+                    {
+                        if (!prevSpace)
+                            trimSb.Append(ch);
+                        prevSpace = true;
+                    }
+                    else
+                    {
+                        trimSb.Append(ch);
+                        prevSpace = false;
+                    }
                 }
-                else
-                {
-                    trimmed.Append(ch);
-                    prevSpace = false;
-                }
+                trimmed = trimSb.ToString();
             }
 
             var sb = new System.Text.StringBuilder(trimmed.Length);
@@ -1332,11 +1484,11 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Returns the frontmost visible enabled element under (<paramref name="x"/>, <paramref name="y"/>); lower ZLevel is frontmost.
+        /// Returns the frontmost visible element under (<paramref name="x"/>, <paramref name="y"/>); lower ZLevel is frontmost (disabled controls still absorb hit-tests per retail).
         /// </summary>
         public UiElement HitTest(int x, int y)
         {
-            if (!Visible || !Enabled)
+            if (!Visible)
                 return null;
 
             if (ClipChildren && !Bounds.Contains(x, y))
@@ -1384,16 +1536,28 @@ namespace Mag_ACClient.UI
                 list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
 
             var hasMeterChild = Children.Any(c => c.ElementId == 2u);
-            if (ImageTextureId != 0 && (hasMeterChild || FillFraction > 0f))
+            var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
+            if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
             {
                 var (tw, th) = getTextureSize(ImageTextureId);
                 if (tw > 0 && th > 0)
                 {
                     var drawClip = effectiveClip;
-                    if (!hasMeterChild && FillFraction < 1f)
+                    if (!hasMeterChild && !isFrameMeter && FillFraction < 1f)
                         drawClip = effectiveClip.Intersect(ComputeMeterClip(Bounds, FillFraction, FillDirection));
-                    if (!drawClip.IsEmpty)
-                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, UiColor.White.WithAlpha(Alpha), drawClip, TilingOffsetX, TilingOffsetY);
+                    // Retail UIRegion::SetImageByDID (acclient.c:674249): DrawMode 1 -> Blit_Normal (0, opaque), 2 -> Blit_3Alpha (1), 3 -> Blit_4Alpha (2); unset (0) defaults to Blit_4Alpha for programmatic sprites.
+                    var blitMode = ImageDrawMode switch
+                    {
+                        1u => (byte)0,
+                        2u => (byte)1,
+                        _ => (byte)2
+                    };
+                    var alphaByte = (byte)Math.Clamp((int)(Alpha * 255f), 0, 255);
+                    if (!drawClip.IsEmpty && alphaByte > 0)
+                    {
+                        var imgColor = blitMode == 0 ? UiColor.White : UiColor.White.WithAlpha(Alpha);
+                        list.AddNativeTiled(ImageTextureId, tw, th, Bounds, imgColor, drawClip, TilingOffsetX, TilingOffsetY, blitMode);
+                    }
                 }
             }
 
@@ -1410,6 +1574,7 @@ namespace Mag_ACClient.UI
 
             if (string.IsNullOrEmpty(Text))
             {
+                AutoTooltipText = null;
                 if (Type == 12u)
                 {
                     MaxTextScrollPx = 0;
@@ -1432,6 +1597,13 @@ namespace Mag_ACClient.UI
                     var availW = Math.Max(0, Bounds.Width - ml - mr);
                     var availH = Math.Max(0, Bounds.Height - mt - mb);
                     var (_, th) = font.Measure(Text, availW, TextOneLine);
+
+                    var truncLine = -1;
+                    var truncChar = -1;
+                    var truncWidth = 0;
+                    if (!string.IsNullOrEmpty(TruncateString) && !TextEditable && !TextSelectable)
+                        (truncLine, truncChar, truncWidth) = font.ComputeTruncation(Text, availW, availH, TextOneLine, TruncateString);
+                    AutoTooltipText = AutoTooltipOnTruncate && truncLine >= 0 ? Text : null;
 
                     var scrollY = 0;
                     if (!TextOneLine && Type == 12u)
@@ -1471,7 +1643,10 @@ namespace Mag_ACClient.UI
                         var contentArg = Math.Max(scrollableH, font.LineHeight);
                         var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
                         var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
-                        font.EmitText(list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip, HorizontalJustification, TextOneLine, TextColorRuns);
+                        font.EmitText(
+                            list, Text, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
+                            HorizontalJustification, TextOneLine, TextColorRuns,
+                            SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth);
                     }
                 }
             }
@@ -1500,19 +1675,32 @@ namespace Mag_ACClient.UI
                     ImageTextureId = frameTex;
             }
 
-            if (MeterTargetFraction.HasValue && MeterAnimRate > 0f)
+            if (MeterTargetFraction.HasValue)
             {
                 var target = Math.Clamp(MeterTargetFraction.Value, 0f, 1f);
-                var delta = target - FillFraction;
-                var maxStep = (float)(MeterAnimRate * dt);
-                FillFraction = MathF.Abs(delta) <= maxStep ? target : FillFraction + MathF.Sign(delta) * maxStep;
+                if (MeterAnimate && MeterAnimDuration > 0f)
+                {
+                    meterAnimElapsed += dt;
+                    var t = Math.Clamp((float)(meterAnimElapsed / MeterAnimDuration), 0f, 1f);
+                    FillFraction = meterAnimStart + (target - meterAnimStart) * t;
+                    if (t >= 1f)
+                        MeterTargetFraction = null;
+                }
+                else
+                {
+                    FillFraction = target;
+                    MeterTargetFraction = null;
+                }
             }
 
-            if (MeterFrameTextures != null && MeterFrameTextures.Length > 0)
+            if (MeterFrameTextures != null && MeterFrameTextures.Length > 0 && (MeterFrameMode || ImageTextureId == 0 || Array.IndexOf(MeterFrameTextures, ImageTextureId) >= 0))
             {
                 var idx = Math.Clamp((int)((MeterFrameTextures.Length - 1) * Math.Clamp(FillFraction, 0f, 1f) + 0.5f), 0, MeterFrameTextures.Length - 1);
                 if (MeterFrameTextures[idx] != 0)
+                {
                     ImageTextureId = MeterFrameTextures[idx];
+                    ImageDrawMode = MeterFrameDrawMode;
+                }
             }
 
             for (var i = 0; i < Children.Count; i++)

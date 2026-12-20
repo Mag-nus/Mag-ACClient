@@ -5,6 +5,7 @@ using System.Numerics;
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
@@ -22,12 +23,14 @@ namespace Mag_ACClient.UI
         public int VerticalBorder { get; }
         public uint ForegroundTextureId { get; }
         public uint BackgroundTextureId { get; }
+        public bool ForegroundIsA8 { get; }
+        public bool BackgroundIsA8 { get; }
         public int ForegroundWidth { get; }
         public int ForegroundHeight { get; }
         public int BackgroundWidth { get; }
         public int BackgroundHeight { get; }
 
-        public UiFont(Font font, int fgWidth, int fgHeight, int bgWidth = 0, int bgHeight = 0)
+        public UiFont(Font font, int fgWidth, int fgHeight, int bgWidth = 0, int bgHeight = 0, bool fgIsA8 = true, bool bgIsA8 = true)
         {
             FontId = font.Id;
             LineHeight = (int)Math.Max(1u, font.MaxCharHeight);
@@ -36,6 +39,8 @@ namespace Mag_ACClient.UI
             VerticalBorder = (int)font.NumVerticalBorderPixels;
             ForegroundTextureId = font.ForegroundSurfaceDataID;
             BackgroundTextureId = font.BackgroundSurfaceDataID;
+            ForegroundIsA8 = fgIsA8;
+            BackgroundIsA8 = bgIsA8;
             ForegroundWidth = fgWidth;
             ForegroundHeight = fgHeight;
             BackgroundWidth = bgWidth;
@@ -54,7 +59,24 @@ namespace Mag_ACClient.UI
             var font = dat.ReadFromDat<Font>(fontId);
             var (fgW, fgH) = font.ForegroundSurfaceDataID != 0 ? getTextureSize(font.ForegroundSurfaceDataID) : (0, 0);
             var (bgW, bgH) = font.BackgroundSurfaceDataID != 0 ? getTextureSize(font.BackgroundSurfaceDataID) : (0, 0);
-            return new UiFont(font, fgW, fgH, bgW, bgH);
+            var fgA8 = IsA8Texture(font.ForegroundSurfaceDataID);
+            var bgA8 = IsA8Texture(font.BackgroundSurfaceDataID);
+            return new UiFont(font, fgW, fgH, bgW, bgH, fgA8, bgA8);
+        }
+
+        private static bool IsA8Texture(uint textureId)
+        {
+            if (textureId == 0)
+                return true;
+
+            var dat = DatManager.HighResDat != null && DatManager.HighResDat.AllFiles.ContainsKey(textureId)
+                ? (DatDatabase)DatManager.HighResDat
+                : DatManager.PortalDat;
+            if (dat == null || !dat.AllFiles.ContainsKey(textureId))
+                return true;
+
+            var tex = dat.ReadFromDat<Texture>(textureId);
+            return tex == null || tex.Id == 0 || tex.Format == SurfacePixelFormat.PFID_A8;
         }
 
         public (int Width, int Height) Measure(string text, int maxWidth = 0, bool oneLine = false)
@@ -86,7 +108,7 @@ namespace Mag_ACClient.UI
 
         /// <summary>
         /// Emits background outline quads (Pass 0, if <paramref name="outlineColor"/> is set) and foreground glyph quads (Pass 1)
-        /// matching retail two-pass <c>UIElement_Text::DrawSelf</c>, with optional per-range color runs.
+        /// matching retail two-pass <c>UIElement_Text::DrawSelf</c>, with optional per-range color runs, selection inversion, and ellipsis truncation.
         /// </summary>
         public void EmitText(
             UiDrawList list,
@@ -99,95 +121,177 @@ namespace Mag_ACClient.UI
             UiRect clip,
             uint horizontalJustification = 0,
             bool oneLine = false,
-            IReadOnlyList<(int Start, int Length, UiColor Color)> colorRuns = null)
+            IReadOnlyList<(int Start, int Length, UiColor Color)> colorRuns = null,
+            int selectionStart = -1,
+            int selectionEnd = -1,
+            string truncateString = null,
+            int truncateLineIdx = -1,
+            int truncateCharIdx = -1,
+            int truncateLineWidth = 0)
         {
             if (string.IsNullOrEmpty(text) || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
 
             var hasBg = outlineColor.HasValue && BackgroundTextureId != 0 && BackgroundWidth > 0 && BackgroundHeight > 0;
             var lines = WrapLineSpans(text, maxWidth, oneLine);
+            var lineCount = truncateLineIdx >= 0 && truncateLineIdx < lines.Count ? truncateLineIdx + 1 : lines.Count;
             var maxLineW = 0;
-            for (var i = 0; i < lines.Count; i++)
-                maxLineW = Math.Max(maxLineW, lines[i].Width);
+            for (var i = 0; i < lineCount; i++)
+            {
+                var lw = i == truncateLineIdx && truncateLineWidth > 0 ? truncateLineWidth : lines[i].Width;
+                maxLineW = Math.Max(maxLineW, lw);
+            }
             // Retail UIElement_Text::CalcJustification shares one span = max(availW, maxLineW) across all lines.
             var sharedSpan = Math.Max(maxWidth, maxLineW);
+            var hasSelection = selectionStart >= 0 && selectionEnd > selectionStart;
 
             var startPass = outlineColor.HasValue ? 0 : 1;
             for (var pass = startPass; pass < 2; pass++)
             {
                 var lineY = y;
-                for (var li = 0; li < lines.Count; li++)
+                for (var li = 0; li < lineCount; li++)
                 {
                     var span = lines[li];
+                    var isTruncLine = li == truncateLineIdx && truncateCharIdx >= 0 && !string.IsNullOrEmpty(truncateString);
+                    var lineW = isTruncLine && truncateLineWidth > 0 ? truncateLineWidth : span.Width;
                     var lineOffsetX = 0;
                     if (horizontalJustification != 0 && sharedSpan > 0)
                     {
                         lineOffsetX = horizontalJustification switch
                         {
-                            1u => (sharedSpan >> 1) - (span.Width >> 1),
-                            3u or 5u => sharedSpan - span.Width,
+                            1u => (sharedSpan >> 1) - (lineW >> 1),
+                            3u or 5u => sharedSpan - lineW,
                             _ => 0
                         };
                     }
 
                     var cursorX = x + lineOffsetX;
-                    var endIdx = span.StartIndex + span.Length;
+                    var endIdx = isTruncLine ? Math.Min(span.StartIndex + span.Length, truncateCharIdx) : span.StartIndex + span.Length;
+                    var selX0 = -1;
+                    var selX1 = -1;
+
                     for (var ci = span.StartIndex; ci < endIdx; ci++)
                     {
                         var c = text[ci];
                         if (c == '\r' || c == '\n')
                             continue;
-                        if (!TryGetGlyph(c, out var g))
-                        {
-                            if (c == ' ')
-                                cursorX += SpaceAdvance();
-                            continue;
-                        }
 
-                        var hBefore = (sbyte)g.HorizontalOffsetBefore;
-                        var hAfter = (sbyte)g.HorizontalOffsetAfter;
-                        var vBefore = (sbyte)g.VerticalOffsetBefore;
-                        var gx = cursorX + hBefore;
-                        var gy = lineY + vBefore;
-                        if (g.Width > 0 && g.Height > 0)
+                        var glyphColor = ResolveGlyphColor(ci, color, colorRuns);
+                        var beforeX = cursorX;
+                        cursorX = EmitSingleChar(list, c, cursorX, lineY, pass, hasBg, glyphColor, outlineColor, clip);
+                        if (pass == 1 && hasSelection && ci >= selectionStart && ci < selectionEnd && cursorX > beforeX)
                         {
-                            if (pass == 0)
-                            {
-                                var oc = outlineColor.Value;
-                                if (hasBg)
-                                {
-                                    var bx = HorizontalBorder;
-                                    var by = VerticalBorder;
-                                    var bgRect = new UiRect(gx - bx, gy - by, g.Width + 2 * bx, g.Height + 2 * by);
-                                    var bgUv = new Vector4(
-                                        (g.OffsetX - bx) / (float)BackgroundWidth,
-                                        (g.OffsetY - by) / (float)BackgroundHeight,
-                                        (g.OffsetX + g.Width + bx) / (float)BackgroundWidth,
-                                        (g.OffsetY + g.Height + by) / (float)BackgroundHeight);
-                                    list.AddImage(BackgroundTextureId, bgRect, bgUv, oc, clip);
-                                }
-                                else
-                                {
-                                    var uv = GlyphUv(g);
-                                    for (var oy = -1; oy <= 1; oy++)
-                                        for (var ox = -1; ox <= 1; ox++)
-                                            if (ox != 0 || oy != 0)
-                                                list.AddImage(ForegroundTextureId, new UiRect(gx + ox, gy + oy, g.Width, g.Height), uv, oc, clip);
-                                }
-                            }
-                            else
-                            {
-                                var glyphColor = ResolveGlyphColor(ci, color, colorRuns);
-                                list.AddImage(ForegroundTextureId, new UiRect(gx, gy, g.Width, g.Height), GlyphUv(g), glyphColor, clip);
-                            }
+                            if (selX0 < 0)
+                                selX0 = beforeX;
+                            selX1 = cursorX;
                         }
-
-                        cursorX = gx + g.Width + hAfter;
                     }
+
+                    if (isTruncLine)
+                        for (var ei = 0; ei < truncateString.Length; ei++)
+                            cursorX = EmitSingleChar(list, truncateString[ei], cursorX, lineY, pass, hasBg, color, outlineColor, clip);
+
+                    // Retail UIElement_Text::DrawSelf (acclient.c:163935): post-draw SurfaceWindow::NotColorBits RGB invert over selection span (BlitMode 3).
+                    if (pass == 1 && selX0 >= 0 && selX1 > selX0)
+                        list.AddSolid(new UiRect(selX0, lineY, selX1 - selX0, LineHeight), UiColor.White, clip, blitMode: 3);
 
                     lineY += LineHeight;
                 }
             }
+        }
+
+        private int EmitSingleChar(
+            UiDrawList list,
+            char c,
+            int cursorX,
+            int lineY,
+            int pass,
+            bool hasBg,
+            UiColor glyphColor,
+            UiColor? outlineColor,
+            UiRect clip)
+        {
+            if (!TryGetGlyph(c, out var g))
+                return cursorX + (c == ' ' ? SpaceAdvance() : 0);
+
+            var hBefore = (sbyte)g.HorizontalOffsetBefore;
+            var hAfter = (sbyte)g.HorizontalOffsetAfter;
+            var vBefore = (sbyte)g.VerticalOffsetBefore;
+            var gx = cursorX + hBefore;
+            var gy = lineY + vBefore;
+
+            if (g.Width > 0 && g.Height > 0)
+            {
+                if (pass == 0)
+                {
+                    if (hasBg)
+                    {
+                        // Retail Font::DrawChar (acclient.c:124621): non-A8 background surfaces render untinted white.
+                        var oc = BackgroundIsA8 ? outlineColor.Value : UiColor.White;
+                        var bx = HorizontalBorder;
+                        var by = VerticalBorder;
+                        var bgRect = new UiRect(gx - bx, gy - by, g.Width + 2 * bx, g.Height + 2 * by);
+                        var bgUv = new Vector4(
+                            (g.OffsetX - bx) / (float)BackgroundWidth,
+                            (g.OffsetY - by) / (float)BackgroundHeight,
+                            (g.OffsetX + g.Width + bx) / (float)BackgroundWidth,
+                            (g.OffsetY + g.Height + by) / (float)BackgroundHeight);
+                        list.AddImage(BackgroundTextureId, bgRect, bgUv, oc, clip);
+                    }
+                    else
+                    {
+                        var oc = outlineColor.Value;
+                        var uv = GlyphUv(g);
+                        for (var oy = -1; oy <= 1; oy++)
+                            for (var ox = -1; ox <= 1; ox++)
+                                if (ox != 0 || oy != 0)
+                                    list.AddImage(ForegroundTextureId, new UiRect(gx + ox, gy + oy, g.Width, g.Height), uv, oc, clip);
+                    }
+                }
+                else
+                {
+                    var fg = ForegroundIsA8 ? glyphColor : UiColor.White;
+                    list.AddImage(ForegroundTextureId, new UiRect(gx, gy, g.Width, g.Height), GlyphUv(g), fg, clip);
+                }
+            }
+
+            return gx + g.Width + hAfter;
+        }
+
+        /// <summary>
+        /// Computes retail <c>UIElement_Text::RecalculateTruncation</c> (<c>acclient.c:161629</c>) cutoff line, character index, and truncated line width.
+        /// Returns <c>(-1, -1, 0)</c> when text fits within (<paramref name="availW"/>, <paramref name="availH"/>).
+        /// </summary>
+        public (int LineIndex, int CharIndex, int TruncatedLineWidth) ComputeTruncation(string text, int availW, int availH, bool oneLine, string ellipsis)
+        {
+            if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(ellipsis) || availW <= 0)
+                return (-1, -1, 0);
+
+            var lines = WrapLineSpans(text, availW, oneLine);
+            if (lines.Count == 0)
+                return (-1, -1, 0);
+
+            var overflow = oneLine ? lines[0].Width > availW : (lines.Count * LineHeight > availH && availH > 0);
+            if (!overflow)
+                return (-1, -1, 0);
+
+            var targetLine = oneLine ? 0 : Math.Clamp(availH / LineHeight - 1, 0, lines.Count - 1);
+            var ellipsisW = MeasureSpan(ellipsis, 0, ellipsis.Length);
+            var budget = Math.Max(0, availW - ellipsisW);
+            var span = lines[targetLine];
+            var curW = 0;
+            var cutIdx = span.StartIndex;
+            var endIdx = span.StartIndex + span.Length;
+            for (var i = span.StartIndex; i < endIdx; i++)
+            {
+                var adv = CharAdvance(text[i]);
+                if (curW + adv > budget)
+                    break;
+                curW += adv;
+                cutIdx = i + 1;
+            }
+
+            return (targetLine, cutIdx, curW + ellipsisW);
         }
 
         private static UiColor ResolveGlyphColor(int charIndex, UiColor defaultColor, IReadOnlyList<(int Start, int Length, UiColor Color)> runs)
@@ -239,22 +343,25 @@ namespace Mag_ACClient.UI
                     while (segStart < segLimit)
                     {
                         var curW = 0;
-                        var lastSpace = -1;
-                        var lastSpaceW = 0;
+                        var breakIdx = -1;
+                        var breakW = 0;
+                        var breakConsumeWs = false;
                         var i = segStart;
                         for (; i < segLimit; i++)
                         {
                             var ch = text[i];
+                            if (i > segStart && CanBreakBetween(text[i - 1], ch))
+                            {
+                                var prevWs = IsWrapWhitespace(text[i - 1]);
+                                breakIdx = prevWs ? i - 1 : i;
+                                breakW = prevWs ? curW - CharAdvance(text[i - 1]) : curW;
+                                breakConsumeWs = prevWs;
+                            }
                             var adv = CharAdvance(ch);
-                            var isWs = ch == ' ' || ch == '\t' || ch == '\r';
+                            var isWs = IsWrapWhitespace(ch);
                             var testW = isWs ? curW : curW + adv;
                             if (i > segStart && testW > maxWidth)
                                 break;
-                            if (isWs)
-                            {
-                                lastSpace = i;
-                                lastSpaceW = curW;
-                            }
                             curW += adv;
                         }
 
@@ -264,10 +371,10 @@ namespace Mag_ACClient.UI
                             break;
                         }
 
-                        if (lastSpace > segStart)
+                        if (breakIdx > segStart)
                         {
-                            result.Add((segStart, lastSpace - segStart, lastSpaceW));
-                            segStart = lastSpace + 1;
+                            result.Add((segStart, breakIdx - segStart, Math.Max(0, breakW)));
+                            segStart = breakConsumeWs ? breakIdx + 1 : breakIdx;
                         }
                         else
                         {
@@ -290,6 +397,26 @@ namespace Mag_ACClient.UI
 
             return result;
         }
+
+        // Retail line-break predicate sub_4729D0 (acclient.c:172901-172960).
+        private static bool CanBreakBetween(char prev, char next) =>
+            (IsWrapWhitespace(prev) || IsCjk(prev) || IsCjk(next)) && !IsNoStartChar(next) && !IsNoEndChar(prev);
+
+        private static bool IsWrapWhitespace(char c) => c == ' ' || c == '\t' || c == '\r';
+
+        private static bool IsCjk(char c) =>
+            (c >= '\u1100' && c <= '\u11FF') ||
+            (c >= '\u3000' && c <= '\uD7AF') ||
+            (c >= '\uF900' && c <= '\uFAFF') ||
+            (c >= '\uFF00' && c <= '\uFFDC');
+
+        private static bool IsNoStartChar(char c) =>
+            c == '!' || c == ')' || c == ',' || c == '.' || c == '?' ||
+            c == '\u3001' || c == '\u3002' || c == '\u30FC' ||
+            c == '\uFF01' || c == '\uFF09' || c == '\uFF1F' ||
+            c == '\uFF70' || c == '\uFF9E' || c == '\uFF9F';
+
+        private static bool IsNoEndChar(char c) => c == '(' || c == '\uFF08';
 
         private int MeasureSpan(string text, int start, int length)
         {

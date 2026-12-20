@@ -448,6 +448,179 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(new UiRect(10, 56, 100, 4), list.Quads[0].Clip);
         }
 
+        [TestMethod]
+        public void UiElement_BlitMode_MapsDrawMode1Opaque2ThreeAlpha3FourAlpha()
+        {
+            var el1 = new UiElement { AuthoredWidth = 40, AuthoredHeight = 20, ImageTextureId = 0x06000001u, ImageDrawMode = 1u, Alpha = 0.5f };
+            var el2 = new UiElement { AuthoredWidth = 40, AuthoredHeight = 20, ImageTextureId = 0x06000001u, ImageDrawMode = 2u, Alpha = 0.5f };
+            var el3 = new UiElement { AuthoredWidth = 40, AuthoredHeight = 20, ImageTextureId = 0x06000001u, ImageDrawMode = 3u, Alpha = 0.5f };
+            var el0 = new UiElement { AuthoredWidth = 40, AuthoredHeight = 20, ImageTextureId = 0x06000001u, ImageDrawMode = 0u, Alpha = 0.5f };
+            var clip = new UiRect(0, 0, 800, 600);
+            foreach (var e in new[] { el1, el2, el3, el0 })
+                e.Layout(clip, 800, 600);
+
+            var list = new UiDrawList();
+            el1.EmitDraws(list, _ => (40, 20), _ => null, clip);
+            el2.EmitDraws(list, _ => (40, 20), _ => null, clip);
+            el3.EmitDraws(list, _ => (40, 20), _ => null, clip);
+            el0.EmitDraws(list, _ => (40, 20), _ => null, clip);
+
+            Assert.AreEqual(4, list.Quads.Count);
+            Assert.AreEqual((byte)0, list.Quads[0].BlitMode);
+            Assert.AreEqual((byte)255, list.Quads[0].Color.A);
+            Assert.AreEqual((byte)1, list.Quads[1].BlitMode);
+            Assert.AreEqual((byte)128, list.Quads[1].Color.A);
+            Assert.AreEqual((byte)2, list.Quads[2].BlitMode);
+            Assert.AreEqual((byte)2, list.Quads[3].BlitMode);
+        }
+
+        [TestMethod]
+        public void UiFont_NonA8SurfacesRenderUntintedWhite()
+        {
+            var font = new UiFont(MakeTestFont(fgTex: 0x06000001u, bgTex: 0x06000002u, hBefore: 0, width: 6, height: 10, hAfter: 1, vBefore: 0, border: 1), 64, 64, 64, 64, fgIsA8: false, bgIsA8: false);
+            var list = new UiDrawList();
+            font.EmitText(list, "A", 0, 0, 100, new UiColor(200, 100, 50, 255), new UiColor(10, 20, 30, 255), new UiRect(0, 0, 100, 100));
+
+            Assert.AreEqual(2, list.Quads.Count);
+            Assert.AreEqual(UiColor.White, list.Quads[0].Color);
+            Assert.AreEqual(UiColor.White, list.Quads[1].Color);
+        }
+
+        [TestMethod]
+        public void UiElement_TextTruncationAndAutoTooltipOnOverflow()
+        {
+            var font = new UiFont(MakeMultiCharTestFont("AB.", width: 10, height: 12), 64, 64);
+            var el = new UiElement
+            {
+                Type = 12u,
+                AuthoredWidth = 55,
+                AuthoredHeight = 16,
+                TextOneLine = true,
+                TruncateString = "...",
+                AutoTooltipOnTruncate = true,
+                Text = "AABBAAAB"
+            };
+            var clip = new UiRect(0, 0, 200, 200);
+            el.Layout(clip, 200, 200);
+
+            var list = new UiDrawList();
+            el.EmitDraws(list, _ => (0, 0), _ => font, clip);
+
+            // Budget = 55 - 30 ("...") = 25 -> fits 2 chars ("AA") + 3 dots = 5 quads.
+            Assert.AreEqual(5, list.Quads.Count);
+            Assert.AreEqual("AABBAAAB", el.AutoTooltipText);
+            Assert.AreEqual("AABBAAAB", el.EffectiveTooltipText);
+
+            // Editable/Selectable disables retail truncation and auto-tooltip.
+            el.TextEditable = true;
+            list.Clear();
+            el.EmitDraws(list, _ => (0, 0), _ => font, clip);
+            Assert.AreEqual(8, list.Quads.Count);
+            Assert.IsNull(el.AutoTooltipText);
+        }
+
+        [TestMethod]
+        public void UiElement_ResizeAuthored_EnforcesMinMaxClampsMaxBeforeMin()
+        {
+            var el = new UiElement { AuthoredWidth = 100, AuthoredHeight = 100, MinWidth = 50, MaxWidth = 200, MinHeight = 40, MaxHeight = 150 };
+            el.ResizeAuthored(300, 20);
+            Assert.AreEqual(200, el.AuthoredWidth);
+            Assert.AreEqual(40, el.AuthoredHeight);
+
+            el.ResizeAuthored(10, 500);
+            Assert.AreEqual(50, el.AuthoredWidth);
+            Assert.AreEqual(150, el.AuthoredHeight);
+        }
+
+        [TestMethod]
+        public void UiElement_Meter_TimeLerpUsesDurationSecondsAndAnimateFlag()
+        {
+            var el = new UiElement { FillFraction = 0f, MeterAnimate = true, MeterAnimDuration = 2f };
+            el.SetMeterTarget(1f);
+            el.UpdateAnimations(0.5);
+            Assert.AreEqual(0.25f, el.FillFraction, 0.001f);
+            el.UpdateAnimations(1.5);
+            Assert.AreEqual(1f, el.FillFraction, 0.001f);
+
+            el.MeterAnimate = false;
+            el.SetMeterTarget(0.2f);
+            Assert.AreEqual(0.2f, el.FillFraction, 0.001f);
+        }
+
+        [TestMethod]
+        public void UiElement_NormalizeRetailStringTableText_HandlesKeepSpacesAndLeadingWhitespace()
+        {
+            Assert.AreEqual("Hello world", UiElement.NormalizeRetailStringTableText("  \n\t  Hello   world"));
+            Assert.AreEqual("  Hello   world", UiElement.NormalizeRetailStringTableText("{{keepspaces}}  Hello   world"));
+        }
+
+        [TestMethod]
+        public void UiFont_SelectionHighlightEmitsPostDrawInvertQuad()
+        {
+            var font = new UiFont(MakeMultiCharTestFont("[A]", width: 8, height: 12), 64, 64);
+            var list = new UiDrawList();
+            font.EmitText(list, "[A]", 10, 5, 100, UiColor.White, null, new UiRect(0, 0, 200, 100), selectionStart: 0, selectionEnd: 3);
+
+            // 3 normal white glyph quads followed by 1 post-draw BlitMode=3 hardware RGB-invert selection quad spanning 24x12.
+            Assert.AreEqual(4, list.Quads.Count);
+            Assert.AreEqual(UiColor.White, list.Quads[0].Color);
+            Assert.AreEqual(UiColor.White, list.Quads[1].Color);
+            Assert.AreEqual(UiColor.White, list.Quads[2].Color);
+            Assert.AreEqual(0u, list.Quads[3].TextureId);
+            Assert.AreEqual((byte)3, list.Quads[3].BlitMode);
+            Assert.AreEqual(new UiRect(10, 5, 24, 12), list.Quads[3].Dest);
+        }
+
+        [TestMethod]
+        public void UiFont_LineBreakRespectsRetailNoStartAndNoEndRules()
+        {
+            var font = new UiFont(MakeMultiCharTestFont("AB!(\u3042 ", width: 10, height: 12), 64, 64);
+            // "A A !B" in width 40: space before '!' is not breakable because '!' is NoStart, so line wraps at first space (index 2 -> "A !B").
+            var linesNoStart = font.ComputeLineMetrics("A A !B", maxWidth: 40, oneLine: false);
+            Assert.AreEqual(2, linesNoStart.Count);
+            Assert.AreEqual(0, linesNoStart[0].StartIndex);
+            Assert.AreEqual(2, linesNoStart[1].StartIndex);
+
+            // "A\u3042(\u3042" in width 30: '(' is NoEnd so break cannot happen after '(', must keep "(\u3042" together on line 2 (index 2).
+            var linesNoEnd = font.ComputeLineMetrics("A\u3042(\u3042", maxWidth: 30, oneLine: false);
+            Assert.AreEqual(2, linesNoEnd.Count);
+            Assert.AreEqual(0, linesNoEnd[0].StartIndex);
+            Assert.AreEqual(2, linesNoEnd[1].StartIndex);
+        }
+
+        private static Font MakeMultiCharTestFont(string chars, byte width, byte height)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x40000002u); // Id
+                w.Write((uint)height); // MaxCharHeight
+                w.Write((uint)width);  // MaxCharWidth
+                w.Write((uint)chars.Length);
+                for (var i = 0; i < chars.Length; i++)
+                {
+                    w.Write((ushort)chars[i]);
+                    w.Write((ushort)(i * width));
+                    w.Write((ushort)0);
+                    w.Write(width);
+                    w.Write(height);
+                    w.Write((byte)0);
+                    w.Write((byte)0);
+                    w.Write((byte)0);
+                }
+                w.Write(0u); // NumHorizontalBorderPixels
+                w.Write(0u); // NumVerticalBorderPixels
+                w.Write((uint)height);
+                w.Write(0x06000001u);
+                w.Write(0u);
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var font = new Font();
+            font.Unpack(r);
+            return font;
+        }
+
         private static Font MakeTestFont(uint fgTex, uint bgTex, sbyte hBefore, byte width, byte height, sbyte hAfter, sbyte vBefore, uint border)
         {
             using var ms = new MemoryStream();
