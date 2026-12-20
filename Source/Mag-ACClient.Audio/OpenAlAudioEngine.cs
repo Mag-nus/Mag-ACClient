@@ -8,35 +8,163 @@ using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Audio
 {
+    public enum AudioCategory
+    {
+        Effect = 0,
+        Ambient = 1,
+        Interface = 2
+    }
+
     public interface IAudioBackend : IDisposable
     {
         float EffectVolume { get; set; }
+        bool EffectEnabled { get => true; set { } }
+        float AmbientVolume { get => 1f; set { } }
+        bool AmbientEnabled { get => true; set { } }
+        float InterfaceVolume { get => 1f; set { } }
+        bool InterfaceEnabled { get => true; set { } }
+        bool StereoEnabled { get => true; set { } }
+        bool PlayOnlyWhenActive { get => true; set { } }
+        bool WindowActive { get => true; set { } }
+
         void SetListener(Vector3 position, Vector3 forward, Vector3 up);
-        void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null);
-        void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null);
+        void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f);
+        void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f);
+        int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient) => -1;
+        void StopVoice(int voiceHandle) { }
         void StopAll() { }
     }
 
     /// <summary>
-    /// Silk.NET OpenAL audio engine with 16 round-robin voices (matching retail) and lazy PCM buffer caching.
+    /// Silk.NET OpenAL audio engine with 16 voices (matching retail), independent Effect/Ambient/Interface channels,
+    /// priority voice stealing, Stereo/Mono spatial mode, focus muting, looping ambient voices, and lazy PCM caching.
     /// Gracefully no-ops if no audio device is available.
     /// </summary>
     public sealed unsafe class OpenAlAudioEngine : IAudioBackend
     {
         public const int MaxVoices = 16;
 
+        private struct VoiceSlot
+        {
+            public uint Source;
+            public AudioCategory Category;
+            public float Priority;
+            public float BaseVolume;
+            public Vector3? WorldPos;
+            public bool Looping;
+        }
+
         private readonly AL al;
         private readonly ALContext alc;
         private readonly Device* device;
         private readonly Context* context;
-        private readonly uint[] voices;
+        private readonly VoiceSlot[] voices;
         private readonly Dictionary<uint, uint> buffers = new Dictionary<uint, uint>();
         private int nextVoice;
         private Vector3 listenerPos;
         private bool initialized;
 
-        public float EffectVolume { get; set; } = 1.0f;
+        private float effectVolume = 1.0f;
+        private bool effectEnabled = true;
+        private float ambientVolume = 1.0f;
+        private bool ambientEnabled = true;
+        private float interfaceVolume = 1.0f;
+        private bool interfaceEnabled = true;
+        private bool stereoEnabled = true;
+        private bool playOnlyWhenActive = true;
+        private bool windowActive = true;
+
         public bool IsAvailable => initialized;
+
+        public float EffectVolume
+        {
+            get => effectVolume;
+            set
+            {
+                effectVolume = Math.Clamp(value, 0f, 1f);
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool EffectEnabled
+        {
+            get => effectEnabled;
+            set
+            {
+                effectEnabled = value;
+                RefreshActiveVoices();
+            }
+        }
+
+        public float AmbientVolume
+        {
+            get => ambientVolume;
+            set
+            {
+                ambientVolume = Math.Clamp(value, 0f, 1f);
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool AmbientEnabled
+        {
+            get => ambientEnabled;
+            set
+            {
+                ambientEnabled = value;
+                RefreshActiveVoices();
+            }
+        }
+
+        public float InterfaceVolume
+        {
+            get => interfaceVolume;
+            set
+            {
+                interfaceVolume = Math.Clamp(value, 0f, 1f);
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool InterfaceEnabled
+        {
+            get => interfaceEnabled;
+            set
+            {
+                interfaceEnabled = value;
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool StereoEnabled
+        {
+            get => stereoEnabled;
+            set
+            {
+                stereoEnabled = value;
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool PlayOnlyWhenActive
+        {
+            get => playOnlyWhenActive;
+            set
+            {
+                playOnlyWhenActive = value;
+                RefreshActiveVoices();
+            }
+        }
+
+        public bool WindowActive
+        {
+            get => windowActive;
+            set
+            {
+                windowActive = value;
+                RefreshActiveVoices();
+            }
+        }
 
         public OpenAlAudioEngine()
         {
@@ -50,11 +178,20 @@ namespace Mag_ACClient.Audio
 
                 context = alc.CreateContext(device, null);
                 if (context == null || !alc.MakeContextCurrent(context))
+                {
+                    if (context != null)
+                    {
+                        alc.DestroyContext(context);
+                        context = null;
+                    }
+                    alc.CloseDevice(device);
+                    device = null;
                     return;
+                }
 
-                voices = new uint[MaxVoices];
+                voices = new VoiceSlot[MaxVoices];
                 for (var i = 0; i < MaxVoices; i++)
-                    voices[i] = al.GenSource();
+                    voices[i] = new VoiceSlot { Source = al.GenSource() };
 
                 // Disable OpenAL distance attenuation so retail SpatialAttenuation.ComputeGain is not double-applied.
                 al.DistanceModel(DistanceModel.None);
@@ -64,6 +201,46 @@ namespace Mag_ACClient.Audio
             {
                 initialized = false;
             }
+        }
+
+        public float GetEffectiveCategoryVolume(AudioCategory category)
+        {
+            if (playOnlyWhenActive && !windowActive)
+                return 0f;
+
+            return category switch
+            {
+                AudioCategory.Ambient => ambientEnabled ? ambientVolume : 0f,
+                AudioCategory.Interface => interfaceEnabled ? interfaceVolume : 0f,
+                _ => effectEnabled ? effectVolume : 0f
+            };
+        }
+
+        public static int SelectVoiceIndex(int voiceCount, int startCursor, float incomingPriority, Func<int, (bool Playing, bool Looping, float Priority)> inspect)
+        {
+            for (var i = 0; i < voiceCount; i++)
+            {
+                var idx = (startCursor + i) % voiceCount;
+                if (!inspect(idx).Playing)
+                    return idx;
+            }
+
+            // All voices busy: steal the lowest-priority non-looping voice whose priority does not exceed incomingPriority.
+            var victim = -1;
+            var lowestPriority = float.MaxValue;
+            for (var i = 0; i < voiceCount; i++)
+            {
+                var idx = (startCursor + i) % voiceCount;
+                var info = inspect(idx);
+                if (info.Looping || info.Priority > incomingPriority)
+                    continue;
+                if (victim < 0 || info.Priority < lowestPriority)
+                {
+                    victim = idx;
+                    lowestPriority = info.Priority;
+                }
+            }
+            return victim;
         }
 
         public void SetListener(Vector3 position, Vector3 forward, Vector3 up)
@@ -77,13 +254,14 @@ namespace Mag_ACClient.Audio
             al.SetListenerProperty(ListenerFloatArray.Orientation, orientation);
         }
 
-        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null)
+        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
         {
             if (!initialized || waveId == 0)
                 return;
 
+            var catVol = GetEffectiveCategoryVolume(category);
             var dist = worldPos.HasValue ? Vector3.Distance(listenerPos, worldPos.Value) : 0f;
-            var gain = SpatialAttenuation.ComputeGain(dist, volume, EffectVolume);
+            var gain = SpatialAttenuation.ComputeGain(dist, volume, catVol);
             if (gain <= 0f)
                 return;
 
@@ -91,39 +269,113 @@ namespace Mag_ACClient.Audio
             if (buffer == 0)
                 return;
 
-            uint src = 0;
-            for (var i = 0; i < MaxVoices; i++)
-            {
-                var idx = (nextVoice + i) % MaxVoices;
-                al.GetSourceProperty(voices[idx], GetSourceInteger.SourceState, out var state);
-                if (state != (int)SourceState.Playing)
-                {
-                    src = voices[idx];
-                    nextVoice = (idx + 1) % MaxVoices;
-                    break;
-                }
-            }
-            if (src == 0)
+            var idx = AllocateVoice(priority);
+            if (idx < 0)
                 return;
 
-            al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
-            al.SetSourceProperty(src, SourceFloat.Gain, gain);
-            al.SetSourceProperty(src, SourceBoolean.SourceRelative, !worldPos.HasValue);
-            if (worldPos.HasValue)
-                al.SetSourceProperty(src, SourceVector3.Position, worldPos.Value.X, worldPos.Value.Y, worldPos.Value.Z);
-            else
-                al.SetSourceProperty(src, SourceVector3.Position, 0f, 0f, 0f);
-            al.SourcePlay(src);
+            StartVoice(idx, buffer, volume, gain, worldPos, category, priority, looping: false);
         }
 
-        public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null)
+        public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
+        {
+            if (!initialized || waveId == 0)
+                return -1;
+
+            var buffer = EnsureBuffer(waveId);
+            if (buffer == 0)
+                return -1;
+
+            var idx = AllocateVoice(float.MaxValue);
+            if (idx < 0)
+                return -1;
+
+            var gain = SpatialAttenuation.ComputeGain(0f, volume, GetEffectiveCategoryVolume(category));
+            StartVoice(idx, buffer, volume, gain, null, category, float.MaxValue, looping: true);
+            return idx;
+        }
+
+        public void StopVoice(int voiceHandle)
+        {
+            if (!initialized || voices == null || voiceHandle < 0 || voiceHandle >= MaxVoices)
+                return;
+
+            al.SourceStop(voices[voiceHandle].Source);
+            al.SetSourceProperty(voices[voiceHandle].Source, SourceBoolean.Looping, false);
+            voices[voiceHandle].Looping = false;
+            voices[voiceHandle].BaseVolume = 0f;
+        }
+
+        public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f)
         {
             if (!initialized)
                 return;
 
             var resolved = SoundTableResolver.ResolveFromDat(soundTableId, soundType);
             if (resolved.HasValue)
-                PlayWave(resolved.Value.WaveId, resolved.Value.Volume, worldPos);
+                PlayWave(resolved.Value.WaveId, resolved.Value.Volume * Math.Clamp(volumeScale, 0f, 1f), worldPos, category, resolved.Value.Priority);
+        }
+
+        private int AllocateVoice(float priority)
+        {
+            var idx = SelectVoiceIndex(MaxVoices, nextVoice, priority, i =>
+            {
+                al.GetSourceProperty(voices[i].Source, GetSourceInteger.SourceState, out var state);
+                return (state == (int)SourceState.Playing, voices[i].Looping, voices[i].Priority);
+            });
+            if (idx >= 0)
+                nextVoice = (idx + 1) % MaxVoices;
+            return idx;
+        }
+
+        private void StartVoice(int idx, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, bool looping)
+        {
+            var src = voices[idx].Source;
+            al.SourceStop(src);
+            voices[idx].Category = category;
+            voices[idx].Priority = priority;
+            voices[idx].BaseVolume = baseVolume;
+            voices[idx].WorldPos = worldPos;
+            voices[idx].Looping = looping;
+
+            al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
+            al.SetSourceProperty(src, SourceBoolean.Looping, looping);
+            al.SetSourceProperty(src, SourceFloat.Gain, gain);
+            ApplySpatialPosition(src, worldPos);
+            al.SourcePlay(src);
+        }
+
+        private void ApplySpatialPosition(uint src, Vector3? worldPos)
+        {
+            if (worldPos.HasValue && stereoEnabled)
+            {
+                al.SetSourceProperty(src, SourceBoolean.SourceRelative, false);
+                al.SetSourceProperty(src, SourceVector3.Position, worldPos.Value.X, worldPos.Value.Y, worldPos.Value.Z);
+            }
+            else
+            {
+                al.SetSourceProperty(src, SourceBoolean.SourceRelative, true);
+                al.SetSourceProperty(src, SourceVector3.Position, 0f, 0f, 0f);
+            }
+        }
+
+        private void RefreshActiveVoices()
+        {
+            if (!initialized || voices == null)
+                return;
+
+            for (var i = 0; i < MaxVoices; i++)
+            {
+                var src = voices[i].Source;
+                al.GetSourceProperty(src, GetSourceInteger.SourceState, out var state);
+                if (state != (int)SourceState.Playing)
+                    continue;
+
+                var catVol = GetEffectiveCategoryVolume(voices[i].Category);
+                var dist = voices[i].WorldPos.HasValue ? Vector3.Distance(listenerPos, voices[i].WorldPos.Value) : 0f;
+                var gain = SpatialAttenuation.ComputeGain(dist, voices[i].BaseVolume, catVol);
+                al.SetSourceProperty(src, SourceFloat.Gain, gain);
+                ApplySpatialPosition(src, voices[i].WorldPos);
+            }
         }
 
         private uint EnsureBuffer(uint waveId)
@@ -164,8 +416,12 @@ namespace Mag_ACClient.Audio
             if (!initialized || voices == null)
                 return;
 
-            foreach (var v in voices)
-                al.SourceStop(v);
+            for (var i = 0; i < MaxVoices; i++)
+            {
+                al.SourceStop(voices[i].Source);
+                al.SetSourceProperty(voices[i].Source, SourceBoolean.Looping, false);
+                voices[i].Looping = false;
+            }
         }
 
         public void Dispose()
@@ -173,10 +429,10 @@ namespace Mag_ACClient.Audio
             if (!initialized)
                 return;
 
-            foreach (var v in voices)
+            for (var i = 0; i < MaxVoices; i++)
             {
-                al.SourceStop(v);
-                al.DeleteSource(v);
+                al.SourceStop(voices[i].Source);
+                al.DeleteSource(voices[i].Source);
             }
             foreach (var b in buffers.Values)
                 if (b != 0)

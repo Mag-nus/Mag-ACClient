@@ -307,6 +307,21 @@ namespace Mag_ACClient.Render
         public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? position = null) =>
             viewer.PlaySoundTable(soundTableId, soundType, position);
 
+        public void PlayFootstep(uint soundTableId, Vector3 position) =>
+            viewer.PlayFootstep(soundTableId, position);
+
+        public void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 position) =>
+            viewer.PlayCombatSwing(soundTableId, attackSound, position);
+
+        public void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
+            viewer.UpdateAmbientAudio(cellId, listenerPos, dt);
+
+        public void StopAmbientAudio() =>
+            viewer.StopAmbientAudio();
+
+        public void ApplyPreferences(ClientPreferencesStore prefs) =>
+            viewer.ApplyPreferences(prefs);
+
         public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null) =>
             viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId);
 
@@ -397,6 +412,7 @@ void main()
         private IAudioBackend audioBackend;
         private bool ownsAudioBackend;
         private AudioTriggerController audioTriggers;
+        private AmbientSoundScheduler ambientScheduler;
         private readonly UiDrawList uiDrawList = new UiDrawList();
         private SurfaceCache fullCache;
         private SurfaceCache coarseCache;
@@ -657,6 +673,8 @@ void main()
             window.FocusChanged += focused =>
             {
                 windowFocused = focused;
+                if (audioBackend != null)
+                    audioBackend.WindowActive = focused;
                 if (!focused)
                 {
                     autoRun = false;
@@ -702,7 +720,10 @@ void main()
                 ownsAudioBackend = true;
             }
             if (audioBackend != null)
+            {
                 audioTriggers = new AudioTriggerController(audioBackend);
+                ambientScheduler = new AmbientSoundScheduler(audioBackend);
+            }
 
             if (!options.SkipWorldRender)
             {
@@ -883,6 +904,22 @@ void main()
                     options.Hud.HandleChar('\r');
                 else if (key == Key.Escape)
                     options.Hud.HandleChar('\x1B');
+                return;
+            }
+
+            if (options.Hud != null && options.Hud.IsAwaitingKeybind)
+            {
+                options.Hud.HandleKeyboardBindInput(key.ToString());
+                return;
+            }
+
+            if (options.Hud != null && options.Hud.Keyboard.IsOpen)
+            {
+                if (key == Key.Escape)
+                {
+                    options.Hud.Keyboard.Revert();
+                    options.Hud.SetKeyboardModalOpen(false);
+                }
                 return;
             }
 
@@ -2286,6 +2323,46 @@ void main()
                 audioTriggers.PlaySoundTableAt(soundTableId, soundType, p);
             else
                 audioTriggers.PlayUiMediaSound(soundTableId, (uint)soundType);
+        }
+
+        internal void PlayFootstep(uint soundTableId, Vector3 pos) =>
+            audioTriggers?.PlayFootstep(soundTableId, pos);
+
+        internal void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 pos) =>
+            audioTriggers?.PlayCombatSwing(soundTableId, attackSound, pos);
+
+        internal void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
+            ambientScheduler?.UpdateForCell(cellId, listenerPos, dt);
+
+        internal void StopAmbientAudio() =>
+            ambientScheduler?.Reset();
+
+        internal void ApplyPreferences(ClientPreferencesStore prefs)
+        {
+            if (prefs == null)
+                return;
+
+            if (audioBackend != null)
+            {
+                audioBackend.StereoEnabled = prefs.StereoSound;
+                audioBackend.EffectEnabled = prefs.EffectSoundEnabled;
+                audioBackend.EffectVolume = prefs.EffectSoundVolume;
+                audioBackend.AmbientEnabled = prefs.AmbientSoundEnabled;
+                audioBackend.AmbientVolume = prefs.AmbientSoundVolume;
+                audioBackend.InterfaceEnabled = prefs.InterfaceSoundEnabled;
+                audioBackend.InterfaceVolume = prefs.InterfaceSoundVolume;
+                audioBackend.PlayOnlyWhenActive = prefs.PlaySoundOnlyWhenActive;
+                audioBackend.WindowActive = windowFocused;
+            }
+
+            options.GameFovDegrees = prefs.FieldOfView;
+            options.LandscapeDetail = prefs.LandscapeDetailTextures;
+            runByDefault = prefs.RunByDefault;
+            if (options.Hud != null)
+            {
+                options.Hud.ShowTooltips = prefs.ShowTooltips;
+                options.Hud.DefaultTooltipDelay = prefs.TooltipDelay;
+            }
         }
 
         internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null)

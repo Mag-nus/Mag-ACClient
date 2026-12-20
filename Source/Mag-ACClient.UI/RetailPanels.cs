@@ -1233,4 +1233,482 @@ namespace Mag_ACClient.UI
             Dirty = false;
         }
     }
+
+    public readonly record struct HudCharOptionRow(bool IsHeader, string Label, CharacterOption Option = default);
+
+    public enum HudConfigOptionKind
+    {
+        Header = 0,
+        Bool = 1,
+        FloatSlider = 2,
+        BoolSlider = 3,
+        Choice = 4
+    }
+
+    public readonly record struct HudConfigOptionRow(
+        HudConfigOptionKind Kind,
+        string Key,
+        string Label,
+        float Min = 0f,
+        float Max = 1f,
+        string[] Choices = null);
+
+    public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, string Label);
+
+    public sealed class HudOptionsState
+    {
+        public static readonly CharacterOptions1 DefaultCharacterOptions1 = (CharacterOptions1)1355064650;
+        public static readonly CharacterOptions2 DefaultCharacterOptions2 = (CharacterOptions2)9733888;
+
+        // Retail gmCharacterSettingsUI::InitOptions — all 49 toggles grouped in their exact 6 sections.
+        public static readonly HudCharOptionRow[] CharacterOptionRows =
+        {
+            new(true, "UI Behavior"),
+            new(false, "Keep Combat Targets in View", CharacterOption.KeepCombatTargetsInView),
+            new(false, "Salvage Multiple Materials at Once", CharacterOption.SalvageMultipleMaterialsAtOnce),
+            new(false, "Use Main Pack as Default for Picking Up Items", CharacterOption.UseMainPackAsDefaultForPickingUpItems),
+
+            new(true, "UI Display"),
+            new(false, "Vivid Targeting Indicator", CharacterOption.VividTargetingIndicator),
+            new(false, "Display 3D Tooltips", CharacterOption.Display3dTooltips),
+            new(false, "Show Coordinates by the Radar", CharacterOption.ShowCoordinatesByTheRadar),
+            new(false, "Side-by-Side Vitals", CharacterOption.SideBySideVitals),
+            new(false, "Display Spell Durations", CharacterOption.DisplaySpellDurations),
+            new(false, "Disable Most Weather Effects", CharacterOption.DisableMostWeatherEffects),
+            new(false, "Disable Distance Fog", CharacterOption.DisableDistanceFog),
+            new(false, "Always Daylight Outdoors", CharacterOption.AlwaysDaylightOutdoors),
+            new(false, "Disable House Restriction Effects", CharacterOption.DisableHouseRestrictionEffects),
+            new(false, "Use Crafting Chance of Success Dialog", CharacterOption.UseCraftingChanceOfSuccessDialog),
+            new(false, "Confirm Use of Rare Gems", CharacterOption.ConfirmUseOfRareGems),
+            new(false, "Display Timestamps", CharacterOption.DisplayTimestamps),
+            new(false, "Filter Language", CharacterOption.FilterLanguage),
+            new(false, "Show Your Helm or Head Gear", CharacterOption.ShowYourHelmOrHeadGear),
+            new(false, "Show Your Cloak", CharacterOption.ShowYourCloak),
+
+            new(true, "Grouping"),
+            new(false, "Ignore Allegiance Requests", CharacterOption.IgnoreAllegianceRequests),
+            new(false, "Ignore Fellowship Requests", CharacterOption.IgnoreFellowshipRequests),
+            new(false, "Show Allegiance Logons", CharacterOption.ShowAllegianceLogons),
+            new(false, "Share Fellowship Exp and Luminance", CharacterOption.ShareFellowshipExpAndLuminance),
+            new(false, "Share Fellowship Loot", CharacterOption.ShareFellowshipLoot),
+            new(false, "Automatically Accept Fellowship Requests", CharacterOption.AutomaticallyAcceptFellowshipRequests),
+
+            new(true, "Other Players"),
+            new(false, "Accept Corpse Looting Permissions", CharacterOption.AcceptCorpseLootingPermissions),
+            new(false, "Attempt to Deceive Other Players", CharacterOption.AttemptToDeceiveOtherPlayers),
+            new(false, "Let Other Players Give You Items", CharacterOption.LetOtherPlayersGiveYouItems),
+            new(false, "Ignore All Trade Requests", CharacterOption.IgnoreAllTradeRequests),
+            new(false, "Drag Item to Player Opens Trade", CharacterOption.DragItemToPlayerOpensTrade),
+            new(false, "Allow Others to See Your Date of Birth", CharacterOption.AllowOthersToSeeYourDateOfBirth),
+            new(false, "Allow Others to See Your Age", CharacterOption.AllowOthersToSeeYourAge),
+            new(false, "Allow Others to See Your Chess Rank", CharacterOption.AllowOthersToSeeYourChessRank),
+            new(false, "Allow Others to See Your Fishing Skill", CharacterOption.AllowOthersToSeeYourFishingSkill),
+            new(false, "Allow Others to See Your Number of Deaths", CharacterOption.AllowOthersToSeeYourNumberOfDeaths),
+            new(false, "Allow Others to See Your Number of Titles", CharacterOption.AllowOthersToSeeYourNumberOfTitles),
+
+            new(true, "Character Behavior"),
+            new(false, "Run as Default Movement", CharacterOption.RunAsDefaultMovement),
+            new(false, "Advanced Combat Interface", CharacterOption.AdvancedCombatInterface),
+            new(false, "Auto-Target", CharacterOption.AutoTarget),
+            new(false, "Auto-Repeat Attacks", CharacterOption.AutoRepeatAttacks),
+            new(false, "Use Charge Attack", CharacterOption.UseChargeAttack),
+            new(false, "Lead Missile Targets", CharacterOption.LeadMissileTargets),
+            new(false, "Use Fast Missiles", CharacterOption.UseFastMissiles),
+
+            new(true, "Chat"),
+            new(false, "Stay in Chat Mode After Sending Message", CharacterOption.StayInChatModeAfterSendingMessage),
+            new(false, "Listen to Allegiance Chat", CharacterOption.ListenToAllegianceChat),
+            new(false, "Listen to General Chat", CharacterOption.ListenToGeneralChat),
+            new(false, "Listen to Trade Chat", CharacterOption.ListenToTradeChat),
+            new(false, "Listen to LFG Chat", CharacterOption.ListenToLFGChat),
+            new(false, "Listen to Roleplay Chat", CharacterOption.ListenToRoleplayChat),
+            new(false, "Listen to Society Chat", CharacterOption.ListenToSocietyChat)
+        };
+
+        public static readonly string[] TextureFilterChoices = { "Bilinear", "Trilinear", "Sharp", "Anisotropic" };
+        public static readonly string[] DrawDistanceChoices = { "2", "4", "6", "8", "10", "12" };
+
+        public static readonly HudConfigOptionRow[] ConfigOptionRows =
+        {
+            new(HudConfigOptionKind.Header, "", "Sound"),
+            new(HudConfigOptionKind.Bool, "StereoSound", "Stereo Sound"),
+            new(HudConfigOptionKind.BoolSlider, "EffectSound", "Sound Effects", 0f, 1f),
+            new(HudConfigOptionKind.BoolSlider, "AmbientSound", "Ambient Sounds", 0f, 1f),
+            new(HudConfigOptionKind.BoolSlider, "InterfaceSound", "Interface Sounds", 0f, 1f),
+            new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", "Play Sound Only When Active"),
+
+            new(HudConfigOptionKind.Header, "", "Camera"),
+            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0f, 1f),
+            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjust Speed", 5f, 100f),
+            new(HudConfigOptionKind.Bool, "AlignCameraToSlope", "Align Camera to Slope"),
+
+            new(HudConfigOptionKind.Header, "", "Graphics"),
+            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 50f, 120f),
+            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices),
+            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices),
+            new(HudConfigOptionKind.Bool, "LandscapeDetailTextures", "Landscape Detail Textures"),
+            new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures"),
+            new(HudConfigOptionKind.Bool, "BorderlessWindow", "Borderless Window"),
+
+            new(HudConfigOptionKind.Header, "", "Input & Interface"),
+            new(HudConfigOptionKind.Bool, "TurnWithTheMouse", "Use Mouse Turning"),
+            new(HudConfigOptionKind.Bool, "InvertMouseY", "Invert Mouse Look Y Axis"),
+            new(HudConfigOptionKind.FloatSlider, "MouseLookSensitivity", "Mouse Look Sensitivity", 0.05f, 2f),
+            new(HudConfigOptionKind.Bool, "ShowTooltips", "Show UI Tooltips"),
+            new(HudConfigOptionKind.FloatSlider, "TooltipDelay", "Tooltip Delay", 0f, 3f)
+        };
+
+        public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();
+
+        private static HudChatOptionRow[] BuildChatOptionRows()
+        {
+            var rows = new List<HudChatOptionRow>
+            {
+                new(true, false, -1, -1, "Chat Window Opacity"),
+                new(false, true, 0, 0, "Inactive Opacity"),
+                new(false, true, 0, 1, "Active Opacity")
+            };
+            string[] windowNames = { "Main Chat Window", "Chat Window 1", "Chat Window 2", "Chat Window 3", "Chat Window 4" };
+            (int Bit, string Name)[] channels =
+            {
+                (0, "General / Speech"),
+                (1, "Combat"),
+                (2, "Tells"),
+                (3, "Allegiance"),
+                (4, "Fellowship"),
+                (5, "Magic"),
+                (6, "Trade"),
+                (7, "LFG"),
+                (8, "System / Broadcast")
+            };
+            for (var w = 0; w < windowNames.Length; w++)
+            {
+                rows.Add(new(true, false, w, -1, windowNames[w]));
+                for (var c = 0; c < channels.Length; c++)
+                    rows.Add(new(false, false, w, channels[c].Bit, channels[c].Name));
+            }
+            return rows.ToArray();
+        }
+
+        // Character Settings tab (saved vs pending).
+        public CharacterOptions1 SavedOptions1 { get; set; } = DefaultCharacterOptions1;
+        public CharacterOptions2 SavedOptions2 { get; set; } = DefaultCharacterOptions2;
+        public CharacterOptions1 PendingOptions1 { get; set; } = DefaultCharacterOptions1;
+        public CharacterOptions2 PendingOptions2 { get; set; } = DefaultCharacterOptions2;
+        public bool CharacterDirty => PendingOptions1 != SavedOptions1 || PendingOptions2 != SavedOptions2;
+
+        // Chat tab (saved vs pending).
+        public float SavedChatInactiveOpacity { get; set; } = 0.45f;
+        public float SavedChatActiveOpacity { get; set; } = 0.85f;
+        public float PendingChatInactiveOpacity { get; set; } = 0.45f;
+        public float PendingChatActiveOpacity { get; set; } = 0.85f;
+        public ulong[] SavedChatFilters { get; } = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
+        public ulong[] PendingChatFilters { get; } = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
+        public bool ChatDirty { get; set; }
+
+        // Config tab (backed by ClientPreferencesStore snapshot).
+        public ClientPreferencesStore SavedPreferences { get; private set; } = new ClientPreferencesStore();
+        public ClientPreferencesStore PendingPreferences { get; private set; } = new ClientPreferencesStore();
+        public bool ConfigDirty { get; set; }
+
+        public bool GetPendingCharacterOption(CharacterOption option)
+        {
+            var a1 = option.GetCharacterOptions1Attribute();
+            if (a1 != null)
+                return (PendingOptions1 & a1.Option) == a1.Option;
+            var a2 = option.GetCharacterOptions2Attribute();
+            return a2 != null && (PendingOptions2 & a2.Option) == a2.Option;
+        }
+
+        public void SetPendingCharacterOption(CharacterOption option, bool value)
+        {
+            var a1 = option.GetCharacterOptions1Attribute();
+            if (a1 != null)
+                PendingOptions1 = value ? PendingOptions1 | a1.Option : PendingOptions1 & ~a1.Option;
+            var a2 = option.GetCharacterOptions2Attribute();
+            if (a2 != null)
+                PendingOptions2 = value ? PendingOptions2 | a2.Option : PendingOptions2 & ~a2.Option;
+        }
+
+        public void SyncSavedCharacterOptions(CharacterOptions1 opt1, CharacterOptions2 opt2)
+        {
+            var wasDirty = CharacterDirty;
+            SavedOptions1 = opt1;
+            SavedOptions2 = opt2;
+            if (!wasDirty)
+            {
+                PendingOptions1 = opt1;
+                PendingOptions2 = opt2;
+            }
+        }
+
+        public void ResetCharacterOptions()
+        {
+            PendingOptions1 = SavedOptions1;
+            PendingOptions2 = SavedOptions2;
+        }
+
+        public void RestoreCharacterDefaults()
+        {
+            PendingOptions1 = DefaultCharacterOptions1;
+            PendingOptions2 = DefaultCharacterOptions2;
+        }
+
+        public void LoadPreferences(ClientPreferencesStore store)
+        {
+            SavedPreferences = store ?? new ClientPreferencesStore();
+            PendingPreferences = ClientPreferencesStore.Parse(SavedPreferences.Serialize().Split('\n'));
+            ConfigDirty = false;
+
+            SavedChatInactiveOpacity = SavedPreferences.ChatInactiveOpacity;
+            SavedChatActiveOpacity = Math.Max(SavedChatInactiveOpacity, SavedPreferences.ChatActiveOpacity);
+            PendingChatInactiveOpacity = SavedChatInactiveOpacity;
+            PendingChatActiveOpacity = SavedChatActiveOpacity;
+            for (var i = 0; i < 5; i++)
+            {
+                SavedChatFilters[i] = SavedPreferences.GetChatWindowFilter(i, SavedChatFilters[i]);
+                PendingChatFilters[i] = SavedChatFilters[i];
+            }
+            ChatDirty = false;
+        }
+
+        public void SetPendingChatInactiveOpacity(float val)
+        {
+            PendingChatInactiveOpacity = Math.Clamp(val, 0f, 1f);
+            if (PendingChatActiveOpacity < PendingChatInactiveOpacity)
+                PendingChatActiveOpacity = PendingChatInactiveOpacity;
+            ChatDirty = true;
+        }
+
+        public void SetPendingChatActiveOpacity(float val)
+        {
+            PendingChatActiveOpacity = Math.Clamp(val, 0f, 1f);
+            if (PendingChatInactiveOpacity > PendingChatActiveOpacity)
+                PendingChatInactiveOpacity = PendingChatActiveOpacity;
+            ChatDirty = true;
+        }
+
+        public void ApplyChatToPreferences()
+        {
+            SavedChatInactiveOpacity = PendingChatInactiveOpacity;
+            SavedChatActiveOpacity = PendingChatActiveOpacity;
+            SavedPreferences.ChatInactiveOpacity = SavedChatInactiveOpacity;
+            SavedPreferences.ChatActiveOpacity = SavedChatActiveOpacity;
+            PendingPreferences.ChatInactiveOpacity = SavedChatInactiveOpacity;
+            PendingPreferences.ChatActiveOpacity = SavedChatActiveOpacity;
+            for (var i = 0; i < 5; i++)
+            {
+                SavedChatFilters[i] = PendingChatFilters[i];
+                SavedPreferences.SetChatWindowFilter(i, SavedChatFilters[i]);
+                PendingPreferences.SetChatWindowFilter(i, SavedChatFilters[i]);
+            }
+            ChatDirty = false;
+        }
+
+        public void ResetChatOptions()
+        {
+            PendingChatInactiveOpacity = SavedChatInactiveOpacity;
+            PendingChatActiveOpacity = SavedChatActiveOpacity;
+            for (var i = 0; i < 5; i++)
+                PendingChatFilters[i] = SavedChatFilters[i];
+            ChatDirty = false;
+        }
+
+        public void RestoreChatDefaults()
+        {
+            PendingChatInactiveOpacity = 0.45f;
+            PendingChatActiveOpacity = 0.85f;
+            ulong[] defaults = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
+            for (var i = 0; i < 5; i++)
+                PendingChatFilters[i] = defaults[i];
+            ChatDirty = true;
+        }
+
+        public void ApplyConfigToPreferences()
+        {
+            SavedPreferences.StereoSound = PendingPreferences.StereoSound;
+            SavedPreferences.EffectSoundEnabled = PendingPreferences.EffectSoundEnabled;
+            SavedPreferences.EffectSoundVolume = PendingPreferences.EffectSoundVolume;
+            SavedPreferences.AmbientSoundEnabled = PendingPreferences.AmbientSoundEnabled;
+            SavedPreferences.AmbientSoundVolume = PendingPreferences.AmbientSoundVolume;
+            SavedPreferences.InterfaceSoundEnabled = PendingPreferences.InterfaceSoundEnabled;
+            SavedPreferences.InterfaceSoundVolume = PendingPreferences.InterfaceSoundVolume;
+            SavedPreferences.PlaySoundOnlyWhenActive = PendingPreferences.PlaySoundOnlyWhenActive;
+            SavedPreferences.CameraStiffness = PendingPreferences.CameraStiffness;
+            SavedPreferences.CameraAdjustmentSpeed = PendingPreferences.CameraAdjustmentSpeed;
+            SavedPreferences.AlignCameraToSlope = PendingPreferences.AlignCameraToSlope;
+            SavedPreferences.FieldOfView = PendingPreferences.FieldOfView;
+            SavedPreferences.LandscapeDrawDistance = PendingPreferences.LandscapeDrawDistance;
+            SavedPreferences.TextureFiltering = PendingPreferences.TextureFiltering;
+            SavedPreferences.LandscapeDetailTextures = PendingPreferences.LandscapeDetailTextures;
+            SavedPreferences.BuildingDetailTextures = PendingPreferences.BuildingDetailTextures;
+            SavedPreferences.BorderlessWindow = PendingPreferences.BorderlessWindow;
+            SavedPreferences.TurnWithTheMouse = PendingPreferences.TurnWithTheMouse;
+            SavedPreferences.InvertMouseY = PendingPreferences.InvertMouseY;
+            SavedPreferences.MouseLookSensitivity = PendingPreferences.MouseLookSensitivity;
+            SavedPreferences.ShowTooltips = PendingPreferences.ShowTooltips;
+            SavedPreferences.TooltipDelay = PendingPreferences.TooltipDelay;
+            ConfigDirty = false;
+        }
+
+        public void ResetConfigOptions()
+        {
+            PendingPreferences = ClientPreferencesStore.Parse(SavedPreferences.Serialize().Split('\n'));
+            ConfigDirty = false;
+        }
+
+        public void RestoreConfigDefaults()
+        {
+            PendingPreferences.ResetConfigDefaults();
+            ConfigDirty = true;
+        }
+    }
+
+    public sealed class HudKeyBindingEntry
+    {
+        public int Category { get; init; }
+        public string ActionKey { get; init; } = string.Empty;
+        public string Label { get; init; } = string.Empty;
+        public string DefaultBind1 { get; init; } = string.Empty;
+        public string DefaultBind2 { get; init; } = string.Empty;
+        public string DefaultBind3 { get; init; } = string.Empty;
+        public string[] Binds { get; } = new string[3];
+        public string[] SavedBinds { get; } = new string[3];
+    }
+
+    public sealed class HudKeyboardState
+    {
+        public bool IsOpen { get; set; }
+        public int ActiveCategory { get; set; }
+        public string KeymapFile { get; set; } = "ac.keymap";
+        public HudKeyBindingEntry AwaitingEntry { get; set; }
+        public int AwaitingSlot { get; set; } = -1;
+        public List<HudKeyBindingEntry> Entries { get; } = BuildDefaultEntries();
+
+        private static List<HudKeyBindingEntry> BuildDefaultEntries()
+        {
+            static HudKeyBindingEntry Make(int cat, string key, string label, string b1, string b2 = "", string b3 = "")
+            {
+                var e = new HudKeyBindingEntry { Category = cat, ActionKey = key, Label = label, DefaultBind1 = b1, DefaultBind2 = b2, DefaultBind3 = b3 };
+                e.Binds[0] = e.SavedBinds[0] = b1;
+                e.Binds[1] = e.SavedBinds[1] = b2;
+                e.Binds[2] = e.SavedBinds[2] = b3;
+                return e;
+            }
+
+            return new List<HudKeyBindingEntry>
+            {
+                // 0: Movement
+                Make(0, "MoveForward", "Move Forward", "W", "Up"),
+                Make(0, "MoveBackward", "Move Backward", "S", "Down"),
+                Make(0, "TurnLeft", "Turn Left", "A", "Left"),
+                Make(0, "TurnRight", "Turn Right", "D", "Right"),
+                Make(0, "SidestepLeft", "Sidestep Left", "Z", "Q"),
+                Make(0, "SidestepRight", "Sidestep Right", "C", "E"),
+                Make(0, "Jump", "Jump", "Space"),
+                Make(0, "ToggleRun", "Walk / Run", "Shift"),
+                Make(0, "AutoRun", "Auto-Run", "NumLock"),
+                // 1: Camera
+                Make(1, "CameraZoomIn", "Zoom In", "Num8"),
+                Make(1, "CameraZoomOut", "Zoom Out", "Num2"),
+                Make(1, "CameraLeft", "Rotate Camera Left", "Num4"),
+                Make(1, "CameraRight", "Rotate Camera Right", "Num6"),
+                Make(1, "CameraFirstPerson", "First-Person View", "Num5"),
+                Make(1, "CameraCenter", "Reset Camera", "Num0"),
+                // 2: Combat
+                Make(2, "ToggleCombat", "Toggle Combat Mode", "`"),
+                Make(2, "AttackHigh", "High Attack", "1"),
+                Make(2, "AttackMedium", "Medium Attack", "2"),
+                Make(2, "AttackLow", "Low Attack", "3"),
+                Make(2, "NextEnemy", "Select Next Enemy", "Tab"),
+                Make(2, "ClosestEnemy", "Select Closest Enemy", "Backspace"),
+                // 3: UI
+                Make(3, "ToggleInventory", "Inventory Panel", "I"),
+                Make(3, "ToggleCharacter", "Character Panel", "P"),
+                Make(3, "ToggleSpellbook", "Spellbook Panel", "B"),
+                Make(3, "ToggleMap", "World Map Panel", "M"),
+                Make(3, "ToggleQuest", "Quest / Journal Panel", "J"),
+                Make(3, "ToggleSocial", "Social Panel", "L"),
+                Make(3, "ToggleOptions", "Options Panel", "O"),
+                Make(3, "Examine", "Examine Selection", "E"),
+                Make(3, "Screenshot", "Take Screenshot", "PrintScreen"),
+                // 4: Character
+                Make(4, "UseSelection", "Use Selected Item", "U"),
+                Make(4, "CastSpell", "Cast Selected Spell", "R"),
+                Make(4, "TargetSelf", "Select Self", "F1"),
+                // 5: Emotes
+                Make(5, "EmoteWave", "Wave", "/wave"),
+                Make(5, "EmoteBow", "Bow", "/bow"),
+                Make(5, "EmoteCheer", "Cheer", "/cheer"),
+                Make(5, "EmoteLaugh", "Laugh", "/laugh"),
+                Make(5, "EmoteSit", "Sit", "/sit"),
+                Make(5, "EmoteSalute", "Salute", "/salute")
+            };
+        }
+
+        public void LoadFromPreferences(ClientPreferencesStore prefs)
+        {
+            if (prefs == null)
+                return;
+            KeymapFile = prefs.KeymapFile;
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var e = Entries[i];
+                e.SavedBinds[0] = e.Binds[0] = prefs.GetKeyBinding(e.ActionKey, 0, e.DefaultBind1);
+                e.SavedBinds[1] = e.Binds[1] = prefs.GetKeyBinding(e.ActionKey, 1, e.DefaultBind2);
+                e.SavedBinds[2] = e.Binds[2] = prefs.GetKeyBinding(e.ActionKey, 2, e.DefaultBind3);
+            }
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
+        }
+
+        public void SaveToPreferences(ClientPreferencesStore prefs)
+        {
+            if (prefs == null)
+                return;
+            prefs.KeymapFile = KeymapFile;
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var e = Entries[i];
+                for (var s = 0; s < 3; s++)
+                {
+                    e.SavedBinds[s] = e.Binds[s];
+                    prefs.SetKeyBinding(e.ActionKey, s, e.Binds[s]);
+                }
+            }
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
+        }
+
+        public void Revert()
+        {
+            for (var i = 0; i < Entries.Count; i++)
+                for (var s = 0; s < 3; s++)
+                    Entries[i].Binds[s] = Entries[i].SavedBinds[s];
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
+        }
+
+        public void RestoreDefaults()
+        {
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var e = Entries[i];
+                e.Binds[0] = e.DefaultBind1;
+                e.Binds[1] = e.DefaultBind2;
+                e.Binds[2] = e.DefaultBind3;
+            }
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
+        }
+
+        public List<HudKeyBindingEntry> GetCategoryEntries(int category)
+        {
+            var result = new List<HudKeyBindingEntry>();
+            for (var i = 0; i < Entries.Count; i++)
+                if (Entries[i].Category == category)
+                    result.Add(Entries[i]);
+            return result;
+        }
+    }
 }

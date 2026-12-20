@@ -148,6 +148,8 @@ namespace Mag_ACClient
         private long lastContractCharacterVersion = -1;
         private double lastContractSyncTime = -10.0;
         private double lastMapSyncTime = -10.0;
+        private Vector3 lastFootstepOrigin;
+        private bool hasFootstepOrigin;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastInventorySyncTime = -10.0;
@@ -661,6 +663,8 @@ namespace Mag_ACClient
             lastContractCharacterVersion = -1;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;
+            hasFootstepOrigin = false;
+            ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -781,6 +785,8 @@ namespace Mag_ACClient
             lastContractCharacterVersion = -1;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;
+            hasFootstepOrigin = false;
+            ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -1029,6 +1035,20 @@ namespace Mag_ACClient
                         client.AbandonContract(contractId);
                 },
                 JournalChanged = () => hud?.Journal.SaveToFile(),
+                LeaveWorldRequested = () => BeginLogoff(currentContext),
+                QuitGameRequested = () => currentContext?.Close(),
+                CharacterOptionsApplied = (opt1, opt2) =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.SaveCharacterOptions(opt1, opt2);
+                },
+                ChatOptionsApplied = () => preferences?.Save(options.PreferencesPath),
+                ConfigOptionsApplied = () =>
+                {
+                    currentContext?.ApplyPreferences(preferences);
+                    preferences?.Save(options.PreferencesPath);
+                },
+                KeyboardBindingsSaved = () => preferences?.Save(options.PreferencesPath),
                 SpellbookFilterChanged = mask =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -1406,6 +1426,12 @@ namespace Mag_ACClient
                 hud.CharacterName = charName;
 
             hud.Journal.LoadFromFile(BuildJournalFilePath(charName));
+            if (preferences != null)
+            {
+                hud.Options.LoadPreferences(preferences);
+                hud.Keyboard.LoadFromPreferences(preferences);
+                ctx.ApplyPreferences(preferences);
+            }
 
             DrainInboundMessages(ctx);
             client.Motion.Tick();
@@ -1544,6 +1570,7 @@ namespace Mag_ACClient
             lastPlayerTeleportSeq = teleportSeq;
             lastPlayerForceSeq = forceSeq;
             playerBody.Teleport(pos.Cell, pos.Frame.Origin, pos.Frame.Orientation, grounded);
+            hasFootstepOrigin = false;
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             bridge.TryGetVisual(client.Objects.PlayerId, out var visual);
             if (visual != null)
@@ -2121,6 +2148,34 @@ namespace Mag_ACClient
             }
 
             hud.Contracts.CurrentClockSeconds = client.ElapsedSeconds;
+            hud.Options.SyncSavedCharacterOptions(client.Character.Options1, client.Character.Options2);
+            if (inPortalSpace)
+            {
+                ctx.StopAmbientAudio();
+                hasFootstepOrigin = false;
+            }
+            else
+            {
+                ctx.UpdateAmbientAudio(playerCellId, playerOrigin, lastFrameDt);
+                if (playerBodyInitialized && playerBody.OnWalkable)
+                    if (!hasFootstepOrigin)
+                    {
+                        lastFootstepOrigin = playerOrigin;
+                        hasFootstepOrigin = true;
+                    }
+                    else
+                    {
+                        var fdx = playerOrigin.X - lastFootstepOrigin.X;
+                        var fdy = playerOrigin.Y - lastFootstepOrigin.Y;
+                        if (fdx * fdx + fdy * fdy >= 1.65f * 1.65f)
+                        {
+                            lastFootstepOrigin = playerOrigin;
+                            var stId = player?.Physics.SoundTableId ?? 0u;
+                            if (stId != 0)
+                                ctx.PlayFootstep(stId, playerOrigin);
+                        }
+                    }
+            }
             if (charVer != lastContractCharacterVersion || now - lastContractSyncTime >= 0.5)
             {
                 lastContractCharacterVersion = charVer;
@@ -3010,6 +3065,15 @@ namespace Mag_ACClient
                 TryAutoSelectCombatTarget();
 
             lastSentAttackPower = power;
+            var attackSoundTable = client.Objects.Player?.Physics.SoundTableId ?? 0u;
+            if (attackSoundTable != 0)
+            {
+                var swingOrigin = playerBodyInitialized ? playerBody.WorldOrigin : Vector3.Zero;
+                var swingSound = mode == CombatMode.Missile
+                    ? Sound.Attack1
+                    : height == AttackHeight.High ? Sound.Attack1 : height == AttackHeight.Low ? Sound.Attack3 : Sound.Attack2;
+                currentContext?.PlayCombatSwing(attackSoundTable, swingSound, swingOrigin);
+            }
             var task = mode == CombatMode.Missile
                 ? client.Combat.FireMissileAsync(selectedTargetId, height, power)
                 : client.Combat.AttackAsync(selectedTargetId, height, power);

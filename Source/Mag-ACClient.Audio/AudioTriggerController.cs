@@ -56,12 +56,12 @@ namespace Mag_ACClient.Audio
             if (soundType == 0)
             {
                 if (tableOrWaveId != 0)
-                    backend.PlayWave(tableOrWaveId, 1f, null);
+                    backend.PlayWave(tableOrWaveId, 1f, null, AudioCategory.Interface);
                 return;
             }
 
             var table = tableOrWaveId != 0 ? tableOrWaveId : UiSoundTableId;
-            backend.PlaySoundTable(table, (Sound)soundType, null);
+            backend.PlaySoundTable(table, (Sound)soundType, null, AudioCategory.Interface);
         }
 
         public void PlayWaveAt(uint waveId, float volume, Vector3 worldPos) =>
@@ -85,9 +85,9 @@ namespace Mag_ACClient.Audio
                 backend.PlaySoundTable(soundTableId, attackSound, worldPos);
         }
 
-        public void PlayPortalEnter() => backend.PlaySoundTable(UiSoundTableId, Sound.UI_EnterPortal, null);
+        public void PlayPortalEnter() => backend.PlaySoundTable(UiSoundTableId, Sound.UI_EnterPortal, null, AudioCategory.Interface);
 
-        public void PlayPortalExit() => backend.PlaySoundTable(UiSoundTableId, Sound.UI_ExitPortal, null);
+        public void PlayPortalExit() => backend.PlaySoundTable(UiSoundTableId, Sound.UI_ExitPortal, null, AudioCategory.Interface);
 
         /// <summary>
         /// Retail CPlayerSystem::Handle_Admin__Environs (0x0055DE20): /environ 101..123 maps to UI_Roar..UI_Thunder6 (115, 116, 124 play nothing).
@@ -105,7 +105,7 @@ namespace Mag_ACClient.Audio
             if (!sound.HasValue)
                 return false;
 
-            backend.PlaySoundTable(UiSoundTableId, sound.Value, null);
+            backend.PlaySoundTable(UiSoundTableId, sound.Value, null, AudioCategory.Interface);
             return true;
         }
     }

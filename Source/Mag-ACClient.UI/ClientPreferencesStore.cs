@@ -76,6 +76,195 @@ namespace Mag_ACClient.UI
             set => SetBool("Chat", "ShowTimestamps", value);
         }
 
+        public bool StereoSound
+        {
+            get => !string.Equals(GetString("Sound", "SoundFeatures", "Stereo"), "Mono", StringComparison.OrdinalIgnoreCase);
+            set => SetString("Sound", "SoundFeatures", value ? "Stereo" : "Mono");
+        }
+
+        // Retail UserPreferences.ini binds SoundDisabled/AmbientSoundDisabled/InterfaceSoundDisabled to enabled=True.
+        public bool EffectSoundEnabled
+        {
+            get => GetBool("Sound", "SoundDisabled", true);
+            set => SetBool("Sound", "SoundDisabled", value);
+        }
+
+        public float EffectSoundVolume
+        {
+            get => Math.Clamp(GetFloat("Sound", "SoundVolume", 1.0f), 0f, 1f);
+            set => SetFloat("Sound", "SoundVolume", Math.Clamp(value, 0f, 1f));
+        }
+
+        public bool AmbientSoundEnabled
+        {
+            get => GetBool("Sound", "AmbientSoundDisabled", true);
+            set => SetBool("Sound", "AmbientSoundDisabled", value);
+        }
+
+        public float AmbientSoundVolume
+        {
+            get => Math.Clamp(GetFloat("Sound", "AmbientSoundVolume", 1.0f), 0f, 1f);
+            set => SetFloat("Sound", "AmbientSoundVolume", Math.Clamp(value, 0f, 1f));
+        }
+
+        public bool InterfaceSoundEnabled
+        {
+            get => GetBool("Sound", "InterfaceSoundDisabled", true);
+            set => SetBool("Sound", "InterfaceSoundDisabled", value);
+        }
+
+        public float InterfaceSoundVolume
+        {
+            get => Math.Clamp(GetFloat("Sound", "InterfaceSoundVolume", 1.0f), 0f, 1f);
+            set => SetFloat("Sound", "InterfaceSoundVolume", Math.Clamp(value, 0f, 1f));
+        }
+
+        public bool PlaySoundOnlyWhenActive
+        {
+            get => GetBool("Sound", "PlaySoundOnlyWhenActive", true);
+            set => SetBool("Sound", "PlaySoundOnlyWhenActive", value);
+        }
+
+        public float CameraStiffness
+        {
+            get => Math.Clamp(GetFloat("Camera", "Stiffness", 0.45f), 0f, 1f);
+            set => SetFloat("Camera", "Stiffness", Math.Clamp(value, 0f, 1f));
+        }
+
+        public float CameraAdjustmentSpeed
+        {
+            get => Math.Clamp(GetFloat("Camera", "AdjustmentSpeed", 40f), 5f, 100f);
+            set => SetFloat("Camera", "AdjustmentSpeed", Math.Clamp(value, 5f, 100f));
+        }
+
+        public bool AlignCameraToSlope
+        {
+            get => GetBool("Camera", "AlignToSlope", true);
+            set => SetBool("Camera", "AlignToSlope", value);
+        }
+
+        public float MouseLookSensitivity
+        {
+            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.05f, 2f);
+            set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.05f, 2f));
+        }
+
+        public string KeymapFile
+        {
+            get => GetString("Input", "KeymapFile", "ac.keymap");
+            set => SetString("Input", "KeymapFile", string.IsNullOrWhiteSpace(value) ? "ac.keymap" : value);
+        }
+
+        public int LandscapeDrawDistance
+        {
+            get
+            {
+                var raw = GetString("Render", "LandscapeDrawDistance", null);
+                if (string.IsNullOrWhiteSpace(raw))
+                    return 8;
+                if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) && float.IsFinite(f))
+                    return Math.Clamp((int)MathF.Round(f), 2, 12);
+                return raw.Trim().ToLowerInvariant() switch
+                {
+                    "verylow" => 2,
+                    "low" => 4,
+                    "medium" => 6,
+                    "high" => 8,
+                    "veryhigh" => 10,
+                    "extreme" => 12,
+                    _ => 8
+                };
+            }
+            set => SetString("Render", "LandscapeDrawDistance", Math.Clamp(value, 2, 12).ToString(CultureInfo.InvariantCulture));
+        }
+
+        public bool LandscapeDetailTextures
+        {
+            get => GetBool("Render", "LandscapeDetailTextures", true);
+            set => SetBool("Render", "LandscapeDetailTextures", value);
+        }
+
+        public bool BuildingDetailTextures
+        {
+            get => GetBool("Render", "BuildingDetailTextures", true);
+            set => SetBool("Render", "BuildingDetailTextures", value);
+        }
+
+        public string TextureFiltering
+        {
+            get => GetString("Render", "TextureFiltering", "Trilinear");
+            set => SetString("Render", "TextureFiltering", string.IsNullOrWhiteSpace(value) ? "Trilinear" : value);
+        }
+
+        public float ChatInactiveOpacity
+        {
+            get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.45f), 0f, 1f);
+            set => SetFloat("Chat", "InactiveOpacity", Math.Clamp(value, 0f, 1f));
+        }
+
+        public float ChatActiveOpacity
+        {
+            get => Math.Clamp(GetFloat("Chat", "ActiveOpacity", 0.85f), 0f, 1f);
+            set => SetFloat("Chat", "ActiveOpacity", Math.Clamp(value, 0f, 1f));
+        }
+
+        public ulong GetChatWindowFilter(int windowIndex, ulong defaultMask)
+        {
+            var raw = GetString("Chat", $"Window{windowIndex}Mask", null);
+            if (!string.IsNullOrWhiteSpace(raw) && ulong.TryParse(raw, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var mask))
+                return mask;
+            return defaultMask;
+        }
+
+        public void SetChatWindowFilter(int windowIndex, ulong mask) =>
+            SetString("Chat", $"Window{windowIndex}Mask", mask.ToString("X16", CultureInfo.InvariantCulture));
+
+        public string GetKeyBinding(string actionKey, int slot, string defaultBinding) =>
+            GetString("Keymap", $"{actionKey}_{slot}", defaultBinding);
+
+        public void SetKeyBinding(string actionKey, int slot, string binding) =>
+            SetString("Keymap", $"{actionKey}_{slot}", binding ?? string.Empty);
+
+        /// <summary>
+        /// Retail gmConfigUI::SetMouseTurningDefaults preset.
+        /// </summary>
+        public void ApplyMouseTurningDefaults()
+        {
+            CameraStiffness = 0.95f;
+            CameraAdjustmentSpeed = 50f;
+            MouseLookSensitivity = 0.7f;
+            AlignCameraToSlope = false;
+            InvertMouseY = true;
+            TurnWithTheMouse = true;
+        }
+
+        public void ResetConfigDefaults()
+        {
+            StereoSound = true;
+            EffectSoundEnabled = true;
+            EffectSoundVolume = 1.0f;
+            AmbientSoundEnabled = true;
+            AmbientSoundVolume = 1.0f;
+            InterfaceSoundEnabled = true;
+            InterfaceSoundVolume = 1.0f;
+            PlaySoundOnlyWhenActive = true;
+            CameraStiffness = 0.45f;
+            CameraAdjustmentSpeed = 40f;
+            AlignCameraToSlope = true;
+            FieldOfView = 90f;
+            LandscapeDrawDistance = 8;
+            LandscapeDetailTextures = true;
+            BuildingDetailTextures = true;
+            TextureFiltering = "Trilinear";
+            MouseLookSensitivity = 0.55f;
+            InvertMouseY = false;
+            TurnWithTheMouse = false;
+            RunByDefault = true;
+            ShowTooltips = true;
+            TooltipDelay = 0.25f;
+            BorderlessWindow = false;
+        }
+
         public (int X, int Y)? GetPanelPosition(string panelKey)
         {
             var raw = GetString("UI", panelKey + "Pos", null);
