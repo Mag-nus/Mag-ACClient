@@ -26,6 +26,7 @@ using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -414,8 +415,15 @@ namespace Mag_ACClient
                                     hud?.ApplyBookPageDeleted(delPage.BookId, delPage.Page, delPage.Success);
                                 break;
                             default:
-                                if (data.Length > 16 && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12)) == TreasureMapState.GameEventId)
-                                    hud?.ApplyTreasureMapEvent(data.Slice(16));
+                                if (data.Length >= 16)
+                                {
+                                    var customEventId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
+                                    var payload = data.Slice(16);
+                                    if (!ModManager.DispatchCustomGameEvent(customEventId, payload, hud, client)
+                                        && data.Length > 16
+                                        && customEventId == TreasureMapState.GameEventId)
+                                        hud?.ApplyTreasureMapEvent(payload);
+                                }
                                 break;
                         }
                         break;

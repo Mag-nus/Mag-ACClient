@@ -26,6 +26,7 @@ using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -1229,6 +1230,7 @@ namespace Mag_ACClient
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
             UpdateTargetIndicator(ctx);
             UpdateLiveCursor(ctx);
+            ModManager.DispatchFrameUpdate(dt, ctx, hud, client);
 
             if (!screenshotRequested && options.ScreenshotAfterSeconds is double waitSec && !string.IsNullOrEmpty(options.ScreenshotAfterPath) && inWorldSeconds >= waitSec)
             {

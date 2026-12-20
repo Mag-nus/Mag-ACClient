@@ -2902,6 +2902,9 @@ namespace Mag_ACClient.UI
             return null;
         }
 
+        public Action<HudController> CustomSync { get; set; }
+        public Action<UiDrawList, UiFont, UiRect> CustomOverlayDraw { get; set; }
+
         public void Layout(int width, int height)
         {
             viewportWidth = Math.Max(1, width);
@@ -2950,6 +2953,7 @@ namespace Mag_ACClient.UI
             root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
             var overlayFont = ResolveFontCached(DefaultFontId);
+            CustomOverlayDraw?.Invoke(list, overlayFont, fullClip);
             DrawScreenNotices(list, overlayFont, fullClip);
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
@@ -3309,6 +3313,7 @@ namespace Mag_ACClient.UI
 
             SyncExamineElements();
             SyncTradeElements();
+            CustomSync?.Invoke(this);
         }
 
         private uint ResolveIcon(ItemIconSpec spec) =>

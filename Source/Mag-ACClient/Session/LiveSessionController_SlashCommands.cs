@@ -26,6 +26,7 @@ using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -156,9 +157,65 @@ namespace Mag_ACClient
                 case "end":
                     return HandleEnduranceSlashCommand(controller);
 
+                case "mods":
+                case "mod":
+                    return HandleModsSlashCommand(controller, parts);
+
                 default:
-                    return false;
+                    return ModManager.TryDispatchCommand(cmd, parts, controller, client);
             }
+        }
+
+        private static bool HandleModsSlashCommand(HudController controller, string[] parts)
+        {
+            var sysColor = ChatManager.GetChannelColor(ChatMessageType.System);
+            var sub = parts.Length >= 2 ? parts[1].ToLowerInvariant() : "list";
+            switch (sub)
+            {
+                case "list":
+                    if (ModManager.ModsDisabled)
+                        controller.AddChatMessage("Mods are disabled (--no-mods).", sysColor, ChatMessageType.System);
+                    else if (ModManager.Mods.Count == 0)
+                        controller.AddChatMessage($"No mods loaded from {ModManager.ModPath}.", sysColor, ChatMessageType.System);
+                    else
+                    {
+                        controller.AddChatMessage($"Loaded mods ({ModManager.Mods.Count}):", sysColor, ChatMessageType.System);
+                        for (var i = 0; i < ModManager.Mods.Count; i++)
+                        {
+                            var m = ModManager.Mods[i];
+                            controller.AddChatMessage($"  {m.Meta.Name} v{m.Meta.Version} [{m.Status}] (prio={m.Meta.Priority})", sysColor, ChatMessageType.System);
+                        }
+                    }
+                    return true;
+
+                case "reload":
+                    ModManager.ReloadAll();
+                    controller.AddChatMessage($"Reloaded mods ({ModManager.Mods.Count} discovered).", sysColor, ChatMessageType.System);
+                    return true;
+
+                case "enable":
+                    if (parts.Length >= 3)
+                    {
+                        var name = string.Join(' ', parts, 2, parts.Length - 2);
+                        var ok = ModManager.EnableMod(name);
+                        controller.AddChatMessage(ok ? $"Enabled mod '{name}'." : $"Failed to enable mod '{name}'.", sysColor, ChatMessageType.System);
+                        return true;
+                    }
+                    break;
+
+                case "disable":
+                    if (parts.Length >= 3)
+                    {
+                        var name = string.Join(' ', parts, 2, parts.Length - 2);
+                        var ok = ModManager.DisableMod(name);
+                        controller.AddChatMessage(ok ? $"Disabled mod '{name}'." : $"Mod '{name}' not found.", sysColor, ChatMessageType.System);
+                        return true;
+                    }
+                    break;
+            }
+
+            controller.AddChatMessage("Usage: @mods [list | reload | enable <name> | disable <name>]", sysColor, ChatMessageType.System);
+            return true;
         }
 
         private bool HandleDieSlashCommand(HudController controller, string[] parts)

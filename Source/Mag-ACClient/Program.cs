@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Numerics;
@@ -9,6 +10,7 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -64,19 +66,33 @@ namespace Mag_ACClient
             string uiOutDir = null;
             int liveBridgePort = 0;
             bool? headlessWindow = null;
+            string modsDir = null;
+            var modsDisabled = false;
+            var enableMods = new List<string>();
+            var disableMods = new List<string>();
             var options = new GameWindowOptions();
 
-            if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
+            if (args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--preset retail|customdm] [--size WxH] [--radius 8] [--ui-script path] [--ui-out dir] [--headless on|off]");
-                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--size WxH] [--radius 8] [--mods on|off] [--mods-dir folder] [--enable-mod name] [--disable-mod name] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--mods on|off] [--mods-dir folder] [--ui-script path] [--ui-out dir] [--headless on|off]");
                 return 0;
             }
 
-            for (var i = 0; i < args.Length; i += 2)
+            for (var i = 0; i < args.Length; )
             {
+                if (args[i] == "--no-mods")
+                {
+                    modsDisabled = true;
+                    i++;
+                    continue;
+                }
+                if (i + 1 >= args.Length)
+                    throw new ArgumentException("Missing value for option " + args[i]);
+                var flag = args[i];
                 var value = args[i + 1];
-                switch (args[i])
+                i += 2;
+                switch (flag)
                 {
                     case "--dats":
                         dats = value;
@@ -264,8 +280,22 @@ namespace Mag_ACClient
                     case "--headless":
                         headlessWindow = value == "on";
                         break;
+                    case "--mods":
+                        modsDisabled = value.Equals("off", StringComparison.OrdinalIgnoreCase);
+                        break;
+                    case "--mods-dir":
+                        modsDir = value;
+                        break;
+                    case "--enable-mod":
+                        foreach (var m in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            enableMods.Add(m);
+                        break;
+                    case "--disable-mod":
+                        foreach (var m in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                            disableMods.Add(m);
+                        break;
                     default:
-                        throw new ArgumentException("Unknown option " + args[i]);
+                        throw new ArgumentException("Unknown option " + flag);
                 }
             }
 
@@ -287,6 +317,7 @@ namespace Mag_ACClient
             DatManager.PortalDat?.ReleaseDirectoryTree();
             DatManager.HighResDat?.ReleaseDirectoryTree();
             DatManager.LanguageDat?.ReleaseDirectoryTree();
+            ModManager.Initialize(modsDir, modsDisabled, enableMods, disableMods);
 
             if (!string.IsNullOrEmpty(host) || !string.IsNullOrEmpty(account))
             {
@@ -338,6 +369,7 @@ namespace Mag_ACClient
                 finally
                 {
                     liveBridge?.Dispose();
+                    ModManager.Shutdown();
                 }
                 return uiRunner != null ? uiRunner.ExitCode : 0;
             }
@@ -546,6 +578,7 @@ namespace Mag_ACClient
             finally
             {
                 offlineBridge?.Dispose();
+                ModManager.Shutdown();
             }
             return offlineRunner != null ? offlineRunner.ExitCode : 0;
         }

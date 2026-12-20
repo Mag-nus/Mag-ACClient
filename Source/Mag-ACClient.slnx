@@ -37,4 +37,7 @@
   <Project Path="Mag-ACClient/Mag-ACClient.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="Mag-ACClient.Mods.Tests/Mag-ACClient.Mods.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
 </Solution>

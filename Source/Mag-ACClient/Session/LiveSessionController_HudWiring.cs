@@ -26,6 +26,7 @@ using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.Render;
 using Mag_ACClient.UI;
@@ -547,6 +548,8 @@ namespace Mag_ACClient
                 controller.LockUiChanged = SaveCurrentPreferences;
                 controller.LayoutChanged = SaveCurrentPreferences;
             }
+            controller.CustomSync = ModManager.DispatchHudSync;
+            controller.CustomOverlayDraw = ModManager.DispatchHudOverlay;
             return controller;
         }
 
