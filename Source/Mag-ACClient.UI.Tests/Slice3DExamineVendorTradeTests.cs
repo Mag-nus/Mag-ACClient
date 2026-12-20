@@ -483,6 +483,7 @@ namespace Mag_ACClient.UI.Tests
             // 1. Vendor stock double-click buys immediately; Buy/Sell basket double-click removes with retail chat message; Close button 0x100000D6 is clickable through Type=8 tab container 0x100000B8.
             hud.Vendor.VendorId = 0x70005678u;
             hud.Vendor.VendorName = "Renald";
+            hud.Vendor.PlayerPyreals = 1000;
             hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", UnitValue = 100, StackSize = 1, StockAmount = 5 });
             hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, MaxCount = 10 });
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
@@ -719,7 +720,7 @@ namespace Mag_ACClient.UI.Tests
             var bookMenu = hud.FindElement(0x10000470u);
             hud.HandleMouseDown(bookMenu.Bounds.X + 12, bookMenu.Bounds.Y + 6);
             Assert.IsTrue(hud.HasOpenDropdown);
-            var popupH = 3 * 18 + 2;
+            var popupH = 8 * 18 + 2;
             var popupTop = bookMenu.Bounds.Bottom + popupH <= 720 ? bookMenu.Bounds.Bottom : Math.Max(0, bookMenu.Bounds.Y - popupH);
             // Click row 2 (Page 3).
             hud.HandleMouseDown(bookMenu.Bounds.X + 12, popupTop + 1 + 2 * 18 + 9);
@@ -767,6 +768,80 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Repeat Attacks", hud.FindElement(0x10000053u).Text);
             Assert.AreEqual("Auto Target", hud.FindElement(0x10000054u).Text);
             Assert.AreEqual("Keep in View", hud.FindElement(0x10000055u).Text);
+        }
+
+        [TestMethod]
+        public void Pass5_SlumlordTradeNotesBookMultiAuthorEorExamineAndPanelRestore_MatchRetail()
+        {
+            // 1. Slumlord Trade Note (MMD 20630 = 250,000 pyreals) satisfies Coinstack (273) payment requirements.
+            var slumlord = new HudSlumlordState();
+            slumlord.Open(
+                slumlordId: 0x70001000u,
+                dwellingId: 100,
+                ownerId: 0,
+                ownerName: null,
+                houseTypeId: 1,
+                minLevel: 0,
+                maxLevel: 0,
+                minAllegianceRank: 0,
+                maxAllegianceRank: 0,
+                maintenanceFree: false,
+                buyPayments: new[] { new HudHousePaymentEntry(500000, 0, HudSlumlordState.CoinstackWcid, "Pyreal", "Pyreals") },
+                rentPayments: Array.Empty<HudHousePaymentEntry>());
+            Assert.IsFalse(slumlord.IsBuyEnabled());
+            Assert.IsTrue(slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x80001001u, WeenieClassId = 20630u, StackCount = 2, Name = "Trade Note (250,000)" }));
+            Assert.IsTrue(slumlord.IsBuyEnabled(), "2x MMDs (500,000 pyreals) must satisfy a 500,000 pyreal purchase.");
+            Assert.IsFalse(slumlord.TryStageItem(new HudItemEntry { ObjectId = 0x80001002u, WeenieClassId = 20630u, StackCount = 1, Name = "Extra MMD" }), "Overpaying with another Trade Note must be rejected.");
+
+            // 2. Book multi-author CanAddPage: allows adding a page after another author's page, blocks only on blank self-authored last page.
+            var book = new BookState { BookId = 0x80002000u, MaxPages = 5, PlayerId = 100u };
+            book.Pages.Add(new BookPageEntry { AuthorId = 200u, AuthorName = "Other", Text = "Hello guestbook", Loaded = true });
+            book.CurrentPageIndex = 0;
+            book.EditText = "Hello guestbook";
+            Assert.IsFalse(book.CanEditCurrentPage);
+            Assert.IsTrue(book.CanAddPage, "Guestbooks must allow adding a new page when the last page was written by another player.");
+
+            book.Pages.Add(new BookPageEntry { AuthorId = 100u, AuthorName = "Me", Text = string.Empty, Loaded = true });
+            book.CurrentPageIndex = 1;
+            book.EditText = string.Empty;
+            Assert.IsFalse(book.CanAddPage, "Blank self-authored last page must not allow adding another blank page.");
+
+            // 3. EoR 11.6096 Item Examine: Gear Ratings + Vitality, ImbuedEffect vs Cleaving floats, Caster ElementalDamageMod %, Spells vs Enchantments, Mana Stone.
+            var item = new AppraisalData
+            {
+                Name = "Legendary Wand",
+                ImbuedEffect = ImbuedEffectType.CriticalStrike | ImbuedEffectType.FireRending | ImbuedEffectType.IgnoreSomeMagicProjectileDamage,
+                HasCrushingBlow = true,
+                ElementalDamageBonus = 1.15,
+                SpellDamageType = DamageType.Fire,
+                GearVitality = 10,
+                ManaStoneStoredMana = 12345,
+                ManaStoneEfficiency = 0.75,
+                ManaStoneDestroyChance = 0.2
+            };
+            item.GearRatings.Add("Dam 3");
+            item.GearRatings.Add("Overpower% 5");
+            item.GearRatings.Add("PK Dam 2");
+            item.Spells.Add("Flame Bolt VII");
+            item.Enchantments.Add("Spirit Drinker VII");
+            var formatted = ItemAppraisalFormatter.Format(item);
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Ratings: Dam 3, Overpower% 5, PK Dam 2."));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "This item adds 10 Vitality."));
+            Assert.IsTrue(formatted.Exists(l => l.Text.Contains("Critical Strike") && l.Text.Contains("Fire Rending") && l.Text.Contains("Magic Absorbing") && l.Text.Contains("Crushing Blow")));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Elemental Damage Bonus (Fire): +15%"));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Spells: Flame Bolt VII"));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Enchantments: Spirit Drinker VII"));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Stored Mana: 12,345"));
+
+            // 4. Panel dock restores previously shown primary panel when closing a transient panel (Book/Vitae/Buffs).
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Inventory);
+            hud.SelectTab(HudPanelTab.Vitae);
+            Assert.AreEqual(HudPanelTab.Vitae, hud.ActiveTab);
+            hud.CloseDockOrRestorePrevious();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Inventory, hud.ActiveTab);
         }
     }
 }

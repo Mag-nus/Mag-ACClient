@@ -261,6 +261,7 @@ namespace Mag_ACClient.UI
         private const uint TabMapId = 0x1000019Au;
         private const uint TabOptionsId = 0x1000019Bu;
         private const uint TabInventoryId = 0x100001B1u;
+        private const uint ToolbarUseBtnId = 0x1000019Du;
         private const uint ToolbarExamineBtnId = 0x100001A5u;
         private const uint ToolbarStancePeaceId = 0x10000192u;
         private const uint ToolbarStanceMeleeId = 0x10000193u;
@@ -1308,6 +1309,7 @@ namespace Mag_ACClient.UI
         public double ServerClockSeconds { get; set; }
         public float RadarRangeMeters { get; set; } = 75f;
         public bool RadarIndoor { get; set; }
+        public bool RadarBlank { get; set; }
         public bool ShowRadarCoords { get; set; } = true;
         public Action<uint> AbandonContractRequested { get; set; }
         public Action JournalChanged { get; set; }
@@ -1341,6 +1343,9 @@ namespace Mag_ACClient.UI
         public bool IsDraggingSpell => activeSpellDrag.HasValue;
         public Action<string> ChatSubmitted { get; set; }
         public Action ExamineTargetRequested { get; set; }
+        public Action UseSelectedRequested { get; set; }
+        public bool TargetHasHealthBar { get; set; }
+        public int? MissileAmmoCount { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
         public Action<HudItemEntry> ItemRightClicked { get; set; }
         public Action<HudItemEntry> ItemActivated { get; set; }
@@ -1669,6 +1674,13 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabMapId, HudPanelTab.Map);
                 BindTabClick(toolbar, TabOptionsId, HudPanelTab.Options);
                 BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
+                var useBtn = toolbar.FindById(ToolbarUseBtnId);
+                if (useBtn != null)
+                {
+                    if (string.IsNullOrEmpty(useBtn.TooltipText))
+                        useBtn.TooltipText = "Use Selected";
+                    useBtn.Clicked = _ => UseSelectedRequested?.Invoke();
+                }
                 var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
                 if (examineBtn != null)
                 {
@@ -2658,10 +2670,45 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private HudPanelTab? previouslyShownPanelTab;
+        private int lastActiveEnvPanel;
+
+        private static bool IsTransientDockTab(HudPanelTab tab) =>
+            tab is HudPanelTab.Book or HudPanelTab.Vitae or HudPanelTab.Buffs or HudPanelTab.Debuffs or HudPanelTab.CharacterInfo;
+
+        public void CloseDockOrRestorePrevious()
+        {
+            if (ActiveTab == HudPanelTab.Book)
+            {
+                CommitBookPageIfDirty();
+                Book.Clear();
+            }
+
+            if (IsTransientDockTab(ActiveTab) && previouslyShownPanelTab is HudPanelTab prev && prev != ActiveTab)
+            {
+                previouslyShownPanelTab = null;
+                ShowPanelsDock = true;
+                SelectTab(prev);
+                return;
+            }
+
+            previouslyShownPanelTab = null;
+            ShowPanelsDock = false;
+        }
+
         public void SelectTab(HudPanelTab tab)
         {
             if (ActiveTab == HudPanelTab.Book && tab != HudPanelTab.Book)
+            {
                 CommitBookPageIfDirty();
+                Book.Clear();
+            }
+
+            // Retail gmPanelUI remembers the previous non-transient panel when a transient panel opens over it.
+            if (ShowPanelsDock && IsTransientDockTab(tab) && !IsTransientDockTab(ActiveTab))
+                previouslyShownPanelTab = ActiveTab;
+            else if (!IsTransientDockTab(tab))
+                previouslyShownPanelTab = null;
 
             ActiveTab = tab;
             if (panelsBody != null)
@@ -2731,10 +2778,11 @@ namespace Mag_ACClient.UI
                 return;
             }
             while (Book.Pages.Count <= pageIndex)
-                Book.Pages.Add(new BookPageEntry { AuthorId = Book.PlayerId, Loaded = true, Text = string.Empty });
+                Book.Pages.Add(new BookPageEntry { AuthorId = Book.PlayerId, AuthorName = CharacterName ?? string.Empty, Loaded = true, Text = string.Empty });
             Book.CurrentPageIndex = pageIndex;
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
+            Book.IsCurrentPageNewlyAddedBlank = string.IsNullOrWhiteSpace(Book.EditText);
             bookTextScroll = 0;
         }
 
@@ -2785,16 +2833,23 @@ namespace Mag_ACClient.UI
 
         public void JumpToBookPage(int pageIndex)
         {
-            if (!Book.IsOpen || pageIndex < 0 || pageIndex >= Book.Pages.Count)
+            if (!Book.IsOpen || pageIndex < 0)
                 return;
 
             var deletedCurrent = CommitBookPageIfDirty();
+            if (pageIndex >= Book.Pages.Count)
+            {
+                if (Book.CanAddPage)
+                    BookPageAddRequested?.Invoke(Book.BookId);
+                return;
+            }
             if (deletedCurrent && pageIndex >= Book.Pages.Count)
                 pageIndex = Math.Max(0, Book.Pages.Count - 1);
 
             Book.CurrentPageIndex = pageIndex;
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
+            Book.IsCurrentPageNewlyAddedBlank = false;
             bookTextScroll = 0;
             if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
                 BookPageRequested?.Invoke(Book.BookId, pageIndex);
@@ -2811,14 +2866,20 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var entries = new List<DropdownEntry>(Math.Max(1, Book.Pages.Count));
-            for (var i = 0; i < Book.Pages.Count; i++)
+            var maxEntries = Math.Max(Book.Pages.Count, Book.MaxPages);
+            var entries = new List<DropdownEntry>(Math.Max(1, maxEntries));
+            for (var i = 0; i < maxEntries; i++)
             {
-                var p = Book.Pages[i];
-                var secondary = !p.IgnoreAuthor && !string.IsNullOrWhiteSpace(p.AuthorName)
-                    ? $"- {p.AuthorName}"
-                    : p.Loaded && string.IsNullOrWhiteSpace(p.Text) ? "(blank)" : string.Empty;
-                entries.Add(new DropdownEntry($"Page {i + 1}", secondary, i, i == Book.CurrentPageIndex));
+                if (i < Book.Pages.Count)
+                {
+                    var p = Book.Pages[i];
+                    var secondary = !p.IgnoreAuthor && !string.IsNullOrWhiteSpace(p.AuthorName)
+                        ? $"- {p.AuthorName}"
+                        : p.Loaded && string.IsNullOrWhiteSpace(p.Text) ? "(blank)" : string.Empty;
+                    entries.Add(new DropdownEntry($"Page {i + 1}", secondary, i, i == Book.CurrentPageIndex));
+                }
+                else
+                    entries.Add(new DropdownEntry($"Page {i + 1}", "(blank)", i, false));
             }
             if (entries.Count == 0)
                 entries.Add(new DropdownEntry("Page 1", "(blank)", 0, true));
@@ -2942,6 +3003,32 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        private static bool TryHitTradeListItem(UiElement listEl, IReadOnlyList<HudItemEntry> items, int x, int y, out HudItemEntry hit)
+        {
+            hit = null;
+            if (listEl == null || !listEl.Visible || !listEl.Bounds.Contains(x, y) || items == null || items.Count == 0)
+                return false;
+
+            if (listEl.Children.Count > 0)
+            {
+                for (var i = 0; i < listEl.Children.Count && i < items.Count; i++)
+                    if (listEl.Children[i].Visible && listEl.Children[i].Bounds.Contains(x, y))
+                    {
+                        hit = items[i];
+                        return true;
+                    }
+                return false;
+            }
+
+            var idx = (x - listEl.Bounds.X) / 34;
+            if (idx >= 0 && idx < items.Count)
+            {
+                hit = items[idx];
+                return true;
+            }
+            return false;
+        }
+
         private static bool HitSlotOrRect(UiElement slot, UiRect fallbackRect, int x, int y, out UiRect rect)
         {
             if (slot != null)
@@ -2955,12 +3042,25 @@ namespace Mag_ACClient.UI
 
         public bool CommitBookPageIfDirty()
         {
-            if (!Book.IsOpen || !Book.Dirty || !Book.CanEditCurrentPage)
+            if (!Book.IsOpen || !Book.CanEditCurrentPage)
                 return false;
 
             var page = Book.CurrentPage;
-            Book.Dirty = false;
             var text = Book.EditText ?? string.Empty;
+            if (!Book.Dirty)
+            {
+                // Retail gmBookUI::CloseCurPage deletes untouched newly-added blank pages authored by the player.
+                if (Book.IsCurrentPageNewlyAddedBlank && string.IsNullOrWhiteSpace(text) && page.AuthorId == Book.PlayerId)
+                {
+                    Book.IsCurrentPageNewlyAddedBlank = false;
+                    BookPageDeleteRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
+                    return true;
+                }
+                return false;
+            }
+
+            Book.Dirty = false;
+            Book.IsCurrentPageNewlyAddedBlank = false;
             page.Text = text;
             if (string.IsNullOrWhiteSpace(text) && page.AuthorId == Book.PlayerId)
             {
@@ -3241,7 +3341,20 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
                 return;
             var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
-            var qty = Math.Max(1, stock.StackSize);
+            var qty = stock.ObjectId == selectedItemObjectId && SelectedStackSplitAmount > 0
+                ? SelectedStackSplitAmount
+                : Math.Max(1, stock.StackSize);
+            qty = Math.Clamp(qty, 1, 5000);
+            if (stock.StockAmount > 0)
+                qty = Math.Min(qty, stock.StockAmount);
+
+            var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, stock.UnitValue, qty, stock.IsTradeNote);
+            if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
+            {
+                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                return;
+            }
+
             VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (stock.ObjectId, qty) });
         }
 
@@ -3250,9 +3363,13 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
                 return;
             var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
+            var addQty = stock.ObjectId == selectedItemObjectId && SelectedStackSplitAmount > 0
+                ? SelectedStackSplitAmount
+                : Math.Max(1, stock.StackSize);
+            var cap = stock.StockAmount > 0 ? Math.Min(5000, stock.StockAmount) : 5000;
             var existing = Vendor.BuyBasket.Find(b => b.ObjectId == stock.ObjectId);
             if (existing != null)
-                existing.Count = stock.StockAmount > 0 ? Math.Min(stock.StockAmount, existing.Count + 1) : existing.Count + 1;
+                existing.Count = Math.Min(cap, existing.Count + addQty);
             else
                 Vendor.BuyBasket.Add(new VendorBasketEntry
                 {
@@ -3260,8 +3377,8 @@ namespace Mag_ACClient.UI
                     Name = stock.Name,
                     Icon = stock.Icon,
                     UnitValue = stock.UnitValue,
-                    Count = 1,
-                    MaxCount = stock.StockAmount > 0 ? stock.StockAmount : Math.Max(1, stock.MaxStackSize),
+                    Count = Math.Clamp(addQty, 1, cap),
+                    MaxCount = cap,
                     IsTradeNote = stock.IsTradeNote
                 });
         }
@@ -3271,6 +3388,12 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen || Vendor.SelectedBuyIndex < 0 || Vendor.SelectedBuyIndex >= Vendor.BuyBasket.Count)
                 return;
             var item = Vendor.BuyBasket[Vendor.SelectedBuyIndex];
+            var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, item.UnitValue, item.Count, item.IsTradeNote);
+            if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
+            {
+                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                return;
+            }
             Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
             Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
             VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, item.Count) });
@@ -3280,6 +3403,11 @@ namespace Mag_ACClient.UI
         {
             if (!Vendor.IsOpen || Vendor.BuyBasket.Count == 0)
                 return;
+            if (Vendor.CurrencyClassId == 0 && Vendor.GetBuyBasketTotal() > Vendor.PlayerPyreals)
+            {
+                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                return;
+            }
             var batch = new List<(uint, int)>(Vendor.BuyBasket.Count);
             foreach (var item in Vendor.BuyBasket)
                 batch.Add((item.ObjectId, item.Count));
@@ -3340,7 +3468,7 @@ namespace Mag_ACClient.UI
             // Close button on every retail dock page sits at top-right (~x=276, y=0, type=1).
             foreach (var child in page.Children)
                 if (child.Type == 1 && child.AuthoredX >= 250 && child.AuthoredY <= 4 && child.AuthoredWidth <= 32)
-                    child.Clicked = _ => ShowPanelsDock = false;
+                    child.Clicked = _ => CloseDockOrRestorePrevious();
 
             // Retail tabbed pages (type 0x8) declare explicit tab->page pairs in property 46 (UIElement_Panel).
             if (page.Type != 0x8u)
@@ -4075,9 +4203,11 @@ namespace Mag_ACClient.UI
         private void ToggleIndicatorPanel(HudPanelTab tab)
         {
             if (ShowPanelsDock && ActiveTab == tab)
-                ShowPanelsDock = false;
+                CloseDockOrRestorePrevious();
             else
             {
+                if (ShowPanelsDock && !IsTransientDockTab(ActiveTab))
+                    previouslyShownPanelTab = ActiveTab;
                 ShowPanelsDock = true;
                 SelectTab(tab);
             }
@@ -5015,6 +5145,48 @@ namespace Mag_ACClient.UI
                     }
             }
 
+            if (Vendor.IsOpen && vendorPage != null && vendorPage.Visible && vendorPage.Bounds.Contains(x, y))
+            {
+                if (Vendor.ActiveTab == 0)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorStockSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.StockItems.Count)
+                        {
+                            var st = Vendor.StockItems[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = st.ObjectId, Name = st.Name, Icon = st.Icon, StackCount = st.StackSize });
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 1)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorBuySlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.BuyBasket.Count)
+                        {
+                            var b = Vendor.BuyBasket[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = b.ObjectId, Name = b.Name, Icon = b.Icon, StackCount = b.Count });
+                            return true;
+                        }
+                if (Vendor.ActiveTab == 2)
+                    foreach (var (slot, fallbackRect, idx) in visibleVendorSellSlots)
+                        if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && idx >= 0 && idx < Vendor.SellBasket.Count)
+                        {
+                            var s = Vendor.SellBasket[idx];
+                            ItemRightClicked?.Invoke(new HudItemEntry { ObjectId = s.ObjectId, Name = s.Name, Icon = s.Icon, StackCount = s.Count });
+                            return true;
+                        }
+            }
+
+            if (Trade.Visible && tradePanel != null && tradePanel.Visible && tradePanel.Bounds.Contains(x, y))
+            {
+                if (TryHitTradeListItem(tradePartnerListEl, Trade.PartnerItems, x, y, out var partnerItem))
+                {
+                    ItemRightClicked?.Invoke(partnerItem);
+                    return true;
+                }
+                if (TryHitTradeListItem(tradeSelfListEl, Trade.SelfItems, x, y, out var selfItem))
+                {
+                    ItemRightClicked?.Invoke(selfItem);
+                    return true;
+                }
+            }
+
             if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
             {
                 SelectHudItem(slotHit.Item);
@@ -5742,7 +5914,8 @@ namespace Mag_ACClient.UI
             var showItemMana = hasTarget && !showSplitter && TargetItemManaFraction.HasValue;
             if (targetHealthEl != null)
             {
-                targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana;
+                // Retail gmToolbarUI hides the target health meter for non-attackable/non-creature items.
+                targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana && (TargetHasHealthBar || TargetHealthFraction > 0f);
                 var fill = targetHealthEl.FindById(MeterFillId) ?? targetHealthEl;
                 fill.SetMeterTarget(Math.Clamp(TargetHealthFraction, 0f, 1f));
             }
@@ -5769,7 +5942,15 @@ namespace Mag_ACClient.UI
                 if (showSplitter && SelectedItemStackCount > 1)
                 {
                     var frac = (Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) - 1f) / (SelectedItemStackCount - 1f);
-                    targetStackSliderEl.FillFraction = frac;
+                    var thumb = targetStackSliderEl.FindById(ScrollThumbId);
+                    if (thumb != null)
+                    {
+                        var trackW = Math.Max(0, targetStackSliderEl.AuthoredWidth - thumb.AuthoredWidth);
+                        thumb.AuthoredX = (int)MathF.Round(frac * trackW);
+                        targetStackSliderEl.FillFraction = 1f;
+                    }
+                    else
+                        targetStackSliderEl.FillFraction = frac;
                 }
             }
 
@@ -6195,12 +6376,38 @@ namespace Mag_ACClient.UI
             if (envPanel == null)
                 return;
 
-            var showTrade = tradeHostedInEnvPanel && Trade.Visible;
-            var showSlumlord = !showTrade && slumlordHostedInEnvPanel && Slumlord.IsOpen && slumlordPage != null;
-            var showSalvage = !showTrade && !showSlumlord && salvageHostedInEnvPanel && Salvage.IsOpen && salvagePage != null;
-            var showVendor = !showTrade && !showSlumlord && !showSalvage && Vendor.IsOpen && vendorPage != null;
-            var showGround = !showTrade && !showSlumlord && !showSalvage && !showVendor && GroundContainer.IsOpen && groundContainerPage != null;
-            envPanel.Visible = showTrade || showSlumlord || showSalvage || showVendor || showGround;
+            // Retail gmEnvPanelUI enforces mutual exclusion by closing previously open env panels instead of masking them underneath.
+            var activeEnv = 0;
+            if (tradeHostedInEnvPanel && Trade.Visible)
+                activeEnv = 1;
+            else if (slumlordHostedInEnvPanel && Slumlord.IsOpen && slumlordPage != null)
+                activeEnv = 2;
+            else if (salvageHostedInEnvPanel && Salvage.IsOpen && salvagePage != null)
+                activeEnv = 3;
+            else if (Vendor.IsOpen && vendorPage != null)
+                activeEnv = 4;
+            else if (GroundContainer.IsOpen && groundContainerPage != null)
+                activeEnv = 5;
+
+            if (activeEnv != 0 && activeEnv != lastActiveEnvPanel)
+            {
+                if (activeEnv != 2 && Slumlord.IsOpen)
+                    CloseSlumlordPanel(notify: true);
+                if (activeEnv != 3 && Salvage.IsOpen)
+                    CloseSalvagePanel(notify: true);
+                if (activeEnv != 4 && Vendor.IsOpen)
+                    CloseVendor(confirmIfBasketsNonEmpty: false);
+                if (activeEnv != 5 && GroundContainer.IsOpen)
+                    CloseGroundContainer(notify: true);
+            }
+            lastActiveEnvPanel = activeEnv;
+
+            var showTrade = activeEnv == 1;
+            var showSlumlord = activeEnv == 2;
+            var showSalvage = activeEnv == 3;
+            var showVendor = activeEnv == 4;
+            var showGround = activeEnv == 5;
+            envPanel.Visible = activeEnv != 0;
 
             if (groundContainerPage != null)
                 groundContainerPage.Visible = showGround;
@@ -6392,7 +6599,10 @@ namespace Mag_ACClient.UI
             if (stanceMeleeEl != null)
                 stanceMeleeEl.Visible = CurrentCombatMode == CombatMode.Melee;
             if (stanceMissileEl != null)
+            {
                 stanceMissileEl.Visible = CurrentCombatMode == CombatMode.Missile;
+                stanceMissileEl.Text = MissileAmmoCount is int ammo && ammo > 0 ? ammo.ToString() : string.Empty;
+            }
             if (stanceMagicEl != null)
                 stanceMagicEl.Visible = CurrentCombatMode == CombatMode.Magic;
 
@@ -6895,7 +7105,18 @@ namespace Mag_ACClient.UI
 
             if (clicked.Source == HudItemDragSource.ToolbarShortcut)
             {
-                ShortcutActivated?.Invoke(clicked.SourceSlotIndex);
+                // Retail toolbar shortcuts select on single-click and activate on double-click (spells still cast on double-click or hotkey).
+                var isDoubleShortcut = item.ObjectId == lastItemClickObjectId
+                    && (hudElapsedSeconds - lastItemClickTime) <= 0.35;
+                lastItemClickObjectId = item.ObjectId;
+                lastItemClickTime = isDoubleShortcut ? -10.0 : hudElapsedSeconds;
+                if (item.SpellId != 0 || isDoubleShortcut)
+                    ShortcutActivated?.Invoke(clicked.SourceSlotIndex);
+                else
+                {
+                    SelectHudItem(item);
+                    InventoryItemClicked?.Invoke(item);
+                }
                 return;
             }
 
@@ -6984,6 +7205,14 @@ namespace Mag_ACClient.UI
 
             if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
                 return;
+
+            // Retail gmToolbarUI::HandleDropRelease: dropping any item onto the toolbar Inventory tab button stows it in the backpack.
+            if (toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
+                && invBtn != null && invBtn.Visible && invBtn.Bounds.Contains(x, y) && MainPackId != 0)
+            {
+                ItemDroppedOnContainer?.Invoke(payload, MainPackId, 0);
+                return;
+            }
 
             if (!ContainsPoint(x, y))
             {
@@ -10946,6 +11175,8 @@ namespace Mag_ACClient.UI
             visibleRadarBlips.Clear();
             var cx = el.Bounds.X + el.Bounds.Width / 2;
             var cy = el.Bounds.Y + el.Bounds.Height / 2;
+            if (RadarBlank)
+                return;
             var range = MathF.Max(1f, RadarRangeMeters);
             var radius = MathF.Max(10f, Math.Min(el.Bounds.Width, el.Bounds.Height) * 0.5f - 10f);
             var scale = radius / range;

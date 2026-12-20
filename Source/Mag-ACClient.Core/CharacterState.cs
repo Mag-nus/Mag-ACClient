@@ -601,6 +601,47 @@ namespace Mag_ACClient.Core
             return result;
         }
 
+        /// <summary>
+        /// Retail CEnchantmentRegistry::GetEnchantmentsInEffect (0x572EB0): duels multiplicative and additive
+        /// enchantments per SpellCategory using rebased StartTime so the Effects panel shows only active winners.
+        /// </summary>
+        public (Enchantment Enchantment, double ReceivedAt)[] GetEnchantmentsInEffect()
+        {
+            var timed = GetTimedEnchantments();
+            var winners = new Dictionary<SpellCategory, (Enchantment Ench, double ReceivedAt, double RebasedStart)>();
+            var order = new List<SpellCategory>();
+
+            foreach (var (ench, receivedAt) in timed)
+            {
+                var flags = ench.StatModType;
+                if ((flags & (EnchantmentTypeFlags.Vitae | EnchantmentTypeFlags.Cooldown)) != 0 || ench.SpellId >= 0x8000)
+                    continue;
+                if ((flags & (EnchantmentTypeFlags.Multiplicative | EnchantmentTypeFlags.Additive)) == 0)
+                    continue;
+
+                var rebasedStart = receivedAt + ench.StartTime;
+                if (winners.TryGetValue(ench.SpellCategory, out var prev))
+                {
+                    if (ench.PowerLevel > prev.Ench.PowerLevel
+                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart > prev.RebasedStart))
+                        winners[ench.SpellCategory] = (ench, receivedAt, rebasedStart);
+                }
+                else
+                {
+                    winners[ench.SpellCategory] = (ench, receivedAt, rebasedStart);
+                    order.Add(ench.SpellCategory);
+                }
+            }
+
+            var result = new (Enchantment, double)[order.Count];
+            for (var i = 0; i < order.Count; i++)
+            {
+                var w = winners[order[i]];
+                result[i] = (w.Ench, w.ReceivedAt);
+            }
+            return result;
+        }
+
         public (double Mult, double Add) GetDueledModifiers(EnchantmentTypeFlags statFlag, uint statKey)
         {
             var dueled = DuelEnchantments(GetTimedEnchantments(), statFlag, statKey);
@@ -943,7 +984,11 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.HouseStatus:
                     if (message.TryReadEvent(out GameEventHouseStatus houseStatus) && houseStatus.Error != WeenieError.None)
-                        Apply(() => houseData = null);
+                        Apply(() =>
+                        {
+                            houseData = null;
+                            Interlocked.Increment(ref houseTransactionVersion);
+                        });
 
                     break;
 
@@ -989,6 +1034,7 @@ namespace Mag_ACClient.Core
                     if (message.TryReadEvent(out GameEventHouseTransaction houseTransaction))
                         Apply(() =>
                         {
+                            houseData = null;
                             lastHouseTransaction = houseTransaction.NoticeType;
                             Interlocked.Increment(ref houseTransactionVersion);
                         });

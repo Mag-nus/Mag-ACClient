@@ -69,6 +69,10 @@ namespace Mag_ACClient.UI
         public AppraisalTone ManaConversionBonusTone { get; set; }
         public double? ElementalDamageBonus { get; set; }
         public AppraisalTone ElementalDamageBonusTone { get; set; }
+        public int? FlatElementalDamageBonus { get; set; }
+        public DamageType SpellDamageType { get; set; }
+        public List<string> GearRatings { get; } = new List<string>();
+        public int? GearVitality { get; set; }
         public List<AppraisalStatRow> ArmorProtections { get; } = new List<AppraisalStatRow>();
         public List<AppraisalStatRow> BodyArmorLevels { get; } = new List<AppraisalStatRow>();
         public ImbuedEffectType ImbuedEffect { get; set; }
@@ -76,6 +80,19 @@ namespace Mag_ACClient.UI
         public bool HasBitingStrike { get; set; }
         public bool HasArmorCleaving { get; set; }
         public bool HasIgnoreShield { get; set; }
+        public bool IsDyeable { get; set; }
+        public bool IsUnique { get; set; }
+        public bool HasMultiStrike { get; set; }
+        public bool HasCleave { get; set; }
+        public string CastOnStrikeSpellName { get; set; }
+        public double? CooldownDuration { get; set; }
+        public int? MinLevel { get; set; }
+        public int? MaxLevel { get; set; }
+        public string BoostText { get; set; }
+        public string HookText { get; set; }
+        public int? ManaStoneStoredMana { get; set; }
+        public double? ManaStoneEfficiency { get; set; }
+        public double? ManaStoneDestroyChance { get; set; }
         public DamageType ResistanceCleaving { get; set; }
         public string SlayerCreatureName { get; set; }
         public double? SlayerBonus { get; set; }
@@ -132,6 +149,7 @@ namespace Mag_ACClient.UI
         public bool ShowUnenchantableLegend { get; set; }
         public bool IsPlayerKillerLite { get; set; }
         public List<string> Spells { get; } = new List<string>();
+        public List<string> Enchantments { get; } = new List<string>();
         public string Description { get; set; }
 
         public AppraisalKind EffectiveKind => Kind != AppraisalKind.Item ? Kind : (IsCreature ? AppraisalKind.Creature : AppraisalKind.Item);
@@ -290,8 +308,19 @@ namespace Mag_ACClient.UI
             if (data.ManaConversionBonus.HasValue && Math.Abs(data.ManaConversionBonus.Value) > 1e-4)
                 lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Bonus to Mana Conversion: {data.ManaConversionBonus.Value * 100.0:+0.#;-0.#;0}%"), data.ManaConversionBonusTone));
 
-            if (data.ElementalDamageBonus.HasValue && Math.Abs(data.ElementalDamageBonus.Value) > 1e-4)
-                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Elemental Damage Bonus: {data.ElementalDamageBonus.Value:+0.#;-0.#;0}"), data.ElementalDamageBonusTone));
+            if (data.ElementalDamageBonus.HasValue && Math.Abs(data.ElementalDamageBonus.Value - 1.0) > 1e-4)
+            {
+                var pct = (data.ElementalDamageBonus.Value - 1.0) * 100.0;
+                var elemLabel = data.SpellDamageType != DamageType.Undef ? $" ({FormatDamageTypes(data.SpellDamageType)})" : string.Empty;
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Elemental Damage Bonus{elemLabel}: {pct:+0.#;-0.#;0}%"), data.ElementalDamageBonusTone));
+            }
+            else if (data.FlatElementalDamageBonus.HasValue && data.FlatElementalDamageBonus.Value != 0)
+                lines.Add(new AppraisalLine($"Elemental Damage Bonus: +{data.FlatElementalDamageBonus.Value}", data.ElementalDamageBonusTone));
+
+            if (data.GearRatings.Count > 0)
+                lines.Add(new AppraisalLine("Ratings: " + string.Join(", ", data.GearRatings) + "."));
+            if (data.GearVitality.HasValue && data.GearVitality.Value != 0)
+                lines.Add(new AppraisalLine($"This item adds {data.GearVitality.Value} Vitality."));
 
             foreach (var prot in data.ArmorProtections)
                 lines.Add(new AppraisalLine($"{prot.Label}: {prot.Value}", prot.Tone));
@@ -299,6 +328,17 @@ namespace Mag_ACClient.UI
             var props = BuildSpecialProperties(data, flags);
             if (props.Count > 0)
                 lines.Add(new AppraisalLine("Properties: " + string.Join(", ", props)));
+
+            if (!string.IsNullOrEmpty(data.BoostText))
+                lines.Add(new AppraisalLine(data.BoostText));
+
+            if (data.MinLevel.HasValue && data.MinLevel.Value > 0)
+                lines.Add(new AppraisalLine($"Restricted to level {data.MinLevel.Value} and above."));
+            if (data.MaxLevel.HasValue && data.MaxLevel.Value > 0)
+                lines.Add(new AppraisalLine($"Restricted to level {data.MaxLevel.Value} and below."));
+
+            if (!string.IsNullOrEmpty(data.HookText))
+                lines.Add(new AppraisalLine(data.HookText));
 
             if (data.RequiredSkillId.HasValue && data.RequiredSkillLevel.HasValue)
             {
@@ -357,6 +397,15 @@ namespace Mag_ACClient.UI
 
             if (data.Spells.Count > 0)
                 lines.Add(new AppraisalLine("Spells: " + string.Join(", ", data.Spells)));
+            if (data.Enchantments.Count > 0)
+                lines.Add(new AppraisalLine("Enchantments: " + string.Join(", ", data.Enchantments)));
+
+            if (data.ManaStoneStoredMana.HasValue)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Stored Mana: {data.ManaStoneStoredMana.Value:N0}")));
+            if (data.ManaStoneEfficiency.HasValue && data.ManaStoneEfficiency.Value > 0)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Efficiency: {data.ManaStoneEfficiency.Value * 100.0:0.#}%")));
+            if (data.ManaStoneDestroyChance.HasValue && data.ManaStoneDestroyChance.Value > 0)
+                lines.Add(new AppraisalLine(string.Create(CultureInfo.InvariantCulture, $"Chance of Destruction: {data.ManaStoneDestroyChance.Value * 100.0:0.#}%")));
 
             if (data.Spellcraft.HasValue && data.Spellcraft.Value > 0)
                 lines.Add(new AppraisalLine($"Spellcraft: {data.Spellcraft.Value}"));
@@ -398,6 +447,26 @@ namespace Mag_ACClient.UI
         private static List<string> BuildSpecialProperties(AppraisalData data, ClientFeatureFlags flags)
         {
             var props = new List<string>();
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.CriticalStrike))
+                props.Add("Critical Strike");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.CripplingBlow))
+                props.Add("Crippling Blow");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.ArmorRending))
+                props.Add("Armor Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.SlashRending))
+                props.Add("Slash Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.PierceRending))
+                props.Add("Pierce Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.BludgeonRending))
+                props.Add("Bludgeon Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.AcidRending))
+                props.Add("Acid Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.ColdRending))
+                props.Add("Cold Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.ElectricRending))
+                props.Add("Lightning Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.FireRending))
+                props.Add("Fire Rending");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.MagicDefense))
                 props.Add(flags.StripDefenseImbuePlusOne ? "Magic Defense" : "+1 Magic Defense");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.MissileDefense))
@@ -406,6 +475,10 @@ namespace Mag_ACClient.UI
                 props.Add(flags.StripDefenseImbuePlusOne ? "Melee Defense" : "+1 Melee Defense");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.NetherRending))
                 props.Add(flags.NetherToResistanceRending ? "Resistance Rending" : "Nether Rending");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.IgnoreSomeMagicProjectileDamage))
+                props.Add("Magic Absorbing");
+            if (data.ImbuedEffect.HasFlag(ImbuedEffectType.AlwaysCritical))
+                props.Add("Phantasmal");
 
             if (data.HasCrushingBlow)
                 props.Add("Crushing Blow");
@@ -415,6 +488,12 @@ namespace Mag_ACClient.UI
                 props.Add("Armor Cleaving");
             if (data.HasIgnoreShield && flags.ShowShieldCleavingProperty)
                 props.Add("Shield Cleaving");
+            if (data.HasMultiStrike)
+                props.Add("Multi-Strike");
+            if (data.HasCleave)
+                props.Add("Cleave");
+            if (!string.IsNullOrEmpty(data.CastOnStrikeSpellName))
+                props.Add($"Cast on Strike: {data.CastOnStrikeSpellName}");
 
             if (data.ResistanceCleaving != DamageType.Undef)
             {
@@ -439,6 +518,12 @@ namespace Mag_ACClient.UI
                 props.Add("Retained");
             if (data.IsUnenchantable)
                 props.Add("Unenchantable");
+            if (data.IsDyeable)
+                props.Add("Dyeable");
+            if (data.IsUnique)
+                props.Add("Unique");
+            if (data.CooldownDuration.HasValue && data.CooldownDuration.Value > 0)
+                props.Add($"Cooldown When Used: {SpellFormulaResolver.FormatEnchantmentDuration(data.CooldownDuration.Value)}");
 
             return props;
         }

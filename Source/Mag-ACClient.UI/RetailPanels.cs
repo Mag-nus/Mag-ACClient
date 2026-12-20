@@ -168,6 +168,7 @@ namespace Mag_ACClient.UI
         public List<BookPageEntry> Pages { get; } = new List<BookPageEntry>();
         public string EditText { get; set; } = string.Empty;
         public bool Dirty { get; set; }
+        public bool IsCurrentPageNewlyAddedBlank { get; set; }
         public uint PlayerId { get; set; }
         public bool IsOpen => BookId != 0;
 
@@ -182,7 +183,13 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public bool CanAddPage => MaxPages > 0 && Pages.Count < MaxPages && (Pages.Count == 0 || (CanEditCurrentPage && !string.IsNullOrWhiteSpace(EditText)));
+        // Retail gmBookUI::SetCurPage only blocks adding past the last page when the current last page is blank and authored by the player.
+        public bool CanAddPage => MaxPages > 0
+            && Pages.Count < MaxPages
+            && !(CurrentPage != null
+                && CurrentPageIndex == Pages.Count - 1
+                && CurrentPage.AuthorId == PlayerId
+                && string.IsNullOrWhiteSpace(EditText));
 
         public void Clear()
         {
@@ -193,6 +200,7 @@ namespace Mag_ACClient.UI
             Pages.Clear();
             EditText = string.Empty;
             Dirty = false;
+            IsCurrentPageNewlyAddedBlank = false;
         }
     }
 
@@ -2064,6 +2072,54 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        public const uint CoinstackWcid = 273u;
+
+        /// <summary>
+        /// Retail HouseSystem::IsTradeNote (0x5BB210): maps a Trade Note WCID to its pyreal face value via DualDidMapper (MasterDidMapper[10]),
+        /// with retail EoR WCID fallbacks when PortalDat is unavailable.
+        /// </summary>
+        public static bool TryGetTradeNoteValue(uint wcid, out int pyrealValue)
+        {
+            pyrealValue = 0;
+            if (wcid == 0)
+                return false;
+
+            var portalDat = ACE.DatLoader.DatManager.PortalDat;
+            if (portalDat != null && portalDat.AllFiles.ContainsKey(0x25000000u))
+            {
+                var master = portalDat.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x25000000u);
+                if (master.ClientEnumToID.TryGetValue(10u, out var mapId) && portalDat.AllFiles.ContainsKey(mapId))
+                {
+                    var dual = portalDat.ReadFromDat<ACE.DatLoader.FileTypes.DualDidMapper>(mapId);
+                    foreach (var kv in dual.ClientEnumToID)
+                        if (kv.Value == wcid && kv.Key > 0)
+                        {
+                            pyrealValue = (int)kv.Key;
+                            return true;
+                        }
+                }
+            }
+
+            pyrealValue = wcid switch
+            {
+                2621u => 100,
+                2622u => 500,
+                2623u => 1000,
+                2624u => 5000,
+                2625u => 10000,
+                2626u => 50000,
+                2627u => 100000,
+                2628u => 250000,
+                2629u => 500000,
+                2630u => 1000000,
+                20628u => 50000,
+                20629u => 100000,
+                20630u => 250000,
+                _ => 0
+            };
+            return pyrealValue > 0;
+        }
+
         public bool TryStageItem(HudItemEntry item)
         {
             if (!IsOpen || item == null || item.ObjectId == 0 || ContainsStaged(item.ObjectId))
@@ -2078,7 +2134,14 @@ namespace Mag_ACClient.UI
 
             var needed = GetRemainingNeedForClass(payments, staged, item.WeenieClassId);
             if (needed <= 0)
-                return false;
+            {
+                // Retail HousePayment::PayWithTradeNote lets Trade Notes satisfy Coinstack (273) requirements when remaining >= faceValue.
+                if (!TryGetTradeNoteValue(item.WeenieClassId, out var noteValue))
+                    return false;
+                var pyrealsNeeded = GetRemainingNeedForClass(payments, staged, CoinstackWcid);
+                if (pyrealsNeeded < noteValue)
+                    return false;
+            }
 
             staged.Add(item);
             return true;
@@ -2159,11 +2222,16 @@ namespace Mag_ACClient.UI
             if (classId == 0)
                 return 0;
 
-            var total = 0;
+            long total = 0;
             for (var i = 0; i < staged.Count; i++)
+            {
+                var stack = Math.Max(1, staged[i].StackCount);
                 if (staged[i].WeenieClassId == classId)
-                    total += Math.Max(1, staged[i].StackCount);
-            return total;
+                    total += stack;
+                else if (classId == CoinstackWcid && TryGetTradeNoteValue(staged[i].WeenieClassId, out var noteValue))
+                    total += (long)noteValue * stack;
+            }
+            return total > int.MaxValue ? int.MaxValue : (int)total;
         }
 
         private static int GetRemainingNeedForClass(List<HudHousePaymentEntry> payments, List<HudItemEntry> staged, uint classId)

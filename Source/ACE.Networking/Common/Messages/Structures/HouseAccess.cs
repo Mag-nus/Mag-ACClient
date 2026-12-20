@@ -19,8 +19,8 @@ namespace ACE.Networking.Common.Messages.Structures
         /// </summary>
         public const uint Version = 0x10000002;
 
-        // The size of the table of guests that the retail client makes. A reader doesn't use it.
-        private const ushort GuestBuckets = 64;
+        // EoR 11.6096 widened HAR::HAR guest hash table buckets from 64 to 128.
+        private const ushort GuestBuckets = 128;
 
         public static int MinSize => 20;
 

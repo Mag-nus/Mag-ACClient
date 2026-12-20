@@ -325,6 +325,8 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.InventoryRemoveObject:
                 case GameMessageOpcode.SetStackSize:
                 case GameMessageOpcode.PublicUpdateInstanceId:
+                case GameMessageOpcode.PublicUpdatePropertyInt:
+                case GameMessageOpcode.PrivateUpdatePropertyInt:
                 case GameMessageOpcode.Motion:
                 case GameMessageOpcode.SetState:
                 case GameMessageOpcode.ObjDescEvent:
@@ -464,6 +466,19 @@ namespace Mag_ACClient.Core
             {
                 if (tracking == ObjectTracking.All && PropertyUpdate.TryRead(message, out var property))
                     OnHolderChanged(property);
+
+                return;
+            }
+
+            if (opcode == GameMessageOpcode.PublicUpdatePropertyInt || opcode == GameMessageOpcode.PrivateUpdatePropertyInt)
+            {
+                if (tracking == ObjectTracking.All && PropertyUpdate.TryRead(message, out var intProp))
+                {
+                    var prop = (PropertyInt)intProp.Property;
+                    if ((prop == PropertyInt.Structure || prop == PropertyInt.UiEffects)
+                        && objects.TryGetValue(intProp.ObjectId, out var existingObj))
+                        objects[intProp.ObjectId] = existingObj.WithWeenieInt(prop, (int)intProp.Integer);
+                }
 
                 return;
             }

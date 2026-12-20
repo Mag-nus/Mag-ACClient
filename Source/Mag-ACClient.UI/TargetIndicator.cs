@@ -77,10 +77,12 @@ namespace Mag_ACClient.UI
 
                         var maxAllowedX = viewportW - EdgeInset;
                         var maxAllowedY = viewportH - EdgeInset;
-                        var minX = Math.Clamp((int)MathF.Floor(cx - halfScreenW), EdgeInset, maxAllowedX - CornerSize);
-                        var minY = Math.Clamp((int)MathF.Floor(cy - halfScreenH), EdgeInset, maxAllowedY - CornerSize);
-                        var maxX = Math.Clamp((int)MathF.Ceiling(cx + halfScreenW), minX + CornerSize, maxAllowedX);
-                        var maxY = Math.Clamp((int)MathF.Ceiling(cy + halfScreenH), minY + CornerSize, maxAllowedY);
+                        // Retail VividTargetIndicator::Update shifts corners outward by CornerSize (12px) with 24px min span so corners never collide.
+                        var minSpan = CornerSize * 2;
+                        var minX = Math.Clamp((int)MathF.Floor(cx - halfScreenW) - CornerSize, EdgeInset, Math.Max(EdgeInset, maxAllowedX - minSpan));
+                        var minY = Math.Clamp((int)MathF.Floor(cy - halfScreenH) - CornerSize, EdgeInset, Math.Max(EdgeInset, maxAllowedY - minSpan));
+                        var maxX = Math.Clamp((int)MathF.Ceiling(cx + halfScreenW) + CornerSize, Math.Min(maxAllowedX, minX + minSpan), maxAllowedX);
+                        var maxY = Math.Clamp((int)MathF.Ceiling(cy + halfScreenH) + CornerSize, Math.Min(maxAllowedY, minY + minSpan), maxAllowedY);
 
                         return new TargetIndicatorState(true, true, minX, minY, maxX, maxY, 0f, tint);
                     }

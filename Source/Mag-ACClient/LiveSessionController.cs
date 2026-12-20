@@ -906,6 +906,7 @@ namespace Mag_ACClient
                         client.Session.SendAction(new GameActionConfirmationResponse(type, contextId, accepted));
                 },
                 ExamineTargetRequested = () => RequestExamine(selectedTargetId),
+                UseSelectedRequested = () => RequestUse(selectedTargetId),
                 InventoryItemClicked = item =>
                 {
                     if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
@@ -940,17 +941,27 @@ namespace Mag_ACClient
                 },
                 GroundContainerClosed = containerId =>
                 {
+                    var prevActive = activeGroundContainerId;
                     openGroundContainerId = 0;
                     activeGroundContainerId = 0;
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    {
                         client.Inventory.CloseGroundContainer(containerId);
+                        if (selectedTargetId != 0
+                            && client.Objects.TryGet(selectedTargetId, out var sel)
+                            && (sel.ContainerId == containerId || (prevActive != 0 && sel.ContainerId == prevActive)))
+                            ClearSelection(willinglyLost: true);
+                    }
                 },
                 GroundContainerSubPackSelected = subPackId =>
                 {
                     if (openGroundContainerId == 0 || subPackId == 0)
                         return;
                     activeGroundContainerId = subPackId;
-                    if (subPackId != openGroundContainerId && client != null && client.Session.State == ClientSessionState.InWorld)
+                    if (subPackId != openGroundContainerId
+                        && client != null
+                        && client.Session.State == ClientSessionState.InWorld
+                        && client.Objects.GetContainerItems(subPackId).Count == 0)
                         _ = client.ItemUse.UseAsync(subPackId, shutdownCts.Token);
                     inventorySyncDirty = true;
                 },
@@ -969,20 +980,46 @@ namespace Mag_ACClient
                         return;
                     if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex == slotIndex)
                         return;
-                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0)
-                        client.RemoveShortcut((uint)payload.SourceSlotIndex);
 
-                    // Retail shifts an occupied shortcut target one slot to the right when space exists.
+                    // Retail gmToolbarUI::IsShortcutEligible rejects creatures and corpses.
+                    if (payload.Item.ObjectId != 0
+                        && client.Objects.TryGet(payload.Item.ObjectId, out var scObj)
+                        && ((scObj.Weenie.Type & ItemType.Creature) != 0 || scObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Corpse)))
+                        return;
+
                     var existing = client.Character.GetShortcuts();
                     var displaced = Array.Find(existing, s => s.Index == (uint)slotIndex);
-                    if (displaced.ObjectId != 0 || displaced.SpellId != 0)
+                    var hasDisplaced = displaced.ObjectId != 0 || displaced.SpellId != 0;
+
+                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0)
                     {
-                        for (uint next = (uint)slotIndex + 1; next < 9; next++)
+                        var srcSlot = (uint)payload.SourceSlotIndex;
+                        if (hasDisplaced)
+                            client.AddShortcut(srcSlot, displaced.ObjectId, displaced.SpellId);
+                        else
+                            client.RemoveShortcut(srcSlot);
+                    }
+                    else
+                    {
+                        // Deduplicate if the same item already occupies another shortcut slot.
+                        if (payload.Item.ObjectId != 0)
                         {
-                            if (!Array.Exists(existing, s => s.Index == next))
+                            var dup = Array.Find(existing, s => s.ObjectId == payload.Item.ObjectId && s.Index != (uint)slotIndex);
+                            if (dup.ObjectId != 0)
+                                client.RemoveShortcut(dup.Index);
+                        }
+
+                        // Shift displaced shortcut to first empty slot to the right, wrapping around 0..8.
+                        if (hasDisplaced)
+                        {
+                            for (uint offset = 1; offset < 9; offset++)
                             {
-                                client.AddShortcut(next, displaced.ObjectId, displaced.SpellId);
-                                break;
+                                var cand = ((uint)slotIndex + offset) % 9u;
+                                if (!Array.Exists(existing, s => s.Index == cand))
+                                {
+                                    client.AddShortcut(cand, displaced.ObjectId, displaced.SpellId);
+                                    break;
+                                }
                             }
                         }
                     }
@@ -1165,6 +1202,20 @@ namespace Mag_ACClient
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || slotIndex < 0 || slotIndex >= 9)
                         return;
+                    var existing = client.Character.GetShortcuts();
+                    var displaced = Array.Find(existing, s => s.Index == (uint)slotIndex);
+                    if (displaced.ObjectId != 0 || displaced.SpellId != 0)
+                    {
+                        for (uint offset = 1; offset < 9; offset++)
+                        {
+                            var cand = ((uint)slotIndex + offset) % 9u;
+                            if (!Array.Exists(existing, s => s.Index == cand))
+                            {
+                                client.AddShortcut(cand, displaced.ObjectId, displaced.SpellId);
+                                break;
+                            }
+                        }
+                    }
                     client.AddShortcut((uint)slotIndex, 0, spellId);
                     inventorySyncDirty = true;
                 },
@@ -1253,8 +1304,30 @@ namespace Mag_ACClient
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || !client.Trade.IsOpen)
                         return;
-                    if (!IsObjectOwnedByPlayer(payload.Item.ObjectId))
+                    if (!IsObjectOwnedByPlayer(payload.Item.ObjectId) || !client.Objects.TryGet(payload.Item.ObjectId, out var known))
+                    {
+                        EnqueueFeedback("You can only trade items you are carrying.");
                         return;
+                    }
+                    var stack = Math.Max(1, (int)known.StackSize);
+                    if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
+                    {
+                        EnqueueFeedback("You must split the stack before trading it.");
+                        return;
+                    }
+                    if (ObjectTable.IsContainerObject(known))
+                    {
+                        var children = client.Objects.GetContainerItems(known.Id);
+                        if (children.Count > 0)
+                        {
+                            EnqueueFeedback($"Trading contents of {known.Name}", isError: false);
+                            var nextSlot = (uint)Math.Max(0, slot);
+                            foreach (var child in children)
+                                if (!ObjectTable.IsContainerObject(child))
+                                    client.Trade.AddItem(child.Id, nextSlot++);
+                            return;
+                        }
+                    }
                     client.Trade.AddItem(payload.Item.ObjectId, (uint)Math.Max(0, slot));
                 }
             };
@@ -1335,6 +1408,9 @@ namespace Mag_ACClient
                 case "logoff":
                 case "logout":
                     BeginLogoff(currentContext);
+                    return true;
+                case "fillcomps":
+                    FillVendorComponents();
                     return true;
 
                 case "lockui":
@@ -1772,7 +1848,13 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.AdminEnvirons:
                         if (msg.TryRead(out GameMessageAdminEnvirons env))
+                        {
+                            if (env.Change == EnvironChangeType.BlackFog2 && hud != null)
+                                hud.RadarBlank = true;
+                            else if (env.Change == EnvironChangeType.Clear && hud != null)
+                                hud.RadarBlank = false;
                             ctx.PlayEnvironSound((int)env.Change);
+                        }
                         break;
 
                     case GameMessageOpcode.PlayEffect:
@@ -1842,6 +1924,10 @@ namespace Mag_ACClient
                             case GameEventType.UpdateHealth:
                                 if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hp.ObjectId == selectedTargetId && hud != null)
                                     hud.TargetHealthFraction = hp.Health;
+                                break;
+                            case GameEventType.QueryItemManaResponse:
+                                if (msg.TryReadEvent(out GameEventQueryItemManaResponse itemMana) && itemMana.ObjectId == selectedTargetId && hud != null)
+                                    hud.TargetItemManaFraction = itemMana.Success ? Math.Clamp(itemMana.Mana, 0f, 1f) : null;
                                 break;
                             case GameEventType.AttackerNotification:
                                 if (msg.TryReadEvent(out GameEventAttackerNotification atk))
@@ -1924,6 +2010,14 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventMagicRemoveMultipleEnchantments expiredMany))
                                     foreach (var one in expiredMany.Enchantments)
                                         NotifyEnchantmentExpired(one.SpellId);
+                                break;
+                            case GameEventType.UpdateHAR:
+                                if (msg.TryReadEvent(out GameEventUpdateHAR harEv))
+                                    DisplayHouseAccessRestrictions(harEv.Access);
+                                break;
+                            case GameEventType.AvailableHouses:
+                                if (msg.TryReadEvent(out GameEventAvailableHouses availEv))
+                                    DisplayAvailableHouses(availEv);
                                 break;
                             case GameEventType.ViewContents:
                                 if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
@@ -2189,7 +2283,7 @@ namespace Mag_ACClient
                 var localRight = wx * fy - wy * fx;
                 var localForward = wx * fx + wy * fy;
                 var wz = objOrigin.Z - playerOrigin.Z;
-                var (blipColor, blipShape) = ResolveRadarBlipVisual(obj, hud.Social, selfIsPk, selfIsPkLite);
+                var (blipColor, blipShape) = ResolveRadarBlipVisual(obj, hud.Social, selfIsPk, selfIsPkLite, player?.Weenie.MonarchId ?? 0u);
                 radarBlipsScratch.Add(new RadarBlip(
                     localRight,
                     localForward,
@@ -2353,6 +2447,15 @@ namespace Mag_ACClient
                 lastContractCharacterVersion = charVer;
                 lastContractSyncTime = now;
                 SyncContractsState();
+            }
+
+            if (hud.Book.IsOpen && hud.Book.BookId != 0 && !IsObjectOwnedByPlayer(hud.Book.BookId))
+            {
+                var outOfRange = !client.Objects.TryGet(hud.Book.BookId, out var bookObj)
+                    || !bookObj.Position.IsInWorld
+                    || Vector3.Distance(playerOrigin, ResolveObjectOrigin(bookObj)) > 8.5f;
+                if (outOfRange)
+                    hud.CloseDockOrRestorePrevious();
             }
 
             SyncSalvageHousingAndBarber(playerOrigin);
@@ -2680,6 +2783,31 @@ namespace Mag_ACClient
             if (!IsObjectOwnedByPlayer(payload.Item.ObjectId) || !client.Objects.TryGet(payload.Item.ObjectId, out var known))
                 return;
 
+            if (ObjectTable.IsContainerObject(known))
+            {
+                var children = client.Objects.GetContainerItems(known.Id);
+                if (children.Count > 0)
+                {
+                    EnqueueFeedback($"Selling contents of {known.Name}", isError: false);
+                    foreach (var child in children)
+                        if (!ObjectTable.IsContainerObject(child))
+                            TryAddItemToVendorSellBasket(child);
+                    return;
+                }
+            }
+
+            var stack = Math.Max(1, (int)known.StackSize);
+            if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
+            {
+                EnqueueFeedback("Split the stack in your backpack before selling a partial stack.");
+                return;
+            }
+
+            TryAddItemToVendorSellBasket(known, feedbackOnReject: true);
+        }
+
+        private void TryAddItemToVendorSellBasket(KnownObject known, bool feedbackOnReject = false)
+        {
             var w = known.Weenie;
             var hasMagic = (w.UiEffects ?? UiEffects.Undef).HasFlag(UiEffects.Magical);
             var stack = Math.Max(1, (int)known.StackSize);
@@ -2687,13 +2815,8 @@ namespace Mag_ACClient
             var unitVal = stack > 1 ? totalVal / stack : totalVal;
             if (!hud.Vendor.AcceptsItemForSale(w.Type, unitVal, hasMagic))
             {
-                EnqueueFeedback($"{hud.Vendor.VendorName} does not buy {known.Name}.");
-                return;
-            }
-
-            if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
-            {
-                EnqueueFeedback("Split the stack in your backpack before selling a partial stack.");
+                if (feedbackOnReject)
+                    EnqueueFeedback($"{hud.Vendor.VendorName} does not buy {known.Name}.");
                 return;
             }
 
@@ -2704,13 +2827,55 @@ namespace Mag_ACClient
             {
                 ObjectId = known.Id,
                 Name = known.Name,
-                Icon = payload.Item.Icon,
+                Icon = ToHudItemEntry(known, selected: false).Icon,
                 UnitValue = unitVal,
                 Count = stack,
                 MaxCount = stack,
                 IsTradeNote = (w.Type & ItemType.PromissoryNote) != 0
             });
             hud.SelectVendorTab(2);
+        }
+
+        private void FillVendorComponents()
+        {
+            if (hud == null || client == null || !hud.Vendor.IsOpen)
+                return;
+
+            var added = 0;
+            foreach (var comp in hud.SpellComponents)
+            {
+                var need = comp.DesiredCount - comp.OwnedCount;
+                if (need <= 0)
+                    continue;
+                var stock = hud.Vendor.StockItems.Find(s => s.WeenieClassId == comp.WeenieClassId);
+                if (stock == null)
+                    continue;
+
+                var cap = stock.StockAmount > 0 ? Math.Min(5000, stock.StockAmount) : 5000;
+                var existing = hud.Vendor.BuyBasket.Find(b => b.ObjectId == stock.ObjectId);
+                if (existing != null)
+                    existing.Count = Math.Clamp(existing.Count + need, 1, cap);
+                else
+                    hud.Vendor.BuyBasket.Add(new VendorBasketEntry
+                    {
+                        ObjectId = stock.ObjectId,
+                        Name = stock.Name,
+                        Icon = stock.Icon,
+                        UnitValue = stock.UnitValue,
+                        Count = Math.Clamp(need, 1, cap),
+                        MaxCount = cap,
+                        IsTradeNote = stock.IsTradeNote
+                    });
+                added++;
+            }
+
+            if (added > 0)
+            {
+                hud.SelectVendorTab(1);
+                EnqueueFeedback($"Added {added} component type(s) to buy list.", isError: false);
+            }
+            else
+                EnqueueFeedback("No needed spell components found at this vendor.", isError: false);
         }
 
         private void SyncTradeState()
@@ -2825,6 +2990,13 @@ namespace Mag_ACClient
                     break;
                 }
             }
+            var ammoCount = 0;
+            foreach (var worn in client.Objects.GetWielded(playerId))
+                if ((worn.WieldLocation & EquipMask.MissileAmmo) != 0
+                    || ((worn.WieldLocation & EquipMask.MissileWeapon) != 0 && worn.StackSize > 1))
+                    ammoCount += Math.Max(1, (int)worn.StackSize);
+            hud.MissileAmmoCount = ammoCount > 0 ? ammoCount : null;
+
             hud.CurrentEndowment = endowment;
         }
 
@@ -2841,7 +3013,7 @@ namespace Mag_ACClient
             }
 
             var nowElapsed = client.ElapsedSeconds;
-            var timed = client.Character.GetTimedEnchantments();
+            var timed = client.Character.GetEnchantmentsInEffect();
             var active = new List<HudEnchantmentEntry>(timed.Length);
             foreach (var (ench, receivedAt) in timed)
             {
@@ -3101,7 +3273,10 @@ namespace Mag_ACClient
             }
 
             var (center, radius) = visual.GetWorldSelectionSphere();
-            var tint = RadarColorToUi(target.Weenie.RadarColor ?? RadarColor.Default);
+            var selfFlags = client.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            var selfIsPk = (selfFlags & ObjectDescriptionFlag.PlayerKiller) != 0;
+            var selfIsPkLite = (selfFlags & ObjectDescriptionFlag.PkLiteStatus) != 0;
+            var (tint, _) = ResolveRadarBlipVisual(target, hud.Social, selfIsPk, selfIsPkLite, client.Objects.Player?.Weenie.MonarchId ?? 0u);
             hud.TargetIndicator = ctx.ProjectTargetIndicator(center, radius, tint);
         }
 
@@ -3131,8 +3306,10 @@ namespace Mag_ACClient
             var isHealthTarget = objectId == client.Objects.PlayerId
                 || (known.Weenie.Type & ItemType.Creature) != 0
                 || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+            hud.TargetHasHealthBar = isHealthTarget;
             if (isHealthTarget)
             {
+                hud.TargetItemManaFraction = null;
                 if (lastQueriedHealthTargetId != objectId)
                 {
                     lastQueriedHealthTargetId = objectId;
@@ -3140,7 +3317,13 @@ namespace Mag_ACClient
                 }
             }
             else
-                hud.TargetHealthFraction = 1f;
+            {
+                hud.TargetHealthFraction = 0f;
+                var wantsMana = (known.Weenie.UiEffects?.HasFlag(UiEffects.Magical) ?? false)
+                    || (known.Weenie.Type & ItemType.ManaStone) != 0;
+                if (wantsMana && (IsObjectOwnedByPlayer(objectId) || options.Features.QueryItemManaOnOverworldSelect))
+                    client.Session.SendAction(new GameActionQueryItemMana(objectId));
+            }
         }
 
         private void ClearSelection(bool willinglyLost = true)
@@ -3157,7 +3340,9 @@ namespace Mag_ACClient
             if (hud != null)
             {
                 hud.TargetName = string.Empty;
+                hud.TargetHasHealthBar = false;
                 hud.TargetHealthFraction = 0f;
+                hud.TargetItemManaFraction = null;
                 hud.SetSelectedItemDetails(0, 0);
                 hud.TargetIndicator = default;
             }
@@ -3741,6 +3926,18 @@ namespace Mag_ACClient
                 ? ACE.DatLoader.FileTypes.SpellComponentsTable.GetSpellWords(compTable, formula)
                 : string.Empty;
 
+            var schoolSkill = sb.School switch
+            {
+                MagicSchool.WarMagic => Skill.WarMagic,
+                MagicSchool.LifeMagic => Skill.LifeMagic,
+                MagicSchool.ItemEnchantment => Skill.ItemEnchantment,
+                MagicSchool.CreatureEnchantment => Skill.CreatureEnchantment,
+                MagicSchool.VoidMagic => Skill.VoidMagic,
+                _ => Skill.None
+            };
+            var casterSkill = schoolSkill != Skill.None && client != null ? ComputeEffectiveSkill(client.Character, schoolSkill, 0) : 0u;
+            var rangeMeters = sb.BaseRangeConstant > 0 ? Math.Min(75.0, sb.BaseRangeConstant + sb.BaseRangeMod * casterSkill) : 0.0;
+
             var data = new AppraisalData
             {
                 ObjectId = 0x80000000u | (spellId & 0xFFFFu),
@@ -3750,7 +3947,7 @@ namespace Mag_ACClient
                 SpellLevel = level,
                 SpellManaCost = sb.BaseMana,
                 SpellDurationText = sb.Duration > 0 ? SpellFormulaResolver.FormatEnchantmentDuration(sb.Duration) : "Instant",
-                SpellRangeText = sb.BaseRangeConstant > 0 ? $"{sb.BaseRangeConstant / 0.9144:0.#} yds" : "Self / Touch",
+                SpellRangeText = rangeMeters > 0 ? $"{rangeMeters / 0.9144:0.#} yds" : "Self / Touch",
                 SpellWords = words,
                 Description = sb.Desc ?? string.Empty
             };
@@ -3918,9 +4115,24 @@ namespace Mag_ACClient
                     }
                     if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player) && pickedId != client.Objects.PlayerId)
                     {
+                        if (isSplit)
+                        {
+                            EnqueueFeedback("You must split the stack before trading it.");
+                            return;
+                        }
                         if (client.Trade.IsOpen && client.Trade.PartnerId == pickedId)
                         {
                             client.Trade.AddItem(itemId, (uint)client.Trade.GetOwnItems().Length);
+                            return;
+                        }
+                        if (client.Trade.IsOpen && client.Trade.PartnerId != pickedId)
+                        {
+                            EnqueueFeedback("You are already trading with someone else.");
+                            return;
+                        }
+                        if (client.Combat.Mode != CombatMode.NonCombat)
+                        {
+                            EnqueueFeedback("You need to be in peace mode to trade.");
                             return;
                         }
                         if (client.Character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
@@ -4667,6 +4879,12 @@ namespace Mag_ACClient
             var isCreature = appraisal.Creature.HasValue || (hasWeenie && (weenie.Type & ItemType.Creature) != 0);
             var isPlayer = hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player);
 
+            var combinedImbue = (ints.TryGetValue(PropertyInt.ImbuedEffect, out var im1) ? (ImbuedEffectType)im1 : ImbuedEffectType.Undef)
+                | (ints.TryGetValue(PropertyInt.ImbuedEffect2, out var im2) ? (ImbuedEffectType)im2 : ImbuedEffectType.Undef)
+                | (ints.TryGetValue(PropertyInt.ImbuedEffect3, out var im3) ? (ImbuedEffectType)im3 : ImbuedEffectType.Undef)
+                | (ints.TryGetValue(PropertyInt.ImbuedEffect4, out var im4) ? (ImbuedEffectType)im4 : ImbuedEffectType.Undef)
+                | (ints.TryGetValue(PropertyInt.ImbuedEffect5, out var im5) ? (ImbuedEffectType)im5 : ImbuedEffectType.Undef);
+            var isManaStone = hasWeenie && (weenie.Type & ItemType.ManaStone) != 0;
             var data = new AppraisalData
             {
                 ObjectId = appraisal.ObjectId,
@@ -4684,14 +4902,29 @@ namespace Mag_ACClient
                 EquipmentSetName = ints.TryGetValue(PropertyInt.EquipmentSetId, out var setId) && setId > 0 ? ((EquipmentSet)setId).ToString() : null,
                 ArmorLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var al) ? al : null,
                 ArmorLevelTone = ResolveHighlightTone(appraisal.ArmorEnchantments is ArmorHighlight armorLevelHi && armorLevelHi.Highlights.HasFlag(ArmorMask.ArmorLevel), appraisal.ArmorEnchantments?.Colors.HasFlag(ArmorMask.ArmorLevel) ?? false),
+                CoverageText = FormatArmorCoverage(validLocs),
                 IsShield = validLocs.HasFlag(EquipMask.Shield),
                 ShieldLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var sl) && validLocs.HasFlag(EquipMask.Shield) ? sl : null,
-                ImbuedEffect = ints.TryGetValue(PropertyInt.ImbuedEffect, out var imbue) ? (ImbuedEffectType)imbue : ImbuedEffectType.Undef,
+                ImbuedEffect = combinedImbue,
                 ResistanceCleaving = ints.TryGetValue(PropertyInt.ResistanceModifierType, out var rc) ? (DamageType)rc : DamageType.Undef,
-                HasCrushingBlow = ints.TryGetValue(PropertyInt.ImbuedEffect, out var cb) && ((ImbuedEffectType)cb).HasFlag(ImbuedEffectType.CriticalStrike),
-                HasBitingStrike = ints.TryGetValue(PropertyInt.ImbuedEffect, out var bs) && ((ImbuedEffectType)bs).HasFlag(ImbuedEffectType.CripplingBlow),
-                HasArmorCleaving = ints.TryGetValue(PropertyInt.ImbuedEffect, out var ac) && ((ImbuedEffectType)ac).HasFlag(ImbuedEffectType.ArmorRending),
+                HasCrushingBlow = floats.TryGetValue(PropertyFloat.CriticalMultiplier, out var cbF) && cbF > 0,
+                HasBitingStrike = floats.TryGetValue(PropertyFloat.CriticalFrequency, out var bsF) && bsF > 0,
+                HasArmorCleaving = floats.TryGetValue(PropertyFloat.IgnoreArmor, out var acF) && acF > 0,
                 HasIgnoreShield = floats.TryGetValue(PropertyFloat.IgnoreShield, out var igSh) && igSh > 0,
+                IsDyeable = bools.TryGetValue(PropertyBool.Dyable, out var dye) && dye,
+                IsUnique = ints.TryGetValue(PropertyInt.Unique, out var uniq) && uniq > 0,
+                HasMultiStrike = ints.TryGetValue(PropertyInt.AttackType, out var atkType) && ((AttackType)atkType & (AttackType.MultiStrike | AttackType.DoubleSlash | AttackType.TripleSlash | AttackType.DoubleThrust | AttackType.TripleThrust)) != 0,
+                HasCleave = ints.TryGetValue(PropertyInt.Cleaving, out var cleave) && cleave > 0,
+                CastOnStrikeSpellName = dataIds.TryGetValue(PropertyDataId.ProcSpell, out var procId) && procId != 0 && DatManager.PortalDat?.SpellTable?.Spells.TryGetValue(procId, out var procSb) == true ? procSb.Name : null,
+                CooldownDuration = floats.TryGetValue(PropertyFloat.CooldownDuration, out var cdDur) && cdDur > 0 ? cdDur : null,
+                MinLevel = ints.TryGetValue(PropertyInt.MinLevel, out var minLvl) && minLvl > 0 ? minLvl : null,
+                MaxLevel = ints.TryGetValue(PropertyInt.MaxLevel, out var maxLvl) && maxLvl > 0 ? maxLvl : null,
+                SpellDamageType = ints.TryGetValue(PropertyInt.DamageType, out var sDmgType) ? (DamageType)sDmgType : DamageType.Undef,
+                FlatElementalDamageBonus = ints.TryGetValue(PropertyInt.ElementalDamageBonus, out var flatElem) && flatElem != 0 ? flatElem : null,
+                GearVitality = ints.TryGetValue(PropertyInt.GearMaxHealth, out var gearVit) && gearVit != 0 ? gearVit : null,
+                ManaStoneStoredMana = isManaStone && ints.TryGetValue(PropertyInt.ItemCurMana, out var msMana) ? msMana : null,
+                ManaStoneEfficiency = isManaStone && floats.TryGetValue(PropertyFloat.ItemEfficiency, out var msEff) ? msEff : null,
+                ManaStoneDestroyChance = isManaStone && floats.TryGetValue(PropertyFloat.ManaStoneDestroyChance, out var msDest) ? msDest : null,
                 SlayerCreatureName = ints.TryGetValue(PropertyInt.SlayerCreatureType, out var slayer) && slayer > 0 ? ((CreatureType)slayer).ToString() : null,
                 SlayerBonus = floats.TryGetValue(PropertyFloat.SlayerDamageBonus, out var slayerBonus) && slayerBonus > 0 ? slayerBonus : null,
                 IsAttuned = ints.TryGetValue(PropertyInt.Attuned, out var att) && att > 0,
@@ -4701,13 +4934,16 @@ namespace Mag_ACClient
                 IsUnenchantable = ints.TryGetValue(PropertyInt.ResistMagic, out var resMagic) && resMagic >= 9999,
                 CannotBeSold = bools.TryGetValue(PropertyBool.IsSellable, out var sellable) && !sellable,
                 RareId = ints.TryGetValue(PropertyInt.RareId, out var rareId) && rareId > 0 ? rareId : null,
-                ManaCurrent = ints.TryGetValue(PropertyInt.ItemCurMana, out var mCur) ? mCur : null,
-                ManaMax = ints.TryGetValue(PropertyInt.ItemMaxMana, out var mMax) ? mMax : null,
+                ManaCurrent = !isManaStone && ints.TryGetValue(PropertyInt.ItemCurMana, out var mCur) ? mCur : null,
+                ManaMax = !isManaStone && ints.TryGetValue(PropertyInt.ItemMaxMana, out var mMax) ? mMax : null,
                 ManaRate = floats.TryGetValue(PropertyFloat.ManaRate, out var mRate) ? mRate : null,
                 Spellcraft = ints.TryGetValue(PropertyInt.ItemSpellcraft, out var sc) ? sc : null,
                 HealKitSkillBonus = hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Healer) && ints.TryGetValue(PropertyInt.BoostValue, out var healBoost) ? healBoost : null,
-                UsesRemaining = hasWeenie && weenie.Structure is ushort curUse && (weenie.MaxStructure ?? 0) > 0 ? curUse : null,
-                UsesMax = hasWeenie && weenie.MaxStructure is ushort maxUse && maxUse > 0 ? maxUse : null,
+                BoostText = hasWeenie && !weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Healer) && ints.TryGetValue(PropertyInt.BoosterEnum, out var boostEnum) && ints.TryGetValue(PropertyInt.BoostValue, out var boostVal) && boostVal != 0
+                    ? $"Restores {boostVal} {(PropertyAttribute2nd)boostEnum} when used." : null,
+                HookText = appraisal.Hook is HookProfile hp && hp.Flags != 0 ? $"Usable on housing hooks ({hp.Flags})." : null,
+                UsesRemaining = ints.TryGetValue(PropertyInt.Structure, out var appUse) ? appUse : (hasWeenie && weenie.Structure is ushort curUse && (weenie.MaxStructure ?? 0) > 0 ? curUse : null),
+                UsesMax = ints.TryGetValue(PropertyInt.MaxStructure, out var appMaxUse) ? appMaxUse : (hasWeenie && weenie.MaxStructure is ushort maxUse && maxUse > 0 ? maxUse : null),
                 LockpickDifficulty = ints.TryGetValue(PropertyInt.ResistLockpick, out var lockDiff) && lockDiff > 0 ? lockDiff : null,
                 ItemsCapacity = hasWeenie && (weenie.ItemsCapacity ?? 0) > 0 ? weenie.ItemsCapacity : null,
                 ContainersCapacity = hasWeenie && (weenie.ContainersCapacity ?? 0) > 0 ? weenie.ContainersCapacity : null,
@@ -4732,6 +4968,21 @@ namespace Mag_ACClient
                     : hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.PkLiteStatus) ? "Player Killer Lite" : "Non-Player Killer",
                 ShowUnenchantableLegend = ints.TryGetValue(PropertyInt.ResistMagic, out var resMagic2) && resMagic2 >= 9999
             };
+
+            // Retail EoR 11.6096 ItemExamineUI::Appraisal_ShowRatings (14 gear ratings).
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearDamage, "Dam");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearDamageResist, "Dam Resist");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearCrit, "Crit");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearCritDamage, "Crit Dam");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearCritResist, "Crit Resist");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearCritDamageResist, "Crit Dam Resist");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearOverpower, "Overpower%");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearOverpowerResist, "Overpower Reduction%");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearPKDamageRating, "PK Dam");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearPKDamageResistRating, "PK Dam Resist");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearHealingBoost, "Heal Boost");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearNetherResist, "Nether Resist");
+            AddGearRating(data.GearRatings, ints, PropertyInt.GearLifeResist, "Life Resist");
 
             if (ints.TryGetValue(PropertyInt.ItemMaxLevel, out var itemMaxLvl) && itemMaxLvl > 0
                 && int64s.TryGetValue(PropertyInt64.ItemBaseXp, out var itemBaseXp) && itemBaseXp > 0
@@ -4843,29 +5094,56 @@ namespace Mag_ACClient
 
                 if (appraisal.ArmorLevels is BodyArmorLevels bal)
                 {
-                    AddBodyArmor(data.CreatureExtraLines, "Head AL", bal.Head);
-                    AddBodyArmor(data.CreatureExtraLines, "Chest AL", bal.Chest);
-                    AddBodyArmor(data.CreatureExtraLines, "Abdomen AL", bal.Abdomen);
-                    AddBodyArmor(data.CreatureExtraLines, "Upper Arm AL", bal.UpperArm);
-                    AddBodyArmor(data.CreatureExtraLines, "Lower Arm AL", bal.LowerArm);
-                    AddBodyArmor(data.CreatureExtraLines, "Hand AL", bal.Hand);
-                    AddBodyArmor(data.CreatureExtraLines, "Upper Leg AL", bal.UpperLeg);
-                    AddBodyArmor(data.CreatureExtraLines, "Lower Leg AL", bal.LowerLeg);
-                    AddBodyArmor(data.CreatureExtraLines, "Foot AL", bal.Foot);
+                    AddBodyArmor(data, "Head AL", bal.Head);
+                    AddBodyArmor(data, "Chest AL", bal.Chest);
+                    AddBodyArmor(data, "Abdomen AL", bal.Abdomen);
+                    AddBodyArmor(data, "Upper Arm AL", bal.UpperArm);
+                    AddBodyArmor(data, "Lower Arm AL", bal.LowerArm);
+                    AddBodyArmor(data, "Hand AL", bal.Hand);
+                    AddBodyArmor(data, "Upper Leg AL", bal.UpperLeg);
+                    AddBodyArmor(data, "Lower Leg AL", bal.LowerLeg);
+                    AddBodyArmor(data, "Foot AL", bal.Foot);
                 }
                 foreach (var prot in data.ArmorProtections)
                     data.CreatureExtraLines.Add(new AppraisalLine($"{prot.Label}: {prot.Value}", prot.Tone));
+
+                // Retail EoR 11.6096 CreatureExamineUI / CharExamineUI combat ratings & Enlightenment.
+                AddCreatureCombatRatings(data.CreatureExtraLines, ints);
+                if (ints.TryGetValue(PropertyInt.Enlightenment, out var enlight) && enlight > 0)
+                    data.CreatureExtraLines.Add(new AppraisalLine($"Enlightenment: {enlight}"));
+                if (isPlayer)
+                {
+                    if (ints.TryGetValue(PropertyInt.Gender, out var gen) && gen > 0)
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Gender: {(Gender)gen}"));
+                    if ((strings.TryGetValue(PropertyString.MonarchsTitle, out var mon) && !string.IsNullOrEmpty(mon)) ||
+                        (strings.TryGetValue(PropertyString.MonarchsName, out mon) && !string.IsNullOrEmpty(mon)))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Monarch: {mon}"));
+                    if (strings.TryGetValue(PropertyString.PatronsTitle, out var pat) && !string.IsNullOrEmpty(pat))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Patron: {pat}"));
+                    if (strings.TryGetValue(PropertyString.Fellowship, out var fel) && !string.IsNullOrEmpty(fel))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Fellowship: {fel}"));
+                    if (ints.TryGetValue(PropertyInt.NumDeaths, out var deaths) && deaths > 0)
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Deaths: {deaths}"));
+                }
                 if (!string.IsNullOrEmpty(data.Description))
                     data.CreatureExtraLines.Add(new AppraisalLine(data.Description));
+                if (data.ShowUnenchantableLegend)
+                    data.CreatureExtraLines.Add(new AppraisalLine("* = Unenchantable"));
             }
 
             if (appraisal.Spells != null && appraisal.Spells.Count > 0 && DatManager.PortalDat?.SpellTable != null)
             {
                 foreach (var rawSpell in appraisal.Spells)
                 {
+                    var isEnchantment = (rawSpell & 0x80000000u) != 0;
                     var spellId = rawSpell & 0x7FFFFFFFu;
                     if (DatManager.PortalDat.SpellTable.Spells.TryGetValue(spellId, out var sb) && !string.IsNullOrEmpty(sb.Name))
-                        data.Spells.Add(sb.Name);
+                    {
+                        if (isEnchantment)
+                            data.Enchantments.Add(sb.Name);
+                        else
+                            data.Spells.Add(sb.Name);
+                    }
                 }
             }
 
@@ -4940,10 +5218,76 @@ namespace Mag_ACClient
                 data.WieldRequirements.Add(text);
         }
 
-        private static void AddBodyArmor(List<AppraisalLine> list, string label, uint level)
+        private static void AddGearRating(List<string> ratings, Dictionary<PropertyInt, int> ints, PropertyInt prop, string label)
         {
-            if (level > 0)
-                list.Add(new AppraisalLine($"{label}: {level}"));
+            if (ints.TryGetValue(prop, out var val) && val != 0)
+                ratings.Add($"{label} {val}");
+        }
+
+        private static void AddCreatureCombatRatings(List<AppraisalLine> lines, Dictionary<PropertyInt, int> ints)
+        {
+            var dmg = ints.GetValueOrDefault(PropertyInt.DamageRating);
+            var dmgRes = ints.GetValueOrDefault(PropertyInt.DamageResistRating);
+            var crit = ints.GetValueOrDefault(PropertyInt.CritRating);
+            var critDmg = ints.GetValueOrDefault(PropertyInt.CritDamageRating);
+            var critRes = ints.GetValueOrDefault(PropertyInt.CritResistRating);
+            var critDmgRes = ints.GetValueOrDefault(PropertyInt.CritDamageResistRating);
+            if (dmg != 0 || critDmg != 0 || dmgRes != 0 || critDmgRes != 0)
+                lines.Add(new AppraisalLine($"Dmg/CritDmg: Rating {dmg}/{critDmg}, Resist {dmgRes}/{critDmgRes}"));
+            if (crit != 0 || critRes != 0)
+                lines.Add(new AppraisalLine($"Crit: Rating {crit}, Resist {critRes}"));
+
+            var op = ints.GetValueOrDefault(PropertyInt.Overpower);
+            var opRes = ints.GetValueOrDefault(PropertyInt.OverpowerResist);
+            if (op != 0 || opRes != 0)
+                lines.Add(new AppraisalLine($"Overpower %: +{op}/-{opRes}"));
+
+            var pkDmg = ints.GetValueOrDefault(PropertyInt.PKDamageRating);
+            var pkRes = ints.GetValueOrDefault(PropertyInt.PKDamageResistRating);
+            if (pkDmg != 0 || pkRes != 0)
+                lines.Add(new AppraisalLine($"PK Dmg/Res: {pkDmg}/{pkRes}"));
+
+            var dotRes = ints.GetValueOrDefault(PropertyInt.DotResistRating);
+            var lifeRes = ints.GetValueOrDefault(PropertyInt.LifeResistRating);
+            if (dotRes != 0 || lifeRes != 0)
+                lines.Add(new AppraisalLine($"DoT/Life Resist: {dotRes}/{lifeRes}"));
+
+            var healBoost = ints.GetValueOrDefault(PropertyInt.HealingBoostRating);
+            if (healBoost != 0)
+                lines.Add(new AppraisalLine($"Healing Boost: {healBoost}"));
+        }
+
+        private static string FormatArmorCoverage(EquipMask locs)
+        {
+            var cov = locs & (EquipMask.HeadWear | EquipMask.ChestArmor | EquipMask.AbdomenArmor | EquipMask.UpperArmArmor | EquipMask.LowerArmArmor | EquipMask.HandWear | EquipMask.UpperLegArmor | EquipMask.LowerLegArmor | EquipMask.FootWear);
+            if (cov == EquipMask.None)
+                return null;
+
+            var parts = new List<string>();
+            if (cov.HasFlag(EquipMask.HeadWear)) parts.Add("Head");
+            if (cov.HasFlag(EquipMask.ChestArmor)) parts.Add("Chest");
+            if (cov.HasFlag(EquipMask.AbdomenArmor)) parts.Add("Abdomen");
+            if (cov.HasFlag(EquipMask.UpperArmArmor)) parts.Add("Upper Arms");
+            if (cov.HasFlag(EquipMask.LowerArmArmor)) parts.Add("Lower Arms");
+            if (cov.HasFlag(EquipMask.HandWear)) parts.Add("Hands");
+            if (cov.HasFlag(EquipMask.UpperLegArmor)) parts.Add("Upper Legs");
+            if (cov.HasFlag(EquipMask.LowerLegArmor)) parts.Add("Lower Legs");
+            if (cov.HasFlag(EquipMask.FootWear)) parts.Add("Feet");
+            return parts.Count > 0 ? string.Join(", ", parts) : null;
+        }
+
+        private static void AddBodyArmor(AppraisalData data, string label, uint level)
+        {
+            if (level == 0)
+                return;
+            // Retail CharExamineUI / CreatureExamineUI encodes unenchantable body AL as >= 9999 -> *(level - 9999).
+            if (level >= 9999u)
+            {
+                data.ShowUnenchantableLegend = true;
+                data.CreatureExtraLines.Add(new AppraisalLine($"{label}: *{level - 9999u}"));
+            }
+            else
+                data.CreatureExtraLines.Add(new AppraisalLine($"{label}: {level}"));
         }
 
         private static int ComputeItemLevel(ulong gainedXp, ulong baseXp, int maxLevel, ItemXpStyle xpStyle)
@@ -5411,6 +5755,70 @@ namespace Mag_ACClient
             return added;
         }
 
+        private static bool IsValidSalvageMaterial(MaterialType mat)
+        {
+            var id = (int)mat;
+            if (id <= 0 || id > 77)
+                return false;
+            // Retail TinkeringSystem::IsValidMaterialType rejects generic material categories (Cloth=3, Gem=9, Metal=56, Stone=65, Wood=72).
+            return id is not (3 or 9 or 56 or 65 or 72);
+        }
+
+        private void DisplayHouseAccessRestrictions(HouseAccess access)
+        {
+            if (hud == null)
+                return;
+
+            var color = ChatManager.GetChannelColor(ChatMessageType.System);
+            var openText = (access.Flags & HARBitfield.OpenHouse) != 0 ? "open to the public" : "closed to the public";
+            hud.AddChatMessage($"Your house is currently {openText}.", color, ChatMessageType.System);
+            if ((access.Flags & HARBitfield.AllegianceGuests) != 0)
+                hud.AddChatMessage("Your allegiance has guest access.", color, ChatMessageType.System);
+            if ((access.Flags & HARBitfield.AllegianceStorage) != 0)
+                hud.AddChatMessage("Your allegiance has storage access.", color, ChatMessageType.System);
+
+            if (access.Guests == null || access.Guests.Count == 0)
+            {
+                hud.AddChatMessage("Guest list is empty.", color, ChatMessageType.System);
+                return;
+            }
+
+            var names = new List<string>(access.Guests.Count);
+            foreach (var g in access.Guests)
+            {
+                var label = !string.IsNullOrWhiteSpace(g.Name) ? g.Name : $"0x{g.CharacterId:X8}";
+                if (g.HasStorageAccess)
+                    label += " (storage)";
+                names.Add(label);
+            }
+            hud.AddChatMessage($"Guests ({names.Count}): {string.Join(", ", names)}", color, ChatMessageType.System);
+        }
+
+        private void DisplayAvailableHouses(GameEventAvailableHouses ev)
+        {
+            if (hud == null)
+                return;
+
+            var color = ChatManager.GetChannelColor(ChatMessageType.System);
+            var typeName = HudHouseState.FormatHouseTypeName((int)ev.Type);
+            if (ev.TotalAvailable <= 0)
+            {
+                hud.AddChatMessage($"There are no {typeName} dwellings currently available.", color, ChatMessageType.System);
+                return;
+            }
+
+            hud.AddChatMessage($"Available {typeName} dwellings: {ev.TotalAvailable}", color, ChatMessageType.System);
+            if (ev.Locations != null && ev.Locations.Count > 0)
+            {
+                var coords = new List<string>(ev.Locations.Count);
+                foreach (var cellId in ev.Locations)
+                    if (HudMapState.TryCellIdToCoords(cellId, out var cx, out var cy))
+                        coords.Add(HudMapState.FormatCoordinates(cx, cy));
+                if (coords.Count > 0)
+                    hud.AddChatMessage($"Locations: {string.Join(", ", coords)}", color, ChatMessageType.System);
+            }
+        }
+
         private bool TryStageSalvageObject(KnownObject obj, out string refusal)
         {
             refusal = null;
@@ -5431,7 +5839,7 @@ namespace Mag_ACClient
                 refusal = $"The {obj.Name} is retained and cannot be salvaged.";
                 return false;
             }
-            if (!w.Material.HasValue || w.Material.Value == MaterialType.Unknown)
+            if (!w.Material.HasValue || !IsValidSalvageMaterial(w.Material.Value))
             {
                 refusal = $"The {obj.Name} has no salvageable material.";
                 return false;
@@ -5694,15 +6102,16 @@ namespace Mag_ACClient
                 : "Indoors";
         }
 
-        private static (UiColor Color, RadarBlipShape Shape) ResolveRadarBlipVisual(KnownObject obj, HudSocialState social, bool selfIsPk, bool selfIsPkLite)
+        private static (UiColor Color, RadarBlipShape Shape) ResolveRadarBlipVisual(KnownObject obj, HudSocialState social, bool selfIsPk, bool selfIsPkLite, uint playerMonarchId = 0u)
         {
             var flags = obj.Weenie.ObjectFlags;
             var isFellow = social.InFellowship && social.Fellows.Exists(f => f.CharacterId == obj.Id);
             var isFellowLeader = isFellow && social.FellowshipLeaderId == obj.Id;
-            var isAllegiance = social.HasAllegiance
-                && ((social.Monarch.HasValue && social.Monarch.Value.CharacterId == obj.Id)
-                    || (social.Patron.HasValue && social.Patron.Value.CharacterId == obj.Id)
-                    || social.Vassals.Exists(v => v.CharacterId == obj.Id));
+            var isAllegiance = (playerMonarchId != 0 && obj.Weenie.MonarchId == playerMonarchId)
+                || (social.HasAllegiance
+                    && ((social.Monarch.HasValue && social.Monarch.Value.CharacterId == obj.Id)
+                        || (social.Patron.HasValue && social.Patron.Value.CharacterId == obj.Id)
+                        || social.Vassals.Exists(v => v.CharacterId == obj.Id)));
             var mutualPk = (selfIsPk && (flags & ObjectDescriptionFlag.PlayerKiller) != 0)
                 || (selfIsPkLite && (flags & ObjectDescriptionFlag.PkLiteStatus) != 0);
 
@@ -5715,8 +6124,11 @@ namespace Mag_ACClient
                 color = RadarColorToUi(RadarColor.Purple);
             else if ((flags & ObjectDescriptionFlag.Vendor) != 0)
                 color = RadarColorToUi(RadarColor.Yellow);
-            else if ((flags & (ObjectDescriptionFlag.Admin | ObjectDescriptionFlag.HiddenAdmin)) != 0)
+            // Retail gmRadarUI::GetBlipColor checks Admin && !HiddenAdmin so hidden admins do not appear Cyan.
+            else if ((flags & ObjectDescriptionFlag.Admin) != 0 && (flags & ObjectDescriptionFlag.HiddenAdmin) == 0)
                 color = RadarColorToUi(RadarColor.Cyan);
+            else if ((flags & ObjectDescriptionFlag.FreePkStatus) != 0)
+                color = RadarColorToUi(RadarColor.Gold);
             else if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
                 color = RadarColorToUi(RadarColor.Red);
             else if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)

@@ -3,6 +3,7 @@ using System.Numerics;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 
@@ -202,6 +203,19 @@ namespace Mag_ACClient.Core
             attached.Position = default;
             attached.PositionSequence = positionSequence;
             return attached;
+        }
+
+        internal KnownObject WithWeenieInt(PropertyInt property, int value)
+        {
+            var changed = (KnownObject)MemberwiseClone();
+            var w = Weenie;
+            if (property == PropertyInt.Structure)
+                changed.Weenie = w with { Structure = (ushort)Math.Clamp(value, 0, ushort.MaxValue) };
+            else if (property == PropertyInt.UiEffects)
+                changed.Weenie = w with { UiEffects = (UiEffects)value };
+            else
+                return this;
+            return changed;
         }
 
         internal KnownObject WithState(PhysicsState state, ushort sequence)

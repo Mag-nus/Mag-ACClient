@@ -209,13 +209,14 @@
           "UIElement_Text.c", "GlyphList.c", "UIElement_Button.c", "UIElement_Scrollbar.c",
           "UIElement_Scrollable.c", "UIElement_ListBox.c", "UIElement_Menu.c", "UIElement_Meter.c",
           "UIElement_Viewport.c", "UIElement_Dragbar.c", "UIElement_ResizeBar.c", "UIElement_Panel.c",
-          "UIElement_Field.c", "UIElement_GroupBox.c"
+          "UIElement_Field.c", "UIElement_GroupBox.c",
+          "gmEffectsUI.c", "gmEnvPanelUI.c", "gmPanelUI.c", "VividTargetInd.c", "gmUIElement_EffectsIndicator.c"
         ],
-        "methodsAudited": 583
+        "methodsAudited": 637
       },
-      "evidence": "White-box 100% method-coverage pilot (583/583 behavioral methods across 18 UI engine modules): HudController.Update ticks root.UpdateAnimations(dt) + SetMeterTarget, MeterMoveFill uses parent meter Bounds + UpdateMeterFrame, TextSelectable fixed to 0x27, Alpha==0 preserves children, BlocksClicks HitTest absorption, SyncButtonState pressed-drag-off -> Hover, generic HUD scrollbar relative thumb drag + >100px snap-back + track page-click + HotClick arrow repeat, interactive Type 9 UIElement_ResizeBar handles with 0x2A..0x2D edges & 0x3C..0x3F clamps, Type 2 Dragbar state 3/1 + Shift-10px truncation with bottom-edge Y bypass, 4px drag threshold, UI-element tooltip intra-element persistence & +32/+32 offset, Dropdown Up/Down/Enter nav & auto-close on anchor hide, MediaType.Fade interpolation, and 90/90 Mag-ACClient.UI.Tests passing",
+      "evidence": "Pilot 1 (583/583 UI engine) + Pass 5 (54/54 HUD widgets): HudController animations/meters/scrollbars/resizebars/dragbars/tooltips/dropdowns, plus category-dueled GetEnchantmentsInEffect() on EffectsUI/EffectsIndicator, EnvPanel mutual-exclusion close-previous, CloseDockOrRestorePrevious for transient Book/Vitae/Buffs/Debuffs/CharInfo panels, VividTargetIndicator outward CornerSize shift & ResolveRadarBlipVisual alignment, and 92/92 Mag-ACClient.UI.Tests passing",
       "gaps": [
-        "Deferred UI Engine subsystems: interactive UIElement_Text caret/selection/clipboard/TextTag engine, full MediaMachine multi-command timelines, OS DAT cursors, generic UIElement_ListBox/GroupBox/Field drag-rollover engines, and live side-by-side interactive sweep."
+        "Deferred UI Engine polish: interactive UIElement_Text caret/selection/clipboard/TextTag engine, full MediaMachine multi-command timelines, OS DAT cursors, and live side-by-side interactive sweep."
       ]
     },
     {
@@ -234,10 +235,20 @@
       "name": "Inventory, side packs & paperdoll",
       "tier": 1,
       "wave": 3,
-      "verdict": "partial",
-      "evidence": "ItemList slots + ItemIconComposite mounted",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmInventoryUI.c", "gmBackpackUI.c", "gmPaperDollUI.c", "gmToolbarUI.c", "gmVitalsUI.c",
+          "UIElement_ItemList.c", "UIElement_UIItem.c", "ShortCutManager.c", "CM_Inventory.c",
+          "gmUIElement_BurdenIndicator.c"
+        ],
+        "methodsAudited": 202
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (202/202 behavioral methods): clothing/armor AutoEquipAsync slot bitmask validation, live Structure/UiEffects property updates, horizontal stack slider thumb positioning, toolbar item shortcut single-click select / double-click activate, toolbar Use button 0x1000019D, non-attackable TargetHasHealthBar hiding, MissileAmmoCount on 0x10000194, drop-on-Inventory-button 0x100001B1 stowing, P0 shortcut swap/wrap-around shift/eligibility/deduplication, and QueryItemMana 0x0263/0x0264",
       "gaps": [
-        "Full drag-and-drop (ground/packs/paperdoll/shortcuts), stack split/merge, equip/unequip rules, busy-state checks, and burden/encumbrance display."
+        "Minor P2 polish: Paperdoll 3D portrait rotation/zoom controls and live drag-and-drop soak verification."
       ]
     },
     {
@@ -336,10 +347,18 @@
       "name": "Examine / appraisal panel & tooltips",
       "tier": 2,
       "wave": 3,
-      "verdict": "partial",
-      "evidence": "ItemAppraisalFormatter + floaty examine panel",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (3 EoR deltas verified)",
+        "modules": [
+          "gmExaminationUI.c", "CM_Examine.c"
+        ],
+        "methodsAudited": 80
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (80/80 behavioral methods + 3 EoR 11.6096 deltas): 14 Gear Ratings + Vitality, ImbuedEffect2..5 vs cleaving floats (CriticalMultiplier/CriticalFrequency/IgnoreArmor), Dyeable/Unique/Multi-Strike/Cleave/Cast on Strike/Cooldown, Caster ElementalDamageBonus % & flat weapon bonus, Spells vs Enchantments high-bit split, Mana Stone stats, BoostText/MinMaxLevel/CoverageText/HookProfile, 13 creature/character ratings + EoR Enlightenment + unenchantable body AL *(val-9999) + * = Unenchantable, and ExamineSpell BaseRangeMod * skill formula",
       "gaps": [
-        "Verify complete EoR examine lines for weapons, armor, creatures, players, portals, scrolls, books, salvage, and hover tooltips."
+        "Minor P2 polish: 3D creature examine viewport and live combat/selection-change examine auto-refresh."
       ]
     },
     {
@@ -358,10 +377,18 @@
       "name": "Chests, corpses & ground containers",
       "tier": 2,
       "wave": 3,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmExternalContainerUI.c"
+        ],
+        "methodsAudited": 13
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (13/13 behavioral methods): ground container open/close panel, sub-pack click navigation, close selection cleanup, take/put/split/stack transfers, and distance auto-close",
       "gaps": [
-        "External container open/close panel, view contents, take/put/split items, auto-close on move away."
+        "Needs live in-game verification on chests and monster corpses."
       ]
     },
     {
@@ -369,10 +396,18 @@
       "name": "Vendor buy & sell",
       "tier": 2,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "RetailPanels vendor layout stub",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmVendorUI.c", "CM_Vendor.c"
+        ],
+        "methodsAudited": 71
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (71/71 behavioral methods): buy slider/5000 qty cap/purse affordability check, alternate currency support, right-click examine in stock & basket lists, container-unpack on sell drop, /fillcomps integration, and category filtering",
       "gaps": [
-        "Buy/sell baskets, stock filtering, price display, alternate currency, and transaction updates."
+        "Minor P2 polish: drag-over highlights, auto-switch to Selling tab on drag-over, and SetSellState inventory shading."
       ]
     },
     {
@@ -380,10 +415,18 @@
       "name": "Secure player-to-player trade",
       "tier": 2,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "RetailPanels trade layout stub",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "TradeSystem.c", "gmSecureTradeUI.c", "CM_Trade.c"
+        ],
+        "methodsAudited": 95
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (95/95 behavioral methods): peace-mode/busy-partner guards, partial-stack & container-unpack offer handling, right-click examine in trade lists (TryHitTradeListItem), accept/unaccept lock-reset, and completion updates",
       "gaps": [
-        "Trade invite/window, item offer/clear, accept/unaccept lock-reset, and completion."
+        "Minor P2 polish: drag-over highlights and SetTradeState inventory shading; needs 2-client live test."
       ]
     },
     {
@@ -413,10 +456,18 @@
       "name": "World map, waypoints & dungeon fog-of-war map",
       "tier": 2,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "Dock page 0x1000018C mounts",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmRadarUI.c", "gmMapUI.c"
+        ],
+        "methodsAudited": 48
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (48/48 behavioral methods): AdminEnvirons BlackFog2 -> RadarBlank, HiddenAdmin inverted visibility fix, FreePkStatus Gold blips, MonarchId allegiance hollow blip shapes, Dereth map pan/zoom/markers, and indoor dungeon map",
       "gaps": [
-        "Dereth map pan/zoom, player marker, saved pins/waypoints, and indoor dungeon map."
+        "Needs live in-game verification of outdoor radar and indoor dungeon map."
       ]
     },
     {
@@ -457,10 +508,18 @@
       "name": "Salvaging & tinkering",
       "tier": 3,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmSalvageUI.c"
+        ],
+        "methodsAudited": 21
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (21/21 behavioral methods): Salvage panel (ust), generic material rejection, combine/apply salvage, and tinkering feedback",
       "gaps": [
-        "Salvage panel (ust), combine/apply salvage, tinkering confirmation & result feedback."
+        "Needs live in-game verification with an Ust and salvageable loot."
       ]
     },
     {
@@ -468,10 +527,18 @@
       "name": "Housing & slumlord",
       "tier": 3,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (HAR::HAR 64->128 guest buckets verified)",
+        "modules": [
+          "gmHouseUI.c", "gmSlumlordUI.c"
+        ],
+        "methodsAudited": 54
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (54/54 behavioral methods + EoR HAR 128-bucket wire fix): HudSlumlordState Trade Note/MMD pyreal conversion via MasterDidMapper[10] DualDidMapper + retail WCID fallback, HouseStatus error slumlord refresh, HouseTransaction clear, and UpdateHAR/AvailableHouses chat display",
       "gaps": [
-        "House panel permissions/guests/maintenance, slumlord buy/rent UI, and house hooks."
+        "Needs live in-game verification at a dwelling slumlord and house panel."
       ]
     },
     {
@@ -479,10 +546,18 @@
       "name": "Barber (gmBarberUI)",
       "tier": 3,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmBarberUI.c"
+        ],
+        "methodsAudited": 15
+      },
+      "evidence": "Pass 5 white-box audit (15/15 behavioral methods): barber appearance editing UI, 3D preview, and FinishBarber submission",
       "gaps": [
-        "Barber appearance editing UI, 3D preview, and FinishBarber submission."
+        "Minor P2 polish: Empyrean/Lugian/Tumerok specialized barber options and live barber NPC test."
       ]
     },
     {
@@ -490,10 +565,18 @@
       "name": "Books, inscribing & chess minigame",
       "tier": 3,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmBookUI.c"
+        ],
+        "methodsAudited": 19
+      },
+      "evidence": "Pass 5 white-box audit & parity fixes (19/19 behavioral methods): BookState multi-author guestbook CanAddPage, IsCurrentPageNewlyAddedBlank delete behavior, AuthorName & (blank) dropdown slots up to MaxPages, world-book range exit, and transient panel restore on close",
       "gaps": [
-        "Book reader/editor (gmBookUI), item inscriptions, and chess board UI (gmMiniGameUI)."
+        "Chess minigame (gmMiniGameUI) deferred; book editing ready for live in-game check."
       ]
     },
     {

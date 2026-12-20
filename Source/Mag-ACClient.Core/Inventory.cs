@@ -193,8 +193,8 @@ namespace Mag_ACClient.Core
                 if (item.WielderId == playerId && (!targetSlot.HasValue || (item.WieldLocation & targetSlot.Value) != 0))
                     return EquipResult.Declined($"The {item.Name} is already being worn");
 
-                // 1. Clothing & armor layers.
-                if ((valid & ClothingAndArmor) != 0 && (!targetSlot.HasValue || (targetSlot.Value & ClothingAndArmor) != 0))
+                // 1. Clothing & armor layers (retail gmPaperDollUI::AcceptDragObject requires valid & targetSlot != 0).
+                if ((valid & ClothingAndArmor) != 0 && (!targetSlot.HasValue || (valid & targetSlot.Value) != 0))
                 {
                     foreach (var worn in wielded)
                         if (worn.Id != itemId && (worn.WieldLocation & WornInLayers) != 0 && ((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0)
