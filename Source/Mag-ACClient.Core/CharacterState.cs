@@ -49,6 +49,8 @@ namespace Mag_ACClient.Core
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
         private readonly Dictionary<uint, uint> desiredComponents = new Dictionary<uint, uint>();
         private SpellBookFilterOptions spellbookFilters = (SpellBookFilterOptions)PlayerOptions.DefaultSpellbookFilters;
+        private readonly HashSet<uint> titles = new HashSet<uint>();
+        private uint displayTitle;
 
         // The enchantments, in the retail client's four places for them, with receipt timestamps for live countdown rebasing.
         private readonly List<Enchantment> multiplicative = new List<Enchantment>();
@@ -341,6 +343,39 @@ namespace Mag_ACClient.Core
                 return desiredComponents.TryGetValue(componentClassId, out var amount) ? amount : 0u;
         }
 
+        /// <summary>
+        /// The character's currently displayed title ID (0 if none).
+        /// </summary>
+        public uint DisplayTitle
+        {
+            get
+            {
+                lock (gate)
+                    return displayTitle;
+            }
+        }
+
+        /// <summary>
+        /// Snapshot of all earned title IDs for this character.
+        /// </summary>
+        public uint[] GetTitles()
+        {
+            lock (gate)
+            {
+                var copy = new uint[titles.Count];
+                titles.CopyTo(copy);
+                return copy;
+            }
+        }
+
+        internal void SetDisplayTitleLocal(uint titleId)
+        {
+            lock (gate)
+                displayTitle = titleId;
+
+            Interlocked.Increment(ref version);
+        }
+
         public bool HasSpellOnBar(uint spellBar, uint spellId)
         {
             if (spellBar >= SpellBarCount)
@@ -565,6 +600,34 @@ namespace Mag_ACClient.Core
                         RemoveMatchingEnchantments(multiplicative, IsBadAndTemporary);
                         RemoveMatchingEnchantments(additive, IsBadAndTemporary);
                     });
+
+                    break;
+
+                case GameEventType.CharacterTitle:
+                    if (message.TryReadEvent(out GameEventCharacterTitle titleList))
+                        Apply(() =>
+                        {
+                            displayTitle = (uint)titleList.DisplayTitle;
+                            titles.Clear();
+                            if (titleList.Titles != null)
+                                foreach (var id in titleList.Titles)
+                                    if (id != 0)
+                                        titles.Add(id);
+                            if (displayTitle != 0)
+                                titles.Add(displayTitle);
+                        });
+
+                    break;
+
+                case GameEventType.UpdateTitle:
+                    if (message.TryReadEvent(out GameEventUpdateTitle updatedTitle))
+                        Apply(() =>
+                        {
+                            if (updatedTitle.TitleId != 0)
+                                titles.Add(updatedTitle.TitleId);
+                            if (updatedTitle.SetAsDisplayTitle)
+                                displayTitle = updatedTitle.TitleId;
+                        });
 
                     break;
 
@@ -1062,6 +1125,8 @@ namespace Mag_ACClient.Core
             cooldowns.Clear();
             enchantmentReceivedAt.Clear();
             vitae = null;
+            titles.Clear();
+            displayTitle = 0;
         }
     }
 }

@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
@@ -251,6 +252,67 @@ namespace Mag_ACClient.Core
             var clamped = Math.Min(amount, CharacterState.MaxDesiredComponentLevel);
             Session.SendAction(new GameActionSetDesiredComponentLevel(componentClassId, clamped));
             Character.SetDesiredComponentLevel(componentClassId, clamped);
+        }
+
+        /// <summary>
+        /// Spends unassigned experience on a primary attribute (0x0045).
+        /// retail: CM_Train::Event_TrainAttribute
+        /// </summary>
+        public void RaiseAttribute(PropertyAttribute attribute, uint experience)
+        {
+            if (experience == 0)
+                return;
+
+            Session.SendAction(new GameActionRaiseAttribute(attribute, experience));
+        }
+
+        /// <summary>
+        /// Spends unassigned experience on a vital (0x0044: MaxHealth=1, MaxStamina=3, MaxMana=5).
+        /// retail: CM_Train::Event_TrainAttribute2nd
+        /// </summary>
+        public void RaiseVital(PropertyAttribute2nd vital, uint experience)
+        {
+            if (experience == 0)
+                return;
+
+            Session.SendAction(new GameActionRaiseVital(vital, experience));
+        }
+
+        /// <summary>
+        /// Spends unassigned experience on a trained or specialized skill (0x0046).
+        /// retail: CM_Train::Event_TrainSkill
+        /// </summary>
+        public void RaiseSkill(ACE.Entity.Enum.Skill skill, uint experience)
+        {
+            if (experience == 0)
+                return;
+
+            Session.SendAction(new GameActionRaiseSkill(skill, experience));
+        }
+
+        /// <summary>
+        /// Spends skill credits to train an untrained skill (0x0047).
+        /// retail: CM_Train::Event_TrainSkillAdvancementClass
+        /// </summary>
+        public void TrainSkill(ACE.Entity.Enum.Skill skill, int credits)
+        {
+            if (credits <= 0)
+                return;
+
+            Session.SendAction(new GameActionTrainSkill(skill, credits));
+        }
+
+        /// <summary>
+        /// Sets the character's displayed title on the server and locally (0x002C).
+        /// retail: CM_Social::Event_SetDisplayCharacterTitle
+        /// </summary>
+        public void SetDisplayTitle(uint titleId)
+        {
+            if (titleId == 0)
+                return;
+
+            Session.SendAction(new GameActionTitleSet(titleId));
+            Character.SetDisplayTitleLocal(titleId);
         }
 
         /// <summary>
