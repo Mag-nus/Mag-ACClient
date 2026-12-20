@@ -407,10 +407,19 @@
       "name": "NPC use/talk/give, doors, portals & lifestones",
       "tier": 2,
       "wave": 3,
-      "verdict": "stub",
-      "evidence": "Core ItemUse exists; world click currently selects/examines",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "Items.c", "ItemUses.c", "CM_Item.c", "ECM_Item.c",
+          "UIElement_SmartBoxWrapper.c", "UI.c", "PlayerSystem.c"
+        ],
+        "methodsAudited": 97
+      },
+      "evidence": "Gameplay Flow Completion white-box audit & parity fixes: retail ItemHolder::UseObject / TargetAcquired / AttemptPlaceIn3D confirmations (PK/NPK altars, volatile rares, empty mana stones with Retained guard, salvage bags), approach/use chat notices with YieldControlToServer for server MoveTo approach, locked container & non-usable door & peace-mode attackable refusals, 3D world hover tooltips (immediate while dragging), Peace-mode 3D world item drag, drag-to-closed-vendor auto-sell staging, drag-to-give approach, and airborne drop guard",
       "gaps": [
-        "Double-click use, approach-to-use, drag-to-give, door open/close physics & visuals, portal/lifestone activation."
+        "Minor P2 polish: 3D click-flash lighting oscillation (UIElement_SmartBoxWrapper::ApplyLighting) and live multi-door/lifestone/portal walkthrough."
       ]
     },
     {
@@ -535,10 +544,19 @@
       "name": "Death, respawn, vitae & corpse recovery",
       "tier": 2,
       "wave": 3,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "VitaeSystem.c", "gmVitaeUI.c", "gmUIElement_VitaeIndicator.c",
+          "CombatSystem.c", "CommunicationSystem.c", "ACCWeenieObj.c"
+        ],
+        "methodsAudited": 42
+      },
+      "evidence": "Gameplay Flow Completion white-box audit & live ACE-EoR verification: @die with retail confirmation modal -> GameActionSuicide, @corpse/@cor reading PositionType.LastOutsideDeath, @consent (on/off/who/clear/remove) & @permit (add/remove) corpse looting permissions, VictimNotification death cleanup of active drags/target-mode/modals/containers, ObjectDelete openedCorpses eviction, ClosestUnopenedCorpse selection action, VitaeCPPoolThreshold & Vitae lamp/panel auto-open verified via unit tests and live ACE-EoR capture",
       "gaps": [
-        "Death notification/animation, lifestone portal respawn, vitae indicator/penalty display, corpse radar/loot."
+        "Needs full combat-death -> lifestone respawn -> corpse-loot walkthrough in flow-first-hour."
       ]
     },
     {
@@ -546,10 +564,19 @@
       "name": "Character advancement (XP spend, training, level-up, augmentations)",
       "tier": 2,
       "wave": 4,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (Enlightenment 0x186 verified)",
+        "modules": [
+          "ExperienceSystem.c", "ExperienceTable.c", "gmCharacterInfoUI.c",
+          "gmStatManagementUI.c", "AllegianceData.c", "AllegianceSystem.c"
+        ],
+        "methodsAudited": 79
+      },
+      "evidence": "Gameplay Flow Completion white-box audit & live ACE-EoR verification: fixed dead-code ClearAwaitingStatRaise bug blocking rapid Raise/+10 XP spend, prefixed StatManagement character name with AllegianceData::GetFullName rank title, implemented full retail gmCharacterInfoUI summary (Birth/Age/Deaths, EoR Enlightenment, Endurance/Regen tiers, Innate Attributes, Chess/Fishing, all 3 Masteries, all 15 Luminance augs with Base/Spec split, all 34 XP augmentations, and Burden/Carry augs), verified by CharacterPanelTests & live ACE-EoR screenshot",
       "gaps": [
-        "Spend unassigned XP on attributes/vitals/skills, train/specialize skills, level-up effects/notices."
+        "Needs live level-up & XP spending walkthrough in flow-first-hour."
       ]
     },
     {
@@ -652,10 +679,19 @@
       "name": "PK / PKL / PvP indicators & combat",
       "tier": 3,
       "wave": 5,
-      "verdict": "missing",
-      "evidence": "",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (HearPKDeath 0x34 & [PKDe] verified)",
+        "modules": [
+          "CombatSystem.c", "CommunicationSystem.c", "gmRadarUI.c",
+          "gmStatManagementUI.c", "VividTargetInd.c", "UI.c"
+        ],
+        "methodsAudited": 46
+      },
+      "evidence": "Gameplay Flow Completion white-box audit & live ACE-EoR verification: @pklite/@pkl with PK refusal guard -> GameActionEnterPkLite, @pkarena/@pka and @pklarena/@pla pre-flight PK/PKL guards, PK/NPK altar usage confirmations (UsageConfirmation_PKAltar/NPKAltar), live ACCWeenieObject PK/PKL flag sync in StatManagement header, fixed gmRadarUI::GetBlipColor precedence (PK Red / PKL Pink before FreePkStatus Gold) & VividTargetIndicator tinting, and Combat.IsObjectAttackable mutual PK/PKL/FreePK rules verified live on ACE-EoR",
       "gaps": [
-        "PK/PKL/NPK name colors, radar blips, altars/confirmations, and PvP combat rules."
+        "Needs 2-client PvP duel verification in flow-first-hour."
       ]
     },
     {

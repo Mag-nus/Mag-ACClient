@@ -3930,6 +3930,24 @@ namespace Mag_ACClient.UI
             }
         }
 
+        public void BeginWorldItemDrag(HudItemEntry item, int splitAmount = 0)
+        {
+            if (item == null || HasActiveConfirmation)
+                return;
+
+            useTargetState = null;
+            pendingSpellDrag = null;
+            activeSpellDrag = null;
+            pendingItemDrag = null;
+            activeItemDrag = new HudItemDragPayload(
+                item,
+                HudItemDragSource.World,
+                item.ContainerId,
+                -1,
+                EquipMask.None,
+                splitAmount > 0 ? splitAmount : item.StackCount);
+        }
+
         public void BeginUseTargetMode(uint sourceObjectId, string sourceName, ItemIconSpec sourceIcon)
         {
             pendingItemDrag = null;
@@ -4496,10 +4514,18 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || resizingPanel != null || draggingHudScrollbar != null || pressedElement != null || activeItemDrag.HasValue || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (draggingElement != null || resizingPanel != null || draggingHudScrollbar != null || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
+                return;
+            }
+
+            // Retail UIElement_SmartBoxWrapper::RecvNotice_SmartBoxObjectFound shows 3D world tooltips immediately while dragging an item.
+            if (activeItemDrag.HasValue)
+            {
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = hoveredElement == null && !string.IsNullOrEmpty(WorldHoverTooltip) ? WorldHoverTooltip : null;
                 return;
             }
 

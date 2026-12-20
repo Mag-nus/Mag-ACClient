@@ -164,5 +164,101 @@ namespace Mag_ACClient.UI.Tests
             Click(0x100000F7u);
             Assert.AreEqual(HudPanelTab.CharacterInfo, hud.ActiveTab);
         }
+
+        [TestMethod]
+        public void BuildCharacterInfoSummary_CoversAllRetailSectionsMasteriesLuminanceAndAugmentations()
+        {
+            var props = new System.Collections.Generic.Dictionary<PropertyInt, int>
+            {
+                [PropertyInt.CreationTimestamp] = 1_700_000_000,
+                [PropertyInt.Age] = 90_060,
+                [PropertyInt.NumDeaths] = 2,
+                [PropertyInt.Enlightenment] = 3,
+                [PropertyInt.ChessRank] = 1525,
+                [PropertyInt.FakeFishingSkill] = 42,
+                [PropertyInt.MeleeMastery] = 2,
+                [PropertyInt.RangedMastery] = 8,
+                [PropertyInt.SummoningMastery] = 2,
+                [PropertyInt.LumAugDamageRating] = 8,
+                [PropertyInt.LumAugDamageReductionRating] = 6,
+                [PropertyInt.LumAugItemManaUsage] = 3,
+                [PropertyInt.LumAugSkilledSpec] = 4,
+                [PropertyInt.LumAugAllSkills] = 2,
+                [PropertyInt.AugmentationInnateStrength] = 5,
+                [PropertyInt.AugmentationResistanceNether] = 2,
+                [PropertyInt.AugmentationSpecializeSalvaging] = 1,
+                [PropertyInt.AugmentationIncreasedCarryingCapacity] = 3,
+                [PropertyInt.AugmentationInfusedVoidMagic] = 1,
+                [PropertyInt.AugmentationJackOfAllTrades] = 1
+            };
+
+            var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
+                p => props.TryGetValue(p, out var v) ? v : null,
+                effectiveStrength: 230,
+                effectiveEndurance: 220,
+                innateStrength: 100,
+                innateEndurance: 100,
+                innateCoordination: 60,
+                innateQuickness: 10,
+                innateFocus: 10,
+                innateSelf: 50,
+                encumbranceVal: 12000,
+                encumbranceCapacity: 10000,
+                loadRatio: 1.2f);
+
+            StringAssert.Contains(summary, "You have died twice.");
+            StringAssert.Contains(summary, "Enlightenment: 3");
+            StringAssert.Contains(summary, "Health/Stamina Resistance: Indomitable");
+            StringAssert.Contains(summary, "Regeneration Bonus: Resilient");
+            StringAssert.Contains(summary, "Innate Attributes: Str 100, End 100, Coord 60, Quick 10, Focus 10, Self 50");
+            StringAssert.Contains(summary, "Chess Rank: 1525");
+            StringAssert.Contains(summary, "Fishing Skill: 42");
+            StringAssert.Contains(summary, "Melee Mastery: Swords");
+            StringAssert.Contains(summary, "Ranged Mastery: Bows");
+            StringAssert.Contains(summary, "Summoning Mastery: Necromancer");
+            StringAssert.Contains(summary, "Aura of the Craft (Damage): +5");
+            StringAssert.Contains(summary, "Aura of Specialization (Damage): +3");
+            StringAssert.Contains(summary, "Aura of Temperance (Mana Use): +15%");
+            StringAssert.Contains(summary, "Aura of Specialization (Specialized Skills): +8");
+            StringAssert.Contains(summary, "Aura of the World (All Skills): +2");
+            StringAssert.Contains(summary, "Reinforcement of the Lugians (Strength): 5");
+            StringAssert.Contains(summary, "Nether Resistance: 2");
+            StringAssert.Contains(summary, "Master of the Art (Specialized Salvaging)");
+            StringAssert.Contains(summary, "Infused Void Magic: 1");
+            StringAssert.Contains(summary, "Jack of All Trades");
+            StringAssert.Contains(summary, "You are burdened by 2000 units");
+            StringAssert.Contains(summary, "Carrying Capacity Augmentations: 3 (+60% load capacity)");
+        }
+
+        [TestMethod]
+        public void WorldItemDragAndVitaeFlow_MatchRetailBehavior()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // World item drag sets World drag source and shows 3D WorldHoverTooltip immediately (0s delay).
+            var worldItem = new HudItemEntry { ObjectId = 0x80001234u, Name = "Pyreal", StackCount = 500 };
+            hud.BeginWorldItemDrag(worldItem);
+            Assert.IsTrue(hud.IsDraggingItem);
+            Assert.AreEqual(HudItemDragSource.World, hud.ActiveItemDrag.Value.Source);
+            hud.WorldHoverTooltip = "Town Crier";
+            hud.Update(0.01);
+            Assert.AreEqual("Town Crier", hud.ActiveTooltipText);
+            hud.CancelItemDrag();
+
+            // Vitae worsening auto-opens Vitae panel and illuminates the Vitae lamp; clearing restores Disabled state.
+            hud.UpdateVitae(0.95f, deathLevel: 20, characterLevel: 20, vitaeCpPool: 0);
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Vitae, hud.ActiveTab);
+            Assert.AreEqual(5, hud.VitaePenaltyPercent);
+            StringAssert.Contains(hud.VitaePanelText, "5%");
+
+            hud.UpdateVitae(1.0f, deathLevel: 20, characterLevel: 20, vitaeCpPool: 0);
+            Assert.AreEqual(0, hud.VitaePenaltyPercent);
+            Assert.AreEqual("Your Vitae, or life force, is at full strength.", hud.VitaePanelText);
+        }
     }
 }

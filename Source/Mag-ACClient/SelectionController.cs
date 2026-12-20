@@ -58,6 +58,7 @@ namespace Mag_ACClient
                 SelectionKeyAction.ClosestPlayer => (SelectionKind.Player, true, true, false),
                 SelectionKeyAction.NextPlayer => (SelectionKind.Player, false, false, false),
                 SelectionKeyAction.PreviousPlayer => (SelectionKind.Player, true, false, false),
+                SelectionKeyAction.ClosestUnopenedCorpse => (SelectionKind.UnopenedCorpse, true, true, false),
                 _ => (SelectionKind.CompassItem, true, true, false)
             };
 

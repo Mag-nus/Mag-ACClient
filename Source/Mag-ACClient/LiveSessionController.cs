@@ -126,6 +126,8 @@ namespace Mag_ACClient
         private long lastTradeAcceptanceClearedVersion;
         private uint pendingTradeAddItemId;
         private uint pendingTradePartnerId;
+        private uint pendingVendorSellVendorId;
+        private uint pendingVendorSellItemId;
         private bool inventorySyncDirty;
         private string lastAttackerName;
         private uint lastAttackerId;
@@ -200,6 +202,8 @@ namespace Mag_ACClient
             viewerOptions.OnViewerSweep = OnViewerSweep;
             viewerOptions.OnLocalViewerSweep = OnLocalViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
+            viewerOptions.OnWorldHover = OnWorldHover;
+            viewerOptions.OnWorldDragStart = OnWorldDragStart;
             viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
@@ -716,6 +720,8 @@ namespace Mag_ACClient
             lastTradeAcceptanceClearedVersion = client?.Trade.AcceptanceClearedVersion ?? 0;
             pendingTradeAddItemId = 0;
             pendingTradePartnerId = 0;
+            pendingVendorSellVendorId = 0;
+            pendingVendorSellItemId = 0;
             inventorySyncDirty = false;
             lastAttackerName = null;
             lastAttackerId = 0;
@@ -853,6 +859,8 @@ namespace Mag_ACClient
             lastTradeAcceptanceClearedVersion = client?.Trade.AcceptanceClearedVersion ?? 0;
             pendingTradeAddItemId = 0;
             pendingTradePartnerId = 0;
+            pendingVendorSellVendorId = 0;
+            pendingVendorSellItemId = 0;
             inventorySyncDirty = false;
             lastAttackerName = null;
             lastAttackerId = 0;
@@ -1485,9 +1493,218 @@ namespace Mag_ACClient
                 case "house":
                     return HandleHouseSlashCommand(controller, parts);
 
+                case "die":
+                    return HandleDieSlashCommand(controller, parts);
+
+                case "corpse":
+                case "cor":
+                    return HandleCorpseSlashCommand(controller);
+
+                case "consent":
+                    return HandleConsentSlashCommand(controller, parts);
+
+                case "permit":
+                    return HandlePermitSlashCommand(controller, parts);
+
+                case "pklite":
+                case "pkl":
+                    return HandlePkLiteSlashCommand(controller, parts);
+
+                case "pkarena":
+                case "pka":
+                    return HandlePkArenaSlashCommand(controller, parts, pkLite: false);
+
+                case "pklarena":
+                case "pla":
+                    return HandlePkArenaSlashCommand(controller, parts, pkLite: true);
+
                 default:
                     return false;
             }
+        }
+
+        private bool HandleDieSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length > 1)
+            {
+                controller.AddChatMessage(
+                    "Please see @help die for more information on how to use this command.",
+                    ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                    (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            controller.ShowLocalConfirmation(
+                "Do you really want to kill your character? You may drop items and accrue a vitae penalty.",
+                accepted =>
+                {
+                    if (accepted && client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.Session.SendAction(new GameActionSuicide());
+                });
+            return true;
+        }
+
+        private bool HandleCorpseSlashCommand(HudController controller)
+        {
+            var corpsePos = client?.Character.GetPosition(PositionType.LastOutsideDeath);
+            string text;
+            if (corpsePos.HasValue && corpsePos.Value.Cell != 0 && HudMapState.TryCellIdToCoords(corpsePos.Value.Cell, out var cx, out var cy))
+                text = $"The last time you died outside, your corpse was located at ({HudMapState.FormatCoordinates(cx, cy)}).";
+            else
+                text = "We're sorry, but we have no record of your last outside corpse location.";
+
+            controller.AddChatMessage(text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            return true;
+        }
+
+        private bool HandleConsentSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || parts.Length < 2)
+            {
+                controller.AddChatMessage("Usage: @consent on | off | who | clear | remove <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
+            switch (sub)
+            {
+                case "on":
+                    client.SetCharacterOption(CharacterOption.AcceptCorpseLootingPermissions, true);
+                    controller.AddChatMessage("You can now accept corpse looting permissions from other players.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    return true;
+                case "off":
+                    client.SetCharacterOption(CharacterOption.AcceptCorpseLootingPermissions, false);
+                    controller.AddChatMessage("You are no longer accepting corpse looting permissions from other players.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    return true;
+                case "who":
+                    client.Session.SendAction(new GameActionDisplayPlayerConsentList());
+                    return true;
+                case "clear":
+                    client.Session.SendAction(new GameActionClearPlayerConsentList());
+                    return true;
+                case "remove":
+                    if (parts.Length < 3)
+                    {
+                        controller.AddChatMessage("Please specify a person to remove from your consent list.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                        return true;
+                    }
+                    client.Session.SendAction(new GameActionRemoveFromPlayerConsentList(string.Join(' ', parts, 2, parts.Length - 2)));
+                    return true;
+                default:
+                    controller.AddChatMessage("Please specify a valid consent command.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+            }
+        }
+
+        private bool HandlePermitSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || parts.Length < 2)
+            {
+                controller.AddChatMessage("Please specify a valid permit command.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
+            if (sub != "add" && sub != "remove")
+            {
+                controller.AddChatMessage("Please specify a valid permit command.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            if (parts.Length < 3)
+            {
+                controller.AddChatMessage("Please specify a person for the permit command.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            var targetName = string.Join(' ', parts, 2, parts.Length - 2);
+            if (sub == "add")
+                client.Session.SendAction(new GameActionAddPlayerPermission(targetName));
+            else
+                client.Session.SendAction(new GameActionRemovePlayerPermission(targetName));
+            return true;
+        }
+
+        private bool IsPlayerCurrentlyPk()
+        {
+            var flags = client?.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
+                return true;
+            var status = (PlayerKillerStatus)(client?.Character.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
+            return status.HasFlag(PlayerKillerStatus.PK);
+        }
+
+        private bool IsPlayerCurrentlyPkLite()
+        {
+            var flags = client?.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)
+                return true;
+            var status = (PlayerKillerStatus)(client?.Character.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
+            return status.HasFlag(PlayerKillerStatus.PKLite);
+        }
+
+        private bool HandlePkLiteSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length > 1)
+            {
+                controller.AddChatMessage(
+                    "Please see @help pklite for more information on how to use this command.",
+                    ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                    (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (IsPlayerCurrentlyPk())
+            {
+                controller.AddChatMessage(
+                    "You can't enter PK Lite while you are a Player Killer.",
+                    ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                    (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            client?.Session.SendAction(new GameActionEnterPkLite());
+            return true;
+        }
+
+        private bool HandlePkArenaSlashCommand(HudController controller, string[] parts, bool pkLite)
+        {
+            if (parts.Length > 1)
+            {
+                var topic = pkLite ? "pklarena" : "pkarena";
+                controller.AddChatMessage(
+                    $"Please see @help {topic} for more information on how to use this command.",
+                    ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                    (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (pkLite)
+            {
+                if (!IsPlayerCurrentlyPkLite())
+                {
+                    controller.AddChatMessage(
+                        "You must be a Player Killer Lite to enter the PK Lite Arena.",
+                        ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                        (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+                client?.Session.SendAction(new GameActionTeleToPklArena());
+            }
+            else
+            {
+                if (!IsPlayerCurrentlyPk())
+                {
+                    controller.AddChatMessage(
+                        "You must be a Player Killer to enter the PK Arena.",
+                        ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                        (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+                client?.Session.SendAction(new GameActionTeleToPkArena());
+            }
+
+            return true;
         }
 
         private void SaveCurrentPreferences()
@@ -1957,6 +2174,11 @@ namespace Mag_ACClient
                         }
                         break;
 
+                    case GameMessageOpcode.ObjectDelete:
+                        if (msg.TryRead(out GameMessageObjectDelete deletedObj))
+                            openedCorpses.Remove(deletedObj.ObjectId);
+                        break;
+
                     case GameMessageOpcode.InventoryRemoveObject:
                     case GameMessageOpcode.SetStackSize:
                         inventorySyncDirty = true;
@@ -2019,6 +2241,27 @@ namespace Mag_ACClient
                                     queuedAttack = null;
                                     client.Combat.CancelAttack();
                                     hud?.CancelAttackCharge();
+                                    hud?.CancelUseTargetMode();
+                                    hud?.CancelItemDrag();
+                                    if (openGroundContainerId != 0)
+                                    {
+                                        openGroundContainerId = 0;
+                                        activeGroundContainerId = 0;
+                                        hud?.CloseGroundContainer(notify: false);
+                                    }
+                                    if (hud != null)
+                                    {
+                                        if (hud.Vendor.IsOpen)
+                                            hud.Vendor.Close();
+                                        if (hud.Salvage.IsOpen)
+                                            hud.Salvage.Close();
+                                        if (hud.Slumlord.IsOpen)
+                                            hud.Slumlord.Close();
+                                        if (hud.Barber.IsOpen)
+                                            hud.Barber.Close();
+                                    }
+                                    if (client.Trade.IsOpen)
+                                        client.Trade.Close();
                                 }
                                 break;
                             case GameEventType.CombatCommenceAttack:
@@ -2472,7 +2715,8 @@ namespace Mag_ACClient
                 SyncTradeState();
             }
 
-            if (inventorySyncDirty || charVer != lastCharacterVersion || now - lastInventorySyncTime >= 0.5)
+            var characterChanged = charVer != lastCharacterVersion;
+            if (inventorySyncDirty || characterChanged || now - lastInventorySyncTime >= 0.5)
             {
                 inventorySyncDirty = false;
                 lastCharacterVersion = charVer;
@@ -2498,7 +2742,7 @@ namespace Mag_ACClient
                 lastEncumbranceTier = encTier;
                 hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
 
-                if (charVer != lastCharacterVersion)
+                if (characterChanged)
                     hud.ClearAwaitingStatRaise();
 
                 var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
@@ -2848,6 +3092,22 @@ namespace Mag_ACClient
 
             if (v.StockItems.Count > 0 && (v.SelectedStockIndex < 0 || v.SelectedStockIndex >= v.StockItems.Count))
                 v.SelectedStockIndex = 0;
+
+            // Retail ClientUISystem::Handle_VendorInfo auto-stages an item dragged onto a closed 3D vendor.
+            if (pendingVendorSellVendorId == ev.VendorId && pendingVendorSellItemId != 0)
+            {
+                var queuedItemId = pendingVendorSellItemId;
+                pendingVendorSellVendorId = 0;
+                pendingVendorSellItemId = 0;
+                v.ActiveTab = 1;
+                if (client.Objects.TryGet(queuedItemId, out var sellObj) && IsObjectOwnedByPlayer(queuedItemId))
+                    OnItemDroppedOnVendor(new HudItemDragPayload(ToHudItemEntry(sellObj, selected: false), HudItemDragSource.InventoryGrid, sellObj.ContainerId, -1, EquipMask.None, Math.Max(1, (int)sellObj.StackSize)));
+            }
+            else
+            {
+                pendingVendorSellVendorId = 0;
+                pendingVendorSellItemId = 0;
+            }
         }
 
         private void HandleBookDataResponse(GameEventBookDataResponse ev)
@@ -3309,6 +3569,50 @@ namespace Mag_ACClient
                 RequestExamine(pickedId);
         }
 
+        private void OnWorldHover(Vector3 rayOrigin, Vector3 rayDir)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || !hud.ShowTooltips)
+            {
+                if (hud != null)
+                    hud.WorldHoverTooltip = null;
+                return;
+            }
+
+            var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
+            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
+            if (pickedId == 0
+                || !client.Objects.TryGet(pickedId, out var known)
+                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+            {
+                hud.WorldHoverTooltip = null;
+                return;
+            }
+
+            hud.WorldHoverTooltip = known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name;
+        }
+
+        private void OnWorldDragStart(Vector3 rayOrigin, Vector3 rayDir, int screenX, int screenY)
+        {
+            // Retail UIElement_SmartBoxWrapper::RecvNotice_SmartBoxObjectFound (SearchReason == 6): Peace-mode world item drag.
+            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || client.Combat.Mode != CombatMode.NonCombat)
+                return;
+
+            var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
+            var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
+            if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known))
+                return;
+
+            var flags = known.Weenie.ObjectFlags;
+            if (flags.HasFlag(ObjectDescriptionFlag.UiHidden) || known.ContainerId != 0)
+                return;
+
+            var isSelf = pickedId == client.Objects.PlayerId;
+            if (!isSelf && (flags.HasFlag(ObjectDescriptionFlag.Stuck) || (known.Weenie.Type & ItemType.Creature) != 0 || known.WielderId != 0))
+                return;
+
+            hud.BeginWorldItemDrag(ToHudItemEntry(known, selected: pickedId == selectedTargetId));
+        }
+
         private void OnSelectionKey(SelectionKeyAction action)
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null || !playerBodyInitialized)
@@ -3753,14 +4057,48 @@ namespace Mag_ACClient
             return best;
         }
 
+        private bool IsItemInOwnTrade(uint objectId)
+        {
+            if (client == null || !client.Trade.IsOpen || objectId == 0)
+                return false;
+
+            foreach (var id in client.Trade.GetOwnItems())
+                if (id == objectId)
+                    return true;
+
+            return false;
+        }
+
+        private void ExecuteWorldUse(uint objectId, KnownObject known)
+        {
+            if (client == null)
+                return;
+
+            if (known != null && !IsObjectOwnedByPlayer(objectId) && known.Position.IsInWorld)
+                client.Motion.YieldControlToServer();
+
+            WatchUseTask(client.ItemUse.UseAsync(objectId, shutdownCts.Token));
+            if (known != null)
+            {
+                var notice = (known.Weenie.Type & ItemType.Creature) != 0
+                    ? $"Approaching {known.Name}"
+                    : $"Using the {known.Name}";
+                EnqueueFeedback(notice, isError: false);
+            }
+        }
+
         private void RequestUse(uint objectId)
         {
             if (objectId == 0 || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
+            client.Objects.TryGet(objectId, out var obj);
+            if (obj != null && hud != null && hud.Vendor.IsOpen && obj.ContainerId == hud.Vendor.VendorId)
+                return;
+
             if (objectId != client.Objects.PlayerId
-                && client.Objects.TryGet(objectId, out var targetPlayer)
-                && targetPlayer.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player))
+                && obj != null
+                && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player))
             {
                 if (client.Combat.Mode != CombatMode.NonCombat)
                     EnqueueFeedback("You must be in peace mode to trade with another player.");
@@ -3769,10 +4107,29 @@ namespace Mag_ACClient
                 return;
             }
 
+            if (obj != null && IsObjectOwnedByPlayer(objectId) && ObjectTable.IsContainerObject(obj))
+            {
+                if (hud != null)
+                {
+                    hud.ShowPanelsDock = true;
+                    hud.SelectTab(HudPanelTab.Inventory);
+                    hud.SelectInventoryContainer(objectId);
+                }
+                return;
+            }
+
+            if (obj != null && IsItemInOwnTrade(objectId))
+            {
+                EnqueueFeedback($"You cannot use the {obj.Name} because you are trading it");
+                return;
+            }
+
             var plan = client.ItemUse.InspectUse(objectId, openGroundContainerId);
             switch (plan.Action)
             {
                 case RetailUseAction.PickUp:
+                    if (obj != null && !IsObjectOwnedByPlayer(objectId) && obj.Position.IsInWorld)
+                        client.Motion.YieldControlToServer();
                     WatchInventoryTask(client.Inventory.PickUpAsync(objectId));
                     break;
 
@@ -3791,35 +4148,96 @@ namespace Mag_ACClient
                     break;
 
                 case RetailUseAction.UseWithTarget:
-                    if (client.Objects.TryGet(objectId, out var known) && hud != null)
+                    if (obj != null && hud != null)
                     {
-                        var w = known.Weenie;
+                        var w = obj.Weenie;
                         var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
-                        hud.BeginUseTargetMode(objectId, known.Name, icon);
-                        hud.AddScreenNotice($"Select a target for {known.Name}...", durationSeconds: 3.0);
+                        hud.BeginUseTargetMode(objectId, obj.Name, icon);
+                        EnqueueFeedback($"Choose a target for the {obj.Name}", isError: false);
+                        hud.AddScreenNotice($"Select a target for {obj.Name}...", durationSeconds: 3.0);
                     }
                     break;
 
                 case RetailUseAction.Salvage:
-                    if (client.Objects.TryGet(objectId, out var ustObj) && hud != null)
-                        hud.OpenSalvagePanel(objectId, ustObj.Name);
+                    if (obj != null && hud != null)
+                        hud.OpenSalvagePanel(objectId, obj.Name);
                     break;
 
                 case RetailUseAction.Use:
-                    WatchUseTask(client.ItemUse.UseAsync(objectId, shutdownCts.Token));
+                    if (obj != null && hud != null && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.PkSwitch))
+                    {
+                        hud.ShowLocalConfirmation(
+                            "Using this altar will make you a player killer, able to attack or be attacked by other player killers. Are you sure you want to do this?",
+                            accepted => { if (accepted) ExecuteWorldUse(objectId, obj); });
+                        break;
+                    }
+                    if (obj != null && hud != null && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.NpkSwitch))
+                    {
+                        hud.ShowLocalConfirmation(
+                            "Using this altar will make you a non-player killer, unable to attack or be attacked by other player killers. Are you sure you want to do this?",
+                            accepted => { if (accepted) ExecuteWorldUse(objectId, obj); });
+                        break;
+                    }
+                    if (obj != null && hud != null
+                        && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.VolatileRare)
+                        && client.Character.HasOption(CharacterOptions2.ConfirmVolatileRareUse))
+                    {
+                        hud.ShowLocalConfirmation(
+                            "Are you sure you want to use this rare item?",
+                            accepted => { if (accepted) ExecuteWorldUse(objectId, obj); });
+                        break;
+                    }
+                    ExecuteWorldUse(objectId, obj);
                     break;
 
                 default:
+                    if (obj != null && objectId != client.Objects.PlayerId)
+                    {
+                        if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Door))
+                        {
+                            EnqueueFeedback($"You can't open or close this {obj.Name} that way");
+                            break;
+                        }
+                        if (ObjectTable.IsContainerObject(obj) && !IsObjectOwnedByPlayer(objectId) && !obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
+                        {
+                            EnqueueFeedback($"The {obj.Name} is locked");
+                            break;
+                        }
+                        if (client.Combat.IsAttackable(objectId) && client.Combat.Mode == CombatMode.NonCombat)
+                        {
+                            EnqueueFeedback($"To attack {obj.Name}, click on the dove icon first");
+                            break;
+                        }
+                    }
                     if (!string.IsNullOrEmpty(plan.RefusalReason))
                         EnqueueFeedback(plan.RefusalReason);
                     break;
             }
         }
 
+        private void ExecuteUseWithTarget(uint sourceObjectId, uint targetObjectId, KnownObject source, KnownObject target)
+        {
+            if (client == null)
+                return;
+
+            if (target != null && !IsObjectOwnedByPlayer(targetObjectId) && target.Position.IsInWorld)
+                client.Motion.YieldControlToServer();
+
+            WatchUseTask(client.ItemUse.UseAsync(sourceObjectId, targetObjectId, shutdownCts.Token));
+        }
+
         private void RequestUseWithTarget(uint sourceObjectId, uint targetObjectId)
         {
             if (sourceObjectId == 0 || targetObjectId == 0 || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
+
+            client.Objects.TryGet(sourceObjectId, out var srcObj);
+            client.Objects.TryGet(targetObjectId, out var tgtObj);
+            if (srcObj != null && IsItemInOwnTrade(targetObjectId))
+            {
+                EnqueueFeedback($"You can't use the {srcObj.Name} on an item you are trading");
+                return;
+            }
 
             var refusal = client.ItemUse.ValidateTarget(sourceObjectId, targetObjectId);
             if (!string.IsNullOrEmpty(refusal))
@@ -3828,7 +4246,46 @@ namespace Mag_ACClient
                 return;
             }
 
-            WatchUseTask(client.ItemUse.UseAsync(sourceObjectId, targetObjectId, shutdownCts.Token));
+            if (srcObj != null && tgtObj != null)
+            {
+                var useLine = tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
+                    ? $"Using the {srcObj.Name} on {tgtObj.Name}"
+                    : $"Using the {srcObj.Name} with the {tgtObj.Name}";
+                EnqueueFeedback(useLine, isError: false);
+
+                // Retail ItemHolder::TargetAcquired (0x588EF0): empty Mana Stone Retained guard & drain confirmation.
+                var isEmptyManaStone = (srcObj.Weenie.Type & ItemType.ManaStone) != 0
+                    && ((srcObj.Weenie.UiEffects ?? UiEffects.Undef) & UiEffects.Magical) == 0;
+                if (isEmptyManaStone)
+                {
+                    if (tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Retained))
+                    {
+                        EnqueueFeedback("You cannot drain the mana of this item because it is \"Retained\".");
+                        return;
+                    }
+                    if (hud != null)
+                    {
+                        hud.ShowLocalConfirmation(
+                            $"Are you sure you want to attempt to destroy your {tgtObj.Name} and drain its mana into this stone?",
+                            accepted => { if (accepted) ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj); });
+                        return;
+                    }
+                }
+
+                // Retail ItemHolder::TargetAcquired: salvage application warning when UseCraftSuccessDialog is off.
+                if ((srcObj.Weenie.Type & ItemType.TinkeringMaterial) != 0
+                    && !client.Character.HasOption(CharacterOptions1.UseCraftSuccessDialog)
+                    && hud != null)
+                {
+                    var materialName = (srcObj.Name ?? "salvage").Replace(" (100)", string.Empty, StringComparison.Ordinal);
+                    hud.ShowLocalConfirmation(
+                        $"Are you sure you want to apply the {materialName} to the {tgtObj.Name}? The {tgtObj.Name} may be destroyed.",
+                        accepted => { if (accepted) ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj); });
+                    return;
+                }
+            }
+
+            ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj);
         }
 
         private void OnShortcutActivated(int slotIndex)
@@ -4177,7 +4634,12 @@ namespace Mag_ACClient
             var itemId = payload.Item.ObjectId;
             if (!IsObjectOwnedByPlayer(itemId))
             {
-                EnqueueFeedback("You must own that item before dropping or giving it.");
+                EnqueueFeedback($"You must first pick up the {payload.Item.Name}");
+                return;
+            }
+            if (IsItemInOwnTrade(itemId))
+            {
+                EnqueueFeedback($"You are trading the {payload.Item.Name}, it cannot be dropped");
                 return;
             }
 
@@ -4196,19 +4658,26 @@ namespace Mag_ACClient
                         OnItemDroppedOnContainer(payload, client.Objects.PlayerId, 0);
                         return;
                     }
-                    if (pickedId == openGroundContainerId)
-                    {
-                        OnItemDroppedOnContainer(payload, openGroundContainerId, 0);
-                        return;
-                    }
                     if (client.Objects.TryGet(itemId, out var srcObj) && Inventory.CanMergeStacks(srcObj, target, out var mergeCount))
                     {
                         WatchInventoryTask(client.Inventory.MergeAsync(itemId, pickedId, Math.Min(amount, mergeCount)));
                         return;
                     }
-                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Vendor) && hud != null && hud.Vendor.IsOpen && hud.Vendor.VendorId == pickedId)
+                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Vendor))
                     {
-                        OnItemDroppedOnVendor(payload);
+                        if (isSplit)
+                        {
+                            EnqueueFeedback("You must split the stack before selling it.");
+                            return;
+                        }
+                        if (hud != null && hud.Vendor.IsOpen && hud.Vendor.VendorId == pickedId)
+                        {
+                            OnItemDroppedOnVendor(payload);
+                            return;
+                        }
+                        pendingVendorSellVendorId = pickedId;
+                        pendingVendorSellItemId = itemId;
+                        ExecuteWorldUse(pickedId, target);
                         return;
                     }
                     if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player) && pickedId != client.Objects.PlayerId)
@@ -4241,12 +4710,34 @@ namespace Mag_ACClient
                             return;
                         }
                     }
-                    if (target.Weenie.Type == ItemType.Creature)
+                    if ((target.Weenie.Type & ItemType.Creature) != 0)
                     {
+                        client.Motion.YieldControlToServer();
                         WatchInventoryTask(client.Inventory.GiveAsync(pickedId, itemId, amount));
                         return;
                     }
+                    if (ObjectTable.IsContainerObject(target))
+                    {
+                        if (!target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
+                        {
+                            EnqueueFeedback($"The {target.Name} is locked");
+                            return;
+                        }
+                        if (pickedId != openGroundContainerId)
+                        {
+                            EnqueueFeedback($"You must open the {target.Name} first");
+                            return;
+                        }
+                        OnItemDroppedOnContainer(payload, openGroundContainerId, 0);
+                        return;
+                    }
                 }
+            }
+
+            if (playerBodyInitialized && !playerBody.InContact)
+            {
+                EnqueueFeedback("You cannot do that in mid air");
+                return;
             }
 
             if (isSplit)
@@ -4494,9 +4985,15 @@ namespace Mag_ACClient
                 ? portal.ReadFromDat<ACE.DatLoader.FileTypes.CharGen>(ACE.DatLoader.FileTypes.CharGen.FILE_ID)
                 : null;
 
-            sheet.Name = ch.GetString(PropertyString.Name) ?? hud.CharacterName;
+            var baseName = ch.GetString(PropertyString.Name) ?? hud.CharacterName;
             var heritageId = (uint)Math.Max(0, ch.GetInt(PropertyInt.HeritageGroup) ?? 1);
             var genderId = ch.GetInt(PropertyInt.Gender) ?? 1;
+            var allegRank = Math.Max(0, ch.GetInt(PropertyInt.AllegianceRank) ?? 0);
+            var rankTitle = allegRank > 0
+                ? HudSocialState.ResolveAllegianceRankTitle((HeritageGroup)heritageId, (Gender)genderId, (ushort)allegRank)
+                : string.Empty;
+            // Retail gmStatManagementUI::UpdateCharacterInfo prefixes character name with AllegianceData::GetFullName rank title.
+            sheet.Name = !string.IsNullOrWhiteSpace(rankTitle) ? $"{rankTitle} {baseName}" : baseName;
             var heritageName = charGenTable != null && charGenTable.HeritageGroups.TryGetValue(heritageId, out var hg)
                 ? hg.Name
                 : ((HeritageGroup)heritageId).ToString();
@@ -4505,11 +5002,10 @@ namespace Mag_ACClient
 
             sheet.DisplayTitleId = ch.DisplayTitle;
             sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(ch.DisplayTitle);
-            var pkStatus = (PlayerKillerStatus)(ch.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
-            // Retail gmCharacterInfoUI::UpdatePKStatus checks bitflags rather than exact enum equality (PK|Free, PKLite|Free).
-            sheet.PkStatusText = pkStatus.HasFlag(PlayerKillerStatus.PK)
+            // Retail gmStatManagementUI::UpdatePKStatus checks ACCWeenieObject PK/PKL flags (and PropertyInt.PlayerKillerStatus fallback).
+            sheet.PkStatusText = IsPlayerCurrentlyPk()
                 ? "Player Killer"
-                : pkStatus.HasFlag(PlayerKillerStatus.PKLite)
+                : IsPlayerCurrentlyPkLite()
                     ? "Player Killer Lite"
                     : "Non-Player Killer";
 
@@ -4667,50 +5163,31 @@ namespace Mag_ACClient
             titlesTmp.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             sheet.Titles.AddRange(titlesTmp);
 
-            var ageSec = ch.GetInt(PropertyInt.Age) ?? 0;
-            var deaths = ch.GetInt(PropertyInt.NumDeaths) ?? 0;
-            var birth = ch.GetInt(PropertyInt.CreationTimestamp) ?? 0;
-            var birthText = birth > 0 ? DateTimeOffset.FromUnixTimeSeconds(birth).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : "Unknown";
-            var ageSpan = TimeSpan.FromSeconds(Math.Max(0, ageSec));
-            var info = new List<string>
-            {
-                $"{sheet.Name} — Level {sheet.Level} {sheet.HeritageGenderText}"
-            };
-            if (!string.IsNullOrWhiteSpace(sheet.DisplayTitleName))
-                info.Add($"Title: {sheet.DisplayTitleName}");
-            info.Add($"Status: {sheet.PkStatusText}");
-            info.Add(string.Empty);
-            info.Add($"Born: {birthText}");
-            info.Add($"Age: {(int)ageSpan.TotalDays}d {ageSpan.Hours}h {ageSpan.Minutes}m");
-            info.Add($"Deaths: {deaths}");
-            if (enlightenment > 0)
-                info.Add($"Enlightenment: {enlightenment}");
-            info.Add($"Burden: {hud.BurdenPercent}%");
-            info.Add($"Vitae Penalty: {hud.VitaePenaltyPercent}%");
-            info.Add(string.Empty);
-            info.Add(string.Create(CultureInfo.InvariantCulture, $"Total XP: {sheet.TotalExperience:N0}"));
-            info.Add(string.Create(CultureInfo.InvariantCulture, $"Unassigned XP: {sheet.UnassignedExperience:N0}"));
-            info.Add($"Available Skill Credits: {sheet.AvailableSkillCredits}");
-            if (sheet.MaxLuminance > 0)
-                info.Add(string.Create(CultureInfo.InvariantCulture, $"Luminance: {sheet.Luminance:N0} / {sheet.MaxLuminance:N0}"));
-            var joat = ch.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0;
-            var lumAll = ch.GetInt(PropertyInt.LumAugAllSkills) ?? 0;
-            var lumSpec = ch.GetInt(PropertyInt.LumAugSkilledSpec) ?? 0;
-            var carry = ch.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0;
-            if (joat > 0 || lumAll > 0 || lumSpec > 0 || carry > 0)
-            {
-                info.Add(string.Empty);
-                info.Add("Augmentations:");
-                if (joat > 0)
-                    info.Add($"  Jack of All Trades: {joat}");
-                if (carry > 0)
-                    info.Add($"  Pack Mule: {carry}");
-                if (lumAll > 0)
-                    info.Add($"  Luminance All Skills: +{lumAll}");
-                if (lumSpec > 0)
-                    info.Add($"  Luminance Specialized Skills: +{lumSpec * 2}");
-            }
-            sheet.InfoSummaryText = string.Join('\n', info);
+            var effStr = GetEffectiveAttribute(ch, PropertyAttribute.Strength, 10);
+            var effEnd = GetEffectiveAttribute(ch, PropertyAttribute.Endurance, 10);
+            var initStr = (int)(ch.GetAttribute(PropertyAttribute.Strength)?.Initial ?? 10u);
+            var initEnd = (int)(ch.GetAttribute(PropertyAttribute.Endurance)?.Initial ?? 10u);
+            var initCoord = (int)(ch.GetAttribute(PropertyAttribute.Coordination)?.Initial ?? 10u);
+            var initQuick = (int)(ch.GetAttribute(PropertyAttribute.Quickness)?.Initial ?? 10u);
+            var initFocus = (int)(ch.GetAttribute(PropertyAttribute.Focus)?.Initial ?? 10u);
+            var initSelf = (int)(ch.GetAttribute(PropertyAttribute.Self)?.Initial ?? 10u);
+            var encVal = ch.GetInt(PropertyInt.EncumbranceVal) ?? 0;
+            var encAugs = (uint)Math.Max(0, ch.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
+            var encCap = MovementRules.GetBurdenCapacity((uint)Math.Max(0, effStr), encAugs, options.Features.EncumbranceStrengthBonus);
+            var loadRatio = encCap > 0f ? encVal / encCap : 0f;
+            sheet.InfoSummaryText = HudCharacterSheetState.BuildCharacterInfoSummary(
+                ch.GetInt,
+                effStr,
+                effEnd,
+                initStr,
+                initEnd,
+                initCoord,
+                initQuick,
+                initFocus,
+                initSelf,
+                encVal,
+                (int)MathF.Round(encCap),
+                loadRatio);
         }
 
         private static string FormatConfirmationPrompt(ConfirmationType type, string rawText)
@@ -6341,15 +6818,15 @@ namespace Mag_ACClient
                 color = RadarColorToUi(RadarColor.Purple);
             else if ((flags & ObjectDescriptionFlag.Vendor) != 0)
                 color = RadarColorToUi(RadarColor.Yellow);
-            // Retail gmRadarUI::GetBlipColor checks Admin && !HiddenAdmin so hidden admins do not appear Cyan.
+            // Retail gmRadarUI::GetBlipColor checks Admin && !HiddenAdmin, then PK (Red) -> PKLite (Pink) -> FreePkStatus (Gold).
             else if ((flags & ObjectDescriptionFlag.Admin) != 0 && (flags & ObjectDescriptionFlag.HiddenAdmin) == 0)
                 color = RadarColorToUi(RadarColor.Cyan);
-            else if ((flags & ObjectDescriptionFlag.FreePkStatus) != 0)
-                color = RadarColorToUi(RadarColor.Gold);
             else if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
                 color = RadarColorToUi(RadarColor.Red);
             else if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)
                 color = RadarColorToUi(RadarColor.Pink);
+            else if ((flags & ObjectDescriptionFlag.FreePkStatus) != 0)
+                color = RadarColorToUi(RadarColor.Gold);
             else if ((flags & ObjectDescriptionFlag.Attackable) != 0 && (flags & ObjectDescriptionFlag.Player) == 0)
                 color = RadarColorToUi(RadarColor.Gold);
             else

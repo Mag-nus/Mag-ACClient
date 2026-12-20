@@ -39,7 +39,8 @@ namespace Mag_ACClient.Render
         ClosestPlayer,
         NextPlayer,
         PreviousPlayer,
-        PreviousSelection
+        PreviousSelection,
+        ClosestUnopenedCorpse
     }
 
     public sealed class TerrainViewerOptions
@@ -205,6 +206,8 @@ namespace Mag_ACClient.Render
         public ViewerSweepHandler OnViewerSweep;
         public LocalViewerSweepHandler OnLocalViewerSweep;
         public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
+        public Action<Vector3, Vector3> OnWorldHover;
+        public Action<Vector3, Vector3, int, int> OnWorldDragStart;
         public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;
         public Action OnUseSelected;
@@ -556,6 +559,9 @@ void main()
         private float pitch;
         private Vector2 lastMouse;
         private bool leftMouseDown;
+        private Vector2 leftPressPos;
+        private bool leftWorldDragPending;
+        private double lastWorldHoverPickTime = -1.0;
         private bool rightMouseDown;
         private bool rightDragActive;
         private bool middleMouseDown;
@@ -848,6 +854,8 @@ void main()
                                 return;
 
                             leftMouseDown = true;
+                            leftPressPos = m.Position;
+                            leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightDragActive || middleMouseDown);
                             if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightDragActive || middleMouseDown))
                             {
                                 var isDouble = elapsedSeconds - lastLeftClickTime <= 0.35
@@ -892,6 +900,7 @@ void main()
                         if (button == MouseButton.Left)
                         {
                             leftMouseDown = false;
+                            leftWorldDragPending = false;
                             ActiveScreen?.HandleMouseUp();
                         }
                         else if (button == MouseButton.Right)
@@ -1604,6 +1613,7 @@ void main()
             cancelJumpPending = false;
             mouseTurnSpeed = 0f;
             leftMouseDown = false;
+            leftWorldDragPending = false;
             rightMouseDown = false;
             rightDragActive = false;
             middleMouseDown = false;
@@ -2793,6 +2803,25 @@ void main()
                     yaw -= dx * 0.004f * sensScale;
                     pitch = Math.Clamp(pitch + pitchDelta, -1.55f, 1.55f);
                 }
+            }
+            if (leftMouseDown && leftWorldDragPending && !isLooking && Vector2.DistanceSquared(point, leftPressPos) >= 16f)
+            {
+                leftWorldDragPending = false;
+                var (pressX, pressY) = ToFramebufferPoint(leftPressPos);
+                var (rayOrigin, rayDir) = ScreenPointToWorldRay(pressX, pressY);
+                options.OnWorldDragStart?.Invoke(rayOrigin, rayDir, mx, my);
+            }
+
+            if (!isLooking && !options.SkipWorldRender && options.OnWorldHover != null && elapsedSeconds - lastWorldHoverPickTime >= 0.05)
+            {
+                lastWorldHoverPickTime = elapsedSeconds;
+                if (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my))
+                {
+                    var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
+                    options.OnWorldHover(rayOrigin, rayDir);
+                }
+                else if (options.Hud != null)
+                    options.Hud.WorldHoverTooltip = null;
             }
             lastMouse = point;
         }

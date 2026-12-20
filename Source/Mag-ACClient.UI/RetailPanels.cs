@@ -9,6 +9,7 @@ using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
@@ -76,7 +77,8 @@ namespace Mag_ACClient.UI
         Paperdoll = 2,
         GroundContainer = 3,
         GroundSubPack = 4,
-        ToolbarShortcut = 5
+        ToolbarShortcut = 5,
+        World = 6
     }
 
     public readonly record struct HudItemDragPayload(
@@ -658,6 +660,238 @@ namespace Mag_ACClient.UI
 
             var targetTotal = xpTable[targetRank];
             return targetTotal > xpSpent ? targetTotal - xpSpent : 0u;
+        }
+
+        /// <summary>
+        /// Formats the complete retail Character Information summary (gmCharacterInfoUI::Update 0x004BA790 + EoR 11.6096 Enlightenment):
+        /// birth/age/deaths, endurance/regen tiers, innate attributes, chess/fishing, all 3 masteries, all 15 luminance and 34 XP augmentations, and load.
+        /// </summary>
+        public static string BuildCharacterInfoSummary(
+            Func<PropertyInt, int?> getInt,
+            int effectiveStrength,
+            int effectiveEndurance,
+            int innateStrength,
+            int innateEndurance,
+            int innateCoordination,
+            int innateQuickness,
+            int innateFocus,
+            int innateSelf,
+            int encumbranceVal,
+            int encumbranceCapacity,
+            float loadRatio)
+        {
+            int IntVal(PropertyInt prop, int fallback = 0) => getInt != null ? getInt(prop) ?? fallback : fallback;
+
+            var lines = new List<string>(64);
+
+            var birth = IntVal(PropertyInt.CreationTimestamp);
+            if (birth > 0)
+                lines.Add($"You were born on {DateTimeOffset.FromUnixTimeSeconds(birth).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}.");
+
+            var age = IntVal(PropertyInt.Age);
+            if (age > 0)
+            {
+                var span = TimeSpan.FromSeconds(age);
+                lines.Add($"You have played for {(int)span.TotalDays} days, {span.Hours} hours, {span.Minutes} minutes.");
+            }
+
+            var deaths = IntVal(PropertyInt.NumDeaths);
+            lines.Add(deaths switch
+            {
+                <= 0 => "You have never died.",
+                1 => "You have died once.",
+                2 => "You have died twice.",
+                _ => string.Create(CultureInfo.InvariantCulture, $"You have died {deaths:N0} times.")
+            });
+
+            var enlightenment = IntVal(PropertyInt.Enlightenment);
+            if (enlightenment > 0)
+                lines.Add($"Enlightenment: {enlightenment}");
+
+            lines.Add(string.Empty);
+            var resistScore = effectiveStrength + effectiveEndurance;
+            var resistTier = resistScore > 440 ? "Indomitable"
+                : resistScore > 380 ? "Resilient"
+                : resistScore > 320 ? "Hardy"
+                : resistScore > 260 ? "Mediocre"
+                : resistScore > 200 ? "Poor"
+                : "None";
+            var regenScore = effectiveStrength + 2 * effectiveEndurance;
+            var regenTier = regenScore > 690 ? "Indomitable"
+                : regenScore > 580 ? "Resilient"
+                : regenScore > 470 ? "Hardy"
+                : regenScore > 346 ? "Mediocre"
+                : regenScore > 200 ? "Poor"
+                : "None";
+            lines.Add($"Health/Stamina Resistance: {resistTier}");
+            lines.Add($"Regeneration Bonus: {regenTier}");
+
+            lines.Add(string.Empty);
+            lines.Add($"Innate Attributes: Str {innateStrength}, End {innateEndurance}, Coord {innateCoordination}, Quick {innateQuickness}, Focus {innateFocus}, Self {innateSelf}");
+
+            lines.Add(string.Empty);
+            var chessRank = IntVal(PropertyInt.ChessRank, 1400);
+            var fishingSkill = IntVal(PropertyInt.FakeFishingSkill);
+            lines.Add($"Chess Rank: {chessRank}");
+            lines.Add($"Fishing Skill: {fishingSkill}");
+
+            var augLines = new List<string>(32);
+            var meleeMastery = IntVal(PropertyInt.MeleeMastery);
+            if (meleeMastery > 0)
+            {
+                var label = meleeMastery switch
+                {
+                    1 => "Unarmed Weapons",
+                    2 => "Swords",
+                    3 => "Axes",
+                    4 => "Maces",
+                    5 => "Spears",
+                    6 => "Daggers",
+                    7 => "Staves",
+                    11 => "Two Handed Weapons",
+                    _ => "Unknown"
+                };
+                augLines.Add($"Melee Mastery: {label}");
+            }
+            var rangedMastery = IntVal(PropertyInt.RangedMastery);
+            if (rangedMastery > 0)
+            {
+                var label = rangedMastery switch
+                {
+                    8 => "Bows",
+                    9 => "Crossbows",
+                    10 => "Thrown Weapons",
+                    12 => "Magical Spells",
+                    _ => "Unknown"
+                };
+                augLines.Add($"Ranged Mastery: {label}");
+            }
+            var summoningMastery = IntVal(PropertyInt.SummoningMastery);
+            if (summoningMastery > 0)
+            {
+                var label = summoningMastery switch
+                {
+                    1 => "Primalist",
+                    2 => "Necromancer",
+                    3 => "Naturalist",
+                    _ => "Unknown"
+                };
+                augLines.Add($"Summoning Mastery: {label}");
+            }
+
+            // Retail gmCharacterInfoUI::UpdateAugmentations splits 0x14D..0x150 into Base (<=5) and Specialized (>5).
+            void AddSplitLum(PropertyInt prop, string baseLabel, string specLabel)
+            {
+                var total = IntVal(prop);
+                if (total <= 0)
+                    return;
+                var basePart = Math.Min(5, total);
+                var specPart = Math.Max(0, total - 5);
+                augLines.Add($"{baseLabel}: +{basePart}");
+                if (specPart > 0)
+                    augLines.Add($"{specLabel}: +{specPart}");
+            }
+
+            AddSplitLum(PropertyInt.LumAugDamageRating, "Aura of the Craft (Damage)", "Aura of Specialization (Damage)");
+            AddSplitLum(PropertyInt.LumAugDamageReductionRating, "Aura of the Craft (Reduction)", "Aura of Specialization (Reduction)");
+            AddSplitLum(PropertyInt.LumAugCritDamageRating, "Aura of the Craft (Crit Damage)", "Aura of Specialization (Crit Damage)");
+            AddSplitLum(PropertyInt.LumAugCritReductionRating, "Aura of the Craft (Crit Reduction)", "Aura of Specialization (Crit Reduction)");
+
+            void AddLumScaled(PropertyInt prop, string label, int mult = 1, string suffix = "")
+            {
+                var val = IntVal(prop);
+                if (val > 0)
+                    augLines.Add($"{label}: +{val * mult}{suffix}");
+            }
+
+            AddLumScaled(PropertyInt.LumAugSurgeChanceRating, "Aura of Glory (Surge Chance)");
+            AddLumScaled(PropertyInt.LumAugItemManaUsage, "Aura of Temperance (Mana Use)", 5, "%");
+            AddLumScaled(PropertyInt.LumAugItemManaGain, "Aura of Aetheric Vision (Mana Gain)", 5, "%");
+            AddLumScaled(PropertyInt.LumAugHealingRating, "Aura of Purity (Healing)");
+            AddLumScaled(PropertyInt.LumAugSkilledCraft, "Aura of the Craft (Crafting Skills)");
+            AddLumScaled(PropertyInt.LumAugSkilledSpec, "Aura of Specialization (Specialized Skills)", 2);
+            AddLumScaled(PropertyInt.LumAugAllSkills, "Aura of the World (All Skills)");
+
+            void AddAug(PropertyInt prop, string label, bool showCount = true)
+            {
+                var val = IntVal(prop);
+                if (val > 0)
+                    augLines.Add(showCount ? $"{label}: {val}" : label);
+            }
+
+            AddAug(PropertyInt.AugmentationInnateStrength, "Reinforcement of the Lugians (Strength)");
+            AddAug(PropertyInt.AugmentationInnateEndurance, "Bleeargh's Fortitude (Endurance)");
+            AddAug(PropertyInt.AugmentationInnateCoordination, "Oswald's Enhancement (Coordination)");
+            AddAug(PropertyInt.AugmentationInnateQuickness, "Siraluun's Blessing (Quickness)");
+            AddAug(PropertyInt.AugmentationInnateFocus, "Enduring Calm (Focus)");
+            AddAug(PropertyInt.AugmentationInnateSelf, "Steadfast Will (Self)");
+
+            AddAug(PropertyInt.AugmentationResistanceSlash, "Iron Skin of the Invincible (Slash Resist)");
+            AddAug(PropertyInt.AugmentationResistancePierce, "Master of the Steel Circle (Pierce Resist)");
+            AddAug(PropertyInt.AugmentationResistanceBlunt, "Master of the Five Fold Path (Blunt Resist)");
+            AddAug(PropertyInt.AugmentationResistanceAcid, "Caustic Enhancement (Acid Resist)");
+            AddAug(PropertyInt.AugmentationResistanceNether, "Nether Resistance");
+            AddAug(PropertyInt.AugmentationResistanceFire, "Fiery Blessing (Fire Resist)");
+            AddAug(PropertyInt.AugmentationResistanceFrost, "Icy Blessing (Frost Resist)");
+            AddAug(PropertyInt.AugmentationResistanceLightning, "Storm's Blessing (Lightning Resist)");
+
+            AddAug(PropertyInt.AugmentationSpecializeSalvaging, "Master of the Art (Specialized Salvaging)", showCount: false);
+            AddAug(PropertyInt.AugmentationSpecializeItemTinkering, "Master of Item Tinkering", showCount: false);
+            AddAug(PropertyInt.AugmentationSpecializeArmorTinkering, "Master of Armor Tinkering", showCount: false);
+            AddAug(PropertyInt.AugmentationSpecializeMagicItemTinkering, "Master of Magic Item Tinkering", showCount: false);
+            AddAug(PropertyInt.AugmentationSpecializeWeaponTinkering, "Master of Weapon Tinkering", showCount: false);
+            AddAug(PropertyInt.AugmentationSpecializeGearcraft, "Master of Gearcraft", showCount: false);
+
+            AddAug(PropertyInt.AugmentationExtraPackSlot, "Shadow of the Seventh Mule (Extra Pack)", showCount: false);
+            AddAug(PropertyInt.AugmentationIncreasedCarryingCapacity, "Might of the Seventh Mule (Carry Capacity)");
+            AddAug(PropertyInt.AugmentationLessDeathItemLoss, "Clutch of the Miser (Less Death Loss)");
+            AddAug(PropertyInt.AugmentationSpellsRemainPastDeath, "Enduring Enchantment (Spells Past Death)", showCount: false);
+            AddAug(PropertyInt.AugmentationCriticalDefense, "Critical Protection (Critical Defense)", showCount: false);
+            AddAug(PropertyInt.AugmentationBonusXp, "Quick Learner (Bonus XP)", showCount: false);
+            AddAug(PropertyInt.AugmentationBonusSalvage, "Ciandra's Fortune (Bonus Salvage)");
+            AddAug(PropertyInt.AugmentationBonusImbueChance, "Charmed Smith (Bonus Imbue Chance)", showCount: false);
+            AddAug(PropertyInt.AugmentationFasterRegen, "Innate Renewal (Faster Regen)");
+            AddAug(PropertyInt.AugmentationIncreasedSpellDuration, "Archmage's Endurance (Spell Duration)");
+
+            AddAug(PropertyInt.AugmentationInfusedCreatureMagic, "Infused Creature Magic");
+            AddAug(PropertyInt.AugmentationInfusedItemMagic, "Infused Item Magic");
+            AddAug(PropertyInt.AugmentationInfusedLifeMagic, "Infused Life Magic");
+            AddAug(PropertyInt.AugmentationInfusedWarMagic, "Infused War Magic");
+            AddAug(PropertyInt.AugmentationInfusedVoidMagic, "Infused Void Magic");
+
+            AddAug(PropertyInt.AugmentationSkilledMelee, "Enhancement of the Blade Turner (Melee)");
+            AddAug(PropertyInt.AugmentationSkilledMissile, "Enhancement of the Arrow Turner (Missile)");
+            AddAug(PropertyInt.AugmentationSkilledMagic, "Enhancement of the Mace Turner (Magic)");
+            AddAug(PropertyInt.AugmentationDamageBonus, "Frenzy of the Slayer (Damage Bonus)");
+            AddAug(PropertyInt.AugmentationDamageReduction, "Iron Skin of the Invincible (Damage Resist)");
+            AddAug(PropertyInt.AugmentationCriticalExpertise, "Eye of the Remorseless (Critical Expertise)", showCount: false);
+            AddAug(PropertyInt.AugmentationCriticalPower, "Hand of the Remorseless (Critical Power)", showCount: false);
+            AddAug(PropertyInt.AugmentationJackOfAllTrades, "Jack of All Trades", showCount: false);
+
+            if (augLines.Count > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add("Augmentations & Luminance:");
+                for (var i = 0; i < augLines.Count; i++)
+                    lines.Add("  " + augLines[i]);
+            }
+
+            lines.Add(string.Empty);
+            if (loadRatio >= 1.0f)
+            {
+                var over = Math.Max(0, encumbranceVal - encumbranceCapacity);
+                var loadMod = loadRatio >= 2.0f ? 0.0f : Math.Clamp(2.0f - loadRatio, 0f, 1f);
+                var penaltyPct = Math.Clamp((10 - (int)(loadMod * 10.0f)) * 10, 0, 100);
+                lines.Add($"You are burdened by {over} units (speed reduced by {penaltyPct}%).");
+            }
+            else
+                lines.Add("You are unburdened.");
+
+            var carryAugs = IntVal(PropertyInt.AugmentationIncreasedCarryingCapacity);
+            if (carryAugs > 0)
+                lines.Add($"Carrying Capacity Augmentations: {carryAugs} (+{carryAugs * 20}% load capacity)");
+
+            return string.Join('\n', lines);
         }
 
         /// <summary>
