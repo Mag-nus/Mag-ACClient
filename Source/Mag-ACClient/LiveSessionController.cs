@@ -9,6 +9,7 @@ using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 
+using ACE.Common;
 using ACE.DatLoader;
 using ACE.Entity;
 using ACE.Entity.Enum;
@@ -144,6 +145,9 @@ namespace Mag_ACClient
         private long lastSocialVersion = -1;
         private long lastSocialCharacterVersion = -1;
         private uint lastSocialTargetId;
+        private long lastContractCharacterVersion = -1;
+        private double lastContractSyncTime = -10.0;
+        private double lastMapSyncTime = -10.0;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
         private double lastInventorySyncTime = -10.0;
@@ -654,6 +658,9 @@ namespace Mag_ACClient
             lastSocialVersion = -1;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
+            lastContractCharacterVersion = -1;
+            lastContractSyncTime = -10.0;
+            lastMapSyncTime = -10.0;
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -661,6 +668,8 @@ namespace Mag_ACClient
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
             localDayOverride = null;
+            if (hud != null && hud.Journal.Dirty)
+                hud.Journal.SaveToFile();
             hud = null;
         }
 
@@ -769,6 +778,9 @@ namespace Mag_ACClient
             lastSocialVersion = -1;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
+            lastContractCharacterVersion = -1;
+            lastContractSyncTime = -10.0;
+            lastMapSyncTime = -10.0;
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastSkySyncSeconds = -10.0;
@@ -781,6 +793,8 @@ namespace Mag_ACClient
 
             enteringCharacterName = slot.Name;
             enterSwitchedToPortal = false;
+            if (hud != null && hud.Journal.Dirty)
+                hud.Journal.SaveToFile();
             hud = null;
             teleportAnim.Reset();
             logoffFadePending = false;
@@ -1009,6 +1023,12 @@ namespace Mag_ACClient
                     if (client != null && client.Objects.TryGet(id, out var known))
                         SelectTarget(id, known);
                 },
+                AbandonContractRequested = contractId =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.AbandonContract(contractId);
+                },
+                JournalChanged = () => hud?.Journal.SaveToFile(),
                 SpellbookFilterChanged = mask =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -1384,6 +1404,8 @@ namespace Mag_ACClient
             }
             else
                 hud.CharacterName = charName;
+
+            hud.Journal.LoadFromFile(BuildJournalFilePath(charName));
 
             DrainInboundMessages(ctx);
             client.Motion.Tick();
@@ -1907,10 +1929,29 @@ namespace Mag_ACClient
             hud.CoordinatesText = FormatCoordinates(playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero));
 
             var playerOrigin = playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero);
+            var playerCellId = playerBodyInitialized ? playerBody.CellId : (player?.Position.Cell ?? 0u);
+            var playerOrient = playerBodyInitialized ? playerBody.Orientation : (player?.Position.Frame.Orientation ?? Quaternion.Identity);
+            var playerIndoor = playerCellId != 0 && DatWorldCollision.IsIndoor(playerCellId);
+            hud.RadarIndoor = playerIndoor;
+            hud.RadarRangeMeters = playerIndoor ? 25f : 75f;
+            hud.ShowRadarCoords = client.Character.HasOption(CharacterOptions1.CoordinatesOnRadar);
+            var fwd = Vector3.Transform(Vector3.UnitY, playerOrient);
+            var fwdLen = MathF.Sqrt(fwd.X * fwd.X + fwd.Y * fwd.Y);
+            var fx = fwdLen > 1e-4f ? fwd.X / fwdLen : 0f;
+            var fy = fwdLen > 1e-4f ? fwd.Y / fwdLen : 1f;
+            hud.PlayerHeadingDegrees = MathF.Atan2(fx, fy) * (180f / MathF.PI);
+            hud.ServerClockSeconds = client.Session.Connection.ServerTime ?? inWorldSeconds;
+
+            var selfFlags = player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
+            var selfIsPk = (selfFlags & ObjectDescriptionFlag.PlayerKiller) != 0;
+            var selfIsPkLite = (selfFlags & ObjectDescriptionFlag.PkLiteStatus) != 0;
+            var rangeSq = hud.RadarRangeMeters * hud.RadarRangeMeters;
             radarBlipsScratch.Clear();
             foreach (var obj in allObjects)
             {
                 if (obj.Id == client.Objects.PlayerId || !obj.Position.IsInWorld)
+                    continue;
+                if ((obj.Weenie.ObjectFlags & ObjectDescriptionFlag.UiHidden) != 0)
                     continue;
                 if (obj.Weenie.RadarBehavior is not RadarBehavior rb || rb == RadarBehavior.Undefined || rb == RadarBehavior.ShowNever)
                     continue;
@@ -1925,12 +1966,24 @@ namespace Mag_ACClient
                 else
                     objOrigin = KnownObjectBridge.ToWorldOrigin(obj.Position);
 
-                var dx = objOrigin.X - playerOrigin.X;
-                var dy = objOrigin.Y - playerOrigin.Y;
-                if (dx * dx + dy * dy > 100f * 100f)
+                var wx = objOrigin.X - playerOrigin.X;
+                var wy = objOrigin.Y - playerOrigin.Y;
+                if (wx * wx + wy * wy > rangeSq)
                     continue;
 
-                radarBlipsScratch.Add(new RadarBlip(dx, dy, RadarColorToUi(obj.Weenie.RadarColor ?? RadarColor.Default)));
+                var localRight = wx * fy - wy * fx;
+                var localForward = wx * fx + wy * fy;
+                var wz = objOrigin.Z - playerOrigin.Z;
+                var (blipColor, blipShape) = ResolveRadarBlipVisual(obj, hud.Social, selfIsPk, selfIsPkLite);
+                radarBlipsScratch.Add(new RadarBlip(
+                    localRight,
+                    localForward,
+                    blipColor,
+                    obj.Id,
+                    obj.Weenie.Name,
+                    wz,
+                    blipShape,
+                    obj.Id == selectedTargetId));
             }
             hud.SetRadarBlips(radarBlipsScratch);
 
@@ -2059,6 +2112,20 @@ namespace Mag_ACClient
                 lastSocialCharacterVersion = charVer;
                 lastSocialTargetId = selectedTargetId;
                 SyncSocialState();
+            }
+
+            if (now - lastMapSyncTime >= 0.25 || (hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Map))
+            {
+                lastMapSyncTime = now;
+                SyncMapState(playerOrigin, playerIndoor);
+            }
+
+            hud.Contracts.CurrentClockSeconds = client.ElapsedSeconds;
+            if (charVer != lastContractCharacterVersion || now - lastContractSyncTime >= 0.5)
+            {
+                lastContractCharacterVersion = charVer;
+                lastContractSyncTime = now;
+                SyncContractsState();
             }
 
             SyncPaperdollPreview(ctx, player);
@@ -4146,7 +4213,7 @@ namespace Mag_ACClient
         {
             var ew = worldOrigin.X / 240f - 101.95f;
             var ns = worldOrigin.Y / 240f - 101.95f;
-            return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{(ns >= 0f ? 'N' : 'S')}, {MathF.Abs(ew):F1}{(ew >= 0f ? 'E' : 'W')}");
+            return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{(ns >= 0f ? 'N' : 'S')},{MathF.Abs(ew):F1}{(ew >= 0f ? 'E' : 'W')}");
         }
 
         public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known)
@@ -4639,17 +4706,178 @@ namespace Mag_ACClient
             return (formatted, color);
         }
 
-        public static UiColor RadarColorToUi(RadarColor color) => color switch
+        private string BuildJournalFilePath(string characterName)
         {
-            RadarColor.Blue => new UiColor(90, 150, 255, 255),
-            RadarColor.Gold => new UiColor(255, 171, 0, 255),
-            RadarColor.Purple => new UiColor(191, 99, 255, 255),
-            RadarColor.Red => new UiColor(255, 70, 70, 255),
-            RadarColor.Pink => new UiColor(255, 140, 210, 255),
-            RadarColor.Green => new UiColor(80, 210, 80, 255),
-            RadarColor.BrightGreen => new UiColor(120, 255, 120, 255),
-            RadarColor.Yellow => new UiColor(255, 255, 128, 255),
-            RadarColor.Cyan => new UiColor(100, 240, 255, 255),
+            var worldName = client?.Session.Server?.Name;
+            if (string.IsNullOrWhiteSpace(worldName))
+                worldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth";
+            var safeWorld = SanitizeFilenameToken(worldName);
+            var safeChar = SanitizeFilenameToken(string.IsNullOrWhiteSpace(characterName) ? "Character" : characterName);
+            var dir = Path.GetDirectoryName(options.PreferencesPath);
+            if (string.IsNullOrWhiteSpace(dir))
+                dir = Environment.CurrentDirectory;
+            return Path.Combine(dir, $"Journal-{safeWorld}-{safeChar}.txt");
+        }
+
+        private static string SanitizeFilenameToken(string value)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = value.ToCharArray();
+            for (var i = 0; i < chars.Length; i++)
+                if (Array.IndexOf(invalid, chars[i]) >= 0)
+                    chars[i] = '_';
+            return new string(chars);
+        }
+
+        private void SyncMapState(Vector3 playerOrigin, bool isIndoors)
+        {
+            if (hud == null || client == null)
+                return;
+
+            var map = hud.Map;
+            map.IsIndoors = isIndoors;
+            if (!isIndoors)
+            {
+                map.HasPlayerPosition = true;
+                map.PlayerCoordX = playerOrigin.X / 240.0 - 101.95;
+                map.PlayerCoordY = playerOrigin.Y / 240.0 - 101.95;
+            }
+            else
+                map.HasPlayerPosition = false;
+
+            if (client.Session.Connection.ServerTime is double st)
+            {
+                var ddt = new DerethDateTime(st);
+                map.DateTimeText = $"Date: {ddt.MonthNameToString()} {ddt.Day}, {ddt.Year} P.Y.\nTime: {ddt.TimeToString()}";
+            }
+
+            if (client.Character.House is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && HudMapState.TryCellIdToCoords(house.Position.Cell, out var hx, out var hy))
+            {
+                map.HasHousePosition = true;
+                map.HouseCoordX = hx;
+                map.HouseCoordY = hy;
+            }
+            else
+                map.HasHousePosition = false;
+        }
+
+        private void SyncContractsState()
+        {
+            if (hud == null || client == null)
+                return;
+
+            var tracked = client.Character.GetContracts();
+            var table = DatManager.PortalDat?.ContractTable?.Contracts;
+            var list = hud.Contracts.Contracts;
+            list.Clear();
+            for (var i = 0; i < tracked.Length; i++)
+            {
+                var tc = tracked[i];
+                var tr = tc.Tracker;
+                ACE.DatLoader.Entity.Contract dat = null;
+                table?.TryGetValue(tr.ContractId, out dat);
+
+                var inProgressOrCounted = tr.Stage == ContractStage.InProgress || (uint)tr.Stage >= 4u;
+                var useEndNpc = (inProgressOrCounted || string.IsNullOrEmpty(dat?.NameNPCStart)) && !string.IsNullOrEmpty(dat?.NameNPCEnd);
+                var contactName = useEndNpc ? dat.NameNPCEnd : dat?.NameNPCStart ?? string.Empty;
+                var contactPos = (inProgressOrCounted || dat?.LocationNPCStart == null || dat.LocationNPCStart.ObjCellID == 0)
+                    && dat?.LocationNPCEnd != null && dat.LocationNPCEnd.ObjCellID != 0
+                    ? dat.LocationNPCEnd
+                    : dat?.LocationNPCStart;
+                var hasTimer = !string.IsNullOrEmpty(dat?.QuestflagTimer) || tr.TimeWhenDone > 0.0;
+                var hasRepeat = !string.IsNullOrEmpty(dat?.QuestflagRepeatTime) || tr.TimeWhenRepeats > 0.0;
+
+                list.Add(new HudContractEntry(
+                    tr.ContractId,
+                    !string.IsNullOrEmpty(dat?.ContractName) ? dat.ContractName : $"Contract #{tr.ContractId}",
+                    (uint)tr.Stage,
+                    tr.TimeWhenDone,
+                    tr.TimeWhenRepeats,
+                    tc.ReceivedAtSeconds,
+                    dat?.Description ?? string.Empty,
+                    dat?.DescriptionProgress ?? string.Empty,
+                    contactName,
+                    FormatDatPosition(contactPos),
+                    FormatDatPosition(dat?.LocationQuestArea),
+                    hasTimer,
+                    hasRepeat));
+            }
+
+            var displayId = client.Character.DisplayContractId;
+            if (displayId != 0 && hud.Contracts.SelectedContractId == 0 && list.Exists(c => c.ContractId == displayId))
+                hud.Contracts.SelectedContractId = displayId;
+            else if (hud.Contracts.SelectedContractId != 0 && !list.Exists(c => c.ContractId == hud.Contracts.SelectedContractId))
+                hud.Contracts.SelectedContractId = list.Count > 0 ? list[0].ContractId : 0u;
+        }
+
+        private static string FormatDatPosition(ACE.DatLoader.Entity.Position pos)
+        {
+            if (pos == null || pos.ObjCellID == 0)
+                return string.Empty;
+            return HudMapState.TryCellIdToCoords(pos.ObjCellID, out var cx, out var cy)
+                ? HudMapState.FormatCoordinates(cx, cy)
+                : "Indoors";
+        }
+
+        private static (UiColor Color, RadarBlipShape Shape) ResolveRadarBlipVisual(KnownObject obj, HudSocialState social, bool selfIsPk, bool selfIsPkLite)
+        {
+            var flags = obj.Weenie.ObjectFlags;
+            var isFellow = social.InFellowship && social.Fellows.Exists(f => f.CharacterId == obj.Id);
+            var isFellowLeader = isFellow && social.FellowshipLeaderId == obj.Id;
+            var isAllegiance = social.HasAllegiance
+                && ((social.Monarch.HasValue && social.Monarch.Value.CharacterId == obj.Id)
+                    || (social.Patron.HasValue && social.Patron.Value.CharacterId == obj.Id)
+                    || social.Vassals.Exists(v => v.CharacterId == obj.Id));
+            var mutualPk = (selfIsPk && (flags & ObjectDescriptionFlag.PlayerKiller) != 0)
+                || (selfIsPkLite && (flags & ObjectDescriptionFlag.PkLiteStatus) != 0);
+
+            UiColor color;
+            if (isFellow)
+                color = new UiColor(0, 255, 0, 255);
+            else if (obj.Weenie.RadarColor is RadarColor explicitColor && explicitColor != RadarColor.Default)
+                color = RadarColorToUi(explicitColor);
+            else if ((flags & ObjectDescriptionFlag.Portal) != 0 || obj.Weenie.Type == ItemType.Portal)
+                color = RadarColorToUi(RadarColor.Purple);
+            else if ((flags & ObjectDescriptionFlag.Vendor) != 0)
+                color = RadarColorToUi(RadarColor.Yellow);
+            else if ((flags & (ObjectDescriptionFlag.Admin | ObjectDescriptionFlag.HiddenAdmin)) != 0)
+                color = RadarColorToUi(RadarColor.Cyan);
+            else if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
+                color = RadarColorToUi(RadarColor.Red);
+            else if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)
+                color = RadarColorToUi(RadarColor.Pink);
+            else if ((flags & ObjectDescriptionFlag.Attackable) != 0 && (flags & ObjectDescriptionFlag.Player) == 0)
+                color = RadarColorToUi(RadarColor.Gold);
+            else
+                color = UiColor.White;
+
+            RadarBlipShape shape;
+            if (isFellowLeader)
+                shape = RadarBlipShape.Triangle;
+            else if (isFellow)
+                shape = RadarBlipShape.InvertedTriangle;
+            else if (isAllegiance)
+                shape = RadarBlipShape.Hollow;
+            else if (mutualPk)
+                shape = RadarBlipShape.X;
+            else
+                shape = RadarBlipShape.Cross;
+
+            return (color, shape);
+        }
+
+        public static UiColor RadarColorToUi(RadarColor color) => (int)color switch
+        {
+            (int)RadarColor.Blue => new UiColor(90, 150, 255, 255),
+            (int)RadarColor.Gold => new UiColor(255, 171, 0, 255),
+            (int)RadarColor.Purple => new UiColor(191, 99, 255, 255),
+            (int)RadarColor.Red => new UiColor(255, 70, 70, 255),
+            (int)RadarColor.Pink => new UiColor(255, 140, 210, 255),
+            (int)RadarColor.Green => new UiColor(80, 210, 80, 255),
+            // Retail gmRadarUI::GetBlipColor uses 0x0A for Fellowship BrightGreen while ACE defines BrightGreen as 0x10.
+            10 or (int)RadarColor.BrightGreen => new UiColor(0, 255, 0, 255),
+            (int)RadarColor.Yellow => new UiColor(255, 255, 128, 255),
+            (int)RadarColor.Cyan => new UiColor(100, 240, 255, 255),
             _ => UiColor.White
         };
 

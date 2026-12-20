@@ -47,7 +47,25 @@ namespace Mag_ACClient.UI
         float StaminaFoodPool = 0f,
         float ManaFoodPool = 0f);
 
-    public readonly record struct RadarBlip(float DeltaX, float DeltaY, UiColor Color);
+    public enum RadarBlipShape
+    {
+        Point = 1,
+        Hollow = 2,
+        X = 3,
+        Cross = 4,
+        Triangle = 5,
+        InvertedTriangle = 6
+    }
+
+    public readonly record struct RadarBlip(
+        float DeltaX,
+        float DeltaY,
+        UiColor Color,
+        uint ObjectId = 0,
+        string Name = null,
+        float DeltaZ = 0f,
+        RadarBlipShape Shape = RadarBlipShape.Cross,
+        bool Selected = false);
 
     public readonly record struct HudConfirmationRequest(
         ConfirmationType Type,
@@ -203,6 +221,10 @@ namespace Mag_ACClient.UI
         private const uint RadarRootId = 0x100006D3u;
         private const uint RadarDiscId = 0x1000003Fu;
         private const uint RadarCoordsId = 0x1000003Eu;
+        private const uint RadarNorthId = 0x10000040u;
+        private const uint RadarEastId = 0x10000041u;
+        private const uint RadarSouthId = 0x10000042u;
+        private const uint RadarWestId = 0x10000043u;
         private const uint RadarLockBtnId = 0x10000619u;
         private const uint RadarLockStateLocked = 0x10000063u;
         private const uint RadarLockStateUnlocked = 0x10000064u;
@@ -448,6 +470,58 @@ namespace Mag_ACClient.UI
         private const uint SquelchNameEntryId = 0x10000540u;
         private const uint SquelchCharBtnId = 0x1000054Bu;
         private const uint SquelchAccountBtnId = 0x1000054Cu;
+        private const uint MapDateTimeLabelId = 0x100001EBu;
+        private const uint MapImageId = 0x100001ECu;
+        private const uint MapPlayerIconId = 0x100001EDu;
+        private const uint MapHouseIconId = 0x100001EEu;
+        private const uint MapCoordsLabelId = 0x100001EFu;
+        private const uint QuestContractsTabId = 0x100005D3u;
+        private const uint QuestContractsPageId = 0x100005D4u;
+        private const uint QuestJournalTabId = 0x10000560u;
+        private const uint QuestJournalPageId = 0x10000563u;
+        private const uint QuestPageListTabId = 0x10000561u;
+        private const uint QuestPageListPageId = 0x10000564u;
+        private const uint ContractSortNameBtnId = 0x100005CEu;
+        private const uint ContractSortStatusBtnId = 0x100005D6u;
+        private const uint ContractListId = 0x100005CFu;
+        private const uint ContractScrollId = 0x100005D0u;
+        private const uint ContractStatusTextId = 0x100005DFu;
+        private const uint ContractContactTextId = 0x100005E0u;
+        private const uint ContractContactLocTextId = 0x100005E1u;
+        private const uint ContractAreaTextId = 0x100005E2u;
+        private const uint ContractNotesTextId = 0x100005DEu;
+        private const uint ContractTimerTextId = 0x100005E3u;
+        private const uint ContractAbandonBtnId = 0x100005DCu;
+        private const uint JournalPrevBtnId = 0x10000565u;
+        private const uint JournalNextBtnId = 0x10000566u;
+        private const uint JournalNewBtnId = 0x10000567u;
+        private const uint JournalLabelEntryId = 0x10000569u;
+        private const uint JournalTitleEntryId = 0x1000056Bu;
+        private const uint JournalNotesEntryId = 0x1000056Du;
+        private const uint JournalNotesScrollId = 0x1000056Eu;
+        private const uint JournalFirstBtnId = 0x1000056Fu;
+        private const uint JournalPageNumLabelId = 0x10000570u;
+        private const uint JournalLastBtnId = 0x10000571u;
+        private const uint JournalLocationEntryId = 0x10000573u;
+        private const uint JournalRecordBtnId = 0x10000574u;
+        private const uint JournalDaysEntryId = 0x10000576u;
+        private const uint JournalDaysLabelId = 0x10000577u;
+        private const uint JournalHoursEntryId = 0x10000578u;
+        private const uint JournalHoursLabelId = 0x10000579u;
+        private const uint JournalMinutesEntryId = 0x1000057Au;
+        private const uint JournalMinutesLabelId = 0x1000057Bu;
+        private const uint JournalTimerTextId = 0x1000057Cu;
+        private const uint JournalTimerBtnId = 0x1000057Du;
+        private const uint PageListSortNumBtnId = 0x1000057Fu;
+        private const uint PageListSortTitleBtnId = 0x10000580u;
+        private const uint PageListSortTimerBtnId = 0x10000581u;
+        private const uint PageListSortLabelBtnId = 0x10000582u;
+        private const uint PageListBoxId = 0x10000583u;
+        private const uint PageListScrollId = 0x10000584u;
+        private const uint PageListDeleteBtnId = 0x10000585u;
+        private const uint PageListSearchBtnId = 0x10000586u;
+        private const uint PageListSearchEntryId = 0x10000587u;
+        private const uint PageListResetBtnId = 0x10000588u;
         private const uint PanelsMagicSlotId = 0x10000190u;
         private const uint SpellbookPageContentId = 0x100002ACu;
         private const uint InventoryTitleId = 0x100001D3u;
@@ -554,6 +628,9 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, uint FellowId)> visibleSocialFellowRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, uint FriendId)> visibleSocialFriendRows = new List<(UiRect, uint)>();
         private readonly List<(UiRect Rect, int SquelchIndex)> visibleSocialSquelchRows = new List<(UiRect, int)>();
+        private readonly List<(UiRect Rect, uint ContractId)> visibleContractRows = new List<(UiRect, uint)>();
+        private readonly List<(UiRect Rect, int PageNumber)> visibleJournalListRows = new List<(UiRect, int)>();
+        private readonly List<(int ScreenX, int ScreenY, uint ObjectId, string Name)> visibleRadarBlips = new List<(int, int, uint, string)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
@@ -595,8 +672,14 @@ namespace Mag_ACClient.UI
         private UiElement manaText;
 
         private UiElement radarPanel;
+        private UiElement radarDiscEl;
         private UiElement radarCoords;
         private UiElement radarLockBtn;
+        private UiElement radarNorthEl;
+        private UiElement radarEastEl;
+        private UiElement radarSouthEl;
+        private UiElement radarWestEl;
+        private float radarCompassRadius = 54.5f;
 
         private UiElement chatPanel;
         private UiElement chatLogEl;
@@ -836,6 +919,51 @@ namespace Mag_ACClient.UI
         private int socialFocusedInput;
         private bool lastAllegiancePanelVisible;
         private bool lastFellowshipPanelVisible;
+        private UiElement mapDateTimeEl;
+        private UiElement mapImageEl;
+        private UiElement mapPlayerIconEl;
+        private UiElement mapHouseIconEl;
+        private UiElement mapCoordsEl;
+        private UiElement questRootPanelEl;
+        private UiElement questContractsPageEl;
+        private UiElement questJournalPageEl;
+        private UiElement questPageListPageEl;
+        private UiElement contractListEl;
+        private UiElement contractScrollEl;
+        private UiElement contractStatusEl;
+        private UiElement contractContactEl;
+        private UiElement contractContactLocEl;
+        private UiElement contractAreaEl;
+        private UiElement contractNotesEl;
+        private UiElement contractTimerEl;
+        private UiElement contractAbandonBtn;
+        private int contractScrollOffset;
+        private UiElement journalLabelEntryEl;
+        private UiElement journalTitleEntryEl;
+        private UiElement journalNotesEntryEl;
+        private UiElement journalNotesScrollEl;
+        private UiElement journalPageNumEl;
+        private UiElement journalLocationEntryEl;
+        private UiElement journalDaysEntryEl;
+        private UiElement journalDaysLabelEl;
+        private UiElement journalHoursEntryEl;
+        private UiElement journalHoursLabelEl;
+        private UiElement journalMinutesEntryEl;
+        private UiElement journalMinutesLabelEl;
+        private UiElement journalTimerTextEl;
+        private UiElement journalTimerBtnEl;
+        private UiElement journalPrevBtnEl;
+        private UiElement journalNextBtnEl;
+        private UiElement journalFirstBtnEl;
+        private UiElement journalLastBtnEl;
+        private UiElement pageListBoxEl;
+        private UiElement pageListScrollEl;
+        private UiElement pageListDeleteBtnEl;
+        private UiElement pageListSearchEntryEl;
+        private int pageListScrollOffset;
+        private int journalFocusedInput;
+        private int lastPageListClickNum;
+        private double lastPageListClickTime = -10.0;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;
@@ -927,7 +1055,8 @@ namespace Mag_ACClient.UI
         public bool BookEditFocused { get; set; }
         public bool StackSplitFocused { get; set; }
         public bool SocialInputFocused => socialFocusedInput != 0;
-        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || SocialInputFocused;
+        public bool JournalInputFocused => journalFocusedInput != 0;
+        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || SocialInputFocused || JournalInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
@@ -940,8 +1069,7 @@ namespace Mag_ACClient.UI
         public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
         public string TargetName { get; set; }
         public float TargetHealthFraction { get; set; } = 1f;
-        public string CoordinatesText { get; set; } = "42.1N, 33.6E";
-        public float PlayerHeadingRadians { get; set; }
+        public string CoordinatesText { get; set; } = "42.1N,33.6E";
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
         public bool ShowExaminePanel { get; set; }
@@ -953,6 +1081,16 @@ namespace Mag_ACClient.UI
         public BookState Book { get; } = new BookState();
         public HudCharacterSheetState CharacterSheet { get; } = new HudCharacterSheetState();
         public HudSocialState Social { get; } = new HudSocialState();
+        public HudMapState Map { get; } = new HudMapState();
+        public HudContractsState Contracts { get; } = new HudContractsState();
+        public HudJournalState Journal { get; } = new HudJournalState();
+        public float PlayerHeadingDegrees { get; set; }
+        public double ServerClockSeconds { get; set; }
+        public float RadarRangeMeters { get; set; } = 75f;
+        public bool RadarIndoor { get; set; }
+        public bool ShowRadarCoords { get; set; } = true;
+        public Action<uint> AbandonContractRequested { get; set; }
+        public Action JournalChanged { get; set; }
         public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
@@ -1159,10 +1297,24 @@ namespace Mag_ACClient.UI
                         radarLockBtn.TooltipText = "Lock / Unlock UI";
                     radarLockBtn.Clicked = _ => SetLockUi(!LockUi);
                 }
-                var disc = radar.FindById(RadarDiscId);
-                if (disc != null)
-                    disc.PostCustomDraw = DrawRadarBlips;
+                radarDiscEl = radar.FindById(RadarDiscId);
+                if (radarDiscEl != null)
+                    radarDiscEl.PostCustomDraw = DrawRadarBlips;
                 radarCoords = radar.FindById(RadarCoordsId);
+                radarNorthEl = radar.FindById(RadarNorthId);
+                radarEastEl = radar.FindById(RadarEastId);
+                radarSouthEl = radar.FindById(RadarSouthId);
+                radarWestEl = radar.FindById(RadarWestId);
+                if (radarNorthEl != null)
+                {
+                    var discCx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;
+                    var discCy = radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight * 0.5f : 60f;
+                    var dx = (radarNorthEl.AuthoredX + radarNorthEl.AuthoredWidth * 0.5f) - discCx;
+                    var dy = (radarNorthEl.AuthoredY + radarNorthEl.AuthoredHeight * 0.5f) - discCy;
+                    var r = MathF.Sqrt(dx * dx + dy * dy);
+                    if (r > 10f)
+                        radarCompassRadius = r;
+                }
                 root.AddChild(radar);
             }
 
@@ -1338,6 +1490,12 @@ namespace Mag_ACClient.UI
 
                     if (panelPages.TryGetValue(HudPanelTab.Social, out var socialPage))
                         BindSocialPanelElements(socialPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Map, out var mapPage))
+                        BindMapPanelElements(mapPage);
+
+                    if (panelPages.TryGetValue(HudPanelTab.Journal, out var questPage))
+                        BindQuestPanelElements(questPage);
 
                     if (panelPages.TryGetValue(HudPanelTab.CharacterInfo, out var charInfoPage))
                     {
@@ -2512,7 +2670,7 @@ namespace Mag_ACClient.UI
                 SelectedStackSplitAmount = Math.Clamp(parsed, 1, SelectedItemStackCount);
         }
 
-        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepSocial = false)
+        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepSocial = false, bool keepJournal = false)
         {
             if (!keepChat)
                 ChatFocused = false;
@@ -2530,6 +2688,12 @@ namespace Mag_ACClient.UI
                 CommitStackSplitIfEditing();
             if (!keepSocial)
                 socialFocusedInput = 0;
+            if (!keepJournal && journalFocusedInput != 0)
+            {
+                journalFocusedInput = 0;
+                if (Journal.Dirty)
+                    JournalChanged?.Invoke();
+            }
         }
 
         private void BindVendorElements(UiElement page)
@@ -2944,6 +3108,17 @@ namespace Mag_ACClient.UI
                     HandleSocialInputChar('\x1B');
                 else if (key == ChatEditKey.Backspace)
                     HandleSocialInputChar('\b');
+                return true;
+            }
+
+            if (journalFocusedInput != 0)
+            {
+                if (key == ChatEditKey.Enter)
+                    HandleJournalInputChar('\r');
+                else if (key == ChatEditKey.Escape)
+                    HandleJournalInputChar('\x1B');
+                else if (key == ChatEditKey.Backspace)
+                    HandleJournalInputChar('\b');
                 return true;
             }
 
@@ -4065,6 +4240,37 @@ namespace Mag_ACClient.UI
                                 return true;
                             }
                 }
+                else if (ActiveTab == HudPanelTab.Journal)
+                {
+                    if (questContractsPageEl != null && questContractsPageEl.Visible)
+                        foreach (var (rect, contractId) in visibleContractRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Contracts.SelectedContractId = contractId;
+                                return true;
+                            }
+                    if (questPageListPageEl != null && questPageListPageEl.Visible)
+                        foreach (var (rect, pageNum) in visibleJournalListRows)
+                            if (rect.Contains(x, y))
+                            {
+                                BlurTextInputs();
+                                Journal.SelectedListPageNumber = pageNum;
+                                var isDouble = hudElapsedSeconds - lastPageListClickTime <= 1.0 && lastPageListClickNum == pageNum;
+                                lastPageListClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                                lastPageListClickNum = pageNum;
+                                if (isDouble)
+                                    OpenJournalPageInEditor(pageNum);
+                                return true;
+                            }
+                }
+            }
+
+            if (TryFindRadarBlipAt(x, y, out var radarHitId, out _))
+            {
+                BlurTextInputs();
+                SelectWorldObjectRequested?.Invoke(radarHitId);
+                return true;
             }
 
             // Item slots (inventory grid, main/side packs, 24 paperdoll slots, ground container, toolbar shortcuts).
@@ -4138,13 +4344,15 @@ namespace Mag_ACClient.UI
             if (hit != chatInputBox)
                 ChatFocused = false;
             if (hit != examineInscriptionEl && InscriptionFocused)
-                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true, keepSocial: true);
+                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true, keepSocial: true, keepJournal: true);
             if (hit != bookTextEl && BookEditFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true, keepSocial: true);
+                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true, keepSocial: true, keepJournal: true);
             if (hit != targetStackEntryEl && StackSplitFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepSocial: true);
+                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepSocial: true, keepJournal: true);
             if (socialFocusedInput != 0 && hit != fellowNameEntryEl && hit != friendsNameEntryEl && hit != squelchNameEntryEl)
                 socialFocusedInput = 0;
+            if (journalFocusedInput != 0 && !IsJournalInputElement(hit))
+                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepStackSplit: true, keepSocial: true);
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -4435,7 +4643,12 @@ namespace Mag_ACClient.UI
 
         private bool IsTextInputElement(UiElement el) =>
             el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox || el == targetStackEntryEl
-                || el == fellowNameEntryEl || el == friendsNameEntryEl || el == squelchNameEntryEl);
+                || el == fellowNameEntryEl || el == friendsNameEntryEl || el == squelchNameEntryEl || IsJournalInputElement(el));
+
+        private bool IsJournalInputElement(UiElement el) =>
+            el != null && (el == journalLabelEntryEl || el == journalTitleEntryEl || el == journalNotesEntryEl
+                || el == journalDaysEntryEl || el == journalHoursEntryEl || el == journalMinutesEntryEl
+                || el == pageListSearchEntryEl);
 
         private static UiElement FindHoverTarget(UiElement leaf)
         {
@@ -4500,6 +4713,12 @@ namespace Mag_ACClient.UI
             if (socialFocusedInput != 0)
             {
                 HandleSocialInputChar(c);
+                return true;
+            }
+
+            if (journalFocusedInput != 0)
+            {
+                HandleJournalInputChar(c);
                 return true;
             }
 
@@ -4630,6 +4849,9 @@ namespace Mag_ACClient.UI
             visibleSocialFellowRows.Clear();
             visibleSocialFriendRows.Clear();
             visibleSocialSquelchRows.Clear();
+            visibleContractRows.Clear();
+            visibleJournalListRows.Clear();
+            visibleRadarBlips.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
@@ -5160,7 +5382,9 @@ namespace Mag_ACClient.UI
             if (mapPanel == null)
                 return;
 
-            var page = mapPanel.FindById(TreasureTabPageId) ?? mapPanel;
+            var page = mapPanel.FindById(TreasureTabPageId);
+            if (page == null)
+                return;
             var parchment = page.FindById(TreasureParchmentId);
             var emptyText = page.FindById(TreasureEmptyTextId);
             if (!Flags.EnableTreasureMapTab || !TreasureMap.HasMap)
@@ -5793,6 +6017,9 @@ namespace Mag_ACClient.UI
 
             SyncCharacterPanels();
             SyncSocialPanels();
+            SyncRadarOverlay();
+            SyncMapPanel();
+            SyncQuestPanels();
         }
 
         private static void SyncEffectsInfoText(UiElement infoEl, List<HudEnchantmentEntry> list, uint selectedId)
@@ -5839,6 +6066,16 @@ namespace Mag_ACClient.UI
                         return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
                     }
                 }
+
+            if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
+                return blipName;
+
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Map && mapImageEl != null && mapImageEl.Visible && mapImageEl.Bounds.Contains(x, y))
+            {
+                var town = HudMapState.FindTownAt(x - mapImageEl.Bounds.X, y - mapImageEl.Bounds.Y);
+                if (!string.IsNullOrEmpty(town))
+                    return town;
+            }
 
             return null;
         }
@@ -8359,24 +8596,791 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private double JournalClockSeconds => ServerClockSeconds > 0.0 ? ServerClockSeconds : hudElapsedSeconds;
+
+        private bool TryFindRadarBlipAt(int x, int y, out uint objectId, out string name)
+        {
+            objectId = 0;
+            name = null;
+            if (radarDiscEl == null || !ReferenceEquals(root.HitTest(x, y), radarDiscEl))
+                return false;
+
+            var bestDistSq = 37;
+            for (var i = 0; i < visibleRadarBlips.Count; i++)
+            {
+                var b = visibleRadarBlips[i];
+                var dx = x - b.ScreenX;
+                var dy = y - b.ScreenY;
+                var d2 = dx * dx + dy * dy;
+                if (d2 < bestDistSq)
+                {
+                    bestDistSq = d2;
+                    objectId = b.ObjectId;
+                    name = b.Name;
+                }
+            }
+            return objectId != 0;
+        }
+
+        private void SyncRadarOverlay()
+        {
+            if (radarCoords != null)
+                radarCoords.Visible = !RadarIndoor && ShowRadarCoords;
+
+            if (radarNorthEl != null)
+                PositionRadarCompassToken(radarNorthEl, 0f);
+            if (radarEastEl != null)
+                PositionRadarCompassToken(radarEastEl, 90f);
+            if (radarSouthEl != null)
+                PositionRadarCompassToken(radarSouthEl, 180f);
+            if (radarWestEl != null)
+                PositionRadarCompassToken(radarWestEl, 270f);
+        }
+
+        private void PositionRadarCompassToken(UiElement token, float cardinalAzimuthDeg)
+        {
+            var relRad = (cardinalAzimuthDeg - PlayerHeadingDegrees) * (MathF.PI / 180f);
+            var cx = radarDiscEl != null ? radarDiscEl.AuthoredX + radarDiscEl.AuthoredWidth * 0.5f : 60f;
+            var cy = radarDiscEl != null ? radarDiscEl.AuthoredY + radarDiscEl.AuthoredHeight * 0.5f : 60f;
+            token.LeftEdge = 1;
+            token.TopEdge = 1;
+            token.RightEdge = 0;
+            token.BottomEdge = 0;
+            token.AuthoredX = (int)MathF.Round(cx + MathF.Sin(relRad) * radarCompassRadius - token.AuthoredWidth * 0.5f);
+            token.AuthoredY = (int)MathF.Round(cy - MathF.Cos(relRad) * radarCompassRadius - token.AuthoredHeight * 0.5f);
+        }
+
+        private void BindMapPanelElements(UiElement mapPage)
+        {
+            mapDateTimeEl = mapPage.FindById(MapDateTimeLabelId);
+            mapImageEl = mapPage.FindById(MapImageId);
+            mapPlayerIconEl = mapPage.FindById(MapPlayerIconId);
+            mapHouseIconEl = mapPage.FindById(MapHouseIconId);
+            mapCoordsEl = mapPage.FindById(MapCoordsLabelId);
+            if (mapPlayerIconEl != null)
+            {
+                mapPlayerIconEl.LeftEdge = 1;
+                mapPlayerIconEl.TopEdge = 1;
+                mapPlayerIconEl.RightEdge = 0;
+                mapPlayerIconEl.BottomEdge = 0;
+            }
+            if (mapHouseIconEl != null)
+            {
+                mapHouseIconEl.LeftEdge = 1;
+                mapHouseIconEl.TopEdge = 1;
+                mapHouseIconEl.RightEdge = 0;
+                mapHouseIconEl.BottomEdge = 0;
+            }
+        }
+
+        private void SyncMapPanel()
+        {
+            if (!ShowPanelsDock || ActiveTab != HudPanelTab.Map)
+                return;
+
+            if (mapDateTimeEl != null)
+                mapDateTimeEl.Text = Map.DateTimeText;
+
+            if (mapCoordsEl != null)
+                mapCoordsEl.Text = Map.HasPlayerPosition && !Map.IsIndoors
+                    ? HudMapState.FormatCoordinates(Map.PlayerCoordX, Map.PlayerCoordY)
+                    : string.Empty;
+
+            PositionMapMarker(mapPlayerIconEl, Map.HasPlayerPosition && !Map.IsIndoors, Map.PlayerCoordX, Map.PlayerCoordY);
+            PositionMapMarker(mapHouseIconEl, Map.HasHousePosition, Map.HouseCoordX, Map.HouseCoordY);
+        }
+
+        private void PositionMapMarker(UiElement icon, bool visible, double coordX, double coordY)
+        {
+            if (icon == null)
+                return;
+
+            icon.Visible = visible;
+            if (!visible || mapImageEl == null)
+                return;
+
+            var w = icon.AuthoredWidth > 0 ? icon.AuthoredWidth : 8;
+            var h = icon.AuthoredHeight > 0 ? icon.AuthoredHeight : 8;
+            var (px, py) = HudMapState.ComputeMarkerPixel(coordX, coordY, w, h);
+            var offsetX = ReferenceEquals(icon.Parent, mapImageEl) ? 0 : mapImageEl.AuthoredX;
+            var offsetY = ReferenceEquals(icon.Parent, mapImageEl) ? 0 : mapImageEl.AuthoredY;
+            icon.AuthoredX = offsetX + px;
+            icon.AuthoredY = offsetY + py;
+        }
+
+        private void BindQuestPanelElements(UiElement questPage)
+        {
+            questRootPanelEl = questPage;
+            questContractsPageEl = questPage.FindById(QuestContractsPageId);
+            if (questContractsPageEl != null)
+            {
+                contractListEl = questContractsPageEl.FindById(ContractListId);
+                contractScrollEl = questContractsPageEl.FindById(ContractScrollId);
+                contractStatusEl = questContractsPageEl.FindById(ContractStatusTextId);
+                contractContactEl = questContractsPageEl.FindById(ContractContactTextId);
+                contractContactLocEl = questContractsPageEl.FindById(ContractContactLocTextId);
+                contractAreaEl = questContractsPageEl.FindById(ContractAreaTextId);
+                contractNotesEl = questContractsPageEl.FindById(ContractNotesTextId);
+                contractTimerEl = questContractsPageEl.FindById(ContractTimerTextId);
+                contractAbandonBtn = questContractsPageEl.FindById(ContractAbandonBtnId);
+
+                if (contractListEl != null)
+                {
+                    contractListEl.ClipChildren = true;
+                    contractListEl.CustomDraw = DrawContractsList;
+                    contractListEl.Scrolled = (_, delta) => contractScrollOffset = Math.Max(0, contractScrollOffset - delta);
+                }
+                BindScrollbarArrows(contractScrollEl, () => contractScrollOffset = Math.Max(0, contractScrollOffset - 1), () => contractScrollOffset++);
+
+                var sortNameBtn = questContractsPageEl.FindById(ContractSortNameBtnId);
+                if (sortNameBtn != null)
+                    sortNameBtn.Clicked = _ =>
+                    {
+                        if (Contracts.SortMode == 0)
+                            Contracts.SortDescending = !Contracts.SortDescending;
+                        else
+                        {
+                            Contracts.SortMode = 0;
+                            Contracts.SortDescending = false;
+                        }
+                    };
+                var sortStatusBtn = questContractsPageEl.FindById(ContractSortStatusBtnId);
+                if (sortStatusBtn != null)
+                    sortStatusBtn.Clicked = _ =>
+                    {
+                        if (Contracts.SortMode == 1)
+                            Contracts.SortDescending = !Contracts.SortDescending;
+                        else
+                        {
+                            Contracts.SortMode = 1;
+                            Contracts.SortDescending = false;
+                        }
+                    };
+                if (contractAbandonBtn != null)
+                    contractAbandonBtn.Clicked = _ => TriggerAbandonContract();
+            }
+
+            questJournalPageEl = questPage.FindById(QuestJournalPageId);
+            if (questJournalPageEl != null)
+            {
+                journalPrevBtnEl = questJournalPageEl.FindById(JournalPrevBtnId);
+                journalNextBtnEl = questJournalPageEl.FindById(JournalNextBtnId);
+                var newBtn = questJournalPageEl.FindById(JournalNewBtnId);
+                journalLabelEntryEl = questJournalPageEl.FindById(JournalLabelEntryId);
+                journalTitleEntryEl = questJournalPageEl.FindById(JournalTitleEntryId);
+                journalNotesEntryEl = questJournalPageEl.FindById(JournalNotesEntryId);
+                journalNotesScrollEl = questJournalPageEl.FindById(JournalNotesScrollId);
+                journalFirstBtnEl = questJournalPageEl.FindById(JournalFirstBtnId);
+                journalPageNumEl = questJournalPageEl.FindById(JournalPageNumLabelId);
+                journalLastBtnEl = questJournalPageEl.FindById(JournalLastBtnId);
+                journalLocationEntryEl = questJournalPageEl.FindById(JournalLocationEntryId);
+                var recordBtn = questJournalPageEl.FindById(JournalRecordBtnId);
+                journalDaysEntryEl = questJournalPageEl.FindById(JournalDaysEntryId);
+                journalDaysLabelEl = questJournalPageEl.FindById(JournalDaysLabelId);
+                journalHoursEntryEl = questJournalPageEl.FindById(JournalHoursEntryId);
+                journalHoursLabelEl = questJournalPageEl.FindById(JournalHoursLabelId);
+                journalMinutesEntryEl = questJournalPageEl.FindById(JournalMinutesEntryId);
+                journalMinutesLabelEl = questJournalPageEl.FindById(JournalMinutesLabelId);
+                journalTimerTextEl = questJournalPageEl.FindById(JournalTimerTextId);
+                journalTimerBtnEl = questJournalPageEl.FindById(JournalTimerBtnId);
+
+                if (journalFirstBtnEl != null)
+                    journalFirstBtnEl.Clicked = _ => NavigateJournalPage(0);
+                if (journalPrevBtnEl != null)
+                    journalPrevBtnEl.Clicked = _ => NavigateJournalPage(Journal.CurrentPageIndex - 1);
+                if (journalNextBtnEl != null)
+                    journalNextBtnEl.Clicked = _ => NavigateJournalPage(Journal.CurrentPageIndex + 1);
+                if (journalLastBtnEl != null)
+                    journalLastBtnEl.Clicked = _ => NavigateJournalPage(Journal.Pages.Count - 1);
+                if (newBtn != null)
+                    newBtn.Clicked = _ =>
+                    {
+                        BlurTextInputs();
+                        Journal.AddNewPage();
+                        JournalChanged?.Invoke();
+                    };
+
+                BindJournalFocus(journalLabelEntryEl, 1);
+                BindJournalFocus(journalTitleEntryEl, 2);
+                BindJournalFocus(journalNotesEntryEl, 3);
+                BindJournalFocus(journalDaysEntryEl, 5);
+                BindJournalFocus(journalHoursEntryEl, 6);
+                BindJournalFocus(journalMinutesEntryEl, 7);
+
+                if (recordBtn != null)
+                    recordBtn.Clicked = _ =>
+                    {
+                        BlurTextInputs();
+                        var page = Journal.CurrentPage;
+                        if (Map.HasPlayerPosition && !Map.IsIndoors)
+                        {
+                            page.HasLocation = true;
+                            page.LocX = Map.PlayerCoordX;
+                            page.LocY = Map.PlayerCoordY;
+                        }
+                        else
+                            page.HasLocation = false;
+                        Journal.Dirty = true;
+                        JournalChanged?.Invoke();
+                    };
+
+                if (journalTimerBtnEl != null)
+                    journalTimerBtnEl.Clicked = _ => ToggleJournalPageTimer();
+            }
+
+            questPageListPageEl = questPage.FindById(QuestPageListPageId);
+            if (questPageListPageEl != null)
+            {
+                pageListBoxEl = questPageListPageEl.FindById(PageListBoxId);
+                pageListScrollEl = questPageListPageEl.FindById(PageListScrollId);
+                pageListDeleteBtnEl = questPageListPageEl.FindById(PageListDeleteBtnId);
+                pageListSearchEntryEl = questPageListPageEl.FindById(PageListSearchEntryId);
+                var searchBtn = questPageListPageEl.FindById(PageListSearchBtnId);
+                var resetBtn = questPageListPageEl.FindById(PageListResetBtnId);
+
+                if (pageListBoxEl != null)
+                {
+                    pageListBoxEl.ClipChildren = true;
+                    pageListBoxEl.CustomDraw = DrawPageList;
+                    pageListBoxEl.Scrolled = (_, delta) => pageListScrollOffset = Math.Max(0, pageListScrollOffset - delta);
+                }
+                BindScrollbarArrows(pageListScrollEl, () => pageListScrollOffset = Math.Max(0, pageListScrollOffset - 1), () => pageListScrollOffset++);
+
+                BindPageListSort(questPageListPageEl.FindById(PageListSortNumBtnId), 0);
+                BindPageListSort(questPageListPageEl.FindById(PageListSortTitleBtnId), 1);
+                BindPageListSort(questPageListPageEl.FindById(PageListSortTimerBtnId), 2);
+                BindPageListSort(questPageListPageEl.FindById(PageListSortLabelBtnId), 3);
+
+                BindJournalFocus(pageListSearchEntryEl, 8);
+                if (searchBtn != null)
+                    searchBtn.Clicked = _ =>
+                    {
+                        BlurTextInputs();
+                        Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
+                        pageListScrollOffset = 0;
+                    };
+                if (resetBtn != null)
+                    resetBtn.Clicked = _ =>
+                    {
+                        BlurTextInputs();
+                        Journal.SearchQuery = string.Empty;
+                        Journal.AppliedSearchFilter = string.Empty;
+                        pageListScrollOffset = 0;
+                    };
+                if (pageListDeleteBtnEl != null)
+                    pageListDeleteBtnEl.Clicked = _ => TriggerDeleteJournalPage();
+            }
+        }
+
+        private void BindJournalFocus(UiElement el, int slot)
+        {
+            if (el == null)
+                return;
+            el.Clicked = _ =>
+            {
+                BlurTextInputs(keepJournal: true);
+                journalFocusedInput = slot;
+            };
+        }
+
+        private void BindPageListSort(UiElement btn, int col)
+        {
+            if (btn == null)
+                return;
+            btn.Clicked = _ =>
+            {
+                if (Journal.SortColumn == col)
+                    Journal.SortDescending = !Journal.SortDescending;
+                else
+                {
+                    Journal.SortColumn = col;
+                    Journal.SortDescending = false;
+                }
+            };
+        }
+
+        private void NavigateJournalPage(int targetIndex)
+        {
+            BlurTextInputs();
+            if (Journal.Pages.Count == 0)
+                return;
+            Journal.CurrentPageIndex = Math.Clamp(targetIndex, 0, Journal.Pages.Count - 1);
+        }
+
+        private void OpenJournalPageInEditor(int pageNumber)
+        {
+            var idx = Journal.Pages.FindIndex(p => p.PageNumber == pageNumber);
+            if (idx >= 0)
+                Journal.CurrentPageIndex = idx;
+
+            var journalTab = questRootPanelEl?.FindById(QuestJournalTabId);
+            if (journalTab != null)
+                journalTab.Clicked?.Invoke(journalTab);
+        }
+
+        private void ToggleJournalPageTimer()
+        {
+            BlurTextInputs();
+            var page = Journal.CurrentPage;
+            if (page.TimerRunning)
+                page.TimerRunning = false;
+            else
+            {
+                var totalSec = page.Days * 86400.0 + page.Hours * 3600.0 + page.Minutes * 60.0;
+                if (totalSec <= 0.0)
+                    return;
+                page.TimerRunning = true;
+                page.TimerEndUnixSeconds = JournalClockSeconds + totalSec;
+            }
+            Journal.Dirty = true;
+            JournalChanged?.Invoke();
+        }
+
+        private void TriggerAbandonContract()
+        {
+            if (Contracts.SelectedContractId == 0)
+                return;
+            var id = Contracts.SelectedContractId;
+            var idx = Contracts.Contracts.FindIndex(c => c.ContractId == id);
+            if (idx < 0)
+                return;
+            var name = Contracts.Contracts[idx].Name;
+            ShowLocalConfirmation($"Are you sure you want to abandon the contract \"{name}\"?", accepted =>
+            {
+                if (accepted)
+                    AbandonContractRequested?.Invoke(id);
+            });
+        }
+
+        private void TriggerDeleteJournalPage()
+        {
+            var pageNum = Journal.SelectedListPageNumber;
+            if (pageNum <= 0)
+                return;
+            ShowLocalConfirmation($"Are you sure you want to delete Journal Page {pageNum}?", accepted =>
+            {
+                if (accepted && Journal.DeletePageByNumber(pageNum))
+                    JournalChanged?.Invoke();
+            });
+        }
+
+        private void HandleJournalInputChar(char c)
+        {
+            if (c == '\x1B')
+            {
+                BlurTextInputs();
+                return;
+            }
+
+            if (journalFocusedInput == 8)
+            {
+                if (c == '\r' || c == '\n')
+                {
+                    Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
+                    pageListScrollOffset = 0;
+                    journalFocusedInput = 0;
+                    return;
+                }
+                if (c == '\b')
+                {
+                    if (Journal.SearchQuery.Length > 0)
+                        Journal.SearchQuery = Journal.SearchQuery.Substring(0, Journal.SearchQuery.Length - 1);
+                }
+                else if (!char.IsControl(c) && Journal.SearchQuery.Length < 48)
+                    Journal.SearchQuery += c;
+                return;
+            }
+
+            var page = Journal.CurrentPage;
+            if (journalFocusedInput == 3)
+            {
+                if (c == '\r' || c == '\n')
+                {
+                    if (page.Notes.Length < 1000)
+                    {
+                        page.Notes += '\n';
+                        Journal.Dirty = true;
+                    }
+                    return;
+                }
+                if (c == '\b')
+                {
+                    if (page.Notes.Length > 0)
+                    {
+                        page.Notes = page.Notes.Substring(0, page.Notes.Length - 1);
+                        Journal.Dirty = true;
+                    }
+                }
+                else if (!char.IsControl(c) && page.Notes.Length < 1000)
+                {
+                    page.Notes += c;
+                    Journal.Dirty = true;
+                }
+                return;
+            }
+
+            if (c == '\r' || c == '\n')
+            {
+                BlurTextInputs();
+                return;
+            }
+
+            if (journalFocusedInput is 5 or 6 or 7)
+            {
+                if (page.TimerRunning)
+                    return;
+                var val = journalFocusedInput == 5 ? page.Days : journalFocusedInput == 6 ? page.Hours : page.Minutes;
+                if (c == '\b')
+                    val /= 10;
+                else if (c >= '0' && c <= '9')
+                    val = Math.Clamp(val * 10 + (c - '0'), 0, 99);
+                else
+                    return;
+
+                if (journalFocusedInput == 5)
+                    page.Days = val;
+                else if (journalFocusedInput == 6)
+                    page.Hours = val;
+                else
+                    page.Minutes = val;
+                Journal.Dirty = true;
+                return;
+            }
+
+            var current = journalFocusedInput == 1 ? page.Label : page.Title;
+            var maxLen = journalFocusedInput == 1 ? 32 : 48;
+            if (c == '\b')
+            {
+                if (current.Length > 0)
+                {
+                    current = current.Substring(0, current.Length - 1);
+                    Journal.Dirty = true;
+                }
+            }
+            else if (!char.IsControl(c) && current.Length < maxLen)
+            {
+                current += c;
+                Journal.Dirty = true;
+            }
+            else
+                return;
+
+            if (journalFocusedInput == 1)
+                page.Label = current;
+            else
+                page.Title = current;
+        }
+
+        private void SyncQuestPanels()
+        {
+            if (!ShowPanelsDock || ActiveTab != HudPanelTab.Journal)
+                return;
+
+            if (questContractsPageEl != null && questContractsPageEl.Visible)
+                SyncContractsPage();
+            if (questJournalPageEl != null && questJournalPageEl.Visible)
+                SyncJournalPage();
+            if (questPageListPageEl != null && questPageListPageEl.Visible)
+                SyncPageListPage();
+        }
+
+        private void SyncContractsPage()
+        {
+            var idx = Contracts.SelectedContractId != 0
+                ? Contracts.Contracts.FindIndex(c => c.ContractId == Contracts.SelectedContractId)
+                : -1;
+            if (idx < 0 && Contracts.Contracts.Count > 0)
+            {
+                idx = 0;
+                Contracts.SelectedContractId = Contracts.Contracts[0].ContractId;
+            }
+
+            var hasSelection = idx >= 0;
+            if (hasSelection)
+            {
+                var c = Contracts.Contracts[idx];
+                if (contractStatusEl != null)
+                    contractStatusEl.Text = Contracts.FormatStatus(c);
+                if (contractContactEl != null)
+                    contractContactEl.Text = c.ContactName;
+                if (contractContactLocEl != null)
+                    contractContactLocEl.Text = c.ContactLocationText;
+                if (contractAreaEl != null)
+                    contractAreaEl.Text = c.AreaLocationText;
+                if (contractNotesEl != null)
+                    contractNotesEl.Text = c.Description;
+                if (contractTimerEl != null)
+                    contractTimerEl.Text = Contracts.FormatTimer(c);
+            }
+            else
+            {
+                if (contractStatusEl != null)
+                    contractStatusEl.Text = string.Empty;
+                if (contractContactEl != null)
+                    contractContactEl.Text = string.Empty;
+                if (contractContactLocEl != null)
+                    contractContactLocEl.Text = string.Empty;
+                if (contractAreaEl != null)
+                    contractAreaEl.Text = string.Empty;
+                if (contractNotesEl != null)
+                    contractNotesEl.Text = Contracts.Contracts.Count == 0 ? "No active contracts." : string.Empty;
+                if (contractTimerEl != null)
+                    contractTimerEl.Text = string.Empty;
+            }
+
+            if (contractAbandonBtn != null)
+            {
+                var state = hasSelection ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (contractAbandonBtn.HasState(state))
+                    contractAbandonBtn.SetState(state);
+            }
+        }
+
+        private void SyncJournalPage()
+        {
+            var page = Journal.CurrentPage;
+            var nowClock = JournalClockSeconds;
+            if (journalPageNumEl != null)
+                journalPageNumEl.Text = $"~ {page.PageNumber} ~";
+            if (journalLabelEntryEl != null)
+                journalLabelEntryEl.Text = journalFocusedInput == 1 ? page.Label + "_" : page.Label;
+            if (journalTitleEntryEl != null)
+                journalTitleEntryEl.Text = journalFocusedInput == 2 ? page.Title + "_" : page.Title;
+            if (journalNotesEntryEl != null)
+                journalNotesEntryEl.Text = journalFocusedInput == 3 ? page.Notes + "_" : page.Notes;
+            if (journalNotesScrollEl != null)
+                journalNotesScrollEl.Visible = false;
+            if (journalLocationEntryEl != null)
+                journalLocationEntryEl.Text = page.HasLocation
+                    ? HudMapState.FormatCoordinates(page.LocX, page.LocY, spaceAfterComma: true)
+                    : "None";
+
+            var running = page.TimerRunning;
+            if (journalDaysEntryEl != null)
+            {
+                journalDaysEntryEl.Visible = !running;
+                journalDaysEntryEl.Text = journalFocusedInput == 5 ? $"{page.Days}_" : page.Days.ToString(CultureInfo.InvariantCulture);
+            }
+            if (journalDaysLabelEl != null)
+                journalDaysLabelEl.Visible = !running;
+            if (journalHoursEntryEl != null)
+            {
+                journalHoursEntryEl.Visible = !running;
+                journalHoursEntryEl.Text = journalFocusedInput == 6 ? $"{page.Hours}_" : page.Hours.ToString(CultureInfo.InvariantCulture);
+            }
+            if (journalHoursLabelEl != null)
+                journalHoursLabelEl.Visible = !running;
+            if (journalMinutesEntryEl != null)
+            {
+                journalMinutesEntryEl.Visible = !running;
+                journalMinutesEntryEl.Text = journalFocusedInput == 7 ? $"{page.Minutes}_" : page.Minutes.ToString(CultureInfo.InvariantCulture);
+            }
+            if (journalMinutesLabelEl != null)
+                journalMinutesLabelEl.Visible = !running;
+            if (journalTimerTextEl != null)
+            {
+                journalTimerTextEl.Visible = running;
+                journalTimerTextEl.Text = running ? page.FormatTimerStatus(nowClock) : string.Empty;
+            }
+            if (journalTimerBtnEl != null)
+                journalTimerBtnEl.Text = running ? "Reset" : "Start";
+
+            var atFirst = Journal.CurrentPageIndex <= 0;
+            var atLast = Journal.CurrentPageIndex >= Journal.Pages.Count - 1;
+            if (journalFirstBtnEl != null && journalFirstBtnEl.HasState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal))
+                journalFirstBtnEl.SetState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal);
+            if (journalPrevBtnEl != null && journalPrevBtnEl.HasState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal))
+                journalPrevBtnEl.SetState(atFirst ? UiElement.StateDisabled : UiElement.StateNormal);
+            if (journalNextBtnEl != null && journalNextBtnEl.HasState(atLast ? UiElement.StateDisabled : UiElement.StateNormal))
+                journalNextBtnEl.SetState(atLast ? UiElement.StateDisabled : UiElement.StateNormal);
+            if (journalLastBtnEl != null && journalLastBtnEl.HasState(atLast ? UiElement.StateDisabled : UiElement.StateNormal))
+                journalLastBtnEl.SetState(atLast ? UiElement.StateDisabled : UiElement.StateNormal);
+        }
+
+        private void SyncPageListPage()
+        {
+            if (pageListSearchEntryEl != null)
+                pageListSearchEntryEl.Text = journalFocusedInput == 8 ? Journal.SearchQuery + "_" : Journal.SearchQuery;
+            if (pageListDeleteBtnEl != null)
+            {
+                var canDelete = Journal.SelectedListPageNumber > 0 && Journal.Pages.Exists(p => p.PageNumber == Journal.SelectedListPageNumber);
+                var state = canDelete ? UiElement.StateNormal : UiElement.StateDisabled;
+                if (pageListDeleteBtnEl.HasState(state))
+                    pageListDeleteBtnEl.SetState(state);
+            }
+        }
+
+        private void DrawContractsList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var sorted = Contracts.GetSortedContracts();
+            if (font == null || sorted.Count == 0)
+            {
+                if (contractScrollEl != null)
+                    contractScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 20;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, sorted.Count - visibleRows);
+            contractScrollOffset = Math.Clamp(contractScrollOffset, 0, maxScroll);
+            if (contractScrollEl != null)
+            {
+                contractScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(contractScrollEl, contractScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            var statusW = Math.Min(92, Math.Max(48, el.Bounds.Width / 3));
+            var nameW = Math.Max(20, el.Bounds.Width - statusW - 10);
+            for (var i = contractScrollOffset; i < sorted.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var c = sorted[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Contracts.SelectedContractId == c.ContractId;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var status = Contracts.FormatStatus(c);
+                var nameColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                var statusColor = c.Stage == 3u
+                    ? new UiColor(135, 235, 145, 255)
+                    : c.Stage == 1u ? new UiColor(235, 225, 145, 255) : new UiColor(170, 210, 255, 255);
+                font.EmitText(list, c.Name, rowRect.X + 3, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, status, rowRect.Right - statusW - 2, y + 2, statusW, statusColor, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleContractRows.Add((clipped, c.ContractId));
+                y += RowH;
+            }
+        }
+
+        private void DrawPageList(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var font = currentFontResolver?.Invoke(DefaultFontId);
+            var nowClock = JournalClockSeconds;
+            var pages = Journal.GetFilteredSortedPages(nowClock);
+            if (font == null || pages.Count == 0)
+            {
+                if (pageListScrollEl != null)
+                    pageListScrollEl.Visible = false;
+                return;
+            }
+
+            const int RowH = 20;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, pages.Count - visibleRows);
+            pageListScrollOffset = Math.Clamp(pageListScrollOffset, 0, maxScroll);
+            if (pageListScrollEl != null)
+            {
+                pageListScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(pageListScrollEl, pageListScrollOffset, maxScroll);
+            }
+
+            var y = el.Bounds.Y + 2;
+            const int NumW = 24;
+            const int TimerW = 58;
+            const int LabelW = 56;
+            var titleW = Math.Max(20, el.Bounds.Width - NumW - TimerW - LabelW - 12);
+            for (var i = pageListScrollOffset; i < pages.Count && y + RowH <= el.Bounds.Bottom; i++)
+            {
+                var p = pages[i];
+                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var selected = Journal.SelectedListPageNumber == p.PageNumber;
+                if (selected)
+                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+
+                var fg = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                var title = string.IsNullOrEmpty(p.Title) ? "(Untitled)" : p.Title;
+                var timer = p.FormatTimerStatus(nowClock);
+                font.EmitText(list, p.PageNumber.ToString(CultureInfo.InvariantCulture), rowRect.X + 2, y + 2, NumW, fg, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, title, rowRect.X + NumW + 4, y + 2, titleW, fg, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, timer, rowRect.X + NumW + titleW + 6, y + 2, TimerW, new UiColor(185, 215, 245, 255), UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, p.Label, rowRect.Right - LabelW - 2, y + 2, LabelW, new UiColor(215, 200, 155, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+
+                var clipped = rowRect.Intersect(clip);
+                if (!clipped.IsEmpty)
+                    visibleJournalListRows.Add((clipped, p.PageNumber));
+                y += RowH;
+            }
+        }
+
         private void DrawRadarBlips(UiElement el, UiDrawList list, UiRect clip)
         {
+            visibleRadarBlips.Clear();
             var cx = el.Bounds.X + el.Bounds.Width / 2;
             var cy = el.Bounds.Y + el.Bounds.Height / 2;
-            var radius = Math.Min(el.Bounds.Width, el.Bounds.Height) / 2 - 12;
+            var range = MathF.Max(1f, RadarRangeMeters);
+            var radius = MathF.Max(10f, Math.Min(el.Bounds.Width, el.Bounds.Height) * 0.5f - 10f);
+            var scale = radius / range;
+            var maxDistSq = (range - 1f) * (range - 1f);
 
-            // Retail radar center dot (1x1 white) + crisp 3x3 cross blips drawn after dial children.
-            list.AddSolid(new UiRect(cx, cy, 1, 1), UiColor.White, clip);
-
-            foreach (var blip in radarBlips)
+            for (var i = 0; i < radarBlips.Count; i++)
             {
-                var bx = (int)MathF.Truncate(blip.DeltaX / 100f * radius);
-                var by = (int)MathF.Truncate(-blip.DeltaY / 100f * radius);
-                if (bx * bx + by * by > radius * radius)
+                var blip = radarBlips[i];
+                var distSq = blip.DeltaX * blip.DeltaX + blip.DeltaY * blip.DeltaY;
+                if (distSq >= maxDistSq)
                     continue;
-                list.AddSolid(new UiRect(cx + bx - 1, cy + by, 3, 1), blip.Color, clip);
-                list.AddSolid(new UiRect(cx + bx, cy + by - 1, 1, 3), blip.Color, clip);
+
+                var sx = cx + (int)MathF.Round(blip.DeltaX * scale);
+                var sy = cy - (int)MathF.Round(blip.DeltaY * scale);
+                var col = MathF.Abs(blip.DeltaZ) >= 5f
+                    ? new UiColor((byte)(blip.Color.R * 65 / 100), (byte)(blip.Color.G * 65 / 100), (byte)(blip.Color.B * 65 / 100), blip.Color.A)
+                    : blip.Color;
+
+                switch (blip.Shape)
+                {
+                    case RadarBlipShape.Point:
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.Hollow:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.X:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy - 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy + 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy + 1, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.Triangle:
+                        list.AddSolid(new UiRect(sx, sy - 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
+                        break;
+                    case RadarBlipShape.InvertedTriangle:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        break;
+                    default:
+                        list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy - 1, 1, 3), col, clip);
+                        break;
+                }
+
+                if (blip.Selected)
+                {
+                    // Retail gmRadarUI draws a 7x7 open square (5px edges at +/-3) in the blip's own color.
+                    list.AddSolid(new UiRect(sx - 2, sy - 3, 5, 1), col, clip);
+                    list.AddSolid(new UiRect(sx - 2, sy + 3, 5, 1), col, clip);
+                    list.AddSolid(new UiRect(sx - 3, sy - 2, 1, 5), col, clip);
+                    list.AddSolid(new UiRect(sx + 3, sy - 2, 1, 5), col, clip);
+                }
+
+                if (blip.ObjectId != 0)
+                    visibleRadarBlips.Add((sx, sy, blip.ObjectId, blip.Name ?? string.Empty));
             }
+
+            // Retail gmRadarUI::Draw draws the player 5x5 bright-green '+' on top after all blips.
+            var playerGreen = new UiColor(0, 255, 0, 255);
+            list.AddSolid(new UiRect(cx - 2, cy, 5, 1), playerGreen, clip);
+            list.AddSolid(new UiRect(cx, cy - 2, 1, 5), playerGreen, clip);
         }
 
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
