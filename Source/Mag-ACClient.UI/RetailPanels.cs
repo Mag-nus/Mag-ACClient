@@ -1265,12 +1265,12 @@ namespace Mag_ACClient.UI
         // Retail gmCharacterSettingsUI::InitOptions — all 49 toggles grouped in their exact 6 sections.
         public static readonly HudCharOptionRow[] CharacterOptionRows =
         {
-            new(true, "UI Behavior"),
+            new(true, "User Interface Behavior"),
             new(false, "Keep Combat Targets in View", CharacterOption.KeepCombatTargetsInView),
             new(false, "Salvage Multiple Materials at Once", CharacterOption.SalvageMultipleMaterialsAtOnce),
             new(false, "Use Main Pack as Default for Picking Up Items", CharacterOption.UseMainPackAsDefaultForPickingUpItems),
 
-            new(true, "UI Display"),
+            new(true, "User Interface Display"),
             new(false, "Vivid Targeting Indicator", CharacterOption.VividTargetingIndicator),
             new(false, "Display 3D Tooltips", CharacterOption.Display3dTooltips),
             new(false, "Show Coordinates by the Radar", CharacterOption.ShowCoordinatesByTheRadar),
@@ -1332,14 +1332,14 @@ namespace Mag_ACClient.UI
 
         public static readonly HudConfigOptionRow[] ConfigOptionRows =
         {
-            new(HudConfigOptionKind.Header, "", "Sound"),
+            new(HudConfigOptionKind.Header, "", "Sound Options"),
             new(HudConfigOptionKind.Bool, "StereoSound", "Stereo Sound"),
             new(HudConfigOptionKind.BoolSlider, "EffectSound", "Sound Effects", 0f, 1f),
             new(HudConfigOptionKind.BoolSlider, "AmbientSound", "Ambient Sounds", 0f, 1f),
             new(HudConfigOptionKind.BoolSlider, "InterfaceSound", "Interface Sounds", 0f, 1f),
             new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", "Play Sound Only When Active"),
 
-            new(HudConfigOptionKind.Header, "", "Camera"),
+            new(HudConfigOptionKind.Header, "", "Camera Options"),
             new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0f, 1f),
             new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjust Speed", 5f, 100f),
             new(HudConfigOptionKind.Bool, "AlignCameraToSlope", "Align Camera to Slope"),
@@ -1366,7 +1366,7 @@ namespace Mag_ACClient.UI
         {
             var rows = new List<HudChatOptionRow>
             {
-                new(true, false, -1, -1, "Chat Window Opacity"),
+                new(true, false, -1, -1, "General Chat Options"),
                 new(false, true, 0, 0, "Inactive Opacity"),
                 new(false, true, 0, 1, "Active Opacity")
             };

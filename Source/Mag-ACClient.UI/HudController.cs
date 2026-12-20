@@ -321,8 +321,17 @@ namespace Mag_ACClient.UI
 
         // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
         private const uint SpellbookListId = 0x10000295u;
+        private const uint SpellbookScrollId = 0x10000296u;
         private const uint SpellbookDeleteBtnId = 0x100002A5u;
         private const uint SpellComponentListId = 0x10000464u;
+
+        // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
+        private const uint SkillGroupHeaderTexId = 0x06000F90u;
+        private const uint OptionsCheckboxOffTexId = 0x06004D15u;
+        private const uint OptionsCheckboxOnTexId = 0x06004D17u;
+        private const uint OptionsDividerTexId = 0x060012C5u;
+        private const uint OptionsSliderTrackTexId = 0x06001285u;
+        private const uint OptionsSliderThumbTexId = 0x06001286u;
         private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookSchoolButtons =
         {
             (0x10000298u, SpellBookFilterOptions.Creature, "Creature Enchantment"),
@@ -700,7 +709,6 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<(string Text, UiColor Color)> chatLinesCompat = new List<(string, UiColor)>();
         private readonly List<(UiRect Rect, string TellTarget)> visibleTellLinks = new List<(UiRect, string)>();
-        private readonly List<(UiRect Rect, int TabIndex)> visibleChatTabButtons = new List<(UiRect, int)>();
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
@@ -839,7 +847,10 @@ namespace Mag_ACClient.UI
 
         private UiElement spellbookPanelEl;
         private UiElement spellbookListEl;
+        private UiElement spellbookScrollEl;
         private UiElement spellbookDeleteBtn;
+        private UiElement chatScrollEl;
+        private readonly Dictionary<HudPanelTab, UiElement> toolbarTabButtons = new Dictionary<HudPanelTab, UiElement>();
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
         private UiElement spellComponentListEl;
 
@@ -1553,6 +1564,8 @@ namespace Mag_ACClient.UI
                     }
                 }
                 ShowScrollbar(chat, ChatScrollbarId);
+                chatScrollEl = chat.FindById(ChatScrollbarId);
+                BindScrollbarArrows(chatScrollEl, () => Chat.ScrollActiveTab(1), () => Chat.ScrollActiveTab(-1));
                 chatLogEl = chat.FindById(ChatLogTextId);
                 if (chatLogEl != null)
                 {
@@ -1631,14 +1644,14 @@ namespace Mag_ACClient.UI
                 root.AddChild(toolbar);
             }
 
-            // Panels dock 0x2100006E (310x440, right-flush above toolbar, bottom: 100).
+            // Panels dock 0x2100006E (retail 310x372, right-flush above the 100px toolbar).
             var panels = UiElement.FromLayoutElement(LayoutPanels, PanelsRootId);
             if (panels != null)
             {
                 dockPanel = panels;
-                panels.ResizeAuthored(310, 440);
+                panels.ResizeAuthored(310, 372);
                 panels.AuthoredX = 490;
-                panels.AuthoredY = 60;
+                panels.AuthoredY = 128;
                 panels.LeftEdge = 2;
                 panels.TopEdge = 2;
                 panels.RightEdge = 1;
@@ -1837,6 +1850,9 @@ namespace Mag_ACClient.UI
                             spellbookListEl.ClipChildren = true;
                             spellbookListEl.PostCustomDraw = DrawSpellbookList;
                             spellbookListEl.Scrolled = (_, delta) => ScrollSpellbook(delta);
+                            ShowScrollbar(spellbookPanelEl, SpellbookScrollId);
+                            spellbookScrollEl = spellbookPanelEl.FindById(SpellbookScrollId);
+                            BindScrollbarArrows(spellbookScrollEl, () => ScrollSpellbook(1), () => ScrollSpellbook(-1));
                         }
 
                         spellComponentListEl = magicPage.FindById(SpellComponentListId);
@@ -2022,7 +2038,7 @@ namespace Mag_ACClient.UI
                     // Retail gmCombatUI sets 0x10000053 ("Repeat Attacks") & 0x10000054 ("Auto Target") from StringTable 0x23000003.
                     combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks", "Auto-Repeat Attacks");
                     combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto Target", "Auto-Target");
-                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Target In View", "Keep Combat Target in View");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep in View", "Keep Combat Target in View");
                 }
                 root.AddChild(comb);
             }
@@ -2387,7 +2403,7 @@ namespace Mag_ACClient.UI
             var el = page.FindById(elementId);
             if (el != null)
             {
-                if (string.IsNullOrEmpty(el.Text) && !string.IsNullOrEmpty(defaultLabel))
+                if (!string.IsNullOrEmpty(defaultLabel))
                     el.Text = defaultLabel;
                 if (string.IsNullOrEmpty(el.TooltipText))
                     el.TooltipText = tooltip;
@@ -2528,6 +2544,8 @@ namespace Mag_ACClient.UI
         {
             var btn = toolbar.FindById(buttonId);
             if (btn != null)
+            {
+                toolbarTabButtons[tab] = btn;
                 btn.Clicked = _ =>
                 {
                     if (ShowPanelsDock && ActiveTab == tab)
@@ -2538,6 +2556,7 @@ namespace Mag_ACClient.UI
                         SelectTab(tab);
                     }
                 };
+            }
         }
 
         private static void HideById(UiElement parent, uint elementId)
@@ -4669,13 +4688,6 @@ namespace Mag_ACClient.UI
 
             if (ReferenceEquals(hit, chatLogEl) || ReferenceEquals(hit, chatPanel))
             {
-                foreach (var (tabRect, tabIndex) in visibleChatTabButtons)
-                    if (tabRect.Contains(x, y))
-                    {
-                        Chat.SelectTab(tabIndex);
-                        return true;
-                    }
-
                 foreach (var (linkRect, tellTarget) in visibleTellLinks)
                     if (linkRect.Contains(x, y))
                     {
@@ -5220,7 +5232,6 @@ namespace Mag_ACClient.UI
         {
             list.Clear();
             visibleTellLinks.Clear();
-            visibleChatTabButtons.Clear();
             visibleSpellbookRows.Clear();
             visibleSpellbarSlots.Clear();
             visibleComponentRows.Clear();
@@ -6421,6 +6432,9 @@ namespace Mag_ACClient.UI
             SyncEffectsInfoText(buffsInfoEl, beneficialEnchantments, selectedBuffSpellId);
             SyncEffectsInfoText(debuffsInfoEl, harmfulEnchantments, selectedDebuffSpellId);
 
+            foreach (var (tabKey, tabBtn) in toolbarTabButtons)
+                SyncButtonSelected(tabBtn, ShowPanelsDock && ActiveTab == tabKey);
+
             foreach (var (btn, bit) in spellbookFilterButtons)
                 SyncButtonSelected(btn, (SpellbookFilterMask & bit) != 0);
 
@@ -6976,8 +6990,16 @@ namespace Mag_ACClient.UI
                 return;
 
             var filtered = GetFilteredSpellbookEntries();
-            var start = Math.Clamp(spellbookScrollOffset, 0, Math.Max(0, filtered.Count - 1));
             const int RowH = 22;
+            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
+            var maxScroll = Math.Max(0, filtered.Count - visibleRows);
+            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, maxScroll);
+            if (spellbookScrollEl != null)
+            {
+                spellbookScrollEl.Visible = true;
+                UiElement.SyncVerticalScrollbarThumb(spellbookScrollEl, spellbookScrollOffset, maxScroll, visibleRows);
+            }
+            var start = spellbookScrollOffset;
             var y = el.Bounds.Y + 2;
             for (var i = start; i < filtered.Count; i++)
             {
@@ -7302,7 +7324,7 @@ namespace Mag_ACClient.UI
             {
                 var line = sheet.HeritageGenderText;
                 if (!string.IsNullOrWhiteSpace(sheet.DisplayTitleName))
-                    line = string.IsNullOrWhiteSpace(line) ? sheet.DisplayTitleName : $"{line} — {sheet.DisplayTitleName}";
+                    line = string.IsNullOrWhiteSpace(line) ? sheet.DisplayTitleName : $"{line} {sheet.DisplayTitleName}";
                 titleEl.Text = line;
             }
 
@@ -7351,11 +7373,6 @@ namespace Mag_ACClient.UI
 
             var sheet = CharacterSheet;
             var hasSel = sheet.SelectedAttributeIndex >= 0 && sheet.SelectedAttributeIndex < sheet.Attributes.Count;
-            if (!hasSel && sheet.Attributes.Count > 0)
-            {
-                sheet.SelectedAttributeIndex = 0;
-                hasSel = true;
-            }
 
             var targetState = hasSel ? CharFooterStateBasic : CharFooterStateDefault;
             if (charAttrPageEl.HasState(targetState) && charAttrPageEl.StateId != targetState)
@@ -7369,6 +7386,10 @@ namespace Mag_ACClient.UI
             var v2 = FindDescendantById(footer, CharFooterLine2ValId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+            if (v1 != null)
+                v1.HorizontalJustification = 3u;
+            if (v2 != null)
+                v2.HorizontalJustification = 3u;
             if (hasSel)
             {
                 var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
@@ -7379,7 +7400,7 @@ namespace Mag_ACClient.UI
                 if (v1 != null)
                     v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
                 if (l2 != null)
-                    l2.Text = "Unassigned XP:";
+                    l2.Text = "Unassigned Experience:";
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
 
@@ -7400,6 +7421,16 @@ namespace Mag_ACClient.UI
             }
             else
             {
+                if (titleEl != null)
+                    titleEl.Text = "Select an Attribute to Improve";
+                if (l1 != null)
+                    l1.Text = "Skill Credits Available:";
+                if (v1 != null)
+                    v1.Text = sheet.AvailableSkillCredits.ToString("N0", CultureInfo.InvariantCulture);
+                if (l2 != null)
+                    l2.Text = "Unassigned Experience:";
+                if (v2 != null)
+                    v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
                 if (raiseBtn != null)
                     raiseBtn.SyncButtonState(false, false, false);
                 if (raise10Btn != null)
@@ -7413,22 +7444,6 @@ namespace Mag_ACClient.UI
 
             var sheet = CharacterSheet;
             var selIdx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
-            if (selIdx < 0 && sheet.Skills.Count > 0)
-            {
-                var rows = BuildCharacterSkillRows();
-                for (var i = 0; i < rows.Count; i++)
-                    if (!rows[i].IsHeader)
-                    {
-                        sheet.SelectedSkillId = rows[i].Entry.SkillId;
-                        selIdx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
-                        break;
-                    }
-                if (selIdx < 0)
-                {
-                    selIdx = 0;
-                    sheet.SelectedSkillId = sheet.Skills[0].SkillId;
-                }
-            }
 
             var hasSel = selIdx >= 0;
             var isTrained = hasSel && (sheet.Skills[selIdx].Advancement == SkillAdvancementClass.Trained || sheet.Skills[selIdx].Advancement == SkillAdvancementClass.Specialized);
@@ -7445,6 +7460,10 @@ namespace Mag_ACClient.UI
             var progEl = FindDescendantById(footer, CharFooterProgressId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+            if (v1 != null)
+                v1.HorizontalJustification = 3u;
+            if (v2 != null)
+                v2.HorizontalJustification = 3u;
 
             if (hasSel)
             {
@@ -7459,7 +7478,7 @@ namespace Mag_ACClient.UI
                     if (v1 != null)
                         v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
                     if (l2 != null)
-                        l2.Text = "Unassigned XP:";
+                        l2.Text = "Unassigned Experience:";
                     if (v2 != null)
                         v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
                     if (progEl != null)
@@ -7493,7 +7512,7 @@ namespace Mag_ACClient.UI
                     if (v1 != null)
                         v1.Text = sk.TrainCreditCost > 0 ? sk.TrainCreditCost.ToString(CultureInfo.InvariantCulture) : "-";
                     if (l2 != null)
-                        l2.Text = "Skill Credits:";
+                        l2.Text = "Skill Credits Available:";
                     if (v2 != null)
                         v2.Text = sheet.AvailableSkillCredits.ToString(CultureInfo.InvariantCulture);
                     if (progEl != null)
@@ -7512,6 +7531,18 @@ namespace Mag_ACClient.UI
             }
             else
             {
+                if (titleEl != null)
+                    titleEl.Text = "Select a Skill to Improve";
+                if (l1 != null)
+                    l1.Text = "Skill Credits Available:";
+                if (v1 != null)
+                    v1.Text = sheet.AvailableSkillCredits.ToString("N0", CultureInfo.InvariantCulture);
+                if (l2 != null)
+                    l2.Text = "Unassigned Experience:";
+                if (v2 != null)
+                    v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
+                if (progEl != null)
+                    progEl.Visible = false;
                 if (raiseBtn != null)
                     raiseBtn.SyncButtonState(false, false, false);
                 if (raise10Btn != null)
@@ -7524,9 +7555,6 @@ namespace Mag_ACClient.UI
             var sheet = CharacterSheet;
             if (charCurrentTitleEl != null)
                 charCurrentTitleEl.Text = string.IsNullOrWhiteSpace(sheet.DisplayTitleName) ? "(None)" : sheet.DisplayTitleName;
-
-            if (sheet.SelectedTitleId == 0 && sheet.Titles.Count > 0)
-                sheet.SelectedTitleId = sheet.DisplayTitleId != 0 ? sheet.DisplayTitleId : sheet.Titles[0].TitleId;
 
             if (charSetTitleBtn != null)
             {
@@ -7607,7 +7635,7 @@ namespace Mag_ACClient.UI
             if (font == null || attrs.Count == 0)
                 return;
 
-            const int RowH = 22;
+            const int RowH = 20;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
             var maxScroll = Math.Max(0, attrs.Count - visibleRows);
             charAttrScrollOffset = Math.Clamp(charAttrScrollOffset, 0, maxScroll);
@@ -7615,15 +7643,15 @@ namespace Mag_ACClient.UI
             {
                 charAttrScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(charAttrScrollEl, charAttrScrollOffset, maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(charAttrScrollEl, charAttrScrollOffset, maxScroll, visibleRows);
             }
 
             var rightInset = charAttrScrollEl != null && maxScroll > 0 ? charAttrScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y;
             for (var i = charAttrScrollOffset; i < attrs.Count && y + RowH <= el.Bounds.Bottom; i++)
             {
                 var entry = attrs[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
+                var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width - rightInset), RowH);
                 var selected = CharacterSheet.SelectedAttributeIndex == i;
                 if (selected)
                     list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
@@ -7631,15 +7659,15 @@ namespace Mag_ACClient.UI
                 var textX = rowRect.X + 4;
                 if (entry.IconId != 0)
                 {
-                    list.AddImage(entry.IconId, new UiRect(rowRect.X + 2, y + 2, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 24;
+                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 25;
                 }
 
-                var valText = entry.IsVital ? $"{entry.CurrentValue} / {entry.EffectiveValue}" : entry.EffectiveValue.ToString();
-                var valW = Math.Max(48, font.Measure(valText, 96, oneLine: true).Width + 4);
+                var valText = entry.IsVital ? $"{entry.CurrentValue}/{entry.EffectiveValue}" : entry.EffectiveValue.ToString();
+                var valW = Math.Max(48, font.Measure(valText, 100, oneLine: true).Width + 4);
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                font.EmitText(list, entry.Name, textX, y + 3, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 3, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                font.EmitText(list, entry.Name, textX, y + 2, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 2, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -7690,7 +7718,7 @@ namespace Mag_ACClient.UI
             {
                 charSkillScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(charSkillScrollEl, charSkillScrollOffset, maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(charSkillScrollEl, charSkillScrollOffset, maxScroll, visibleRows);
             }
 
             var rightInset = charSkillScrollEl != null && maxScroll > 0 ? charSkillScrollEl.Bounds.Width + 4 : 4;
@@ -7701,8 +7729,8 @@ namespace Mag_ACClient.UI
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
                 if (isHeader)
                 {
-                    list.AddSolid(rowRect, new UiColor(58, 48, 28, 225), clip);
-                    font.EmitText(list, headerTitle, rowRect.X + 6, y + 2, rowRect.Width - 12, new UiColor(245, 220, 150, 255), UiColor.Black, clip, oneLine: true);
+                    list.AddImage(SkillGroupHeaderTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    font.EmitText(list, headerTitle, rowRect.X + 4, y + 2, rowRect.Width - 8, UiColor.White, UiColor.Black, clip, oneLine: true);
                     y += RowH;
                     continue;
                 }
@@ -7759,13 +7787,11 @@ namespace Mag_ACClient.UI
                 var entry = titles[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
                 var selected = CharacterSheet.SelectedTitleId == entry.TitleId;
-                var isCurrent = CharacterSheet.DisplayTitleId == entry.TitleId;
                 if (selected)
                     list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
 
-                var label = isCurrent ? $"{entry.Name} *" : entry.Name;
-                var color = selected ? new UiColor(255, 240, 175, 255) : isCurrent ? new UiColor(180, 235, 180, 255) : UiColor.White;
-                font.EmitText(list, label, rowRect.X + 6, y + 2, rowRect.Width - 12, color, UiColor.Black, clip, oneLine: true);
+                var color = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                font.EmitText(list, entry.Name, rowRect.X + 4, y + 2, rowRect.Width - 8, color, UiColor.Black, clip, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -8061,7 +8087,7 @@ namespace Mag_ACClient.UI
             var s = Social;
             var nameEl = socialAllegiancePageEl.FindById(AllegPlayerNameId);
             if (nameEl != null)
-                nameEl.Text = s.HasAllegiance ? s.AllegianceName : "No Allegiance";
+                nameEl.Text = s.HasAllegiance ? s.AllegianceName : string.Empty;
 
             var followersEl = socialAllegiancePageEl.FindById(AllegPlayerFollowersId);
             if (followersEl != null)
@@ -8072,7 +8098,7 @@ namespace Mag_ACClient.UI
             {
                 if (!s.HasAllegiance)
                 {
-                    rankEl.Text = string.Empty;
+                    rankEl.Text = "Rank: [0]";
                     if (rankEl.HasState(UiElement.StateNormal))
                         rankEl.SetState(UiElement.StateNormal);
                 }
@@ -9571,7 +9597,7 @@ namespace Mag_ACClient.UI
                 if (contractAreaEl != null)
                     contractAreaEl.Text = string.Empty;
                 if (contractNotesEl != null)
-                    contractNotesEl.Text = Contracts.Contracts.Count == 0 ? "No active contracts." : string.Empty;
+                    contractNotesEl.Text = string.Empty;
                 if (contractTimerEl != null)
                     contractTimerEl.Text = string.Empty;
             }
@@ -9665,7 +9691,10 @@ namespace Mag_ACClient.UI
             if (font == null || sorted.Count == 0)
             {
                 if (contractScrollEl != null)
-                    contractScrollEl.Visible = false;
+                {
+                    contractScrollEl.Visible = true;
+                    UiElement.SyncVerticalScrollbarThumb(contractScrollEl, 0, 0, 1);
+                }
                 return;
             }
 
@@ -9675,9 +9704,8 @@ namespace Mag_ACClient.UI
             contractScrollOffset = Math.Clamp(contractScrollOffset, 0, maxScroll);
             if (contractScrollEl != null)
             {
-                contractScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(contractScrollEl, contractScrollOffset, maxScroll);
+                contractScrollEl.Visible = true;
+                UiElement.SyncVerticalScrollbarThumb(contractScrollEl, contractScrollOffset, maxScroll, visibleRows);
             }
 
             var y = el.Bounds.Y + 2;
@@ -10216,31 +10244,26 @@ namespace Mag_ACClient.UI
 
         private static void DrawCheckboxGlyph(UiDrawList list, UiRect box, bool checkedVal, UiRect clip)
         {
-            list.AddSolid(box, new UiColor(18, 22, 28, 235), clip);
-            var border = new UiColor(168, 152, 100, 255);
-            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 1), border, clip);
-            list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), border, clip);
-            list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), border, clip);
-            list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), border, clip);
-            if (checkedVal)
-                list.AddSolid(new UiRect(box.X + 3, box.Y + 3, Math.Max(1, box.Width - 6), Math.Max(1, box.Height - 6)), new UiColor(110, 225, 115, 255), clip);
+            var texId = checkedVal ? OptionsCheckboxOnTexId : OptionsCheckboxOffTexId;
+            list.AddImage(texId, new UiRect(box.X, box.Y, 13, 13), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
         }
 
         private static void DrawSliderBar(UiDrawList list, UiRect track, float frac, bool enabled, UiRect clip)
         {
             var clamped = Math.Clamp(frac, 0f, 1f);
-            list.AddSolid(track, new UiColor(20, 24, 30, 230), clip);
-            var border = new UiColor(140, 126, 86, 230);
-            list.AddSolid(new UiRect(track.X, track.Y, track.Width, 1), border, clip);
-            list.AddSolid(new UiRect(track.X, track.Bottom - 1, track.Width, 1), border, clip);
-            var fillW = (int)MathF.Round((track.Width - 2) * clamped);
-            if (fillW > 0)
-            {
-                var fillColor = enabled ? new UiColor(102, 168, 86, 235) : new UiColor(86, 86, 92, 200);
-                list.AddSolid(new UiRect(track.X + 1, track.Y + 1, fillW, Math.Max(1, track.Height - 2)), fillColor, clip);
-            }
-            var knobX = track.X + Math.Clamp(fillW, 0, Math.Max(0, track.Width - 5));
-            list.AddSolid(new UiRect(knobX, track.Y - 1, 5, track.Height + 2), new UiColor(235, 215, 145, 255), clip);
+            var tint = enabled ? UiColor.White : new UiColor(150, 150, 150, 210);
+            var trackRect = new UiRect(track.X, track.Y, track.Width, 12);
+            list.AddImage(OptionsSliderTrackTexId, trackRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
+            const int ThumbW = 7;
+            var knobX = trackRect.X + (int)MathF.Round(Math.Max(0, trackRect.Width - ThumbW) * clamped);
+            list.AddImage(OptionsSliderThumbTexId, new UiRect(knobX, trackRect.Y, ThumbW, 12), new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
+        }
+
+        private static void DrawOptionsHeader(UiDrawList list, UiFont font, UiRect rowRect, string label, bool drawDividerAbove, UiRect clip)
+        {
+            if (drawDividerAbove)
+                list.AddImage(OptionsDividerTexId, new UiRect(rowRect.X, rowRect.Y - 1, rowRect.Width, 6), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+            font.EmitText(list, label, rowRect.X + 2, rowRect.Y + (drawDividerAbove ? 4 : 2), rowRect.Width - 4, new UiColor(255, 239, 0, 255), UiColor.Black, clip, oneLine: true);
         }
 
         private void DrawCharOptionsList(UiElement el, UiDrawList list, UiRect clip)
@@ -10258,7 +10281,7 @@ namespace Mag_ACClient.UI
             {
                 optionsCharScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsCharScrollEl, optionsCharScrollOffset, maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(optionsCharScrollEl, optionsCharScrollOffset, maxScroll, visibleRows);
             }
 
             var y = el.Bounds.Y + 2;
@@ -10268,14 +10291,11 @@ namespace Mag_ACClient.UI
                 var row = rows[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
                 if (row.IsHeader)
-                {
-                    list.AddSolid(new UiRect(rowRect.X, y + RowH - 2, rowRect.Width, 1), new UiColor(135, 118, 74, 190), clip);
-                    font.EmitText(list, row.Label, rowRect.X + 2, y + 2, rowRect.Width - 4, new UiColor(245, 215, 130, 255), UiColor.Black, clip, oneLine: true);
-                }
+                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsCharScrollOffset, clip);
                 else
                 {
                     var checkedVal = Options.GetPendingCharacterOption(row.Option);
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 4, 12, 12), checkedVal, clip);
+                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 3, 13, 13), checkedVal, clip);
                     font.EmitText(list, row.Label, rowRect.X + 20, y + 2, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
                     var clipped = rowRect.Intersect(clip);
                     if (!clipped.IsEmpty)
@@ -10300,7 +10320,7 @@ namespace Mag_ACClient.UI
             {
                 optionsChatScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsChatScrollEl, optionsChatScrollOffset, maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(optionsChatScrollEl, optionsChatScrollOffset, maxScroll, visibleRows);
             }
 
             var y = el.Bounds.Y + 2;
@@ -10310,16 +10330,13 @@ namespace Mag_ACClient.UI
                 var row = rows[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
                 if (row.IsHeader)
-                {
-                    list.AddSolid(new UiRect(rowRect.X, y + RowH - 2, rowRect.Width, 1), new UiColor(135, 118, 74, 190), clip);
-                    font.EmitText(list, row.Label, rowRect.X + 2, y + 2, rowRect.Width - 4, new UiColor(245, 215, 130, 255), UiColor.Black, clip, oneLine: true);
-                }
+                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsChatScrollOffset, clip);
                 else if (row.IsSlider)
                 {
                     var val = row.ChannelBit == 0 ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity;
                     var sliderW = Math.Clamp(rowW - 140, 60, 120);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 5, sliderW, 10);
-                    font.EmitText(list, $"{row.Label} ({(int)MathF.Round(val * 100f)}%)", rowRect.X + 4, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 8), UiColor.White, UiColor.Black, clip, oneLine: true);
+                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 4, sliderW, 12);
+                    font.EmitText(list, row.Label, rowRect.X + 4, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 10), UiColor.White, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
                     DrawSliderBar(list, sliderRect, val, enabled: true, clip);
                     var clipped = rowRect.Intersect(clip);
                     if (!clipped.IsEmpty)
@@ -10328,7 +10345,7 @@ namespace Mag_ACClient.UI
                 else
                 {
                     var checkedVal = (Options.PendingChatFilters[row.WindowIndex] & (1ul << row.ChannelBit)) != 0;
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 4, 12, 12), checkedVal, clip);
+                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 3, 13, 13), checkedVal, clip);
                     font.EmitText(list, row.Label, rowRect.X + 20, y + 2, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
                     var clipped = rowRect.Intersect(clip);
                     if (!clipped.IsEmpty)
@@ -10353,7 +10370,7 @@ namespace Mag_ACClient.UI
             {
                 optionsConfigScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsConfigScrollEl, optionsConfigScrollOffset, maxScroll);
+                    UiElement.SyncVerticalScrollbarThumb(optionsConfigScrollEl, optionsConfigScrollOffset, maxScroll, visibleRows);
             }
 
             var p = Options.PendingPreferences;
@@ -10364,13 +10381,10 @@ namespace Mag_ACClient.UI
                 var row = rows[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
                 if (row.Kind == HudConfigOptionKind.Header)
-                {
-                    list.AddSolid(new UiRect(rowRect.X, y + RowH - 2, rowRect.Width, 1), new UiColor(135, 118, 74, 190), clip);
-                    font.EmitText(list, row.Label, rowRect.X + 2, y + 3, rowRect.Width - 4, new UiColor(245, 215, 130, 255), UiColor.Black, clip, oneLine: true);
-                }
+                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsConfigScrollOffset, clip);
                 else if (row.Kind == HudConfigOptionKind.Bool)
                 {
-                    var box = new UiRect(rowRect.X + 3, y + 5, 12, 12);
+                    var box = new UiRect(rowRect.X + 3, y + 4, 13, 13);
                     DrawCheckboxGlyph(list, box, GetConfigBool(p, row.Key), clip);
                     font.EmitText(list, row.Label, rowRect.X + 20, y + 3, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
                     var clipped = rowRect.Intersect(clip);
@@ -10382,7 +10396,7 @@ namespace Mag_ACClient.UI
                     var val = GetConfigFloat(p, row.Key);
                     var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
                     var sliderW = Math.Clamp(rowW / 3, 72, 110);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 6, sliderW, 10);
+                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 5, sliderW, 12);
                     var display = row.Max > 2f
                         ? string.Create(CultureInfo.InvariantCulture, $"{row.Label}: {val:0.#}")
                         : string.Create(CultureInfo.InvariantCulture, $"{row.Label}: {(int)MathF.Round(frac * 100f)}%");
@@ -10397,9 +10411,9 @@ namespace Mag_ACClient.UI
                     var enabled = GetConfigBool(p, row.Key);
                     var val = GetConfigFloat(p, row.Key);
                     var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
-                    var box = new UiRect(rowRect.X + 3, y + 5, 12, 12);
+                    var box = new UiRect(rowRect.X + 3, y + 4, 13, 13);
                     var sliderW = Math.Clamp(rowW / 3, 72, 110);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 6, sliderW, 10);
+                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 5, sliderW, 12);
                     DrawCheckboxGlyph(list, box, enabled, clip);
                     font.EmitText(list, row.Label, rowRect.X + 20, y + 3, Math.Max(20, sliderRect.X - rowRect.X - 24), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, clip, oneLine: true);
                     DrawSliderBar(list, sliderRect, frac, enabled, clip);
@@ -10546,47 +10560,26 @@ namespace Mag_ACClient.UI
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
         {
             visibleTellLinks.Clear();
-            visibleChatTabButtons.Clear();
 
             var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
             if (font == null)
                 return;
 
-            // Compact tab strip along the top edge of the chat log for direct switching & unread indicators.
-            const int TabStripH = 16;
-            var tx = el.Bounds.X + 2;
-            for (var t = 0; t < Chat.Tabs.Count; t++)
-            {
-                var tab = Chat.Tabs[t];
-                var label = t == 0 ? "Main" : $"{t}:{tab.Name}";
-                var pillW = Math.Max(34, font.Measure(label, 120, oneLine: true).Width + 8);
-                if (tx + pillW > el.Bounds.Right - 2)
-                    break;
-
-                var pillRect = new UiRect(tx, el.Bounds.Y + 1, pillW, TabStripH - 2);
-                var active = t == Chat.ActiveTabIndex;
-                var bg = active
-                    ? new UiColor(84, 68, 38, 220)
-                    : tab.HasUnread ? new UiColor(58, 72, 42, 215) : new UiColor(22, 24, 32, 185);
-                var fg = active
-                    ? new UiColor(255, 238, 175, 255)
-                    : tab.HasUnread ? new UiColor(175, 255, 160, 255) : new UiColor(185, 185, 185, 225);
-                list.AddSolid(pillRect, bg, clip);
-                font.EmitText(list, label, pillRect.X + 4, pillRect.Y + 1, pillRect.Width - 6, fg, null, pillRect, oneLine: true);
-                var clippedPill = pillRect.Intersect(clip);
-                if (!clippedPill.IsEmpty)
-                    visibleChatTabButtons.Add((clippedPill, t));
-                tx += pillW + 3;
-            }
-
             var activeTab = Chat.ActiveTab;
+            var lineH = Math.Max(12, font.LineHeight);
+            var logTop = el.Bounds.Y + 2;
+            var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
+            if (chatScrollEl != null)
+            {
+                var visibleLines = Math.Max(1, availableH / lineH);
+                var maxScroll = Math.Max(0, activeTab.Lines.Count - visibleLines);
+                var thumbPos = Math.Clamp(maxScroll - activeTab.ScrollOffset, 0, maxScroll);
+                UiElement.SyncVerticalScrollbarThumb(chatScrollEl, thumbPos, maxScroll, visibleLines);
+            }
             if (activeTab.Lines.Count == 0)
                 return;
 
-            var logTop = el.Bounds.Y + TabStripH + 2;
-            var lineH = Math.Max(12, font.LineHeight);
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
             var end = Math.Max(0, activeTab.Lines.Count - activeTab.ScrollOffset);
 
             // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.

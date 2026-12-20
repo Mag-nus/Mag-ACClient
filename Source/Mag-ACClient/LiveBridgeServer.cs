@@ -471,9 +471,9 @@ namespace Mag_ACClient
                     lighting = new
                     {
                         ambientLevel = sky.AmbientLevel,
-                        ambientColor = $"{sky.AmbientColor:X8}",
+                        ambientColor = ColorVecToHex(sky.AmbientColor),
                         sunVector = new[] { sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z },
-                        sunColor = $"{sky.SunColor:X8}"
+                        sunColor = ColorVecToHex(sky.SunColor)
                     },
                     fog = new
                     {
@@ -511,6 +511,14 @@ namespace Mag_ACClient
             if (el.ValueKind == JsonValueKind.False)
                 return false;
             return fallback;
+        }
+
+        private static string ColorVecToHex(Vector3 rgb)
+        {
+            var r = (uint)Math.Clamp((int)MathF.Round(rgb.X * 255f), 0, 255);
+            var g = (uint)Math.Clamp((int)MathF.Round(rgb.Y * 255f), 0, 255);
+            var b = (uint)Math.Clamp((int)MathF.Round(rgb.Z * 255f), 0, 255);
+            return $"{(0xFF000000u | (r << 16) | (g << 8) | b):X8}";
         }
 
         private static string ErrorJson(string error) =>

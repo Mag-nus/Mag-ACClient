@@ -766,7 +766,7 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("Repeat Attacks", hud.FindElement(0x10000053u).Text);
             Assert.AreEqual("Auto Target", hud.FindElement(0x10000054u).Text);
-            Assert.AreEqual("Target In View", hud.FindElement(0x10000055u).Text);
+            Assert.AreEqual("Keep in View", hud.FindElement(0x10000055u).Text);
         }
     }
 }

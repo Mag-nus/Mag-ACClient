@@ -100,7 +100,21 @@ namespace Mag_ACClient.UI.Tests
                 Sync();
             }
 
-            // Raise +1 on Strength (selected by default) fires RaiseAttributeRequested.
+            // Default unselected state matches retail: CharFooterStateDefault ("Select an Attribute to Improve", right-aligned totals, dock 310x372, active toolbar button selected).
+            Sync();
+            var dockEl = hud.FindElement(0x100005FEu);
+            Assert.IsNotNull(dockEl);
+            Assert.AreEqual(372, dockEl.Bounds.Height);
+            Assert.AreEqual(UiElement.StateSelected, hud.FindElement(0x10000199u)?.StateId);
+            var attrPage = hud.FindElement(0x1000022Bu);
+            Assert.IsNotNull(attrPage);
+            Assert.AreEqual("Select an Attribute to Improve", attrPage.FindById(0x1000024Eu)?.Text);
+            Assert.AreEqual("Skill Credits Available:", attrPage.FindById(0x10000242u)?.Text);
+            Assert.AreEqual("Unassigned Experience:", attrPage.FindById(0x10000244u)?.Text);
+            Assert.AreEqual(3u, attrPage.FindById(0x10000245u)?.HorizontalJustification);
+
+            // Select Strength and click Raise +1 -> fires RaiseAttributeRequested.
+            sheet.SelectedAttributeIndex = 0;
             PropertyAttribute raisedAttr = default;
             uint raisedXp = 0;
             hud.RaiseAttributeRequested = (a, x) =>
@@ -109,7 +123,7 @@ namespace Mag_ACClient.UI.Tests
                 raisedXp = x;
             };
             Sync();
-            var attrRaiseBtn = hud.FindElement(0x1000022Bu)?.FindById(0x10000246u);
+            var attrRaiseBtn = attrPage.FindById(0x10000246u);
             Assert.IsNotNull(attrRaiseBtn);
             hud.HandleMouseMove(attrRaiseBtn.Bounds.X + attrRaiseBtn.Bounds.Width / 2, attrRaiseBtn.Bounds.Y + attrRaiseBtn.Bounds.Height / 2);
             hud.HandleMouseDown(attrRaiseBtn.Bounds.X + attrRaiseBtn.Bounds.Width / 2, attrRaiseBtn.Bounds.Y + attrRaiseBtn.Bounds.Height / 2);

@@ -320,7 +320,7 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        public static void SyncVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset)
+        public static void SyncVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset, int visibleSpan = 0)
         {
             if (scrollEl == null)
                 return;
@@ -341,7 +341,18 @@ namespace Mag_ACClient.UI
 
             var topY = topBtn != null ? topBtn.AuthoredY + topBtn.AuthoredHeight : 0;
             var botY = botBtn != null ? botBtn.AuthoredY : scrollEl.AuthoredHeight;
-            var travel = Math.Max(0, (botY - topY) - thumb.AuthoredHeight);
+            var trackH = Math.Max(0, botY - topY);
+            if (visibleSpan > 0 && trackH > 0)
+            {
+                var totalSpan = visibleSpan + Math.Max(0, maxOffset);
+                var targetH = maxOffset <= 0
+                    ? trackH
+                    : Math.Clamp((int)MathF.Round(trackH * (visibleSpan / (float)totalSpan)), Math.Min(16, trackH), trackH);
+                if (thumb.AuthoredHeight != targetH)
+                    thumb.ResizeAuthored(thumb.AuthoredWidth, targetH);
+            }
+
+            var travel = Math.Max(0, trackH - thumb.AuthoredHeight);
             var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
             thumb.AuthoredX = 0;
             thumb.AuthoredY = topY + (int)MathF.Round(travel * frac);
