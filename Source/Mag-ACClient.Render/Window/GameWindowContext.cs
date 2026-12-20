@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+using ACE.Entity.Enum;
+
+using Mag_ACClient.Assets;
+using Mag_ACClient.Physics;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.Render
+{
+    /// <summary>
+    /// Network-free control handle passed to <see cref="GameWindowOptions"/> host callbacks.
+    /// </summary>
+    public sealed class GameWindowContext
+    {
+        private readonly GameWindow viewer;
+
+        internal GameWindowContext(GameWindow viewer)
+        {
+            this.viewer = viewer;
+        }
+
+        public Vector3 CameraPosition => viewer.CameraPosition;
+        public Vector3 CameraForward => viewer.CameraForward;
+        public uint CameraCell => viewer.CurrentCameraCell;
+        public Quaternion CameraOrientation => viewer.CurrentCameraOrientation;
+        public float FieldOfViewDegrees => viewer.CurrentFieldOfViewDegrees;
+        public SkyState CurrentSky => viewer.CurrentSkyState;
+        public int? SkyGroup => viewer.CurrentSkyGroup;
+        public float SkyTime => viewer.CurrentSkyTime;
+        public bool UiHidden
+        {
+            get => viewer.UiHidden;
+            set => viewer.UiHidden = value;
+        }
+        public double ElapsedSeconds => viewer.ElapsedSeconds;
+        public bool IsFirstPerson => viewer.IsFirstPerson;
+        public bool InPortalSpace => viewer.InPortalSpace;
+        public float GameViewDistance => viewer.GetGameViewDistance();
+        public uint PortalAnimFrame => viewer.PortalAnimFrame;
+        public bool HasPendingTerrainMerges => viewer.HasPendingTerrainMerges;
+        public bool HasPendingWorldLoad => viewer.HasPendingWorldLoad;
+        public IUiScreen ActiveScreen => viewer.ActiveScreen;
+        public (int Width, int Height) ViewportSize => viewer.ViewportSize;
+        public bool HasPendingScreenshot => viewer.HasPendingScreenshot;
+        public long RenderFrameCount => viewer.RenderFrameCount;
+
+        public (int Width, int Height) GetUiTextureSize(uint textureId) =>
+            viewer.GetUiTextureSize(textureId);
+
+        public bool DispatchRightClick(int x, int y) =>
+            viewer.DispatchRightClick(x, y);
+
+        public bool DispatchSpecialKey(string keyName) =>
+            viewer.DispatchSpecialKey(keyName);
+
+        public void SetScreen(IUiScreen screen, bool renderWorld, HudController activeHud = null) =>
+            viewer.SetActiveScreen(screen, renderWorld, activeHud);
+
+        public void SetPortalSpace(bool active) =>
+            viewer.SetPortalSpace(active);
+
+        public void SetPortalTransition(bool portalSpaceVisible, float? viewDistanceOverride, float rollDegrees) =>
+            viewer.SetPortalTransition(portalSpaceVisible, viewDistanceOverride, rollDegrees);
+
+        public void StartPortalTunnelAnimation() =>
+            viewer.StartPortalTunnelAnimation();
+
+        public void ClearPortalTunnelAnimation() =>
+            viewer.ClearPortalTunnelAnimation();
+
+        public void SetCharacterPreview(CharacterPreviewState preview) =>
+            viewer.SetCharacterPreview(preview);
+
+        public void ResetWorld() =>
+            viewer.ResetWorld();
+
+        public bool IsObjectAdmittedInScene(AnimatedObject obj) =>
+            viewer.IsObjectAdmittedInScene(obj);
+
+        public TargetIndicatorState ProjectTargetIndicator(Vector3 worldCenter, float worldRadius, UiColor tint) =>
+            viewer.ProjectTargetIndicator(worldCenter, worldRadius, tint);
+
+        public (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(int x, int y) =>
+            viewer.ScreenPointToWorldRay(x, y);
+
+        public void TrackWorldTarget(Vector3 playerWorld, Quaternion playerOrientation, Vector3 targetWorld, float dt) =>
+            viewer.TrackWorldTarget(playerWorld, playerOrientation, targetWorld, dt);
+
+        public void StreamWorldAround(uint cellId, Vector3 worldOrigin) =>
+            viewer.StreamWorldAround(cellId, worldOrigin);
+
+        public void SetPlayer(PhysicsBody body, AnimatedObject visual) =>
+            viewer.SetPlayer(body, visual);
+
+        public void UpdateMovementStats(uint runSkill, uint jumpSkill, int currentStamina, float burdenLoad, MotionStance stance, bool runByDefault) =>
+            viewer.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
+
+        public void SyncPlayerPosition(PhysicsBody body) =>
+            viewer.SyncPlayerPosition(body);
+
+        public void ResetPlayerMovementAndCamera(PhysicsBody body) =>
+            viewer.ResetPlayerMovementAndCamera(body);
+
+        public void ReseedCameraIfFar(PhysicsBody body, Vector3 previousWorldOrigin, bool indoor) =>
+            viewer.ReseedCameraIfFar(body, previousWorldOrigin, indoor);
+
+        public void SyncAnimatedObjects(IEnumerable<AnimatedObject> liveObjects) =>
+            viewer.SyncAnimatedObjects(liveObjects);
+
+        public void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null) =>
+            viewer.UpdateSky(dayGroup, timeOfDay, lightingTimeOfDay);
+
+        public void SetWeatherEnabled(bool enabled) =>
+            viewer.SetWeatherEnabled(enabled);
+
+        public void PlaySoundWave(uint waveId, float volume = 1f, Vector3? position = null) =>
+            viewer.PlaySoundWave(waveId, volume, position);
+
+        public int PlayUiWaveHandle(uint waveId, float volume = 1f) =>
+            viewer.PlayUiWaveHandle(waveId, volume);
+
+        public void StopAudioVoice(int voiceHandle) =>
+            viewer.StopAudioVoice(voiceHandle);
+
+        public void PlaySoundEvent(uint soundTableId, Sound soundType, Vector3? position, float volume) =>
+            viewer.PlaySoundEvent(soundTableId, soundType, position, volume);
+
+        public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? position = null) =>
+            viewer.PlaySoundTable(soundTableId, soundType, position);
+
+        public void PlayPortalEnter() =>
+            viewer.PlayPortalEnter();
+
+        public void PlayPortalExit() =>
+            viewer.PlayPortalExit();
+
+        public void PlayEnvironSound(int environId) =>
+            viewer.PlayEnvironSound(environId);
+
+        public void PlayFootstep(uint soundTableId, Vector3 position) =>
+            viewer.PlayFootstep(soundTableId, position);
+
+        public void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 position) =>
+            viewer.PlayCombatSwing(soundTableId, attackSound, position);
+
+        public void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
+            viewer.UpdateAmbientAudio(cellId, listenerPos, dt);
+
+        public void StopAmbientAudio() =>
+            viewer.StopAmbientAudio();
+
+        public void ApplyPreferences(ClientPreferencesStore prefs) =>
+            viewer.ApplyPreferences(prefs);
+
+        public void SetCursor(uint textureId, int hotspotX, int hotspotY) =>
+            viewer.SetCursor(textureId, hotspotX, hotspotY);
+
+        public RenderResourceSnapshot GetResourceSnapshot() =>
+            viewer.GetResourceSnapshot();
+
+        public FrameProfileSnapshot GetFrameProfileSnapshot() =>
+            viewer.GetFrameProfileSnapshot();
+
+        public void ResetFrameProfile() =>
+            viewer.ResetFrameProfile();
+
+        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
+            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
+
+        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
+            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor, getCellId, soundTableId);
+
+        public void RequestScreenshot(string path) =>
+            viewer.RequestScreenshot(path);
+
+        public void StartCaptureBurst(string directory, int frameCount, bool closeWhenDone = false) =>
+            viewer.StartCaptureBurst(directory, frameCount, closeWhenDone);
+
+        public void Close() =>
+            viewer.RequestClose();
+    }
+}

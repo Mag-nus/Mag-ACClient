@@ -51,7 +51,7 @@ namespace Mag_ACClient
             Directory.CreateDirectory(this.outputDir);
         }
 
-        public void Update(TerrainViewerContext ctx)
+        public void Update(GameWindowContext ctx)
         {
             if (finished || ctx == null)
                 return;
@@ -115,7 +115,7 @@ namespace Mag_ACClient
             waitStartFrame = -1;
         }
 
-        private StepOutcome ExecuteStep(UiAutomationStep step, TerrainViewerContext ctx)
+        private StepOutcome ExecuteStep(UiAutomationStep step, GameWindowContext ctx)
         {
             var screen = ctx.ActiveScreen;
             switch (step.Command)
@@ -576,7 +576,7 @@ namespace Mag_ACClient
             return s.Replace("\\r", "\r").Replace("\\n", "\n").Replace("\\b", "\b").Replace("\\e", "\x1B");
         }
 
-        private UiFont ResolveFont(uint fontId, TerrainViewerContext ctx)
+        private UiFont ResolveFont(uint fontId, GameWindowContext ctx)
         {
             if (!fontCache.TryGetValue(fontId, out var font))
                 fontCache[fontId] = font = UiFont.LoadFromDat(fontId, ctx.GetUiTextureSize);
@@ -598,7 +598,7 @@ namespace Mag_ACClient
             Console.WriteLine(line);
         }
 
-        private void Finish(TerrainViewerContext ctx)
+        private void Finish(GameWindowContext ctx)
         {
             finished = true;
             var summary = $"UI_SCRIPT_RESULT: {(failures == 0 ? "PASS" : "FAIL")} (steps={stepIndex}/{steps.Count}, failures={failures})";
@@ -610,7 +610,7 @@ namespace Mag_ACClient
             ctx.Close();
         }
 
-        private void RecordMetricsSample(string label, TerrainViewerContext ctx)
+        private void RecordMetricsSample(string label, GameWindowContext ctx)
         {
             if (metricsCsvLines.Count == 0)
                 metricsCsvLines.Add("label,phase,elapsed_s,managed_mb,working_set_mb,private_mb,terrain_blocks,object_blocks,building_blocks,cached_indoor_cells,indoor_cell_cache,uploaded_indoor_cells,object_draws,sky_draws,shared_gfx,shared_gfx_draws,anim_cache,obj_textures,zero_ref_textures,ui_textures,ui_composite_icons,ui_replace_black,builder_gfx_meshes,builder_surfaces,builder_custom_surfaces,portal_dat_cache,cell_dat_cache,net_sent,net_recv,net_dropped,net_checksum_fail,net_resent,net_unacked,net_rtt_ms");
@@ -645,7 +645,7 @@ namespace Mag_ACClient
                 net?.DatagramsSent ?? 0, net?.DatagramsReceived ?? 0, net?.PacketsResent ?? 0, rttMs));
         }
 
-        private void DumpProfileBreakdown(string label, TerrainViewerContext ctx)
+        private void DumpProfileBreakdown(string label, GameWindowContext ctx)
         {
             GC.Collect();
             GC.WaitForPendingFinalizers();

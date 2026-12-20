@@ -1,0 +1,214 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+
+using Silk.NET.Core;
+using Silk.NET.Input;
+using Silk.NET.Maths;
+using Silk.NET.OpenGL;
+using Silk.NET.Windowing;
+
+using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
+using Mag_ACClient.Audio;
+using Mag_ACClient.Physics;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.Render
+{
+    public sealed unsafe partial class GameWindow
+    {
+        internal void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null)
+        {
+            options.SkyGroup = dayGroup;
+            options.SkyTime = timeOfDay;
+            if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
+                return;
+
+            options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
+            if (!indoorOnly && (!options.Sky.FogEnabled || options.Sky.FogEnd > 0f))
+                retainedIndoorFog = options.Sky;
+            if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
+                RebuildSkyObjects(dayGroup, timeOfDay);
+            UpdateClearColor();
+        }
+
+        internal void SetWeatherEnabled(bool enabled)
+        {
+            if (options.Weather == enabled)
+                return;
+
+            options.Weather = enabled;
+            if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
+        }
+
+        private void RebuildSkyObjects(int dayGroup, float timeOfDay)
+        {
+            if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
+            {
+                weatherScripts.Clear();
+                objectLayer.ClearSky();
+                return;
+            }
+
+            var activePieces = new List<SkyPiece>();
+            var pieceIndex = -1;
+            foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay))
+            {
+                if (piece.IsWeather && !options.Weather)
+                    continue;
+
+                pieceIndex++;
+                if (options.SkyOnly != null && !options.SkyOnly.Contains(pieceIndex))
+                    continue;
+
+                activePieces.Add(piece);
+            }
+
+            SyncWeatherScripts(activePieces);
+
+            if (objectLayer.TryUpdateSkyPieces(activePieces))
+                return;
+
+            objectLayer.ClearSky();
+            foreach (var piece in activePieces)
+            {
+                if (options.Verbose)
+                    Console.WriteLine($"sky piece {piece.ModelId:X8} rot {piece.Rotation} transparent {piece.Transparent} luminosity {piece.Luminosity} maxbright {piece.MaxBright} after {piece.After} tex {piece.TexVelocity}");
+                objectLayer.BeginSkyPiece(piece.ModelId);
+                foreach (var draw in objectBuilder.BuildModel(piece.ModelId))
+                {
+                    if (options.Verbose)
+                        Console.WriteLine("    " + draw.Surface.Description + " verts " + draw.VertexCount);
+                    objectLayer.AddSky(draw, piece);
+                }
+                objectLayer.EndSkyPiece();
+            }
+        }
+
+        private void SyncWeatherScripts(List<SkyPiece> activePieces)
+        {
+            if (!options.Weather)
+            {
+                weatherScripts.Clear();
+                return;
+            }
+
+            var next = new List<(PhysicsScriptRunner Runner, SkyPiece Piece)>();
+            for (var i = 0; i < activePieces.Count; i++)
+            {
+                var piece = activePieces[i];
+                if (piece.DefaultScriptId == 0)
+                    continue;
+
+                var existingIdx = weatherScripts.FindIndex(w => w.Piece.ModelId == piece.ModelId && w.Piece.DefaultScriptId == piece.DefaultScriptId);
+                if (existingIdx >= 0)
+                {
+                    var runner = weatherScripts[existingIdx].Runner;
+                    weatherScripts.RemoveAt(existingIdx);
+                    next.Add((runner, piece));
+                    continue;
+                }
+
+                var created = new PhysicsScriptRunner();
+                if (!created.QueueScript(piece.DefaultScriptId))
+                    continue;
+
+                var anchor = ResolveWeatherAnchorOrigin(piece);
+                created.Update(0.016, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
+                next.Add((created, piece));
+            }
+
+            weatherScripts.Clear();
+            weatherScripts.AddRange(next);
+        }
+
+        private Vector3 ResolveWeatherAnchorOrigin(SkyPiece piece)
+        {
+            var eye = followCamera != null ? followCamera.Position : position;
+            return new Vector3(eye.X, eye.Y, piece.DropWeather ? -120f : eye.Z);
+        }
+
+        internal void PlaySoundWave(uint waveId, float volume, Vector3? pos)
+        {
+            if (audioBackend == null)
+                return;
+
+            audioBackend.PlayWave(waveId, volume, pos);
+        }
+
+        internal int PlayUiWaveHandle(uint waveId, float volume) =>
+            audioBackend?.PlayWaveWithHandle(waveId, volume, null, AudioCategory.Interface) ?? -1;
+
+        internal void StopAudioVoice(int voiceHandle)
+        {
+            if (voiceHandle >= 0)
+                audioBackend?.StopVoice(voiceHandle);
+        }
+
+        internal void PlaySoundEvent(uint soundTableId, Sound soundType, Vector3? pos, float volume) =>
+            audioTriggers?.PlaySoundEvent(soundTableId, soundType, pos, volume);
+
+        internal void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? pos)
+        {
+            if (audioTriggers == null)
+                return;
+
+            if (pos is Vector3 p)
+                audioTriggers.PlaySoundTableAt(soundTableId, soundType, p);
+            else
+                audioTriggers.PlayUiMediaSound(soundTableId, (uint)soundType);
+        }
+
+        internal void PlayPortalEnter() => audioTriggers?.PlayPortalEnter();
+
+        internal void PlayPortalExit() => audioTriggers?.PlayPortalExit();
+
+        internal void PlayEnvironSound(int environId) => audioTriggers?.PlayEnvironSound(environId);
+
+        internal void PlayFootstep(uint soundTableId, Vector3 pos) =>
+            audioTriggers?.PlayFootstep(soundTableId, pos);
+
+        internal void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 pos) =>
+            audioTriggers?.PlayCombatSwing(soundTableId, attackSound, pos);
+
+        internal void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
+            ambientScheduler?.UpdateForPosition(cellId, listenerPos, dt, seenOutside: viewerIndoorScene?.RootSeenOutside ?? false);
+
+        internal void StopAmbientAudio() =>
+            ambientScheduler?.Reset();
+
+        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
+        {
+            var runner = new PhysicsScriptRunner();
+            if (!runner.QueueScript(scriptId))
+                return;
+
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
+        }
+
+        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
+        {
+            var runner = new PhysicsScriptRunner();
+            if (!runner.QueueFromTable(scriptTableId, scriptType, modIntensity))
+                return;
+
+            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
+        }
+
+        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId, uint soundTableId)
+        {
+            if (audioTriggers != null)
+            {
+                runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
+                if (soundTableId != 0)
+                    runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(soundTableId, st, getOrigin());
+            }
+            options.ScriptRunners.Add((runner, getOrigin, getOrientation, indoor, getCellId));
+        }
+    }
+}

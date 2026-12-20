@@ -151,7 +151,7 @@ namespace Mag_ACClient
         private double portalWorldWaitSeconds;
         private double maxPortalWorldWaitSeconds;
         private bool earlyStreamStarted;
-        private TerrainViewerContext currentContext;
+        private GameWindowContext currentContext;
         private long lastCharacterVersion = -1;
         private long lastSocialVersion = -1;
         private long lastSocialCharacterVersion = -1;
@@ -194,7 +194,7 @@ namespace Mag_ACClient
             this.options = options ?? throw new ArgumentNullException(nameof(options));
         }
 
-        public void Attach(TerrainViewerOptions viewerOptions)
+        public void Attach(GameWindowOptions viewerOptions)
         {
             viewerOptions.SkipWorldRender = true;
             viewerOptions.EnableDynamicStreaming = true;
@@ -223,14 +223,14 @@ namespace Mag_ACClient
             viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
         }
 
-        private void OnLoad(TerrainViewerContext ctx)
+        private void OnLoad(GameWindowContext ctx)
         {
             currentContext = ctx;
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
             StartConnection(ctx);
         }
 
-        private void StartConnection(TerrainViewerContext ctx)
+        private void StartConnection(GameWindowContext ctx)
         {
             DisposeClient();
             loginTask = null;
@@ -317,7 +317,7 @@ namespace Mag_ACClient
             _ = old.DisposeAsync().AsTask().ContinueWith(_ => { }, TaskContinuationOptions.OnlyOnFaulted);
         }
 
-        private void OnUpdate(double dt, TerrainViewerContext ctx)
+        private void OnUpdate(double dt, GameWindowContext ctx)
         {
             if (closeAfterScreenshotFrame)
             {
@@ -356,7 +356,7 @@ namespace Mag_ACClient
             options.LiveBridge?.Update(ctx);
         }
 
-        private void UpdateConnecting(double dt, TerrainViewerContext ctx)
+        private void UpdateConnecting(double dt, GameWindowContext ctx)
         {
             pregame?.Update(dt);
             DrainPregameMessages(ctx);
@@ -394,7 +394,7 @@ namespace Mag_ACClient
             EnterCharacterSelect(ctx, task.Result, allowAutoEnter: true);
         }
 
-        private void EnterCharacterSelect(TerrainViewerContext ctx, GameMessageCharacterList list, bool allowAutoEnter = false)
+        private void EnterCharacterSelect(GameWindowContext ctx, GameMessageCharacterList list, bool allowAutoEnter = false)
         {
             phase = Phase.CharacterSelect;
             var worldName = client.Session.Server?.Name;
@@ -432,7 +432,7 @@ namespace Mag_ACClient
             }
         }
 
-        private void UpdateCharacterSelect(double dt, TerrainViewerContext ctx)
+        private void UpdateCharacterSelect(double dt, GameWindowContext ctx)
         {
             pregame?.Update(dt);
 
@@ -455,7 +455,7 @@ namespace Mag_ACClient
                 ShowDisconnected(ctx, PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!"));
         }
 
-        private void BeginCharacterCreate(TerrainViewerContext ctx)
+        private void BeginCharacterCreate(GameWindowContext ctx)
         {
             if (ctx == null || phase != Phase.CharacterSelect || client == null)
                 return;
@@ -494,7 +494,7 @@ namespace Mag_ACClient
             ctx.SetScreen(charGen, renderWorld: false);
         }
 
-        private void UpdateCharacterCreate(TerrainViewerContext ctx)
+        private void UpdateCharacterCreate(GameWindowContext ctx)
         {
             DrainPregameMessages(ctx);
             if (phase != Phase.CharacterCreate)
@@ -546,7 +546,7 @@ namespace Mag_ACClient
                 ShowDisconnected(ctx, "Character created, but character list was unavailable.");
         }
 
-        private void DrainPregameMessages(TerrainViewerContext ctx)
+        private void DrainPregameMessages(GameWindowContext ctx)
         {
             while (client != null && client.Messages.TryRead(out var msg))
             {
@@ -698,7 +698,7 @@ namespace Mag_ACClient
             }
         }
 
-        private void BeginLogoff(TerrainViewerContext ctx)
+        private void BeginLogoff(GameWindowContext ctx)
         {
             if (ctx == null || phase != Phase.InWorld || client == null || logoffTask != null)
                 return;
@@ -716,7 +716,7 @@ namespace Mag_ACClient
             logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
         }
 
-        private void UpdateLoggingOff(double dt, TerrainViewerContext ctx)
+        private void UpdateLoggingOff(double dt, GameWindowContext ctx)
         {
             StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true, logOffDue: logoffFadePending);
             if (logoffTask == null || !logoffTask.IsCompleted)
@@ -738,7 +738,7 @@ namespace Mag_ACClient
             EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
         }
 
-        private void TeardownWorldState(TerrainViewerContext ctx)
+        private void TeardownWorldState(GameWindowContext ctx)
         {
             SaveCurrentPreferences();
             client?.Motion.HandleLogOff();
@@ -888,7 +888,7 @@ namespace Mag_ACClient
             deleteTask = client.DeleteCharacterAsync(slot.CharacterId, shutdownCts.Token);
         }
 
-        private void BeginEnterWorld(TerrainViewerContext ctx, CharacterSlotInfo slot)
+        private void BeginEnterWorld(GameWindowContext ctx, CharacterSlotInfo slot)
         {
             if (phase != Phase.CharacterSelect || client == null)
                 return;
@@ -2154,7 +2154,7 @@ namespace Mag_ACClient
             }
         }
 
-        private void StepPortalTransition(TerrainViewerContext ctx, double dt, bool worldLoadingOrTeleporting, bool logOffDue = false)
+        private void StepPortalTransition(GameWindowContext ctx, double dt, bool worldLoadingOrTeleporting, bool logOffDue = false)
         {
             var inputs = new TeleportInputs
             {
@@ -2239,7 +2239,7 @@ namespace Mag_ACClient
             ctx.SetPortalTransition(teleportAnim.PortalSpaceVisible, teleportAnim.ViewDistanceOverride, (float)teleportAnim.RotationAngleDegrees);
         }
 
-        private void UpdateEnteringWorld(double dt, TerrainViewerContext ctx)
+        private void UpdateEnteringWorld(double dt, GameWindowContext ctx)
         {
             if (!enterSwitchedToPortal && client != null && (client.Objects.Player != null || client.Session.IsTeleporting || client.Session.State == ClientSessionState.InWorld))
             {
@@ -2334,7 +2334,7 @@ namespace Mag_ACClient
                 Console.WriteLine($"Entered world as '{hud.CharacterName}' at cell 0x{playerBody.CellId:X8}.");
         }
 
-        private void UpdateInWorld(double dt, TerrainViewerContext ctx)
+        private void UpdateInWorld(double dt, GameWindowContext ctx)
         {
             if (client == null || hud == null)
                 return;
@@ -2458,7 +2458,7 @@ namespace Mag_ACClient
             }
         }
 
-        private void SnapPlayerBody(TerrainViewerContext ctx, WorldPosition pos, ushort teleportSeq, ushort forceSeq, bool grounded)
+        private void SnapPlayerBody(GameWindowContext ctx, WorldPosition pos, ushort teleportSeq, ushort forceSeq, bool grounded)
         {
             playerBodyInitialized = true;
             lastPlayerTeleportSeq = teleportSeq;
@@ -2473,7 +2473,7 @@ namespace Mag_ACClient
             ctx.ResetPlayerMovementAndCamera(playerBody);
         }
 
-        private void ApplyForcedPlayerPosition(TerrainViewerContext ctx, WorldPosition pos, ushort forceSeq, bool grounded)
+        private void ApplyForcedPlayerPosition(GameWindowContext ctx, WorldPosition pos, ushort forceSeq, bool grounded)
         {
             var prevWorld = playerBody.WorldOrigin;
             var wasIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
@@ -2484,7 +2484,7 @@ namespace Mag_ACClient
             ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
         }
 
-        private void DrainInboundMessages(TerrainViewerContext ctx)
+        private void DrainInboundMessages(GameWindowContext ctx)
         {
             while (client.Messages.TryRead(out var msg))
             {
@@ -2873,7 +2873,7 @@ namespace Mag_ACClient
             }
         }
 
-        private void HandleSoundMessage(TerrainViewerContext ctx, uint objectId, Sound soundType, float volume)
+        private void HandleSoundMessage(GameWindowContext ctx, uint objectId, Sound soundType, float volume)
         {
             uint tableId = 0;
             Vector3? pos = null;
@@ -2892,7 +2892,7 @@ namespace Mag_ACClient
             ctx.PlaySoundEvent(tableId, soundType, pos, volume);
         }
 
-        private void HandlePlayEffectMessage(TerrainViewerContext ctx, uint objectId, PlayScript scriptType, float mod)
+        private void HandlePlayEffectMessage(GameWindowContext ctx, uint objectId, PlayScript scriptType, float mod)
         {
             if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics.PhysicsScriptTableId is not uint tableId || tableId == 0)
                 return;
@@ -2908,7 +2908,7 @@ namespace Mag_ACClient
             ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor, getCellId, obj.Physics.SoundTableId ?? 0u);
         }
 
-        private void HandlePlayScriptIdMessage(TerrainViewerContext ctx, uint objectId, uint scriptId)
+        private void HandlePlayScriptIdMessage(GameWindowContext ctx, uint objectId, uint scriptId)
         {
             if (scriptId == 0 || !client.Objects.TryGet(objectId, out var obj))
                 return;
@@ -2952,7 +2952,7 @@ namespace Mag_ACClient
                 indoor);
         }
 
-        private void SyncLiveSky(TerrainViewerContext ctx, bool force)
+        private void SyncLiveSky(GameWindowContext ctx, bool force)
         {
             var region = DatManager.PortalDat?.RegionDesc;
             if (region == null || client == null || !playerBodyInitialized)
@@ -3013,7 +3013,7 @@ namespace Mag_ACClient
             return cachedCoordText;
         }
 
-        private void SyncHudState(TerrainViewerContext ctx, KnownObject[] allObjects, KnownObject player, double now)
+        private void SyncHudState(GameWindowContext ctx, KnownObject[] allObjects, KnownObject player, double now)
         {
             var vitals = ComputeVitals(client.Character, options.Features.ShowHungerTicks);
             hud.Vitals = vitals;
@@ -3264,7 +3264,7 @@ namespace Mag_ACClient
             SyncPaperdollPreview(ctx, player);
         }
 
-        private void SyncPaperdollPreview(TerrainViewerContext ctx, KnownObject player)
+        private void SyncPaperdollPreview(GameWindowContext ctx, KnownObject player)
         {
             if (inPortalSpace || player == null)
             {
@@ -3317,7 +3317,7 @@ namespace Mag_ACClient
                 MotionTableId: player.Physics.MotionTableId ?? 0));
         }
 
-        private void PushMovementStats(TerrainViewerContext ctx, int currentStamina, MotionStance stance)
+        private void PushMovementStats(GameWindowContext ctx, int currentStamina, MotionStance stance)
         {
             var runSkill = ComputeEffectiveSkill(client.Character, Skill.Run, fallback: 20);
             var jumpSkill = ComputeEffectiveSkill(client.Character, Skill.Jump, fallback: 20);
@@ -4057,7 +4057,7 @@ namespace Mag_ACClient
                 : null;
         }
 
-        private void UpdateLiveCursor(TerrainViewerContext ctx)
+        private void UpdateLiveCursor(GameWindowContext ctx)
         {
             if (ctx == null || hud == null || client == null || inPortalSpace)
             {
@@ -4163,7 +4163,7 @@ namespace Mag_ACClient
             return KnownObjectBridge.ToWorldOrigin(obj.Position);
         }
 
-        private void UpdateTargetIndicator(TerrainViewerContext ctx)
+        private void UpdateTargetIndicator(GameWindowContext ctx)
         {
             if (hud == null)
                 return;
@@ -5336,7 +5336,7 @@ namespace Mag_ACClient
             hud.ShowExaminePanel = true;
         }
 
-        private void ShowDisconnected(TerrainViewerContext ctx, string message)
+        private void ShowDisconnected(GameWindowContext ctx, string message)
         {
             TeardownWorldState(ctx);
             DisposeClient();

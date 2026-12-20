@@ -63,7 +63,7 @@ namespace Mag_ACClient
             Console.WriteLine($"LiveBridge listening on 127.0.0.1:{port}");
         }
 
-        public void Update(TerrainViewerContext ctx)
+        public void Update(GameWindowContext ctx)
         {
             if (!running || ctx == null)
                 return;
@@ -192,7 +192,7 @@ namespace Mag_ACClient
             }
         }
 
-        private bool ExecuteOnMainThread(PendingCommand cmd, TerrainViewerContext ctx)
+        private bool ExecuteOnMainThread(PendingCommand cmd, GameWindowContext ctx)
         {
             try
             {
@@ -405,7 +405,7 @@ namespace Mag_ACClient
             }
         }
 
-        private static void DispatchClick(TerrainViewerContext ctx, int x, int y, bool right, bool dbl)
+        private static void DispatchClick(GameWindowContext ctx, int x, int y, bool right, bool dbl)
         {
             var screen = ctx.ActiveScreen;
             if (screen == null)
@@ -427,7 +427,7 @@ namespace Mag_ACClient
             }
         }
 
-        private object BuildUiDump(TerrainViewerContext ctx, bool visibleOnly)
+        private object BuildUiDump(GameWindowContext ctx, bool visibleOnly)
         {
             var (w, h) = ctx.ViewportSize;
             var elements = new List<object>();
@@ -537,7 +537,7 @@ namespace Mag_ACClient
                 CollectElements(el.Children[i], effectiveVisible, visibleOnly, output);
         }
 
-        private object BuildStateDump(TerrainViewerContext ctx)
+        private object BuildStateDump(GameWindowContext ctx)
         {
             var (w, h) = ctx.ViewportSize;
             var cell = ctx.CameraCell;

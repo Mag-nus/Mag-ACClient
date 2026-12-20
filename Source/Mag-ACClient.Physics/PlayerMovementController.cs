@@ -17,7 +17,7 @@ namespace Mag_ACClient.Physics
     }
 
     /// <summary>
-    /// Raw keyboard and mouse input snapshot forwarded from <c>TerrainViewer</c> to an external <c>CommandInterpreter</c> host.
+    /// Raw keyboard and mouse input snapshot forwarded from <c>GameWindow</c> to an external <c>CommandInterpreter</c> host.
     /// </summary>
     public struct HostPlayerInput
     {

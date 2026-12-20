@@ -1,0 +1,716 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+
+using Silk.NET.Core;
+using Silk.NET.Input;
+using Silk.NET.Maths;
+using Silk.NET.OpenGL;
+using Silk.NET.Windowing;
+
+using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
+using Mag_ACClient.Audio;
+using Mag_ACClient.Physics;
+using Mag_ACClient.UI;
+
+namespace Mag_ACClient.Render
+{
+    public sealed unsafe partial class GameWindow
+    {
+        internal void StreamWorldAround(uint cellId, Vector3 worldOrigin)
+        {
+            EnsureWorldInitialized();
+            options.CameraCell = cellId;
+            var blockX = cellId != 0 ? (int)(cellId >> 24) : (int)MathF.Floor(worldOrigin.X / TerrainBuilder.BlockLength);
+            var blockY = cellId != 0 ? (int)((cellId >> 16) & 0xFF) : (int)MathF.Floor(worldOrigin.Y / TerrainBuilder.BlockLength);
+            var isIndoor = (cellId & 0xFFFF) >= 0x0100;
+
+            if (isIndoor)
+            {
+                if (cellId != currentIndoorCell)
+                    StreamIndoorCell(cellId);
+            }
+            else if (currentIndoorCell != 0)
+            {
+                var wasIndoorOnly = indoorOnly;
+                currentIndoorCell = 0;
+                viewerIndoorScene = null;
+                indoorOnly = false;
+                indoorOnlyEnteredAt = -1.0;
+                indoorCellAnimated.Clear();
+                indoorCellScripts.Clear();
+                indoorAnimated.Clear();
+                indoorScripts.Clear();
+                objectLayer?.SetViewerIndoorScene(null, null);
+                SyncStaticAnimatedObjects();
+                if (wasIndoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
+                    RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
+                UpdateClearColor();
+            }
+
+            StreamTerrainAndObjects(blockX, blockY, isIndoor);
+        }
+
+        private Vector3? StreamIndoorCell(uint cellId)
+        {
+            var wasIndoorOnly = indoorOnly;
+            currentIndoorCell = cellId;
+
+            // Seed the cell cache from any already-built outdoor building in the same landblock so doorway entry reuses CPU+GPU cells.
+            var bx = (int)(cellId >> 24);
+            var by = (int)(cellId >> 16 & 0xFFu);
+            if (blockBuildingScenes.TryGetValue((bx, by), out var bldScene) && bldScene != null)
+                foreach (var (cId, cData) in bldScene.Cells)
+                    cachedIndoorCells.TryAdd(cId, cData);
+
+            viewerIndoorScene = objectBuilder.BuildIndoorScene(cellId, localToBlock: true, existingCells: cachedIndoorCells);
+            indoorOnly = viewerIndoorScene != null && !viewerIndoorScene.RootSeenOutside;
+            if (!indoorOnly)
+                indoorOnlyEnteredAt = -1.0;
+            else if (indoorOnlyEnteredAt < 0.0)
+                indoorOnlyEnteredAt = elapsedSeconds;
+
+            if (viewerIndoorScene != null)
+            {
+                foreach (var (cId, cData) in viewerIndoorScene.Cells)
+                    cachedIndoorCells[cId] = cData;
+
+                // Preserve active animateds and script runners for cells that remain in PVS across doorway steps.
+                staleIndoorCellScratch.Clear();
+                foreach (var existingId in indoorCellAnimated.Keys)
+                    if (!viewerIndoorScene.Cells.ContainsKey(existingId))
+                        staleIndoorCellScratch.Add(existingId);
+                for (var i = 0; i < staleIndoorCellScratch.Count; i++)
+                    indoorCellAnimated.Remove(staleIndoorCellScratch[i]);
+
+                staleIndoorCellScratch.Clear();
+                foreach (var existingId in indoorCellScripts.Keys)
+                    if (!viewerIndoorScene.Cells.ContainsKey(existingId))
+                        staleIndoorCellScratch.Add(existingId);
+                for (var i = 0; i < staleIndoorCellScratch.Count; i++)
+                    indoorCellScripts.Remove(staleIndoorCellScratch[i]);
+
+                foreach (var (cId, cell) in viewerIndoorScene.Cells)
+                {
+                    if (cell.AnimatedObjects.Count > 0 && !indoorCellAnimated.ContainsKey(cId))
+                        indoorCellAnimated[cId] = cell.AnimatedObjects;
+
+                    if (cell.StaticScripts.Count > 0 && !indoorCellScripts.ContainsKey(cId) && !IsCellInResidentBlockBuildings(cId))
+                    {
+                        var runners = new List<(PhysicsScriptRunner, StaticScriptPlacement)>(cell.StaticScripts.Count);
+                        foreach (var placement in cell.StaticScripts)
+                            AddStaticScript(runners, placement);
+                        if (runners.Count > 0)
+                            indoorCellScripts[cId] = runners;
+                    }
+                }
+
+                TrimCachedIndoorCells();
+            }
+            else
+            {
+                indoorCellAnimated.Clear();
+                indoorCellScripts.Clear();
+            }
+
+            RebuildIndoorLists();
+            objectLayer?.SetViewerIndoorScene(viewerIndoorScene, objectBuilder.BuildGfxDraws);
+            SyncStaticAnimatedObjects();
+            if (wasIndoorOnly && !indoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
+            UpdateClearColor();
+            if (viewerIndoorScene == null)
+                return null;
+
+            return new Vector3(bx * TerrainBuilder.BlockLength, by * TerrainBuilder.BlockLength, 0f) + viewerIndoorScene.RootOrigin;
+        }
+
+        private bool IsCellInResidentBlockBuildings(uint cellId)
+        {
+            var bx = (int)(cellId >> 24);
+            var by = (int)(cellId >> 16 & 0xFFu);
+            return blockBuildingScenes.TryGetValue((bx, by), out var scene) && scene != null && scene.Cells.ContainsKey(cellId);
+        }
+
+        private void RebuildIndoorLists()
+        {
+            indoorAnimated.Clear();
+            foreach (var list in indoorCellAnimated.Values)
+                indoorAnimated.AddRange(list);
+
+            indoorScripts.Clear();
+            foreach (var list in indoorCellScripts.Values)
+                indoorScripts.AddRange(list);
+        }
+
+        private void AddStaticScript(List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)> target, StaticScriptPlacement placement)
+        {
+            var runner = new PhysicsScriptRunner();
+            if (!runner.QueueScript(placement.ScriptId))
+                return;
+
+            // Advance one tiny step so initial emitters materialize even on single-frame headless screenshots.
+            runner.Update(0.016, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+            WireStaticScriptAudio(runner, placement);
+            target.Add((runner, placement));
+        }
+
+        private void SyncStaticAnimatedObjects()
+        {
+            combinedStaticAnimated.Clear();
+            combinedStaticAnimSet.Clear();
+            foreach (var list in blockAnimated.Values)
+                foreach (var anim in list)
+                    if (combinedStaticAnimSet.Add(anim))
+                    {
+                        WireStaticAnimatedAudio(anim);
+                        combinedStaticAnimated.Add(anim);
+                    }
+            foreach (var anim in indoorAnimated)
+                if (combinedStaticAnimSet.Add(anim))
+                {
+                    WireStaticAnimatedAudio(anim);
+                    combinedStaticAnimated.Add(anim);
+                }
+
+            objectLayer?.SetStaticAnimatedObjects(combinedStaticAnimated);
+        }
+
+        private void EvictOutdoorBlocks()
+        {
+            if (terrainBlocks.Count > 0)
+            {
+                foreach (var old in terrainBlocks.Values)
+                {
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                }
+                terrainBlocks.Clear();
+                blocks.Clear();
+            }
+
+            if (objectLayer != null && objectBlocks.Count > 0)
+            {
+                foreach (var key in objectBlocks.Keys)
+                {
+                    objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                    objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                }
+                objectLayer.CommitBlockChanges();
+                objectBlocks.Clear();
+                blockBuildingScenes.Clear();
+                blockAnimated.Clear();
+                blockScripts.Clear();
+                SyncStaticAnimatedObjects();
+            }
+
+            streamedBlockX = int.MinValue;
+            streamedBlockY = int.MinValue;
+            desiredTerrainTargets.Clear();
+            desiredObjectTargets.Clear();
+        }
+
+        private void StreamTerrainAndObjects(int centerX, int centerY, bool isIndoor)
+        {
+            if (indoorOnly)
+            {
+                if (worldStreamer == null)
+                    EvictOutdoorBlocks();
+                else if (indoorOnlyEnteredAt < 0.0)
+                    indoorOnlyEnteredAt = elapsedSeconds;
+                return;
+            }
+
+            indoorOnlyEnteredAt = -1.0;
+            var radius = Math.Max(0, options.Radius);
+            var objRadius = Math.Max(0, options.ObjectRadius);
+
+            if (worldStreamer != null)
+            {
+                if (centerX == streamedBlockX && centerY == streamedBlockY && desiredTerrainTargets.Count > 0)
+                    return;
+
+                if (streamedBlockX != int.MinValue && (Math.Abs(centerX - streamedBlockX) > radius + 2 || Math.Abs(centerY - streamedBlockY) > radius + 2))
+                    worldStreamer.Reset();
+
+                streamedBlockX = centerX;
+                streamedBlockY = centerY;
+                options.BlockX = centerX;
+                options.BlockY = centerY;
+
+                desiredTerrainTargets.Clear();
+                for (var x = centerX - radius; x <= centerX + radius; x++)
+                    for (var y = centerY - radius; y <= centerY + radius; y++)
+                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                        {
+                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
+                            desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
+                            if (!terrainBlocks.TryGetValue((x, y), out var existing) || existing.LodDiv != lodDiv || existing.Stitch != stitch)
+                            {
+                                var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
+                                var prio = lodDiv == 1 ? distSq : 100 + distSq;
+                                worldStreamer.EnqueueTerrain(x, y, lodDiv, stitch, prio);
+                            }
+                        }
+
+                RebuildVisibleTerrainBlockList();
+
+                desiredObjectTargets.Clear();
+                if (options.Objects && objectLayer != null)
+                    for (var x = centerX - objRadius; x <= centerX + objRadius; x++)
+                        for (var y = centerY - objRadius; y <= centerY + objRadius; y++)
+                            if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                            {
+                                desiredObjectTargets.Add((x, y));
+                                if (!objectBlocks.ContainsKey((x, y)))
+                                {
+                                    var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
+                                    worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);
+                                }
+                            }
+                return;
+            }
+
+            // Synchronous path used for deterministic headless single-frame screenshots.
+            if (centerX != streamedBlockX || centerY != streamedBlockY || terrainBlocks.Count == 0)
+            {
+                streamedBlockX = centerX;
+                streamedBlockY = centerY;
+                options.BlockX = centerX;
+                options.BlockY = centerY;
+
+                desiredTerrainTargets.Clear();
+                for (var x = centerX - radius; x <= centerX + radius; x++)
+                    for (var y = centerY - radius; y <= centerY + radius; y++)
+                        if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                        {
+                            var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
+                            desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
+                        }
+
+                staleBlockKeysScratch.Clear();
+                foreach (var key in terrainBlocks.Keys)
+                    if (!desiredTerrainTargets.ContainsKey(key))
+                        staleBlockKeysScratch.Add(key);
+
+                for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+                {
+                    var key = staleBlockKeysScratch[i];
+                    var old = terrainBlocks[key];
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                    terrainBlocks.Remove(key);
+                }
+
+                foreach (var ((x, y), (lodDiv, stitch)) in desiredTerrainTargets)
+                {
+                    if (terrainBlocks.TryGetValue((x, y), out var existing) && existing.LodDiv == lodDiv && existing.Stitch == stitch)
+                        continue;
+
+                    if (existing != null)
+                    {
+                        gl.DeleteVertexArray(existing.Vao);
+                        gl.DeleteBuffer(existing.Vbo);
+                    }
+
+                    var built = builder.Build(x, y, lodDiv, stitch);
+                    terrainBlocks[(x, y)] = UploadBlock(built, lodDiv, stitch);
+                }
+
+                RebuildVisibleTerrainBlockList();
+            }
+
+            if (!options.Objects || objectLayer == null)
+                return;
+
+            desiredObjectTargets.Clear();
+            for (var x = centerX - objRadius; x <= centerX + objRadius; x++)
+                for (var y = centerY - objRadius; y <= centerY + objRadius; y++)
+                    if (x >= 0 && x < 255 && y >= 0 && y < 255)
+                        desiredObjectTargets.Add((x, y));
+
+            staleBlockKeysScratch.Clear();
+            foreach (var key in objectBlocks.Keys)
+                if (!desiredObjectTargets.Contains(key))
+                    staleBlockKeysScratch.Add(key);
+
+            var staticAnimChanged = false;
+            var objectChanged = false;
+            for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+            {
+                var key = staleBlockKeysScratch[i];
+                objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                objectBlocks.Remove(key);
+                blockBuildingScenes.Remove(key);
+                if (blockAnimated.Remove(key))
+                    staticAnimChanged = true;
+                blockScripts.Remove(key);
+                objectChanged = true;
+            }
+
+            foreach (var (x, y) in desiredObjectTargets)
+            {
+                if (objectBlocks.ContainsKey((x, y)))
+                    continue;
+
+                var payload = objectBuilder.BuildBlockPayload(x, y, includeBuildings: true, localToBlock: true);
+                ApplyBuiltObjectBlock(payload, deferRebuild: true, ref staticAnimChanged);
+                objectChanged = true;
+            }
+
+            if (objectChanged)
+                objectLayer.CommitBlockChanges();
+            if (staticAnimChanged)
+                SyncStaticAnimatedObjects();
+        }
+
+        private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)
+        {
+            var key = (payload.BlockX, payload.BlockY);
+            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, payload.Lights, objectBuilder.BuildGfxDraws, deferRebuild);
+            objectLayer.SetBlockBuildings(payload.BlockX, payload.BlockY, payload.Buildings, objectBuilder.BuildGfxDraws);
+
+            var blockAnims = payload.StaticAnimatedObjects;
+            var blockStaticScripts = payload.StaticScripts;
+            var transferredRunners = (List<(PhysicsScriptRunner, StaticScriptPlacement)>)null;
+
+            if (payload.Buildings != null)
+            {
+                blockBuildingScenes[key] = payload.Buildings;
+                var indoorListsDirty = false;
+                foreach (var (cId, cell) in payload.Buildings.Cells)
+                {
+                    cachedIndoorCells.TryAdd(cId, cell);
+                    if (indoorCellAnimated.Remove(cId))
+                        indoorListsDirty = true;
+                    if (cell.AnimatedObjects.Count > 0)
+                        (blockAnims ??= new List<AnimatedObject>()).AddRange(cell.AnimatedObjects);
+
+                    if (indoorCellScripts.Remove(cId, out var existingRunners))
+                    {
+                        (transferredRunners ??= new List<(PhysicsScriptRunner, StaticScriptPlacement)>()).AddRange(existingRunners);
+                        indoorListsDirty = true;
+                    }
+                    else if (cell.StaticScripts.Count > 0)
+                        (blockStaticScripts ??= new List<StaticScriptPlacement>()).AddRange(cell.StaticScripts);
+                }
+                if (indoorListsDirty)
+                    RebuildIndoorLists();
+                TrimCachedIndoorCells();
+            }
+            else
+                blockBuildingScenes.Remove(key);
+
+            objectBlocks[key] = false;
+
+            if (blockAnims != null && blockAnims.Count > 0)
+            {
+                blockAnimated[key] = blockAnims;
+                staticAnimChanged = true;
+            }
+            else if (blockAnimated.Remove(key))
+                staticAnimChanged = true;
+
+            if ((blockStaticScripts != null && blockStaticScripts.Count > 0) || (transferredRunners != null && transferredRunners.Count > 0))
+            {
+                var runners = transferredRunners ?? new List<(PhysicsScriptRunner, StaticScriptPlacement)>(blockStaticScripts.Count);
+                if (blockStaticScripts != null)
+                    foreach (var placement in blockStaticScripts)
+                        AddStaticScript(runners, placement);
+                if (runners.Count > 0)
+                    blockScripts[key] = runners;
+                else
+                    blockScripts.Remove(key);
+            }
+            else
+                blockScripts.Remove(key);
+        }
+
+        private void RebuildVisibleTerrainBlockList()
+        {
+            blocks.Clear();
+            foreach (var key in desiredTerrainTargets.Keys)
+                if (terrainBlocks.TryGetValue(key, out var block))
+                    blocks.Add(block);
+        }
+
+        private void DrainStreamingUploads(double budgetMs)
+        {
+            objectLayer?.BeginFrame();
+            fullCache?.BeginFrame();
+            coarseCache?.BeginFrame();
+
+            if (worldStreamer == null)
+                return;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+
+            if (indoorOnly)
+            {
+                if (indoorOnlyEnteredAt < 0.0)
+                    indoorOnlyEnteredAt = elapsedSeconds;
+                else if ((terrainBlocks.Count > 0 || objectBlocks.Count > 0) && elapsedSeconds - indoorOnlyEnteredAt >= IndoorOutdoorEvictDelaySeconds)
+                    EvictOutdoorBlocks();
+
+                while (worldStreamer.TryDequeueSurface(out var discarded))
+                    discarded.ReturnToPool();
+
+                if (inPortalSpace && objectLayer != null)
+                {
+                    var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
+                    objectLayer.PrewarmAnimatedObjects(remaining);
+                }
+                return;
+            }
+
+            if (inPortalSpace)
+                EnqueueMissingPortalSurfaces();
+
+            var terrainChanged = false;
+            var objectChanged = false;
+            var staticAnimChanged = false;
+            var surfaceUploaded = false;
+
+            while (sw.Elapsed.TotalMilliseconds < budgetMs && worldStreamer.TryDequeueTerrain(out var done))
+            {
+                var key = (done.Block.BlockX, done.Block.BlockY);
+                if (!desiredTerrainTargets.TryGetValue(key, out var target) || target.LodDiv != done.LodDiv || target.Stitch != done.Stitch)
+                    continue;
+
+                var uploaded = UploadBlock(done.Block, done.LodDiv, done.Stitch);
+                if (terrainBlocks.TryGetValue(key, out var old))
+                {
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                }
+                terrainBlocks[key] = uploaded;
+                terrainChanged = true;
+
+                var cache = uploaded.Coarse ? coarseCache : fullCache;
+                if (cache != null)
+                {
+                    missingSurfacesScratch.Clear();
+                    if (!cache.TouchOrCollectMissing(uploaded.Surfaces, missingSurfacesScratch))
+                    {
+                        var distSq = (uploaded.BlockX - streamedBlockX) * (uploaded.BlockX - streamedBlockX)
+                            + (uploaded.BlockY - streamedBlockY) * (uploaded.BlockY - streamedBlockY);
+                        var priority = uploaded.Coarse ? 200 + distSq : 20 + distSq;
+                        for (var i = 0; i < missingSurfacesScratch.Count; i++)
+                            worldStreamer.EnqueueSurface(uploaded.Coarse, missingSurfacesScratch[i], cache.Size, priority);
+                    }
+                }
+            }
+
+            if (fullCache != null || coarseCache != null)
+            {
+                gl.ActiveTexture(TextureUnit.Texture0);
+                // Reserve part of the frame budget for completed object/building blocks so surfaces never starve building uploads.
+                var surfaceBudgetMs = worldStreamer.HasCompletedObjects ? budgetMs * 0.65 : budgetMs;
+                while (sw.Elapsed.TotalMilliseconds < surfaceBudgetMs && worldStreamer.TryDequeueSurface(out var prepared))
+                {
+                    var cache = prepared.Coarse ? coarseCache : fullCache;
+                    if (cache == null)
+                    {
+                        prepared.ReturnToPool();
+                        continue;
+                    }
+
+                    if (cache.UploadPrepared(prepared))
+                        surfaceUploaded = true;
+                    else if (!prepared.Coarse && inPortalSpace)
+                        prewarmStalled = true;
+                }
+
+                if (surfaceUploaded)
+                {
+                    fullCache?.Flush();
+                    coarseCache?.Flush();
+                }
+            }
+
+            if (options.Objects && objectLayer != null)
+            {
+                var uploadedObjects = 0;
+                while ((uploadedObjects == 0 || sw.Elapsed.TotalMilliseconds < budgetMs) && worldStreamer.TryDequeueObjectBlock(out var payload))
+                {
+                    var key = (payload.BlockX, payload.BlockY);
+                    if (!desiredObjectTargets.Contains(key))
+                        continue;
+
+                    ApplyBuiltObjectBlock(payload, deferRebuild: true, ref staticAnimChanged);
+                    objectChanged = true;
+                    uploadedObjects++;
+                }
+            }
+
+            // Evict blocks outside the +1 hysteresis ring only after draining new uploads so moving across a landblock boundary never leaves a gap.
+            if (streamedBlockX != int.MinValue)
+            {
+                var terrainKeepRadius = Math.Max(0, options.Radius) + HysteresisRing;
+                staleBlockKeysScratch.Clear();
+                foreach (var key in terrainBlocks.Keys)
+                    if (Math.Max(Math.Abs(key.X - streamedBlockX), Math.Abs(key.Y - streamedBlockY)) > terrainKeepRadius)
+                        staleBlockKeysScratch.Add(key);
+
+                for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+                {
+                    var key = staleBlockKeysScratch[i];
+                    var old = terrainBlocks[key];
+                    gl.DeleteVertexArray(old.Vao);
+                    gl.DeleteBuffer(old.Vbo);
+                    terrainBlocks.Remove(key);
+                    terrainChanged = true;
+                }
+
+                if (objectLayer != null && objectBlocks.Count > 0)
+                {
+                    var objKeepRadius = Math.Max(0, options.ObjectRadius) + HysteresisRing;
+                    staleBlockKeysScratch.Clear();
+                    foreach (var key in objectBlocks.Keys)
+                        if (Math.Max(Math.Abs(key.X - streamedBlockX), Math.Abs(key.Y - streamedBlockY)) > objKeepRadius)
+                            staleBlockKeysScratch.Add(key);
+
+                    for (var i = 0; i < staleBlockKeysScratch.Count; i++)
+                    {
+                        var key = staleBlockKeysScratch[i];
+                        objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                        objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                        objectBlocks.Remove(key);
+                        blockBuildingScenes.Remove(key);
+                        if (blockAnimated.Remove(key))
+                            staticAnimChanged = true;
+                        blockScripts.Remove(key);
+                        objectChanged = true;
+                    }
+                }
+            }
+
+            if (terrainChanged)
+                RebuildVisibleTerrainBlockList();
+            if (objectChanged)
+            {
+                objectLayer?.CommitBlockChanges();
+                objectBuilder?.TrimCaches();
+                ACE.DatLoader.DatManager.CellDat?.TrimFileCache(2048);
+            }
+            if (staticAnimChanged)
+                SyncStaticAnimatedObjects();
+
+            if (inPortalSpace && objectLayer != null)
+            {
+                var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
+                objectLayer.PrewarmAnimatedObjects(remaining);
+            }
+        }
+
+        private void EnqueueMissingPortalSurfaces()
+        {
+            if (fullCache == null || coarseCache == null || blocks.Count == 0)
+                return;
+
+            var prewarmOrigin = followCamera != null && followCamera.ViewerCellId != 0
+                ? RenderOrigin.FromCell(followCamera.ViewerCellId, followCamera.LocalPosition)
+                : RenderOrigin.FromWorld(position);
+            PopulateSortedBlocks(prewarmOrigin);
+
+            for (var i = 0; i < sortedBlocks.Count; i++)
+            {
+                var block = sortedBlocks[i];
+                var cache = block.Coarse ? coarseCache : fullCache;
+                missingSurfacesScratch.Clear();
+                if (!cache.TouchOrCollectMissing(block.Surfaces, missingSurfacesScratch))
+                {
+                    var priority = (block.Coarse ? 200 : 20) + i;
+                    for (var j = 0; j < missingSurfacesScratch.Count; j++)
+                        worldStreamer.EnqueueSurface(block.Coarse, missingSurfacesScratch[j], cache.Size, priority);
+                }
+            }
+        }
+
+        private const int MergesPerFrame = 8;
+        private const int PortalPrewarmMergesPerFrame = 16;
+
+        private void PopulateSortedBlocks(RenderOrigin origin)
+        {
+            sortedBlocks.Clear();
+            sortedBlocks.AddRange(blocks);
+            sortedBlocks.Sort((a, b) => BlockDistanceSq(a, origin).CompareTo(BlockDistanceSq(b, origin)));
+        }
+
+        private static float BlockDistanceSq(DrawBlock block, RenderOrigin origin)
+        {
+            var offset = origin.BlockOffset(block.BlockX, block.BlockY);
+            var min = block.Min + offset;
+            var max = block.Max + offset;
+            var cx = Math.Clamp(0f, min.X, max.X);
+            var cy = Math.Clamp(0f, min.Y, max.Y);
+            var cz = Math.Clamp(0f, min.Z, max.Z);
+            return cx * cx + cy * cy + cz * cz;
+        }
+
+        private void PrewarmTerrain(int maxMerges)
+        {
+            if (indoorOnly || fullCache == null || coarseCache == null || blocks.Count == 0)
+                return;
+
+            gl.ActiveTexture(TextureUnit.Texture0);
+            var prewarmOrigin = followCamera != null && followCamera.ViewerCellId != 0
+                ? RenderOrigin.FromCell(followCamera.ViewerCellId, followCamera.LocalPosition)
+                : RenderOrigin.FromWorld(position);
+            PopulateSortedBlocks(prewarmOrigin);
+            var budget = maxMerges;
+            var hitSlotLimit = false;
+            foreach (var block in sortedBlocks)
+            {
+                if (budget <= 0)
+                    break;
+                if (block.Coarse)
+                    continue;
+                var before = budget;
+                if (!fullCache.Ensure(block.Surfaces, ref budget) && budget > 0)
+                {
+                    hitSlotLimit = true;
+                    break;
+                }
+                if (budget == before && !fullCache.IsResident(block.Surfaces))
+                {
+                    hitSlotLimit = true;
+                    break;
+                }
+            }
+            if (hitSlotLimit)
+                prewarmStalled = true;
+
+            foreach (var block in sortedBlocks)
+            {
+                if (budget <= 0)
+                    break;
+                if (!block.Coarse)
+                    continue;
+                coarseCache.Ensure(block.Surfaces, ref budget);
+            }
+
+            fullCache.Flush();
+            coarseCache.Flush();
+        }
+
+        private void TrimCachedIndoorCells()
+        {
+            if (cachedIndoorCells.Count <= MaxCachedIndoorCells)
+                return;
+
+            staleIndoorCellScratch.Clear();
+            foreach (var cachedId in cachedIndoorCells.Keys)
+                if ((viewerIndoorScene == null || !viewerIndoorScene.Cells.ContainsKey(cachedId)) && !IsCellInResidentBlockBuildings(cachedId))
+                    staleIndoorCellScratch.Add(cachedId);
+            var excess = cachedIndoorCells.Count - MaxCachedIndoorCells;
+            for (var i = 0; i < staleIndoorCellScratch.Count && i < excess; i++)
+                cachedIndoorCells.Remove(staleIndoorCellScratch[i]);
+        }
+    }
+}

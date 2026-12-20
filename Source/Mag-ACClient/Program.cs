@@ -64,7 +64,7 @@ namespace Mag_ACClient
             string uiOutDir = null;
             int liveBridgePort = 0;
             bool? headlessWindow = null;
-            var options = new TerrainViewerOptions();
+            var options = new GameWindowOptions();
 
             if (args.Length % 2 != 0 || args.Length > 0 && args[0] == "--help")
             {
@@ -333,7 +333,7 @@ namespace Mag_ACClient
                 options.SkipWorldRender = true;
                 try
                 {
-                    new TerrainViewer(options).Run();
+                    new GameWindow(options).Run();
                 }
                 finally
                 {
@@ -541,7 +541,7 @@ namespace Mag_ACClient
 
             try
             {
-                new TerrainViewer(options).Run();
+                new GameWindow(options).Run();
             }
             finally
             {
