@@ -2202,7 +2202,7 @@ namespace Mag_ACClient.UI
                 kb.TopEdge = 3;
                 kb.RightEdge = 3;
                 kb.BottomEdge = 3;
-                kb.ZLevel = 120;
+                kb.ZLevel = 1;
                 kb.ClipChildren = true;
                 BindKeyboardModalElements(kb);
                 root.AddChild(kb);
@@ -2247,7 +2247,7 @@ namespace Mag_ACClient.UI
                 barber.TopEdge = 3;
                 barber.RightEdge = 3;
                 barber.BottomEdge = 3;
-                barber.ZLevel = 120;
+                barber.ZLevel = 1;
                 barber.ClipChildren = true;
                 BindBarberModalElements(barber);
                 root.AddChild(barber);
