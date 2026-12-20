@@ -19,9 +19,9 @@ namespace ACE.Networking.Common.Messages.Structures
         public const uint DefaultSpellbookFilters = 0x3FFF;
 
         /// <summary>
-        /// What the retail client takes for <see cref="Options2"/> when none are sent.
+        /// What the retail EoR 11.6096 client takes for <see cref="Options2"/> when none are sent (0x02948700, HearPKDeath default ON).
         /// </summary>
-        public const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)0x948700;
+        public const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)0x02948700;
 
         // The size of the table of components as retail sent it. A reader doesn't use it.
         private const ushort DesiredComponentBuckets = 256;

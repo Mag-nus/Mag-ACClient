@@ -38,7 +38,8 @@ namespace Mag_ACClient
             uint previousSelectionId,
             Func<KnownObject, Vector3> getOrigin,
             HashSet<uint> openedCorpses = null,
-            ObjectDescriptionFlag playerFlags = ObjectDescriptionFlag.None)
+            ObjectDescriptionFlag playerFlags = ObjectDescriptionFlag.None,
+            Func<uint, bool> isFellow = null)
         {
             if (action == SelectionKeyAction.PreviousSelection)
                 return previousSelectionId;
@@ -60,10 +61,10 @@ namespace Mag_ACClient
                 _ => (SelectionKind.CompassItem, true, true, false)
             };
 
-            var found = SelectNext(backward, fromEnds, kind, skipOwn, allObjects, playerId, playerOrigin, playerIndoor, combatStance, currentSelectionId, previousSelectionId, getOrigin, openedCorpses, playerFlags);
+            var found = SelectNext(backward, fromEnds, kind, skipOwn, allObjects, playerId, playerOrigin, playerIndoor, combatStance, currentSelectionId, previousSelectionId, getOrigin, openedCorpses, playerFlags, isFellow);
             if (found == 0 && !fromEnds)
                 // Wrap around: Next wraps to closest (backward=true, fromEnds=true); Previous wraps to farthest (backward=false, fromEnds=true).
-                found = SelectNext(!backward, true, kind, skipOwn, allObjects, playerId, playerOrigin, playerIndoor, combatStance, currentSelectionId, previousSelectionId, getOrigin, openedCorpses, playerFlags);
+                found = SelectNext(!backward, true, kind, skipOwn, allObjects, playerId, playerOrigin, playerIndoor, combatStance, currentSelectionId, previousSelectionId, getOrigin, openedCorpses, playerFlags, isFellow);
 
             return found;
         }
@@ -82,7 +83,8 @@ namespace Mag_ACClient
             uint previousSelectionId,
             Func<KnownObject, Vector3> getOrigin,
             HashSet<uint> openedCorpses = null,
-            ObjectDescriptionFlag playerFlags = ObjectDescriptionFlag.None)
+            ObjectDescriptionFlag playerFlags = ObjectDescriptionFlag.None,
+            Func<uint, bool> isFellow = null)
         {
             var maxRange = playerIndoor ? IndoorRadarRadius : OutdoorRadarRadius;
             var maxRangeSq = maxRange * maxRange;
@@ -96,7 +98,7 @@ namespace Mag_ACClient
                 if (obj.Id == refId)
                     refObj = obj;
 
-                if (!IsCandidate(obj, kind, skipOwn, playerId, playerOrigin, maxRangeSq, combatStance, getOrigin, openedCorpses, playerFlags, out var score))
+                if (!IsCandidate(obj, kind, skipOwn, playerId, playerOrigin, maxRangeSq, combatStance, getOrigin, openedCorpses, playerFlags, isFellow, out var score))
                     continue;
 
                 candidates.Add((obj.Id, score));
@@ -174,6 +176,7 @@ namespace Mag_ACClient
             Func<KnownObject, Vector3> getOrigin,
             HashSet<uint> openedCorpses,
             ObjectDescriptionFlag playerFlags,
+            Func<uint, bool> isFellow,
             out float score)
         {
             score = 0f;
@@ -191,6 +194,7 @@ namespace Mag_ACClient
             // Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): FreePkStatus overrides, non-PK players are not attackable.
             var isCreature = (obj.Weenie.Type & ItemType.Creature) != 0;
             var isPlayer = flags.HasFlag(ObjectDescriptionFlag.Player);
+            var fellowMember = isFellow != null && isFellow(obj.Id);
             var freePk = isCreature && (playerFlags.HasFlag(ObjectDescriptionFlag.FreePkStatus) || flags.HasFlag(ObjectDescriptionFlag.FreePkStatus));
             var mutuallyPk = (playerFlags.HasFlag(ObjectDescriptionFlag.PlayerKiller) && flags.HasFlag(ObjectDescriptionFlag.PlayerKiller))
                 || (playerFlags.HasFlag(ObjectDescriptionFlag.PkLiteStatus) && flags.HasFlag(ObjectDescriptionFlag.PkLiteStatus));
@@ -200,8 +204,8 @@ namespace Mag_ACClient
             {
                 SelectionKind.Item => obj.WielderId == 0 && (!onRadar || isSpecial),
                 SelectionKind.CompassItem => (isSpecial || onRadar)
-                    && (!combatStance || (isAttackable && !isVendor && !obj.State.HasFlag(PhysicsState.ReportCollisionsAsEnvironment))),
-                SelectionKind.Monster => isAttackable && !isVendor && onRadar,
+                    && (!combatStance || (isAttackable && !isVendor && !fellowMember && !obj.State.HasFlag(PhysicsState.ReportCollisionsAsEnvironment))),
+                SelectionKind.Monster => isAttackable && !isVendor && !fellowMember && onRadar,
                 SelectionKind.Player => flags.HasFlag(ObjectDescriptionFlag.Player) && onRadar,
                 SelectionKind.UnopenedCorpse => flags.HasFlag(ObjectDescriptionFlag.Corpse) && (openedCorpses == null || !openedCorpses.Contains(obj.Id)),
                 _ => false

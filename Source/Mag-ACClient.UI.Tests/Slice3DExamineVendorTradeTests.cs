@@ -843,5 +843,47 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.ShowPanelsDock);
             Assert.AreEqual(HudPanelTab.Inventory, hud.ActiveTab);
         }
+
+        [TestMethod]
+        public void Pass6_EorOptionsCapsMessageSafetyYellowSpewAndSocialRules_MatchRetail()
+        {
+            // 1. EoR 11.6096 DefaultOptions2 (0x02948700) defaults HearPKDeath ON; Options UI has Stretch UI & Hear PK Deaths.
+            var defaultOpt2 = CharacterOptions2.Default;
+            Assert.AreEqual((CharacterOptions2)0x02948700u, defaultOpt2);
+            Assert.AreEqual((CharacterOptions2)0x02948700u, HudOptionsState.DefaultCharacterOptions2);
+            var toggles = HudOptionsState.CharacterOptionRows.Where(r => !r.IsHeader).ToList();
+            Assert.AreEqual(50, toggles.Count);
+            Assert.IsTrue(toggles.Any(r => r.Label == "Stretch UI" && r.Option == CharacterOption.SideBySideVitals));
+            Assert.IsTrue(toggles.Any(r => r.Label == "Hear PK Deaths" && r.Option == CharacterOption.ListenToPKDeathMessages));
+
+            // 2. EoR 11.6096 Friend & Squelch list caps raised from 50 to 100.
+            Assert.AreEqual(100, HudSocialState.MaxFriends);
+            Assert.AreEqual(100, HudSocialState.MaxSquelches);
+
+            // 3. EoR 11.6096 ClientCommunicationSystem::IsMessageSafe rejects >256 chars, newlines, and <tell: markup.
+            Assert.IsTrue(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 256)));
+            Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe(new string('a', 257)));
+            Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe("hello\nworld"));
+            Assert.IsFalse(Mag_ACClient.Core.Chat.IsMessageSafe("click <tell:IIDString:1:Bob>here</tell>"));
+
+            // 4. EoR 11.6096 gmSpewBoxUI opaque yellow + consecutive dedupe, plus StayInChatMode and PopupString modal.
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.AddChatMessage("Cannot log off while in mid-air.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            hud.AddChatMessage("Cannot log off while in mid-air.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            Assert.AreEqual(1, hud.ScreenNotices.Count, "Consecutive identical spew-box notices must deduplicate.");
+            Assert.AreEqual(new UiColor(255, 255, 0, 255), hud.ScreenNotices[0].Color);
+
+            hud.ShowPopupNotice("Server announcement popup");
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(true);
+            Assert.IsFalse(hud.HasActiveConfirmation);
+
+            hud.StayInChatMode = true;
+            hud.ChatFocused = true;
+            hud.Chat.InsertChar('h');
+            hud.Chat.InsertChar('i');
+            hud.HandleChatKey(ChatEditKey.Enter);
+            Assert.IsTrue(hud.ChatFocused, "StayInChatMode must keep chat focused after submit.");
+        }
     }
 }

@@ -23,14 +23,23 @@ namespace Mag_ACClient.Core
     /// </summary>
     public sealed class CharacterState
     {
-        // The options a character has until its description says otherwise: those of a new character.
-        // retail: PlayerModule::PlayerModule
+        // The options a character has until its description says otherwise: EoR 11.6096 PlayerModule::PlayerModule (HearPKDeath default ON).
         private const CharacterOptions1 DefaultOptions1 = (CharacterOptions1)1355064650;
-        private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)9733888;
+        private const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)0x02948700;
         public const int SpellBarCount = 8;
         public const uint MaxDesiredComponentLevel = 5000;
 
         private readonly Lock gate = new Lock();
+        private long allegianceRefreshVersion;
+
+        public long AllegianceRefreshVersion
+        {
+            get
+            {
+                lock (gate)
+                    return allegianceRefreshVersion;
+            }
+        }
 
         private readonly Dictionary<PropertyInt, int> ints = new Dictionary<PropertyInt, int>();
         private readonly Dictionary<PropertyInt64, long> int64s = new Dictionary<PropertyInt64, long>();
@@ -1484,8 +1493,14 @@ namespace Mag_ACClient.Core
                     break;
 
                 case PropertyUpdateKind.InstanceId:
-                    instanceIds.Remove((PropertyInstanceId)update.Property);
+                {
+                    var iidProp = (PropertyInstanceId)update.Property;
+                    instanceIds.Remove(iidProp);
+                    // Retail gmAllegianceUI.c:303-315: removing Patron or Monarch IID triggers an allegiance hierarchy refresh.
+                    if (iidProp == PropertyInstanceId.Patron || iidProp == PropertyInstanceId.Monarch)
+                        allegianceRefreshVersion++;
                     break;
+                }
 
                 case PropertyUpdateKind.Position:
                     positions.Remove((PositionType)update.Property);

@@ -95,7 +95,7 @@ namespace Mag_ACClient.UI.Tests
             foreach (var row in HudOptionsState.CharacterOptionRows)
                 if (!row.IsHeader)
                     Assert.IsTrue(seen.Add(row.Option), $"Duplicate option {row.Option}");
-            Assert.AreEqual(49, seen.Count);
+            Assert.AreEqual(50, seen.Count);
 
             var opts = new HudOptionsState();
             opts.SetPendingCharacterOption(CharacterOption.AutoRepeatAttacks, !opts.GetPendingCharacterOption(CharacterOption.AutoRepeatAttacks));

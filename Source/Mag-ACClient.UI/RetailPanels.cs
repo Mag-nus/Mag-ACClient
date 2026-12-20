@@ -695,7 +695,11 @@ namespace Mag_ACClient.UI
             {
                 if (cachedVitalIcons == null && portal.AllFiles.ContainsKey(VitalIconDidMapperId))
                     cachedVitalIcons = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(VitalIconDidMapperId)?.ClientEnumToID;
-                return cachedVitalIcons != null && cachedVitalIcons.TryGetValue(id, out var vIcon) ? vIcon : 0u;
+                if (cachedVitalIcons == null)
+                    return 0u;
+                // Retail gmAttributeUI.c:965-990: DidMapper 0x25000007 keys vitals by even current-stat IDs (2=Health, 4=Stamina, 6=Mana).
+                var evenKey = (id & 1u) != 0 ? id + 1u : id;
+                return cachedVitalIcons.TryGetValue(evenKey, out var vIcon) || cachedVitalIcons.TryGetValue(id, out vIcon) ? vIcon : 0u;
             }
 
             if (cachedAttrIcons == null && portal.AllFiles.ContainsKey(AttributeIconDidMapperId))
@@ -730,8 +734,9 @@ namespace Mag_ACClient.UI
 
     public sealed class HudSocialState
     {
-        public const int MaxFriends = 50;
-        public const int MaxSquelches = 50;
+        // Retail EoR 11.6096 gmFriendsUI / gmSquelchUI raised both caps from 50 (0x32) to 100 (0x64).
+        public const int MaxFriends = 100;
+        public const int MaxSquelches = 100;
         public const int MaxFellows = 9;
 
         private static readonly int[] EvenSplitXpTable = { 100, 100, 75, 60, 55, 50, 45, 40, 35, 31, 28 };
@@ -1268,9 +1273,10 @@ namespace Mag_ACClient.UI
     public sealed class HudOptionsState
     {
         public static readonly CharacterOptions1 DefaultCharacterOptions1 = (CharacterOptions1)1355064650;
-        public static readonly CharacterOptions2 DefaultCharacterOptions2 = (CharacterOptions2)9733888;
+        // Retail EoR 11.6096 PlayerModule::PlayerModule defaults HearPKDeath (0x02000000) ON (0x02948700).
+        public static readonly CharacterOptions2 DefaultCharacterOptions2 = (CharacterOptions2)0x02948700;
 
-        // Retail gmCharacterSettingsUI::InitOptions — all 49 toggles grouped in their exact 6 sections.
+        // Retail EoR 11.6096 gmCharacterSettingsUI::InitOptions — all 50 toggles grouped in their exact 6 sections.
         public static readonly HudCharOptionRow[] CharacterOptionRows =
         {
             new(true, "User Interface Behavior"),
@@ -1282,7 +1288,7 @@ namespace Mag_ACClient.UI
             new(false, "Vivid Targeting Indicator", CharacterOption.VividTargetingIndicator),
             new(false, "Display 3D Tooltips", CharacterOption.Display3dTooltips),
             new(false, "Show Coordinates by the Radar", CharacterOption.ShowCoordinatesByTheRadar),
-            new(false, "Side-by-Side Vitals", CharacterOption.SideBySideVitals),
+            new(false, "Stretch UI", CharacterOption.SideBySideVitals),
             new(false, "Display Spell Durations", CharacterOption.DisplaySpellDurations),
             new(false, "Disable Most Weather Effects", CharacterOption.DisableMostWeatherEffects),
             new(false, "Disable Distance Fog", CharacterOption.DisableDistanceFog),
@@ -1332,7 +1338,8 @@ namespace Mag_ACClient.UI
             new(false, "Listen to Trade Chat", CharacterOption.ListenToTradeChat),
             new(false, "Listen to LFG Chat", CharacterOption.ListenToLFGChat),
             new(false, "Listen to Roleplay Chat", CharacterOption.ListenToRoleplayChat),
-            new(false, "Listen to Society Chat", CharacterOption.ListenToSocietyChat)
+            new(false, "Listen to Society Chat", CharacterOption.ListenToSocietyChat),
+            new(false, "Hear PK Deaths", CharacterOption.ListenToPKDeathMessages)
         };
 
         public static readonly string[] TextureFilterChoices = { "Bilinear", "Trilinear", "Sharp", "Anisotropic" };

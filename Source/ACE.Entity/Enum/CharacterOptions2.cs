@@ -43,6 +43,7 @@ namespace ACE.Entity.Enum
         NotUsed5                                = 0x40000000,
         NotUsed6                                = 0x80000000,
 
-        Default                                 = HearGeneralChat | HearTradeChat | HearLFGChat | LeadMissileTargets | ConfirmVolatileRareUse | ShowHelm | ShowCloak // 9733888
+        // EoR 11.6096 PlayerModule::PlayerModule defaults HearPKDeath (0x02000000) ON (0x02948700 = 43288320).
+        Default                                 = HearGeneralChat | HearTradeChat | HearLFGChat | LeadMissileTargets | ConfirmVolatileRareUse | ShowHelm | ShowCloak | HearPKDeath
     }
 }

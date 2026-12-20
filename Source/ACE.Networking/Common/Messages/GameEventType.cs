@@ -106,5 +106,7 @@ namespace ACE.Networking.Common.Messages
         MagicPurgeBadEnchantments              = 0x0312,
         SendClientContractTrackerTable         = 0x0314,
         SendClientContractTracker              = 0x0315,
+        CommunicationTransientStringEoR        = 0x0317,
+        PopupStringEoR                         = 0x0318,
     }
 }

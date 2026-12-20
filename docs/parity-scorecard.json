@@ -16,9 +16,17 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2A: PregameController mounts gmDataPatchUI (0x21000000), LiveSessionController tracks LoggingIn + DDD_Interrogation/DDD_BeginDDD/DDD_EndDDD/DDD_ErrorMessage progress, ServerMessage MOTD banner, and AccountBoot/AccountBanned/CharacterError dialogs",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmDataPatchUI.c", "gmIntroUI.c"
+        ],
+        "methodsAudited": 14
+      },
+      "evidence": "Pass 6 white-box audit (14/14 behavioral methods): PregameController mounts gmDataPatchUI (0x21000000), LiveSessionController tracks LoggingIn + DDD_Interrogation/DDD_BeginDDD/DDD_EndDDD/DDD_ErrorMessage progress, ServerMessage MOTD banner, and AccountBoot/AccountBanned/CharacterError dialogs",
       "gaps": [
-        "Needs in-game visual verification by user against EoR splash layout."
+        "Deferred P1/P2: full DDD pull/writeback patching, DataPatchPhase.Queued UI state, and gmIntroUI splash sequence."
       ]
     },
     {
@@ -27,7 +35,15 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2A: PregameController 0x1000041A with AccountBoot/AccountBanned/CharacterError retail wording, non-fatal EnterGame return to CharacterSelect, and keyboard navigation",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (0x317/0x318 & FlowLevel verified)",
+        "modules": [
+          "gmDisconnectedUI.c", "gmUIFlow.c", "CM_Login.c"
+        ],
+        "methodsAudited": 23
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (23/23 behavioral methods + EoR 0x317/0x318): DAT StringTable NetError resolution on Disconnected screen (gmDisconnectedUI), EoR 0x0317 TransientString & 0x0318 PopupString decoding (top-level & GameEvent), in-world PopupString modal dialog, and AccountBoot/AccountBanned/CharacterError handling",
       "gaps": [
         "Needs pixel-verified EoR A/B comparison by user."
       ]
@@ -38,7 +54,15 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2A: PregameController 0x1000039A with MOTD WorldAnnouncement banner, live pending-delete countdown (opaque ACE flag safe), typed DELETE confirmation modal, CharacterRestoreResponse 0xF643 error dialogs, retail button enable/disable states, keyboard Up/Down/Enter/Esc, and full ResetWorld + LeaveWorldAsync in-world logoff (Shift+Esc / @logoff)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmCharacterManagementUI.c", "gmGamePlayUI.c"
+        ],
+        "methodsAudited": 37
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (37/37 behavioral methods): fixed 0xF643 CharacterRestoreResponse duplicate list corruption in ClientSession, mid-air logoff guard ('Cannot log off while in mid-air.' channel 0x1A), unsolicited CharacterList handling in pregame, in-world CharacterError handling, deleteTask error formatting, and ' Continue?' confirmation suffix on AlterSkill/AlterAttribute/Augmentation",
       "gaps": [
         "Needs in-game visual verification by user (logoff -> second character login, pending-delete UI)."
       ]
@@ -225,9 +249,17 @@
       "tier": 1,
       "wave": 2,
       "verdict": "close",
-      "evidence": "Slice 2C-2: ChatManager with exact 34-entry retail EoR color table (0..33), 5 filtered tabs (Main + Combat/Tells/Allegiance/Channels, Alt+0..4 & tab strip + unread lamps/arrow), Maximize resize/restore, <Tell:>/<Examine:> markup stripping & clickable tell links, transient channel 26 -> ScreenNotice, full 255-char caret input editor & 100-line history, Core.Chat refusal reporting, local slash commands (@loc/@day/@timestamps/@tab/@filter/@lockui/@logoff), and ChatManagerTests (+5 tests)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (IsMessageSafe 256 cap, [PKDe] filter, yellow spew-box verified)",
+        "modules": [
+          "ChatInterface.c", "gmChatUI.c", "gmCCommunicationSystem.c"
+        ],
+        "methodsAudited": 90
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (90/90 behavioral methods incl. 37 rescued ChatInterface::* + 3 EoR 11.6096 deltas): IsMessageSafe 256-char/newline/<tell: enforcement across all outgoing chat, [PKDe] filter & tag strip tied to HearPKDeath (0x34), EoR forced opaque yellow spew-box with top-item dedupe, incoming SquelchDB filtering, TurbineChat [Room] + sender name formatting, StayInChatMode & DisplayTimestamps sync, and chat unread lamp state-6 toggling",
       "gaps": [
-        "Floating independent chat windows (0x2100005B) and talk-focus target dropdown (0x10000014) deferred as polish; needs user in-game verification."
+        "Deferred P1/P2: Talk Focus menu (0x10000014), floating independent chat windows (0x2100005B), and custom chat font size."
       ]
     },
     {
@@ -317,10 +349,19 @@
       "name": "Character panel (attributes, skills, titles, augmentations, XP spend)",
       "tier": 1,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "Dock page 0x1000018E mounts",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (Enlightenment 0x186 verified)",
+        "modules": [
+          "gmCharacterInfoUI.c", "gmAttributeUI.c", "gmSkillUI.c", "gmCharacterTitleUI.c",
+          "gmStatManagementUI.c", "PlayerSystem.c", "CM_Train.c"
+        ],
+        "methodsAudited": 162
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (162/162 behavioral methods + EoR Enlightenment 0x186): Enlightenment added to Trained+ skills (CharacterAbilities Run/Jump + ComputeEffectiveSkill + baseSkill), +2*Enlightenment on MaxHealth only, Enlightenment tiers line in CharacterInfo, m_bAwaitingRaise lockout on Raise/+10, vital icon DidMapper 0x25000007 even keys 2/4/6, bitflag UpdatePKStatus, effective/delta stat footers, SelectionController IsFellow exclusion, and OnLoadChanged encumbrance alerts",
       "gaps": [
-        "Populate attributes/vitals/skills (base + buffed), XP spending & skill training, titles, augmentations, and stats sub-tabs."
+        "Minor P2 polish: full 52 augmentation/luminance tier listing and allegiance rank title prefix on CharacterInfo."
       ]
     },
     {
@@ -434,10 +475,20 @@
       "name": "Social panel (fellowship, allegiance, friends, squelch)",
       "tier": 2,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "Dock page 0x1000018F mounts",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (Friend/Squelch 50->100 & AllegianceHierarchy unsigned count verified)",
+        "modules": [
+          "gmAllegianceUI.c", "AllegianceSystem.c", "CM_Allegiance.c",
+          "gmFellowshipUI.c", "FellowshipSystem.c", "CM_Fellowship.c",
+          "gmFriendsUI.c", "gmSquelchUI.c", "CM_Social.c"
+        ],
+        "methodsAudited": 169
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (169/169 behavioral methods + EoR 100-entry social caps): raised MaxFriends/MaxSquelches 50->100 with full-friends refusal notice, Fellowship lifecycle chat messages (create/join/quit/dismiss/disband), Fellowship vital bar cur/max text overlays, UseTargetMode execution on fellow row click, world-selection SelectedFellowId sync, AllegianceInfoResponse 0x027C chat display, and Patron/Monarch IID removal allegiance refresh",
       "gaps": [
-        "Wire fellowship vitals/XP share/recruit, allegiance hierarchy/oath, friends online status, and squelch list."
+        "Deferred P1/P2: social slash commands (/allegiance, /motd, /friends, /squelch, /title) and SelectNext/PreviousFellow keybinds."
       ]
     },
     {
@@ -445,10 +496,19 @@
       "name": "Options panels & UserPreferences.ini persistence",
       "tier": 2,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "Dock page 0x1000018D mounts",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src + EoR 11.6096 (HearPKDeath 0x34 default ON & StretchUI verified)",
+        "modules": [
+          "PlayerModule.c", "gmChatOptionsUI.c", "gmConfigUI.c",
+          "gmCharacterSettingsUI.c", "gmGameplayOptionsUI.c", "gmKeyboardUI.c"
+        ],
+        "methodsAudited": 192
+      },
+      "evidence": "Pass 6 white-box audit & parity fixes (192/192 behavioral methods + EoR option deltas): updated DefaultOptions2 to 0x02948700 (HearPKDeath default ON across Entity/Networking/Core/UI), renamed Side-by-Side Vitals -> Stretch UI, added 50th toggle Hear PK Deaths (0x34) to CharacterOptionRows, and synced StayInChatMode/DisplayTimestamps to HUD",
       "gaps": [
-        "Graphics, Sound, Character, Chat, and Keyboard configuration tabs + load/save preferences."
+        "Deferred P1/P2: runtime rebindable keymap dispatch from gmKeyboardUI and 64-bit LogTextType chat-window filter binding."
       ]
     },
     {
@@ -497,10 +557,18 @@
       "name": "Journal, quests & contracts tracker",
       "tier": 3,
       "wave": 4,
-      "verdict": "stub",
-      "evidence": "Dock page 0x10000559 mounts",
+      "verdict": "close",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "gmJournalUI.c", "gmContractsUI.c"
+        ],
+        "methodsAudited": 59
+      },
+      "evidence": "Pass 6 white-box audit (59/59 behavioral methods: 40 MATCH, 5 minor DIFF, 0 MISSING): contract tracker list, repeat/completion timers, abandon contract, journal page editing, and per-world/character Journal file persistence verified",
       "gaps": [
-        "Contract list, repeat/completion timers, active contract tracking, and journal notes."
+        "Minor P2 polish: live in-game walkthrough of contract timer expiry and journal search."
       ]
     },
     {

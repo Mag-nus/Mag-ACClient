@@ -799,10 +799,13 @@ namespace Mag_ACClient.UI
         private UiElement chatLogEl;
         private UiElement chatInputBox;
         private UiElement chatUnreadArrow;
+        private readonly UiElement[] chatLampButtons = new UiElement[4];
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
         private int chatSavedY;
         private int chatSavedHeight;
+        private bool awaitingStatRaise;
+        private double awaitingStatRaiseElapsed;
 
         private UiElement toolbarPanel;
         private UiElement targetNameEl;
@@ -1446,6 +1449,12 @@ namespace Mag_ACClient.UI
         public int SelectedStackSplitAmount { get; set; } = 1;
         public HudUseTargetState? UseTarget => useTargetState;
         public bool IsUseTargetMode => useTargetState.HasValue;
+        public bool StayInChatMode { get; set; }
+        public void ClearAwaitingStatRaise()
+        {
+            awaitingStatRaise = false;
+            awaitingStatRaiseElapsed = 0.0;
+        }
         public bool IsDraggingItem => activeItemDrag.HasValue;
         public HudItemDragPayload? ActiveItemDrag => activeItemDrag;
         public IReadOnlyList<SpellbookEntry> SpellbookEntries => spellbookEntries;
@@ -1603,6 +1612,7 @@ namespace Mag_ACClient.UI
                 {
                     var tabIdx = i + 1;
                     var lamp = chat.FindById(ChatLampButtonIds[i]);
+                    chatLampButtons[i] = lamp;
                     if (lamp != null)
                     {
                         lamp.Clicked = _ => Chat.SelectTab(Chat.ActiveTabIndex == tabIdx ? 0 : tabIdx);
@@ -3535,7 +3545,8 @@ namespace Mag_ACClient.UI
             if ((int)type == ChatManager.TransientNoticeChannel)
             {
                 var (clean, _) = ChatManager.ParseMarkup(text);
-                AddScreenNotice(clean, color ?? ChatManager.GetChannelColor(type));
+                // Retail EoR 11.6096 gmSpewBoxUI::Update forces spew-box text to opaque yellow (255, 255, 0, 255).
+                AddScreenNotice(clean, new UiColor(255, 255, 0, 255));
                 return;
             }
 
@@ -3766,7 +3777,7 @@ namespace Mag_ACClient.UI
         private void SubmitCurrentChatInput()
         {
             var submitted = Chat.Submit();
-            ChatFocused = false;
+            ChatFocused = StayInChatMode;
             if (!string.IsNullOrWhiteSpace(submitted))
             {
                 if (LocalEchoSubmittedChat)
@@ -4359,16 +4370,37 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(text))
                 return;
 
+            var trimmed = text.Trim();
             var dur = Math.Max(0.5, durationSeconds);
+            var noticeColor = color ?? new UiColor(255, 255, 0, 255);
+            // Retail gmSpewBoxUI::Update deduplicates identical consecutive top notices.
+            if (screenNotices.Count > 0 && string.Equals(screenNotices[^1].Text, trimmed, StringComparison.Ordinal))
+            {
+                screenNotices[^1] = new HudScreenNotice
+                {
+                    Text = trimmed,
+                    Color = noticeColor,
+                    RemainingSeconds = dur,
+                    TotalSeconds = dur
+                };
+                return;
+            }
+
             screenNotices.Add(new HudScreenNotice
             {
-                Text = text.Trim(),
-                Color = color ?? new UiColor(255, 232, 145, 255),
+                Text = trimmed,
+                Color = noticeColor,
                 RemainingSeconds = dur,
                 TotalSeconds = dur
             });
             while (screenNotices.Count > 5)
                 screenNotices.RemoveAt(0);
+        }
+
+        public void ShowPopupNotice(string text)
+        {
+            if (!string.IsNullOrWhiteSpace(text))
+                ShowLocalConfirmation(text.Trim(), null);
         }
 
         public void ShowConfirmation(ConfirmationType type, uint contextId, string text) =>
@@ -4409,6 +4441,12 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            if (awaitingStatRaise)
+            {
+                awaitingStatRaiseElapsed += dt;
+                if (awaitingStatRaiseElapsed >= 2.5)
+                    ClearAwaitingStatRaise();
+            }
             // Retail UIElementManager::UseTime ticks Global_Loop (3) every frame for MediaType.Animation, Fade, and UIElement_Meter.
             root?.UpdateAnimations(dt);
 
@@ -4873,6 +4911,13 @@ namespace Mag_ACClient.UI
                             if (rect.Contains(x, y))
                             {
                                 BlurTextInputs();
+                                // Retail gmFellowshipUI.c:1735-1748: clicking a fellow while in UseTargetMode executes target-use on that fellow.
+                                if (IsUseTargetMode)
+                                {
+                                    CancelUseTargetMode();
+                                    UseTargetSelected?.Invoke(fellowId);
+                                    return true;
+                                }
                                 Social.SelectedFellowId = fellowId;
                                 SelectWorldObjectRequested?.Invoke(fellowId);
                                 return true;
@@ -5905,6 +5950,17 @@ namespace Mag_ACClient.UI
                 chatInputBox.Text = Chat.FormatInputWithCaret(ChatFocused);
             if (chatUnreadArrow != null)
                 chatUnreadArrow.Visible = Chat.ActiveTab.ScrollOffset > 0 && Chat.ActiveTab.HasUnread;
+            for (var i = 0; i < chatLampButtons.Length; i++)
+            {
+                var lamp = chatLampButtons[i];
+                if (lamp == null || i + 1 >= Chat.Tabs.Count)
+                    continue;
+                var lit = Chat.ActiveTabIndex == i + 1 || Chat.Tabs[i + 1].HasUnread;
+                const uint LampLitState = 0x10000006u;
+                var desiredState = lit && lamp.HasState(LampLitState) ? LampLitState : UiElement.StateNormal;
+                if (lamp.StateId != desiredState && !ReferenceEquals(pressedElement, lamp))
+                    lamp.SetState(desiredState);
+            }
 
             var hasTarget = !string.IsNullOrEmpty(TargetName);
             if (targetNameEl != null)
@@ -8059,7 +8115,13 @@ namespace Mag_ACClient.UI
             {
                 var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
                 if (titleEl != null)
-                    titleEl.Text = $"{entry.Name} (Base {entry.BaseValue})";
+                {
+                    var delta = entry.EffectiveValue - entry.BaseValue;
+                    var deltaTag = delta != 0 ? $", {(delta > 0 ? "+" : "")}{delta}{(entry.Tone == HudStatTone.Vitae ? " Vitae" : string.Empty)}" : string.Empty;
+                    titleEl.Text = delta != 0
+                        ? $"{entry.Name} ({entry.EffectiveValue}, Base {entry.BaseValue}{deltaTag})"
+                        : $"{entry.Name} (Base {entry.BaseValue})";
+                }
                 if (l1 != null)
                     l1.Text = "XP to Raise:";
                 if (v1 != null)
@@ -8069,8 +8131,8 @@ namespace Mag_ACClient.UI
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
 
-                var can1 = entry.CostPlus1 > 0 && sheet.UnassignedExperience >= entry.CostPlus1;
-                var can10 = entry.CostPlus10 > 0 && sheet.UnassignedExperience >= entry.CostPlus10;
+                var can1 = !awaitingStatRaise && entry.CostPlus1 > 0 && sheet.UnassignedExperience >= entry.CostPlus1;
+                var can10 = !awaitingStatRaise && entry.CostPlus10 > 0 && sheet.UnassignedExperience >= entry.CostPlus10;
                 if (raiseBtn != null)
                 {
                     raiseBtn.Visible = true;
@@ -8134,7 +8196,13 @@ namespace Mag_ACClient.UI
             {
                 var sk = sheet.Skills[selIdx];
                 if (titleEl != null)
-                    titleEl.Text = string.IsNullOrEmpty(sk.FormulaText) ? sk.Name : $"{sk.Name} ({sk.FormulaText})";
+                {
+                    var delta = sk.EffectiveValue - sk.BaseValue;
+                    var deltaTag = isTrained && delta != 0 ? $" [{sk.EffectiveValue}, {(delta > 0 ? "+" : "")}{delta}{(sk.Tone == HudStatTone.Vitae ? " Vitae" : string.Empty)}]" : string.Empty;
+                    titleEl.Text = string.IsNullOrEmpty(sk.FormulaText)
+                        ? $"{sk.Name}{deltaTag}"
+                        : $"{sk.Name} ({sk.FormulaText}){deltaTag}";
+                }
 
                 if (isTrained)
                 {
@@ -8155,8 +8223,8 @@ namespace Mag_ACClient.UI
                             fill.FillFraction = progEl.FillFraction;
                     }
 
-                    var can1 = sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
-                    var can10 = sk.CostPlus10 > 0 && sheet.UnassignedExperience >= sk.CostPlus10;
+                    var can1 = !awaitingStatRaise && sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
+                    var can10 = !awaitingStatRaise && sk.CostPlus10 > 0 && sheet.UnassignedExperience >= sk.CostPlus10;
                     if (raiseBtn != null)
                     {
                         raiseBtn.Visible = true;
@@ -8230,6 +8298,8 @@ namespace Mag_ACClient.UI
 
         private void TriggerRaiseSelectedAttribute(bool raiseTen)
         {
+            if (awaitingStatRaise)
+                return;
             var sheet = CharacterSheet;
             if (sheet.SelectedAttributeIndex < 0 || sheet.SelectedAttributeIndex >= sheet.Attributes.Count)
                 return;
@@ -8239,6 +8309,8 @@ namespace Mag_ACClient.UI
             if (cost == 0 || sheet.UnassignedExperience < cost)
                 return;
 
+            awaitingStatRaise = true;
+            awaitingStatRaiseElapsed = 0.0;
             if (entry.IsVital)
                 RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, cost);
             else
@@ -8256,10 +8328,14 @@ namespace Mag_ACClient.UI
             var isTrained = sk.Advancement == SkillAdvancementClass.Trained || sk.Advancement == SkillAdvancementClass.Specialized;
             if (isTrained)
             {
+                if (awaitingStatRaise)
+                    return;
                 var cost = raiseTen ? sk.CostPlus10 : sk.CostPlus1;
                 if (cost == 0 || sheet.UnassignedExperience < cost)
                     return;
 
+                awaitingStatRaise = true;
+                awaitingStatRaiseElapsed = 0.0;
                 RaiseSkillRequested?.Invoke((Skill)sk.SkillId, cost);
                 return;
             }
@@ -8880,7 +8956,10 @@ namespace Mag_ACClient.UI
             if (titleEl != null)
                 titleEl.Text = s.FellowshipName;
 
-            if (s.SelectedFellowId != 0 && !s.Fellows.Exists(f => f.CharacterId == s.SelectedFellowId))
+            // Retail gmFellowshipUI.c:796-848: world selection syncs SelectedFellowId when selecting a fellow.
+            if (s.WorldTargetId != 0 && s.Fellows.Exists(f => f.CharacterId == s.WorldTargetId))
+                s.SelectedFellowId = s.WorldTargetId;
+            else if (s.SelectedFellowId != 0 && !s.Fellows.Exists(f => f.CharacterId == s.SelectedFellowId))
                 s.SelectedFellowId = 0;
 
             var isLeader = s.FellowshipLeaderId != 0 && s.FellowshipLeaderId == s.SelfId;
@@ -9050,8 +9129,14 @@ namespace Mag_ACClient.UI
         private void TriggerAddFriend()
         {
             var name = Social.FriendNameInput.Trim();
-            if (string.IsNullOrEmpty(name) || Social.Friends.Count >= HudSocialState.MaxFriends)
+            if (string.IsNullOrEmpty(name))
                 return;
+            if (Social.Friends.Count >= HudSocialState.MaxFriends)
+            {
+                // Retail gmFriendsUI::Request_AddFriend emits WeenieError 0x561 when the 100-friend cap is reached.
+                AddChatMessage("Your friends list is full.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return;
+            }
 
             AddFriendRequested?.Invoke(name);
             Social.FriendNameInput = string.Empty;
@@ -9170,12 +9255,12 @@ namespace Mag_ACClient.UI
                 font.EmitText(list, nameText, rowRect.X + 4, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
                 font.EmitText(list, statsText, rowRect.Right - statsW - 2, y + 2, statsW, new UiColor(215, 225, 240, 255), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
-                var barY = y + 20;
+                var barY = y + 19;
                 var barGap = 4;
                 var barW = Math.Max(24, (rowRect.Width - 8 - barGap * 2) / 3);
-                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4, barY, barW, 10), f.Health, f.MaxHealth, new UiColor(180, 32, 32, 235), clip);
-                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4 + barW + barGap, barY, barW, 10), f.Stamina, f.MaxStamina, new UiColor(185, 145, 28, 235), clip);
-                DrawFellowVitalBar(list, new UiRect(rowRect.X + 4 + (barW + barGap) * 2, barY, barW, 10), f.Mana, f.MaxMana, new UiColor(36, 95, 195, 235), clip);
+                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4, barY, barW, 12), f.Health, f.MaxHealth, new UiColor(180, 32, 32, 235), clip);
+                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4 + barW + barGap, barY, barW, 12), f.Stamina, f.MaxStamina, new UiColor(185, 145, 28, 235), clip);
+                DrawFellowVitalBar(list, font, new UiRect(rowRect.X + 4 + (barW + barGap) * 2, barY, barW, 12), f.Mana, f.MaxMana, new UiColor(36, 95, 195, 235), clip);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -9184,7 +9269,7 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static void DrawFellowVitalBar(UiDrawList list, UiRect rect, uint current, uint max, UiColor fill, UiRect clip)
+        private static void DrawFellowVitalBar(UiDrawList list, UiFont font, UiRect rect, uint current, uint max, UiColor fill, UiRect clip)
         {
             list.AddSolid(rect, new UiColor(24, 24, 28, 220), clip);
             if (max > 0 && current > 0)
@@ -9194,6 +9279,9 @@ namespace Mag_ACClient.UI
                 if (w > 0)
                     list.AddSolid(new UiRect(rect.X, rect.Y, w, rect.Height), fill, clip);
             }
+            // Retail gmFellowshipUI.c:617-794: vital bars display cur/max text overlay.
+            if (font != null && max > 0)
+                font.EmitText(list, $"{current}/{max}", rect.X + 2, rect.Y - 1, Math.Max(0, rect.Width - 4), UiColor.White, UiColor.Black, clip, horizontalJustification: 2u, oneLine: true);
         }
 
         private void DrawSocialFriendsList(UiElement el, UiDrawList list, UiRect clip)

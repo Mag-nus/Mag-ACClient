@@ -573,9 +573,18 @@ namespace Mag_ACClient.Core.Networking
                 case GameMessageOpcode.CharacterCreateResponse:
                     if (message.TryRead(out GameMessageCharacterCreateResponse response))
                     {
-                        // retail: CharacterSet::AddIdentity puts a new character at the end.
+                        // retail: 0xF643 is shared by CharacterCreateResponse and CharacterRestoreResponse.
+                        // Replace in place if the character ID already exists (restore) instead of appending a duplicate.
                         if (response.Character is CharacterIdentity created && Characters is GameMessageCharacterList before)
-                            Characters = before with { Characters = new List<CharacterIdentity>(before.Characters) { created } };
+                        {
+                            var updated = new List<CharacterIdentity>(before.Characters);
+                            var existingIndex = updated.FindIndex(c => c.Id == created.Id);
+                            if (existingIndex >= 0)
+                                updated[existingIndex] = created;
+                            else
+                                updated.Add(created);
+                            Characters = before with { Characters = updated };
+                        }
 
                         characterCreated?.TrySetResult(response);
                     }

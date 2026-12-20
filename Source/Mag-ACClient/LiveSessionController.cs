@@ -156,6 +156,10 @@ namespace Mag_ACClient
         private long lastHouseProfileVersion;
         private long lastHouseTransactionVersion;
         private long lastBarberVersion;
+        private long lastAllegianceRefreshVersion;
+        private int lastEncumbranceTier = -1;
+        private bool wasInFellowship;
+        private readonly Dictionary<uint, string> knownFellowNames = new Dictionary<uint, string>();
         private double lastContractSyncTime = -10.0;
         private double lastMapSyncTime = -10.0;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
@@ -423,7 +427,7 @@ namespace Mag_ACClient
                 if (!task.IsFaulted && !task.IsCanceled)
                     EnterCharacterSelect(ctx, task.Result, allowAutoEnter: false);
                 else
-                    pregame?.ShowDialog("Delete Failed", FormatTaskError("Could not delete character", task.Exception));
+                    pregame?.ShowDialog("Delete Failed", FormatLoginRejection("Could not delete character", task.Exception));
             }
 
             DrainPregameMessages(ctx);
@@ -532,6 +536,11 @@ namespace Mag_ACClient
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
                 {
+                    case GameMessageOpcode.CharacterList:
+                        if (phase == Phase.CharacterSelect && msg.TryRead(out GameMessageCharacterList updatedList))
+                            EnterCharacterSelect(ctx, updatedList, allowAutoEnter: false);
+                        break;
+
                     case GameMessageOpcode.CharacterRestoreResponse:
                         if (pregame != null && msg.TryRead(out GameMessageCharacterCreateResponse resp))
                         {
@@ -641,6 +650,13 @@ namespace Mag_ACClient
         {
             if (ctx == null || phase != Phase.InWorld || client == null || logoffTask != null)
                 return;
+
+            // Retail gmGamePlayUI.c:361-380 blocks logoff while airborne (transient_state & CONTACT_TS == 0) with transient notice (channel 0x1A).
+            if (playerBodyInitialized && !playerBody.InContact)
+            {
+                hud?.AddChatMessage("Cannot log off while in mid-air.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return;
+            }
 
             phase = Phase.LoggingOff;
             logoffFadePending = true;
@@ -1826,16 +1842,52 @@ namespace Mag_ACClient
                 ArrivedMessage arrived = msg;
                 if (ChatMessage.TryRead(arrived, out var chat))
                 {
+                    if (chat.Kind == ChatKind.Popup)
+                    {
+                        hud?.ShowPopupNotice(chat.Text);
+                        continue;
+                    }
+
+                    // Retail gmCCommunicationSystem::DoSquelchQuery filters speech/tells/emotes/rooms from squelched players.
+                    if (IsIncomingChatSquelched(chat))
+                        continue;
+
                     var resolvedType = ResolveChatMessageType(chat);
                     var (line, color) = FormatChatMessage(chat, resolvedType);
-                    if (!string.IsNullOrEmpty(line))
-                        hud?.AddChatMessage(line, color, resolvedType, chat.SenderName);
+                    if (string.IsNullOrEmpty(line))
+                        continue;
+
+                    // Retail EoR 11.6096 ClientCommunicationSystem::Handle_Communication__TextboxString: [PKDe] filter & tag strip.
+                    if (line.IndexOf("[PKDe]", StringComparison.Ordinal) >= 0)
+                    {
+                        if (!client.Character.HasOption(CharacterOptions2.HearPKDeath))
+                            continue;
+                        line = line.Replace("[PKDe]", string.Empty, StringComparison.Ordinal).TrimStart();
+                        if (string.IsNullOrEmpty(line))
+                            continue;
+                    }
+
+                    hud?.AddChatMessage(line, color, resolvedType, chat.SenderName);
                     continue;
                 }
 
                 var data = msg.Data.Span;
                 switch ((GameMessageOpcode)msg.Opcode)
                 {
+                    case GameMessageOpcode.CharacterError:
+                        if (data.Length >= 8)
+                        {
+                            var err = (CharacterError)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            var errText = FormatCharacterError(err);
+                            if (IsFatalCharacterError(err))
+                            {
+                                ShowDisconnected(ctx, errText);
+                                return;
+                            }
+                            hud?.AddChatMessage(errText, ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                        }
+                        break;
+
                     case GameMessageOpcode.Sound:
                         if (data.Length >= 16)
                         {
@@ -2061,6 +2113,31 @@ namespace Mag_ACClient
                                     var statusLine = allegLogin.IsLoggedIn ? $"{memberName} is logged in." : $"{memberName} has logged out.";
                                     hud?.AddChatMessage(statusLine, ChatManager.GetChannelColor(ChatMessageType.Allegiance), ChatMessageType.Allegiance);
                                 }
+                                break;
+                            case GameEventType.AllegianceInfoResponse:
+                                if (msg.TryReadEvent(out GameEventAllegianceInfoResponse allegInfo))
+                                    DisplayAllegianceInfoResponse(allegInfo);
+                                break;
+                            case GameEventType.FellowshipFullUpdate:
+                                if (msg.TryReadEvent(out GameEventFellowshipFullUpdate fellowFull))
+                                    HandleFellowshipFullUpdateChat(fellowFull);
+                                break;
+                            case GameEventType.FellowshipUpdateFellow:
+                                if (msg.TryReadEvent(out GameEventFellowshipUpdateFellow fellowUpd))
+                                    HandleFellowshipMemberUpdateChat(fellowUpd);
+                                break;
+                            case GameEventType.FellowshipQuit:
+                                if (msg.TryReadEvent(out GameEventFellowshipQuit fellowQuit))
+                                    HandleFellowshipLeaveChat(fellowQuit.PlayerId, dismissed: false);
+                                break;
+                            case GameEventType.FellowshipDismiss:
+                                if (msg.TryReadEvent(out GameEventFellowshipDismiss fellowDismiss))
+                                    HandleFellowshipLeaveChat(fellowDismiss.PlayerId, dismissed: true);
+                                break;
+                            case GameEventType.FellowshipDisband:
+                                wasInFellowship = false;
+                                knownFellowNames.Clear();
+                                hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
                                 break;
                             case GameEventType.CharacterConfirmationRequest:
                                 if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
@@ -2321,6 +2398,14 @@ namespace Mag_ACClient
             hud.AutoTargetOption = client.Character.HasOption(CharacterOptions1.AutoTarget);
             hud.KeepTargetInViewOption = client.Character.HasOption(CharacterOptions1.ViewCombatTarget);
             hud.ShowSpellDurations = client.Character.HasOption(CharacterOptions1.SpellDuration);
+            hud.StayInChatMode = client.Character.HasOption(CharacterOptions1.StayInChatMode);
+            hud.Chat.ShowTimestamps = client.Character.HasOption(CharacterOptions2.TimeStamp);
+            var allegRefreshVer = client.Character.AllegianceRefreshVersion;
+            if (allegRefreshVer != lastAllegianceRefreshVersion)
+            {
+                lastAllegianceRefreshVersion = allegRefreshVer;
+                client.SetAllegiancePanelOpen(true);
+            }
             hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
             hud.IsDualWieldStance = stance == MotionStance.DualWieldCombat;
             hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
@@ -2401,8 +2486,20 @@ namespace Mag_ACClient
                 var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
                 var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
                 var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs, options.Features.EncumbranceStrengthBonus);
-                hud.BurdenPercent = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
+                var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
+                hud.BurdenPercent = burdenPct;
+                // Retail CPlayerSystem::OnLoadChanged emits encumbrance warnings when crossing 100% / 200% thresholds.
+                var encTier = burdenPct >= 200 ? 2 : burdenPct >= 100 ? 1 : 0;
+                if (lastEncumbranceTier >= 0 && encTier > lastEncumbranceTier)
+                {
+                    var encMsg = encTier >= 2 ? "You are severely encumbered!" : "You are encumbered!";
+                    hud.AddChatMessage(encMsg, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                }
+                lastEncumbranceTier = encTier;
                 hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
+
+                if (charVer != lastCharacterVersion)
+                    hud.ClearAwaitingStatRaise();
 
                 var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
                 var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;
@@ -3239,7 +3336,8 @@ namespace Mag_ACClient
                 previousSelectedTargetId,
                 ResolveObjectOrigin,
                 openedCorpses,
-                playerFlags);
+                playerFlags,
+                isFellow: id => hud?.Social.Fellows.Exists(f => f.CharacterId == id) == true);
 
             if (foundId != 0 && client.Objects.TryGet(foundId, out var known))
                 SelectTarget(foundId, known);
@@ -4272,7 +4370,9 @@ namespace Mag_ACClient
             var mana = character.Mana;
 
             var gearMaxHp = Math.Max(0, character.GetInt(PropertyInt.GearMaxHealth) ?? 0);
-            var baseMaxHp = hp.HasValue ? (endurance + 1) / 2 + (int)hp.Value.Initial + (int)hp.Value.Ranks + gearMaxHp : 100;
+            // Retail EoR 11.6096 CACQualities::InqAttribute2nd adds 2 * Enlightenment (0x186) to Max Health only.
+            var enlightenment = Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
+            var baseMaxHp = hp.HasValue ? (endurance + 1) / 2 + (int)hp.Value.Initial + (int)hp.Value.Ranks + gearMaxHp + 2 * enlightenment : 100;
             var baseMaxStam = stam.HasValue ? endurance + (int)stam.Value.Initial + (int)stam.Value.Ranks : 100;
             var baseMaxMana = mana.HasValue ? self + (int)mana.Value.Initial + (int)mana.Value.Ranks : 100;
 
@@ -4349,6 +4449,9 @@ namespace Mag_ACClient
 
             baseVal += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
             baseVal += GetSkilledAugmentationBonus(character, skill);
+            // Retail EoR 11.6096 CACQualities::InqSkill adds Enlightenment (0x186) to every Trained+ skill before EnchantSkill.
+            if (adv >= SkillAdvancementClass.Trained)
+                baseVal += Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
 
             var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.Skill, (uint)skill);
             var scaled = (float)baseVal * (float)mult;
@@ -4403,12 +4506,12 @@ namespace Mag_ACClient
             sheet.DisplayTitleId = ch.DisplayTitle;
             sheet.DisplayTitleName = HudCharacterSheetState.ResolveTitleName(ch.DisplayTitle);
             var pkStatus = (PlayerKillerStatus)(ch.GetInt(PropertyInt.PlayerKillerStatus) ?? 0);
-            sheet.PkStatusText = pkStatus switch
-            {
-                PlayerKillerStatus.PK => "Player Killer",
-                PlayerKillerStatus.PKLite => "Player Killer Lite",
-                _ => "Non-Player Killer"
-            };
+            // Retail gmCharacterInfoUI::UpdatePKStatus checks bitflags rather than exact enum equality (PK|Free, PKLite|Free).
+            sheet.PkStatusText = pkStatus.HasFlag(PlayerKillerStatus.PK)
+                ? "Player Killer"
+                : pkStatus.HasFlag(PlayerKillerStatus.PKLite)
+                    ? "Player Killer Lite"
+                    : "Non-Player Killer";
 
             sheet.Level = ch.GetInt(PropertyInt.Level) ?? 1;
             sheet.TotalExperience = (ulong)Math.Max(0L, ch.GetInt64(PropertyInt64.TotalExperience) ?? 0L);
@@ -4472,9 +4575,10 @@ namespace Mag_ACClient
             var vitalTable = xpTable?.VitalXpList;
             var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 196;
             var gearMaxHp = Math.Max(0, ch.GetInt(PropertyInt.GearMaxHealth) ?? 0);
+            var enlightenment = Math.Max(0, ch.GetInt(PropertyInt.Enlightenment) ?? 0);
             var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int BaseAttr, int Cur, int Max)[]
             {
-                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp, vitals.Health, vitals.MaxHealth),
+                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
                 (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, endRaw, vitals.Stamina, vitals.MaxStamina),
                 (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, selfRaw, vitals.Mana, vitals.MaxMana)
             };
@@ -4539,6 +4643,8 @@ namespace Mag_ACClient
                     baseSkill += st.HasValue ? (int)(st.Value.Initial + st.Value.Ranks) : 0;
                     if ((uint)adv >= sb.MinLevel)
                         baseSkill += Math.Max(0, ch.GetInt(PropertyInt.LumAugAllSkills) ?? 0) + GetSkilledAugmentationBonus(ch, skillEnum);
+                    if (adv >= SkillAdvancementClass.Trained)
+                        baseSkill += enlightenment;
                     var effSkill = (int)ComputeEffectiveSkill(ch, skillEnum, fallback: (uint)Math.Max(0, baseSkill));
                     var tone = adv == SkillAdvancementClass.Inactive
                         ? HudStatTone.Base
@@ -4577,6 +4683,8 @@ namespace Mag_ACClient
             info.Add($"Born: {birthText}");
             info.Add($"Age: {(int)ageSpan.TotalDays}d {ageSpan.Hours}h {ageSpan.Minutes}m");
             info.Add($"Deaths: {deaths}");
+            if (enlightenment > 0)
+                info.Add($"Enlightenment: {enlightenment}");
             info.Add($"Burden: {hud.BurdenPercent}%");
             info.Add($"Vitae Penalty: {hud.VitaePenaltyPercent}%");
             info.Add(string.Empty);
@@ -4610,7 +4718,10 @@ namespace Mag_ACClient
             if (string.IsNullOrWhiteSpace(rawText))
                 return "Do you accept?";
 
-            if (type == ConfirmationType.CraftInteraction)
+            if (type == ConfirmationType.CraftInteraction
+                || type == ConfirmationType.AlterSkill
+                || type == ConfirmationType.AlterAttribute
+                || type == ConfirmationType.Augmentation)
             {
                 var trimmed = rawText.Trim();
                 return trimmed.EndsWith("?", StringComparison.Ordinal) ? trimmed : trimmed + " Continue?";
@@ -5458,9 +5569,115 @@ namespace Mag_ACClient
                 ChatKind.Speech when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} says, \"{text}\"",
                 ChatKind.Tell when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} tells you, \"{text}\"",
                 ChatKind.Emote when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} {text}",
+                ChatKind.Room when !string.IsNullOrEmpty(chat.SenderName) => $"[{FormatChatRoomLabel(chat.RoomType)}] {chat.SenderName} says, \"{text}\"",
+                ChatKind.Room => $"[{FormatChatRoomLabel(chat.RoomType)}] {text}",
                 _ => text
             };
             return (formatted, color);
+        }
+
+        private static string FormatChatRoomLabel(ChatType roomType) => roomType switch
+        {
+            ChatType.Allegiance => "Allegiance",
+            ChatType.General => "General",
+            ChatType.Trade => "Trade",
+            ChatType.LFG => "LFG",
+            ChatType.Roleplay => "Roleplay",
+            ChatType.Olthoi => "Olthoi",
+            ChatType.Society => "Society",
+            ChatType.SocietyCelHan => "Celestial Hand",
+            ChatType.SocietyEldWeb => "Eldrytch Web",
+            ChatType.SocietyRadBlo => "Radiant Blood",
+            _ => "Chat"
+        };
+
+        private bool IsIncomingChatSquelched(ChatMessage chat)
+        {
+            if (client == null || chat == null)
+                return false;
+            if (chat.Kind != ChatKind.Speech && chat.Kind != ChatKind.Tell && chat.Kind != ChatKind.Emote
+                && chat.Kind != ChatKind.Room && chat.Kind != ChatKind.Channel)
+                return false;
+
+            var squelched = client.Social.GetSquelchedCharacters();
+            if (squelched.Length == 0)
+                return false;
+
+            for (var i = 0; i < squelched.Length; i++)
+            {
+                var sq = squelched[i];
+                if (chat.SenderId != 0 && sq.CharacterId == chat.SenderId)
+                    return true;
+                if (!string.IsNullOrEmpty(chat.SenderName) && !string.IsNullOrEmpty(sq.Info.Name)
+                    && string.Equals(sq.Info.Name, chat.SenderName, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
+        }
+
+        private void DisplayAllegianceInfoResponse(GameEventAllegianceInfoResponse info)
+        {
+            if (hud == null)
+                return;
+
+            var color = ChatManager.GetChannelColor(ChatMessageType.Allegiance);
+            var h = info.Profile.Hierarchy;
+            var allegName = !string.IsNullOrWhiteSpace(h.AllegianceName) ? h.AllegianceName : "(Unnamed Allegiance)";
+            var monarchName = h.Monarch is AllegianceData m ? m.Name : "None";
+            hud.AddChatMessage($"Allegiance Info — {allegName} | Monarch: {monarchName} | Members: {info.Profile.TotalMembers}, Vassals: {info.Profile.TotalVassals}", color, ChatMessageType.Allegiance);
+        }
+
+        private void HandleFellowshipFullUpdateChat(GameEventFellowshipFullUpdate full)
+        {
+            var wasIn = wasInFellowship;
+            wasInFellowship = true;
+            knownFellowNames.Clear();
+            if (full.Fellows != null)
+                for (var i = 0; i < full.Fellows.Count; i++)
+                    knownFellowNames[full.Fellows[i].CharacterId] = full.Fellows[i].Name;
+
+            if (!wasIn && !string.IsNullOrWhiteSpace(full.Name))
+            {
+                var selfId = client?.Objects.PlayerId ?? 0u;
+                var msg = full.LeaderId == selfId
+                    ? $"You have created the fellowship of {full.Name}."
+                    : $"You have joined the fellowship of {full.Name}.";
+                hud?.AddChatMessage(msg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+            }
+        }
+
+        private void HandleFellowshipMemberUpdateChat(GameEventFellowshipUpdateFellow upd)
+        {
+            var id = upd.Fellow.CharacterId;
+            var name = upd.Fellow.Name;
+            var isNew = id != 0 && !knownFellowNames.ContainsKey(id);
+            if (id != 0 && !string.IsNullOrEmpty(name))
+                knownFellowNames[id] = name;
+
+            if (isNew && upd.UpdateType == FellowUpdateType.Full && id != (client?.Objects.PlayerId ?? 0u) && !string.IsNullOrEmpty(name))
+                hud?.AddChatMessage($"{name} has joined your fellowship.", ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+        }
+
+        private void HandleFellowshipLeaveChat(uint playerId, bool dismissed)
+        {
+            var selfId = client?.Objects.PlayerId ?? 0u;
+            knownFellowNames.TryGetValue(playerId, out var name);
+            knownFellowNames.Remove(playerId);
+
+            if (playerId == selfId)
+            {
+                wasInFellowship = false;
+                knownFellowNames.Clear();
+                var selfMsg = dismissed ? "You have been dismissed from your fellowship." : "You have left your fellowship.";
+                hud?.AddChatMessage(selfMsg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(name))
+            {
+                var otherMsg = dismissed ? $"{name} has been dismissed from your fellowship." : $"{name} has left your fellowship.";
+                hud?.AddChatMessage(otherMsg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+            }
         }
 
         private string BuildJournalFilePath(string characterName)
@@ -6173,7 +6390,38 @@ namespace Mag_ACClient
             var inner = ex?.Flatten().InnerExceptions.FirstOrDefault() ?? (Exception)ex;
             if (inner is LoginRejectedException rejected && rejected.ErrorCode is uint code)
                 return FormatCharacterError((CharacterError)code);
+            // Retail gmDisconnectedUI.c:49-57 resolves NetError (ErrorTableId / ErrorStringId) from DAT StringTable.
+            if (inner is ClientConnectionException connEx && connEx.Closed.ErrorStringId != 0)
+            {
+                var resolved = TryResolveDatString(connEx.Closed.ErrorTableId, connEx.Closed.ErrorStringId);
+                if (!string.IsNullOrWhiteSpace(resolved))
+                    return resolved;
+            }
             return inner != null ? $"{prefix}: {inner.Message}" : prefix;
+        }
+
+        private static string TryResolveDatString(uint tableId, uint stringId)
+        {
+            var resolvedTableId = tableId != 0 ? tableId : 0x23000014u;
+            var lang = DatManager.LanguageDat;
+            if (lang != null && lang.AllFiles.ContainsKey(resolvedTableId))
+            {
+                var st = lang.ReadFromDat<ACE.DatLoader.FileTypes.StringTable>(resolvedTableId);
+                if (st?.StringTableData != null)
+                    for (var i = 0; i < st.StringTableData.Count; i++)
+                        if (st.StringTableData[i].Id == stringId && st.StringTableData[i].Strings.Count > 0)
+                            return st.StringTableData[i].Strings[0];
+            }
+            var portal = DatManager.PortalDat;
+            if (portal != null && portal.AllFiles.ContainsKey(resolvedTableId))
+            {
+                var st = portal.ReadFromDat<ACE.DatLoader.FileTypes.StringTable>(resolvedTableId);
+                if (st?.StringTableData != null)
+                    for (var i = 0; i < st.StringTableData.Count; i++)
+                        if (st.StringTableData[i].Id == stringId && st.StringTableData[i].Strings.Count > 0)
+                            return st.StringTableData[i].Strings[0];
+            }
+            return null;
         }
 
         private static string FormatTaskError(string prefix, AggregateException ex)

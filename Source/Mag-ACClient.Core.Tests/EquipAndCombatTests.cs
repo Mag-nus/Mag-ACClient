@@ -236,7 +236,7 @@ namespace Mag_ACClient.Core.Tests
                 {
                     "[script] Information: Script once.lua started",
                     "[script] Information: false\ttrue\ttrue",
-                    "[script] Information: false\tfalse\ttrue",
+                    "[script] Information: true\ttrue\ttrue",
                     "[script] Information: true\tNone\t1",
                     "[script] Information: Script once.lua finished",
                 }, log.Entries);

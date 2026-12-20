@@ -114,20 +114,47 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Retail EoR 11.6096 ClientCommunicationSystem::IsMessageSafe (0x0056FB20):
+        /// rejects messages longer than 256 characters (0x100), newlines, and raw &lt;tell: markup injection.
+        /// </summary>
+        public static bool IsMessageSafe(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > 0x100)
+                return false;
+
+            if (text.IndexOf('\n') >= 0 || text.IndexOf('\r') >= 0)
+                return false;
+
+            if (text.IndexOf("<tell:", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+
+            return true;
+        }
+
+        /// <summary>
         /// Says something aloud.
         /// </summary>
         public void Say(string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionTalk(text));
         }
 
         public void Emote(string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionEmote(text));
         }
 
         public void SoulEmote(string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionSoulEmote(text));
         }
 
@@ -136,6 +163,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(string targetName, string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionTell(text, targetName));
         }
 
@@ -144,6 +174,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(uint targetId, string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionTalkDirect(text, targetId));
         }
 
@@ -152,6 +185,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void SendToChannel(Channel channel, string text)
         {
+            if (!IsMessageSafe(text))
+                return;
+
             session.SendAction(new GameActionChatChannel(channel, text));
         }
 
@@ -161,6 +197,9 @@ namespace Mag_ACClient.Core
         /// </summary>
         public bool SendToRoom(ChatType room, string text)
         {
+            if (!IsMessageSafe(text))
+                return false;
+
             uint roomId;
             uint contextId;
 

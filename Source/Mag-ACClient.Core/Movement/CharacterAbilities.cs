@@ -135,6 +135,10 @@ namespace Mag_ACClient.Core.Movement
             value += (int)(state?.Initial ?? 0) + (state?.Ranks ?? 0);
             value += Math.Max(0, character.GetInt(PropertyInt.LumAugAllSkills) ?? 0);
 
+            // Retail EoR 11.6096 CACQualities::InqSkill / InqRunRate / InqJumpVelocity: Enlightenment (0x186) adds to every Trained+ skill before EnchantSkill.
+            if (advancement >= SkillAdvancementClass.Trained)
+                value += Math.Max(0, character.GetInt(PropertyInt.Enlightenment) ?? 0);
+
             value = Enchant(value, enchantments, EnchantmentTypeFlags.Skill, (uint)skill);
 
             if ((character.GetInt(PropertyInt.AugmentationJackOfAllTrades) ?? 0) > 0)
