@@ -72,6 +72,7 @@ namespace Mag_ACClient.Physics
 
         public float Stiffness { get; set; } = DefaultStiffness;
         public float AdjustmentSpeed { get; set; } = DefaultAdjustmentSpeed;
+        public bool AlignToSlope { get; set; } = true;
         public float Distance { get; private set; } = DefaultThirdPersonOffset.Length();
         public float PitchOffset { get; private set; } = MathF.Atan2(-DefaultThirdPersonOffset.Z, -DefaultThirdPersonOffset.Y);
         public float YawOffset { get; set; }
@@ -236,7 +237,7 @@ namespace Mag_ACClient.Physics
             // Retail blends realized -> sought in cell-local space with min(1, 10 * stiffness * dt), applies the settle deadband, then resolves collision.
             Vector3 blendedLocal;
             Quaternion blendedOrientation;
-            if (!initialized || immediateTranslation || dt <= 0f || Stiffness > 0.9998f)
+            if (!initialized || dt <= 0f)
             {
                 blendedLocal = soughtLocal;
                 blendedOrientation = soughtQuat;
@@ -244,10 +245,11 @@ namespace Mag_ACClient.Physics
             }
             else
             {
-                var alpha = Math.Clamp(10f * Stiffness * dt, 0f, 1f);
-                blendedLocal = Vector3.Lerp(prevLocal, soughtLocal, alpha);
-                blendedOrientation = Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
-                if (Vector3.DistanceSquared(blendedLocal, prevLocal) < SettleDistance * SettleDistance
+                var alpha = Stiffness > 0.9998f ? 1f : Math.Clamp(10f * Stiffness * dt, 0f, 1f);
+                blendedLocal = immediateTranslation || alpha >= 1f ? soughtLocal : Vector3.Lerp(prevLocal, soughtLocal, alpha);
+                blendedOrientation = alpha >= 1f ? soughtQuat : Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
+                if (!immediateTranslation
+                    && Vector3.DistanceSquared(blendedLocal, prevLocal) < SettleDistance * SettleDistance
                     && CloseRotation(blendedOrientation, realizedOrientation, SettleRotation))
                 {
                     blendedLocal = prevLocal;

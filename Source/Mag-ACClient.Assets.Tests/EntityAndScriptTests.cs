@@ -163,6 +163,146 @@ namespace Mag_ACClient.Assets.Tests
             }
         }
 
+        [TestMethod]
+        public void ParticleEmitter_PersistentSingleParticleLamppostNeverFlickersDark()
+        {
+            // Exact Holtburg lamppost glow emitter (0x32000829): persistent, MaxParticles=1, InitialParticles=0, Birthrate=1/30 s, Lifespan=1.0 +- 0.0.
+            var info = MakeCustomEmitterInfo(ParticleType.Still, birthrate: 1.0 / 30.0, initial: 0, max: 1, total: 0, totalSeconds: 0.0, lifespan: 1.0, lifespanRand: 0.0, a: Vector3.Zero, c: Vector3.Zero);
+            var emitter = new ParticleEmitter(info, nextRandom: () => 0.5);
+
+            var spawned = false;
+            var darkFramesAfterSpawn = 0;
+            const double Dt = 1.0 / 60.0;
+            for (var frame = 0; frame < 240; frame++)
+            {
+                emitter.Update(Dt, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
+                if (emitter.Particles.Count > 0)
+                    spawned = true;
+                else if (spawned)
+                    darkFramesAfterSpawn++;
+            }
+
+            Assert.IsTrue(spawned, "Lamppost glow particle never spawned.");
+            Assert.AreEqual(0, darkFramesAfterSpawn, "Single-particle persistent glow emitter must respawn on the same frame the prior particle expires (zero dark frames).");
+        }
+
+        [TestMethod]
+        public void ParticleEmitter_ZeroBirthrateEmitsAndExplodeZeroCDoesNotShootUp()
+        {
+            var zeroBrInfo = MakeCustomEmitterInfo(ParticleType.Still, birthrate: 0.0, initial: 0, max: 1, total: 0, totalSeconds: 0.0, lifespan: 0.05, lifespanRand: 0.0, a: Vector3.Zero, c: Vector3.Zero);
+            var zeroBr = new ParticleEmitter(zeroBrInfo, nextRandom: () => 0.5);
+            zeroBr.Update(0.02, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, zeroBr.Particles.Count, "Birthrate == 0.0 must still emit when dt > 0.");
+
+            var explodeInfo = MakeCustomEmitterInfo(ParticleType.Explode, birthrate: 0.1, initial: 1, max: 1, total: 1, totalSeconds: 0.0, lifespan: 2.0, lifespanRand: 0.0, a: new Vector3(10f, 0f, 0f), c: Vector3.Zero);
+            var explode = new ParticleEmitter(explodeInfo, nextRandom: () => 0.5);
+            explode.Update(0.5, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, explode.Particles.Count);
+            Assert.AreEqual(0f, explode.Particles[0].WorldOrigin.Z, 1e-4f, "Explode with zero C must not shoot along +Z.");
+        }
+
+        [TestMethod]
+        public void AnimSequencer_MultiAnimCyclicLoopsTailOnly_AndNegativeUvWraps()
+        {
+            var seq = new AnimSequencer();
+            var leadFrames = new List<AnimationFrame> { MakeFrame(new Vector3(1f, 0f, 0f)), MakeFrame(new Vector3(2f, 0f, 0f)) };
+            var tailFrames = new List<AnimationFrame> { MakeFrame(new Vector3(10f, 0f, 0f)), MakeFrame(new Vector3(20f, 0f, 0f)) };
+            seq.Append(new AnimSequenceNode(0x03000001u, leadFrames, Array.Empty<Frame>(), 0, 1, 10f, cyclic: false));
+            seq.Append(new AnimSequenceNode(0x03000002u, tailFrames, Array.Empty<Frame>(), 0, 1, 10f, cyclic: true));
+
+            // Advance past lead (0.2s) + 3 tail cycles (0.6s); must remain inside tailFrames, never looping leadFrames.
+            for (var i = 0; i < 16; i++)
+                seq.Update(0.05);
+            var pos = seq.GetCurrentFrames()[0].Origin.X;
+            Assert.IsTrue(pos >= 10f, $"Expected tail cycle frames (>= 10), got {pos}.");
+
+            seq.Hooks.Apply(ReadHook(AnimationHookType.TextureVelocity, AnimationHookDir.Both, w => { w.Write(-2.0f); w.Write(-3.5f); }));
+            for (var i = 0; i < 40; i++)
+                seq.Hooks.Advance(0.1f);
+            Assert.IsTrue(seq.Hooks.TexOffset.X > -1f && seq.Hooks.TexOffset.X < 1f, $"Negative U offset must wrap, got {seq.Hooks.TexOffset.X}");
+            Assert.IsTrue(seq.Hooks.TexOffset.Y > -1f && seq.Hooks.TexOffset.Y < 1f, $"Negative V offset must wrap, got {seq.Hooks.TexOffset.Y}");
+        }
+
+        [TestMethod]
+        public void AppearanceSpec_SubpaletteSupercedesDiscardsPartialAfterFull()
+        {
+            var basePal = new uint[256];
+            var fullPal = new uint[256];
+            var partialPal = new uint[256];
+            Array.Fill(basePal, 0xFF111111u);
+            Array.Fill(fullPal, 0xFF222222u);
+            Array.Fill(partialPal, 0xFF333333u);
+
+            var result = AppearanceSpec.CompositePalette(
+                basePal,
+                new[]
+                {
+                    new SubPaletteSpec(1u, 0, 2048),
+                    new SubPaletteSpec(2u, 0, 64)
+                },
+                id => id == 1u ? fullPal : partialPal);
+
+            Assert.AreEqual(0xFF222222u, result[0], "Partial subpalette after a full 2048-entry subpalette must be discarded (retail Subpalette::supercedes).");
+        }
+
+        [TestMethod]
+        public void PhysicsScriptRunner_FifoOrderAndTailChainsDelayedScripts()
+        {
+            var fired = new List<uint>();
+            var s1 = MakeSoundScript((0.0, 0x0A000001u), (0.5, 0x0A000002u));
+            var s2 = MakeSoundScript((0.0, 0x0A000003u));
+            var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? s1 : s2);
+            runner.SoundTriggered = (id, _) => fired.Add(id);
+
+            runner.QueueScript(1u, delay: 0.0);
+            runner.QueueScript(2u, delay: 0.1); // Even with delay 0.1 < s1's 0.5 length, must tail-chain at 0.5.
+
+            runner.Update(0.25, Vector3.Zero, Quaternion.Identity);
+            CollectionAssert.AreEqual(new[] { 0x0A000001u }, fired, "Delayed second script must wait for first script's tail.");
+
+            runner.Update(0.30, Vector3.Zero, Quaternion.Identity);
+            CollectionAssert.AreEqual(new[] { 0x0A000001u, 0x0A000002u, 0x0A000003u }, fired, "Co-due scripts must fire in strict FIFO order.");
+        }
+
+        private static PhysicsScript MakeSoundScript(params (double Time, uint SoundId)[] entries)
+        {
+            var script = new PhysicsScript { ScriptData = new List<PhysicsScriptData>() };
+            foreach (var (t, soundId) in entries)
+                script.ScriptData.Add(new PhysicsScriptData
+                {
+                    StartTime = t,
+                    Hook = ReadHook(AnimationHookType.Sound, AnimationHookDir.Both, w => w.Write(soundId))
+                });
+            return script;
+        }
+
+        private static ParticleEmitterInfo MakeCustomEmitterInfo(ParticleType particleType, double birthrate, int initial, int max, int total, double totalSeconds, double lifespan, double lifespanRand, Vector3 a, Vector3 c)
+        {
+            using var ms = new MemoryStream();
+            using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, leaveOpen: true))
+            {
+                w.Write(0x32000829u); w.Write(0u);
+                w.Write((int)EmitterType.BirthratePerSec); w.Write((int)particleType);
+                w.Write(0u); w.Write(0x010016FDu);
+                w.Write(birthrate);
+                w.Write(max); w.Write(initial); w.Write(total);
+                w.Write(totalSeconds);
+                w.Write(lifespan); w.Write(lifespanRand);
+                w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f);
+                w.Write(a.X); w.Write(a.Y); w.Write(a.Z); w.Write(1f); w.Write(1f);
+                w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(1f);
+                w.Write(c.X); w.Write(c.Y); w.Write(c.Z); w.Write(1f); w.Write(1f);
+                w.Write(1f); w.Write(1f); w.Write(0f);
+                w.Write(0f); w.Write(0f); w.Write(0f);
+                w.Write(0);
+            }
+            ms.Position = 0;
+            using var r = new BinaryReader(ms);
+            var info = new ParticleEmitterInfo();
+            info.Unpack(r);
+            return info;
+        }
+
         private static Texture MakeP8Texture(int width, int height, byte[] indices)
         {
             using var ms = new MemoryStream();

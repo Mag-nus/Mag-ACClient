@@ -77,9 +77,12 @@ namespace ACE.Physics.Common
         {
             MovementType = MovementType.Invalid;
 
+            MovementParams.Flags = 0;
             MovementParams.DistanceToObject = 0;
             MovementParams.ContextId = 0;
 
+            PreviousDistance = float.MaxValue;
+            OriginalDistance = float.MaxValue;
             PreviousDistanceTime = Now;
             OriginalDistanceTime = Now;
 
@@ -230,8 +233,7 @@ namespace ACE.Physics.Common
                 AddMoveToPositionNode();
             }
 
-            // the flag of the move before this one
-            if (MovementParams.UseFinalHeading)
+            if (movementParams.UseFinalHeading)
                 AddTurnToHeadingNode(movementParams.DesiredHeading);
 
             SoughtPosition = position;
@@ -302,6 +304,8 @@ namespace ACE.Physics.Common
             MovementType = MovementType.TurnToHeading;
 
             PendingActions.Add(new MovementNode(MovementType.TurnToHeading, movementParams.DesiredHeading));
+
+            BeginNextNode();
         }
 
         private void AddMoveToPositionNode()
@@ -769,7 +773,7 @@ namespace ACE.Physics.Common
 
             var pendingAction = PendingActions[0];
 
-            if (TopLevelObjectId != 0 || MovementType != MovementType.Invalid || Initialized)
+            if (TopLevelObjectId == 0 || MovementType == MovementType.Invalid || Initialized)
             {
                 switch (pendingAction.Type)
                 {

@@ -146,12 +146,67 @@ namespace Mag_ACClient.Core.Movement
                 {
                     UseMouseTurning = manualTick
                 };
+                commands.AutoRunChanged = on => AutoRunChanged?.Invoke(on);
+                commands.MovementRefused = err => MovementRefused?.Invoke(err);
             }
         }
 
         /// <summary>
         /// Nothing changes: the retail client's physics runs from the moment the character's object arrives, behind its portal animation.
         /// </summary>
+        public event Action<bool> AutoRunChanged;
+        public event Action<WeenieError> MovementRefused;
+
+        public bool IsJumpPending
+        {
+            get
+            {
+                lock (gate)
+                    return commands != null && commands.JumpPending;
+            }
+        }
+
+        public double JumpChargeSeconds
+        {
+            get
+            {
+                lock (gate)
+                    return commands != null && player != null ? commands.GetJumpChargeTime(1.0f) : 1.0;
+            }
+        }
+
+        public void SetUseMouseTurning(bool enabled)
+        {
+            lock (gate)
+                if (commands != null)
+                    commands.UseMouseTurning = enabled;
+        }
+
+        public void SetDisabled(bool disabled)
+        {
+            lock (gate)
+            {
+                if (commands == null)
+                    return;
+                if (disabled)
+                {
+                    if (commands.MouseLeftDown)
+                        commands.HandleSelectLeft(false);
+                    commands.Disable();
+                }
+                else
+                    commands.Enable();
+            }
+            FlushUnlessClosed();
+        }
+
+        public void HandleLogOff()
+        {
+            lock (gate)
+                commands?.HandleLogOff();
+            FlushUnlessClosed();
+        }
+
         public void CompleteEntry()
         {
         }
@@ -275,17 +330,18 @@ namespace Mag_ACClient.Core.Movement
                     if (active)
                     {
                         commands.MouseLookActive = true;
-                        commands.MovePlayer((uint)MotionCommand.MouseLook, true, 1.0f, true, run);
+                        commands.MovePlayer((uint)MotionCommand.MouseLook, true, 1.0f, true, true);
                         commands.SendMovementEvent();
                     }
                     else
                     {
                         if (commands.MouseLeftDown)
-                            commands.MovePlayer((uint)MotionCommand.WalkForward, false, 1.0f, true, run);
+                            commands.MovePlayer((uint)MotionCommand.WalkForward, false, 1.0f, true, true);
                         commands.StopDrift();
                         activeMouseTurn = MotionCommand.Invalid;
                         commands.MouseLookActive = false;
-                        commands.MovePlayer((uint)MotionCommand.MouseLook, false, 1.0f, true, run);
+                        commands.MovePlayer((uint)MotionCommand.MouseLook, false, 1.0f, true, true);
+                        commands.ApplyCurrentMovement();
                         commands.SendMovementEvent();
                     }
                 }
@@ -465,6 +521,7 @@ namespace Mag_ACClient.Core.Movement
 
                     var state = body.InqInterpretedMotionState();
                     var animFrame = body.PartArray?.Sequence?.GetCurrAnimFrame();
+                    var executedHooks = body.DrainVisualHooks();
                     destination[id] = new WorldObjectSnapshot(
                         id,
                         body.Position,
@@ -481,7 +538,8 @@ namespace Mag_ACClient.Core.Movement
                         state != null ? state.SideStepSpeed : 1f,
                         state != null ? (MotionCommand)state.TurnCommand : MotionCommand.Invalid,
                         state != null ? state.TurnSpeed : 1f,
-                        animFrame);
+                        animFrame,
+                        executedHooks);
                 }
 
                 if (world == null || lastStepTime <= 0.0)
@@ -558,6 +616,7 @@ namespace Mag_ACClient.Core.Movement
                 {
                     runsByItself = runs;
                     commands.SetHoldRun(commands.HoldRun);
+                    commands.SendMovementEvent();
                 }
 
                 commands.UseTime();

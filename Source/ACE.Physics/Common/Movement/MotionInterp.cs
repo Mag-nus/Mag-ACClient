@@ -109,9 +109,7 @@ namespace ACE.Physics.Common
 
         public WeenieError DoMotion(uint motion, in MovementParameters movementParams)
         {
-            var currentParams = new MovementParameters();
-
-            currentParams.CopySome(movementParams);
+            var currentParams = movementParams;
 
             var currentMotion = motion;
 
@@ -274,14 +272,11 @@ namespace ACE.Physics.Common
                 return;
 
             if (GoesByItsOwnMotions)
-                ApplyRawMovement(false, false);
+                ApplyRawMovement(false, true);
             else
-                ApplyInterpretedMovement(false, false);
+                ApplyInterpretedMovement(false, true);
         }
 
-        /// <summary>
-        /// Lets go of the run key. A key other than none does nothing here: <see cref="SetHoldRun"/> is the way to hold it.
-        /// </summary>
         public void SetHoldKey(HoldKey key, bool cancelMoveTo)
         {
             if (key == RawState.CurrentHoldKey)
@@ -290,6 +285,12 @@ namespace ACE.Physics.Common
             if (key == HoldKey.None && RawState.CurrentHoldKey == HoldKey.Run)
             {
                 RawState.CurrentHoldKey = HoldKey.None;
+
+                ApplyCurrentMovement(cancelMoveTo, true);
+            }
+            else if (key == HoldKey.Run && RawState.CurrentHoldKey != HoldKey.Run)
+            {
+                RawState.CurrentHoldKey = HoldKey.Run;
 
                 ApplyCurrentMovement(cancelMoveTo, true);
             }
@@ -370,9 +371,7 @@ namespace ACE.Physics.Common
                 PhysicsObj.CancelMoveTo();
 
             var currentMotion = motion;
-            var currentParams = new MovementParameters();
-
-            currentParams.CopySome(movementParams);
+            var currentParams = movementParams;
 
             AdjustMotion(ref currentMotion, ref currentParams.Speed, movementParams.HoldKeyToApply);
 
@@ -794,7 +793,7 @@ namespace ACE.Physics.Common
         {
             if (substate >= (uint)MotionCommand.Reload && substate <= (uint)MotionCommand.Pickup || substate >= (uint)MotionCommand.TripleThrustLow && substate <= (uint)MotionCommand.MagicPowerUp07Purple ||
                 substate >= (uint)MotionCommand.MagicPowerUp01 && substate <= (uint)MotionCommand.MagicPowerUp10 || substate >= (uint)MotionCommand.Crouch && substate <= (uint)MotionCommand.Sleeping ||
-                substate >= (uint)MotionCommand.AimLevel && substate <= (uint)MotionCommand.MagicPray || substate == (uint)MotionCommand.Falling)
+                substate >= (uint)MotionCommand.AimLevel && substate <= (uint)MotionCommand.MagicPray || substate == (uint)MotionCommand.Fallen)
             {
                 return WeenieError.YouCantJumpFromThisPosition;
             }

@@ -36,6 +36,8 @@ namespace Mag_ACClient
             public MotionCommand LastSnapTurn;
             public float LastSnapTurnSpeed;
             public bool HasSnapMotion;
+            public PhysicsState LastPhysicsState;
+            public bool HasPhysicsState;
             public ACE.DatLoader.Entity.AnimationFrame LastStaticFrame;
         }
 
@@ -221,7 +223,24 @@ namespace Mag_ACClient
 
                 entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
                 entry.Visual.Translucency = obj.Physics.Translucency ?? 0f;
-                entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.Hidden) || obj.State.HasFlag(PhysicsState.NoDraw);
+                entry.Visual.Hidden = obj.State.HasFlag(PhysicsState.Hidden);
+                entry.Visual.Sequencer.Hooks.IsCloaked = obj.State.HasFlag(PhysicsState.Cloaked);
+                // Only update NoDraw / LightsEnabled when the server PhysicsState bit changes so animation NoDrawHook/SetLightHook overrides persist.
+                if (!entry.HasPhysicsState || ((entry.LastPhysicsState ^ obj.State) & PhysicsState.NoDraw) != 0)
+                {
+                    entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.NoDraw);
+                    entry.Visual.Sequencer.Hooks.NoDrawOverride = null;
+                }
+                if (!entry.HasPhysicsState || ((entry.LastPhysicsState ^ obj.State) & PhysicsState.LightingOn) != 0)
+                {
+                    entry.Visual.LightsEnabled = !obj.State.HasFlag(PhysicsState.LightingOn) ? false : true;
+                    // Default lights enabled unless explicitly cleared or object carries LightingOn tracking (retail static objects without LightingOn keep SetupLights).
+                    if (!entry.HasPhysicsState && obj.State == 0)
+                        entry.Visual.LightsEnabled = true;
+                    entry.Visual.Sequencer.Hooks.LightsEnabledOverride = null;
+                }
+                entry.LastPhysicsState = obj.State;
+                entry.HasPhysicsState = true;
                 entry.ParentId = obj.ParentId;
                 entry.ParentLocation = obj.ParentLocation;
 
@@ -235,6 +254,11 @@ namespace Mag_ACClient
                     var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
                     entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
 
+                    // Replay every authoritative animation hook drained on frame exits from ACE.Physics in exact exit order (never dropping skipped frames).
+                    if (physSnap.ExecutedHooks != null)
+                        for (var h = 0; h < physSnap.ExecutedHooks.Count; h++)
+                            entry.Visual.ApplyPhysicsHook(physSnap.ExecutedHooks[h]);
+
                     // Prefer the authoritative physics sequence frame for motion-driven creatures (attacks returning to Ready, sidesteps, turns, jumping/falling).
                     // Objects without a motion state keep SetPlacementFrames so AnimatedObject's 30 fps DefaultAnimation loop (portals, lifestones) stays active.
                     if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
@@ -243,7 +267,7 @@ namespace Mag_ACClient
                         if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
                         {
                             entry.LastStaticFrame = physSnap.StaticAnimFrame;
-                            entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, ResolveExternalHookDirection(physSnap));
+                            entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, applyHooks: false);
                         }
                     }
                     else if (physSnap.HasMotionState && entry.Visual.Motion != null)
@@ -341,20 +365,6 @@ namespace Mag_ACClient
                     entry.Visual.WorldOrigin = entry.Interpolator.CurrentOrigin;
                     entry.Visual.WorldOrientation = entry.Interpolator.CurrentOrientation;
                 }
-        }
-
-        private static AnimationHookDir ResolveExternalHookDirection(in WorldObjectSnapshot snap)
-        {
-            if (snap.ForwardCommand != MotionCommand.Ready && snap.ForwardCommand != MotionCommand.Invalid)
-                return snap.ForwardSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
-
-            if (snap.SidestepCommand != MotionCommand.Invalid)
-                return snap.SidestepSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
-
-            if (snap.TurnCommand != MotionCommand.Invalid)
-                return snap.TurnSpeed < 0f ? AnimationHookDir.Backward : AnimationHookDir.Forward;
-
-            return AnimationHookDir.Forward;
         }
 
         private static void ApplySnapshotMotion(Tracked entry, in WorldObjectSnapshot snap)

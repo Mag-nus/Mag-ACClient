@@ -2192,7 +2192,7 @@ void main()
                         for (var i = 0; i < animatedObjects.Count; i++)
                         {
                             var obj = animatedObjects[i];
-                            if (!obj.Indoor || obj.NoDraw || obj.Sequencer.Hooks.NoDraw)
+                            if (!obj.Indoor || obj.Hidden)
                                 continue;
                             if (visibleCellFilter != null && !visibleCellFilter(obj.CellId))
                                 continue;
@@ -2265,10 +2265,10 @@ void main()
 
         private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, Vector3 shaderEye)
         {
-            if (obj == null || obj.NoDraw || obj.Sequencer.Hooks.NoDraw)
+            if (obj == null || obj.Hidden)
                 return;
 
-            if (obj.SetupLights != null)
+            if (!obj.EffectiveNoDraw && obj.EffectiveLightsEnabled && obj.SetupLights != null)
                 foreach (var info in obj.SetupLights)
                 {
                     if (info.Falloff <= 0f || info.Intensity <= 0f)
@@ -2417,67 +2417,71 @@ void main()
 
         private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent, float inheritedFadeAlpha = 1f)
         {
-            var hooks = obj.Sequencer.Hooks;
-            if (obj.NoDraw || hooks.NoDraw)
+            if (obj.Hidden)
                 return;
 
+            var hooks = obj.Sequencer.Hooks;
             var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
             var localFadeTrans = 1f - effectiveFade;
             var objTranslucency = Math.Clamp(MathF.Max(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), localFadeTrans), 0f, 1f);
-            if (objTranslucency >= 1f)
-                return;
 
-            var effectiveScale = obj.EffectiveScale;
-            var entry = EnsureAnimatedEntry(obj);
-            for (var i = 0; i < obj.Parts.Count; i++)
+            // Retail CPartArray::SetNoDrawInternal and SetTranslucencyInternal are non-hierarchical; children still draw when only parent NoDraw/translucency hides the parent.
+            if (!obj.EffectiveNoDraw && objTranslucency < 1f)
             {
-                var partEntry = entry.Parts[i];
-                if (partEntry == null)
-                    continue;
-
-                var partTrans = hooks.PartTranslucency.TryGetValue(i, out var pTr) && pTr.Active ? Math.Clamp(pTr.Value, 0f, 1f) : objTranslucency;
-                if (partTrans >= 1f)
-                    continue;
-
-                float? emissiveOverride = hooks.PartLuminous.TryGetValue(i, out var pLum) && pLum.Active ? pLum.Value : hooks.CurrentLuminous;
-                float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
-                var uvOffset = hooks.PartTexOffset.TryGetValue(i, out var pUv) ? pUv : hooks.TexOffset;
-
-                List<Draw> partDraws;
-                Matrix4x4 model;
-                if (partEntry.Bands != null)
+                var effectiveScale = obj.EffectiveScale;
+                var entry = EnsureAnimatedEntry(obj);
+                for (var i = 0; i < obj.Parts.Count; i++)
                 {
-                    var part = obj.Parts[i];
-                    var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
-                    var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
-                    if (band.GfxId == 0)
+                    var partEntry = entry.Parts[i];
+                    if (partEntry == null)
                         continue;
 
-                    partDraws = GetOrCreateAnimatedBandDraws(obj, part, partEntry, band.GfxId);
-                    if (partDraws == null || partDraws.Count == 0)
+                    var partTrans = hooks.PartTranslucency.TryGetValue(i, out var pTr) && pTr.Active ? Math.Clamp(MathF.Max(objTranslucency, pTr.Value), 0f, 1f) : objTranslucency;
+                    if (partTrans >= 1f)
                         continue;
 
-                    var meshScale = part.DefaultScale * effectiveScale;
-                    model = band.Mode != 1
-                        ? BuildBillboardMatrix(partPos, partRot, meshScale, band.Mode, target)
-                        : Matrix4x4.CreateScale(meshScale) * Matrix4x4.CreateFromQuaternion(partRot) * Matrix4x4.CreateTranslation(partPos);
-                }
-                else
-                {
-                    partDraws = partEntry.DefaultDraws;
-                    if (partDraws == null || partDraws.Count == 0)
-                        continue;
+                    float? emissiveOverride = hooks.PartLuminous.TryGetValue(i, out var pLum) && pLum.Active ? pLum.Value : hooks.CurrentLuminous;
+                    float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
+                    var hasPartUv = hooks.PartTexOffset.TryGetValue(i, out var pUv);
+                    var uvOffset = hasPartUv ? pUv : hooks.TexOffset;
+                    var forceWrap = uvOffset != Vector2.Zero || hooks.TexVelocity != Vector2.Zero || hooks.PartTexVelocity.ContainsKey(i);
 
-                    model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
-                }
+                    List<Draw> partDraws;
+                    Matrix4x4 model;
+                    if (partEntry.Bands != null)
+                    {
+                        var part = obj.Parts[i];
+                        var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
+                        var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
+                        if (band.GfxId == 0)
+                            continue;
 
-                gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                gl.Uniform2(uUvOffsetLoc, uvOffset.X, uvOffset.Y);
+                        partDraws = GetOrCreateAnimatedBandDraws(obj, part, partEntry, band.GfxId);
+                        if (partDraws == null || partDraws.Count == 0)
+                            continue;
 
-                foreach (var draw in partDraws)
-                {
-                    draw.Indoor = obj.Indoor;
-                    DrawOne(draw, translucent, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride);
+                        var meshScale = part.DefaultScale * effectiveScale;
+                        model = band.Mode != 1
+                            ? BuildBillboardMatrix(partPos, partRot, meshScale, band.Mode, target)
+                            : Matrix4x4.CreateScale(meshScale) * Matrix4x4.CreateFromQuaternion(partRot) * Matrix4x4.CreateTranslation(partPos);
+                    }
+                    else
+                    {
+                        partDraws = partEntry.DefaultDraws;
+                        if (partDraws == null || partDraws.Count == 0)
+                            continue;
+
+                        model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
+                    }
+
+                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                    gl.Uniform2(uUvOffsetLoc, uvOffset.X, uvOffset.Y);
+
+                    foreach (var draw in partDraws)
+                    {
+                        draw.Indoor = obj.Indoor;
+                        DrawOne(draw, translucent, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride, forceWrap: forceWrap);
+                    }
                 }
             }
 
@@ -2563,7 +2567,7 @@ void main()
                 DrawOne(draw, translucent, skyAfter);
         }
 
-        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null, bool? useDetailOverride = null)
+        private void DrawOne(Draw draw, bool? translucent, bool? skyAfter, float? alphaOverride = null, float? emissiveOverride = null, float? diffuseOverride = null, bool? useDetailOverride = null, bool forceWrap = false)
         {
             var surface = draw.Surface;
             var piece = draw.Piece;
@@ -2664,7 +2668,7 @@ void main()
             gl.Uniform1(uEmissiveLoc, emissive);
             gl.Uniform1(uDiffuseLoc, diffuse);
             gl.BindTexture(TextureTarget.Texture2D, draw.Texture);
-            var wantWrap = draw.Tiled || (piece != null && piece.TexVelocity != Vector2.Zero);
+            var wantWrap = forceWrap || draw.Tiled || (piece != null && piece.TexVelocity != Vector2.Zero);
             if (!textureWrap.TryGetValue(draw.Texture, out var isWrap) || isWrap != wantWrap)
             {
                 var wrap = wantWrap ? TextureWrapMode.Repeat : TextureWrapMode.ClampToEdge;

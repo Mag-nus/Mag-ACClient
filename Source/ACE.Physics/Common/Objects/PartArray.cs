@@ -230,7 +230,7 @@ namespace ACE.Physics.Common
             if (Setup.Dat.DefaultAnimation != 0)
             {
                 Sequence.ClearAnimations();
-                Sequence.AppendAnimation(new AnimData(Setup.Dat.DefaultAnimation, 0, int.MaxValue, 0.0f));
+                Sequence.AppendAnimation(new AnimData(Setup.Dat.DefaultAnimation, 0, int.MaxValue, 30.0f));
             }
 
             Owner.InitDefaults(Setup);

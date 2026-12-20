@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using ACE.DatLoader.Entity;
+using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 
@@ -40,6 +41,8 @@ namespace ACE.Physics.Common
 
         public bool IsSticky => PositionManager != null && PositionManager.StickyManager != null && PositionManager.StickyManager.TargetId != 0;
 
+        private List<AnimationHook> visualAnimHooks;
+
         /// <summary>
         /// Notes something an animation frame asks for. It happens at the end of the update that played the frame.
         /// </summary>
@@ -49,16 +52,50 @@ namespace ACE.Physics.Common
             animHooks.Add(hook);
         }
 
+        /// <summary>
+        /// Moves visual/audio/particle animation hooks executed since the last snapshot into a newly allocated array, or returns null when empty.
+        /// </summary>
+        public AnimationHook[] DrainVisualHooks()
+        {
+            if (visualAnimHooks == null || visualAnimHooks.Count == 0)
+                return null;
+
+            var drained = visualAnimHooks.ToArray();
+            visualAnimHooks.Clear();
+            return drained;
+        }
+
         private void ProcessHooks()
         {
             if (animHooks == null)
                 return;
 
-            // of what a frame can ask for, only the end of an animation matters to the physics
+            const int MaxQueuedVisualHooks = 64;
             for (var i = 0; i < animHooks.Count; i++)
             {
-                if (animHooks[i].HookType == AnimationHookType.AnimationDone)
-                    HookAnimDone();
+                var hook = animHooks[i];
+                switch (hook.HookType)
+                {
+                    case AnimationHookType.AnimationDone:
+                        HookAnimDone();
+                        continue;
+                    case AnimationHookType.Ethereal:
+                        if (hook is EtherealHook eh)
+                            SetEthereal(eh.Ethereal != 0, false);
+                        continue;
+                    case AnimationHookType.NoDraw:
+                        if (hook is NoDrawHook nd)
+                            SetNoDraw(nd.NoDraw != 0, false);
+                        break;
+                    case AnimationHookType.SetOmega:
+                        if (hook is SetOmegaHook so)
+                            Omega = so.Axis;
+                        break;
+                }
+
+                visualAnimHooks ??= new List<AnimationHook>();
+                if (visualAnimHooks.Count < MaxQueuedVisualHooks)
+                    visualAnimHooks.Add(hook);
             }
 
             animHooks.Clear();
@@ -467,9 +504,8 @@ namespace ACE.Physics.Common
             if (target == null)
                 return;
 
-            // as ACE.Server's physics has it: the target's parent is not looked at, this object's own is taken
             if (target.Parent != null)
-                target = Parent;
+                target = target.Parent;
 
             if (target.PartArray != null)
                 PositionManager.StickTo(target.Id, target.PartArray.GetRadius(), target.PartArray.GetHeight());

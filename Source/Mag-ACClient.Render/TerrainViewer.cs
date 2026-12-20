@@ -201,6 +201,7 @@ namespace Mag_ACClient.Render
         public Action OnHostClosing;
         public Action<MovementSyncEvent, PhysicsBody> OnMovementSync;
         public Action<HostPlayerInput> OnHostPlayerInput;
+        public Func<(bool Visible, double ChargeSeconds)> OnQueryJumpState;
         public ViewerSweepHandler OnViewerSweep;
         public LocalViewerSweepHandler OnLocalViewerSweep;
         public Action<Vector3, Vector3, WorldClickKind> OnWorldClick;
@@ -546,6 +547,12 @@ void main()
         private double lastLeftClickTime = -10.0;
         private bool windowFocused = true;
         private bool runByDefault = true;
+        private float cameraStiffness = FollowCamera.DefaultStiffness;
+        private float cameraAdjustmentSpeed = FollowCamera.DefaultAdjustmentSpeed;
+        private bool alignCameraToSlope = true;
+        private float mouseLookSensitivity = 0.55f;
+        private bool invertMouseY;
+        private bool turnWithTheMouse;
         private bool autoRun;
         private bool offlineWasGrounded = true;
         private bool toggleAutoRunPending;
@@ -1621,6 +1628,9 @@ void main()
                 LiveRunRateReissue = features.LiveRunRateReissue
             };
             followCamera ??= new FollowCamera();
+            followCamera.Stiffness = cameraStiffness;
+            followCamera.AdjustmentSpeed = cameraAdjustmentSpeed;
+            followCamera.AlignToSlope = alignCameraToSlope;
             followCamera.CustomViewerSweep = options.OnViewerSweep;
             followCamera.LocalViewerSweep = options.OnLocalViewerSweep;
             followCamera.Update(body, worldCollision, 0f);
@@ -2424,6 +2434,18 @@ void main()
             options.BuildingDetail = prefs.BuildingDetailTextures;
             if (objectLayer != null)
                 objectLayer.BuildingDetailEnabled = options.BuildingDetail;
+            cameraStiffness = prefs.CameraStiffness;
+            cameraAdjustmentSpeed = prefs.CameraAdjustmentSpeed;
+            alignCameraToSlope = prefs.AlignCameraToSlope;
+            mouseLookSensitivity = prefs.MouseLookSensitivity;
+            invertMouseY = prefs.InvertMouseY;
+            turnWithTheMouse = prefs.TurnWithTheMouse;
+            if (followCamera != null)
+            {
+                followCamera.Stiffness = cameraStiffness;
+                followCamera.AdjustmentSpeed = cameraAdjustmentSpeed;
+                followCamera.AlignToSlope = alignCameraToSlope;
+            }
             runByDefault = prefs.RunByDefault;
             if (options.Hud != null)
             {
@@ -2607,26 +2629,34 @@ void main()
             {
                 var dx = point.X - lastMouse.X;
                 var dy = point.Y - lastMouse.Y;
+                var sensScale = Math.Clamp(mouseLookSensitivity / 0.55f, 0.05f, 4f);
+                var pitchDelta = (invertMouseY ? dy : -dy) * 0.004f * sensScale;
                 if (followCamera != null && options.PlayerBody != null)
                 {
-                    // Retail mouse-look steers body yaw strictly via TurnLeft/TurnRight rate so client and server headings stay synced.
-                    followCamera.YawOffset = 0f;
-                    followCamera.AdjustPitch(-dy * 0.004f);
-                    if (MathF.Abs(dx) > 0.25f)
+                    followCamera.AdjustPitch(pitchDelta);
+                    if (turnWithTheMouse)
                     {
-                        mouseTurnSpeed = Math.Clamp(dx * 0.06f, -1.5f, 1.5f);
-                        lastMouseTurnTime = elapsedSeconds;
+                        if (MathF.Abs(dx) > 0.25f)
+                        {
+                            mouseTurnSpeed = Math.Clamp(dx * 0.06f * sensScale, -1.5f, 1.5f);
+                            lastMouseTurnTime = elapsedSeconds;
+                        }
+                    }
+                    else
+                    {
+                        followCamera.YawOffset -= dx * 0.004f * sensScale;
+                        mouseTurnSpeed = 0f;
                     }
                 }
                 else if (followCamera != null)
                 {
-                    followCamera.YawOffset -= dx * 0.004f;
-                    followCamera.AdjustPitch(-dy * 0.004f);
+                    followCamera.YawOffset -= dx * 0.004f * sensScale;
+                    followCamera.AdjustPitch(pitchDelta);
                 }
                 else
                 {
-                    yaw -= dx * 0.004f;
-                    pitch = Math.Clamp(pitch - dy * 0.004f, -1.55f, 1.55f);
+                    yaw -= dx * 0.004f * sensScale;
+                    pitch = Math.Clamp(pitch + pitchDelta, -1.55f, 1.55f);
                 }
             }
             lastMouse = point;
@@ -2665,7 +2695,7 @@ void main()
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {
-                var hasFocus = !chatFocused && windowFocused;
+                var hasFocus = !chatFocused && windowFocused && !inPortalSpace;
                 if (!hasFocus)
                     mouseTurnSpeed = 0f;
                 else if (elapsedSeconds - lastMouseTurnTime > 0.2)
@@ -2677,8 +2707,11 @@ void main()
                 wasJumpHeld = jumpHeld;
                 if (options.Hud != null)
                 {
-                    if (jumpHeld && !cancelJumpPending)
-                        options.Hud.SetJumpPowerBar(true, Math.Clamp((float)((elapsedSeconds - jumpChargeStartTime) / 1.0), 0f, 1f));
+                    var jumpState = options.OnQueryJumpState?.Invoke();
+                    var showJump = jumpHeld && !cancelJumpPending && (jumpState == null || jumpState.Value.Visible);
+                    var chargeSecs = jumpState != null && jumpState.Value.ChargeSeconds > 0.0 ? jumpState.Value.ChargeSeconds : 1.0;
+                    if (showJump)
+                        options.Hud.SetJumpPowerBar(true, Math.Clamp((float)((elapsedSeconds - jumpChargeStartTime) / chargeSecs), 0f, 1f));
                     else
                         options.Hud.SetJumpPowerBar(false, 0f);
                 }

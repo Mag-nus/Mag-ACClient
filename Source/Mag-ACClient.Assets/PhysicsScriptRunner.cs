@@ -77,7 +77,8 @@ namespace Mag_ACClient.Assets
 
             var ordered = script.ScriptData.OrderBy(d => d.StartTime).ToList();
             var startTime = now + Math.Max(0.0, delay);
-            if (delay <= 0.0 && scripts.Count > 0)
+            // Retail ScriptManager::AddScriptInternal always tail-chains behind any already-queued script.
+            if (scripts.Count > 0)
             {
                 var last = scripts[scripts.Count - 1];
                 var lastEnd = last.StartTime + (last.Events.Count > 0 ? last.Events[last.Events.Count - 1].StartTime : 0.0);
@@ -103,7 +104,8 @@ namespace Mag_ACClient.Assets
                     Hooks.Advance((float)dt);
             }
 
-            for (var i = scripts.Count - 1; i >= 0; i--)
+            // Process queued scripts in FIFO order so co-due scripts and pause==0 CallPESHook children fire in retail order on the same frame.
+            for (var i = 0; i < scripts.Count;)
             {
                 var q = scripts[i];
                 while (q.NextIndex < q.Events.Count && q.StartTime + q.Events[q.NextIndex].StartTime <= now + 1e-6)
@@ -114,6 +116,8 @@ namespace Mag_ACClient.Assets
 
                 if (q.NextIndex >= q.Events.Count)
                     scripts.RemoveAt(i);
+                else
+                    i++;
             }
 
             for (var i = emitters.Count - 1; i >= 0; i--)
@@ -161,9 +165,9 @@ namespace Mag_ACClient.Assets
                     SoundTriggered?.Invoke(s.Id, 1f);
                     break;
                 case SoundTweakedHook st:
-                    // ACE.DatLoader unpacks Priority before Probability, while retail stores Probability first.
-                    var prob = st.Priority > 0f && st.Priority <= 1f ? st.Priority : st.Probability;
-                    if (prob <= 0f || Random.Shared.NextDouble() < prob)
+                    // ACE.DatLoader unpacks retail Probability into Priority.
+                    var prob = st.Priority;
+                    if (prob > 0f && (prob >= 1f || Random.Shared.NextDouble() < prob))
                         SoundTriggered?.Invoke(st.SoundID, st.Volume);
                     break;
                 case SoundTableHook stb:

@@ -111,9 +111,18 @@ namespace Mag_ACClient.Core.Movement
             base.HandleNewForwardMovement();
         }
 
+        public Action<bool> AutoRunChanged;
+        public Action<WeenieError> MovementRefused;
+
+        protected override void OnAutoRunChanged(bool on)
+        {
+            AutoRunChanged?.Invoke(on);
+        }
+
         protected override void OnMovementRefused(WeenieError error)
         {
             LastRefusal = error;
+            MovementRefused?.Invoke(error);
         }
 
         protected override void SendMoveToState(RawMotionState rawState, in WorldPosition position, bool contact, bool standingLongJump, in MovementStamps stamps)

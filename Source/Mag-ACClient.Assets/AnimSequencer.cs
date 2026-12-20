@@ -21,7 +21,7 @@ namespace Mag_ACClient.Assets
         public float Elapsed;
         public bool Active;
 
-        public float Value => !Active || Duration <= 0f ? End : Start + (End - Start) * Math.Clamp(Elapsed / Duration, 0f, 1f);
+        public float Value => !Active || Duration < 0.0002f ? End : Start + (End - Start) * Math.Clamp(Elapsed / Duration, 0f, 1f);
 
         public void Begin(float start, float end, float duration)
         {
@@ -34,7 +34,7 @@ namespace Mag_ACClient.Assets
 
         public void Advance(float dt)
         {
-            if (Active && Duration > 0f)
+            if (Active && Duration >= 0.0002f)
                 Elapsed = MathF.Min(Elapsed + dt, Duration);
         }
     }
@@ -45,6 +45,10 @@ namespace Mag_ACClient.Assets
     public sealed class VisualHookState
     {
         public bool NoDraw;
+        public bool? NoDrawOverride;
+        public bool? LightsEnabledOverride;
+        public bool IsCloaked;
+        public float BaseScale = 1f;
         public HookRamp Scale;
         public HookRamp Translucency;
         public HookRamp Luminous;
@@ -58,7 +62,7 @@ namespace Mag_ACClient.Assets
         public Dictionary<int, Vector2> PartTexVelocity { get; } = new Dictionary<int, Vector2>();
         public Dictionary<int, Vector2> PartTexOffset { get; } = new Dictionary<int, Vector2>();
 
-        public float CurrentScale => Scale.Active ? Scale.Value : 1f;
+        public float CurrentScale => Scale.Active ? Scale.Value : BaseScale;
         public float CurrentTranslucency => Translucency.Active ? Translucency.Value : 0f;
         public float? CurrentLuminous => Luminous.Active ? Luminous.Value : null;
         public float? CurrentDiffuse => Diffuse.Active ? Diffuse.Value : null;
@@ -66,6 +70,8 @@ namespace Mag_ACClient.Assets
         public void Reset()
         {
             NoDraw = false;
+            NoDrawOverride = null;
+            LightsEnabledOverride = null;
             Scale = default;
             Translucency = default;
             Luminous = default;
@@ -106,21 +112,34 @@ namespace Mag_ACClient.Assets
             {
                 case NoDrawHook nd:
                     NoDraw = nd.NoDraw != 0;
+                    NoDrawOverride = NoDraw;
+                    break;
+                case SetLightHook sl:
+                    LightsEnabledOverride = sl.LightsOn != 0;
                     break;
                 case ScaleHook sc:
                     Scale.Begin(CurrentScale, sc.End, sc.Time);
                     break;
                 case TransparentHook tr:
-                    Translucency.Begin(tr.Start, tr.End, tr.Time);
-                    if (tr.End >= 1f && tr.Time <= 0f)
-                        NoDraw = true;
-                    else if (tr.End < 1f)
-                        NoDraw = false;
+                    if (!IsCloaked)
+                    {
+                        Translucency.Begin(tr.Start, tr.End, tr.Time);
+                        if (NoDrawOverride == null)
+                        {
+                            if (tr.End >= 1f && tr.Time < 0.0002f)
+                                NoDraw = true;
+                            else if (tr.End < 1f)
+                                NoDraw = false;
+                        }
+                    }
                     break;
                 case TransparentPartHook trp:
-                    var pTr = new HookRamp();
-                    pTr.Begin(trp.Start, trp.End, trp.Time);
-                    PartTranslucency[(int)trp.Part] = pTr;
+                    if (!IsCloaked)
+                    {
+                        var pTr = new HookRamp();
+                        pTr.Begin(trp.Start, trp.End, trp.Time);
+                        PartTranslucency[(int)trp.Part] = pTr;
+                    }
                     break;
                 case LuminousHook lum:
                     Luminous.Begin(lum.Start, lum.End, lum.Time);
@@ -163,13 +182,11 @@ namespace Mag_ACClient.Assets
 
         private static Vector2 StepUv(Vector2 total, Vector2 velocity, float dt)
         {
-            var du = dt * velocity.X;
-            var dv = dt * velocity.Y;
-            if (total.X >= 1f)
-                du -= 1f;
-            if (total.Y >= 1f)
-                dv -= 1f;
-            return new Vector2(total.X + du, total.Y + dv);
+            var x = total.X + dt * velocity.X;
+            var y = total.Y + dt * velocity.Y;
+            x -= MathF.Truncate(x);
+            y -= MathF.Truncate(y);
+            return new Vector2(x, y);
         }
     }
 
@@ -236,7 +253,7 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Applies an authoritative frame computed externally by the physics sequence, clearing any local queue without resetting visual hook ramps.
         /// </summary>
-        public void ApplyExternalFrame(AnimationFrame frame, AnimationHookDir dir = AnimationHookDir.Forward)
+        public void ApplyExternalFrame(AnimationFrame frame, AnimationHookDir dir = AnimationHookDir.Forward, bool applyHooks = true)
         {
             if (nodes.Count > 0)
             {
@@ -248,7 +265,7 @@ namespace Mag_ACClient.Assets
             }
 
             placementFrames = frame?.Frames;
-            if (frame?.Hooks == null)
+            if (!applyHooks || frame?.Hooks == null)
                 return;
 
             foreach (var hook in frame.Hooks)

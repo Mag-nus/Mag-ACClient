@@ -73,17 +73,25 @@ namespace Mag_ACClient.Assets
             if (dst == null || subPalettes == null || subPalettes.Count == 0)
                 return dst;
 
+            var hasFullOverride = false;
             foreach (var sub in subPalettes)
             {
+                var count = sub.Length <= 0 ? PaletteEntries : sub.Length;
+                var isFull = sub.Offset == 0 && count == PaletteEntries;
+                // Retail Subpalette::supercedes: an earlier full 2048-entry subpalette discards subsequent partial subpalettes.
+                if (hasFullOverride && !isFull)
+                    continue;
+
                 var srcColors = ExpandPalette(resolvePalette(sub.PaletteId));
                 if (srcColors == null)
                     continue;
 
-                var count = sub.Length <= 0 ? PaletteEntries : sub.Length;
                 if (sub.Offset < 0 || sub.Offset + count > PaletteEntries || sub.Offset + count > srcColors.Length)
                     continue;
 
                 Array.Copy(srcColors, sub.Offset, dst, sub.Offset, count);
+                if (isFull)
+                    hasFullOverride = true;
             }
 
             return dst;

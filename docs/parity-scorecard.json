@@ -139,10 +139,21 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "Slice 1D-1: static/EnvCell/scenery DefaultScript & DefaultAnimation placements, server PlacementId & PhysicsState.NoDraw, shared VisualHookState across AnimSequencer + PhysicsScriptRunner, PartIndex body-part emitter attachment, non-cyclic last-frame hold & style transition links, animated per-part DIDDegrade/billboarding, HwGfxObjId-only particles + BirthratePerSec cadence + CullFace(Back), OrigPaletteId precedence / Palette::InitLoad P8 expansion / Base1ClipMap 0x00000000 cutout, 25/25 Assets.Tests + 00660100 torch spark smoke test",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "CPartArray.c", "CPhysicsPart.c", "CAnim.c", "CAnimHook.c", "CSequence.c", "CSeqPrim.c",
+          "CDegradeInfo.c", "CSetup.c", "CChildList.c", "CMTable.c", "CMTableManager.c", "ObjDesc.c", "AnimChgs.c",
+          "CParticleEmitter.c", "CParticleEmitterInfo.c", "CParticleManager.c",
+          "CPhysicsScript.c", "CPhysicsScriptTable.c", "CScriptManager.c",
+          "CInterpolationManager.c", "CStickyManager.c", "CTargetting.c"
+        ],
+        "methodsAudited": 433
+      },
+      "evidence": "White-box 100% method-coverage pass (433/433 behavioral methods across 22 entity/anim/particle/script/targeting modules): fixed Holtburg lamppost & 197 persistent MaxParticles=1 emitter cyclic flicker (kill-before-emit order, freeze lastEmitTime/lastEmitOrigin when full, Birthrate>=0, birth-frame world vectors for IsParentLocal, Explode zero-C fallback Vector3.Zero, t=0 birth Evaluate, persistent FrozenLifetime freeze); FIFO PhysicsScriptRunner execution & delayed CallPES tail-chaining; authoritative ACE.Physics visual hook draining (zero dropped skipped-frame hooks, EtherealHook/SetOmegaHook/NoDrawHook/SetLightHook/DefaultScriptPartHook); DefaultAnimation 30 fps; MotionController tail-only multi-anim cycle & reversal/return-link fixes; animated UV wrap & negative UV wrap; non-hierarchical parent NoDraw/translucency preserving held children; absolute ScaleHook & Cloaked guard; Subpalette::supercedes; SoundTweakedHook prob==0 fix; TargetManager ContextId preservation & StickToObject target.Parent fix; 49/49 Assets.Tests passing",
       "gaps": [
-        "Dynamic entity point lights (SetLightHook / SetupModel.Lights on animated entities) and interleaved translucent draw sorting (deferred polish).",
-        "Needs in-game visual verification by user on held weapons, flaming weapons, torches, portals, doors, and stance transitions."
+        "Deferred P1/P2: runtime ParticleEmitter DegradeDistance/ShouldDrawParticles wiring, GfxObj.SortCenter & adaptive degrade bias/distance, LOD level-0 palette matching, and live visual verification."
       ]
     },
     {
@@ -151,9 +162,18 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "Slice 1A (8042e98) + upstream ACE.Physics merge (7a8426a) + Slice 1B: 30 Hz CharacterWorld/CommandInterpreter DAT CSequence root motion, CellBSP/PhysicsBSP/building/scenery/resident collision, MoveTo/TurnTo/InterpolationManager/StickyManager/ConstraintManager, 0xF619 PositionAndMovement & 0xF74E VectorUpdate, ObjDesc part swaps, lost-cell hiding, and EoR shadow-replay parity test passing (17/17 Physics.Tests, 4/4 GraphicalWorldParityTests)",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "CMotionInterp.c", "CMInterpPrim.c", "CMovementManager.c", "CMoveToManager.c",
+          "ACCmdInterp.c", "CmdInterp.c"
+        ],
+        "methodsAudited": 181
+      },
+      "evidence": "White-box 100% method-coverage pass (181/181 behavioral methods across 6 movement/cmdinterp modules): portal-space & logoff CommandInterpreter.Disable/Enable/HandleLogOff + HostPlayerInput gating; MotionInterp full MovementParameters copy (preserving ActionStamp/Autonomous/ContextId/DisableJumpDuringLink), SetHoldKey HoldKey.Run, MotionAllowsJump Fallen check, ReportExhaustion allowJump=true; MoveToManager incoming UseFinalHeading, TurnToHeading BeginNextNode, InitializeLocalVars Flags/distance reset, UseTime guard fix; AutoRun ON/OFF & WeenieError refusal chat notices; ToggleRun SendMovementEvent; Jump power bar synced to live JumpPending & DualWield 0.8s; 19/19 Physics.Tests & 193/193 Core.Tests (ShadowCaptureReplay_MatchesRetailEoRBaseline)",
       "gaps": [
-        "Additional indoor/dungeon & combat live shadow-capture trials as Waves 2-3 land."
+        "Deferred P1/P2: rebindable [Keymap] movement/camera dispatch, ~85 emote actions & Ready command, HandleExhaustion stamina-zero trigger, and live movement/portal walkthrough."
       ]
     },
     {
@@ -162,9 +182,17 @@
       "tier": 1,
       "wave": 1,
       "verdict": "close",
-      "evidence": "Slices 1A-1D: SmartBox::update_viewer 0x5C 0.30 m sphere sweeps, realized ViewerCellId, two-tier posed GfxObj occluded WorldPicker (0x5384E0/0x53A320, UI-hidden post-win reject), retail SelectNext (0x560710) selection keys & 1s range watch, Vivid Targeting Indicator (0x06004C40..4B), WorldPickerTests & TargetIndicatorTests",
+      "whiteboxAudited": {
+        "date": "2026-12-20",
+        "baseline": "11.4186/acclient-src (0 EoR delta)",
+        "modules": [
+          "CameraManager.c", "CameraSet.c"
+        ],
+        "methodsAudited": 52
+      },
+      "evidence": "White-box 100% method-coverage pass (52/52 behavioral methods across CameraManager & CameraSet): wired all 6 camera/mouse preferences at runtime (CameraStiffness, CameraAdjustmentSpeed, AlignCameraToSlope, MouseLookSensitivity, InvertMouseY, TurnWithTheMouse -> CharacterWorld.UseMouseTurning); fixed FirstPerson rotational stiffness smoothing; preserved camera YawOffset during mouse-look & added ApplyCurrentMovement on mouse-look exit; 19/19 Physics.Tests passing",
       "gaps": [
-        "Custom DAT cursors/hover (Wave 2/3), Camera.AlignToSlope, and user in-game feel verification."
+        "Deferred P1/P2: AlignToSlope ground-plane pitch projection & LOOK_IN_DIRECTION default aim, FilterMouseInput 5-event deadzone, MapMode & TrackTarget, custom DAT cursors, and live feel verification."
       ]
     },
     {

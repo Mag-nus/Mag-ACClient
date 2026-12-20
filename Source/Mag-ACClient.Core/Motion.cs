@@ -28,7 +28,8 @@ namespace Mag_ACClient.Core
         float SidestepSpeed,
         MotionCommand TurnCommand,
         float TurnSpeed,
-        AnimationFrame StaticAnimFrame);
+        AnimationFrame StaticAnimFrame,
+        IReadOnlyList<AnimationHook> ExecutedHooks = null);
 
     /// <summary>
     /// Moves the character about, as the retail client's movement keys do.
@@ -64,6 +65,20 @@ namespace Mag_ACClient.Core
         /// Whether the character is doing anything but standing, whoever has it do so.
         /// </summary>
         public bool IsMoving => world != null && world.Read(body => body.Velocity != default || body.IsMovingTo() || !body.GetMotionInterp().IsStandingStill());
+        public bool IsJumpPending => world != null && world.IsJumpPending;
+        public double JumpChargeSeconds => world != null ? world.JumpChargeSeconds : 1.0;
+
+        public event Action<bool> AutoRunChanged
+        {
+            add { if (world != null) world.AutoRunChanged += value; }
+            remove { if (world != null) world.AutoRunChanged -= value; }
+        }
+
+        public event Action<WeenieError> MovementRefused
+        {
+            add { if (world != null) world.MovementRefused += value; }
+            remove { if (world != null) world.MovementRefused -= value; }
+        }
 
         /// <summary>
         /// Presses the key of a movement, which goes on until it is let go.
@@ -201,6 +216,12 @@ namespace Mag_ACClient.Core
                 commands.LoseKeyboardFocus();
                 return true;
             });
+
+        public void SetUseMouseTurning(bool enabled) => world?.SetUseMouseTurning(enabled);
+
+        public void SetDisabled(bool disabled) => world?.SetDisabled(disabled);
+
+        public void HandleLogOff() => world?.HandleLogOff();
 
         /// <summary>
         /// Runs retail <c>SmartBox::update_viewer</c> (<c>0x5C</c> viewer + perfect-clip sphere sweep) against the live physics world.

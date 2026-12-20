@@ -154,14 +154,14 @@ namespace Mag_ACClient.Assets
                 var prevCycleSpeed = activeCycleSpeed;
                 sequencer.RemoveCyclic();
 
-                if (prevStance == targetStance && prevCycle != targetCycle)
+                if (prevStance == targetStance && (prevCycle != targetCycle || (prevCycleSpeed >= 0f) != (targetCycleSpeed >= 0f)))
                 {
-                    var linkSpeed = prevCycleSpeed < 0f && targetCycleSpeed >= 0f ? prevCycleSpeed : targetCycleSpeed;
+                    var linkSpeed = prevCycleSpeed < 0f && targetCycleSpeed >= 0f ? -targetCycleSpeed : targetCycleSpeed;
                     if (!AppendLink(targetStance, prevCycle, prevCycleSpeed, targetCycle, targetCycleSpeed, linkSpeed))
                     {
                         if (prevCycle != defaultMotion && targetCycle != defaultMotion)
                         {
-                            AppendLink(targetStance, prevCycle, prevCycleSpeed, defaultMotion, 1f, prevCycleSpeed < 0f ? prevCycleSpeed : 1f);
+                            AppendLink(targetStance, prevCycle, prevCycleSpeed, defaultMotion, 1f, prevCycleSpeed);
                             AppendLink(targetStance, defaultMotion, 1f, targetCycle, targetCycleSpeed, targetCycleSpeed);
                         }
                     }
@@ -199,6 +199,7 @@ namespace Mag_ACClient.Assets
                         {
                             AppendLink(targetStance, targetCycle, 1f, defaultMotion, 1f, 1f);
                             AppendLink(targetStance, defaultMotion, 1f, cmd, speed, speed);
+                            AppendLink(targetStance, defaultMotion, 1f, targetCycle, targetCycleSpeed, targetCycleSpeed);
                         }
                     }
                 }
@@ -243,11 +244,12 @@ namespace Mag_ACClient.Assets
         private void ApplyCycle(MotionStance stance, MotionCommand command, float speed)
         {
             var data = FindCycle(stance, command);
-            if (data == null)
+            if (data == null || data.Anims.Count == 0)
                 return;
 
-            foreach (var animData in data.Anims)
-                AppendAnimData(animData, speed, cyclic: true);
+            // Retail CMotionTable::GetObjectSequence plays Anims[0..N-2] once as lead-ins and loops only Anims[N-1].
+            for (var i = 0; i < data.Anims.Count; i++)
+                AppendAnimData(data.Anims[i], speed, cyclic: i == data.Anims.Count - 1);
         }
 
         private bool AppendLink(MotionStance stance, MotionCommand from, float fromSpeed, MotionCommand to, float toSpeed, float playSpeed)

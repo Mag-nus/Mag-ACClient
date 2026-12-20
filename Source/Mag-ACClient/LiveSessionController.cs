@@ -188,6 +188,9 @@ namespace Mag_ACClient
             viewerOptions.OnHostUpdate = OnUpdate;
             viewerOptions.OnHostClosing = OnClosing;
             viewerOptions.OnHostPlayerInput = OnHostPlayerInput;
+            viewerOptions.OnQueryJumpState = () => client != null && client.Motion.IsAvailable
+                ? (client.Motion.IsJumpPending, client.Motion.JumpChargeSeconds)
+                : (false, 1.0);
             viewerOptions.OnViewerSweep = OnViewerSweep;
             viewerOptions.OnLocalViewerSweep = OnLocalViewerSweep;
             viewerOptions.OnWorldClick = OnWorldClick;
@@ -258,6 +261,25 @@ namespace Mag_ACClient
                 Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.Features.ClientVersionString}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
 
             client = new GameClient(clientOptions);
+            client.Motion.AutoRunChanged += on => hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", ChatManager.GetChannelColor(0));
+            client.Motion.MovementRefused += err =>
+            {
+                var text = err switch
+                {
+                    WeenieError.YouAreTooTiredToDoThat => "You are too tired to do that!",
+                    WeenieError.YouCantJumpWhileInTheAir => "You can't jump while in the air.",
+                    WeenieError.YouCantJumpFromThisPosition => "You can't jump from this position.",
+                    WeenieError.CantJumpLoadedDown => "You are too encumbered to jump.",
+                    WeenieError.CantCrouchInCombat => "You can't crouch in combat.",
+                    WeenieError.CantSitInCombat => "You can't sit in combat.",
+                    WeenieError.CantLieDownInCombat => "You can't lie down in combat.",
+                    WeenieError.CantChatEmoteInCombat => "You can't do that in combat.",
+                    WeenieError.CantChatEmoteNotStanding => "You can't do that from this position.",
+                    _ => null
+                };
+                if (!string.IsNullOrEmpty(text))
+                    hud?.AddChatMessage(text, ChatManager.GetChannelColor(0));
+            };
             phase = Phase.Connecting;
             loginTask = client.LogInAsync(shutdownCts.Token);
         }
@@ -649,6 +671,7 @@ namespace Mag_ACClient
         private void TeardownWorldState(TerrainViewerContext ctx)
         {
             SaveCurrentPreferences();
+            client?.Motion.HandleLogOff();
             teleportAnim.Reset();
             logoffFadePending = false;
             inPortalSpace = false;
@@ -1085,6 +1108,8 @@ namespace Mag_ACClient
                 ConfigOptionsApplied = () =>
                 {
                     currentContext?.ApplyPreferences(preferences);
+                    if (preferences != null)
+                        client?.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
                     preferences?.Save(options.PreferencesPath);
                 },
                 KeyboardBindingsSaved = () => preferences?.Save(options.PreferencesPath),
@@ -1407,6 +1432,8 @@ namespace Mag_ACClient
 
             var wasPortalVisible = inPortalSpace;
             inPortalSpace = teleportAnim.PortalSpaceVisible;
+            if (inPortalSpace != wasPortalVisible)
+                client?.Motion.SetDisabled(inPortalSpace);
             if (options.Verbose)
             {
                 if (inPortalSpace && dt > 0.0)
@@ -1516,6 +1543,7 @@ namespace Mag_ACClient
                 hud.Options.LoadPreferences(preferences);
                 hud.Keyboard.LoadFromPreferences(preferences);
                 ctx.ApplyPreferences(preferences);
+                client.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
             }
 
             DrainInboundMessages(ctx);
@@ -2841,8 +2869,18 @@ namespace Mag_ACClient
 
         private void OnHostPlayerInput(HostPlayerInput input)
         {
-            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld || !client.Motion.IsAvailable)
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld || client.Session.IsTeleporting || !client.Motion.IsAvailable)
+            {
+                if (hadHostFocus && client != null && client.Motion.IsAvailable)
+                {
+                    client.Motion.SetMouseLeft(false);
+                    client.Motion.SetMouseLook(false, MotionCommand.Invalid, 0f, false);
+                    client.Motion.LoseKeyboardFocus();
+                    ResetHostInputTracking();
+                    hadHostFocus = false;
+                }
                 return;
+            }
 
             if (!input.HasKeyboardFocus)
             {

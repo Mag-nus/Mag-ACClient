@@ -57,18 +57,31 @@ namespace Mag_ACClient.Assets
         public Vector3 LocalOrigin { get; set; }
         public bool HasLocalOrigin { get; set; }
         public Quaternion WorldOrientation { get; set; } = Quaternion.Identity;
-        public float Scale { get; set; } = 1f;
+        public float Scale
+        {
+            get => scale;
+            set
+            {
+                scale = value;
+                Sequencer.Hooks.BaseScale = value;
+            }
+        }
+        private float scale = 1f;
         public float Translucency { get; set; }
         public float LocalFadeAlpha { get; set; } = 1f;
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
+        public bool Hidden { get; set; }
         public bool NoDraw { get; set; }
+        public bool LightsEnabled { get; set; } = true;
         public bool IsLocalPlayer { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         public Action<uint, float, Vector3> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
         public bool IsCrossfading => crossfadeRemainingSeconds > 0.0;
-        public float EffectiveScale => Scale * Sequencer.Hooks.CurrentScale;
+        public float EffectiveScale => Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : scale;
+        public bool EffectiveNoDraw => Hidden || (Sequencer.Hooks.NoDrawOverride ?? NoDraw);
+        public bool EffectiveLightsEnabled => Sequencer.Hooks.LightsEnabledOverride ?? LightsEnabled;
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
         public uint[] CompositePalette => compositePalette;
@@ -258,6 +271,24 @@ namespace Mag_ACClient.Assets
             }
         }
 
+        public void ApplyPhysicsHook(AnimationHook hook)
+        {
+            if (hook == null)
+                return;
+
+            Sequencer.Hooks.Apply(hook);
+            OnAnimationHook(hook);
+        }
+
+        public bool PlayDefaultScript()
+        {
+            if (defaultScriptTableId != 0 && defaultPlayScript != PlayScript.Invalid)
+                return QueueScriptFromTable(defaultScriptTableId, defaultPlayScript, defaultScriptIntensity);
+            if (setup != null && setup.DefaultScript != 0)
+                return QueueScript(setup.DefaultScript);
+            return false;
+        }
+
         private void OnAnimationHook(AnimationHook hook)
         {
             switch (hook)
@@ -266,14 +297,20 @@ namespace Mag_ACClient.Assets
                     SoundTriggered?.Invoke(s.Id, 1f, WorldOrigin);
                     break;
                 case SoundTweakedHook st:
-                    // ACE.DatLoader unpacks Priority before Probability; retail stores Probability first.
-                    var prob = st.Priority > 0f && st.Priority <= 1f ? st.Priority : st.Probability;
-                    if (prob <= 0f || Random.Shared.NextDouble() < prob)
+                    // ACE.DatLoader unpacks retail Probability into Priority.
+                    var prob = st.Priority;
+                    if (prob > 0f && (prob >= 1f || Random.Shared.NextDouble() < prob))
                         SoundTriggered?.Invoke(st.SoundID, st.Volume, WorldOrigin);
                     break;
                 case SoundTableHook stb:
                     if (SoundTableId != 0)
                         SoundTableTriggered?.Invoke(SoundTableId, (Sound)stb.SoundType, WorldOrigin);
+                    break;
+                case DefaultScriptPartHook dsp:
+                    if (setup != null)
+                        foreach (var attached in Children)
+                            if (setup.HoldingLocations.TryGetValue((int)attached.Location, out var loc) && loc.PartId == dsp.PartIndex)
+                                attached.Child.PlayDefaultScript();
                     break;
                 case CreateParticleHook:
                 case DestroyParticleHook:
@@ -282,8 +319,8 @@ namespace Mag_ACClient.Assets
                     EnsureScriptRunner().ApplyHook(hook, Indoor, CellId);
                     break;
                 default:
-                    if (hook.HookType == AnimationHookType.DefaultScript && defaultScriptTableId != 0 && defaultPlayScript != PlayScript.Invalid)
-                        QueueScriptFromTable(defaultScriptTableId, defaultPlayScript, defaultScriptIntensity);
+                    if (hook.HookType == AnimationHookType.DefaultScript)
+                        PlayDefaultScript();
                     break;
             }
         }
@@ -303,7 +340,7 @@ namespace Mag_ACClient.Assets
         {
             var frames = Sequencer.GetCurrentFrames();
             var partFrame = frames != null && partIndex < frames.Count ? frames[partIndex] : null;
-            var effectiveScale = rootScale * Sequencer.Hooks.CurrentScale;
+            var effectiveScale = Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : rootScale;
             var rawOrigin = partFrame != null ? partFrame.Origin : Vector3.Zero;
             var localOrientation = partFrame != null ? partFrame.Orientation : Quaternion.Identity;
 
