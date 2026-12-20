@@ -6,6 +6,8 @@ using System.IO;
 using System.Text;
 
 using ACE.DatLoader;
+using ACE.DatLoader.Entity;
+using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
 
@@ -1710,5 +1712,1034 @@ namespace Mag_ACClient.UI
                     result.Add(Entries[i]);
             return result;
         }
+    }
+
+    public readonly record struct HudSalvageResultEntry(string MaterialName, double Workmanship, uint Units);
+
+    public sealed class HudSalvageState
+    {
+        public bool IsOpen { get; private set; }
+        public uint ToolId { get; private set; }
+        public string ToolName { get; private set; } = "Ust";
+        public List<HudItemEntry> Items { get; } = new List<HudItemEntry>();
+        public int ScrollOffset { get; set; }
+
+        public bool CanSalvage => IsOpen && ToolId != 0 && Items.Count > 0;
+
+        public void Open(uint toolId, string toolName = "Ust")
+        {
+            IsOpen = toolId != 0;
+            ToolId = toolId;
+            ToolName = string.IsNullOrWhiteSpace(toolName) ? "Ust" : toolName;
+            Items.Clear();
+            ScrollOffset = 0;
+        }
+
+        public void Close()
+        {
+            IsOpen = false;
+            ToolId = 0;
+            Items.Clear();
+            ScrollOffset = 0;
+        }
+
+        public bool AddItem(HudItemEntry item)
+        {
+            if (!IsOpen || item == null || item.ObjectId == 0)
+                return false;
+
+            for (var i = 0; i < Items.Count; i++)
+                if (Items[i].ObjectId == item.ObjectId)
+                    return false;
+
+            Items.Add(item);
+            return true;
+        }
+
+        public bool RemoveItem(uint objectId)
+        {
+            for (var i = 0; i < Items.Count; i++)
+                if (Items[i].ObjectId == objectId)
+                {
+                    Items.RemoveAt(i);
+                    if (ScrollOffset > 0 && ScrollOffset >= Items.Count)
+                        ScrollOffset = Math.Max(0, Items.Count - 1);
+                    return true;
+                }
+            return false;
+        }
+
+        public void ClearItems()
+        {
+            Items.Clear();
+            ScrollOffset = 0;
+        }
+
+        public bool Contains(uint objectId)
+        {
+            for (var i = 0; i < Items.Count; i++)
+                if (Items[i].ObjectId == objectId)
+                    return true;
+            return false;
+        }
+
+        public string FormatHeaderText() => Items.Count == 0
+            ? "Drag items into the window to salvage."
+            : $"Ready to salvage {Items.Count} {(Items.Count == 1 ? "item" : "items")}. Right-click an item to remove it.";
+
+        /// <summary>
+        /// Formats retail chat lines for a GameEventSalvageOperationsResult (0x02B4).
+        /// </summary>
+        public static List<string> FormatResultMessages(
+            string skillName,
+            IReadOnlyList<HudSalvageResultEntry> results,
+            IReadOnlyList<string> notSalvageableNames,
+            int augmentationBonus)
+        {
+            var lines = new List<string>();
+            if (results != null && results.Count > 0)
+            {
+                var parts = new List<string>(results.Count);
+                for (var i = 0; i < results.Count; i++)
+                {
+                    var r = results[i];
+                    parts.Add($"{r.Units.ToString(CultureInfo.InvariantCulture)} {r.MaterialName} (ws {r.Workmanship.ToString("F2", CultureInfo.InvariantCulture)})");
+                }
+                var joined = parts.Count == 1
+                    ? parts[0]
+                    : string.Join(", ", parts.GetRange(0, parts.Count - 1)) + " and " + parts[^1];
+                var skill = string.IsNullOrWhiteSpace(skillName) ? "Salvaging" : skillName;
+                var summary = $"You obtain {joined} using your knowledge of {skill}.";
+                if (augmentationBonus > 0)
+                    summary += $" Your augmentation has given you a return bonus of {augmentationBonus.ToString(CultureInfo.InvariantCulture)}%!";
+                lines.Add(summary);
+            }
+            else if (notSalvageableNames == null || notSalvageableNames.Count == 0)
+                lines.Add("Salvaging Failed!");
+
+            if (notSalvageableNames != null && notSalvageableNames.Count > 0)
+                lines.Add($"The following were not suitable for salvaging: {string.Join(", ", notSalvageableNames)}.");
+
+            return lines;
+        }
+    }
+
+    public readonly record struct HudHousePaymentEntry(int Amount, int Paid, uint ClassId, string Name, string PluralName)
+    {
+        public int Remaining => Math.Max(0, Amount - Paid);
+        public bool IsPaid => Paid >= Amount;
+
+        public string DisplayName(int quantity) =>
+            quantity == 1 ? Name : (string.IsNullOrEmpty(PluralName) ? Name : PluralName);
+
+        public string FormatRequired() =>
+            $"{Amount.ToString("N0", CultureInfo.InvariantCulture)} {DisplayName(Amount)}";
+
+        public string FormatProgress() =>
+            $"{Paid.ToString("N0", CultureInfo.InvariantCulture)} / {Amount.ToString("N0", CultureInfo.InvariantCulture)} {DisplayName(Amount)}";
+    }
+
+    public sealed class HudHouseState
+    {
+        public const uint HouseRentPeriodSeconds = 2_592_000u;     // 30 days (retail cottage/villa/mansion)
+        public const uint ApartmentRentPeriodSeconds = 7_776_000u; // 90 days (retail apartment)
+        public const uint HouseBuyCooldownSeconds = 2_592_000u;    // 30-day landscape purchase cooldown
+
+        public bool HasHouse { get; set; }
+        public int HouseTypeId { get; set; }
+        public uint BuyTime { get; set; }
+        public uint RentTime { get; set; }
+        public bool MaintenanceFree { get; set; }
+        public bool HasCoordinates { get; set; }
+        public double CoordX { get; set; }
+        public double CoordY { get; set; }
+        public uint PurchaseCooldownTimestamp { get; set; }
+        public List<HudHousePaymentEntry> BuyCosts { get; } = new List<HudHousePaymentEntry>();
+        public List<HudHousePaymentEntry> RentCosts { get; } = new List<HudHousePaymentEntry>();
+
+        public void Clear()
+        {
+            HasHouse = false;
+            HouseTypeId = 0;
+            BuyTime = 0;
+            RentTime = 0;
+            MaintenanceFree = false;
+            HasCoordinates = false;
+            CoordX = 0;
+            CoordY = 0;
+            BuyCosts.Clear();
+            RentCosts.Clear();
+        }
+
+        public static string FormatHouseTypeName(int houseTypeId) => houseTypeId switch
+        {
+            1 => "Cottage",
+            2 => "Villa",
+            3 => "Mansion",
+            4 => "Apartment",
+            _ => "Dwelling"
+        };
+
+        public List<string> BuildSummaryLines(long nowUnixSeconds)
+        {
+            var lines = new List<string>();
+            if (!HasHouse)
+            {
+                lines.Add("You do not currently own a house.");
+                AppendCooldownLine(lines, nowUnixSeconds);
+                lines.Add(string.Empty);
+                lines.Add("Housing commands:");
+                lines.Add("  /house recall  - Recall to your house");
+                lines.Add("  /house mansion - Recall to allegiance mansion");
+                lines.Add("  /house available <cottage|villa|mansion|apartment>");
+                return lines;
+            }
+
+            lines.Add($"Dwelling Type: {FormatHouseTypeName(HouseTypeId)}");
+            if (HouseTypeId == 4)
+                lines.Add("Location: Apartment");
+            else if (HasCoordinates)
+                lines.Add($"Location: {HudMapState.FormatCoordinates(CoordX, CoordY)}");
+
+            if (BuyTime > 0)
+                lines.Add($"Purchased: {FormatUnixDate(BuyTime)}");
+
+            var periodSeconds = HouseTypeId == 4 ? ApartmentRentPeriodSeconds : HouseRentPeriodSeconds;
+            var allPaid = true;
+            for (var i = 0; i < RentCosts.Count; i++)
+                if (!RentCosts[i].IsPaid)
+                    allPaid = false;
+
+            if (MaintenanceFree)
+                lines.Add("Maintenance: Free (no rent due this period)");
+            else
+                lines.Add(allPaid ? "Maintenance Status: Paid in full" : "Maintenance Status: Payment due");
+
+            // retail: gmHouseUI::DisplayRentTimes treats RentTime as the start of the current rent period.
+            if (RentTime > 0)
+            {
+                var currentPeriodEnd = (long)RentTime + periodSeconds;
+                var nextDue = (MaintenanceFree || allPaid) ? (long)RentTime + periodSeconds * 2L : currentPeriodEnd;
+                lines.Add($"Current Period Ends: {FormatUnixDate(currentPeriodEnd)}");
+                lines.Add($"Maintenance Next Due: {FormatUnixDate(nextDue)}");
+            }
+
+            if (BuyCosts.Count > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add("Purchase Cost:");
+                for (var i = 0; i < BuyCosts.Count; i++)
+                    lines.Add($"  {BuyCosts[i].FormatRequired()}");
+            }
+
+            if (RentCosts.Count > 0)
+            {
+                lines.Add(string.Empty);
+                lines.Add("Maintenance Payment:");
+                for (var i = 0; i < RentCosts.Count; i++)
+                    lines.Add($"  {RentCosts[i].FormatProgress()}");
+            }
+
+            AppendCooldownLine(lines, nowUnixSeconds);
+            return lines;
+        }
+
+        private void AppendCooldownLine(List<string> lines, long nowUnixSeconds)
+        {
+            if (PurchaseCooldownTimestamp == 0)
+                return;
+
+            var remaining = (long)PurchaseCooldownTimestamp + HouseBuyCooldownSeconds - nowUnixSeconds;
+            if (remaining <= 0)
+                return;
+
+            var days = remaining / 86400;
+            var hours = (remaining % 86400) / 3600;
+            var mins = (remaining % 3600) / 60;
+            lines.Add(string.Empty);
+            lines.Add($"Landscape purchase cooldown: {days.ToString(CultureInfo.InvariantCulture)}d {hours.ToString(CultureInfo.InvariantCulture)}h {mins.ToString(CultureInfo.InvariantCulture)}m");
+        }
+
+        private static string FormatUnixDate(long unixSeconds) =>
+            DateTimeOffset.FromUnixTimeSeconds(unixSeconds).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    }
+
+    public sealed class HudSlumlordState
+    {
+        public bool IsOpen { get; private set; }
+        public uint SlumlordId { get; private set; }
+        public uint DwellingId { get; private set; }
+        public uint OwnerId { get; private set; }
+        public string OwnerName { get; private set; } = string.Empty;
+        public int HouseTypeId { get; private set; }
+        public int MinLevel { get; private set; } = -1;
+        public int MaxLevel { get; private set; } = -1;
+        public int MinAllegianceRank { get; private set; } = -1;
+        public int MaxAllegianceRank { get; private set; } = -1;
+        public bool MaintenanceFree { get; private set; }
+        public int ActiveTab { get; set; } // 0 = Buy, 1 = Maintenance
+        public int BuyScrollOffset { get; set; }
+        public int RentScrollOffset { get; set; }
+
+        public List<HudHousePaymentEntry> BuyPayments { get; } = new List<HudHousePaymentEntry>();
+        public List<HudHousePaymentEntry> RentPayments { get; } = new List<HudHousePaymentEntry>();
+        public List<HudItemEntry> BuyStagedItems { get; } = new List<HudItemEntry>();
+        public List<HudItemEntry> RentStagedItems { get; } = new List<HudItemEntry>();
+
+        public bool IsOwned => OwnerId != 0;
+        public bool IsApartment => HouseTypeId == 4;
+
+        public void Open(
+            uint slumlordId,
+            uint dwellingId,
+            uint ownerId,
+            string ownerName,
+            int houseTypeId,
+            int minLevel,
+            int maxLevel,
+            int minAllegianceRank,
+            int maxAllegianceRank,
+            bool maintenanceFree,
+            IReadOnlyList<HudHousePaymentEntry> buyPayments,
+            IReadOnlyList<HudHousePaymentEntry> rentPayments)
+        {
+            IsOpen = slumlordId != 0;
+            SlumlordId = slumlordId;
+            DwellingId = dwellingId;
+            OwnerId = ownerId;
+            OwnerName = ownerName ?? string.Empty;
+            HouseTypeId = houseTypeId;
+            MinLevel = minLevel;
+            MaxLevel = maxLevel;
+            MinAllegianceRank = minAllegianceRank;
+            MaxAllegianceRank = maxAllegianceRank;
+            MaintenanceFree = maintenanceFree;
+            ActiveTab = ownerId == 0 ? 0 : 1;
+            BuyScrollOffset = 0;
+            RentScrollOffset = 0;
+
+            BuyPayments.Clear();
+            if (buyPayments != null)
+                BuyPayments.AddRange(buyPayments);
+            RentPayments.Clear();
+            if (rentPayments != null)
+                RentPayments.AddRange(rentPayments);
+
+            BuyStagedItems.Clear();
+            RentStagedItems.Clear();
+        }
+
+        public void Close()
+        {
+            IsOpen = false;
+            SlumlordId = 0;
+            BuyStagedItems.Clear();
+            RentStagedItems.Clear();
+            BuyScrollOffset = 0;
+            RentScrollOffset = 0;
+        }
+
+        public List<HudItemEntry> ActiveStagedItems => ActiveTab == 0 ? BuyStagedItems : RentStagedItems;
+
+        public bool ContainsStaged(uint objectId)
+        {
+            for (var i = 0; i < BuyStagedItems.Count; i++)
+                if (BuyStagedItems[i].ObjectId == objectId)
+                    return true;
+            for (var i = 0; i < RentStagedItems.Count; i++)
+                if (RentStagedItems[i].ObjectId == objectId)
+                    return true;
+            return false;
+        }
+
+        public bool TryStageItem(HudItemEntry item)
+        {
+            if (!IsOpen || item == null || item.ObjectId == 0 || ContainsStaged(item.ObjectId))
+                return false;
+
+            var payments = ActiveTab == 0 ? BuyPayments : RentPayments;
+            var staged = ActiveTab == 0 ? BuyStagedItems : RentStagedItems;
+            if (ActiveTab == 0 && IsOwned)
+                return false;
+            if (ActiveTab == 1 && (!IsOwned || MaintenanceFree))
+                return false;
+
+            var needed = GetRemainingNeedForClass(payments, staged, item.WeenieClassId);
+            if (needed <= 0)
+                return false;
+
+            staged.Add(item);
+            return true;
+        }
+
+        public bool RemoveStagedItem(uint objectId)
+        {
+            var staged = ActiveTab == 0 ? BuyStagedItems : RentStagedItems;
+            for (var i = 0; i < staged.Count; i++)
+                if (staged[i].ObjectId == objectId)
+                {
+                    staged.RemoveAt(i);
+                    return true;
+                }
+            return false;
+        }
+
+        public bool IsBuyEnabled()
+        {
+            if (!IsOpen || IsOwned)
+                return false;
+
+            for (var i = 0; i < BuyPayments.Count; i++)
+            {
+                var p = BuyPayments[i];
+                if (p.Remaining > 0 && GetStagedCountForClass(BuyStagedItems, p.ClassId) < p.Remaining)
+                    return false;
+            }
+            return true;
+        }
+
+        public bool IsRentEnabled()
+        {
+            if (!IsOpen || !IsOwned || MaintenanceFree || RentStagedItems.Count == 0)
+                return false;
+
+            for (var i = 0; i < RentPayments.Count; i++)
+            {
+                var p = RentPayments[i];
+                if (p.Remaining > 0 && GetStagedCountForClass(RentStagedItems, p.ClassId) > 0)
+                    return true;
+            }
+            return false;
+        }
+
+        public string FormatOwnerText() => IsOwned
+            ? $"Owner: {(string.IsNullOrWhiteSpace(OwnerName) ? "Unknown" : OwnerName)}"
+            : $"Unowned {HudHouseState.FormatHouseTypeName(HouseTypeId)}";
+
+        public string FormatRequirementsText(bool buyTab)
+        {
+            var payments = buyTab ? BuyPayments : RentPayments;
+            var staged = buyTab ? BuyStagedItems : RentStagedItems;
+            var parts = new List<string>();
+            if (buyTab)
+            {
+                if (MinLevel > 0)
+                    parts.Add($"Min Lvl {MinLevel.ToString(CultureInfo.InvariantCulture)}");
+                if (MaxLevel > 0)
+                    parts.Add($"Max Lvl {MaxLevel.ToString(CultureInfo.InvariantCulture)}");
+                if (MinAllegianceRank > 0)
+                    parts.Add($"Rank {MinAllegianceRank.ToString(CultureInfo.InvariantCulture)}+");
+            }
+            else if (MaintenanceFree)
+                return "Maintenance Free";
+
+            for (var i = 0; i < payments.Count; i++)
+            {
+                var p = payments[i];
+                var effectivePaid = Math.Min(p.Amount, p.Paid + GetStagedCountForClass(staged, p.ClassId));
+                parts.Add($"{effectivePaid.ToString("N0", CultureInfo.InvariantCulture)}/{p.Amount.ToString("N0", CultureInfo.InvariantCulture)} {p.DisplayName(p.Amount)}");
+            }
+            return parts.Count > 0 ? string.Join(" | ", parts) : (buyTab ? "No purchase cost" : "Paid in full");
+        }
+
+        private static int GetStagedCountForClass(List<HudItemEntry> staged, uint classId)
+        {
+            if (classId == 0)
+                return 0;
+
+            var total = 0;
+            for (var i = 0; i < staged.Count; i++)
+                if (staged[i].WeenieClassId == classId)
+                    total += Math.Max(1, staged[i].StackCount);
+            return total;
+        }
+
+        private static int GetRemainingNeedForClass(List<HudHousePaymentEntry> payments, List<HudItemEntry> staged, uint classId)
+        {
+            if (classId == 0)
+                return 0;
+
+            var remaining = 0;
+            for (var i = 0; i < payments.Count; i++)
+                if (payments[i].ClassId == classId)
+                    remaining += payments[i].Remaining;
+
+            return Math.Max(0, remaining - GetStagedCountForClass(staged, classId));
+        }
+    }
+
+    public readonly record struct HudBarberFinishData(
+        uint BasePaletteId,
+        uint HeadObjectId,
+        uint HairTextureId,
+        uint DefaultHairTextureId,
+        uint EyesTextureId,
+        uint DefaultEyesTextureId,
+        uint NoseTextureId,
+        uint DefaultNoseTextureId,
+        uint MouthTextureId,
+        uint DefaultMouthTextureId,
+        uint SkinPaletteId,
+        uint HairPaletteId,
+        uint EyesPaletteId,
+        uint SetupId,
+        uint Option1,
+        uint Option2);
+
+    public sealed class HudBarberState
+    {
+        public const int CategoryHair = 0;
+        public const int CategoryEyes = 1;
+        public const int CategoryNose = 2;
+        public const int CategoryMouth = 3;
+        public const int CategorySkin = 4;
+
+        private const uint UndeadMaleSkeleton = 0x02001A9Cu;
+        private const uint UndeadMaleSkeletonNoFlame = 0x02001A9Eu;
+        private const uint UndeadMaleZombie = 0x02001A9Du;
+        private const uint UndeadMaleZombieNoFlame = 0x02001A96u;
+        private const uint UndeadFemaleSkeleton = 0x02001AA0u;
+        private const uint UndeadFemaleSkeletonNoFlame = 0x02001A9Fu;
+        private const uint UndeadFemaleZombie = 0x02001AA1u;
+        private const uint UndeadFemaleZombieNoFlame = 0x02001AA2u;
+        private const uint UmbraenMaleCrown = 0x0200196Fu;
+        private const uint UmbraenMaleNoCrown = 0x02001A5Fu;
+        private const uint UmbraenFemaleCrown = 0x02001970u;
+        private const uint UmbraenFemaleNoCrown = 0x02001A5Eu;
+        private const uint PenumbraenMaleCrown = 0x0200196Eu;
+        private const uint PenumbraenMaleNoCrown = 0x02001A5Du;
+        private const uint PenumbraenFemaleCrown = 0x0200196Du;
+        private const uint PenumbraenFemaleNoCrown = 0x02001A5Cu;
+
+        private HudBarberFinishData initial;
+        private SexCG sexData;
+        private Func<uint, PaletteSet> loadPaletteSet;
+
+        public bool IsOpen { get; private set; }
+        public uint HeritageGroup { get; private set; }
+        public uint Gender { get; private set; }
+        public int ActiveCategory { get; set; } = CategoryHair;
+        public int HairIndex { get; private set; }
+        public int EyesIndex { get; private set; }
+        public int NoseIndex { get; private set; }
+        public int MouthIndex { get; private set; }
+        public int HairColorIndex { get; private set; }
+        public int EyeColorIndex { get; private set; }
+        public double HairShade { get; private set; } = 0.5;
+        public double SkinShade { get; private set; } = 0.5;
+        public bool Option1 { get; private set; }
+        public float HeadingDegrees { get; set; } = 180f;
+        public int AppearanceVersion { get; private set; }
+
+        public bool IsGearKnight => HeritageGroup == 6u;
+        public bool IsOlthoi => HeritageGroup == 12u || HeritageGroup == 13u;
+        public bool ShowNoseAndMouth => !IsGearKnight && !IsOlthoi;
+        public bool ShowEyesArrows => !IsGearKnight && !IsOlthoi;
+
+        public bool SupportsOption1 => HeritageGroup == 9u || HeritageGroup == 11u || HeritageGroup == 5u || HeritageGroup == 10u;
+
+        public string Option1Label => HeritageGroup switch
+        {
+            9u => "Earthbound",
+            11u => "Suppress Flame",
+            5u or 10u => "Suppress Crown",
+            _ => string.Empty
+        };
+
+        public int ActiveColorCount => ActiveCategory switch
+        {
+            CategoryHair => Math.Min(9, sexData?.HairColorList.Count ?? 0),
+            CategoryEyes => Math.Min(9, sexData?.EyeColorList.Count ?? 0),
+            _ => 0
+        };
+
+        public int ActiveColorIndex => ActiveCategory switch
+        {
+            CategoryHair => HairColorIndex,
+            CategoryEyes => EyeColorIndex,
+            _ => -1
+        };
+
+        public bool ShowShadeSlider => ActiveCategory == CategoryHair || ActiveCategory == CategoryNose || ActiveCategory == CategoryMouth || ActiveCategory == CategorySkin;
+
+        public double ActiveShade => ActiveCategory == CategoryHair ? HairShade : SkinShade;
+
+        public UiColor GetSwatchColor(int spotIndex)
+        {
+            if (sexData == null || spotIndex < 0)
+                return UiColor.Transparent;
+
+            var paletteId = 0u;
+            if (ActiveCategory == CategoryHair && spotIndex < sexData.HairColorList.Count)
+                paletteId = sexData.HairColorList[spotIndex];
+            else if (ActiveCategory == CategoryEyes && spotIndex < sexData.EyeColorList.Count)
+                paletteId = sexData.EyeColorList[spotIndex];
+
+            if (paletteId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
+                return UiColor.Transparent;
+
+            if ((paletteId >> 24) == 0x0Fu)
+            {
+                var set = loadPaletteSet(paletteId);
+                if (set?.PaletteList == null || set.PaletteList.Count == 0)
+                    return UiColor.Transparent;
+                paletteId = set.PaletteList[set.PaletteList.Count / 2];
+            }
+
+            if ((paletteId >> 24) != 0x04u || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
+                return UiColor.Transparent;
+
+            var pal = DatManager.PortalDat.ReadFromDat<Palette>(paletteId);
+            if (pal?.Colors == null || pal.Colors.Count == 0)
+                return UiColor.Transparent;
+
+            // Hair subpalettes occupy 0xC0..0xFF and eye subpalettes occupy 0x100..0x13F (iris at 0x108) inside 2048-entry palettes.
+            var sampleIdx = ActiveCategory == CategoryHair
+                ? (pal.Colors.Count > 0xE0 ? 0xE0 : pal.Colors.Count / 2)
+                : (pal.Colors.Count > 0x108 ? 0x108 : pal.Colors.Count / 2);
+            var sample = pal.Colors[sampleIdx];
+            return new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
+        }
+
+        public void Open(
+            HudBarberFinishData startData,
+            uint heritageGroup,
+            uint gender,
+            CharGen charGen = null,
+            Func<uint, PaletteSet> paletteSetLoader = null)
+        {
+            initial = startData;
+            HeritageGroup = heritageGroup;
+            Gender = gender;
+            ActiveCategory = CategoryHair;
+            HeadingDegrees = 180f;
+            loadPaletteSet = paletteSetLoader ?? DefaultLoadPaletteSet;
+
+            sexData = null;
+            var cg = charGen ?? DatManager.PortalDat?.CharGen;
+            if (cg != null && cg.HeritageGroups.TryGetValue(heritageGroup, out var hg))
+            {
+                if (!hg.Genders.TryGetValue((int)gender, out sexData))
+                    foreach (var kv in hg.Genders)
+                    {
+                        sexData = kv.Value;
+                        break;
+                    }
+            }
+
+            Option1 = InferInitialOption1(startData, heritageGroup);
+            HairIndex = FindHairIndex(startData);
+            var isBald = sexData != null && HairIndex >= 0 && HairIndex < sexData.HairStyleList.Count && sexData.HairStyleList[HairIndex].Bald;
+            EyesIndex = FindEyesIndex(startData, isBald);
+            NoseIndex = FindFaceIndex(sexData?.NoseStripList, startData.NoseTextureId);
+            MouthIndex = FindFaceIndex(sexData?.MouthStripList, startData.MouthTextureId);
+            (HairColorIndex, HairShade) = FindPaletteInSetList(sexData?.HairColorList, startData.HairPaletteId);
+            EyeColorIndex = FindDirectPaletteIndex(sexData?.EyeColorList, startData.EyesPaletteId);
+            SkinShade = sexData != null ? FindShadeInPaletteSet(sexData.SkinPalSet, startData.SkinPaletteId) : 0.5;
+
+            IsOpen = true;
+            AppearanceVersion++;
+        }
+
+        public void Close()
+        {
+            IsOpen = false;
+        }
+
+        public void CycleCategory(int category, int delta)
+        {
+            if (!IsOpen || sexData == null || delta == 0)
+                return;
+
+            ActiveCategory = category;
+            switch (category)
+            {
+                case CategoryHair:
+                    if (sexData.HairStyleList.Count > 0)
+                        HairIndex = WrapIndex(HairIndex + delta, sexData.HairStyleList.Count);
+                    break;
+                case CategoryEyes:
+                    if (ShowEyesArrows && sexData.EyeStripList.Count > 0)
+                        EyesIndex = WrapIndex(EyesIndex + delta, sexData.EyeStripList.Count);
+                    break;
+                case CategoryNose:
+                    if (ShowNoseAndMouth && sexData.NoseStripList.Count > 0)
+                        NoseIndex = WrapIndex(NoseIndex + delta, sexData.NoseStripList.Count);
+                    break;
+                case CategoryMouth:
+                    if (ShowNoseAndMouth && sexData.MouthStripList.Count > 0)
+                        MouthIndex = WrapIndex(MouthIndex + delta, sexData.MouthStripList.Count);
+                    break;
+                case CategorySkin:
+                    return;
+            }
+            AppearanceVersion++;
+        }
+
+        public void SelectColorSpot(int spotIndex)
+        {
+            if (!IsOpen || sexData == null || spotIndex < 0)
+                return;
+
+            if (ActiveCategory == CategoryHair && spotIndex < sexData.HairColorList.Count)
+            {
+                HairColorIndex = spotIndex;
+                AppearanceVersion++;
+            }
+            else if (ActiveCategory == CategoryEyes && spotIndex < sexData.EyeColorList.Count)
+            {
+                EyeColorIndex = spotIndex;
+                AppearanceVersion++;
+            }
+        }
+
+        public void SetShade(double shade)
+        {
+            if (!IsOpen)
+                return;
+
+            var clamped = Math.Clamp(shade, 0.0, 1.0);
+            if (ActiveCategory == CategoryHair)
+            {
+                HairShade = clamped;
+                AppearanceVersion++;
+            }
+            else if (ActiveCategory == CategorySkin || ActiveCategory == CategoryNose || ActiveCategory == CategoryMouth)
+            {
+                SkinShade = clamped;
+                AppearanceVersion++;
+            }
+        }
+
+        public void ToggleOption1()
+        {
+            if (!IsOpen || !SupportsOption1)
+                return;
+
+            Option1 = !Option1;
+            AppearanceVersion++;
+        }
+
+        public HudBarberFinishData BuildFinishData()
+        {
+            if (sexData == null)
+                return initial with { Option1 = Option1 ? 1u : 0u, Option2 = 0u };
+
+            var hairIdx = (uint)Math.Clamp(HairIndex, 0, Math.Max(0, sexData.HairStyleList.Count - 1));
+            var chosenHair = HairIndex >= 0 && HairIndex < sexData.HairStyleList.Count ? sexData.HairStyleList[HairIndex] : null;
+            var isBald = chosenHair?.Bald ?? false;
+            var setupId = ResolveSetupId(chosenHair);
+            var useSkeletonStrip = IsUndeadSkeletonSetup(setupId);
+
+            var basePalette = sexData.BasePalette != 0 ? sexData.BasePalette : initial.BasePaletteId;
+            uint headObj;
+            uint hairTex;
+            uint defHairTex;
+            if (IsGearKnight)
+            {
+                headObj = 0u;
+                hairTex = 0u;
+                defHairTex = 0u;
+            }
+            else if (IsOlthoi)
+            {
+                headObj = chosenHair != null && chosenHair.ObjDesc.AnimPartChanges.Count > 0
+                    ? chosenHair.ObjDesc.AnimPartChanges[0].PartID
+                    : initial.HeadObjectId;
+                hairTex = 0u;
+                defHairTex = 0u;
+            }
+            else
+            {
+                headObj = sexData.GetHeadObject(hairIdx) ?? initial.HeadObjectId;
+                hairTex = sexData.GetHairTexture(hairIdx) ?? 0u;
+                defHairTex = sexData.GetDefaultHairTexture(hairIdx) ?? 0u;
+            }
+
+            var eyeOd = EyesIndex >= 0 && EyesIndex < sexData.EyeStripList.Count
+                ? (isBald ? sexData.EyeStripList[EyesIndex].ObjDescBald : sexData.EyeStripList[EyesIndex].ObjDesc)
+                : null;
+            var eyesTex = GetStripTexture(eyeOd, useSkeletonStrip, oldTexture: false, initial.EyesTextureId);
+            var defEyesTex = GetStripTexture(eyeOd, useSkeletonStrip, oldTexture: true, initial.DefaultEyesTextureId);
+
+            var noseIdx = ShowNoseAndMouth ? NoseIndex : 0;
+            var noseOd = noseIdx >= 0 && noseIdx < sexData.NoseStripList.Count ? sexData.NoseStripList[noseIdx].ObjDesc : null;
+            var noseTex = GetStripTexture(noseOd, useSkeletonStrip, oldTexture: false, initial.NoseTextureId);
+            var defNoseTex = GetStripTexture(noseOd, useSkeletonStrip, oldTexture: true, initial.DefaultNoseTextureId);
+
+            var mouthIdx = ShowNoseAndMouth ? MouthIndex : 0;
+            var mouthOd = mouthIdx >= 0 && mouthIdx < sexData.MouthStripList.Count ? sexData.MouthStripList[mouthIdx].ObjDesc : null;
+            var mouthTex = GetStripTexture(mouthOd, useSkeletonStrip, oldTexture: false, initial.MouthTextureId);
+            var defMouthTex = GetStripTexture(mouthOd, useSkeletonStrip, oldTexture: true, initial.DefaultMouthTextureId);
+
+            var skinPal = ResolvePaletteFromSet(sexData.SkinPalSet, SkinShade);
+            if (skinPal == 0)
+                skinPal = initial.SkinPaletteId;
+
+            var hairPal = HairColorIndex >= 0 && HairColorIndex < sexData.HairColorList.Count
+                ? ResolvePaletteFromSet(sexData.HairColorList[HairColorIndex], HairShade)
+                : initial.HairPaletteId;
+            if (hairPal == 0)
+                hairPal = initial.HairPaletteId;
+
+            var eyesPal = EyeColorIndex >= 0 && EyeColorIndex < sexData.EyeColorList.Count && sexData.EyeColorList[EyeColorIndex] != 0
+                ? sexData.EyeColorList[EyeColorIndex]
+                : initial.EyesPaletteId;
+
+            var option1Wire = HeritageGroup == 9u && Option1 ? 1u : 0u;
+
+            return new HudBarberFinishData(
+                basePalette,
+                headObj,
+                hairTex,
+                defHairTex,
+                eyesTex,
+                defEyesTex,
+                noseTex,
+                defNoseTex,
+                mouthTex,
+                defMouthTex,
+                skinPal,
+                hairPal,
+                eyesPal,
+                setupId,
+                option1Wire,
+                0u);
+        }
+
+        public (uint SetupId, AppearanceSpec Appearance) BuildPreviewSpec()
+        {
+            var finish = BuildFinishData();
+            if (sexData == null)
+                return (finish.SetupId, AppearanceSpec.Empty);
+
+            var subPalettes = new List<SubPaletteSpec>();
+            var textureSwaps = new List<TextureSwapSpec>();
+            var partSwaps = new List<PartSwapSpec>();
+
+            CharGenModel.MergeObjDesc(sexData.BaseObjDesc, subPalettes, textureSwaps, partSwaps);
+            var chosenHair = HairIndex >= 0 && HairIndex < sexData.HairStyleList.Count ? sexData.HairStyleList[HairIndex] : null;
+            var isBald = chosenHair?.Bald ?? false;
+            if (chosenHair != null)
+                CharGenModel.MergeObjDesc(chosenHair.ObjDesc, subPalettes, textureSwaps, partSwaps);
+
+            if (EyesIndex >= 0 && EyesIndex < sexData.EyeStripList.Count)
+                CharGenModel.MergeObjDesc(isBald ? sexData.EyeStripList[EyesIndex].ObjDescBald : sexData.EyeStripList[EyesIndex].ObjDesc, subPalettes, textureSwaps, partSwaps);
+            if (ShowNoseAndMouth && NoseIndex >= 0 && NoseIndex < sexData.NoseStripList.Count)
+                CharGenModel.MergeObjDesc(sexData.NoseStripList[NoseIndex].ObjDesc, subPalettes, textureSwaps, partSwaps);
+            if (ShowNoseAndMouth && MouthIndex >= 0 && MouthIndex < sexData.MouthStripList.Count)
+                CharGenModel.MergeObjDesc(sexData.MouthStripList[MouthIndex].ObjDesc, subPalettes, textureSwaps, partSwaps);
+
+            if (finish.SkinPaletteId != 0)
+                subPalettes.Add(new SubPaletteSpec(finish.SkinPaletteId, 0x00, 0xC0));
+            if (finish.HairPaletteId != 0)
+                subPalettes.Add(new SubPaletteSpec(finish.HairPaletteId, 0xC0, 0x40));
+            if (finish.EyesPaletteId != 0)
+                subPalettes.Add(new SubPaletteSpec(finish.EyesPaletteId, 0x100, 0x40));
+
+            var spec = new AppearanceSpec
+            {
+                PaletteId = finish.BasePaletteId,
+                SubPalettes = subPalettes,
+                TextureSwaps = textureSwaps,
+                PartSwaps = partSwaps
+            };
+            return (finish.SetupId, spec);
+        }
+
+        private uint ResolveSetupId(HairStyleCG chosenHair)
+        {
+            var baseSetup = chosenHair != null && chosenHair.AlternateSetup != 0
+                ? chosenHair.AlternateSetup
+                : (sexData.SetupID != 0 ? sexData.SetupID : initial.SetupId);
+
+            if (HeritageGroup == 11u) // Undead NoFlame toggle (non-zombie setups map to Skeleton/SkeletonNoFlame)
+            {
+                if (baseSetup == UndeadMaleZombie || baseSetup == UndeadMaleZombieNoFlame)
+                    return Option1 ? UndeadMaleZombieNoFlame : UndeadMaleZombie;
+                if (baseSetup == UndeadFemaleZombie || baseSetup == UndeadFemaleZombieNoFlame)
+                    return Option1 ? UndeadFemaleZombieNoFlame : UndeadFemaleZombie;
+                if (Gender == 1u)
+                    return Option1 ? UndeadMaleSkeletonNoFlame : UndeadMaleSkeleton;
+                return Option1 ? UndeadFemaleSkeletonNoFlame : UndeadFemaleSkeleton;
+            }
+            else if (HeritageGroup == 5u) // Umbraen NoCrown toggle
+            {
+                if (Gender == 1u)
+                    return Option1 ? UmbraenMaleNoCrown : UmbraenMaleCrown;
+                return Option1 ? UmbraenFemaleNoCrown : UmbraenFemaleCrown;
+            }
+            else if (HeritageGroup == 10u) // Penumbraen NoCrown toggle
+            {
+                if (Gender == 1u)
+                    return Option1 ? PenumbraenMaleNoCrown : PenumbraenMaleCrown;
+                return Option1 ? PenumbraenFemaleNoCrown : PenumbraenFemaleCrown;
+            }
+
+            return baseSetup;
+        }
+
+        private static bool InferInitialOption1(HudBarberFinishData startData, uint heritageGroup)
+        {
+            if (heritageGroup == 9u)
+                return startData.Option1 != 0;
+            if (heritageGroup == 11u)
+                return startData.SetupId == UndeadMaleSkeletonNoFlame
+                    || startData.SetupId == UndeadMaleZombieNoFlame
+                    || startData.SetupId == UndeadFemaleSkeletonNoFlame
+                    || startData.SetupId == UndeadFemaleZombieNoFlame;
+            if (heritageGroup == 5u)
+                return startData.SetupId == UmbraenMaleNoCrown || startData.SetupId == UmbraenFemaleNoCrown;
+            if (heritageGroup == 10u)
+                return startData.SetupId == PenumbraenMaleNoCrown || startData.SetupId == PenumbraenFemaleNoCrown;
+            return false;
+        }
+
+        private int FindHairIndex(HudBarberFinishData startData)
+        {
+            if (sexData == null || sexData.HairStyleList.Count == 0)
+                return 0;
+
+            if (startData.HeadObjectId != 0)
+            {
+                for (var i = 0; i < sexData.HairStyleList.Count; i++)
+                {
+                    var hs = sexData.HairStyleList[i];
+                    var hasHead = false;
+                    for (var p = 0; p < hs.ObjDesc.AnimPartChanges.Count; p++)
+                        if (hs.ObjDesc.AnimPartChanges[p].PartID == startData.HeadObjectId)
+                            hasHead = true;
+                    var tex = sexData.GetHairTexture((uint)i) ?? 0u;
+                    if (hasHead && (tex == startData.HairTextureId || startData.HairTextureId == 0))
+                        return i;
+                }
+                for (var i = 0; i < sexData.HairStyleList.Count; i++)
+                {
+                    var hs = sexData.HairStyleList[i];
+                    for (var p = 0; p < hs.ObjDesc.AnimPartChanges.Count; p++)
+                        if (hs.ObjDesc.AnimPartChanges[p].PartID == startData.HeadObjectId)
+                            return i;
+                }
+            }
+
+            if (startData.HairTextureId != 0)
+                for (var i = 0; i < sexData.HairStyleList.Count; i++)
+                    if ((sexData.GetHairTexture((uint)i) ?? 0u) == startData.HairTextureId)
+                        return i;
+
+            for (var i = 0; i < sexData.HairStyleList.Count; i++)
+                if (!sexData.HairStyleList[i].Bald)
+                    return i;
+
+            return 0;
+        }
+
+        private bool IsUndeadSkeletonSetup(uint setupId) =>
+            HeritageGroup == 11u
+            && setupId != UndeadMaleZombie
+            && setupId != UndeadMaleZombieNoFlame
+            && setupId != UndeadFemaleZombie
+            && setupId != UndeadFemaleZombieNoFlame;
+
+        private static uint GetStripTexture(ObjDesc od, bool useSkeletonIndex, bool oldTexture, uint fallback)
+        {
+            if (od == null || od.TextureChanges.Count == 0)
+                return fallback;
+
+            var idx = useSkeletonIndex && od.TextureChanges.Count > 1 ? 1 : 0;
+            return oldTexture ? od.TextureChanges[idx].OldTexture : od.TextureChanges[idx].NewTexture;
+        }
+
+        private int FindEyesIndex(HudBarberFinishData startData, bool isBald)
+        {
+            if (sexData == null || sexData.EyeStripList.Count == 0)
+                return 0;
+
+            var useSkeleton = IsUndeadSkeletonSetup(startData.SetupId);
+            for (var i = 0; i < sexData.EyeStripList.Count; i++)
+            {
+                var od = isBald ? sexData.EyeStripList[i].ObjDescBald : sexData.EyeStripList[i].ObjDesc;
+                if (GetStripTexture(od, useSkeleton, oldTexture: false, 0u) == startData.EyesTextureId)
+                    return i;
+            }
+            for (var i = 0; i < sexData.EyeStripList.Count; i++)
+            {
+                var od = isBald ? sexData.EyeStripList[i].ObjDescBald : sexData.EyeStripList[i].ObjDesc;
+                foreach (var tc in od.TextureChanges)
+                    if (tc.NewTexture == startData.EyesTextureId)
+                        return i;
+            }
+            return 0;
+        }
+
+        private static int FindFaceIndex(List<FaceStripCG> strips, uint textureId)
+        {
+            if (strips == null || strips.Count == 0)
+                return 0;
+
+            for (var i = 0; i < strips.Count; i++)
+                foreach (var tc in strips[i].ObjDesc.TextureChanges)
+                    if (tc.NewTexture == textureId)
+                        return i;
+            return 0;
+        }
+
+        private (int Index, double Shade) FindPaletteInSetList(List<uint> palSetIds, uint paletteId)
+        {
+            if (palSetIds == null || palSetIds.Count == 0 || paletteId == 0)
+                return (0, 0.5);
+
+            for (var i = 0; i < palSetIds.Count; i++)
+            {
+                var set = loadPaletteSet(palSetIds[i]);
+                if (set == null || set.PaletteList.Count == 0)
+                    continue;
+                var idx = set.PaletteList.IndexOf(paletteId);
+                if (idx >= 0)
+                {
+                    var shade = set.PaletteList.Count > 1 ? idx / (double)(set.PaletteList.Count - 1) : 0.5;
+                    return (i, shade);
+                }
+            }
+            return (0, 0.5);
+        }
+
+        private static int FindDirectPaletteIndex(List<uint> paletteIds, uint paletteId)
+        {
+            if (paletteIds == null || paletteIds.Count == 0 || paletteId == 0)
+                return 0;
+
+            var idx = paletteIds.IndexOf(paletteId);
+            return idx >= 0 ? idx : 0;
+        }
+
+        private double FindShadeInPaletteSet(uint palSetId, uint paletteId)
+        {
+            if (palSetId == 0 || paletteId == 0)
+                return 0.5;
+
+            var set = loadPaletteSet(palSetId);
+            if (set == null || set.PaletteList.Count == 0)
+                return 0.5;
+
+            var idx = set.PaletteList.IndexOf(paletteId);
+            if (idx < 0)
+                return 0.5;
+
+            return set.PaletteList.Count > 1 ? idx / (double)(set.PaletteList.Count - 1) : 0.5;
+        }
+
+        private uint ResolvePaletteFromSet(uint paletteSetId, double shade)
+        {
+            if (paletteSetId == 0)
+                return 0u;
+            var set = loadPaletteSet(paletteSetId);
+            return set != null ? set.GetPaletteID(Math.Clamp(shade, 0.0, 1.0)) : 0u;
+        }
+
+        private static PaletteSet DefaultLoadPaletteSet(uint id) =>
+            id != 0 ? DatManager.PortalDat?.ReadFromDat<PaletteSet>(id) : null;
+
+        private static int WrapIndex(int value, int count) => ((value % count) + count) % count;
     }
 }

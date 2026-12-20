@@ -146,6 +146,10 @@ namespace Mag_ACClient
         private long lastSocialCharacterVersion = -1;
         private uint lastSocialTargetId;
         private long lastContractCharacterVersion = -1;
+        private long lastSalvageResultVersion;
+        private long lastHouseProfileVersion;
+        private long lastHouseTransactionVersion;
+        private long lastBarberVersion;
         private double lastContractSyncTime = -10.0;
         private double lastMapSyncTime = -10.0;
         private Vector3 lastFootstepOrigin;
@@ -661,6 +665,10 @@ namespace Mag_ACClient
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
             lastContractCharacterVersion = -1;
+            lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
+            lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
+            lastHouseTransactionVersion = client?.Character.HouseTransactionVersion ?? 0;
+            lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;
             hasFootstepOrigin = false;
@@ -783,6 +791,10 @@ namespace Mag_ACClient
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
             lastContractCharacterVersion = -1;
+            lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
+            lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
+            lastHouseTransactionVersion = client?.Character.HouseTransactionVersion ?? 0;
+            lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;
             hasFootstepOrigin = false;
@@ -1170,6 +1182,49 @@ namespace Mag_ACClient
                     client.Trade.AddItem(payload.Item.ObjectId, (uint)Math.Max(0, slot));
                 }
             };
+            controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
+            controller.SalvageRequested = (toolId, items) =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld && toolId != 0 && items.Count > 0)
+                    client.CreateTinkeringTool(toolId, items);
+            };
+            controller.HouseTabOpened = () =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.QueryHouse();
+            };
+            controller.ItemDroppedOnSlumlord = OnItemDroppedOnSlumlord;
+            controller.SlumlordBuyRequested = (slumlordId, items) =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.BuyHouse(slumlordId, items);
+            };
+            controller.SlumlordRentRequested = (slumlordId, items) =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld && items.Count > 0)
+                    client.RentHouse(slumlordId, items);
+            };
+            controller.BarberApplied = finish =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.FinishBarber(new GameActionFinishBarber(
+                        finish.BasePaletteId,
+                        finish.HeadObjectId,
+                        finish.HairTextureId,
+                        finish.DefaultHairTextureId,
+                        finish.EyesTextureId,
+                        finish.DefaultEyesTextureId,
+                        finish.NoseTextureId,
+                        finish.DefaultNoseTextureId,
+                        finish.MouthTextureId,
+                        finish.DefaultMouthTextureId,
+                        finish.SkinPaletteId,
+                        finish.HairPaletteId,
+                        finish.EyesPaletteId,
+                        finish.SetupId,
+                        finish.Option1,
+                        finish.Option2));
+            };
             controller.Chat.ExpandReplyLocally = false;
             controller.ChatSubmitted = line =>
             {
@@ -1258,6 +1313,9 @@ namespace Mag_ACClient
                     }
                     controller.AddChatMessage("Usage: @filter <0-4> <ChannelName>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                     return true;
+
+                case "house":
+                    return HandleHouseSlashCommand(controller, parts);
 
                 default:
                     return false;
@@ -2183,14 +2241,41 @@ namespace Mag_ACClient
                 SyncContractsState();
             }
 
+            SyncSalvageHousingAndBarber(playerOrigin);
             SyncPaperdollPreview(ctx, player);
         }
 
         private void SyncPaperdollPreview(TerrainViewerContext ctx, KnownObject player)
         {
-            if (inPortalSpace
-                || player == null
-                || !hud.IsPaperdollViewportActive
+            if (inPortalSpace || player == null)
+            {
+                ctx.SetCharacterPreview(default);
+                return;
+            }
+
+            if (hud.IsBarberViewportActive)
+            {
+                var (barberSetupId, barberAppearance) = hud.Barber.BuildPreviewSpec();
+                if (barberSetupId != 0)
+                {
+                    var barberHeritage = hud.Barber.HeritageGroup;
+                    ctx.SetCharacterPreview(new CharacterPreviewState(
+                        Visible: true,
+                        Viewport: hud.BarberViewportRect,
+                        SetupId: barberSetupId,
+                        BackgroundSetupId: 0,
+                        AppearanceVersion: hud.Barber.AppearanceVersion,
+                        Appearance: barberAppearance,
+                        HeadingDegrees: hud.Barber.HeadingDegrees,
+                        CameraPosition: CharGenController.GetPreviewCameraPosition(barberHeritage, faceZoom: true),
+                        IsOlthoi: hud.Barber.IsOlthoi,
+                        InlineElementId: HudController.BarberViewportElementId,
+                        MotionTableId: player.Physics.MotionTableId ?? 0));
+                    return;
+                }
+            }
+
+            if (!hud.IsPaperdollViewportActive
                 || !bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
                 || playerVisual.SetupId == 0)
             {
@@ -3216,6 +3301,11 @@ namespace Mag_ACClient
                     }
                     break;
 
+                case RetailUseAction.Salvage:
+                    if (client.Objects.TryGet(objectId, out var ustObj) && hud != null)
+                        hud.OpenSalvagePanel(objectId, ustObj.Name);
+                    break;
+
                 case RetailUseAction.Use:
                     WatchUseTask(client.ItemUse.UseAsync(objectId, shutdownCts.Token));
                     break;
@@ -4022,6 +4112,12 @@ namespace Mag_ACClient
             if (string.IsNullOrWhiteSpace(rawText))
                 return "Do you accept?";
 
+            if (type == ConfirmationType.CraftInteraction)
+            {
+                var trimmed = rawText.Trim();
+                return trimmed.EndsWith("?", StringComparison.Ordinal) ? trimmed : trimmed + " Continue?";
+            }
+
             if (rawText.Contains(' '))
                 return rawText;
 
@@ -4826,6 +4922,468 @@ namespace Mag_ACClient
             }
             else
                 map.HasHousePosition = false;
+
+            SyncHousePanelState();
+        }
+
+        private void SyncHousePanelState()
+        {
+            if (hud == null || client == null)
+                return;
+
+            hud.CurrentUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var h = hud.House;
+            h.PurchaseCooldownTimestamp = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.HousePurchaseTimestamp) ?? 0);
+
+            if (client.Character.House is HouseData data)
+            {
+                h.HasHouse = true;
+                h.HouseTypeId = (int)data.Type;
+                h.BuyTime = data.BuyTime;
+                h.RentTime = data.RentTime;
+                h.MaintenanceFree = data.MaintenanceFree;
+                if (data.Type != HouseType.Apartment && data.Position.Cell != 0 && HudMapState.TryCellIdToCoords(data.Position.Cell, out var hx, out var hy))
+                {
+                    h.HasCoordinates = true;
+                    h.CoordX = hx;
+                    h.CoordY = hy;
+                }
+                else
+                    h.HasCoordinates = false;
+
+                h.BuyCosts.Clear();
+                if (data.Buy != null)
+                    for (var i = 0; i < data.Buy.Count; i++)
+                    {
+                        var p = data.Buy[i];
+                        h.BuyCosts.Add(new HudHousePaymentEntry(p.Amount, p.Paid, p.ClassId, p.Name ?? string.Empty, p.PluralName ?? string.Empty));
+                    }
+
+                h.RentCosts.Clear();
+                if (data.Rent != null)
+                    for (var i = 0; i < data.Rent.Count; i++)
+                    {
+                        var p = data.Rent[i];
+                        h.RentCosts.Add(new HudHousePaymentEntry(p.Amount, p.Paid, p.ClassId, p.Name ?? string.Empty, p.PluralName ?? string.Empty));
+                    }
+            }
+            else
+                h.Clear();
+        }
+
+        private void SyncSalvageHousingAndBarber(Vector3 playerOrigin)
+        {
+            if (hud == null || client == null)
+                return;
+
+            var ch = client.Character;
+
+            // Remove salvaged or moved items no longer owned by the player.
+            if (hud.Salvage.IsOpen)
+            {
+                if (!IsObjectOwnedByPlayer(hud.Salvage.ToolId))
+                    hud.CloseSalvagePanel();
+                else
+                    for (var i = hud.Salvage.Items.Count - 1; i >= 0; i--)
+                        if (!IsObjectOwnedByPlayer(hud.Salvage.Items[i].ObjectId))
+                            hud.Salvage.RemoveItem(hud.Salvage.Items[i].ObjectId);
+            }
+
+            var salvageVer = ch.SalvageResultVersion;
+            if (salvageVer != lastSalvageResultVersion)
+            {
+                lastSalvageResultVersion = salvageVer;
+                if (ch.LastSalvageResult is GameEventSalvageOperationsResult sr)
+                {
+                    var entries = new List<HudSalvageResultEntry>(sr.Results?.Count ?? 0);
+                    if (sr.Results != null)
+                        for (var i = 0; i < sr.Results.Count; i++)
+                        {
+                            var r = sr.Results[i];
+                            entries.Add(new HudSalvageResultEntry(FormatEnumLabel(r.Material.ToString()), r.Workmanship, r.Units));
+                        }
+
+                    var notSalv = new List<string>(sr.NotSalvageable?.Count ?? 0);
+                    if (sr.NotSalvageable != null)
+                        for (var i = 0; i < sr.NotSalvageable.Count; i++)
+                        {
+                            var name = client.Objects.TryGet(sr.NotSalvageable[i], out var obj) && !string.IsNullOrWhiteSpace(obj.Name)
+                                ? obj.Name
+                                : "item";
+                            notSalv.Add(name);
+                        }
+
+                    var lines = HudSalvageState.FormatResultMessages(FormatEnumLabel(sr.SkillUsed.ToString()), entries, notSalv, sr.AugmentationBonus);
+                    var color = ChatManager.GetChannelColor(ChatMessageType.Salvaging);
+                    for (var i = 0; i < lines.Count; i++)
+                        hud.AddChatMessage(lines[i], color, ChatMessageType.Salvaging);
+                }
+            }
+
+            var profileVer = ch.HouseProfileVersion;
+            if (profileVer != lastHouseProfileVersion)
+            {
+                lastHouseProfileVersion = profileVer;
+                if (ch.ActiveHouseProfile is GameEventHouseProfile hp)
+                {
+                    var buy = new List<HudHousePaymentEntry>(hp.Profile.Buy?.Count ?? 0);
+                    if (hp.Profile.Buy != null)
+                        for (var i = 0; i < hp.Profile.Buy.Count; i++)
+                        {
+                            var p = hp.Profile.Buy[i];
+                            buy.Add(new HudHousePaymentEntry(p.Amount, p.Paid, p.ClassId, p.Name ?? string.Empty, p.PluralName ?? string.Empty));
+                        }
+
+                    var rent = new List<HudHousePaymentEntry>(hp.Profile.Rent?.Count ?? 0);
+                    if (hp.Profile.Rent != null)
+                        for (var i = 0; i < hp.Profile.Rent.Count; i++)
+                        {
+                            var p = hp.Profile.Rent[i];
+                            rent.Add(new HudHousePaymentEntry(p.Amount, p.Paid, p.ClassId, p.Name ?? string.Empty, p.PluralName ?? string.Empty));
+                        }
+
+                    hud.CloseSalvagePanel();
+                    hud.Slumlord.Open(
+                        hp.SlumlordId,
+                        hp.Profile.DwellingId,
+                        hp.Profile.OwnerId,
+                        hp.Profile.OwnerName,
+                        (int)hp.Profile.Type,
+                        hp.Profile.MinLevel,
+                        hp.Profile.MaxLevel,
+                        hp.Profile.MinAllegianceRank,
+                        hp.Profile.MaxAllegianceRank,
+                        hp.Profile.MaintenanceFree,
+                        buy,
+                        rent);
+                }
+            }
+
+            var txVer = ch.HouseTransactionVersion;
+            if (txVer != lastHouseTransactionVersion)
+            {
+                lastHouseTransactionVersion = txVer;
+                if (hud.Slumlord.IsOpen && hud.Slumlord.SlumlordId != 0)
+                    client.QuerySlumlord(hud.Slumlord.SlumlordId);
+                client.QueryHouse();
+            }
+
+            // Retail gmSlumlordUI auto-closes once the player moves more than 9.0 meters from the slumlord.
+            if (hud.Slumlord.IsOpen)
+            {
+                if (!client.Objects.TryGet(hud.Slumlord.SlumlordId, out var lordObj) || !lordObj.Position.IsInWorld)
+                    hud.CloseSlumlordPanel();
+                else if (Vector3.Distance(playerOrigin, KnownObjectBridge.ToWorldOrigin(lordObj.Position)) > 9.0f)
+                    hud.CloseSlumlordPanel();
+                else
+                {
+                    for (var i = hud.Slumlord.BuyStagedItems.Count - 1; i >= 0; i--)
+                        if (!IsObjectOwnedByPlayer(hud.Slumlord.BuyStagedItems[i].ObjectId))
+                            hud.Slumlord.BuyStagedItems.RemoveAt(i);
+                    for (var i = hud.Slumlord.RentStagedItems.Count - 1; i >= 0; i--)
+                        if (!IsObjectOwnedByPlayer(hud.Slumlord.RentStagedItems[i].ObjectId))
+                            hud.Slumlord.RentStagedItems.RemoveAt(i);
+                }
+            }
+
+            var barberVer = ch.BarberVersion;
+            if (barberVer != lastBarberVersion)
+            {
+                lastBarberVersion = barberVer;
+                if (ch.ActiveBarber is GameEventStartBarber b)
+                {
+                    var heritage = (uint)Math.Max(1, ch.GetInt(PropertyInt.HeritageGroup) ?? 1);
+                    var gender = (uint)Math.Max(1, ch.GetInt(PropertyInt.Gender) ?? 1);
+                    var headObj = b.HeadObject;
+                    if (headObj == 0 && bridge.TryGetVisual(client.Objects.PlayerId, out var playerVis) && playerVis.Appearance.PartSwaps != null)
+                        for (var i = 0; i < playerVis.Appearance.PartSwaps.Count; i++)
+                            if (playerVis.Appearance.PartSwaps[i].PartIndex == 0x10)
+                            {
+                                headObj = playerVis.Appearance.PartSwaps[i].PartId;
+                                break;
+                            }
+                    hud.Barber.Open(
+                        new HudBarberFinishData(
+                            b.BasePalette,
+                            headObj,
+                            b.HairTexture,
+                            b.DefaultHairTexture,
+                            b.EyesTexture,
+                            b.DefaultEyesTexture,
+                            b.NoseTexture,
+                            b.DefaultNoseTexture,
+                            b.MouthTexture,
+                            b.DefaultMouthTexture,
+                            b.SkinPalette,
+                            b.HairPalette,
+                            b.EyesPalette,
+                            b.SetupId,
+                            (uint)Math.Max(0, b.Option1),
+                            (uint)Math.Max(0, b.Option2)),
+                        heritage,
+                        gender);
+                }
+            }
+        }
+
+        private void OnItemDroppedOnSalvage(HudItemDragPayload payload)
+        {
+            if (client == null || hud == null || !hud.Salvage.IsOpen)
+                return;
+
+            var objectId = payload.Item.ObjectId;
+            if (!IsObjectOwnedByPlayer(objectId) || !client.Objects.TryGet(objectId, out var obj))
+            {
+                EnqueueFeedback("You must own that item to salvage it.");
+                return;
+            }
+
+            if (ObjectTable.IsContainerObject(obj))
+            {
+                var added = StageSalvageContainerRecursive(objectId);
+                if (added == 0)
+                    EnqueueFeedback($"No salvageable items found in {obj.Name}.");
+                return;
+            }
+
+            if (!TryStageSalvageObject(obj, out var reason) && !string.IsNullOrEmpty(reason))
+                EnqueueFeedback(reason);
+        }
+
+        private int StageSalvageContainerRecursive(uint containerId)
+        {
+            var added = 0;
+            foreach (var child in client.Objects.GetContainerItems(containerId))
+                if (ObjectTable.IsContainerObject(child))
+                    added += StageSalvageContainerRecursive(child.Id);
+                else if (TryStageSalvageObject(child, out _))
+                    added++;
+            return added;
+        }
+
+        private bool TryStageSalvageObject(KnownObject obj, out string refusal)
+        {
+            refusal = null;
+            if (obj == null || hud == null || !hud.Salvage.IsOpen)
+                return false;
+
+            if (obj.Id == hud.Salvage.ToolId)
+            {
+                refusal = "You cannot salvage the salvaging tool itself.";
+                return false;
+            }
+            if (hud.Salvage.Contains(obj.Id))
+                return false;
+
+            var w = obj.Weenie;
+            if (w.ObjectFlags.HasFlag(ObjectDescriptionFlag.Retained))
+            {
+                refusal = $"The {obj.Name} is retained and cannot be salvaged.";
+                return false;
+            }
+            if (!w.Material.HasValue || w.Material.Value == MaterialType.Unknown)
+            {
+                refusal = $"The {obj.Name} has no salvageable material.";
+                return false;
+            }
+            if (w.Structure.HasValue && w.Structure.Value >= 100)
+            {
+                refusal = $"The {obj.Name} is already full salvage.";
+                return false;
+            }
+
+            var allowMultiple = client.Character.HasOption(CharacterOptions2.SalvageMultiple);
+            if (!allowMultiple && hud.Salvage.Items.Count > 0
+                && client.Objects.TryGet(hud.Salvage.Items[0].ObjectId, out var first)
+                && first.Weenie.Material != w.Material)
+            {
+                refusal = "Enable Salvage Multiple Materials in Character Options to salvage mixed materials at once.";
+                return false;
+            }
+
+            return hud.Salvage.AddItem(ToHudItemEntry(obj, selected: false));
+        }
+
+        private void OnItemDroppedOnSlumlord(HudItemDragPayload payload)
+        {
+            if (client == null || hud == null || !hud.Slumlord.IsOpen)
+                return;
+
+            var objectId = payload.Item.ObjectId;
+            if (!IsObjectOwnedByPlayer(objectId) || !client.Objects.TryGet(objectId, out var obj))
+            {
+                EnqueueFeedback("You must own that item to pay for housing.");
+                return;
+            }
+
+            if (ObjectTable.IsContainerObject(obj))
+            {
+                var added = StageSlumlordContainerRecursive(objectId);
+                if (added == 0)
+                    EnqueueFeedback($"No required payment items found in {obj.Name}.");
+                return;
+            }
+
+            if (!hud.Slumlord.TryStageItem(ToHudItemEntry(obj, selected: false)))
+                EnqueueFeedback($"The {obj.Name} is not required for this payment.");
+        }
+
+        private int StageSlumlordContainerRecursive(uint containerId)
+        {
+            var added = 0;
+            foreach (var child in client.Objects.GetContainerItems(containerId))
+                if (ObjectTable.IsContainerObject(child))
+                    added += StageSlumlordContainerRecursive(child.Id);
+                else if (hud.Slumlord.TryStageItem(ToHudItemEntry(child, selected: false)))
+                    added++;
+            return added;
+        }
+
+        private bool HandleHouseSlashCommand(HudController controller, string[] parts)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            var sub = parts.Length >= 2 ? parts[1].ToLowerInvariant() : "query";
+            switch (sub)
+            {
+                case "query":
+                    client.QueryHouse();
+                    return true;
+                case "recall":
+                    client.TeleToHouse();
+                    return true;
+                case "mansion":
+                case "mansion_recall":
+                case "alleg_recall":
+                    client.TeleToMansion();
+                    return true;
+                case "open":
+                    client.SetOpenHouseStatus(true);
+                    return true;
+                case "close":
+                    client.SetOpenHouseStatus(false);
+                    return true;
+                case "hooks":
+                    if (parts.Length >= 3 && (parts[2].Equals("on", StringComparison.OrdinalIgnoreCase) || parts[2].Equals("off", StringComparison.OrdinalIgnoreCase)))
+                        client.SetHouseHooksVisibility(parts[2].Equals("on", StringComparison.OrdinalIgnoreCase));
+                    else
+                        controller.AddChatMessage("Usage: /house hooks <on|off>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "abandon":
+                    controller.ShowLocalConfirmation("Are you sure you want to abandon your house?", accepted =>
+                    {
+                        if (!accepted)
+                            return;
+                        controller.ShowLocalConfirmation("Abandoning your house is permanent and forfeits all rent paid. Abandon house?", confirmed =>
+                        {
+                            if (confirmed)
+                                client?.AbandonHouse();
+                        });
+                    });
+                    return true;
+                case "boot_all":
+                    client.BootAllHouseGuests();
+                    return true;
+                case "boot":
+                    if (parts.Length >= 3 && parts[2].Equals("-all", StringComparison.OrdinalIgnoreCase))
+                        client.BootAllHouseGuests();
+                    else if (parts.Length >= 3)
+                        client.BootHouseGuest(string.Join(' ', parts, 2, parts.Length - 2));
+                    else
+                        controller.AddChatMessage("Usage: /house boot <-all|player>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "guest":
+                    if (parts.Length >= 3)
+                    {
+                        var action = parts[2].ToLowerInvariant();
+                        var target = parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty;
+                        if (action == "add" && !string.IsNullOrWhiteSpace(target))
+                            client.AddHouseGuest(target);
+                        else if (action == "remove" && !string.IsNullOrWhiteSpace(target))
+                            client.RemoveHouseGuest(target);
+                        else if (action == "clear" || action == "remove_all")
+                            client.RemoveAllHouseGuests();
+                        else if (action == "add_allegiance")
+                            client.ModifyAllegianceHouseGuestPermission(true);
+                        else if (action == "remove_allegiance")
+                            client.ModifyAllegianceHouseGuestPermission(false);
+                        else if (action == "list")
+                            client.RequestHouseGuestList();
+                        else
+                            controller.AddChatMessage("Usage: /house guest <add|remove|remove_all|add_allegiance|remove_allegiance|list> [player]", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    }
+                    else
+                        client.RequestHouseGuestList();
+                    return true;
+                case "storage":
+                    if (parts.Length >= 3)
+                    {
+                        var action = parts[2].ToLowerInvariant();
+                        var target = parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty;
+                        if (action == "add" && !string.IsNullOrWhiteSpace(target))
+                            client.ChangeHouseStoragePermission(target, true);
+                        else if (action == "remove" && !string.IsNullOrWhiteSpace(target))
+                            client.ChangeHouseStoragePermission(target, false);
+                        else if (action == "addall" || action == "add_all")
+                            client.AddAllHouseStoragePermission();
+                        else if (action == "removeall" || action == "remove_all")
+                            client.RemoveAllHouseStoragePermission();
+                        else if (action == "add_allegiance")
+                            client.ModifyAllegianceHouseStoragePermission(true);
+                        else if (action == "remove_allegiance")
+                            client.ModifyAllegianceHouseStoragePermission(false);
+                        else
+                            controller.AddChatMessage("Usage: /house storage <add|remove|add_all|remove_all|add_allegiance|remove_allegiance> [player]", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    }
+                    else
+                        controller.AddChatMessage("Usage: /house storage <add|remove|add_all|remove_all|add_allegiance|remove_allegiance> [player]", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "allegiance":
+                    if (parts.Length >= 4)
+                    {
+                        var scope = parts[2].ToLowerInvariant();
+                        var enable = parts[3].Equals("on", StringComparison.OrdinalIgnoreCase) || parts[3].Equals("add", StringComparison.OrdinalIgnoreCase);
+                        if (scope == "guest")
+                            client.ModifyAllegianceHouseGuestPermission(enable);
+                        else if (scope == "storage")
+                            client.ModifyAllegianceHouseStoragePermission(enable);
+                        else
+                            controller.AddChatMessage("Usage: /house allegiance <guest|storage> <on|off>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    }
+                    else
+                        controller.AddChatMessage("Usage: /house allegiance <guest|storage> <on|off>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                case "available":
+                    var houseType = parts.Length >= 3 ? parts[2].ToLowerInvariant() switch
+                    {
+                        "cottage" => HouseType.Cottage,
+                        "villa" => HouseType.Villa,
+                        "mansion" => HouseType.Mansion,
+                        "apartment" => HouseType.Apartment,
+                        _ => HouseType.Cottage
+                    } : HouseType.Cottage;
+                    client.ListAvailableHouses(houseType);
+                    return true;
+                default:
+                    controller.AddChatMessage("Usage: /house <query|recall|mansion_recall|open|close|hooks|abandon|boot|guest|storage|available>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+            }
+        }
+
+        private static string FormatEnumLabel(string raw)
+        {
+            if (string.IsNullOrEmpty(raw))
+                return string.Empty;
+            var sb = new System.Text.StringBuilder(raw.Length + 4);
+            for (var i = 0; i < raw.Length; i++)
+            {
+                var c = raw[i];
+                if (i > 0 && char.IsUpper(c) && !char.IsUpper(raw[i - 1]))
+                    sb.Append(' ');
+                sb.Append(c);
+            }
+            return sb.ToString();
         }
 
         private void SyncContractsState()

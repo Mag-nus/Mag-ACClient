@@ -1243,7 +1243,7 @@ namespace Mag_ACClient.UI
             subPalettes.Add(spec);
         }
 
-        private static void MergeObjDesc(
+        internal static void MergeObjDesc(
             ObjDesc od,
             List<SubPaletteSpec> subPalettes,
             List<TextureSwapSpec> textureSwaps,
