@@ -1541,7 +1541,8 @@ void main()
                 FogColor = Vector3.Zero
             };
 
-            var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, headingDegrees * (MathF.PI / 180f));
+            // Retail Frame::set_heading uses clockwise-from-North heading: positive heading rotates CW from above (-angle around +Z).
+            var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -headingDegrees * (MathF.PI / 180f));
             Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>());
             gl.Enable(EnableCap.DepthTest);
             gl.Enable(EnableCap.CullFace);

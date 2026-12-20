@@ -28,7 +28,9 @@ namespace Mag_ACClient.UI
         Vector3 CameraPosition,
         bool IsOlthoi,
         uint InlineElementId = 0,
-        uint MotionTableId = 0);
+        uint MotionTableId = 0,
+        uint AnimationId = 0,
+        float AnimationFps = 0f);
 
     /// <summary>
     /// 6-page End-of-Retail Character Creation wizard backed by retail layout <c>0x21000038</c> (Heritage, Profession,
@@ -202,6 +204,12 @@ namespace Mag_ACClient.UI
         private const float TurntableDegreesPerSecond = 120f; // Retail 3.0s per full revolution.
         private const float ZoomLerpDurationSeconds = 0.6f;
         private const int MaxCharacterNameLength = 32;
+        private const uint MasterDidMapperId = 0x25000000u;
+        private const uint UiAssetMapperEnum = 7u;
+        private const uint CharGenStillAnimEnum = 0x10000005u;
+        private const uint CharGenLoopAnimEnum = 0x10000006u;
+        private const uint CharGenOlthoiSoldierAnimEnum = 0x10000011u;
+        private const uint CharGenOlthoiSpitterAnimEnum = 0x10000013u;
 
         private enum AppearanceCategory
         {
@@ -280,8 +288,8 @@ namespace Mag_ACClient.UI
         private UiElement pressedBtnEl;
         private CharGenAttr? draggingAttrSlider;
         private bool draggingShadeSlider;
-        private bool holdingRotateCw;
-        private bool holdingRotateCcw;
+        private int rotateDirection; // Retail gmCGAppearancePage::Rotate toggle: 0 = stopped, +1 = 0x10000323 CW, -1 = 0x10000324 CCW.
+        private readonly Dictionary<uint, uint> charGenAnimCache = new Dictionary<uint, uint>();
         private bool showHelp;
 
         private int designWidth = 800;
@@ -401,6 +409,8 @@ namespace Mag_ACClient.UI
 
             CurrentPage = page;
             summaryNameFocused = false;
+            if (page != CharGenPage.Appearance)
+                rotateDirection = 0;
             if (page == CharGenPage.Summary)
                 Model.FitTemplateToCharacter();
         }
@@ -463,10 +473,8 @@ namespace Mag_ACClient.UI
 
             root?.UpdateAnimations(dt);
 
-            if (holdingRotateCw)
-                headingDegrees = (headingDegrees + TurntableDegreesPerSecond * (float)dt) % 360f;
-            if (holdingRotateCcw)
-                headingDegrees = (headingDegrees - TurntableDegreesPerSecond * (float)dt + 360f) % 360f;
+            if (rotateDirection != 0 && CurrentPage == CharGenPage.Appearance)
+                headingDegrees = (headingDegrees + rotateDirection * TurntableDegreesPerSecond * (float)dt + 360f) % 360f;
 
             var targetZoom = CurrentPage == CharGenPage.Appearance && zoomedIn ? 1f : 0f;
             if (MathF.Abs(zoomFactor - targetZoom) > 1e-4f)
@@ -516,22 +524,62 @@ namespace Mag_ACClient.UI
             if (!showPreview)
                 return default;
 
-            var (setupId, bgSetupId, spec) = Model.BuildAppearanceSpec();
+            var isFacePose = CurrentPage == CharGenPage.Appearance && zoomedIn;
+            var (setupId, bgSetupId, spec) = Model.BuildAppearanceSpec(hideHeadgear: isFacePose);
             var bodyCam = GetPreviewCameraPosition(Model.HeritageGroup, faceZoom: false);
             var faceCam = GetPreviewCameraPosition(Model.HeritageGroup, faceZoom: true);
             var effectiveZoom = CurrentPage == CharGenPage.Appearance ? zoomFactor : 0f;
             var camPos = Vector3.Lerp(bodyCam, faceCam, Math.Clamp(effectiveZoom, 0f, 1f));
+            var (animId, animFps) = ResolvePreviewAnimation(isFacePose);
+            var previewVersion = (Model.AppearanceVersion << 1) | (isFacePose ? 1 : 0);
             return new CharacterPreviewState(
                 Visible: true,
                 Viewport: rect,
                 SetupId: setupId,
                 BackgroundSetupId: bgSetupId,
-                AppearanceVersion: Model.AppearanceVersion,
+                AppearanceVersion: previewVersion,
                 Appearance: spec,
                 HeadingDegrees: headingDegrees,
                 CameraPosition: camPos,
                 IsOlthoi: Model.IsOlthoi,
-                InlineElementId: inlineId);
+                InlineElementId: inlineId,
+                AnimationId: animId,
+                AnimationFps: animFps);
+        }
+
+        // Retail gmCG3DView::Initialize / StartAnimation / StopAnimation: MasterDidMapper[7] resolves 0x10000005 (still, 0 FPS in Face mode) and 0x10000006 (30 FPS loop in Clothes/Summary), with HG12/13 overrides.
+        private (uint AnimId, float Fps) ResolvePreviewAnimation(bool isFacePose)
+        {
+            uint enumId;
+            if (Model.HeritageGroup == CharGenModel.HeritageOlthoi)
+                enumId = CharGenOlthoiSoldierAnimEnum;
+            else if (Model.HeritageGroup == CharGenModel.HeritageOlthoiAcid)
+                enumId = CharGenOlthoiSpitterAnimEnum;
+            else
+                enumId = isFacePose ? CharGenStillAnimEnum : CharGenLoopAnimEnum;
+
+            var animId = ResolveUiAssetDid(enumId);
+            var fps = isFacePose ? 0f : 30f;
+            return (animId, fps);
+        }
+
+        private uint ResolveUiAssetDid(uint enumId)
+        {
+            if (charGenAnimCache.TryGetValue(enumId, out var cached))
+                return cached;
+
+            var resolved = 0u;
+            if (DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
+            {
+                var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
+                if (master.ClientEnumToID.TryGetValue(UiAssetMapperEnum, out var uiAssetId) && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
+                {
+                    var uiAsset = DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId);
+                    uiAsset.ClientEnumToID.TryGetValue(enumId, out resolved);
+                }
+            }
+            charGenAnimCache[enumId] = resolved;
+            return resolved;
         }
 
         private void RegisterRetailButton(UiElement el, Action onClick)
@@ -694,8 +742,9 @@ namespace Mag_ACClient.UI
                 });
                 RegisterRetailButton(appZoomInBtnEl, () => zoomedIn = true);
                 RegisterRetailButton(appZoomOutBtnEl, () => zoomedIn = false);
-                RegisterRetailButton(appRotateCwBtnEl, () => headingDegrees = (headingDegrees + 20f) % 360f);
-                RegisterRetailButton(appRotateCcwBtnEl, () => headingDegrees = (headingDegrees - 20f + 360f) % 360f);
+                // Retail gmCGAppearancePage::Rotate toggles continuous 120 deg/s rotation (+1 CW for 0x10000323, -1 CCW for 0x10000324).
+                RegisterRetailButton(appRotateCwBtnEl, () => rotateDirection = rotateDirection == 1 ? 0 : 1);
+                RegisterRetailButton(appRotateCcwBtnEl, () => rotateDirection = rotateDirection == -1 ? 0 : -1);
 
                 BindAppearanceSpinner(appFacePanelEl, 0x100003AFu, AppearanceCategory.Hair, () => Model.SetHairStyle(Model.HairStyle - 1), () => Model.SetHairStyle(Model.HairStyle + 1));
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B0u, AppearanceCategory.Eyes, () => Model.SetEyesStrip(Model.EyesStrip - 1), () => Model.SetEyesStrip(Model.EyesStrip + 1));
@@ -1166,11 +1215,12 @@ namespace Mag_ACClient.UI
                 return $"Level: {level}   Train Cost: {tCost}   Specialize Cost: {sCost}";
             }
 
+            // Retail gmCGSkillsPage::ShowSkillsText: single newline between description, bonus (two spaces), and Formula.
             var text = sb.Description.Trim();
             if (level == SkillAdvancementClass.Specialized)
-                text += "\n\nSpecialized Bonus: +10";
+                text += "\nSpecialization Bonus  +10";
             else if (level == SkillAdvancementClass.Trained)
-                text += "\n\nTrained Bonus: +5";
+                text += "\nTraining Bonus  +5";
 
             var formula = FormatSkillFormula(sb.Formula);
             if (!string.IsNullOrEmpty(formula))
@@ -1184,13 +1234,22 @@ namespace Mag_ACClient.UI
                 return string.Empty;
 
             var a1 = ((PropertyAttribute)f.Attr1).ToString();
-            var term1 = f.X > 1 ? $"{f.X} * {a1}" : a1;
+            var term1 = f.X > 1 ? $"({f.X} x {a1})" : a1;
+            string body;
             if (f.Attr2 == 0)
-                return f.Z == 1 ? term1 : $"{term1} / {f.Z}";
+                body = term1;
+            else
+            {
+                var a2 = ((PropertyAttribute)f.Attr2).ToString();
+                var term2 = f.Y > 1 ? $"({f.Y} x {a2})" : a2;
+                body = $"({term1} + {term2})";
+            }
 
-            var a2 = ((PropertyAttribute)f.Attr2).ToString();
-            var term2 = f.Y > 1 ? $"{f.Y} * {a2}" : a2;
-            return f.Z == 1 ? $"{term1} + {term2}" : $"({term1} + {term2}) / {f.Z}";
+            if (f.Z != 1)
+                body += $" / {f.Z}";
+            if (f.W != 0)
+                body += $" +{f.W}";
+            return body;
         }
 
         private void SyncRetailAppearancePage()
@@ -1251,8 +1310,8 @@ namespace Mag_ACClient.UI
             if (appShadeSliderEl != null)
                 appShadeSliderEl.Visible = activeAppearanceCategory != AppearanceCategory.Eyes;
 
-            appRotateCwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCwBtnEl, pressedBtnEl == appRotateCwBtnEl || holdingRotateCw);
-            appRotateCcwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCcwBtnEl, pressedBtnEl == appRotateCcwBtnEl || holdingRotateCcw);
+            appRotateCwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCwBtnEl, pressedBtnEl == appRotateCwBtnEl, selected: rotateDirection == 1);
+            appRotateCcwBtnEl?.SyncButtonState(true, hoveredBtnEl == appRotateCcwBtnEl, pressedBtnEl == appRotateCcwBtnEl, selected: rotateDirection == -1);
             appZoomInBtnEl?.SyncButtonState(!zoomedIn, hoveredBtnEl == appZoomInBtnEl, pressedBtnEl == appZoomInBtnEl, selected: zoomedIn);
             appZoomOutBtnEl?.SyncButtonState(zoomedIn, hoveredBtnEl == appZoomOutBtnEl, pressedBtnEl == appZoomOutBtnEl, selected: !zoomedIn);
         }
@@ -1437,8 +1496,6 @@ namespace Mag_ACClient.UI
 
                 var skillId = item.SkillId;
                 var isSelected = selectedSkillId == skillId;
-                if (isSelected)
-                    list.AddSolid(new UiRect(rowRect.X, rowRect.Y + 1, rowRect.Width, SkillRowHeight - 2), new UiColor(72, 58, 34, 190), clip);
                 var rowClip = rowRect.Intersect(clip);
                 if (!rowClip.IsEmpty)
                     regions.Add(new ClickRegion(rowClip, () => selectedSkillId = skillId));
@@ -1447,7 +1504,8 @@ namespace Mag_ACClient.UI
 
                 var level = Model.GetSkillLevel(skillId);
                 var (tCost, sCost) = Model.GetSkillCosts(skillId);
-                var rowColor = isSelected ? new UiColor(255, 232, 160, 255) : retailGrey;
+                // Retail selected skill row turns text pure white with no background fill bar; unselected rows stay #A3A3A3 grey.
+                var rowColor = isSelected ? UiColor.White : retailGrey;
                 font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 37, textY, 200, rowColor, null, clip, oneLine: true);
                 font?.EmitText(list, Model.ComputeSkillScore(skillId).ToString(), rowRect.X + 255, textY, 34, rowColor, null, clip, oneLine: true);
 
@@ -2112,10 +2170,6 @@ namespace Mag_ACClient.UI
 
                     pressedBtnEl = btn;
                     hoveredBtnEl = btn;
-                    if (btn == appRotateCwBtnEl)
-                        holdingRotateCw = true;
-                    else if (btn == appRotateCcwBtnEl)
-                        holdingRotateCcw = true;
 
                     foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
                         UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
@@ -2139,7 +2193,7 @@ namespace Mag_ACClient.UI
 
             if (draggingTurntable)
             {
-                headingDegrees = (dragStartHeading + (x - dragStartX) * 0.75f) % 360f;
+                headingDegrees = (dragStartHeading - (x - dragStartX) * 0.75f) % 360f;
                 if (headingDegrees < 0f)
                     headingDegrees += 360f;
                 return;
@@ -2190,9 +2244,6 @@ namespace Mag_ACClient.UI
             draggingShadeSlider = false;
             draggingTextScrollEl = null;
             draggingListScroll = 0;
-            var wasHoldingRotate = holdingRotateCw || holdingRotateCcw;
-            holdingRotateCw = false;
-            holdingRotateCcw = false;
 
             if (HasActiveModal)
             {
@@ -2202,7 +2253,7 @@ namespace Mag_ACClient.UI
 
             var released = pressedBtnEl;
             pressedBtnEl = null;
-            if (released != null && released.Enabled && !wasHoldingRotate && FindRetailButtonAt(lastMouseX, lastMouseY) == released)
+            if (released != null && released.Enabled && FindRetailButtonAt(lastMouseX, lastMouseY) == released)
                 released.Clicked?.Invoke(released);
         }
 

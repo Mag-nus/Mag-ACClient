@@ -463,6 +463,8 @@ void main()
         private AnimatedObject previewBackground;
         private uint previewCharacterSetupId;
         private uint previewCharacterMotionTableId;
+        private uint previewAnimationId;
+        private float previewAnimationFps = -1f;
         private int previewAppearanceVersion = -1;
         private uint previewBackgroundSetupId;
         private Matrix4x4 lastView = Matrix4x4.Identity;
@@ -1414,6 +1416,8 @@ void main()
                 previewCharacterSetupId = preview.SetupId;
                 previewCharacterMotionTableId = preview.MotionTableId;
                 previewAppearanceVersion = preview.AppearanceVersion;
+                previewAnimationId = 0;
+                previewAnimationFps = -1f;
                 previewCharacter = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
                     ? new AnimatedObject(preview.SetupId, preview.MotionTableId, appearance: preview.Appearance) { IsLocalPlayer = true }
                     : null;
@@ -1422,6 +1426,21 @@ void main()
             {
                 previewAppearanceVersion = preview.AppearanceVersion;
                 previewCharacter.SetAppearance(preview.Appearance);
+            }
+
+            if (previewCharacter != null && (preview.AnimationId != previewAnimationId || MathF.Abs(preview.AnimationFps - previewAnimationFps) > 1e-3f))
+            {
+                previewAnimationId = preview.AnimationId;
+                previewAnimationFps = preview.AnimationFps;
+                if (preview.AnimationId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.AnimationId))
+                {
+                    var anim = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Animation>(preview.AnimationId);
+                    if (anim.PartFrames.Count > 0)
+                    {
+                        previewCharacter.Sequencer.Clear();
+                        previewCharacter.Sequencer.Append(new AnimSequenceNode(preview.AnimationId, anim.PartFrames, anim.PosFrames, 0, -1, preview.AnimationFps, cyclic: preview.AnimationFps > 0f));
+                    }
+                }
             }
 
             if (preview.BackgroundSetupId != previewBackgroundSetupId)

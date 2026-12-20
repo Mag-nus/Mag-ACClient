@@ -1117,7 +1117,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Resolves the active character SetupModel, environment background SetupModel, and full ObjDesc AppearanceSpec matching retail CharGen preview composition.
         /// </summary>
-        public (uint SetupId, uint BackgroundSetupId, AppearanceSpec Appearance) BuildAppearanceSpec()
+        public (uint SetupId, uint BackgroundSetupId, AppearanceSpec Appearance) BuildAppearanceSpec(bool hideHeadgear = false)
         {
             var hg = CurrentHeritage;
             var sx = CurrentSex;
@@ -1143,10 +1143,11 @@ namespace Mag_ACClient.UI
             if (chosenHair != null)
                 MergeObjDesc(chosenHair.ObjDesc, subPalettes, textureSwaps, partSwaps);
 
-            // Retail update order: Headgear, Trousers, Shirt, Footwear (Olthoi and Gear Knights wear no starter garments).
+            // Retail update order: Headgear (hidden in Face zoom), Trousers, Shirt, Footwear (Olthoi and Gear Knights wear no starter garments).
             if (!IsOlthoi && !IsGearKnight)
             {
-                ApplyGarment(sx.HeadgearList, HeadgearStyle, headgearPaletteTemplateIds, HeadgearColor, HeadgearShade, setupId, subPalettes, textureSwaps, partSwaps);
+                if (!hideHeadgear)
+                    ApplyGarment(sx.HeadgearList, HeadgearStyle, headgearPaletteTemplateIds, HeadgearColor, HeadgearShade, setupId, subPalettes, textureSwaps, partSwaps);
                 ApplyGarment(sx.PantsList, TrousersStyle, trousersPaletteTemplateIds, TrousersColor, TrousersShade, setupId, subPalettes, textureSwaps, partSwaps);
                 ApplyGarment(sx.ShirtList, ShirtStyle, shirtPaletteTemplateIds, ShirtColor, ShirtShade, setupId, subPalettes, textureSwaps, partSwaps);
                 ApplyGarment(sx.FootwearList, FootwearStyle, footwearPaletteTemplateIds, FootwearColor, FootwearShade, setupId, subPalettes, textureSwaps, partSwaps);

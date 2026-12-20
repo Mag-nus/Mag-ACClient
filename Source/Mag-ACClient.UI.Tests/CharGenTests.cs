@@ -455,6 +455,74 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(summaryThumb.Bounds.Y > sumThumbY0, "Dragging Summary scrollbar track should move thumb downward.");
         }
 
+        [TestMethod]
+        public void RealEorDats_CharGenSkillsFormatAndAppearancePoseAndRotateToggle()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
+                DatManager.Initialize(dats, loadCell: false);
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            Assert.IsTrue(model.SetHeritage(1));
+            model.ApplyTemplate(1);
+            var ctrl = new CharGenController(model, targetSlot: 0, loadRetailLayouts: true);
+            ctrl.Layout(800, 600);
+            var drawList = new UiDrawList();
+
+            // Skills page: selecting a specialized skill emits no brown row-highlight solid quad and uses exact retail single-newline Specialization Bonus format.
+            ctrl.GoToPage(CharGenPage.Skills);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var skillsList = ctrl.FindElement(0x100003F7u);
+            ctrl.HandleMouseDown(skillsList.Bounds.X + 40, skillsList.Bounds.Y + 34);
+            ctrl.HandleMouseUp();
+            drawList.Clear();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var infoBody = ctrl.FindElement(0x100003FCu).Text;
+            Assert.IsFalse(infoBody.Contains("\n\n", StringComparison.Ordinal), "Retail ShowSkillsText has no blank line between description and bonus.");
+            Assert.IsTrue(infoBody.Contains("Specialization Bonus  +10\nFormula : ", StringComparison.Ordinal), $"Unexpected skill body: {infoBody}");
+            Assert.IsFalse(drawList.Quads.Any(q => q.TextureId == 0 && skillsList.Bounds.Contains(q.Dest.X, q.Dest.Y) && q.Color.R == 72), "Retail selected skill row has no brown highlight fill bar.");
+
+            // Appearance page: Face zoom uses still pose (0 FPS) while Clothes zoom uses looping pose (30 FPS) with distinct animation DID.
+            ctrl.GoToPage(CharGenPage.Appearance);
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var facePreview = ctrl.GetPreviewState();
+            Assert.AreEqual(0f, facePreview.AnimationFps);
+            Assert.AreNotEqual(0u, facePreview.AnimationId);
+
+            var clothesTab = ctrl.FindElement(0x100003AAu);
+            ctrl.HandleMouseDown(clothesTab.Bounds.X + 10, clothesTab.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var clothesPreview = ctrl.GetPreviewState();
+            Assert.AreEqual(30f, clothesPreview.AnimationFps);
+            Assert.AreNotEqual(0u, clothesPreview.AnimationId);
+            Assert.AreNotEqual(facePreview.AnimationId, clothesPreview.AnimationId);
+
+            // Rotate buttons toggle continuous 120 deg/s rotation (+CW for 0x10000323, -CCW for 0x10000324) and re-clicking stops.
+            var cwBtn = ctrl.FindElement(0x10000323u);
+            var ccwBtn = ctrl.FindElement(0x10000324u);
+            var startHeading = ctrl.HeadingDegrees;
+            ctrl.HandleMouseDown(cwBtn.Bounds.X + 10, cwBtn.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            ctrl.Update(0.5);
+            Assert.AreEqual((startHeading + 60f) % 360f, ctrl.HeadingDegrees, 0.1f);
+            // Switching to CCW reverses direction without stopping first.
+            ctrl.HandleMouseDown(ccwBtn.Bounds.X + 10, ccwBtn.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            ctrl.Update(0.5);
+            Assert.AreEqual(startHeading, ctrl.HeadingDegrees, 0.1f);
+            // Re-clicking CCW stops rotation.
+            ctrl.HandleMouseDown(ccwBtn.Bounds.X + 10, ccwBtn.Bounds.Y + 10);
+            ctrl.HandleMouseUp();
+            ctrl.Update(0.5);
+            Assert.AreEqual(startHeading, ctrl.HeadingDegrees, 0.1f);
+        }
+
         private static string FindDatsFolder()
         {
             var dir = AppContext.BaseDirectory;

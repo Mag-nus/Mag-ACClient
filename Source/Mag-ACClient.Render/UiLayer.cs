@@ -253,14 +253,11 @@ void main()
 
         private void ApplyBlitMode(byte blitMode)
         {
-            if (blitMode == 0)
-            {
-                gl.Disable(EnableCap.Blend);
-                return;
-            }
-
             gl.Enable(EnableCap.Blend);
-            if (blitMode == 1)
+            if (blitMode == 0)
+                // Retail Blit_Normal (SrcCopy onto A8R8G8B8 UISurface, which is then GPU alpha-blended onto 3D): ignore UIRegion.Alpha (forced 1.0 in vertex color) while preserving texture alpha transparency (e.g. radar corners).
+                gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
+            else if (blitMode == 1)
                 gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.Zero, BlendingFactor.One);
             else if (blitMode == 3)
                 // Retail SurfaceWindow::NotColorBits hardware equivalent: dst.rgb = 1 - dst.rgb (alpha preserved).
