@@ -488,7 +488,7 @@ namespace Mag_ACClient.UI
         private uint ResolveChatFontId(uint elementFontId) => ChatFontSize switch
         {
             0 => SmallFontId,
-            2 => LargeFontId,
+            >= 3 => LargeFontId,
             _ => elementFontId != 0 ? elementFontId : DefaultFontId
         };
 
@@ -502,6 +502,7 @@ namespace Mag_ACClient.UI
         private readonly List<(int TabIndex, int LineIndex, UiRect Rect, string Text, int TextX, int MaxWidth, UiFont Font, UiRect Clip)> visibleChatLogLines =
             new List<(int, int, UiRect, string, int, int, UiFont, UiRect)>();
         private bool selectingChatLog;
+        private bool chatLogClickAllowTell;
         private int chatLogSelTab = -1;
         private int chatLogSelAnchorLine = -1;
         private int chatLogSelAnchorChar;
@@ -755,13 +756,37 @@ namespace Mag_ACClient.UI
                 }
 
                 font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, selectionStart: selA, selectionEnd: selB);
-                if (recordTellLinks && !string.IsNullOrEmpty(entry.TellTarget))
-                {
-                    var clippedLink = lineRect.Intersect(logClip);
-                    if (!clippedLink.IsEmpty)
-                        visibleTellLinks.Add((clippedLink, entry.TellTarget));
-                }
+                if (recordTellLinks && !string.IsNullOrEmpty(entry.TellTarget) && entry.TellStart >= 0 && entry.TellLength > 0)
+                    RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, entry.TellStart, entry.TellLength, entry.TellTarget);
                 y += h;
+            }
+        }
+
+        private void RecordTellLinkRects(UiFont font, string text, int textX, int textY, int maxWidth, int lineH, UiRect logClip, int tellStart, int tellLength, string tellTarget)
+        {
+            if (string.IsNullOrEmpty(text) || tellStart < 0 || tellLength <= 0 || tellStart >= text.Length)
+                return;
+
+            var tellEnd = Math.Min(text.Length, tellStart + tellLength);
+            var wrapped = font.WrapLinesIntoScratch(text, maxWidth, oneLine: false);
+            for (var r = 0; r < wrapped.Count; r++)
+            {
+                var span = wrapped[r];
+                var segStart = Math.Max(span.StartIndex, tellStart);
+                var segEnd = Math.Min(span.StartIndex + span.Length, tellEnd);
+                if (segEnd <= segStart)
+                    continue;
+
+                var preW = segStart > span.StartIndex
+                    ? font.Measure(text.Substring(span.StartIndex, segStart - span.StartIndex), maxWidth, oneLine: true).Width
+                    : 0;
+                var segW = font.Measure(text.Substring(segStart, segEnd - segStart), maxWidth, oneLine: true).Width;
+                if (segW <= 0)
+                    continue;
+
+                var linkRect = new UiRect(textX + preW, textY + r * lineH, segW, lineH).Intersect(logClip);
+                if (!linkRect.IsEmpty)
+                    visibleTellLinks.Add((linkRect, tellTarget));
             }
         }
     }

@@ -48,7 +48,6 @@ namespace Mag_ACClient.UI
         private const uint StamMeterId = 0x100000ECu;
         private const uint ManaMeterId = 0x100000EEu;
         private const uint MeterFillId = 0x2u;
-        private const uint MeterDepletedId = 0x100000E7u;
         private const uint HpTextId = 0x100000EBu;
         private const uint StamTextId = 0x100000EDu;
         private const uint ManaTextId = 0x100000EFu;
@@ -692,6 +691,7 @@ namespace Mag_ACClient.UI
         private sealed class ActiveDropdownState
         {
             public UiElement Anchor;
+            public UiRect? AnchorRect;
             public List<DropdownEntry> Entries;
             public Action<int> OnSelected;
             public int ScrollOffset;
@@ -2470,15 +2470,8 @@ namespace Mag_ACClient.UI
             root.AddChild(dockPanel);
         }
 
-        private static UiElement BindMeter(UiElement rootEl, uint meterId)
-        {
-            var meter = rootEl.FindById(meterId);
-            if (meter == null)
-                return null;
-
-            HideById(meter, MeterDepletedId);
-            return meter.FindById(MeterFillId) ?? meter;
-        }
+        private static UiElement BindMeter(UiElement rootEl, uint meterId) =>
+            rootEl.FindById(meterId);
 
         private void BindTabClick(UiElement toolbar, uint buttonId, HudPanelTab tab)
         {
@@ -2602,7 +2595,7 @@ namespace Mag_ACClient.UI
 
         private UiRect ComputeDropdownRect(ActiveDropdownState dropdown)
         {
-            var anchor = dropdown.Anchor.Bounds;
+            var anchor = dropdown.AnchorRect ?? dropdown.Anchor.Bounds;
             var visRows = Math.Clamp(dropdown.Entries.Count, 1, dropdown.MaxVisibleRows);
             var width = Math.Max(anchor.Width, 120);
             var height = visRows * dropdown.RowHeight + 2;
@@ -2955,22 +2948,6 @@ namespace Mag_ACClient.UI
             Options.LoadPreferences(prefs);
             SyncChatOptionsToManager();
             SetLockUi(prefs.LockUi);
-            ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"), prefs.GetPanelSize("Vitals"));
-            ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"), prefs.GetPanelSize("Radar"));
-            ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"), prefs.GetPanelSize("Chat"));
-            ApplyPanelPos(envPanel, prefs.GetPanelPosition("Env"), prefs.GetPanelSize("Env"));
-            ApplyPanelPos(combPanel, prefs.GetPanelPosition("Comb"), prefs.GetPanelSize("Comb"));
-            ApplyPanelPos(powerBarPanel, prefs.GetPanelPosition("PBar"), prefs.GetPanelSize("PBar"));
-            ApplyPanelPos(indicatorsPanel, prefs.GetPanelPosition("Indi"), prefs.GetPanelSize("Indi"));
-            ApplyPanelPos(dockPanel, prefs.GetPanelPosition("Dock"), prefs.GetPanelSize("Dock"));
-            ApplyPanelPos(toolbarPanel, prefs.GetPanelPosition("Toolbar"), prefs.GetPanelSize("Toolbar"));
-            ApplyPanelPos(examinePanel, prefs.GetPanelPosition("Examine"), prefs.GetPanelSize("Examine"));
-            for (var i = 0; i < floatingChatPanels.Length; i++)
-            {
-                ApplyPanelPos(floatingChatPanels[i], prefs.GetPanelPosition($"FloatChat{i + 1}"), prefs.GetPanelSize($"FloatChat{i + 1}"));
-                if (floatingChatPanels[i] != null)
-                    floatingChatPanels[i].Visible = prefs.GetFloatingChatVisible(i + 1);
-            }
         }
 
         public void SavePreferences(ClientPreferencesStore prefs)
@@ -2983,22 +2960,6 @@ namespace Mag_ACClient.UI
             prefs.TooltipDelay = DefaultTooltipDelay;
             prefs.ShowChatTimestamps = Chat.ShowTimestamps;
             prefs.ChatFontSize = ChatFontSize;
-            SavePanelPos(prefs, "Vitals", vitalsPanel);
-            SavePanelPos(prefs, "Radar", radarPanel);
-            SavePanelPos(prefs, "Chat", chatPanel);
-            SavePanelPos(prefs, "Env", envPanel);
-            SavePanelPos(prefs, "Comb", combPanel);
-            SavePanelPos(prefs, "PBar", powerBarPanel);
-            SavePanelPos(prefs, "Indi", indicatorsPanel);
-            SavePanelPos(prefs, "Dock", dockPanel);
-            SavePanelPos(prefs, "Toolbar", toolbarPanel);
-            SavePanelPos(prefs, "Examine", examinePanel);
-            for (var i = 0; i < floatingChatPanels.Length; i++)
-            {
-                SavePanelPos(prefs, $"FloatChat{i + 1}", floatingChatPanels[i]);
-                if (floatingChatPanels[i] != null)
-                    prefs.SetFloatingChatVisible(i + 1, floatingChatPanels[i].Visible);
-            }
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos, (int W, int H)? size = null)
@@ -3023,17 +2984,6 @@ namespace Mag_ACClient.UI
                 panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
             }
             userMovedPanels.Add(panel);
-        }
-
-        private void SavePanelPos(ClientPreferencesStore prefs, string key, UiElement panel)
-        {
-            if (panel != null && userMovedPanels.Contains(panel) && panel.Bounds.Width > 0 && panel.Bounds.Height > 0)
-            {
-                var saveY = ReferenceEquals(panel, chatPanel) && chatMaximized ? chatSavedY : panel.Bounds.Y;
-                var saveH = ReferenceEquals(panel, chatPanel) && chatMaximized && chatSavedHeight > 0 ? chatSavedHeight : panel.Bounds.Height;
-                prefs.SetPanelPosition(key, panel.Bounds.X, saveY);
-                prefs.SetPanelSize(key, panel.Bounds.Width, saveH);
-            }
         }
 
         /// <summary>
@@ -3540,12 +3490,22 @@ namespace Mag_ACClient.UI
 
         private void SyncLiveElements()
         {
+            // Retail gmVitalsUI::Update writes meter position (0x69) directly on each vital UIElement_Meter.
             if (hpFill != null)
-                hpFill.SetMeterTarget(Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f);
+            {
+                hpFill.FillFraction = Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f;
+                hpFill.UpdateMeterFrame();
+            }
             if (stamFill != null)
-                stamFill.SetMeterTarget(Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f);
+            {
+                stamFill.FillFraction = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
+                stamFill.UpdateMeterFrame();
+            }
             if (manaFill != null)
-                manaFill.SetMeterTarget(Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f);
+            {
+                manaFill.FillFraction = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
+                manaFill.UpdateMeterFrame();
+            }
 
             if (hpText != null)
             {
@@ -3622,17 +3582,13 @@ namespace Mag_ACClient.UI
             {
                 // Retail gmToolbarUI hides the target health meter for non-attackable/non-creature items.
                 targetHealthEl.Visible = hasTarget && !showSplitter && !showItemMana && (TargetHasHealthBar || TargetHealthFraction > 0f);
-                var fill = targetHealthEl.FindById(MeterFillId) ?? targetHealthEl;
-                fill.SetMeterTarget(Math.Clamp(TargetHealthFraction, 0f, 1f));
+                targetHealthEl.SetMeterTarget(Math.Clamp(TargetHealthFraction, 0f, 1f));
             }
             if (targetItemManaEl != null)
             {
                 targetItemManaEl.Visible = showItemMana;
                 if (showItemMana)
-                {
-                    var fill = targetItemManaEl.FindById(MeterFillId) ?? targetItemManaEl;
-                    fill.SetMeterTarget(Math.Clamp(TargetItemManaFraction.Value, 0f, 1f));
-                }
+                    targetItemManaEl.SetMeterTarget(Math.Clamp(TargetItemManaFraction.Value, 0f, 1f));
             }
             if (targetStackEntryEl != null)
             {
@@ -3707,6 +3663,25 @@ namespace Mag_ACClient.UI
                     {
                         var dur = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
                         return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
+                    }
+                }
+
+            foreach (var (rect, attrIdx) in visibleCharAttrRows)
+                if (rect.Contains(x, y) && attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count)
+                {
+                    var attr = CharacterSheet.Attributes[attrIdx];
+                    return string.IsNullOrEmpty(attr.Description) ? attr.Name : $"{attr.Name}\n{attr.Description}";
+                }
+
+            foreach (var (rect, skillId) in visibleCharSkillRows)
+                if (rect.Contains(x, y))
+                {
+                    var skIdx = CharacterSheet.Skills.FindIndex(s => s.SkillId == skillId);
+                    if (skIdx >= 0)
+                    {
+                        var sk = CharacterSheet.Skills[skIdx];
+                        var header = string.IsNullOrEmpty(sk.FormulaText) ? sk.Name : $"{sk.Name}\nFormula: {sk.FormulaText}";
+                        return string.IsNullOrEmpty(sk.Description) ? header : $"{header}\n{sk.Description}";
                     }
                 }
 

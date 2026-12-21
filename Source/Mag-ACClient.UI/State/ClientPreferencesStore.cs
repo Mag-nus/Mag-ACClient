@@ -40,6 +40,115 @@ namespace Mag_ACClient.UI
             set => SetFloat("Render", "FieldOfView", Math.Clamp(value, 10f, 160f));
         }
 
+        public string Resolution
+        {
+            get
+            {
+                var raw = GetString("Display", "Resolution", null);
+                if (TryParseResolution(raw, out var w, out var h))
+                    return string.Create(CultureInfo.InvariantCulture, $"{w}x{h}");
+                return "1280x720";
+            }
+            set
+            {
+                if (TryParseResolution(value, out var w, out var h))
+                    SetString("Display", "Resolution", string.Create(CultureInfo.InvariantCulture, $"{w}x{h}"));
+            }
+        }
+
+        public bool HasExplicitResolution => TryParseResolution(GetString("Display", "Resolution", null), out _, out _);
+
+        public static bool TryParseResolution(string raw, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            var trimmed = raw.Trim();
+            var xIdx = trimmed.IndexOf('x', StringComparison.OrdinalIgnoreCase);
+            if (xIdx > 0)
+            {
+                if (int.TryParse(trimmed.Substring(0, xIdx).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var w)
+                    && int.TryParse(trimmed.Substring(xIdx + 1).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var h)
+                    && w >= 640 && h >= 480 && w <= 7680 && h <= 4320)
+                {
+                    width = w;
+                    height = h;
+                    return true;
+                }
+                return false;
+            }
+
+            // Retail Display.Resolution also packs (width << 16) | height as a 32-bit integer (e.g. 0x03200258 = 800x600).
+            if (uint.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out var packed))
+            {
+                var pw = (int)((packed >> 16) & 0xFFFFu);
+                var ph = (int)(packed & 0xFFFFu);
+                if (pw >= 640 && ph >= 480 && pw <= 7680 && ph <= 4320)
+                {
+                    width = pw;
+                    height = ph;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool FullScreen
+        {
+            get => GetBool("Display", "FullScreen", false);
+            set => SetBool("Display", "FullScreen", value);
+        }
+
+        public bool SyncToRefresh
+        {
+            get => GetBool("Display", "SyncToRefresh", true);
+            set => SetBool("Display", "SyncToRefresh", value);
+        }
+
+        public float ScreenBrightness
+        {
+            get => Math.Clamp(GetFloat("Render", "ScreenBrightness", 0f), -1f, 1f);
+            set => SetFloat("Render", "ScreenBrightness", Math.Clamp(value, -1f, 1f));
+        }
+
+        public bool AutomaticDegrades
+        {
+            get => GetBool("Render", "AutomaticDegrades", false);
+            set => SetBool("Render", "AutomaticDegrades", value);
+        }
+
+        public float GraphicsPerformance
+        {
+            get => Math.Clamp(GetFloat("Render", "GraphicsPerformance", 0f), -1f, 1f);
+            set => SetFloat("Render", "GraphicsPerformance", Math.Clamp(value, -1f, 1f));
+        }
+
+        public float DegradeDistance
+        {
+            get => Math.Clamp(GetFloat("Render", "DegradeDistance", 50f), 0f, 100f);
+            set => SetFloat("Render", "DegradeDistance", Math.Clamp(value, 0f, 100f));
+        }
+
+        public string LandscapeTextureDetail
+        {
+            get => NormalizeTextureDetail(GetString("Render", "LandscapeTextureDetail", "Medium"), "Medium");
+            set => SetString("Render", "LandscapeTextureDetail", NormalizeTextureDetail(value, "Medium"));
+        }
+
+        public string EnvironmentTextureDetail
+        {
+            get => NormalizeTextureDetail(GetString("Render", "EnvironmentTextureDetail", "High"), "High");
+            set => SetString("Render", "EnvironmentTextureDetail", NormalizeTextureDetail(value, "High"));
+        }
+
+        public bool MultiPassAlpha
+        {
+            get => GetBool("Render", "MultiPassAlpha", false);
+            set => SetBool("Render", "MultiPassAlpha", value);
+        }
+
         public bool BorderlessWindow
         {
             get => GetBool("Render", "BorderlessWindow", false);
@@ -127,14 +236,14 @@ namespace Mag_ACClient.UI
 
         public float CameraStiffness
         {
-            get => Math.Clamp(GetFloat("Camera", "Stiffness", 0.45f), 0f, 1f);
-            set => SetFloat("Camera", "Stiffness", Math.Clamp(value, 0f, 1f));
+            get => Math.Clamp(GetFloat("Camera", "Stiffness", 0.45f), 0.2857f, 1f);
+            set => SetFloat("Camera", "Stiffness", Math.Clamp(value, 0.2857f, 1f));
         }
 
         public float CameraAdjustmentSpeed
         {
-            get => Math.Clamp(GetFloat("Camera", "AdjustmentSpeed", 40f), 5f, 100f);
-            set => SetFloat("Camera", "AdjustmentSpeed", Math.Clamp(value, 5f, 100f));
+            get => Math.Clamp(GetFloat("Camera", "AdjustmentSpeed", 40f), 5f, 80f);
+            set => SetFloat("Camera", "AdjustmentSpeed", Math.Clamp(value, 5f, 80f));
         }
 
         public bool AlignCameraToSlope
@@ -145,8 +254,8 @@ namespace Mag_ACClient.UI
 
         public float MouseLookSensitivity
         {
-            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.05f, 2f);
-            set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.05f, 2f));
+            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.01f, 1f);
+            set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.01f, 1f));
         }
 
         public string KeymapFile
@@ -163,19 +272,47 @@ namespace Mag_ACClient.UI
                 if (string.IsNullOrWhiteSpace(raw))
                     return 8;
                 if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) && float.IsFinite(f))
-                    return Math.Clamp((int)MathF.Round(f), 2, 12);
-                return raw.Trim().ToLowerInvariant() switch
+                    return Math.Clamp((int)MathF.Round(f), 2, 25);
+                return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
                 {
-                    "verylow" => 2,
-                    "low" => 4,
-                    "medium" => 6,
-                    "high" => 8,
-                    "veryhigh" => 10,
-                    "extreme" => 12,
+                    "verylow" => 3,
+                    "low" => 5,
+                    "medium" => 8,
+                    "high" => 11,
+                    "veryhigh" => 15,
+                    "extreme" => 25,
                     _ => 8
                 };
             }
-            set => SetString("Render", "LandscapeDrawDistance", Math.Clamp(value, 2, 12).ToString(CultureInfo.InvariantCulture));
+            set => SetString("Render", "LandscapeDrawDistance", Math.Clamp(value, 2, 25).ToString(CultureInfo.InvariantCulture));
+        }
+
+        public string LandscapeDrawDistanceLabel
+        {
+            get => LandscapeDrawDistance switch
+            {
+                <= 3 => "Very Low",
+                <= 5 => "Low",
+                <= 8 => "Medium",
+                <= 11 => "High",
+                <= 15 => "Very High",
+                _ => "Extreme"
+            };
+            set
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                    return;
+                LandscapeDrawDistance = value.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+                {
+                    "verylow" => 3,
+                    "low" => 5,
+                    "medium" => 8,
+                    "high" => 11,
+                    "veryhigh" => 15,
+                    "extreme" => 25,
+                    _ => int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : 8
+                };
+            }
         }
 
         public bool LandscapeDetailTextures
@@ -196,6 +333,12 @@ namespace Mag_ACClient.UI
             set => SetString("Render", "TextureFiltering", string.IsNullOrWhiteSpace(value) ? "Trilinear" : value);
         }
 
+        public string ChatFontFace
+        {
+            get => GetString("UI", "ChatFontFace", "Palatino Linotype");
+            set => SetString("UI", "ChatFontFace", string.IsNullOrWhiteSpace(value) ? "Palatino Linotype" : value);
+        }
+
         public float ChatInactiveOpacity
         {
             get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.45f), 0f, 1f);
@@ -210,8 +353,70 @@ namespace Mag_ACClient.UI
 
         public int ChatFontSize
         {
-            get => Math.Clamp((int)MathF.Round(GetFloat("Chat", "FontSize", 1f)), 0, 2);
-            set => SetString("Chat", "FontSize", Math.Clamp(value, 0, 2).ToString(CultureInfo.InvariantCulture));
+            get
+            {
+                var raw = GetString("UI", "ChatFontSize", null) ?? GetString("Chat", "FontSize", null);
+                if (string.IsNullOrWhiteSpace(raw))
+                    return 1;
+                if (float.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var f) && float.IsFinite(f))
+                    return Math.Clamp((int)MathF.Round(f), 0, 4);
+                return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+                {
+                    "tiny" => 0,
+                    "small" => 1,
+                    "medium" => 2,
+                    "large" => 3,
+                    "extralarge" or "xl" => 4,
+                    _ => 1
+                };
+            }
+            set
+            {
+                var clamped = Math.Clamp(value, 0, 4);
+                SetString("UI", "ChatFontSize", clamped.ToString(CultureInfo.InvariantCulture));
+                SetString("Chat", "FontSize", clamped.ToString(CultureInfo.InvariantCulture));
+            }
+        }
+
+        public string ChatFontSizeLabel
+        {
+            get => ChatFontSize switch
+            {
+                0 => "Tiny",
+                1 => "Small",
+                2 => "Medium",
+                3 => "Large",
+                _ => "Extra Large"
+            };
+            set
+            {
+                if (string.IsNullOrWhiteSpace(value))
+                    return;
+                ChatFontSize = value.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+                {
+                    "tiny" => 0,
+                    "small" => 1,
+                    "medium" => 2,
+                    "large" => 3,
+                    "extralarge" or "xl" => 4,
+                    _ => 1
+                };
+            }
+        }
+
+        private static string NormalizeTextureDetail(string raw, string fallback)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return fallback;
+            return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+            {
+                "4" or "verylow" => "Very Low",
+                "3" or "low" => "Low",
+                "2" or "medium" => "Medium",
+                "1" or "high" => "High",
+                "0" or "veryhigh" => "Very High",
+                _ => fallback
+            };
         }
 
         public bool GetFloatingChatVisible(int windowNumber) =>
@@ -264,17 +469,29 @@ namespace Mag_ACClient.UI
             CameraAdjustmentSpeed = 40f;
             AlignCameraToSlope = true;
             FieldOfView = 90f;
+            Resolution = "1280x720";
+            FullScreen = false;
+            BorderlessWindow = false;
+            SyncToRefresh = true;
+            ScreenBrightness = 0f;
+            AutomaticDegrades = false;
+            GraphicsPerformance = 0f;
+            DegradeDistance = 50f;
+            LandscapeTextureDetail = "Medium";
+            EnvironmentTextureDetail = "High";
+            TextureFiltering = "Trilinear";
             LandscapeDrawDistance = 8;
             LandscapeDetailTextures = false;
             BuildingDetailTextures = true;
-            TextureFiltering = "Trilinear";
+            MultiPassAlpha = false;
             MouseLookSensitivity = 0.55f;
             InvertMouseY = false;
             TurnWithTheMouse = false;
             RunByDefault = true;
             ShowTooltips = true;
             TooltipDelay = 0.25f;
-            BorderlessWindow = false;
+            ChatFontFace = "Palatino Linotype";
+            ChatFontSize = 1;
         }
 
         public (int X, int Y)? GetPanelPosition(string panelKey)

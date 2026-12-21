@@ -577,7 +577,7 @@ namespace Mag_ACClient
             if (preferences != null)
             {
                 controller.LockUiChanged = SaveCurrentPreferences;
-                controller.LayoutChanged = SaveCurrentPreferences;
+                controller.LayoutChanged = SaveCharacterScreenLayout;
             }
             controller.CustomSync = ModManager.DispatchHudSync;
             controller.CustomOverlayDraw = ModManager.DispatchHudOverlay;
@@ -593,6 +593,55 @@ namespace Mag_ACClient
             try
             {
                 preferences.Save(options.PreferencesPath);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        private string GetAutoScreenLayoutPath(GameWindowContext ctx, string characterName)
+        {
+            var worldName = client?.Session.Server?.Name;
+            if (string.IsNullOrWhiteSpace(worldName))
+                worldName = "Dereth";
+            var charName = !string.IsNullOrWhiteSpace(characterName) ? characterName : "Character";
+            var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
+            return HudController.ResolveScreenLayoutPath(options.PreferencesPath, "#auto", worldName, charName, vw, vh);
+        }
+
+        private void TryLoadCharacterScreenLayout(GameWindowContext ctx)
+        {
+            if (hud == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
+                return;
+
+            var path = GetAutoScreenLayoutPath(ctx, hud.CharacterName);
+            if (!File.Exists(path))
+                return;
+
+            try
+            {
+                var (vw, vh) = ctx?.ViewportSize ?? (1280, 720);
+                hud.Layout(vw, vh);
+                hud.ApplyScreenLayout(File.ReadAllText(path));
+                hud.Layout(vw, vh);
+            }
+            catch (IOException)
+            {
+            }
+        }
+
+        private void SaveCharacterScreenLayout()
+        {
+            if (hud == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
+                return;
+
+            try
+            {
+                var path = GetAutoScreenLayoutPath(currentContext, hud.CharacterName);
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.WriteAllText(path, hud.FormatScreenLayout());
             }
             catch (IOException)
             {
@@ -929,13 +978,16 @@ namespace Mag_ACClient
 
         private void SyncPaperdollPreview(GameWindowContext ctx, KnownObject player)
         {
-            if (inPortalSpace || player == null)
+            if (player == null)
             {
                 ctx.SetCharacterPreview(default);
+                ctx.SetInlineCharacterPreview(HudController.BarberViewportElementId, default);
+                ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, default);
+                ctx.SetInlineCharacterPreview(HudController.PaperdollViewportElementId, default);
                 return;
             }
 
-            if (hud.IsBarberViewportActive)
+            if (!inPortalSpace && hud.IsBarberViewportActive)
             {
                 var (barberSetupId, barberAppearance) = hud.Barber.BuildPreviewSpec();
                 if (barberSetupId != 0)
@@ -960,7 +1012,8 @@ namespace Mag_ACClient
             else
                 ctx.SetInlineCharacterPreview(HudController.BarberViewportElementId, default);
 
-            if (hud.IsExamineCreatureViewportActive
+            if (!inPortalSpace
+                && hud.IsExamineCreatureViewportActive
                 && hud.CurrentExamine != null
                 && bridge.TryGetVisual(hud.CurrentExamine.ObjectId, out var examineVisual)
                 && examineVisual.SetupId != 0)

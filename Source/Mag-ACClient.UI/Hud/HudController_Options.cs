@@ -7,6 +7,38 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        public void ToggleOptionsPanel()
+        {
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Options)
+                ShowPanelsDock = false;
+            else
+            {
+                ShowPanelsDock = true;
+                SelectTab(HudPanelTab.Options);
+            }
+        }
+
+        public bool TryDismissEscapeModal()
+        {
+            if (Keyboard.IsOpen)
+            {
+                Keyboard.Revert();
+                SetKeyboardModalOpen(false);
+                return true;
+            }
+            if (Barber.IsOpen)
+            {
+                CloseBarberModal(notifyCancelled: true);
+                return true;
+            }
+            if (HasOpenDropdown)
+            {
+                CloseDropdown();
+                return true;
+            }
+            return false;
+        }
+
         public void SetKeyboardModalOpen(bool open)
         {
             Keyboard.IsOpen = open;
@@ -170,6 +202,7 @@ namespace Mag_ACClient.UI
                         if (!Options.ConfigDirty)
                             return;
                         Options.ApplyConfigToPreferences();
+                        ChatFontSize = Options.SavedPreferences.ChatFontSize;
                         ConfigOptionsApplied?.Invoke();
                     };
                 if (optionsConfigResetBtn != null)
@@ -341,10 +374,31 @@ namespace Mag_ACClient.UI
                     if (row.Choices != null && row.Choices.Length > 0)
                     {
                         var cur = GetConfigChoice(p, row.Key);
-                        var idx = Array.FindIndex(row.Choices, c => string.Equals(c, cur, StringComparison.OrdinalIgnoreCase));
-                        var next = row.Choices[(idx + 1) % row.Choices.Length];
-                        SetConfigChoice(p, row.Key, next);
-                        Options.ConfigDirty = true;
+                        var entries = new System.Collections.Generic.List<DropdownEntry>(row.Choices.Length);
+                        for (var c = 0; c < row.Choices.Length; c++)
+                            entries.Add(new DropdownEntry(row.Choices[c], string.Empty, c, string.Equals(row.Choices[c], cur, StringComparison.OrdinalIgnoreCase)));
+                        OpenDropdown(new ActiveDropdownState
+                        {
+                            Anchor = optionsConfigListEl ?? optionsConfigPageEl,
+                            AnchorRect = toggleRect.Width > 0 ? toggleRect : (UiRect?)null,
+                            Entries = entries,
+                            OnSelected = idx =>
+                            {
+                                if (idx >= 0 && idx < row.Choices.Length)
+                                {
+                                    SetConfigChoice(Options.PendingPreferences, row.Key, row.Choices[idx]);
+                                    Options.ConfigDirty = true;
+                                }
+                            },
+                            RowHeight = 18,
+                            MaxVisibleRows = 8,
+                            BgColor = new UiColor(26, 22, 18, 245),
+                            HoverBgColor = new UiColor(72, 58, 36, 245),
+                            BorderColor = new UiColor(132, 106, 62, 255),
+                            TextColor = UiColor.White,
+                            OutlineColor = UiColor.Black,
+                            FontId = SmallFontId
+                        });
                     }
                     break;
             }
@@ -358,8 +412,12 @@ namespace Mag_ACClient.UI
             "InterfaceSound" => p.InterfaceSoundEnabled,
             "PlaySoundOnlyWhenActive" => p.PlaySoundOnlyWhenActive,
             "AlignCameraToSlope" => p.AlignCameraToSlope,
-            "BuildingDetailTextures" => p.BuildingDetailTextures,
+            "FullScreen" => p.FullScreen,
             "BorderlessWindow" => p.BorderlessWindow,
+            "SyncToRefresh" => p.SyncToRefresh,
+            "AutomaticDegrades" => p.AutomaticDegrades,
+            "BuildingDetailTextures" => p.BuildingDetailTextures,
+            "MultiPassAlpha" => p.MultiPassAlpha,
             "TurnWithTheMouse" => p.TurnWithTheMouse,
             "InvertMouseY" => p.InvertMouseY,
             "ShowTooltips" => p.ShowTooltips,
@@ -376,8 +434,20 @@ namespace Mag_ACClient.UI
                 case "InterfaceSound": p.InterfaceSoundEnabled = val; break;
                 case "PlaySoundOnlyWhenActive": p.PlaySoundOnlyWhenActive = val; break;
                 case "AlignCameraToSlope": p.AlignCameraToSlope = val; break;
+                case "FullScreen":
+                    p.FullScreen = val;
+                    if (val)
+                        p.BorderlessWindow = false;
+                    break;
+                case "BorderlessWindow":
+                    p.BorderlessWindow = val;
+                    if (val)
+                        p.FullScreen = false;
+                    break;
+                case "SyncToRefresh": p.SyncToRefresh = val; break;
+                case "AutomaticDegrades": p.AutomaticDegrades = val; break;
                 case "BuildingDetailTextures": p.BuildingDetailTextures = val; break;
-                case "BorderlessWindow": p.BorderlessWindow = val; break;
+                case "MultiPassAlpha": p.MultiPassAlpha = val; break;
                 case "TurnWithTheMouse": p.TurnWithTheMouse = val; break;
                 case "InvertMouseY": p.InvertMouseY = val; break;
                 case "ShowTooltips": p.ShowTooltips = val; break;
@@ -392,6 +462,9 @@ namespace Mag_ACClient.UI
             "CameraStiffness" => p.CameraStiffness,
             "CameraAdjustmentSpeed" => p.CameraAdjustmentSpeed,
             "FieldOfView" => p.FieldOfView,
+            "ScreenBrightness" => p.ScreenBrightness,
+            "GraphicsPerformance" => p.GraphicsPerformance,
+            "DegradeDistance" => p.DegradeDistance,
             "MouseLookSensitivity" => p.MouseLookSensitivity,
             "TooltipDelay" => p.TooltipDelay,
             _ => 0f
@@ -407,6 +480,9 @@ namespace Mag_ACClient.UI
                 case "CameraStiffness": p.CameraStiffness = val; break;
                 case "CameraAdjustmentSpeed": p.CameraAdjustmentSpeed = val; break;
                 case "FieldOfView": p.FieldOfView = val; break;
+                case "ScreenBrightness": p.ScreenBrightness = val; break;
+                case "GraphicsPerformance": p.GraphicsPerformance = val; break;
+                case "DegradeDistance": p.DegradeDistance = val; break;
                 case "MouseLookSensitivity": p.MouseLookSensitivity = val; break;
                 case "TooltipDelay": p.TooltipDelay = val; break;
             }
@@ -414,8 +490,14 @@ namespace Mag_ACClient.UI
 
         private static string GetConfigChoice(ClientPreferencesStore p, string key) => key switch
         {
-            "LandscapeDrawDistance" => p.LandscapeDrawDistance.ToString(CultureInfo.InvariantCulture),
+            "SoundFeatures" => p.StereoSound ? "Stereo" : "Mono",
+            "Resolution" => p.Resolution,
+            "LandscapeTextureDetail" => p.LandscapeTextureDetail,
+            "EnvironmentTextureDetail" => p.EnvironmentTextureDetail,
             "TextureFiltering" => p.TextureFiltering,
+            "LandscapeDrawDistance" => p.LandscapeDrawDistanceLabel,
+            "ChatFontFace" => p.ChatFontFace,
+            "ChatFontSize" => p.ChatFontSizeLabel,
             _ => string.Empty
         };
 
@@ -423,12 +505,29 @@ namespace Mag_ACClient.UI
         {
             switch (key)
             {
-                case "LandscapeDrawDistance":
-                    if (int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out var d))
-                        p.LandscapeDrawDistance = d;
+                case "SoundFeatures":
+                    p.StereoSound = !string.Equals(val, "Mono", StringComparison.OrdinalIgnoreCase);
+                    break;
+                case "Resolution":
+                    p.Resolution = val;
+                    break;
+                case "LandscapeTextureDetail":
+                    p.LandscapeTextureDetail = val;
+                    break;
+                case "EnvironmentTextureDetail":
+                    p.EnvironmentTextureDetail = val;
                     break;
                 case "TextureFiltering":
                     p.TextureFiltering = val;
+                    break;
+                case "LandscapeDrawDistance":
+                    p.LandscapeDrawDistanceLabel = val;
+                    break;
+                case "ChatFontFace":
+                    p.ChatFontFace = val;
+                    break;
+                case "ChatFontSize":
+                    p.ChatFontSizeLabel = val;
                     break;
             }
         }
@@ -650,7 +749,7 @@ namespace Mag_ACClient.UI
                 else if (row.Kind == HudConfigOptionKind.Choice)
                 {
                     var cur = GetConfigChoice(p, row.Key);
-                    var pillW = 86;
+                    var pillW = 104;
                     var pillRect = new UiRect(rowRect.Right - pillW - 4, y + 2, pillW, RowH - 4);
                     list.AddSolid(pillRect, new UiColor(36, 44, 34, 230), clip);
                     font.EmitText(list, row.Label, rowRect.X + 4, y + 3, Math.Max(20, pillRect.X - rowRect.X - 8), UiColor.White, UiColor.Black, clip, oneLine: true);

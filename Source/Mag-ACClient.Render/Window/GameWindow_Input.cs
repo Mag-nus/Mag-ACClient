@@ -11,7 +11,43 @@ namespace Mag_ACClient.Render
 {
     public sealed unsafe partial class GameWindow
     {
-        private void OnKeyDown(Key key)
+        private static bool IsRepeatableEditKey(Key key) => key is
+            Key.Backspace or Key.Delete or Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End;
+
+        private void BeginEditKeyRepeat(Key key)
+        {
+            if (!IsRepeatableEditKey(key))
+                return;
+
+            heldEditKey = key;
+            heldEditKeyElapsed = 0.0;
+            heldEditKeyNextRepeat = 0.45;
+        }
+
+        private void StepTextKeyRepeat(double deltaTime, IKeyboard keyboard)
+        {
+            if (!heldEditKey.HasValue)
+                return;
+
+            var key = heldEditKey.Value;
+            var inTextMode = options.SkipWorldRender || (options.Hud != null && options.Hud.AnyTextInputFocused);
+            if (!windowFocused || !inTextMode || keyboard == null || !keyboard.IsKeyPressed(key))
+            {
+                heldEditKey = null;
+                return;
+            }
+
+            heldEditKeyElapsed += deltaTime;
+            var fires = 0;
+            while (heldEditKeyElapsed >= heldEditKeyNextRepeat && fires < 4)
+            {
+                heldEditKeyNextRepeat += 0.035;
+                fires++;
+                DispatchTextEditKey(key);
+            }
+        }
+
+        private void DispatchTextEditKey(Key key)
         {
             if (options.SkipWorldRender)
             {
@@ -25,6 +61,67 @@ namespace Mag_ACClient.Render
                     ActiveScreen?.HandleChar('\x1F');
                 else if (key == Key.Escape && (ActiveScreen == null || !ActiveScreen.HandleChar('\x1B')) && options.OnHostUpdate == null)
                     window.Close();
+                return;
+            }
+
+            if (options.Hud == null || !options.Hud.AnyTextInputFocused)
+                return;
+
+            if (options.Hud.ChatFocused)
+            {
+                var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
+                switch (key)
+                {
+                    case Key.Enter:
+                        options.Hud.HandleChatKey(ChatEditKey.Enter);
+                        break;
+                    case Key.Backspace:
+                        options.Hud.HandleChatKey(ChatEditKey.Backspace);
+                        break;
+                    case Key.Delete:
+                        options.Hud.HandleChatKey(ChatEditKey.Delete);
+                        break;
+                    case Key.Left:
+                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectLeft : ChatEditKey.Left);
+                        break;
+                    case Key.Right:
+                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectRight : ChatEditKey.Right);
+                        break;
+                    case Key.Home:
+                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectHome : ChatEditKey.Home);
+                        break;
+                    case Key.End:
+                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectEnd : ChatEditKey.End);
+                        break;
+                    case Key.Up:
+                        options.Hud.HandleChatKey(ChatEditKey.Up);
+                        break;
+                    case Key.Down:
+                        options.Hud.HandleChatKey(ChatEditKey.Down);
+                        break;
+                    case Key.Escape:
+                        options.Hud.HandleChatKey(ChatEditKey.Escape);
+                        break;
+                }
+            }
+            else
+            {
+                if (key == Key.Enter)
+                    options.Hud.HandleChar('\r');
+                else if (key == Key.Escape)
+                    options.Hud.HandleChar('\x1B');
+                else if (key == Key.Backspace)
+                    options.Hud.HandleChar('\b');
+            }
+        }
+
+        private void OnKeyDown(Key key)
+        {
+            if (options.SkipWorldRender)
+            {
+                BeginEditKeyRepeat(key);
+                DispatchTextEditKey(key);
                 return;
             }
 
@@ -56,14 +153,17 @@ namespace Mag_ACClient.Render
             }
 
             if (options.Hud != null && options.Hud.Keyboard.IsOpen)
+            {
+                if (key == Key.Escape)
+                    options.Hud.TryDismissEscapeModal();
                 return;
+            }
 
             if (options.Hud != null && options.Hud.AnyTextInputFocused)
             {
                 if (options.Hud.ChatFocused)
                 {
                     var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                    var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
                     var ctrlText = kbText != null && (kbText.IsKeyPressed(Key.ControlLeft) || kbText.IsKeyPressed(Key.ControlRight));
                     if (ctrlText)
                     {
@@ -96,50 +196,10 @@ namespace Mag_ACClient.Render
                             return;
                         }
                     }
+                }
 
-                    switch (key)
-                    {
-                        case Key.Enter:
-                            options.Hud.HandleChatKey(ChatEditKey.Enter);
-                            break;
-                        case Key.Backspace:
-                            options.Hud.HandleChatKey(ChatEditKey.Backspace);
-                            break;
-                        case Key.Delete:
-                            options.Hud.HandleChatKey(ChatEditKey.Delete);
-                            break;
-                        case Key.Left:
-                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectLeft : ChatEditKey.Left);
-                            break;
-                        case Key.Right:
-                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectRight : ChatEditKey.Right);
-                            break;
-                        case Key.Home:
-                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectHome : ChatEditKey.Home);
-                            break;
-                        case Key.End:
-                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectEnd : ChatEditKey.End);
-                            break;
-                        case Key.Up:
-                            options.Hud.HandleChatKey(ChatEditKey.Up);
-                            break;
-                        case Key.Down:
-                            options.Hud.HandleChatKey(ChatEditKey.Down);
-                            break;
-                        case Key.Escape:
-                            options.Hud.HandleChatKey(ChatEditKey.Escape);
-                            break;
-                    }
-                }
-                else
-                {
-                    if (key == Key.Enter)
-                        options.Hud.HandleChar('\r');
-                    else if (key == Key.Escape)
-                        options.Hud.HandleChar('\x1B');
-                    else if (key == Key.Backspace)
-                        options.Hud.HandleChar('\b');
-                }
+                BeginEditKeyRepeat(key);
+                DispatchTextEditKey(key);
                 return;
             }
 
@@ -200,30 +260,51 @@ namespace Mag_ACClient.Render
                     return;
                 }
 
-                if (options.Hud != null && options.Hud.HasOpenDropdown)
+                if (options.Hud != null && options.Hud.TryDismissEscapeModal())
+                    return;
+
+                // Retail ClientUISystem::OnAction (UI.c:914-974):
+                // 1) cancel charging jump, 2) cancel active drag, 3) interrupt auto-run / attack, 4) exit use-target mode,
+                // 5) clear current selected target, 6) toggle Options panel (0x1000001B -> 0x10000202).
+                if (wasJumpHeld && !cancelJumpPending)
                 {
-                    options.Hud.CloseDropdown();
+                    cancelJumpPending = true;
                     return;
                 }
 
-                cancelJumpPending = true;
-                autoRun = false;
-                options.OnCancelAttack?.Invoke();
+                if (options.Hud != null && (options.Hud.IsDraggingItem || options.Hud.IsDraggingSpell))
+                {
+                    options.Hud.CancelItemDrag();
+                    return;
+                }
+
+                var interrupted = false;
+                if (autoRun)
+                {
+                    autoRun = false;
+                    interrupted = true;
+                }
                 if (options.Hud != null && options.Hud.IsChargingAttack)
                 {
                     options.Hud.CancelAttackCharge();
+                    interrupted = true;
+                }
+                if (options.OnCancelAttack != null && options.OnCancelAttack())
+                    interrupted = true;
+                if (interrupted)
+                    return;
+
+                if (options.Hud != null && options.Hud.IsUseTargetMode)
+                {
+                    options.Hud.CancelUseTargetMode();
                     return;
                 }
-                if (options.Hud != null && (options.Hud.IsDraggingItem || options.Hud.IsDraggingSpell))
-                    options.Hud.CancelItemDrag();
-                else if (options.Hud != null && options.Hud.IsUseTargetMode)
-                    options.Hud.CancelUseTargetMode();
-                else if (options.Hud != null && options.Hud.GroundContainer.IsOpen)
-                    options.Hud.CloseGroundContainer(notify: true);
-                else if (options.Hud != null && options.Hud.ShowExaminePanel)
-                    options.Hud.CloseExaminePanel();
-                else if (options.Hud != null && options.Hud.ShowPanelsDock)
-                    options.Hud.ShowPanelsDock = false;
+
+                if (options.OnClearSelection != null && options.OnClearSelection())
+                    return;
+
+                if (options.Hud != null)
+                    options.Hud.ToggleOptionsPanel();
                 else if (options.OnHostUpdate == null)
                     window.Close();
                 return;
@@ -370,6 +451,9 @@ namespace Mag_ACClient.Render
 
         private void OnKeyUp(Key key)
         {
+            if (heldEditKey == key)
+                heldEditKey = null;
+
             if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.AnyTextInputFocused))
                 return;
 

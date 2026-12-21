@@ -114,6 +114,7 @@ namespace Mag_ACClient.Render
 
             elapsedSeconds += deltaTime;
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            StepTextKeyRepeat(deltaTime, keyboard);
             var chatFocused = options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation);
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)

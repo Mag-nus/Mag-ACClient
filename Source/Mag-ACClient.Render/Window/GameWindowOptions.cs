@@ -140,6 +140,7 @@ namespace Mag_ACClient.Render
         public float GameFovDegrees = 90f;
         public int Width = 1280;
         public int Height = 720;
+        public bool FullScreen;
 
         /// <summary>
         /// Animated characters or creatures placed in the scene, ticked on every frame.
@@ -206,7 +207,8 @@ namespace Mag_ACClient.Render
         public Action OnUseSelected;
         public Action OnPickupSelected;
         public Action OnCombatToggle;
-        public Action OnCancelAttack;
+        public Func<bool> OnCancelAttack;
+        public Func<bool> OnClearSelection;
         public Action OnSelectLastAttacker;
         public Action OnSelectSelf;
         public Action<bool> OnSelectFellow;

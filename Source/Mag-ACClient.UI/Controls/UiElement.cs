@@ -492,6 +492,11 @@ namespace Mag_ACClient.UI
             var clamped = Math.Clamp(target, 0f, 1f);
             if (MeterAnimate && MeterAnimDuration > 0f)
             {
+                if (MeterTargetFraction.HasValue && MathF.Abs(MeterTargetFraction.Value - clamped) < 1e-5f)
+                    return;
+                if (!MeterTargetFraction.HasValue && MathF.Abs(FillFraction - clamped) < 1e-5f)
+                    return;
+
                 meterAnimStart = FillFraction;
                 meterAnimElapsed = 0.0;
                 MeterTargetFraction = clamped;

@@ -85,6 +85,7 @@ namespace Mag_ACClient
         private HostPlayerInput lastHostInput;
         private bool hadHostFocus = true;
         private bool jumpCancelledWhileHeld;
+        private bool autoRunActive;
         private MotionCommand lastMouseTurnCmd = MotionCommand.Invalid;
         private float lastMouseTurnSpeed;
         private AnimatedObject attachedPlayerVisual;
@@ -191,6 +192,7 @@ namespace Mag_ACClient
             viewerOptions.OnPickupSelected = () => RequestPickup(selectedTargetId);
             viewerOptions.OnCombatToggle = ToggleCombatMode;
             viewerOptions.OnCancelAttack = CancelActiveCombatAttack;
+            viewerOptions.OnClearSelection = TryClearSelectedTarget;
             viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
             viewerOptions.OnSelectSelf = SelectSelf;
             viewerOptions.OnSelectFellow = SelectFellow;
@@ -262,7 +264,11 @@ namespace Mag_ACClient
 
             client = new GameClient(clientOptions);
             // Retail CmdInterp.c:1450,1460 emits AutoRun ON/OFF on channel 0x1A (top-center transient notice).
-            client.Motion.AutoRunChanged += on => hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            client.Motion.AutoRunChanged += on =>
+            {
+                autoRunActive = on;
+                hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            };
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch
@@ -1134,6 +1140,7 @@ namespace Mag_ACClient
                 ctx.ApplyPreferences(preferences);
                 client.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
             }
+            TryLoadCharacterScreenLayout(ctx);
 
             DrainInboundMessages(ctx);
             client.Motion.Tick();

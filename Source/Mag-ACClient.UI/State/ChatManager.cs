@@ -26,7 +26,7 @@ namespace Mag_ACClient.UI
         SelectAll
     }
 
-    public readonly record struct ChatEntry(string Text, UiColor Color, ChatMessageType Type, string TellTarget = null);
+    public readonly record struct ChatEntry(string Text, UiColor Color, ChatMessageType Type, string TellTarget = null, int TellStart = -1, int TellLength = 0);
 
     public sealed class ChatTab
     {
@@ -171,11 +171,23 @@ namespace Mag_ACClient.UI
         /// </summary>
         public static (string DisplayText, string TellTarget) ParseMarkup(string raw)
         {
+            var (display, target, _, _) = ParseMarkupWithSpan(raw);
+            return (display, target);
+        }
+
+        /// <summary>
+        /// Strips retail &lt;Tell:...&gt; and &lt;Examine:...&gt; markup, returning clean text, the clickable tell target, and the target display span.
+        /// </summary>
+        public static (string DisplayText, string TellTarget, int TellStart, int TellLength) ParseMarkupWithSpan(string raw)
+        {
             if (string.IsNullOrEmpty(raw) || raw.IndexOf('<') < 0)
-                return (raw ?? string.Empty, null);
+                return (raw ?? string.Empty, null, -1, 0);
 
             var sb = new StringBuilder(raw.Length);
             string tellTarget = null;
+            var tellStart = -1;
+            var tellLength = 0;
+            var inTell = false;
             var i = 0;
             while (i < raw.Length)
             {
@@ -189,14 +201,27 @@ namespace Mag_ACClient.UI
                         {
                             // Format: Tell:IIDString:hexId:SenderName or Tell:SenderName
                             var lastColon = tag.LastIndexOf(':');
-                            if (lastColon >= 0 && lastColon + 1 < tag.Length)
-                                tellTarget ??= tag.Substring(lastColon + 1).Trim();
+                            if (lastColon >= 0 && lastColon + 1 < tag.Length && tellTarget == null)
+                            {
+                                tellTarget = tag.Substring(lastColon + 1).Trim();
+                                tellStart = sb.Length;
+                                inTell = true;
+                            }
                             i = close + 1;
                             continue;
                         }
                         if (tag.Equals(@"\Tell", StringComparison.OrdinalIgnoreCase)
-                            || tag.Equals("/Tell", StringComparison.OrdinalIgnoreCase)
-                            || tag.StartsWith("Examine:", StringComparison.OrdinalIgnoreCase)
+                            || tag.Equals("/Tell", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (inTell)
+                            {
+                                tellLength = Math.Max(0, sb.Length - tellStart);
+                                inTell = false;
+                            }
+                            i = close + 1;
+                            continue;
+                        }
+                        if (tag.StartsWith("Examine:", StringComparison.OrdinalIgnoreCase)
                             || tag.Equals(@"\Examine", StringComparison.OrdinalIgnoreCase)
                             || tag.Equals("/Examine", StringComparison.OrdinalIgnoreCase))
                         {
@@ -208,7 +233,9 @@ namespace Mag_ACClient.UI
                 sb.Append(raw[i]);
                 i++;
             }
-            return (sb.ToString(), tellTarget);
+            if (inTell)
+                tellLength = Math.Max(0, sb.Length - tellStart);
+            return (sb.ToString(), tellTarget, tellStart, tellLength);
         }
 
         public void AddMessage(string rawText, ChatMessageType type = ChatMessageType.Broadcast, UiColor? colorOverride = null, string senderName = null, DateTime? timestamp = null)
@@ -217,7 +244,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var color = colorOverride ?? GetChannelColor(type);
-            var (clean, parsedTell) = ParseMarkup(rawText);
+            var (clean, parsedTell, parsedTellStart, parsedTellLength) = ParseMarkupWithSpan(rawText);
             var tellTarget = !string.IsNullOrWhiteSpace(parsedTell)
                 ? parsedTell
                 : !string.IsNullOrWhiteSpace(senderName) ? senderName.Trim() : null;
@@ -227,12 +254,33 @@ namespace Mag_ACClient.UI
 
             var prefix = ShowTimestamps ? $"[{(timestamp ?? DateTime.Now):HH:mm:ss}] " : string.Empty;
             var split = clean.Replace("\r", string.Empty).Split('\n');
+            var cleanOffset = 0;
             foreach (var rawLine in split)
             {
+                var lineStart = cleanOffset;
+                cleanOffset += rawLine.Length + 1;
                 if (string.IsNullOrWhiteSpace(rawLine) && split.Length > 1)
                     continue;
 
-                var entry = new ChatEntry(prefix + rawLine, color, type, tellTarget);
+                var lineTellStart = -1;
+                var lineTellLen = 0;
+                if (!string.IsNullOrWhiteSpace(parsedTell) && parsedTellStart >= lineStart && parsedTellStart < lineStart + rawLine.Length && parsedTellLength > 0)
+                {
+                    lineTellStart = prefix.Length + (parsedTellStart - lineStart);
+                    lineTellLen = Math.Min(parsedTellLength, rawLine.Length - (parsedTellStart - lineStart));
+                }
+                else if (string.IsNullOrWhiteSpace(parsedTell) && !string.IsNullOrWhiteSpace(tellTarget))
+                {
+                    var nameIdx = rawLine.IndexOf(tellTarget, StringComparison.Ordinal);
+                    if (nameIdx >= 0)
+                    {
+                        lineTellStart = prefix.Length + nameIdx;
+                        lineTellLen = tellTarget.Length;
+                    }
+                }
+
+                var lineTellTarget = lineTellStart >= 0 && lineTellLen > 0 ? tellTarget : null;
+                var entry = new ChatEntry(prefix + rawLine, color, type, lineTellTarget, lineTellStart, lineTellLen);
                 if (logWriter != null)
                 {
                     try

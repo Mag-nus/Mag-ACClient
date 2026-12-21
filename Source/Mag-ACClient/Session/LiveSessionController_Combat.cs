@@ -197,15 +197,33 @@ namespace Mag_ACClient
             OnCombatModeChanged(client.Combat.Mode);
         }
 
-        private void CancelActiveCombatAttack()
+        private bool CancelActiveCombatAttack()
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld)
-                return;
+                return false;
+
+            var hadAutoRun = autoRunActive;
+            if (hadAutoRun)
+                client.Motion.SetKey(MotionCommand.AutoRun, true);
+
+            var hadAttack = queuedAttack.HasValue || client.Combat.IsAttackInProgress || (hud != null && hud.IsChargingAttack);
+            if (!hadAttack)
+                return hadAutoRun;
 
             queuedAttack = null;
             attackCancelTime = inWorldSeconds;
             client.Combat.CancelAttack();
             hud?.CancelAttackCharge();
+            return true;
+        }
+
+        private bool TryClearSelectedTarget()
+        {
+            if (selectedTargetId == 0)
+                return false;
+
+            ClearSelection(willinglyLost: true);
+            return true;
         }
 
         private bool IsPlayerInReadyPosition() =>

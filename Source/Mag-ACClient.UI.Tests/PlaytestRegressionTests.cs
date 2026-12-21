@@ -172,7 +172,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void ChatPanelSize_PersistsAcrossPreferencesRoundTrip()
+        public void ScreenLayout_PersistsPerCharacterWithoutLeakingViaGlobalPreferences()
         {
             if (!TryLoadRetailDats())
                 Assert.Inconclusive("Retail DAT files not present.");
@@ -180,21 +180,36 @@ namespace Mag_ACClient.UI.Tests
             var prefs = new ClientPreferencesStore();
             var hud1 = new HudController(loadRetailLayouts: true);
             hud1.Layout(1280, 720);
+            var defaultChat = hud1.FindElement(0x10000600u).Bounds;
+
             hud1.ApplyScreenLayout("<CHAT> X:20 Y: 400 W: 540 H: 220");
             hud1.Layout(1280, 720);
+            var savedLayout = hud1.FormatScreenLayout();
             hud1.SavePreferences(prefs);
 
-            var hud2 = new HudController(loadRetailLayouts: true);
-            hud2.Layout(1280, 720);
-            hud2.ApplyPreferences(prefs);
-            hud2.Layout(1280, 720);
+            // A brand-new character applying global UserPreferences.ini must keep the default layout.
+            var newCharHud = new HudController(loadRetailLayouts: true);
+            newCharHud.Layout(1280, 720);
+            newCharHud.ApplyPreferences(prefs);
+            newCharHud.Layout(1280, 720);
+            var newCharChat = newCharHud.FindElement(0x10000600u);
+            Assert.IsNotNull(newCharChat);
+            Assert.AreEqual(defaultChat.X, newCharChat.Bounds.X);
+            Assert.AreEqual(defaultChat.Y, newCharChat.Bounds.Y);
+            Assert.AreEqual(defaultChat.Width, newCharChat.Bounds.Width);
+            Assert.AreEqual(defaultChat.Height, newCharChat.Bounds.Height);
 
-            var chat2 = hud2.FindElement(0x10000600u);
-            Assert.IsNotNull(chat2);
-            Assert.AreEqual(20, chat2.Bounds.X);
-            Assert.AreEqual(400, chat2.Bounds.Y);
-            Assert.AreEqual(540, chat2.Bounds.Width);
-            Assert.AreEqual(220, chat2.Bounds.Height);
+            // The original character loading its per-character auto layout restores the moved/resized rect.
+            var sameCharHud = new HudController(loadRetailLayouts: true);
+            sameCharHud.Layout(1280, 720);
+            sameCharHud.ApplyScreenLayout(savedLayout);
+            sameCharHud.Layout(1280, 720);
+            var sameCharChat = sameCharHud.FindElement(0x10000600u);
+            Assert.IsNotNull(sameCharChat);
+            Assert.AreEqual(20, sameCharChat.Bounds.X);
+            Assert.AreEqual(400, sameCharChat.Bounds.Y);
+            Assert.AreEqual(540, sameCharChat.Bounds.Width);
+            Assert.AreEqual(220, sameCharChat.Bounds.Height);
         }
 
         [TestMethod]
@@ -462,6 +477,185 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Alt"));
             Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Alt", allowAlt: true));
             Assert.IsFalse(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Ctrl", allowAlt: true));
+        }
+
+        [TestMethod]
+        public void VitalsAndTargetMeters_ClipFillGraphicsToCurrentPercentage()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Vitals = new HudVitals(9, 30, 4, 60, 10, 10);
+            hud.TargetName = "Drudge Slinker";
+            hud.TargetHasHealthBar = true;
+            hud.TargetHealthFraction = 0.25f;
+            hud.Layout(1280, 720);
+
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+
+            var hpMeter = hud.FindElement(0x100000E6u);
+            var stamMeter = hud.FindElement(0x100000ECu);
+            var manaMeter = hud.FindElement(0x100000EEu);
+            var targetHp = hud.FindElement(0x100001A1u);
+            Assert.IsNotNull(hpMeter);
+            Assert.IsNotNull(stamMeter);
+            Assert.IsNotNull(manaMeter);
+            Assert.IsNotNull(targetHp);
+
+            Assert.AreEqual(0.3f, hpMeter.FillFraction, 1e-4f);
+            Assert.AreEqual(4f / 60f, stamMeter.FillFraction, 1e-4f);
+            Assert.AreEqual(1f, manaMeter.FillFraction, 1e-4f);
+            Assert.AreEqual(0.25f, targetHp.FillFraction, 1e-4f);
+            Assert.IsTrue(hpMeter.FindById(0x100000E7u)?.Visible == true, "Depleted vital bar background must stay visible.");
+
+            var hpMidQuads = drawList.Quads.FindAll(q => q.TextureId == 0x06007482u);
+            Assert.IsTrue(hpMidQuads.Count > 0, "Expected HP bar fill quads.");
+            var maxClipRight = 0;
+            foreach (var q in hpMidQuads)
+                if (q.Clip.Right > maxClipRight)
+                    maxClipRight = q.Clip.Right;
+            Assert.IsTrue(maxClipRight <= hpMeter.Bounds.X + (int)(hpMeter.Bounds.Width * 0.35f),
+                $"Expected 30% HP bar clip right near {hpMeter.Bounds.X + (int)(hpMeter.Bounds.Width * 0.3f)}, got {maxClipRight} (full right {hpMeter.Bounds.Right}).");
+        }
+
+        [TestMethod]
+        public void SkillsFooter_UsesRetailTitleFormatWithoutFormulaOverlap()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Paperdoll);
+            hud.CharacterSheet.UnassignedExperience = 1013;
+            hud.CharacterSheet.Skills.Add(new HudSkillEntry(
+                (uint)Skill.HeavyWeapons, "Heavy Weapons", 0, SkillAdvancementClass.Specialized,
+                BaseValue: 77, EffectiveValue: 82, Ranks: 5, XpSpent: 100, CostPlus1: 12, CostPlus10: 500,
+                MaxRanks: 226, TrainCreditCost: 6, NextRankProgress: 0.4f, HudStatTone.Buffed,
+                FormulaText: "(Str + Coord) / 3", Description: "Governs heavy melee weapons."));
+            hud.CharacterSheet.SelectedSkillId = (uint)Skill.HeavyWeapons;
+
+            var skillTab = hud.FindElement(0x10000229u);
+            Assert.IsNotNull(skillTab);
+            skillTab.Clicked?.Invoke(skillTab);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var skillPage = hud.FindElement(0x1000022Cu);
+            Assert.IsNotNull(skillPage);
+            var footer = skillPage.FindById(0x10000247u);
+            Assert.IsNotNull(footer);
+            var title = footer.FindById(0x1000024Eu);
+            Assert.IsNotNull(title);
+            Assert.AreEqual("Heavy Weapons: 82 (+5)", title.Text);
+            Assert.IsTrue(title.AuthoredWidth <= 258, "Footer title must stay clear of the +10 raise arrow at X=260.");
+            Assert.IsNotNull(title.TextColorRuns);
+            Assert.AreEqual(1, title.TextColorRuns.Count);
+            Assert.AreEqual(2u, footer.FindById(0x10000242u)?.HorizontalJustification);
+            Assert.AreEqual(3u, footer.FindById(0x10000243u)?.HorizontalJustification);
+        }
+
+        [TestMethod]
+        public void ChatLog_TellLinkOnlyTriggersOnNameClick_NotBodyOrDragSelection()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.AddChatMessage("<Tell:IIDString:1234:Asheron>Asheron<\\Tell> says, \"Welcome to Dereth!\"", UiColor.White, ChatMessageType.Speech, senderName: "Asheron");
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var logEl = hud.FindElement(0x10000011u);
+            Assert.IsNotNull(logEl);
+            var y = logEl.Bounds.Y + 8;
+
+            // Dragging across a line with a tell link selects text instead of starting @t.
+            Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 8, y));
+            hud.HandleMouseMove(logEl.Bounds.X + 140, y);
+            hud.HandleMouseUp();
+            Assert.IsTrue(hud.HasChatLogSelection);
+            Assert.IsFalse(hud.ChatFocused);
+            Assert.AreEqual(string.Empty, hud.Chat.InputText);
+
+            // Clicking the message body (not the author's name) must NOT start @t.
+            Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 130, y));
+            hud.HandleMouseUp();
+            Assert.IsFalse(hud.ChatFocused);
+            Assert.AreEqual(string.Empty, hud.Chat.InputText);
+
+            // Plain click directly on the author's name span starts @t Asheron, .
+            Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 10, y));
+            hud.HandleMouseUp();
+            Assert.IsTrue(hud.ChatFocused);
+            Assert.AreEqual("@t Asheron, ", hud.Chat.InputText);
+        }
+
+        [TestMethod]
+        public void ConfigOptions_MatchesRetailSixSectionsAndResolutionPreference()
+        {
+            var headers = new List<string>();
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in HudOptionsState.ConfigOptionRows)
+            {
+                if (row.Kind == HudConfigOptionKind.Header)
+                    headers.Add(row.Label);
+                else
+                    keys.Add(row.Key);
+            }
+
+            CollectionAssert.AreEqual(
+                new[] { "Sound Options", "Camera Options", "Graphics Options", "Texture Options", "Input Options", "UI Options" },
+                headers);
+            Assert.IsTrue(keys.Contains("Resolution"));
+            Assert.IsTrue(keys.Contains("FullScreen"));
+            Assert.IsTrue(keys.Contains("SyncToRefresh"));
+            Assert.IsTrue(keys.Contains("ScreenBrightness"));
+            Assert.IsTrue(keys.Contains("LandscapeTextureDetail"));
+            Assert.IsTrue(keys.Contains("EnvironmentTextureDetail"));
+            Assert.IsTrue(keys.Contains("ChatFontFace"));
+            Assert.IsTrue(keys.Contains("ChatFontSize"));
+
+            var store = ClientPreferencesStore.Parse(new[] { "[Display]", "Resolution=52429400", "FullScreen=True", "SyncToRefresh=False" });
+            Assert.AreEqual("800x600", store.Resolution);
+            Assert.IsTrue(store.FullScreen);
+            Assert.IsFalse(store.SyncToRefresh);
+            store.Resolution = "1920x1080";
+            var reparsed = ClientPreferencesStore.Parse(store.Serialize().Split('\n'));
+            Assert.AreEqual("1920x1080", reparsed.Resolution);
+        }
+
+        [TestMethod]
+        public void EscapeToggleOptions_OpensGameplayOptionsAndTogglesRepeatedly()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            Assert.IsFalse(hud.ShowPanelsDock);
+
+            // First toggle opens Options (Gameplay sub-tab visible by default).
+            hud.ToggleOptionsPanel();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Options, hud.ActiveTab);
+            Assert.IsTrue(hud.FindElement(0x10000212u)?.Visible == true);
+
+            // Second toggle closes Options; third re-opens it.
+            hud.ToggleOptionsPanel();
+            Assert.IsFalse(hud.ShowPanelsDock);
+
+            hud.ToggleOptionsPanel();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Options, hud.ActiveTab);
+
+            // Switching from another open dock tab (e.g. Inventory) opens Options rather than hiding the dock.
+            hud.SelectTab(HudPanelTab.Inventory);
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Inventory, hud.ActiveTab);
+            hud.ToggleOptionsPanel();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Options, hud.ActiveTab);
         }
     }
 }

@@ -82,7 +82,10 @@ namespace Mag_ACClient.UI
                     btn10.Clicked = _ => onRaise10();
                 var meter = FindDescendantById(container, CharFooterProgressId);
                 if (meter != null && container.Children.Remove(meter))
+                {
+                    meter.UiReadOrder = 0;
                     container.Children.Insert(0, meter);
+                }
             }
         }
 
@@ -162,9 +165,7 @@ namespace Mag_ACClient.UI
             {
                 var frac = sheet.IsMaxLevel ? 1f : Math.Clamp(sheet.LevelProgressFraction, 0f, 1f);
                 xpMeter.FillFraction = frac;
-                var fill = xpMeter.FindById(MeterFillId);
-                if (fill != null)
-                    fill.FillFraction = frac;
+                xpMeter.UpdateMeterFrame();
             }
 
             var xpRemain = pageEl.FindById(CharHeaderXpRemainId);
@@ -195,6 +196,10 @@ namespace Mag_ACClient.UI
             var v2 = FindDescendantById(footer, CharFooterLine2ValId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+            if (l1 != null)
+                l1.HorizontalJustification = 2u;
+            if (l2 != null)
+                l2.HorizontalJustification = 2u;
             if (v1 != null)
                 v1.HorizontalJustification = 3u;
             if (v2 != null)
@@ -204,11 +209,12 @@ namespace Mag_ACClient.UI
                 var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
                 if (titleEl != null)
                 {
-                    var delta = entry.EffectiveValue - entry.BaseValue;
-                    var deltaTag = delta != 0 ? $", {(delta > 0 ? "+" : "")}{delta}{(entry.Tone == HudStatTone.Vitae ? " Vitae" : string.Empty)}" : string.Empty;
-                    titleEl.Text = delta != 0
-                        ? $"{entry.Name} ({entry.EffectiveValue}, Base {entry.BaseValue}{deltaTag})"
-                        : $"{entry.Name} (Base {entry.BaseValue})";
+                    // Retail gmAttributeUI::DisplaySelectionFooter_Attribute/Attribute2nd: "Name: Val (+mod)" or "Name: Cur/Max (+mod)".
+                    var baseText = entry.IsVital
+                        ? $"{entry.Name}: {entry.CurrentValue}/{entry.EffectiveValue}"
+                        : $"{entry.Name}: {entry.EffectiveValue}";
+                    ApplyStatFooterTitle(titleEl, baseText, entry.EffectiveValue - entry.BaseValue, entry.Tone);
+                    titleEl.AuthoredWidth = 258;
                 }
                 if (l1 != null)
                     l1.Text = "XP to Raise:";
@@ -237,7 +243,11 @@ namespace Mag_ACClient.UI
             else
             {
                 if (titleEl != null)
+                {
                     titleEl.Text = "Select an Attribute to Improve";
+                    titleEl.TextColorRuns = null;
+                    titleEl.AuthoredWidth = 300;
+                }
                 if (l1 != null)
                     l1.Text = "Skill Credits Available:";
                 if (v1 != null)
@@ -275,6 +285,10 @@ namespace Mag_ACClient.UI
             var progEl = FindDescendantById(footer, CharFooterProgressId);
             var raiseBtn = FindDescendantById(footer, CharFooterRaiseBtnId);
             var raise10Btn = FindDescendantById(footer, CharFooterRaise10BtnId);
+            if (l1 != null)
+                l1.HorizontalJustification = 2u;
+            if (l2 != null)
+                l2.HorizontalJustification = 2u;
             if (v1 != null)
                 v1.HorizontalJustification = 3u;
             if (v2 != null)
@@ -285,11 +299,18 @@ namespace Mag_ACClient.UI
                 var sk = sheet.Skills[selIdx];
                 if (titleEl != null)
                 {
-                    var delta = sk.EffectiveValue - sk.BaseValue;
-                    var deltaTag = isTrained && delta != 0 ? $" [{sk.EffectiveValue}, {(delta > 0 ? "+" : "")}{delta}{(sk.Tone == HudStatTone.Vitae ? " Vitae" : string.Empty)}]" : string.Empty;
-                    titleEl.Text = string.IsNullOrEmpty(sk.FormulaText)
-                        ? $"{sk.Name}{deltaTag}"
-                        : $"{sk.Name} ({sk.FormulaText}){deltaTag}";
+                    if (isTrained)
+                    {
+                        // Retail gmSkillUI::DisplaySelectionFooter: "Skill: Val" + colored " (+mod)" / " (-mod)" without formula.
+                        ApplyStatFooterTitle(titleEl, $"{sk.Name}: {sk.EffectiveValue}", sk.EffectiveValue - sk.BaseValue, sk.Tone);
+                        titleEl.AuthoredWidth = 258;
+                    }
+                    else
+                    {
+                        titleEl.Text = sk.Name;
+                        titleEl.TextColorRuns = null;
+                        titleEl.AuthoredWidth = 258;
+                    }
                 }
 
                 if (isTrained)
@@ -306,9 +327,7 @@ namespace Mag_ACClient.UI
                     {
                         progEl.Visible = true;
                         progEl.FillFraction = Math.Clamp(sk.NextRankProgress, 0f, 1f);
-                        var fill = progEl.FindById(MeterFillId);
-                        if (fill != null)
-                            fill.FillFraction = progEl.FillFraction;
+                        progEl.UpdateMeterFrame();
                     }
 
                     var can1 = !awaitingStatRaise && sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
@@ -353,7 +372,11 @@ namespace Mag_ACClient.UI
             else
             {
                 if (titleEl != null)
+                {
                     titleEl.Text = "Select a Skill to Improve";
+                    titleEl.TextColorRuns = null;
+                    titleEl.AuthoredWidth = 300;
+                }
                 if (l1 != null)
                     l1.Text = "Skill Credits Available:";
                 if (v1 != null)
@@ -447,6 +470,23 @@ namespace Mag_ACClient.UI
                 return;
 
             SetDisplayTitleRequested?.Invoke(titleId);
+        }
+
+        private static void ApplyStatFooterTitle(UiElement titleEl, string baseText, int delta, HudStatTone tone)
+        {
+            if (delta == 0)
+            {
+                titleEl.Text = baseText;
+                titleEl.TextColorRuns = null;
+                return;
+            }
+
+            var suffix = delta > 0 ? $" (+{delta})" : $" ({delta})";
+            titleEl.Text = baseText + suffix;
+            var modColor = tone != HudStatTone.Base
+                ? StatToneColor(tone)
+                : delta > 0 ? StatToneColor(HudStatTone.Buffed) : StatToneColor(HudStatTone.Debuffed);
+            titleEl.TextColorRuns = new[] { (baseText.Length, suffix.Length, modColor) };
         }
 
         private static UiColor StatToneColor(HudStatTone tone) => tone switch

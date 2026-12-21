@@ -256,6 +256,9 @@ void main()
         private Vector2 lastLeftClickPos;
         private double lastLeftClickTime = -10.0;
         private bool windowFocused = true;
+        private Key? heldEditKey;
+        private double heldEditKeyElapsed;
+        private double heldEditKeyNextRepeat;
         private bool runByDefault = true;
         private float cameraStiffness = FollowCamera.DefaultStiffness;
         private float cameraAdjustmentSpeed = FollowCamera.DefaultAdjustmentSpeed;
@@ -507,6 +510,7 @@ void main()
                     audioBackend.WindowActive = focused;
                 if (!focused)
                 {
+                    heldEditKey = null;
                     autoRun = false;
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
@@ -1320,17 +1324,21 @@ void main()
                 EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
             else if (window != null && options.ScreenshotPath == null)
             {
-                var borderless = renderWorld && options.BorderlessWindow;
+                var fullscreen = renderWorld && options.FullScreen;
+                var borderless = renderWorld && !fullscreen && options.BorderlessWindow;
+                var targetState = fullscreen ? WindowState.Fullscreen : WindowState.Normal;
                 var targetBorder = renderWorld
                     ? (borderless ? WindowBorder.Hidden : WindowBorder.Resizable)
                     : WindowBorder.Fixed;
                 var targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
+                if (window.WindowState != targetState)
+                    window.WindowState = targetState;
                 // Avoid re-applying WindowBorder when unchanged: GLFW's Win32 style reset shrinks Fixed client height by 19 px.
-                if (window.WindowBorder != targetBorder)
+                if (!fullscreen && window.WindowBorder != targetBorder)
                     window.WindowBorder = targetBorder;
-                if (window.FramebufferSize != targetSize)
+                if (!fullscreen && window.FramebufferSize != targetSize)
                     window.Size = targetSize;
-                pendingClientSize = targetSize;
+                pendingClientSize = fullscreen ? null : targetSize;
                 pendingResizeRetries = 0;
             }
             if (screen != null)
@@ -1476,11 +1484,43 @@ void main()
             }
 
             options.GameFovDegrees = prefs.FieldOfView;
-            options.BorderlessWindow = prefs.BorderlessWindow;
+            options.FullScreen = prefs.FullScreen;
+            options.BorderlessWindow = !prefs.FullScreen && prefs.BorderlessWindow;
+            options.Radius = Math.Clamp(prefs.LandscapeDrawDistance, 2, 25);
+            options.Trilinear = !string.Equals(prefs.TextureFiltering, "Bilinear", StringComparison.OrdinalIgnoreCase);
             hasDetail = options.LandscapeDetail && detailTexture != 0;
             options.BuildingDetail = prefs.BuildingDetailTextures;
             if (objectLayer != null)
                 objectLayer.BuildingDetailEnabled = options.BuildingDetail;
+            if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
+            {
+                worldWidth = prefW;
+                worldHeight = prefH;
+            }
+            if (window != null && !UseOffscreenBuffer)
+            {
+                window.VSync = prefs.SyncToRefresh;
+                if (!options.SkipWorldRender)
+                {
+                    var targetState = options.FullScreen ? WindowState.Fullscreen : WindowState.Normal;
+                    var targetBorder = options.BorderlessWindow ? WindowBorder.Hidden : WindowBorder.Resizable;
+                    var targetSize = new Vector2D<int>(worldWidth, worldHeight);
+                    if (window.WindowState != targetState)
+                        window.WindowState = targetState;
+                    if (!options.FullScreen)
+                    {
+                        if (window.WindowBorder != targetBorder)
+                            window.WindowBorder = targetBorder;
+                        if (window.FramebufferSize != targetSize)
+                            window.Size = targetSize;
+                        pendingClientSize = targetSize;
+                        pendingResizeRetries = 0;
+                    }
+                    else
+                        pendingClientSize = null;
+                    options.Hud?.Layout(worldWidth, worldHeight);
+                }
+            }
             cameraStiffness = prefs.CameraStiffness;
             cameraAdjustmentSpeed = prefs.CameraAdjustmentSpeed;
             alignCameraToSlope = prefs.AlignCameraToSlope;
@@ -1498,6 +1538,7 @@ void main()
             {
                 options.Hud.ShowTooltips = prefs.ShowTooltips;
                 options.Hud.DefaultTooltipDelay = prefs.TooltipDelay;
+                options.Hud.ChatFontSize = prefs.ChatFontSize;
             }
         }
 

@@ -230,7 +230,7 @@ namespace Mag_ACClient.UI.Tests
             var prefs = new ClientPreferencesStore();
             hud.ChatFontSize = 2;
             hud.SavePreferences(prefs);
-            Assert.IsTrue(prefs.GetFloatingChatVisible(1));
+            Assert.IsFalse(prefs.GetFloatingChatVisible(1), "Floating chat window layout stays per-character instead of leaking via global UserPreferences.ini.");
             Assert.IsFalse(prefs.GetFloatingChatVisible(2));
             Assert.AreEqual(2, prefs.ChatFontSize);
 

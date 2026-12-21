@@ -558,22 +558,12 @@ namespace Mag_ACClient.UI
                 return false;
             }
 
-            if (ReferenceEquals(hit, chatLogEl) || ReferenceEquals(hit, chatPanel))
-            {
-                foreach (var (linkRect, tellTarget) in visibleTellLinks)
-                    if (linkRect.Contains(x, y))
-                    {
-                        ClearChatLogSelection();
-                        Chat.BeginTell(tellTarget);
-                        ChatFocused = true;
-                        return true;
-                    }
-            }
-
             if (IsChatLogElement(hit) && TryHitChatLogChar(x, y, out var selTab, out var selLine, out var selChar))
             {
+                var wasChatFocused = ChatFocused;
                 BlurTextInputs();
                 selectingChatLog = true;
+                chatLogClickAllowTell = !wasChatFocused && ReferenceEquals(hit, chatLogEl);
                 chatLogSelTab = selTab;
                 chatLogSelAnchorLine = selLine;
                 chatLogSelAnchorChar = selChar;
@@ -842,6 +832,20 @@ namespace Mag_ACClient.UI
             if (selectingChatLog)
             {
                 selectingChatLog = false;
+                var allowTell = chatLogClickAllowTell;
+                chatLogClickAllowTell = false;
+                // Retail UIElement_Text fires <Tell:> clicks on mouse-up only on the tagged name span; skip if the user dragged a selection.
+                if (allowTell && !HasChatLogSelection)
+                {
+                    foreach (var (linkRect, tellTarget) in visibleTellLinks)
+                        if (linkRect.Contains(lastMouseX, lastMouseY))
+                        {
+                            ClearChatLogSelection();
+                            Chat.BeginTell(tellTarget);
+                            ChatFocused = true;
+                            break;
+                        }
+                }
                 return;
             }
 

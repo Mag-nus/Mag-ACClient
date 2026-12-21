@@ -115,36 +115,61 @@ namespace Mag_ACClient.UI
             new(false, "Hear PK Deaths", CharacterOption.ListenToPKDeathMessages)
         };
 
+        public static readonly string[] SoundFeatureChoices = { "Stereo", "Mono" };
+        public static readonly string[] ResolutionChoices =
+        {
+            "800x600", "1024x768", "1280x720", "1280x800", "1280x1024",
+            "1366x768", "1440x900", "1600x900", "1680x1050", "1920x1080",
+            "2560x1440", "3840x2160"
+        };
+        public static readonly string[] TextureDetailChoices = { "Very Low", "Low", "Medium", "High", "Very High" };
         public static readonly string[] TextureFilterChoices = { "Bilinear", "Trilinear", "Sharp", "Anisotropic" };
-        public static readonly string[] DrawDistanceChoices = { "2", "4", "6", "8", "10", "12" };
+        public static readonly string[] DrawDistanceChoices = { "Very Low", "Low", "Medium", "High", "Very High", "Extreme" };
+        public static readonly string[] ChatFontFaceChoices = { "Arial", "Courier New", "Palatino Linotype", "Tahoma", "Times New Roman" };
+        public static readonly string[] ChatFontSizeChoices = { "Tiny", "Small", "Medium", "Large", "Extra Large" };
 
+        // Retail EoR 11.6096 gmConfigUI::InitOptions — 6 sections in exact retail order (plus Borderless Window under Graphics).
         public static readonly HudConfigOptionRow[] ConfigOptionRows =
         {
             new(HudConfigOptionKind.Header, "", "Sound Options"),
-            new(HudConfigOptionKind.Bool, "StereoSound", "Stereo Sound"),
+            new(HudConfigOptionKind.Choice, "SoundFeatures", "Sound Features", Choices: SoundFeatureChoices),
             new(HudConfigOptionKind.BoolSlider, "EffectSound", "Sound Effects", 0f, 1f),
             new(HudConfigOptionKind.BoolSlider, "AmbientSound", "Ambient Sounds", 0f, 1f),
             new(HudConfigOptionKind.BoolSlider, "InterfaceSound", "Interface Sounds", 0f, 1f),
             new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", "Play Sound Only When Active"),
 
             new(HudConfigOptionKind.Header, "", "Camera Options"),
-            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0f, 1f),
-            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjust Speed", 5f, 100f),
+            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0.2857f, 1f),
+            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjustment Speed", 5f, 80f),
+            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 10f, 160f),
             new(HudConfigOptionKind.Bool, "AlignCameraToSlope", "Align Camera to Slope"),
 
-            new(HudConfigOptionKind.Header, "", "Graphics"),
-            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 50f, 120f),
-            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices),
-            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices),
-            new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures"),
+            new(HudConfigOptionKind.Header, "", "Graphics Options"),
+            new(HudConfigOptionKind.Choice, "Resolution", "Resolution", Choices: ResolutionChoices),
+            new(HudConfigOptionKind.Bool, "FullScreen", "Full Screen"),
             new(HudConfigOptionKind.Bool, "BorderlessWindow", "Borderless Window"),
+            new(HudConfigOptionKind.Bool, "SyncToRefresh", "Sync to Refresh"),
+            new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", "Screen Brightness", -1f, 1f),
+            new(HudConfigOptionKind.Bool, "AutomaticDegrades", "Automatic Degrades"),
+            new(HudConfigOptionKind.FloatSlider, "GraphicsPerformance", "Graphics Performance", -1f, 1f),
+            new(HudConfigOptionKind.FloatSlider, "DegradeDistance", "Degrade Distance", 0f, 100f),
 
-            new(HudConfigOptionKind.Header, "", "Input & Interface"),
-            new(HudConfigOptionKind.Bool, "TurnWithTheMouse", "Use Mouse Turning"),
+            new(HudConfigOptionKind.Header, "", "Texture Options"),
+            new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", "Landscape Texture Detail", Choices: TextureDetailChoices),
+            new(HudConfigOptionKind.Choice, "EnvironmentTextureDetail", "Environment Texture Detail", Choices: TextureDetailChoices),
+            new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices),
+            new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices),
+            new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures"),
+            new(HudConfigOptionKind.Bool, "MultiPassAlpha", "Multi-Pass Alpha"),
+
+            new(HudConfigOptionKind.Header, "", "Input Options"),
+            new(HudConfigOptionKind.FloatSlider, "MouseLookSensitivity", "Mouse Look Sensitivity", 0.01f, 1f),
             new(HudConfigOptionKind.Bool, "InvertMouseY", "Invert Mouse Look Y Axis"),
-            new(HudConfigOptionKind.FloatSlider, "MouseLookSensitivity", "Mouse Look Sensitivity", 0.05f, 2f),
-            new(HudConfigOptionKind.Bool, "ShowTooltips", "Show UI Tooltips"),
-            new(HudConfigOptionKind.FloatSlider, "TooltipDelay", "Tooltip Delay", 0f, 3f)
+            new(HudConfigOptionKind.Bool, "TurnWithTheMouse", "Use Mouse Turning"),
+
+            new(HudConfigOptionKind.Header, "", "UI Options"),
+            new(HudConfigOptionKind.Choice, "ChatFontFace", "Chat Font Face", Choices: ChatFontFaceChoices),
+            new(HudConfigOptionKind.Choice, "ChatFontSize", "Chat Font Size", Choices: ChatFontSizeChoices)
         };
 
         public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();
