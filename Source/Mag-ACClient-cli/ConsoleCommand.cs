@@ -133,7 +133,7 @@ namespace Mag_ACClient.Cli
 
             if (kind == ConsoleCommandKind.Quit && arguments.Count == 1)
             {
-                // Read as -launch-delay is.
+                // Read as --launch-delay is.
                 if (!double.TryParse(arguments[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds) || seconds > 86400)
                 {
                     error = $"/quit: '{arguments[0]}' isn't a number of seconds.";

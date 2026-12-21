@@ -78,14 +78,27 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 
 ## 19. Two turning or sidestepping motions overflow the stack, on four motion tables
 
-- **Status:** Confirmed by running the new library, last on 2026-12-19 with ACE's `physics-rewrite` at `1892f7ec6`. ACE's physics PR has it under "Retail's own quirks, kept", because no path of a server gives a creature such a pair. A client is given one by the server's messages.
+- **Status:** Confirmed by running the new library before it had the guard, last on 2026-12-19 with ACE's `physics-rewrite` at `1892f7ec6`. No path of a server gives a creature such a pair. A client is given one by the server's messages.
 - **ACE:** `MotionTable.ReModify` starts an object's modifiers again, through `GetObjectSequence`. In these tables two motions are each both a cycle and a modifier. Each puts the other back on the list when it is started, and the calls go on without end:
   - `090001A9`, `0900020F` and `09000230`: turning right and sidestepping right;
   - `090001FE`: turning right and turning left.
 - **Retail:** `CMotionTable::re_modify` has no guard either.
 - **Impact:** a stack overflow ends the process, and can't be caught. In a client, one or two motion messages about such a creature do it, for every session. Seen in a test without the fix, out of combat: turning and sidestepping right for `090001A9`, in one message or in two, and turning right and then left for `090001FE`. Whether ACE.Server ever sends those wasn't traced.
-- **Fix:** done in this repo's copy (`MotionTable.cs`, `MotionState.cs`): past 32 levels the chain is given up at every level. A limit on the depth alone isn't enough, because each level also loops.
+- **Fix:** done in the new library (`MotionTable.MaxReModifyDepth`; its README has it under the deliberate differences): past 32 levels the chain is given up at every level. A limit on the depth alone isn't enough, because each level also loops. Seen in ACE's `server-migration` at `56f735409` on 2026-12-20, where `ACE.Server/Physics` doesn't have it. The entry goes when ACE.Server runs on the library.
 - **Ease:** easy. `MotionTableTests` takes all 436 tables through every order of two and three of these motions, and then stops them. It overflows without the fix.
+
+## 22. The physics README's example for a client has two steps the other way round from retail
+
+- **Status:** Latent. Confirmed by reading the library's `README.md` ("For Clients", as copied on 2026-12-20) and the decompilation. Not run. The library's own calls are right: the order is the host's.
+- **ACE:** the example
+  - calls `commands.LoseControlToServer()` before the `Apply` method, for a movement that `AcceptMovement` accepts for the player;
+  - calls `commands.UseTime()` only when `world.UpdateObjects()` has stepped. `CommandInterpreter`'s summary says the same: "after each update of that object".
+- **Retail:**
+  - `CPhysics::SetObjectMovement` (acclient.c:311149) applies the movement and returns whether it was the player's. Its caller, case `0xF74C` of `ACSmartBox::DispatchSmartBoxEvent` (acclient.c:392827), then calls the interpreter's `LoseControlToServer`. That ends a jump being charged, and `ClientCombatSystem::FinishJump` clears `standing_longjump`, which the movement has just set.
+  - `SmartBox::UseTime` (acclient.c:146256) calls the interpreter in every frame, after `CPhysics::UseTime`, whether or not that stepped. That the method it calls is `UseTime` rests on the vtable dump that [ACE.Physics.md](ACE.Physics.md) names.
+- **Impact:** small. With the example's order, a standing long jump that the server's movement of the player carries stays set. With the gate, a client that draws more than 30 frames a second decides about its position report up to a thirtieth of a second later than retail does.
+- **Here:** `CharacterWorld` keeps retail's order in both.
+- **Fix and ease:** trivial: swap the two calls in the example, and call `UseTime` in every frame.
 
 ## Checked, no issue
 

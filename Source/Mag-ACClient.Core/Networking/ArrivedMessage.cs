@@ -82,6 +82,35 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
+        /// Reads what follows a message's opcode by the definition of another kind.
+        /// For a kind that has no definition of its own and the fields of one that has.
+        /// </summary>
+        internal bool TryReadFieldsAs<T>(out T read) where T : IMessageBody<T>
+        {
+            if (Data.Length < MessageHeader.Size)
+            {
+                read = default;
+                return false;
+            }
+
+            return TryReadBody(MessageHeader.Size, out read);
+        }
+
+        /// <summary>
+        /// Reads what follows a game event's header by the definition of another kind of event.
+        /// </summary>
+        internal bool TryReadEventFieldsAs<T>(out T read) where T : IMessageBody<T>
+        {
+            if (Data.Length < MessageHeader.GameEventSize)
+            {
+                read = default;
+                return false;
+            }
+
+            return TryReadBody(MessageHeader.GameEventSize, out read);
+        }
+
+        /// <summary>
         /// Which game event a message is, or null when it isn't one.
         /// </summary>
         public GameEventType? EventType()

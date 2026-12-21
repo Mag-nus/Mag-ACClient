@@ -116,6 +116,7 @@ namespace ACE.Physics.Common
 
             var dist = checkPos.Radius;
 
+            // a movement that starts behind the plane touches it from behind
             if (dpPos <= 0.0f)
                 dist *= -1.0f;
 

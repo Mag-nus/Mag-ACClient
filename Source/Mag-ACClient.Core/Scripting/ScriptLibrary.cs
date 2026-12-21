@@ -9,6 +9,7 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using Mag_ACClient.Core.Movement;
 
 namespace Mag_ACClient.Core.Scripting
 {
@@ -28,6 +29,12 @@ namespace Mag_ACClient.Core.Scripting
 
         // How long the server has to answer a use before the script stops waiting, unless the script says.
         private const double DefaultUseTimeout = 10;
+
+        // How near the character comes to an object it goes to, how near it keeps to one it follows, and how long the way to one may take,
+        // unless the script says.
+        private const double DefaultGoToDistance = 2;
+        private const double DefaultFollowDistance = 3;
+        private const double DefaultGoToTimeout = 60;
 
         private readonly Script script;
         private readonly GameClient client;
@@ -128,6 +135,10 @@ namespace Mag_ACClient.Core.Scripting
             movement["run"] = new LuaFunction("movement.run", MovementRun);
             movement["turn_to"] = new LuaFunction("movement.turn_to", MovementTurnTo);
             movement["jump"] = new LuaFunction("movement.jump", MovementJump);
+            movement["face"] = new LuaFunction("movement.face", MovementFace);
+            movement["go_to"] = new LuaFunction("movement.go_to", MovementGoTo);
+            movement["follow"] = new LuaFunction("movement.follow", MovementFollow);
+            movement["following"] = new LuaFunction("movement.following", (context, _) => Done(context.Return(client.Motion.IsFollowing)));
             movement["moving"] = new LuaFunction("movement.moving", (context, _) => Done(context.Return(client.Motion.IsMoving)));
             movement["on_ground"] = new LuaFunction("movement.on_ground", (context, _) => Done(context.Return(client.Motion.IsOnGround)));
             globals["movement"] = movement;
@@ -757,6 +768,88 @@ namespace Mag_ACClient.Core.Scripting
                 return ReturnMoved(context, false);
 
             return client.Motion.Jump((float)power) ? context.Return(true) : context.Return(false, "the character can't jump now");
+        }
+
+        /// <summary>
+        /// movement.face(object) turns the character to an object, and returns at once.
+        /// </summary>
+        private async ValueTask<int> MovementFace(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = ObjectId(context, 0, "movement.face");
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return Return(context, client.Motion.Face(id));
+        }
+
+        /// <summary>
+        /// movement.go_to(object, options) takes the character to an object, straight at it, and waits until it is there or can't get there.
+        /// </summary>
+        private async ValueTask<int> MovementGoTo(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = ObjectId(context, 0, "movement.go_to");
+            var options = Options(context, 1, "movement.go_to");
+            var within = Within(context, options, "movement.go_to", DefaultGoToDistance);
+            var timeout = DefaultGoToTimeout;
+
+            if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
+                throw Bad(context, 1, "movement.go_to", "timeout as a number of seconds");
+
+            await script.PaceAsync().ConfigureAwait(false);
+
+            return Return(context, await script.WaitOutOfTurnAsync(token => client.Motion.GoToAsync(id, within, TimeSpan.FromSeconds(timeout), token))
+                .ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// movement.follow(object, options) has the character follow an object from now on, and returns at once.
+        /// </summary>
+        private async ValueTask<int> MovementFollow(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
+        {
+            var id = ObjectId(context, 0, "movement.follow");
+            var within = Within(context, Options(context, 1, "movement.follow"), "movement.follow", DefaultFollowDistance);
+
+            await script.PaceAsync().ConfigureAwait(false);
+            return Return(context, client.Motion.Follow(id, within));
+        }
+
+        /// <summary>
+        /// The "within" of a table of options: how near an object the character is to come, in meters.
+        /// </summary>
+        private static float Within(LuaFunctionExecutionContext context, LuaTable options, string function, double otherwise)
+        {
+            var within = otherwise;
+
+            if (options != null && options["within"].Type != LuaValueType.Nil && (!options["within"].TryRead(out within) || !(within >= 0 && within <= 1000)))
+                throw Bad(context, 1, function, "within as a number of meters");
+
+            return (float)within;
+        }
+
+        private int Return(LuaFunctionExecutionContext context, PursuitOutcome outcome)
+        {
+            switch (outcome)
+            {
+                case PursuitOutcome.Done:
+                    return context.Return(true);
+
+                case PursuitOutcome.NoCharacter:
+                    return ReturnMoved(context, false);
+
+                case PursuitOutcome.NoObject:
+                    return context.Return(false, "the object isn't in the world around the character");
+
+                case PursuitOutcome.Blocked:
+                    return context.Return(false, "the character came no nearer: something is in the way");
+
+                case PursuitOutcome.TimedOut:
+                    return context.Return(false, "timed out");
+
+                case PursuitOutcome.Interrupted:
+                    return context.Return(false, "the server moved the character");
+
+                default:
+                    return context.Return(false, "stopped");
+            }
         }
 
         private int ReturnMoved(LuaFunctionExecutionContext context, bool moved)

@@ -2,10 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
-using ACE.DatLoader.FileTypes;
+using AnimationHook = ACE.DatLoader.Entity.AnimationHook;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
@@ -39,7 +40,7 @@ namespace Mag_ACClient.Core.Movement
         private const int LandblocksInView = 2;
 
         // How many landblocks are kept before those out of view are dropped.
-        // Scenery at the edge of a landblock reaches into the next, and is lost there when that one is dropped and read again, so they aren't dropped eagerly.
+        // A character that turns back would have them read again, so they aren't dropped eagerly.
         private const int MostLandblocks = 49;
 
         private readonly IActionQueue session;
@@ -73,6 +74,7 @@ namespace Mag_ACClient.Core.Movement
         private WorldPosition lastPlace;
         private bool runsByItself;
         private double? jumpAt;
+        private Pursuit pursuit;
         private double lastSweep;
         private double lastStepTime;
         private double lastStepDuration = PhysicsGlobals.MinQuantum;
@@ -107,6 +109,8 @@ namespace Mag_ACClient.Core.Movement
             // When it was first found to be out of view, or null while it isn't.
             public double? OutOfViewSince;
 
+            public List<AnimationHook> VisualHooks;
+
             public ushort Instance => (ushort)Body.UpdateTimes[(int)PhysicsTimeStamp.Instance];
         }
 
@@ -127,6 +131,18 @@ namespace Mag_ACClient.Core.Movement
             }
         }
 
+        /// <summary>
+        /// How many landblocks the world holds.
+        /// </summary>
+        public int LandblockCount
+        {
+            get
+            {
+                lock (gate)
+                    return landblocks.Count;
+            }
+        }
+
         private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
 
         public void EnterWorld(uint newCharacterId)
@@ -140,7 +156,9 @@ namespace Mag_ACClient.Core.Movement
                 {
                     CurrentTime = Now,
                     LandblockSource = GetLandblock,
-                    UpdateAllParts = manualTick
+                    HeldLandblockSource = FindLandblock,
+                    UpdateAllParts = manualTick,
+                    AnimationHookSink = manualTick ? RecordVisualHook : null,
                 };
                 abilities = new CharacterAbilities(character, physics.Skills);
                 commands = new CharacterCommands(world, session, character, Combat)
@@ -311,8 +329,9 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// Has the character do something, if it is in the world.
         /// </summary>
+        /// <param name="endsPursuit">Whether the character stops going to an object or following one, as it does when it is told where to go.</param>
         /// <returns>What <paramref name="action"/> returns, or false without a character.</returns>
-        public bool Do(Func<CharacterCommands, bool> action)
+        public bool Do(Func<CharacterCommands, bool> action, bool endsPursuit = false)
         {
             bool done;
 
@@ -321,11 +340,145 @@ namespace Mag_ACClient.Core.Movement
                 if (player == null)
                     return false;
 
+                if (endsPursuit)
+                    EndPursuit(PursuitOutcome.Stopped);
+
                 done = action(commands);
             }
 
             FlushUnlessClosed();
             return done;
+        }
+
+        /// <summary>
+        /// Lets go of every key and stops the character, whatever it was doing.
+        /// retail: CommandInterpreter::StopCompletely
+        /// </summary>
+        public bool StopCompletely()
+        {
+            bool done;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return false;
+
+                // Its keys go with all the others, in the one message that says the character stands.
+                pursuit?.Abandon(PursuitOutcome.Stopped);
+                pursuit = null;
+
+                done = commands.StopCompletely();
+            }
+
+            FlushUnlessClosed();
+            return done;
+        }
+
+        /// <summary>
+        /// Whether the character is following an object.
+        /// </summary>
+        public bool IsFollowing
+        {
+            get
+            {
+                lock (gate)
+                    return pursuit != null && pursuit.Follows;
+            }
+        }
+
+        /// <summary>
+        /// Turns the character to an object, and returns at once.
+        /// retail: CommandInterpreter::TurnToHeading, which is there for plugins
+        /// </summary>
+        public PursuitOutcome Face(uint objectId)
+        {
+            lock (gate)
+            {
+                if (player == null)
+                    return PursuitOutcome.NoCharacter;
+
+                var target = BodyInWorld(objectId);
+                if (target == null)
+                    return PursuitOutcome.NoObject;
+
+                EndPursuit(PursuitOutcome.Stopped);
+                commands.TurnToHeading(player.Position.Heading(target.Position), run: true);
+            }
+
+            FlushUnlessClosed();
+            return PursuitOutcome.Done;
+        }
+
+        /// <summary>
+        /// Sets the character off to an object, in place of whatever it was doing.
+        /// </summary>
+        /// <param name="within">How near it is to come, in meters.</param>
+        /// <param name="follows">Whether it stays after the object once it is there.</param>
+        /// <param name="timeout">The seconds it may take, or null for no limit.</param>
+        /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
+        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, out Pursuit begun)
+        {
+            begun = null;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return PursuitOutcome.NoCharacter;
+
+                if (BodyInWorld(objectId) == null)
+                    return PursuitOutcome.NoObject;
+
+                EndPursuit(PursuitOutcome.Stopped);
+
+                // retail: CommandInterpreter::HandleKeyboardCommand. A key takes the character back from the server, unless it is dead.
+                commands.TakeControlFromServer();
+
+                if (!commands.ControlledByServer)
+                {
+                    // The keys held are let go, so that the ones pressed from now on are all there is.
+                    if (!commands.IsStandingStill())
+                        commands.StopCompletely();
+
+                    pursuit = begun = new Pursuit(objectId, within, follows, world.CurrentTime + timeout);
+                }
+            }
+
+            FlushUnlessClosed();
+            return begun != null ? PursuitOutcome.Done : PursuitOutcome.Interrupted;
+        }
+
+        /// <summary>
+        /// Ends what <see cref="Pursue"/> began, unless it is over already or the character has since been sent after something else.
+        /// </summary>
+        public void EndPursuit(Pursuit begun, PursuitOutcome outcome)
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(pursuit, begun))
+                    return;
+
+                EndPursuit(outcome);
+            }
+
+            FlushUnlessClosed();
+        }
+
+        private void EndPursuit(PursuitOutcome outcome)
+        {
+            var ended = pursuit;
+            pursuit = null;
+            ended?.End(commands, outcome);
+        }
+
+        /// <summary>
+        /// The body of an object other than the character that has a place of its own in the world, or null.
+        /// </summary>
+        private PhysicsObj BodyInWorld(uint objectId)
+        {
+            if (!objects.TryGetValue(objectId, out var known) || known.HolderId != 0 || ReferenceEquals(known.Body, player))
+                return null;
+
+            return known.Body.CurCell != null ? known.Body : null;
         }
 
         /// <summary>
@@ -384,7 +537,7 @@ namespace Mag_ACClient.Core.Movement
                     return null;
 
                 // Only the ground is wanted, so this one is made without its buildings and objects, and isn't kept.
-                return TerrainPatch.From(new Landblock(world, physics.Data.CellDat.ReadFromDat<CellLandblock>(landblockId)));
+                return TerrainPatch.From(world.CreateLandblock(landblockId));
             }
         }
 
@@ -624,7 +777,12 @@ namespace Mag_ACClient.Core.Movement
 
                     var state = body.InqInterpretedMotionState();
                     var animFrame = body.PartArray?.Sequence?.GetCurrAnimFrame();
-                    var executedHooks = body.DrainVisualHooks();
+                    AnimationHook[] executedHooks = null;
+                    if (entry.VisualHooks is { Count: > 0 })
+                    {
+                        executedHooks = entry.VisualHooks.ToArray();
+                        entry.VisualHooks.Clear();
+                    }
                     destination[id] = new WorldObjectSnapshot(
                         id,
                         body.Position,
@@ -713,6 +871,9 @@ namespace Mag_ACClient.Core.Movement
                     commands.DoJump();
                 }
 
+                if (pursuit != null && pursuit.Step(commands, BodyInWorld(pursuit.TargetId), now) is PursuitOutcome outcome)
+                    EndPursuit(outcome);
+
                 // retail: ACCmdInterp::RecvNotice_PlayerOptionChanged
                 var runs = commands.RunsByItself;
                 if (runs != runsByItself)
@@ -722,6 +883,7 @@ namespace Mag_ACClient.Core.Movement
                     commands.SendMovementEvent();
                 }
 
+                // retail: SmartBox::UseTime gives the interpreter its turn in every frame, whether or not the objects moved on in it.
                 commands.UseTime();
                 ReportPlace();
 
@@ -766,6 +928,8 @@ namespace Mag_ACClient.Core.Movement
         {
             frames?.Dispose();
             frames = null;
+            pursuit?.Abandon(PursuitOutcome.Interrupted);
+            pursuit = null;
             world = null;
             abilities = null;
             commands = null;
@@ -947,6 +1111,17 @@ namespace Mag_ACClient.Core.Movement
         /// An object that is held by another isn't attached to it here: a held object collides with nothing, and nothing is drawn.
         /// retail: ACCObjectMaint::CreateObject, CPhysicsObj::set_description
         /// </summary>
+        private void RecordVisualHook(PhysicsObj body, AnimationHook hook)
+        {
+            const int MaxQueuedVisualHooks = 64;
+            if (body == null || hook == null || !objects.TryGetValue(body.Id, out var entry))
+                return;
+
+            entry.VisualHooks ??= new List<AnimationHook>();
+            if (entry.VisualHooks.Count < MaxQueuedVisualHooks)
+                entry.VisualHooks.Add(hook);
+        }
+
         private WorldObject Make(in GameMessageObjectCreate created)
         {
             var description = created.Physics;
@@ -955,6 +1130,7 @@ namespace Mag_ACClient.Core.Movement
             if (description.SetupId is not uint setupId || setupId == 0)
                 return null;
 
+            // Null for a model the dat doesn't have, which a server with content of its own can name.
             var body = PhysicsObj.MakeObject(world, setupId, created.ObjectId, dynamic: true);
             if (body == null || body.PartArray == null)
                 return null;
@@ -1199,6 +1375,9 @@ namespace Mag_ACClient.Core.Movement
                         teleportedPlayer.HasPrevPosition = true;
                     }
                     ReportPlace();
+
+                    // Once the character is there, so that the keys let go are told from the new place.
+                    EndPursuit(PursuitOutcome.Interrupted);
                     return true;
 
                 default:
@@ -1374,13 +1553,28 @@ namespace Mag_ACClient.Core.Movement
             if (gone == null)
                 return;
 
+            // retail: CLandBlock::release_all
+            // The objects around a landblock that reach into its cells let go of them first, and its own objects of the cells around it.
+            // Otherwise the two sides would stay in each other's cells, and the objects of a landblock that is read again would be there twice.
             foreach (var landblockId in gone)
+            {
+                landblocks[landblockId].ReleaseShadowObjs();
                 landblocks.Remove(landblockId);
+            }
         }
 
         private bool HasLand(uint cell)
         {
             return landblocks.ContainsKey(cell | 0xFFFF);
+        }
+
+        /// <summary>
+        /// A landblock that the world holds already, or null. Nothing is read.
+        /// The physics asks this for the landblocks around one, so that what stands at an edge is in the cells on both sides of it.
+        /// </summary>
+        private Landblock FindLandblock(uint landblockId)
+        {
+            return landblocks.GetValueOrDefault(landblockId);
         }
 
         /// <summary>

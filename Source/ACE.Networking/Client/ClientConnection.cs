@@ -106,14 +106,15 @@ namespace ACE.Networking.Client
         public Task<ConnectionClosed> Completion => closed.Task;
 
         /// <summary>
-        /// The synchronized server clock in seconds, or null until the first TimeSync header arrives.
+        /// The server's clock, in seconds: the time of its last TimeSync, counted on from there. Null until the first one arrives.<para />
+        /// retail: Timer::cur_time, which GameTime::UseTime reads for the time of day
         /// </summary>
         public double? ServerTime
         {
             get
             {
                 lock (gate)
-                    return protocol.HasServerTime ? Now + protocol.ServerTimeOffset : null;
+                    return protocol.GetServerTime(Now);
             }
         }
 

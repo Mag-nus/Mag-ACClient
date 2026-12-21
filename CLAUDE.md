@@ -54,6 +54,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 - `docs/TODO.md` tracks pending work. Check items off as they land.
 - `docs/CLIENT-VS-SERVER.md` tracks where the client code has its own type for something ACE has too. Add a row when a new client type mirrors one of ACE's.
+- How to call a library, and where it differs from retail: its own `README.md`, in `Source/ACE.DatLoader`, `Source/ACE.Networking` and `Source/ACE.Physics`. Read it before changing how the clients use that library. Where its example and retail differ, retail decides.
 - Retail's behavior and what the clients do with the libraries: `docs/ACE.Networking.md`, `docs/ACE.Physics.md`. Plans: `docs/Mag-ACClient-cli.md`, `docs/Mag-ACClient-tui.md`. Other AC clients: `docs/REFERENCES.md`.
 - `docs/Scripting.md` lists every function and event a Lua script has. Change it with `Source/Mag-ACClient.Core/Scripting/ScriptLibrary.cs`.
 - Scripts go in a folder of `scripts/` by what they are for: `macros/` for Mag-Tools' macros, `testing/` for trying a server or a build. Name a script for what it does, and start it with what it does, what it is for and how to run it. `MacroScriptTests` runs the macros, and `loadtest.lua`, which loads one.
@@ -65,7 +66,7 @@ They share `Source/Mag-ACClient.Core`. What they send is the same in each.
 
 Both solutions have one platform, x64, as ACE's does. The libraries build as Any CPU, and the apps and test projects as x64. In a `.slnx` a project is Any CPU unless it says otherwise, whatever platforms the solution lists. So each x64 project needs a `<Platform Project="x64" />` line in every solution it is in; without it the project is built as Any CPU.
 
-`dotnet test Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests`, `Source/Mag-ACClient-tui.Tests` and `Source/Mag-ACClient.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
+`dotnet test Source/ACE.DatLoader.Tests`, `Source/ACE.Networking.Tests`, `Source/Mag-ACClient.Core.Tests`, `Source/Mag-ACClient-cli.Tests`, `Source/Mag-ACClient-tui.Tests` and `Source/Mag-ACClient.Tests`. The capture tests read `../resources/Logs Unpacked/` and are inconclusive without it. The movement tests also read `../resources/Dats/`.
 
 To see the terminal client against a real server, set `MAG_ACCLIENT_LIVE_SERVER=<host:port>` and `MAG_ACCLIENT_LIVE_ACCOUNTS=<accounts file>` and run `LiveTests` in `Mag-ACClient-tui.Tests` with `--logger "console;verbosity=detailed"`. It uses the file's first account and prints the screen. Run it only when the user has said to connect.
 

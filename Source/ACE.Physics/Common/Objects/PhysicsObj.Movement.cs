@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Numerics;
 
 using ACE.DatLoader.Entity;
-using ACE.DatLoader.Entity.AnimationHooks;
 using ACE.Entity;
 using ACE.Entity.Enum;
 
@@ -41,8 +40,6 @@ namespace ACE.Physics.Common
 
         public bool IsSticky => PositionManager != null && PositionManager.StickyManager != null && PositionManager.StickyManager.TargetId != 0;
 
-        private List<AnimationHook> visualAnimHooks;
-
         /// <summary>
         /// Notes something an animation frame asks for. It happens at the end of the update that played the frame.
         /// </summary>
@@ -52,51 +49,16 @@ namespace ACE.Physics.Common
             animHooks.Add(hook);
         }
 
-        /// <summary>
-        /// Moves visual/audio/particle animation hooks executed since the last snapshot into a newly allocated array, or returns null when empty.
-        /// </summary>
-        public AnimationHook[] DrainVisualHooks()
-        {
-            if (visualAnimHooks == null || visualAnimHooks.Count == 0)
-                return null;
-
-            var drained = visualAnimHooks.ToArray();
-            visualAnimHooks.Clear();
-            return drained;
-        }
-
         private void ProcessHooks()
         {
+            if (timedHooks != null)
+                ProcessTimedHooks();
+
             if (animHooks == null)
                 return;
 
-            const int MaxQueuedVisualHooks = 64;
             for (var i = 0; i < animHooks.Count; i++)
-            {
-                var hook = animHooks[i];
-                switch (hook.HookType)
-                {
-                    case AnimationHookType.AnimationDone:
-                        HookAnimDone();
-                        continue;
-                    case AnimationHookType.Ethereal:
-                        if (hook is EtherealHook eh)
-                            SetEthereal(eh.Ethereal != 0, false);
-                        continue;
-                    case AnimationHookType.NoDraw:
-                        if (hook is NoDrawHook nd)
-                            SetNoDraw(nd.NoDraw != 0, false);
-                        break;
-                    case AnimationHookType.SetOmega:
-                        if (hook is SetOmegaHook so)
-                            Omega = so.Axis;
-                        break;
-                }
-
-                visualAnimHooks ??= new List<AnimationHook>();
-                if (visualAnimHooks.Count < MaxQueuedVisualHooks)
-                    visualAnimHooks.Add(hook);
-            }
+                ExecuteHook(animHooks[i]);
 
             animHooks.Clear();
         }
@@ -606,12 +568,6 @@ namespace ACE.Physics.Common
 
             if (PositionManager != null)
                 PositionManager.UseTime();
-        }
-
-        // Scripts and particles are for the eye: a server plays none, and nothing here does yet.
-        private bool PlayScriptInternal(uint scriptId)
-        {
-            return false;
         }
     }
 }

@@ -19,7 +19,9 @@ namespace ACE.Networking.Common.Messages.Structures
         public const uint DefaultSpellbookFilters = 0x3FFF;
 
         /// <summary>
-        /// What the retail EoR 11.6096 client takes for <see cref="Options2"/> when none are sent (0x02948700, HearPKDeath default ON).
+        /// What the last retail client (11.6096) takes for <see cref="Options2"/> when none are sent:
+        /// 0x00948700 as the client of 2013 did, and <see cref="CharacterOptions2.HearPKDeath"/>, which it added.<para />
+        /// retail: PlayerModule::PlayerModule, PlayerModule::UnPack
         /// </summary>
         public const CharacterOptions2 DefaultOptions2 = (CharacterOptions2)0x02948700;
 

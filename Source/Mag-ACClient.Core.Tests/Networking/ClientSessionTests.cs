@@ -369,7 +369,7 @@ namespace Mag_ACClient.Core.Tests.Networking
                 Port = 9010,
                 Account = "someone",
                 Password = "secret",
-                ClientVersion = "c119",
+                ClientVersion = "1801",
                 LocalPort = 5000,
                 LocalAddress = IPAddress.Loopback,
                 SimulatedPacketLoss = 0.25,

@@ -35,24 +35,21 @@ namespace ACE.Physics.Common
             var lowerTime = 0.0;
             var upperTime = 1.0;
 
-            const int MaxIterations = 15;
-            var i = 0;
+            const int maxIterations = 15;
 
-            for (; i < MaxIterations; i++)
+            var tries = 0;
+
+            for (;;)
             {
-                if (hitPoly == null)
-                    return false;
-
                 var touchTime = hitPoly.AdjustSphereToPoly(checkPos, curPos, movement);
 
-                if (touchTime == 1.0)
+                // the movement starts at the polygon's plane: there is no place before it to take the sphere back to
+                if (touchTime == 1.0f)
                     break;
 
-                checkPos.Center = new Vector3(
-                    (float)(curPos.X + movement.X * touchTime),
-                    (float)(curPos.Y + movement.Y * touchTime),
-                    (float)(curPos.Z + movement.Z * touchTime));
+                checkPos.Center = curPos + movement * (float)touchTime;
 
+                // the polygon that is hit there is the one of the next try
                 if (!RootNode.SphereIntersectsPoly(checkPos, movement, ref hitPoly, ref contactPoint))
                 {
                     lowerTime = touchTime;
@@ -60,19 +57,17 @@ namespace ACE.Physics.Common
                 }
 
                 upperTime = touchTime;
+
+                if (++tries >= maxIterations)
+                    return false;
             }
 
-            if (i >= MaxIterations)
-                return false;
-
-            for (; i < MaxIterations; i++)
+            // the halving goes on with the tries the first loop left
+            for (; tries < maxIterations; tries++)
             {
-                var averageTime = (lowerTime + upperTime) * 0.5;
+                var averageTime = (lowerTime + upperTime) * 0.5f;
 
-                checkPos.Center = new Vector3(
-                    (float)(curPos.X + movement.X * averageTime),
-                    (float)(curPos.Y + movement.Y * averageTime),
-                    (float)(curPos.Z + movement.Z * averageTime));
+                checkPos.Center = curPos + movement * (float)averageTime;
 
                 if (RootNode.SphereIntersectsPoly(checkPos, movement, ref hitPoly, ref contactPoint))
                     upperTime = averageTime;
@@ -83,10 +78,7 @@ namespace ACE.Physics.Common
                     break;
             }
 
-            checkPos.Center = new Vector3(
-                (float)(curPos.X + movement.X * lowerTime),
-                (float)(curPos.Y + movement.Y * lowerTime),
-                (float)(curPos.Z + movement.Z * lowerTime));
+            checkPos.Center = curPos + movement * (float)lowerTime;
 
             return true;
         }

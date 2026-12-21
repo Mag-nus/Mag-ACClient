@@ -1,37 +1,47 @@
 # ACE.Physics: how the clients move
 
-ACE's physics library, `Source/ACE.Physics`, is a port of the retail client's, for a server and a client alike. It was written in ACE (PR #4607) and is copied here. Its design and open items are in `../ACE/PR-physics-rewrite.md`. This doc has the retail client's behavior that a client has to follow, and what Mag-ACClient does with the library.
+ACE's physics library, `Source/ACE.Physics`, is a port of the retail client's, for a server and a client alike. It was written in ACE (PR #4607) and is copied here. How to call it, and where it differs from retail, is in its own `README.md`. Its design and open items are in `../ACE/PR-physics-rewrite.md`. This doc has the retail client's behavior that a client has to follow, and what Mag-ACClient does with the library.
 
 ## What Mag-ACClient does
 
 In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as the public side:
 
-- **`ClientPhysics`** reads `client_portal.dat` and `client_cell_1.dat`, once for the process. `-dats <folder>` names their folder, and otherwise they are looked for in the program's own folder and in `Dats` inside it, and nowhere else. Without the files a character stands where the server puts it (`StandingCharacter`).
+- **`ClientPhysics`** reads `client_portal.dat` and `client_cell_1.dat`, once for the process. `--dats <folder>` names their folder, and otherwise they are looked for in the program's own folder and in `Dats` inside it, and nowhere else. Without the files a character stands where the server puts it (`StandingCharacter`).
+  - It opens the two files itself and not with `DatManager.Initialize`, which would add the retired weapon skills to the table that character creation lists. Nothing the clients read goes through `DatManager`.
 - **`CharacterWorld`** is one character's world: a `PhysicsWorld` in the client role, with the objects the server describes and the land around the character. It runs a frame every 34 ms.
   - Each session has its own, because each is told of other objects at other times. Sessions share only the dat files.
-  - It keeps at most 49 landblocks and drops the farthest ones. An object out of view for 25 s is forgotten, as in retail.
+  - It keeps the landblocks itself: at most 49, and then it drops the ones out of view. An object out of view for 25 s is forgotten, as in retail.
+  - The physics asks it for the landblocks it holds around one, without reading any (`HeldLandblockSource`), so what stands at an edge is in the cells on both sides of it: 10 of the 2,200 objects and pieces of scenery that the dat places in the 25 landblocks around Holtburg (buildings not counted). A landblock that is dropped lets go of those cells first (`Landblock.ReleaseShadowObjs`).
+  - An object whose model the dat doesn't have is left out.
+  - Where the library's README and retail differ, it keeps to retail: the interpreter has its turn in every frame, and control goes to the server after a movement is applied, not before ([ACE-ISSUES.md](ACE-ISSUES.md) #22).
   - A fault in the physics is logged (`SessionLog` 116 and 117), and the simulation goes on.
 - **`CharacterCommands`** is the library's `CommandInterpreter`: keys in, and `MoveToState`, `AutonomousPosition` and `Jump` out.
+- **`Pursuit`** takes the character to an object or keeps it near one, for `Motion.GoToAsync` and `Follow`. The retail client has nothing of the kind, so it presses the keys a player would: forward, and a turn key while the object is more than 8 degrees to one side. Before it sets off, and when the object is more than 60 degrees to one side, it turns on the spot with `CommandInterpreter::TurnToHeading`, which the retail client has for plugins. So the server is told what it is told of a player who runs there.
+  - A turn to a heading can't be made on the run: the physics stops the character when the turn is over (`MoveToManager::CleanUpAndCallWeenie`), and the server isn't told.
+  - A turn key turns 3.8 degrees in a frame on the run, and twice that in a frame of two steps, which is why the key is let go at 4 degrees and not at 0.
+  - After the forward key is let go a running character goes on for 0.7 m.
 - **`CharacterAbilities`** works out the run and jump skills as `CACQualities::InqRunRate` and `InqJumpVelocity` do: attributes, ranks, augmentations, enchantments, vitae, burden and stamina.
 - **The object table** takes the character's own place from here, and everything else's from the server.
 
-**Not done:** going to a place by itself; the poses; a moving object's place in the object table, which stays what the server last said.
+**Not done:** going to a place that isn't an object, and around what is in the way; the poses; a moving object's place in the object table, which stays what the server last said.
 
 ## How well it matches
 
 `RetailMovementTests` plays a retail capture to the client: the server's messages at their times, and the keys that the retail client's reports say were held. Each report then says where the retail client had the character.
 
-Over 120 captures of `02-01-2017` (2026-12-16), the distance between ours and retail's:
+Over 120 captures of `02-01-2017` (2026-12-20, with the library copied that day), the distance between ours and retail's:
 
 | | Places | Median | 9 of 10 within | 99 of 100 within |
 |---|---|---|---|---|
-| Standing | 69,680 | 0.000 m | 0.027 m | 0.444 m |
-| Moving | 314,673 | 0.133 m | 0.494 m | 1.451 m |
-| In the air | 2,510 | 0.209 m | 2.343 m | 28.181 m |
+| Standing | 69,673 | 0.000 m | 0.019 m | 0.366 m |
+| Moving | 314,672 | 0.130 m | 0.400 m | 1.137 m |
+| In the air | 2,518 | 0.203 m | 2.277 m | 28.181 m |
 
-- All 774 jumps are as fast as the retail client's.
+- All 776 jumps are as fast as the retail client's.
 - Of 2,145 movement states sent on arriving, 1,393 are rebuilt byte for byte, 468 but for the rounding of a coordinate, and 196 with other keys held. The other 88 aren't explained.
 - No fault in the physics.
+- On 2026-12-16 the same captures gave 0.494 m and 1.451 m for moving, in 9 of 10 and in 99 of 100. Which change since then accounts for it wasn't traced.
+- The held-landblock lookup changes none of these numbers: the run without it printed the same report.
 
 Few steps are far off: in 40 captures, on 2026-12-15, 293 of 48,377 moving steps end more than 3 m apart. In 110 of them the retail client stood still with a key held and ours went on, and in 21 it was the other way round. Why isn't traced.
 

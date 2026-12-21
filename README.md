@@ -39,6 +39,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
+| `Source/ACE.DatLoader.Tests/` | From ACE: tests for it. It is in none of the solutions. |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Source/ACE.Networking/` | From ACE: the network protocol, for a client and a server, with a definition for each message |
 | `Source/ACE.Networking.Tests/` | From ACE: tests for it, including runs over retail packet captures |
@@ -51,7 +52,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 ## Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- For a character that moves: `client_portal.dat` and `client_cell_1.dat` from your own copy of the game, beside the built program, in a `Dats` folder there, or wherever `-dats` says. They're large and copyrighted, so they are never committed. Without them a character stands where the server puts it.
+- For a character that moves: `client_portal.dat` and `client_cell_1.dat` from your own copy of the game, beside the built program, in a `Dats` folder there, or wherever `--dats` says. They're large and copyrighted, so they are never committed. Without them a character stands where the server puts it.
 - An ACE server to connect to.
 
 ## Building and running

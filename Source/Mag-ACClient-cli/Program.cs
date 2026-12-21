@@ -8,7 +8,6 @@ using Microsoft.Extensions.Logging;
 using ACE.Common.Logging;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
-using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Cli
 {
@@ -19,21 +18,20 @@ namespace Mag_ACClient.Cli
 
         private const string Usage = @"Mag-ACClient-cli: a headless Asheron's Call client. The plan is in docs/Mag-ACClient-cli.md.
 
-  -host, -h <name[:port]>    The server, with its port after a colon if you like.
-  -port, -p <port>           The server's port. 9000 if not given.
-  -account, -a <name>        One session's account.
-  -password, -P <password>   Its password. -v, the retail client's, does the same.
-  -character, -c <name>      The character to enter the world as, by name.
-  -character-index, -i <n>   Or by its place in the retail client's list, from 0.
-  -script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
-  -dats <folder>             The game's dat files, which moving the character takes. If not given, the program's own folder or Dats inside it. none does without.
-  -accounts <file>           Many sessions: a file of account,password,character,script lines.
-  -clients <n>               How many of the file's accounts to use.
-  -launch-delay <seconds>    The time between starting one session and the next. 2 if not given.
-  -login-only                Each session logs in, sees its characters and logs off, without entering the world.
-  -outport, -q <port>        The local UDP port, or the first of them.
-  -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
-  -log-level <level>         trace, debug, information, warning, error, critical or none. It comes before serilog.json's.
+  --host, -h <name[:port]>    The server, with its port after a colon if you like.
+  --port, -p <port>           The server's port. 9000 if not given.
+  --account, -a <name>        One session's account.
+  --password, -P <password>   Its password. -v, the retail client's, does the same.
+  --character, -c <name>      The character to enter the world as, by name.
+  --character-index, -i <n>   Or by its place in the retail client's list, from 0.
+  --script <file>             A Lua script each character runs once it is in the world. docs/Scripting.md has what one can do.
+  --dats <folder>             The game's dat files, which moving the character takes. If not given, the program's own folder or Dats inside it. none does without.
+  --accounts <file>           Many sessions: a file of account,password,character,script lines.
+  --clients <n>               How many of the file's accounts to use.
+  --launch-delay <seconds>    The time between starting one session and the next. 2 if not given.
+  --log-level <level>         trace, debug, information, warning, error, critical or none. It comes before serilog.json's.
+  --help                      This text.
+  --version                   The client's version.
 
 The log is set up in serilog.json: the one in the working directory, or else the one beside the client.
 
@@ -49,10 +47,22 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
                 return BadCommandLine;
             }
 
-            if (!ClientArguments.TryParse(args, manySessions: true, out var arguments, out var error))
+            if (!ClientArguments.TryParse(args, ClientKind.Headless, out var arguments, out var error))
             {
                 Console.Error.WriteLine(error);
                 return BadCommandLine;
+            }
+
+            if (arguments.Help)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            if (arguments.Version)
+            {
+                Console.WriteLine(ProgramVersion.Describe(typeof(Program).Assembly));
+                return 0;
             }
 
             using (Logging.Start(arguments.LogLevel, Directory.GetCurrentDirectory(), AppContext.BaseDirectory, out var loggingProblem))
@@ -68,9 +78,6 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
                     return BadCommandLine;
                 }
 
-                foreach (var warning in plan.Warnings)
-                    log.LogWarning("{Warning}", warning);
-
                 foreach (var session in plan.Sessions)
                 {
                     if (session.Script != null && !File.Exists(session.Script))
@@ -80,7 +87,7 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
                     }
                 }
 
-                if (!arguments.LoginOnly && !TryLoadPhysics(arguments, plan, log))
+                if (!TryLoadPhysics(arguments, plan, log))
                     return BadCommandLine;
 
                 var manager = new SessionManager(plan.Sessions, plan.CreateOptions, plan.LaunchDelay, LogManager.GetLogger);
@@ -104,7 +111,7 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
         }
 
         /// <summary>
-        /// Reads the files the command line names, and works out what to run.
+        /// Reads the accounts file, if the command line names one, and works out what to run.
         /// </summary>
         private static bool TryPlan(ClientArguments arguments, out SessionPlan plan, out string error)
         {
@@ -112,18 +119,11 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
 
             try
             {
-                // retail: the preferences file is the one -prefs names, and otherwise the one beside the client.
-                var preferences = UserPreferences.Empty;
-                var preferencesPath = arguments.PreferencesPath ?? Path.Combine(AppContext.BaseDirectory, UserPreferences.FileName);
-                if (arguments.PreferencesPath != null || File.Exists(preferencesPath))
-                    preferences = UserPreferences.Load(preferencesPath);
-
                 IEnumerable<string> accountLines = null;
                 if (arguments.AccountsFile != null)
                     accountLines = File.ReadAllLines(arguments.AccountsFile);
 
-                var addresses = preferences.BindInterface != null ? LocalInterface.GetAddresses() : null;
-                return SessionPlan.TryCreate(arguments, preferences, accountLines, addresses, out plan, out error);
+                return SessionPlan.TryCreate(arguments, accountLines, out plan, out error);
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
@@ -149,7 +149,7 @@ While it runs: /scripts, /script <file> | -stop, /logout, /quit [seconds].
             }
 
             if (plan.Physics == null)
-                log.LogInformation("No dat files: characters stand where the server puts them. -dats names their folder");
+                log.LogInformation("No dat files: characters stand where the server puts them. --dats names their folder");
             else
                 log.LogInformation("Dat files: {Folder}", plan.Physics.Folder);
 

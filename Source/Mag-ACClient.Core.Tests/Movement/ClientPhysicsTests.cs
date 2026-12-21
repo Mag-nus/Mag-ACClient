@@ -32,7 +32,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.IsNull(ClientPhysics.LoadFor("None", directory));
 
             var error = Assert.ThrowsExactly<FileNotFoundException>(() => ClientPhysics.LoadFor(directory, directory));
-            StringAssert.StartsWith(error.Message, $"-dats: '{directory}' doesn't have ");
+            StringAssert.StartsWith(error.Message, $"--dats: '{directory}' doesn't have ");
         }
 
         [TestMethod]

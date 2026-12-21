@@ -1,7 +1,7 @@
 -- A generic load test: sets the character up, sends it to the hunting ground, and fights what comes near.
 --
 -- Run it for many accounts with:
---   Mag-ACClient-cli -h <server> -accounts accounts-test1.txt -clients 10 -script scripts/loadtest.lua
+--   Mag-ACClient-cli -h <server> --accounts accounts-test1.txt --clients 10 --script scripts/loadtest.lua
 --
 -- It loads macros/AutoRecharge.lua, which keeps what the character wears filled with mana. So the macros folder has to be beside
 -- this file.
@@ -24,7 +24,7 @@ local MOVE_COMMAND = "/teletoolthoi"    -- the server command that takes the cha
 local WAIT_FOR_PORTAL = 5               -- seconds to wait for the server to start moving the character
 
 -- Within 4 m the server strikes without the character having to walk. Further off it has the character run to the creature, which
--- takes the dat files (-dats) and hasn't been tried against a server yet. So only what is already close is attacked, and when
+-- takes the dat files (--dats) and hasn't been tried against a server yet. So only what is already close is attacked, and when
 -- nothing has been for a while the character is sent to the hunting ground again, where it lands somewhere new.
 -- The distance is the client's, center to center, from where the server last said the creature was. A creature fighting the
 -- character can stand 2 m or more off by it, and one near the limit may be further for the server: that attack times out.

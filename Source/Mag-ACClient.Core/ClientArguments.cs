@@ -8,10 +8,11 @@ namespace Mag_ACClient.Core
 {
     /// <summary>
     /// A client's command line: acclient.exe's arguments where they apply, and the clients' own.
-    /// The syntax is acclient's.
-    /// An argument starts with - or /, doubled or not.
-    /// A long name is matched without regard to case, and a one-character short form exactly.
-    /// Its value is the next argument.
+    /// A long name starts with -- and is matched without regard to case.
+    /// A one-character short form starts with - and is matched exactly.
+    /// A long name that acclient has too is also read with one dash, as a launcher written for acclient passes it.
+    /// acclient's other prefix, /, isn't one here.
+    /// An argument's value is the next argument.
     /// retail: ArgumentParser::ParseArgs, CommandLineArgList::FindByShortCmd, CommandLineArgList::FindByLongCmd
     /// </summary>
     public sealed class ClientArguments
@@ -35,31 +36,46 @@ namespace Mag_ACClient.Core
             // A second short form, where acclient has one of its own for the same thing.
             public char OtherShort;
             public Value Value;
-            public bool ForManySessions;
+
+            // Whether the long name is acclient's too, and so is read with one dash as well as with two.
+            public bool Retail;
+
+            // The clients that have it, or null if they all do.
+            public ClientKind[] For;
+
+            public bool IsFor(ClientKind client)
+            {
+                return For == null || Array.IndexOf(For, client) >= 0;
+            }
         }
+
+        private static readonly ClientKind[] headless = { ClientKind.Headless };
+        private static readonly ClientKind[] headlessAndTerminal = { ClientKind.Headless, ClientKind.Terminal };
+        private static readonly ClientKind[] graphical = { ClientKind.Graphical };
 
         private static readonly Definition[] definitions =
         {
             // acclient's own
-            new Definition { Name = "account", Short = 'a' },
-            new Definition { Name = "host", Short = 'h' },
-            new Definition { Name = "port", Short = 'p' },
-            new Definition { Name = "outport", Short = 'q' },
-            new Definition { Name = "prefs" },
-            new Definition { Name = "rodat", Value = Value.Optional },
+            new Definition { Name = "account", Short = 'a', Retail = true },
+            new Definition { Name = "host", Short = 'h', Retail = true },
+            new Definition { Name = "port", Short = 'p', Retail = true },
+            new Definition { Name = "outport", Short = 'q', Retail = true, For = graphical },
+            new Definition { Name = "prefs", Retail = true, For = graphical },
+            new Definition { Name = "rodat", Value = Value.Optional, Retail = true },
 
             // the clients'
             // retail: gmClient::BuildCommandLineArgs gives its vgpassword the short form v, which launchers pass.
             new Definition { Name = "password", Short = 'P', OtherShort = 'v' },
-            new Definition { Name = "character", Short = 'c' },
-            new Definition { Name = "character-index", Short = 'i' },
-            new Definition { Name = "script" },
+            new Definition { Name = "character", Short = 'c', For = headlessAndTerminal },
+            new Definition { Name = "character-index", Short = 'i', For = headlessAndTerminal },
+            new Definition { Name = "script", For = headlessAndTerminal },
             new Definition { Name = "dats" },
             new Definition { Name = "log-level" },
-            new Definition { Name = "accounts", ForManySessions = true },
-            new Definition { Name = "clients", ForManySessions = true },
-            new Definition { Name = "launch-delay", ForManySessions = true },
-            new Definition { Name = "login-only", Value = Value.None, ForManySessions = true },
+            new Definition { Name = "accounts", For = headless },
+            new Definition { Name = "clients", For = headless },
+            new Definition { Name = "launch-delay", For = headless },
+            new Definition { Name = "help", Value = Value.None },
+            new Definition { Name = "version", Value = Value.None },
         };
 
         // Arguments of acclient's that these clients gave other names.
@@ -85,6 +101,18 @@ namespace Mag_ACClient.Core
         {
         }
 
+        /// <summary>
+        /// Whether the command line asks what the arguments are.
+        /// Then the rest of it isn't checked, and may be incomplete.
+        /// </summary>
+        public bool Help { get; private set; }
+
+        /// <summary>
+        /// Whether the command line asks for the client's version.
+        /// Then the rest of it isn't checked, and may be incomplete.
+        /// </summary>
+        public bool Version { get; private set; }
+
         public string Account { get; private set; }
 
         public string Password { get; private set; }
@@ -101,17 +129,19 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// The local UDP port, or null if none was given.
-        /// With many sessions it is the first of a range.
+        /// Only the graphical client has the argument.
         /// </summary>
         public int? LocalPort { get; private set; }
 
         /// <summary>
         /// Where acclient's preferences file is, or null for the usual place.
+        /// Only the graphical client has the argument.
         /// </summary>
         public string PreferencesPath { get; private set; }
 
         /// <summary>
         /// The character to enter the world as, by name.
+        /// The graphical client has no argument for one: its character is picked on its own screen.
         /// </summary>
         public string Character { get; private set; }
 
@@ -143,12 +173,6 @@ namespace Mag_ACClient.Core
         public int? Clients { get; private set; }
 
         /// <summary>
-        /// Whether each session is to log in, see the account's characters and log off, without entering the world.
-        /// It is for making sure accounts exist: a server may create one at its first login.
-        /// </summary>
-        public bool LoginOnly { get; private set; }
-
-        /// <summary>
         /// How long after starting one session the next is started.
         /// </summary>
         public TimeSpan LaunchDelay { get; private set; } = TimeSpan.FromSeconds(2);
@@ -156,9 +180,9 @@ namespace Mag_ACClient.Core
         /// <summary>
         /// Reads a command line.
         /// </summary>
-        /// <param name="manySessions">Whether the arguments for many sessions are known: the CLI has them, and the TUI doesn't.</param>
+        /// <param name="client">Which client reads it: each has the arguments it can carry out.</param>
         /// <param name="error">What is wrong with the command line, when it can't be read.</param>
-        public static bool TryParse(IReadOnlyList<string> args, bool manySessions, out ClientArguments arguments, out string error)
+        public static bool TryParse(IReadOnlyList<string> args, ClientKind client, out ClientArguments arguments, out string error)
         {
             arguments = null;
             var parsed = new ClientArguments();
@@ -166,13 +190,13 @@ namespace Mag_ACClient.Core
             for (var i = 0; i < args.Count; i++)
             {
                 var written = args[i];
-                if (!TryFind(written, manySessions, out var definition, out error))
+                if (!TryFind(written, client, out var definition, out error))
                     return false;
 
                 string value = null;
                 var next = i + 1 < args.Count ? args[i + 1] : null;
 
-                // A value that must follow is taken as it comes, so that a path can start with a slash.
+                // A value that must follow is taken as it comes, so that a password can start with a dash.
                 if (definition.Value == Value.Required)
                 {
                     if (next == null)
@@ -194,62 +218,66 @@ namespace Mag_ACClient.Core
                     return false;
             }
 
-            if (!parsed.Check(out error))
+            // Someone asking what the arguments are hasn't got them right yet.
+            if (!parsed.Help && !parsed.Version && !parsed.Check(out error))
                 return false;
 
+            error = null;
             arguments = parsed;
             return true;
         }
 
         private static bool IsArgument(string text)
         {
-            return text.Length > 1 && (text[0] == '-' || text[0] == '/');
+            return text.Length > 1 && text[0] == '-';
         }
 
         /// <summary>
-        /// retail: the prefix goes, and a second one like it; one character left is a short form, and anything longer a long name.
-        /// A short form that isn't known is tried as a long name.
+        /// Two dashes go before a long name, and one before a short form or a long name of acclient's.
         /// </summary>
-        private static bool TryFind(string written, bool manySessions, out Definition found, out string error)
+        private static bool TryFind(string written, ClientKind client, out Definition found, out string error)
         {
             found = null;
             error = null;
 
             if (!IsArgument(written))
             {
-                error = $"'{written}' isn't an argument. Arguments start with - or /.";
+                error = $"'{written}' isn't an argument. An argument starts with --, or with - for a short form.";
                 return false;
             }
 
-            var name = written.Substring(written.Length > 2 && written[1] == written[0] ? 2 : 1);
+            var doubled = written.Length > 2 && written[1] == '-';
+            var name = written.Substring(doubled ? 2 : 1);
 
             foreach (var definition in definitions)
             {
-                if (definition.ForManySessions && !manySessions)
+                if (!definition.IsFor(client))
                     continue;
 
-                if (name.Length == 1 && (definition.Short == name[0] || definition.OtherShort == name[0]))
+                if (name.Length == 1)
                 {
-                    found = definition;
-                    return true;
+                    if (!doubled && (definition.Short == name[0] || definition.OtherShort == name[0]))
+                    {
+                        found = definition;
+                        return true;
+                    }
                 }
-            }
-
-            foreach (var definition in definitions)
-            {
-                if (definition.ForManySessions && !manySessions)
-                    continue;
-
-                if (string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(definition.Name, name, StringComparison.OrdinalIgnoreCase))
                 {
-                    found = definition;
-                    return true;
+                    if (doubled || definition.Retail)
+                    {
+                        found = definition;
+                        return true;
+                    }
+
+                    error = $"{written} isn't an argument of this client. Write --{definition.Name}.";
+                    return false;
                 }
             }
 
             error = $"{written} isn't an argument of this client.";
-            if (renamed.TryGetValue(name, out var now))
-                error += $" Its name here is -{now}.";
+            if (renamed.TryGetValue(name, out var now) && Array.Exists(definitions, definition => definition.Name == now && definition.IsFor(client)))
+                error += $" Its name here is --{now}.";
 
             return false;
         }
@@ -260,6 +288,14 @@ namespace Mag_ACClient.Core
 
             switch (name)
             {
+                case "help":
+                    Help = true;
+                    break;
+
+                case "version":
+                    Version = true;
+                    break;
+
                 case "account":
                     Account = value;
                     break;
@@ -332,10 +368,6 @@ namespace Mag_ACClient.Core
                     Clients = clients;
                     break;
 
-                case "login-only":
-                    LoginOnly = true;
-                    break;
-
                 case "launch-delay":
                     if (!double.TryParse(value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var seconds) || seconds > 86400)
                         error = $"{written}: '{value}' isn't a number of seconds.";
@@ -367,9 +399,9 @@ namespace Mag_ACClient.Core
                 return false;
 
             if (Character != null && CharacterIndex != null)
-                error = "A character is named both by -character and by -character-index. Give one.";
+                error = "A character is named both by --character and by --character-index. Give one.";
             else if (Clients != null && AccountsFile == null)
-                error = "-clients needs -accounts: every session needs an account of its own.";
+                error = "--clients needs --accounts: every session needs an account of its own.";
 
             return error == null;
         }
@@ -409,7 +441,7 @@ namespace Mag_ACClient.Core
 
             if (!TryParseNumber(port, out var number) || number < 1 || number > 65535)
             {
-                error = $"-host: '{port}' isn't a port from 1 to 65535.";
+                error = $"--host: '{port}' isn't a port from 1 to 65535.";
                 return false;
             }
 

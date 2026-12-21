@@ -23,6 +23,8 @@ namespace Mag_ACClient.Core.Tests.Movement
     [TestClass]
     public class MovementScriptTests
     {
+        private const uint Crier = 0x80000040;
+
         private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
 
         private string directory;
@@ -46,24 +48,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             {
                 var client = TestWorld.NewClient(server, DatFiles.Physics);
                 await TestWorld.EnterAsync(server, client);
-
-                // The character again, with a body this time, on the land of the dat files.
-                await server.SendAsync(RecordingSender.Write(new GameMessageObjectCreate
-                {
-                    ObjectId = TestWorld.Character,
-                    Physics = new PhysicsDescription
-                    {
-                        State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
-                        SetupId = 0x02000001,
-                        MotionTableId = 0x09000001,
-                        Position = new WorldPosition(TestWorld.Here, start, Quaternion.Identity),
-                        Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
-                        IsMovementAutonomous = false,
-                        Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, 100),
-                    },
-                    Weenie = new WeenieDescription { Name = "First", Type = ItemType.Creature, ObjectFlags = ObjectDescriptionFlag.Player },
-                }), GameMessageGroup.SmartboxQueue);
-                await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
+                await StandOnTheLandAsync(server, client);
 
                 var (script, log) = Start(client, @"
                     command_delay(0)
@@ -98,6 +83,59 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public async Task AScript_TakesTheCharacterToAnObject_AndHasItFollowOne()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await StandOnTheLandAsync(server, client);
+
+                // Somebody 12 m to the east.
+                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier), "the other to arrive");
+
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    local crier = world.find('Town Crier')
+                    print(movement.face(crier), movement.following())
+                    while movement.moving() do sleep(0.05) end
+                    print(math.floor(character.position().heading + 0.5))
+                    print(movement.go_to(crier, { within = 3, timeout = 20 }))
+                    print(world.get(crier.id).distance <= 3)
+                    print(movement.follow(crier), movement.following())
+                    print(movement.stop(), movement.following())
+                    print(movement.go_to(12345))
+                    print(movement.follow(12345))
+                    print(movement.face(character.id()))
+                    print(pcall(movement.go_to, crier, { within = -1 }))
+                    print(pcall(movement.go_to, crier, { timeout = 0 }))
+                    print(pcall(movement.follow))");
+
+                await script.Completion.WaitAsync(TestWorld.Timeout);
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("true\tfalse", printed[0]);
+                Assert.AreEqual("90", printed[1]);
+                Assert.AreEqual("true", printed[2]);
+                Assert.AreEqual("true", printed[3]);
+                Assert.AreEqual("true\ttrue", printed[4]);
+                Assert.AreEqual("true\tfalse", printed[5]);
+                Assert.AreEqual("false\tthe object isn't in the world around the character", printed[6]);
+                Assert.AreEqual("false\tthe object isn't in the world around the character", printed[7]);
+                Assert.AreEqual("false\tthe object isn't in the world around the character", printed[8]);
+                StringAssert.Contains(printed[9], "within as a number of meters expected");
+                StringAssert.Contains(printed[10], "timeout as a number of seconds expected");
+                StringAssert.Contains(printed[11], "an object, or an object's ID expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task WithoutTheDatFiles_AScriptIsToldWhy()
         {
             using (var server = new ScriptedServer())
@@ -105,13 +143,44 @@ namespace Mag_ACClient.Core.Tests.Movement
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
 
-                var (script, log) = Start(client, "print(movement.available(), movement.start('forward'))");
+                var (script, log) = Start(client, "print(movement.available(), movement.start('forward')) print(movement.go_to(1)) print(movement.following())");
                 await script.Completion.WaitAsync(TestWorld.Timeout);
 
                 CollectionAssert.Contains(log.Entries, "[script] Information: false\tfalse\tthe client has no dat files, so the character can't move");
+                CollectionAssert.Contains(log.Entries, "[script] Information: false\tthe client has no dat files, so the character can't move");
+                CollectionAssert.Contains(log.Entries, "[script] Information: false");
 
                 await client.DisposeAsync();
             }
+        }
+
+        /// <summary>
+        /// The server describes the character again, with a body this time, on the land of the dat files.
+        /// </summary>
+        private static async Task StandOnTheLandAsync(ScriptedServer server, GameClient client)
+        {
+            await server.SendAsync(RecordingSender.Write(Describe(TestWorld.Character, "First", start, ObjectDescriptionFlag.Player, instance: 100)),
+                GameMessageGroup.SmartboxQueue);
+            await WorldScript.WaitForAsync(() => client.Motion.Position?.Frame.Origin.Y > 7 && client.Motion.IsOnGround, "the character to stand");
+        }
+
+        private static GameMessageObjectCreate Describe(uint id, string name, Vector3 place, ObjectDescriptionFlag flags, ushort instance)
+        {
+            return new GameMessageObjectCreate
+            {
+                ObjectId = id,
+                Physics = new PhysicsDescription
+                {
+                    State = PhysicsState.ReportCollisions | PhysicsState.Gravity | PhysicsState.EdgeSlide,
+                    SetupId = 0x02000001,
+                    MotionTableId = 0x09000001,
+                    Position = new WorldPosition(TestWorld.Here, place, Quaternion.Identity),
+                    Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
+                    IsMovementAutonomous = false,
+                    Sequences = new ObjectSequences(1, 1, 1, 1, 1, 1, 1, 1, instance),
+                },
+                Weenie = new WeenieDescription { Name = name, Type = ItemType.Creature, ObjectFlags = flags },
+            };
         }
 
         private (Script, NamedLog) Start(GameClient client, string source)

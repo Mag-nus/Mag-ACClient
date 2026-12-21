@@ -23,7 +23,7 @@ It has no interface to play through. Its screen is log output, and one line of i
 - `acclient.exe`'s chat and slash commands, for scripts to use, and the application's own commands, typed at the command input.
 - Server prompts (character select, yes/no) answered by a script, or by a default. Never from the command input: asking the player is the TUI's job.
 - Scripting, in Lua.
-- Movement, when a script asks for it and when the server moves the character. It takes the dat files (`-dats`).
+- Movement, when a script asks for it and when the server moves the character. It takes the dat files (`--dats`).
 
 **Deferred until something needs them:** creating and deleting characters. Core can send both (`GameClient.CreateCharacterAsync`, `DeleteCharacterAsync`); the CLI offers neither.
 
@@ -60,55 +60,54 @@ Source: `../acclient-AI-RE/2013-09 11.4186/docs/02-networking.md` §5 and §7. T
 
 `acclient.exe`'s where they apply, and the client's own. Source for acclient's: `../acclient-AI-RE/2015-10 11.6096/docs/14-command-line-arguments.md`. Short forms were read from `gmClient::` and `Client::BuildCommandLineArgs` in the 2013 decompilation.
 
-**Syntax**, as acclient's:
-- Prefix `-` or `/`; `--` also works.
-- Long names are case-insensitive. A short form is one character, matched exactly: `-p` is the port and `-P` the password.
-- Double quotes allow spaces in values.
-- An argument the client doesn't know is an error. The parser is `ClientArguments` in Core, which the TUI will use too.
+**Syntax:**
+- A long name starts with `--` and is case-insensitive. A short form is one character after one `-`, matched exactly: `-p` is the port and `-P` the password.
+- A value is the next argument. Double quotes allow spaces in it.
+- acclient's other prefix, `/`, isn't one here.
+- An argument the client doesn't know is an error. The parser is `ClientArguments` in Core, which the three clients share: each has the arguments it carries out.
 
 **From acclient:**
 
 | Long | Short | Value | CLI behavior |
 |---|---|---|---|
-| `account` | `a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
-| `host` | `h` | yes | Server host or IP. A port can follow it after a colon, `127.0.0.1:9000`, and then comes before `port`'s (`ClientNet::InitAddresses`). An IPv6 address with a port goes in brackets: `[::1]:9000`. |
-| `port` | `p` | yes | Server port; parsed with `strtol` base 0, so hex works. 9000, ACE's, if not given. |
-| `outport` | `q` | yes | Local UDP port. With many sessions, the first of a range. |
-| `prefs` | | yes | Preferences file path. |
-| `rodat` | | optional | Accepted. The CLI never writes dats. |
+| `--account` | `-a` | yes | Account name. `name:password` is accepted for GDLE-style launchers. |
+| `--host` | `-h` | yes | Server host or IP. A port can follow it after a colon, `127.0.0.1:9000`, and then comes before `--port`'s (`ClientNet::InitAddresses`). An IPv6 address with a port goes in brackets: `[::1]:9000`. |
+| `--port` | `-p` | yes | Server port; parsed with `strtol` base 0, so hex works. 9000, ACE's, if not given. |
+| `--rodat` | | optional | Accepted. The CLI never writes dats. |
 
-Not taken from acclient: `user` and `vgpassword` (`character` and `password` say what they are; `vgpassword`'s short form, `v`, is taken as `password`'s), `create` (deferred with character creation), `language` (the client is English), `debug` (`log-level` sets what is written), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
+Not taken from acclient: `outport` and `prefs` (the system picks each session's local port and address; only the graphical client has the two), `user` and `vgpassword` (`--character` and `--password` say what they are; `vgpassword`'s short form, `v`, is taken as `--password`'s), `create` (deferred with character creation), `language` (the client is English), `debug` (`--log-level` sets what is written), `glsticket`, `glsticketdirect`, `zoneticket` and `migrationurl` (GLS login), and `usemem` (it does nothing in retail either).
 
 **The client's own:**
 
 | Long | Short | Value | Meaning |
 |---|---|---|---|
-| `password` | `P`, `v` | yes | Account password. `v` is acclient's short form for its `vgpassword`, which launchers written for it pass. |
-| `character` | `c` | yes | Character to enter the world as, by name. |
-| `character-index` | `i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
-| `script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
-| `dats` | | yes | The folder of `client_portal.dat` and `client_cell_1.dat`, which moving the character takes. If not given, the program's own folder, or `Dats` inside it. The log says which. `none` does without. One copy serves every session. |
-| `accounts` | | yes | A file of accounts, for many sessions. |
-| `clients` | | yes | How many of that file's accounts to use. |
-| `launch-delay` | | yes | Seconds between starting one session and the next. 2 by default. |
-| `login-only` | | no | Each session logs in, gets the account's characters and logs off from character selection, as the retail client does when its player quits there. For making sure accounts exist: ACE creates one at its first login. No character or script is needed, and a script is refused. |
-| `log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
+| `--password` | `-P`, `-v` | yes | Account password. `v` is acclient's short form for its `vgpassword`, which launchers written for it pass. |
+| `--character` | `-c` | yes | Character to enter the world as, by name. |
+| `--character-index` | `-i` | yes | Character to enter the world as, by its place in the retail client's list, from 0. That list is by name (character codes, so capitals first), with characters waiting to be deleted last, whatever order the server sends. The log lists the characters by place at each login. A load test needn't know names. |
+| `--script` | | yes | The Lua script each session runs, unless its line in the accounts file names another. A file that isn't there is an error at the start (exit code 2). |
+| `--dats` | | yes | The folder of `client_portal.dat` and `client_cell_1.dat`, which moving the character takes. If not given, the program's own folder, or `Dats` inside it. The log says which. `none` does without. One copy serves every session. |
+| `--accounts` | | yes | A file of accounts, for many sessions. |
+| `--clients` | | yes | How many of that file's accounts to use. |
+| `--launch-delay` | | yes | Seconds between starting one session and the next. 2 by default. |
+| `--log-level` | | yes | The least severe level written: `trace`, `debug`, `information`, `warning`, `error`, `critical` or `none`. It comes before the level in `serilog.json`. |
+| `--help` | | no | Prints the arguments and exits. The rest of the line needn't be complete. |
+| `--version` | | no | Prints the client's name, its version and the commit it was built from, and exits. |
 
 - A character named both ways is an error. With neither, nothing is started (exit code 2): a script starts only once its character is in the world.
 - A password on the command line shows in the system's process list. The accounts file avoids that.
 
 ## Configuration files
 
-acclient's config files are a read-only reference: the client takes what applies from them and never writes them.
+acclient's config files are a read-only reference: a client takes what applies from them and never writes them.
 
-- **`UserPreferences.ini`** is read from next to the executable; `-prefs` overrides the path. The reader is `UserPreferences` in Core.
+- **`UserPreferences.ini`** isn't read by the CLI or the TUI. The graphical client reads it from next to the executable, or from where its `--prefs` says. The reader is `UserPreferences` in Core.
   - A preference's name is its section, a dot and its key: `Net.UserSpecifiedPort` is the key `UserSpecifiedPort` under `[Net]` (`UserPreferences::Load` and `Save`, acclient.c:117610 and 117178).
   - Only the three under `[Net]` apply. The rest are render, sound, input and display settings.
-    - `UserSpecifiedPort`: the local UDP port, when `-outport` gives none (`Client` start-up, acclient.c:78859).
+    - `UserSpecifiedPort`: the local UDP port, when `--outport` gives none (`Client` start-up, acclient.c:78859).
     - `BindInterface`: a network as `address/mask`, the mask dotted or a count of bits. The socket uses the first of the machine's addresses on it, and any address if none is (`ParseInterfaceString`, `ClientNet::InitAddresses`).
-    - `ComputeUniquePort`: the retail client then works a port out from its address and tries every 256th from there. **Not done:** the CLI warns and carries on.
+    - `ComputeUniquePort`: the retail client then works a port out from its address and tries every 256th from there. **Not done.**
   - It's parsed by our own INI reader, not the Win32 profile API, so it works cross-platform.
-  - **Never written.** Retail saves it on exit, but many sessions writing one file would conflict.
+  - **Never written.** Retail saves it on exit.
 - **A file of the client's own** may be needed later, for properties the client itself has to save. A value there would override acclient's. It isn't designed.
 - **Not used:** `*.keymap` files (key bindings) and `UI-*.txt` files (window layouts).
 - **Server-side settings:** most per-character settings, such as chat filters and character options, live on the server. They arrive in PlayerDescription, so no file is needed.
@@ -145,7 +144,7 @@ acclient's config files are a read-only reference: the client takes what applies
 
 - The file used is the one in the working directory, or else the one beside the client. One ships with the client: the console, through Serilog's async sink, at `information` and above.
 - It can send the log to a file as well or instead (the file sink is included), change how a line looks, and set a level for one logger by its name: `"Override": { "load0001": "Warning" }`.
-- `-log-level` comes before the file's level, for a run that wants more or less without editing it.
+- `--log-level` comes before the file's level, for a run that wants more or less without editing it.
 - The file is watched, so a level changed in it takes effect while the client runs. Not tried on the VM's shared folder.
 - With no file, or one that can't be read, information and above goes to the console, and a warning says why.
 - Serilog's own wiki calls code its primary configuration and a settings file a supplement. A file suits a tool that is run in different setups, and it is what ACE does.
@@ -213,7 +212,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 
 | Server sends | Question | Default | Reply |
 |---|---|---|---|
-| `CharacterList` | Which character | The one `-character`, `-character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
+| `CharacterList` | Which character | The one `--character`, `--character-index` or the accounts file names; without one, the session ends with an error | `CharacterEnterWorldRequest` |
 | `CharacterConfirmationRequest`: SwearAllegiance, AlterSkill, AlterAttribute, Fellowship, CraftInteraction, Augmentation, Yes_No | Yes or no | No, and the log says so | `ConfirmationResponse` |
 | `CharacterError`, `PopupString` | None; it is logged | — | — |
 | Trade, vendor, books | Later | — | — |
@@ -236,7 +235,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 **A session's script**
 
 - A session runs one script at a time, in a Lua state of its own.
-- It starts with the script `-script` or the accounts file names, once the character is in the world. `/script` changes it while the client runs.
+- It starts with the script `--script` or the accounts file names, once the character is in the world. `/script` changes it while the client runs.
 - A script that is replaced is stopped where it is, and the new one starts in a fresh state. The file is read again each time, so `/script` with the same file reloads it.
 - When a session logs in again after losing its connection, its script starts again from the top.
 - A script that calls `logout()` ends its session, which doesn't log in again.
@@ -248,14 +247,14 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
 ## Multi-client and efficiency
 
 - **Many sessions per process:**
-  - Every session needs an account of its own. `-accounts <file>` lists them, one session to a line: `account,password,character,script`, comma-separated, with `#` for comments.
+  - Every session needs an account of its own. `--accounts <file>` lists them, one session to a line: `account,password,character,script`, comma-separated, with `#` for comments.
     - The character is a name or a number, its index.
     - An empty character or script falls back to the command line's.
-  - `-clients <n>` uses the first n of them, and needs `-accounts`. Without it, every line is used.
-  - **Logins take turns**, `-launch-delay` seconds apart: a session's first login, and its logins after a drop, alike. A new session every 5 to 12 s is typical.
+  - `--clients <n>` uses the first n of them, and needs `--accounts`. Without it, every line is used.
+  - **Logins take turns**, `--launch-delay` seconds apart: a session's first login, and its logins after a drop, alike. A new session every 5 to 12 s is typical.
     - So sessions dropped together come back one at a time, and not all at once.
   - Each session runs its own script, so different characters can do different things in one run.
-  - Each session has its own UDP socket. Ports come from `-outport` upward, or are ephemeral.
+  - Each session has its own UDP socket, on a port the system picks.
 - **A session that loses its connection** logs in again, enters the world as the same character and starts its script. It keeps trying, and waits before each try:
   - 5 s after the first failure, twice as long after each failure in a row after that, and no more than 60 s: 5, 10, 20, 40, 60, 60 s. Getting in starts the count over.
   - Never less than the launch delay, and then its turn, so that tries from many sessions don't come together.
@@ -318,13 +317,13 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - **Allocated:** 43 KB a second for each session, where it was 52. What is left is the client's own state, made from the messages.
   - All thousand stayed in the world, with no warning.
   - **With the dat files,** a hundred sessions: the two can't be told apart, at 420 to 530 ms a second. The physics is most of it. A message kept its connection locked for 46 µs on average, and for 153 ms at the longest, as a hundred characters arrived at once.
-- **A dat read that stalls holds up every session:** the sessions share the files, which are read behind one lock (`DatDatabase`), and the waiting threads are the thread pool's. With one read made to take 4 s, the hundred sessions stopped receiving and thousands of datagrams were dropped at their sockets and sent again, with the handler or without. All stayed in the world. One run stalled the same way by itself, with the files on the VM's shared folder; what held it up wasn't caught. Keep them on a local disk.
+- **A dat read that stalled held up every session,** with the dat library as it was until 2026-12-20: the sessions share the files, which were read behind one lock (`DatDatabase`), and the waiting threads are the thread pool's. With one read made to take 4 s, the hundred sessions stopped receiving and thousands of datagrams were dropped at their sockets and sent again, with the handler or without. All stayed in the world. One run stalled the same way by itself, with the files on the VM's shared folder; what held it up wasn't caught. Keep them on a local disk. The library now reads with no lock, any number of threads at a time. The stall wasn't tried again with it.
 - **Memory against an ACE server, 2026-12-19**, Release builds on the VM. The load-test accounts ran `scripts/loadtest.lua`, and their characters all stood in one place: the server commands that would send them off aren't theirs to use on that server. Up to 300 were in the world at once, in two or three processes, with one login every 4 s in all.
 
   | Client | 50 sessions, 150 characters in view | 150 sessions, 300 in view |
   |---|---|---|
   | With the dat files | 418 MB, 254 ms of CPU a second | 894 MB, 860 ms |
-  | Without them (`-dats none`) | 183 MB, 34 ms | 329 MB, 80 ms |
+  | Without them (`--dats none`) | 183 MB, 34 ms | 329 MB, 80 ms |
   | The build of 14 December, which had no physics | 188 MB, 40 ms | |
 
   - **What a session takes depends on what it sees.** Fitted to the samples of every run:
@@ -334,7 +333,7 @@ The CLI never asks anyone, and a prompt can't be answered from the command input
   - **Where it goes**, in the heap of the 150 sessions with the files (782 MB): the physics library's objects 402 MB, of which the parts of the bodies are 147 MB; `KnownObject` 97 MB, at 952 bytes each; the dat files' directories 84 MB; Lua 10 MB.
   - Every object the server describes gets a body, one that is carried too (`CharacterWorld.Make`): 857 bodies and 11,000 parts for each session.
   - Without the files the client takes no more than the build of 14 December did.
-- **Logins faster than the server lets characters in pile up.** With `-launch-delay 0.5` and 100 sessions, world entries took over 110 s, the sessions gave up and logged in again, and the server refused them 918 times in five minutes, because their characters were still on the way in (`EnterGameCharacterInWorld`). With one login every 4 s, none of 450 was refused or timed out.
+- **Logins faster than the server lets characters in pile up.** With `--launch-delay 0.5` and 100 sessions, world entries took over 110 s, the sessions gave up and logged in again, and the server refused them 918 times in five minutes, because their characters were still on the way in (`EnterGameCharacterInWorld`). With one login every 4 s, none of 450 was refused or timed out.
 
 **Not done in milestones 1 and 2:**
 

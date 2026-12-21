@@ -31,6 +31,7 @@ namespace ACE.DatLoader.FileTypes
 
         public void AddRetiredSkills()
         {
+            // a dat that still has one of these skills keeps its own
             SkillBaseHash.TryAdd((uint)Skill.Axe, new SkillBase(new SkillFormula(PropertyAttribute.Strength, PropertyAttribute.Coordination, 3)));
             SkillBaseHash.TryAdd((uint)Skill.Bow, new SkillBase(new SkillFormula(PropertyAttribute.Coordination, PropertyAttribute.Undef, 2)));
             SkillBaseHash.TryAdd((uint)Skill.Crossbow, new SkillBase(new SkillFormula(PropertyAttribute.Coordination, PropertyAttribute.Undef, 2)));

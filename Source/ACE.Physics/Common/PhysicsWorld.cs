@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Threading;
 
+using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 
 namespace ACE.Physics.Common
@@ -44,7 +45,8 @@ namespace ACE.Physics.Common
         public double CurrentTime { get; set; }
 
         /// <summary>
-        /// The world time at which objects last stepped.
+        /// The time of the world at which <see cref="UpdateObjects"/> last moved the objects on.
+        /// A host that needs the places before a step asks this whether the next call will step.
         /// </summary>
         public double LastUpdate => lastUpdate;
 
@@ -58,6 +60,14 @@ namespace ACE.Physics.Common
         /// A host that draws needs that. Without it only the objects with a collision tree do, which is all that collisions need.
         /// </summary>
         public bool UpdateAllParts { get; set; }
+
+        /// <summary>
+        /// Told of what an animation frame or a script asks for and the physics does not do: a sound, a particle effect, a light,
+        /// a fade. For a frame it is called at the end of the update that played the frame, once for each such request and in the
+        /// frame's order. For a script, when the hook is due.<para />
+        /// Null when nothing is drawn or heard, as on a server. A client's world plays scripts only for objects made while it is set.
+        /// </summary>
+        public Action<PhysicsObj, AnimationHook> AnimationHookSink { get; set; }
 
         /// <summary>
         /// Whether an object that is not known yet becomes visible only within <see cref="InitialClampDist"/>.
@@ -90,6 +100,15 @@ namespace ACE.Physics.Common
         /// Left unset, the world loads and keeps the landblocks that are asked for.
         /// </summary>
         public Func<uint, Landblock> LandblockSource { get; set; }
+
+        /// <summary>
+        /// Gives the landblock of an id when the host holds it, and null when it does not. It must not load one.
+        /// Set by a client's host that keeps the landblocks itself (<see cref="LandblockSource"/>): the box of an object then enters
+        /// the cells of the landblocks around its own that are held. Left unset by such a host, it keeps to its own landblock.<para />
+        /// A host that sets it calls <see cref="Landblock.ReleaseShadowObjs"/> on a landblock before it drops it:
+        /// otherwise the objects of the two sides stay in each other's cells.
+        /// </summary>
+        public Func<uint, Landblock> HeldLandblockSource { get; set; }
 
         public int LandblockCount => landblocks.Count;
 
@@ -155,6 +174,22 @@ namespace ACE.Physics.Common
 
                 return landblock;
             }
+        }
+
+        /// <summary>
+        /// The landblock of an id when it is held already. Nothing is loaded.
+        /// </summary>
+        /// <param name="blockCellId">The id of the landblock, or of any cell in it.</param>
+        public Landblock FindLandblock(uint blockCellId)
+        {
+            var landblockId = blockCellId | 0xFFFF;
+
+            if (LandblockSource != null)
+                return HeldLandblockSource?.Invoke(landblockId);
+
+            landblocks.TryGetValue(landblockId, out var landblock);
+
+            return landblock;
         }
 
         /// <summary>

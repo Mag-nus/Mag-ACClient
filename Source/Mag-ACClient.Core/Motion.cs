@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
 
 using ACE.DatLoader.Entity;
 using ACE.Entity;
@@ -118,7 +120,7 @@ namespace Mag_ACClient.Core
         public bool Start(MotionCommand command)
         {
             CheckIsMovement(command);
-            return world != null && world.Do(commands => HandleKey(commands, command, start: true));
+            return world != null && world.Do(commands => HandleKey(commands, command, start: true), endsPursuit: true);
         }
 
         /// <summary>
@@ -127,7 +129,7 @@ namespace Mag_ACClient.Core
         public bool Stop(MotionCommand command)
         {
             CheckIsMovement(command);
-            return world != null && world.Do(commands => HandleKey(commands, command, start: false));
+            return world != null && world.Do(commands => HandleKey(commands, command, start: false), endsPursuit: true);
         }
 
         /// <summary>
@@ -136,7 +138,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public bool StopAll()
         {
-            return world != null && world.Do(commands => commands.StopCompletely());
+            return world != null && world.StopCompletely();
         }
 
         /// <summary>
@@ -162,8 +164,62 @@ namespace Mag_ACClient.Core
             if (normal < 0)
                 normal += 360f;
 
-            return world != null && world.Do(commands => commands.TurnToHeading(normal, run: true));
+            return world != null && world.Do(commands => commands.TurnToHeading(normal, run: true), endsPursuit: true);
         }
+
+        /// <summary>
+        /// Turns the character to an object, and returns at once.
+        /// </summary>
+        public PursuitOutcome Face(uint objectId)
+        {
+            return world == null ? PursuitOutcome.NoCharacter : world.Face(objectId);
+        }
+
+        /// <summary>
+        /// Takes the character to an object, straight at it, with the keys a player would hold.
+        /// The task ends when the character is there, or can't get there.
+        /// </summary>
+        /// <param name="within">
+        /// How near it is to come, in meters from the character's middle to the object's.
+        /// Once the two touch it is there, whatever this says.
+        /// </param>
+        /// <param name="timeout">How long it may take.</param>
+        /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
+        public async Task<PursuitOutcome> GoToAsync(uint objectId, float within, TimeSpan timeout, CancellationToken cancellationToken = default)
+        {
+            CheckIsDistance(within);
+
+            if (timeout <= TimeSpan.Zero)
+                throw new ArgumentOutOfRangeException(nameof(timeout));
+
+            if (world == null)
+                return PursuitOutcome.NoCharacter;
+
+            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, out var pursuit);
+            if (outcome != PursuitOutcome.Done)
+                return outcome;
+
+            using (cancellationToken.Register(() => world.EndPursuit(pursuit, PursuitOutcome.Stopped)))
+                return await pursuit.Completion.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Has the character follow an object from now on, and returns at once.
+        /// It goes after the object whenever that is further off than <paramref name="within"/>, and stands when it is near.
+        /// It follows until it is told to do something else, the object goes away, or the server moves the character.
+        /// </summary>
+        /// <param name="within">How near it keeps, in meters from the character's middle to the object's.</param>
+        public PursuitOutcome Follow(uint objectId, float within)
+        {
+            CheckIsDistance(within);
+
+            return world == null ? PursuitOutcome.NoCharacter : world.Pursue(objectId, within, follows: true, timeout: null, out _);
+        }
+
+        /// <summary>
+        /// Whether the character is following an object.
+        /// </summary>
+        public bool IsFollowing => world != null && world.IsFollowing;
 
         /// <summary>
         /// Jumps. The character first gathers the power for it, which takes up to a second, and this returns before that.
@@ -288,6 +344,12 @@ namespace Mag_ACClient.Core
         {
             commands.HandleKeyboardCommand((uint)command, start);
             return true;
+        }
+
+        private static void CheckIsDistance(float within)
+        {
+            if (!(within >= 0) || !float.IsFinite(within))
+                throw new ArgumentOutOfRangeException(nameof(within));
         }
 
         private static void CheckIsMovement(MotionCommand command)

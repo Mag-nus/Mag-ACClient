@@ -26,6 +26,11 @@ namespace ACE.Networking.Client.Protocol
         public const int MaxCredentialLength = 255;
 
         /// <summary>
+        /// The version that the last retail client gives in its login request
+        /// </summary>
+        public const string RetailClientVersion = "1802";
+
+        /// <summary>
         /// The priority that the retail client gives every message it sends.<para />
         /// retail: Proto_UI::SendBlob
         /// </summary>
@@ -132,11 +137,8 @@ namespace ACE.Networking.Client.Protocol
         /// Added to the local time, it gives the server's clock. Zero until the first TimeSync arrives.
         /// </summary>
         private double serverTimeOffset;
-        private bool hasServerTime;
 
-        internal bool HasServerTime => hasServerTime;
-
-        internal double ServerTimeOffset => serverTimeOffset;
+        private bool serverTimeKnown;
 
         /// <summary>
         /// When the last acknowledgement or request for retransmission was queued, on the server's clock.<para />
@@ -175,22 +177,23 @@ namespace ACE.Networking.Client.Protocol
         private bool disconnecting;
         private ConnectionClosed closing;
 
-        /// <exception cref="ArgumentException">The account and password don't fit in a login request.</exception>
-        public ClientProtocol(IClientProtocolHost host, string account, string password, string clientVersion = "1802")
+        /// <exception cref="ArgumentException">The version, the account and the password don't fit in a login request.</exception>
+        public ClientProtocol(IClientProtocolHost host, string account, string password, string clientVersion = RetailClientVersion)
         {
             ArgumentNullException.ThrowIfNull(host);
             ArgumentNullException.ThrowIfNull(account);
             ArgumentNullException.ThrowIfNull(password);
+            ArgumentNullException.ThrowIfNull(clientVersion);
 
             this.host = host;
             this.account = encoding.GetBytes(account);
             this.password = encoding.GetBytes(password);
-            this.clientVersion = encoding.GetBytes(string.IsNullOrEmpty(clientVersion) ? "1802" : clientVersion);
+            this.clientVersion = encoding.GetBytes(clientVersion);
 
             if (this.account.Length > MaxCredentialLength || this.password.Length > MaxCredentialLength)
                 throw new ArgumentException($"The account and password can each be at most {MaxCredentialLength} bytes.");
 
-            // It fails here, and not on the first send, when the two don't fit
+            // It fails here, and not on the first send, when they don't fit
             LoginRequestHeader.Write(sendBuffer.AsSpan(0, WireFormat.MaxPayloadSize), this.clientVersion, this.account, this.password, 0);
         }
 
@@ -230,6 +233,16 @@ namespace ACE.Networking.Client.Protocol
         /// Messages still waiting for some of their fragments
         /// </summary>
         public int PartialMessages => assembler.PartialCount;
+
+        /// <summary>
+        /// The server's clock at a local time, in seconds: the time of the server's last TimeSync, counted on from there.
+        /// Null until the first one arrives.<para />
+        /// retail: Timer::cur_time, which ClientNet::HandleTimeSynch sets
+        /// </summary>
+        public double? GetServerTime(double now)
+        {
+            return serverTimeKnown ? now + serverTimeOffset : null;
+        }
 
         private bool HasConnection => State == ClientConnectionState.Connecting || State == ClientConnectionState.Connected;
 
@@ -445,8 +458,8 @@ namespace ACE.Networking.Client.Protocol
                 if (inbound.IsOutOfReach(packet.Sequence, encrypted))
                     return DropReason.SequenceOutOfRange;
 
-                // Retail takes the key before it checks the checksum, so one bad packet can put its keys out of step.
-                // Checking first changes nothing on the wire.
+                // Retail takes the sequence and the key before it checks the checksum, and asks for a packet that then fails again,
+                // with every packet up to it (SharedNet::ProcessNewSeqNum, SharedNet::ProcessPacket). Checked first, a bad packet changes nothing.
                 if (encrypted)
                 {
                     if (!inbound.TryPeekKey(packet.Sequence, out var key))
@@ -608,7 +621,7 @@ namespace ACE.Networking.Client.Protocol
             if (packet.Has(PacketHeaderFlags.TimeSync))
             {
                 serverTimeOffset = packet.TimeSync - now;
-                hasServerTime = true;
+                serverTimeKnown = true;
             }
 
             // The answer waits for a packet to ride on, and says how long it waited.

@@ -89,27 +89,6 @@ namespace Mag_ACClient.Cli.Tests
         }
 
         [TestMethod]
-        public async Task ASessionThatOnlyLogsIn_LeavesAtCharacterSelection()
-        {
-            using (var server = new ScriptedServer())
-            {
-                var log = new NamedLog();
-                var runner = new SessionRunner(new SessionSettings { Account = ScriptedServer.Account, LoginOnly = true }, _ => ServerScript.Options(server),
-                    new LoginGate(retryDelay), log.Create("only"));
-
-                var running = runner.RunAsync();
-                await WorldScript.ServeLoginAsync(server);
-
-                // It logs off without asking to enter the world, and doesn't log in again.
-                Assert.AreEqual(SessionStatus.LoggedOut, await running.WaitAsync(timeout));
-                Assert.IsTrue(log.Has("[only] Information: Logged in, 2 characters: 0 +Second (50000002), 1 First (50000001)"), string.Join("\n", log.Entries));
-                Assert.IsTrue(log.Has("[only] Information: At character selection, which is as far as this session goes"));
-                Assert.IsTrue(log.Has("[only] Information: Connection closed, LoggedOff"));
-                Assert.IsNull(runner.CharacterName);
-            }
-        }
-
-        [TestMethod]
         public async Task ALoginTheServerRefusesOutright_EndsTheSession()
         {
             using (var server = new ScriptedServer())

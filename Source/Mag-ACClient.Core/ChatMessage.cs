@@ -1,7 +1,6 @@
 using System;
 
 using ACE.Entity.Enum;
-using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
@@ -143,15 +142,18 @@ namespace Mag_ACClient.Core
 
                     break;
 
+                // The last retail client (11.6096) takes these two as messages of their own as well as game events.
+                // Each has the one string of the kind without "EoR", and is shown as that kind is.
+                // retail: UIQueueManager::ProcessNetBlobData
                 case GameMessageOpcode.CommunicationTransientStringEoR:
-                    if (TryReadSingleString(message.Data, MessageHeader.Size, out var eorTransientTop))
-                        chat = new ChatMessage { Kind = ChatKind.Transient, Text = eorTransientTop };
+                    if (message.TryReadFieldsAs(out GameEventCommunicationTransientString laterTransient))
+                        chat = new ChatMessage { Kind = ChatKind.Transient, Text = laterTransient.Text };
 
                     break;
 
                 case GameMessageOpcode.PopupStringEoR:
-                    if (TryReadSingleString(message.Data, MessageHeader.Size, out var eorPopupTop))
-                        chat = new ChatMessage { Kind = ChatKind.Popup, Text = eorPopupTop };
+                    if (message.TryReadFieldsAs(out GameEventPopupString laterPopup))
+                        chat = new ChatMessage { Kind = ChatKind.Popup, Text = laterPopup.Text };
 
                     break;
 
@@ -193,18 +195,17 @@ namespace Mag_ACClient.Core
 
                     return new ChatMessage { Kind = ChatKind.Transient, Text = transient.Text };
 
-                case GameEventType.CommunicationTransientStringEoR:
-                    return TryReadSingleString(message.Data, MessageHeader.GameEventSize, out var eorTransientEv)
-                        ? new ChatMessage { Kind = ChatKind.Transient, Text = eorTransientEv }
-                        : null;
-
                 case GameEventType.PopupString:
                     return message.TryReadEvent(out GameEventPopupString popup) ? new ChatMessage { Kind = ChatKind.Popup, Text = popup.Text } : null;
 
+                case GameEventType.CommunicationTransientStringEoR:
+                    if (!message.TryReadEventFieldsAs(out GameEventCommunicationTransientString laterTransient))
+                        return null;
+
+                    return new ChatMessage { Kind = ChatKind.Transient, Text = laterTransient.Text };
+
                 case GameEventType.PopupStringEoR:
-                    return TryReadSingleString(message.Data, MessageHeader.GameEventSize, out var eorPopupEv)
-                        ? new ChatMessage { Kind = ChatKind.Popup, Text = eorPopupEv }
-                        : null;
+                    return message.TryReadEventFieldsAs(out GameEventPopupString laterPopup) ? new ChatMessage { Kind = ChatKind.Popup, Text = laterPopup.Text } : null;
 
                 case GameEventType.WeenieError:
                     return message.TryReadEvent(out GameEventWeenieError error) ? FromError(new ErrorNotice(error.Error, 0, null)) : null;
@@ -218,17 +219,6 @@ namespace Mag_ACClient.Core
                 default:
                     return null;
             }
-        }
-
-        private static bool TryReadSingleString(ReadOnlySpan<byte> data, int offset, out string text)
-        {
-            text = null;
-            if (data.Length <= offset)
-                return false;
-
-            var reader = new MessageReader(data.Slice(offset));
-            text = reader.ReadString16();
-            return !reader.Failed;
         }
 
         private static ChatMessage FromError(ErrorNotice error)

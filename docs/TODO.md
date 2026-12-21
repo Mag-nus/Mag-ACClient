@@ -8,7 +8,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
-- [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `-dats` names (`ClientPhysics`).
+- [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `--dats` names (`ClientPhysics`).
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
 - [ ] Delete the two superseded plans, [ACE.Networking-migration.md](ACE.Networking-migration.md) and [ACE.Physics-migration.md](ACE.Physics-migration.md), if nobody needs them.
 
@@ -47,7 +47,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Scripts: a command delay, timers, name patterns, equip and dequip, melee attacks; `scripts/loadtest.lua`.
 - [x] Movement, for scripts and when the server moves the character to its target, on ACE's physics library: [ACE.Physics.md](ACE.Physics.md).
 - [ ] Let the load test attack further off than 4 m, once the server's moves have been tried.
-- [ ] Scripts: going to a place or an object, and around what is in the way.
+- [x] Scripts: facing an object, going to one and following one, straight at it (`movement.face`, `go_to`, `follow`).
+- [ ] Scripts: going to a place that isn't an object, and around what is in the way.
 - [x] Scripts: `use`, alone or on a target.
 - [x] Scripts: `death` and `trade` events, `trade.accept()`, a `confirmation` handler that can leave a question, and four of Mag-Tools' macros in `scripts/macros/`. `scripts/loadtest.lua` loads `AutoRecharge.lua` for its mana.
 - [ ] Run the macros against an ACE server: two characters trading, a tinker, a death, an item low on mana.
@@ -64,7 +65,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestones 1–5 in the plan, as far as Core goes: selection, the eight windows, chat and typed lines, dialog boxes, appraisal.
 - [x] Run it on Windows.
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
-- [x] Scripting, with the CLI: `-script`, and `/script` on the input line.
+- [x] Scripting, with the CLI: `--script`, and `/script` on the input line.
 - [ ] `/mt` lines on the input line, over the script functions.
 
 ## Entering the world

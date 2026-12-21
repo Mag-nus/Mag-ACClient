@@ -11,7 +11,7 @@
 -- It runs until the session ends or the script is stopped.
 --
 -- Run it for every account in a file with:
---     Mag-ACClient-cli -h <server> -accounts <file> -script scripts/testing/stay-in-world.lua
+--     Mag-ACClient-cli -h <server> --accounts <file> --script scripts/testing/stay-in-world.lua
 
 on("chat", function(message)
     if message.kind == "tell" then

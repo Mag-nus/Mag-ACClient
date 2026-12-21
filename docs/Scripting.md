@@ -2,14 +2,14 @@
 
 A character can run a Lua script while it is in the world. The engine is in `Source/Mag-ACClient.Core/Scripting`, so the CLI and the TUI run the same scripts.
 
-**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, open a trade or offer items in one, or move. Without moving, it can attack only what is within about 4 m; the load test moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
+**Status:** the engine runs, with functions for what Core can already do: chat, looking around, moving, going to an object and following one, wearing and using items, examining, melee attacks, answering the server's questions, and accepting a trade. It can't yet give, cast, or open a trade or offer items in one. The load test doesn't move yet: it attacks only what is within about 4 m, and moves on by teleport when nothing is. [Scripts](#scripts-in-the-repo) are in `scripts/`, and `scripts/loadtest.lua` is the load test.
 
 ## Running one
 
 | Client | How |
 |---|---|
-| CLI | `-script <file>` for every session, or a fourth column in the accounts file for one. While it runs, `/script <file>`, `/script -stop` and `/scripts` at the command input ([CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands)) |
-| TUI | `-script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
+| CLI | `--script <file>` for every session, or a fourth column in the accounts file for one. While it runs, `/script <file>`, `/script -stop` and `/scripts` at the command input ([CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands)) |
+| TUI | `--script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
 
 - A script starts when its character is in the world, and from the top again each time the character comes back after a lost connection.
 - The file is read each time it starts, so giving the same file again reloads it.
@@ -193,18 +193,36 @@ end
 
 | Function | Does |
 |---|---|
-| `movement.available()` | Whether the character can be moved. It takes the dat files: see `-dats` |
+| `movement.available()` | Whether the character can be moved. It takes the dat files: see `--dats` |
 | `movement.start(direction)` | Sets the character off, until `movement.stop`: `"forward"`, `"backward"`, `"turn_left"`, `"turn_right"`, `"step_left"` or `"step_right"` |
 | `movement.stop(direction)` | Ends that movement, or with no direction all of them |
 | `movement.run(true)` | Has the character run; `false` has it walk. A new character runs |
 | `movement.turn_to(degrees)` | Turns the character to a heading, in degrees from north. It returns at once: `while movement.moving() do sleep(0.05) end` waits for the turn to end |
 | `movement.jump(power)` | Jumps, with a power from 0 to 1; 1 if not given. It leaves the ground after up to a second, as with the key held that long |
+| `movement.face(object)` | Turns the character to an object. It returns at once, as `turn_to` does |
+| `movement.go_to(object, options)` | Goes to an object and waits until the character is there. Returns `true`, or `false` and why |
+| `movement.follow(object, options)` | Sets the character off after an object, until `movement.stop`. It returns at once |
+| `movement.following()` | Whether the character still follows something |
 | `movement.moving()` | Whether it walks, runs, turns or steps aside |
 | `movement.on_ground()` | `false` in the air |
 
 - Those that move the character return `true`, or `false` and why.
 - A forward run and a turn or step to the side go together. `"forward"` and `"backward"` don't.
-- **There is no "go to".** A script sets a heading, starts, watches `character.position()` and stops. Nothing finds a way around what is in between.
+- **`go_to` and `follow` go straight at the object,** with the keys a player would hold: forward, and left or right to keep the object ahead. Nothing finds a way around what is in between.
+  - The object is a table that a function returned, or an ID: something with a place of its own in the world, not something carried.
+  - `options` may have `within`: how near to come, in meters, measured as an object's `distance` is. 2 for `go_to` and 3 for `follow` if not given. Two that touch are as near as they get, whatever it says.
+  - `go_to` may also have `timeout`: the seconds the way may take, 60 if not given.
+  - The character lets go of the key at that distance and comes to a stand within a meter of there.
+  - Whether it runs or walks is `movement.run`'s to say.
+- **`go_to` returns `false` and why** when it doesn't get there:
+  - `"the object isn't in the world around the character"`: the client doesn't know it, somebody holds it, or it went away.
+  - `"the character came no nearer: something is in the way"`: no nearer for 3 s. An object that runs faster does that too.
+  - `"timed out"`.
+  - `"the server moved the character"`: it moved the character itself, as it does to use something out of reach, or it teleported it.
+  - `"stopped"`: a handler told the character to do something else.
+- **`follow` goes after the object whenever it is a meter further off than `within`,** and stands while it is near. It ends when the character is told anything else to do with `movement.start`, `stop`, `turn_to`, `face` or `go_to`, when the object goes away, or when the server moves the character. `movement.following()` says whether it still does. Jumping and `movement.run` don't end it.
+- **A movement goes on after its script has ended,** a follow as much as a `movement.start`.
+- **To go to a place that isn't an object,** a script sets a heading, starts, watches `character.position()` and stops.
 - **A character that ran straight into something** stays where it is until it steps aside or turns, even when that thing is gone. The retail client's physics does the same.
 
 **Fighting**
@@ -273,7 +291,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 | `/mt cast[p] spell [on target]` | `cast(spell, target)` | Not yet. Spells' names are in the dat files |
 | `/mt combatstate`, `/mt attack_melee` | `combat.mode(name)`, `combat.attack(world.nearest("monster"))` | Done for melee, for a creature within 4 m |
 | `/mt fellow ...`, `/mt trade ...`, `/mt vendor ...` | `trade.accept()` | Accepting a trade is done. The rest not yet |
-| `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop` | Done. Not tried against a server |
+| `/mt face`, `/mt jump`, `/mt movement` | `movement.turn_to(degrees)`, `movement.jump(power)`, `movement.start(direction)` and `movement.stop`. `movement.face`, `go_to` and `follow` are this client's own | Done. Not tried against a server |
 | `/mt autopack`, `/mt opt ...`, `/mt dumpspells` | Mag-Tools' own features and settings | Not planned as commands. A script can do what autopack does with `inventory.move` |
 | `/mt send`, `/mt click x y`, `/mt get xy`, `/mt client minimize` | Keys, the mouse and the window | Not applicable: these clients have no window |
 
@@ -287,6 +305,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **One piece at a time** is a lock that the running code holds and lets go while it waits. A handler runs on a Lua thread of its own, because the main part may be in the middle of a wait.
 - **`ObjectSearch`** and **`ObjectClasses`**, in Core, find things by place, name and kind. The TUI's lists use the same kinds.
 - **`Trade`**, in Core, keeps the character's trade from the server's events as the retail client does (`ClientTradeSystem`, `Trade`), because accepting a trade sends all of it back.
+- **`Motion.GoToAsync`** and **`Follow`**, in Core, steer the character with the keys a player would hold (`Pursuit`): [ACE.Physics.md](ACE.Physics.md) says how. A script only calls them.
 - **`Inventory.EquipAsync`** and **`Combat`**, in Core, do the equipping and the fighting as the retail client does them (`CPlayerSystem::AutoWear` and `AutoWield`, `ClientCombatSystem`). A script only calls them.
 - **Memory:** 1,000 states, each with the libraries open and a small script run, took 18.2 MB of managed memory: about 19 KB each.
 
@@ -298,7 +317,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 - **Not run against a server:** trading, the two new events and the macros. Two characters trading, a tinker and a death on ACE are still to try.
 - **Equipping and fighting, against the scripted server:** boots in the way refused without a request; a two-handed weapon wielded after the sword and then the shield went to the pack; a mode the weapon doesn't allow refused; an attack through a blow landed and a blow evaded to the server's end, answered with a cancel as the retail client answers; a long fight left to go on while blows came, and given up when they stopped.
 - **The combat messages against retail captures:** in 120 captures, 3,809 mode changes, 148 melee attacks and 19,974 health queries are rebuilt byte for byte, and 525 attack-done and 48,865 health events read to their last byte. 102 of the 148 attacks didn't follow a movement message, so one isn't needed ahead of an attack by a character that is standing still.
-- **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, and a client without them says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures.
+- **Moving, against the scripted server:** a script runs, turns and jumps its character on the land of the dat files, turns it to somebody, takes it there and has it follow, and a client without the files says why it can't. `Core.Tests/Movement` compares the movement itself with the retail client's, from captures, and has the ways a `go_to` ends.
 - **In the CLI:** a session's script starts in the world and again after a drop; `logout()` ends the session; `/script` and `/scripts`; a question nobody answers, or that a script leaves, is answered no; the exit code.
 - **In the TUI:** the command line's script, a question answered without a box, one the script leaves put to the player, and `/script` typed.
 - **`loadtest.lua` against an ACE server, 2026-12-01**, one account, runs of four to seven minutes:
@@ -313,7 +332,7 @@ Scripts call functions and don't type `/mt` lines. A function can hand back what
 **Not done:**
 
 - **A try of movement against a server**, and then fights further off than 4 m in the load test.
-- Going to a place or an object, and around what is in the way.
+- Going to a place that isn't an object, and around what is in the way.
 - The functions marked "not yet" above: `give`, casting, vendors, fellowships, and the rest of trading: opening a trade, offering items, declining.
 - The lines for a death and a kill as `chat` events. The retail client puts both in its chat window (`ClientCombatSystem::HandleVictimNotificationEvent`).
 - More than one handler for an event, so that scripts loaded together can each hear `chat`.

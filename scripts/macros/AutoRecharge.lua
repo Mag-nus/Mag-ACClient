@@ -9,7 +9,7 @@
 --   3. If no stone has mana, it uses a Mana Charge.
 -- It stops when the server says "The Mana Stone gives ...", which is what a stone or charge that worked makes it say.
 --
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/macros/AutoRecharge.lua
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/macros/AutoRecharge.lua
 -- Or from a script of your own in the scripts folder:  require("macros.AutoRecharge")
 -- A script has one handler for chat. One that needs chat for itself keeps what require gives back, and passes each message on:
 --     local recharger = require("macros.AutoRecharge")
