@@ -152,6 +152,13 @@ namespace Mag_ACClient
             if (known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
                 return;
 
+            // Retail ClientCombatSystem::GetAttackTarget / SmartBox pick resolves wielded child objects up to their parent creature.
+            if (known.WielderId != 0 && client.Objects.TryGet(known.WielderId, out var wielder) && !wielder.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+            {
+                pickedId = known.WielderId;
+                known = wielder;
+            }
+
             if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
             {
                 var sourceId = hud.UseTarget.Value.SourceObjectId;
@@ -161,6 +168,8 @@ namespace Mag_ACClient
             }
 
             SelectTarget(pickedId, known);
+            if (bridge.TryGetVisual(pickedId, out var clickedVisual))
+                clickedVisual.ClickFlashRemaining = 0.30;
 
             if (kind == WorldClickKind.Use)
                 RequestUse(pickedId);
@@ -187,6 +196,12 @@ namespace Mag_ACClient
                 lastHoveredWorldObjectId = 0;
                 hud.WorldHoverTooltip = null;
                 return;
+            }
+
+            if (known.WielderId != 0 && client.Objects.TryGet(known.WielderId, out var hoverWielder) && !hoverWielder.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+            {
+                pickedId = known.WielderId;
+                known = hoverWielder;
             }
 
             lastHoveredWorldObjectId = pickedId;

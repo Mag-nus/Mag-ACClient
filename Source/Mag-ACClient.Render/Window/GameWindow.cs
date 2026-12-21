@@ -255,6 +255,8 @@ void main()
         private double jumpChargeStartTime;
         private float mouseTurnSpeed;
         private double lastMouseTurnTime = -10.0;
+        private Vector2 smoothedMouseDelta;
+        private double lastMouseFilterTime = -10.0;
         private int lastFwdDir;
         private int lastStrafeDir;
         private int lastTurnDir;

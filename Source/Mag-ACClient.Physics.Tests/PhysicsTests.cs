@@ -208,6 +208,38 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
+        public void FollowCamera_MapModeAndAlignToSlopeAdjustCamera()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
+
+            // MapMode lifts the camera high overhead and restores the previous mode on second toggle.
+            var cam = new FollowCamera();
+            cam.ToggleMapMode();
+            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
+            cam.Update(body, null, 0f);
+            Assert.IsTrue(cam.Position.Z > body.WorldOrigin.Z + 12f, "MapMode should pull straight up overhead.");
+            cam.ToggleMapMode();
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+
+            // AlignToSlope pitches camera along uphill/downhill terrain when enabled, and stays flat when disabled.
+            var uphillWorld = new FakeWorld
+            {
+                GroundFunc = (_, _, x, y) => new GroundSample { Height = (y - 50f) * 0.5f, Normal = Vector3.Normalize(new Vector3(0f, -0.5f, 1f)) }
+            };
+            var flatCam = new FollowCamera { AlignToSlope = false };
+            var slopeCam = new FollowCamera { AlignToSlope = true };
+            for (var i = 0; i < 30; i++)
+            {
+                flatCam.Update(body, uphillWorld, 0.05f);
+                slopeCam.Update(body, uphillWorld, 0.05f);
+            }
+            // Facing +Y uphill: pitch goes positive so the behind-player camera drops lower in Z to look up the hill.
+            Assert.IsTrue(slopeCam.Position.Z < flatCam.Position.Z - 0.5f,
+                $"Expected uphill AlignToSlope to tilt camera upward (lower behind-player Z); flatZ={flatCam.Position.Z}, slopeZ={slopeCam.Position.Z}");
+        }
+
+        [TestMethod]
         public void PlayerMovementController_TriggersMoveToStatePositionReportAndJump()
         {
             var world = new FakeWorld();

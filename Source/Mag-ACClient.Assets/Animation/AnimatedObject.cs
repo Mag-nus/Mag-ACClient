@@ -67,6 +67,7 @@ namespace Mag_ACClient.Assets
         private float scale = 1f;
         public float Translucency { get; set; }
         public float LocalFadeAlpha { get; set; } = 1f;
+        public double ClickFlashRemaining { get; set; }
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public bool Hidden { get; set; }
@@ -242,6 +243,8 @@ namespace Mag_ACClient.Assets
 
         public void Update(double dt)
         {
+            if (ClickFlashRemaining > 0.0)
+                ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             Sequencer.Update(dt);
             scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose);
             foreach (var child in Children)

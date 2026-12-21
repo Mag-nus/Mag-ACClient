@@ -7,7 +7,8 @@ namespace Mag_ACClient.Physics
     {
         Follow,
         FirstPerson,
-        LookDown
+        LookDown,
+        MapMode
     }
 
     public delegate bool ViewerSweepHandler(
@@ -52,6 +53,7 @@ namespace Mag_ACClient.Physics
         private CameraMode mode = CameraMode.Follow;
         private CameraMode modeBeforeLookDown = CameraMode.Follow;
         private Quaternion realizedOrientation = Quaternion.Identity;
+        private float slopePitchOffset;
 
         public CameraMode Mode
         {
@@ -125,6 +127,17 @@ namespace Mag_ACClient.Physics
             {
                 modeBeforeLookDown = mode;
                 mode = CameraMode.LookDown;
+            }
+        }
+
+        public void ToggleMapMode()
+        {
+            if (mode == CameraMode.MapMode)
+                mode = modeBeforeLookDown == CameraMode.MapMode ? CameraMode.Follow : modeBeforeLookDown;
+            else
+            {
+                modeBeforeLookDown = mode;
+                mode = CameraMode.MapMode;
             }
         }
 
@@ -214,6 +227,12 @@ namespace Mag_ACClient.Physics
                 soughtDir = Vector3.Normalize(Vector3.Transform(localDir, target.Orientation));
                 soughtLocal = pivotLocal + soughtDir * (InHeadForwardOffset * target.Scale);
             }
+            else if (mode == CameraMode.MapMode)
+            {
+                // Retail CameraSet::SetMapMode pulls straight up above the player looking down.
+                soughtDir = Vector3.Normalize(new Vector3(0f, 0.01f, -1f));
+                soughtLocal = pivotLocal + new Vector3(0f, 0f, 120f);
+            }
             else if (mode == CameraMode.LookDown)
             {
                 // Retail LookDown places offset (0, -2.0, 0.75) in the downward-tilted view frame, lifting the camera above the player.
@@ -223,8 +242,28 @@ namespace Mag_ACClient.Physics
             }
             else
             {
-                var cosPitch = MathF.Cos(PitchOffset);
-                var sinPitch = MathF.Sin(PitchOffset);
+                var targetSlope = 0f;
+                if (AlignToSlope && world != null && target.CellId != 0 && (target.CellId & 0xFFFFu) < 0x100u)
+                {
+                    var bx = (int)(target.CellId >> 24);
+                    var by = (int)((target.CellId >> 16) & 0xFFu);
+                    var fwd = Vector3.Transform(Vector3.UnitY, heading);
+                    var horizLen = MathF.Sqrt(fwd.X * fwd.X + fwd.Y * fwd.Y);
+                    if (horizLen > 1e-4f)
+                    {
+                        var dx = fwd.X / horizLen * 2.0f;
+                        var dy = fwd.Y / horizLen * 2.0f;
+                        var g0 = world.SampleGround(bx, by, target.Origin.X, target.Origin.Y);
+                        var g1 = world.SampleGround(bx, by, target.Origin.X + dx, target.Origin.Y + dy);
+                        if (g0.Normal.LengthSquared() > 0f && g1.Normal.LengthSquared() > 0f)
+                            targetSlope = Math.Clamp(MathF.Atan2(g1.Height - g0.Height, 2.0f), -0.45f, 0.45f);
+                    }
+                }
+                slopePitchOffset = dt > 0f ? slopePitchOffset + (targetSlope - slopePitchOffset) * Math.Clamp(dt * 6f, 0f, 1f) : targetSlope;
+
+                var effectivePitch = Math.Clamp(PitchOffset + slopePitchOffset, -1.35f, 1.35f);
+                var cosPitch = MathF.Cos(effectivePitch);
+                var sinPitch = MathF.Sin(effectivePitch);
                 var localOffset = new Vector3(0f, -Distance * cosPitch, -Distance * sinPitch);
                 soughtLocal = pivotLocal + Vector3.Transform(localOffset, heading);
                 var toPivot = pivotLocal - soughtLocal;

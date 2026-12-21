@@ -40,6 +40,8 @@ namespace Mag_ACClient
                         continue;
 
                     var resolvedType = ResolveChatMessageType(chat);
+                    if (IsMessageTypeGloballySquelched(resolvedType))
+                        continue;
                     var (line, color) = FormatChatMessage(chat, resolvedType);
                     if (string.IsNullOrEmpty(line))
                         continue;
@@ -201,7 +203,9 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.AttackerNotification:
-                                if (msg.TryReadEvent(out GameEventAttackerNotification atk))
+                                if (msg.TryReadEvent(out GameEventAttackerNotification atk)
+                                    && !IsMessageTypeGloballySquelched((ChatMessageType)22)
+                                    && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                 {
                                     var line = CombatMessageFormatter.FormatAttackerNotification(atk.DefenderName, atk.DamageType, atk.Percent, atk.Damage, atk.CriticalHit, atk.AttackConditions);
                                     hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
@@ -210,19 +214,25 @@ namespace Mag_ACClient
                             case GameEventType.DefenderNotification:
                                 if (msg.TryReadEvent(out GameEventDefenderNotification def))
                                 {
-                                    var line = CombatMessageFormatter.FormatDefenderNotification(def.AttackerName, def.DamageType, def.Percent, def.Damage, (uint)def.Location, def.CriticalHit, def.AttackConditions);
-                                    hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
+                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    {
+                                        var line = CombatMessageFormatter.FormatDefenderNotification(def.AttackerName, def.DamageType, def.Percent, def.Damage, (uint)def.Location, def.CriticalHit, def.AttackConditions);
+                                        hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
+                                    }
                                     RecordAttackerAndAutoTarget(def.AttackerName);
                                 }
                                 break;
                             case GameEventType.EvasionAttackerNotification:
-                                if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk))
+                                if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk)
+                                    && !IsMessageTypeGloballySquelched((ChatMessageType)22)
+                                    && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                     hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionAttacker(evAtk.DefenderName), ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
                                 break;
                             case GameEventType.EvasionDefenderNotification:
                                 if (msg.TryReadEvent(out GameEventEvasionDefenderNotification evDef))
                                 {
-                                    hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionDefender(evDef.AttackerName), ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
+                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                        hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionDefender(evDef.AttackerName), ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
                                     RecordAttackerAndAutoTarget(evDef.AttackerName);
                                 }
                                 break;
@@ -691,6 +701,19 @@ namespace Mag_ACClient
 
             _ => ChatMessageType.Broadcast
         };
+
+        private bool IsMessageTypeGloballySquelched(ChatMessageType type)
+        {
+            var global = client?.Social.GetGlobalSquelch();
+            if (!global.HasValue || global.Value.Filters == null || global.Value.Filters.Count == 0)
+                return false;
+
+            var code = (uint)type;
+            for (var i = 0; i < global.Value.Filters.Count; i++)
+                if (global.Value.Filters[i] == code)
+                    return true;
+            return false;
+        }
 
         private bool IsIncomingChatSquelched(ChatMessage chat)
         {

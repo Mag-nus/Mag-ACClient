@@ -358,6 +358,9 @@ namespace Mag_ACClient.Render
                     case Key.Keypad5:
                         followCamera.ToggleLookDown();
                         break;
+                    case Key.KeypadMultiply:
+                        followCamera.ToggleMapMode();
+                        break;
                     case Key.Backspace:
                         if (!inPortalSpace)
                             options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestCompassItem);
@@ -526,6 +529,12 @@ namespace Mag_ACClient.Render
                     return true;
                 case "CameraCenter":
                     followCamera?.ResetToDefault();
+                    return true;
+                case "CameraLookDown":
+                    followCamera?.ToggleLookDown();
+                    return true;
+                case "CameraMapMode":
+                    followCamera?.ToggleMapMode();
                     return true;
                 case "ClosestEnemy":
                     if (!inPortalSpace)
@@ -721,6 +730,8 @@ namespace Mag_ACClient.Render
         private void EndMouseLook()
         {
             mouseTurnSpeed = 0f;
+            smoothedMouseDelta = Vector2.Zero;
+            lastMouseFilterTime = -10.0;
             if (lookMouse != null)
             {
                 SetCursorLocked(lookMouse, false);
@@ -749,8 +760,15 @@ namespace Mag_ACClient.Render
             var isLooking = rightDragActive || middleMouseDown;
             if (isLooking)
             {
-                var dx = point.X - lastMouse.X;
-                var dy = point.Y - lastMouse.Y;
+                var rawDelta = point - lastMouse;
+                // Retail CameraSet::FilterMouseInput (CameraSet.c:148137): 0.25 s rolling smoothing window suppresses raw mouse spikes.
+                if (elapsedSeconds - lastMouseFilterTime > 0.25)
+                    smoothedMouseDelta = rawDelta;
+                else
+                    smoothedMouseDelta = Vector2.Lerp(smoothedMouseDelta, rawDelta, 0.65f);
+                lastMouseFilterTime = elapsedSeconds;
+                var dx = smoothedMouseDelta.X;
+                var dy = smoothedMouseDelta.Y;
                 var sensScale = Math.Clamp(mouseLookSensitivity / 0.55f, 0.05f, 4f);
                 var pitchDelta = (invertMouseY ? dy : -dy) * 0.004f * sensScale;
                 if (followCamera != null && options.PlayerBody != null)
