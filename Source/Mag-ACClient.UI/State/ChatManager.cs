@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 
 using ACE.Entity.Enum;
@@ -103,6 +104,8 @@ namespace Mag_ACClient.UI
         private readonly StringBuilder input = new StringBuilder();
         private int historyIndex = -1;
         private string historyDraft = string.Empty;
+        private StreamWriter logWriter;
+        private string logFilePath;
 
         public IReadOnlyList<ChatTab> Tabs => tabs;
         public int ActiveTabIndex { get; private set; }
@@ -113,6 +116,8 @@ namespace Mag_ACClient.UI
         public string InputText => input.ToString();
         public int CaretIndex { get; private set; }
         public IReadOnlyList<string> History => history;
+        public bool IsLoggingToFile => logWriter != null;
+        public string LogFilePath => logFilePath;
 
         public ChatManager()
         {
@@ -208,6 +213,16 @@ namespace Mag_ACClient.UI
                     continue;
 
                 var entry = new ChatEntry(prefix + rawLine, color, type, tellTarget);
+                if (logWriter != null)
+                {
+                    try
+                    {
+                        logWriter.WriteLine(entry.Text);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                }
                 for (var t = 0; t < tabs.Length; t++)
                 {
                     var tab = tabs[t];
@@ -246,6 +261,65 @@ namespace Mag_ACClient.UI
         {
             ActiveTab.ScrollOffset = 0;
             ActiveTab.HasUnread = false;
+        }
+
+        public void Clear(bool allTabs)
+        {
+            if (allTabs)
+            {
+                for (var i = 0; i < tabs.Length; i++)
+                {
+                    tabs[i].Lines.Clear();
+                    tabs[i].ScrollOffset = 0;
+                    tabs[i].HasUnread = false;
+                }
+            }
+            else
+            {
+                ActiveTab.Lines.Clear();
+                ActiveTab.ScrollOffset = 0;
+                ActiveTab.HasUnread = false;
+            }
+        }
+
+        public bool StartLogging(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return false;
+
+            StopLogging();
+            try
+            {
+                var dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                logWriter = new StreamWriter(path, append: true, Encoding.UTF8) { AutoFlush = true };
+                logFilePath = path;
+                return true;
+            }
+            catch (Exception)
+            {
+                logWriter = null;
+                logFilePath = null;
+                return false;
+            }
+        }
+
+        public bool StopLogging()
+        {
+            if (logWriter == null)
+                return false;
+
+            try
+            {
+                logWriter.Dispose();
+            }
+            catch (IOException)
+            {
+            }
+            logWriter = null;
+            logFilePath = null;
+            return true;
         }
 
         public bool ToggleTabChannel(int tabIndex, ChatMessageType type)

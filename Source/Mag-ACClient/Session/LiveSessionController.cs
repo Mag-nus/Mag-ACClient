@@ -281,6 +281,7 @@ namespace Mag_ACClient
 
         private void DisposeClient()
         {
+            hud?.Chat.StopLogging();
             var old = client;
             if (old == null)
                 return;
@@ -684,6 +685,7 @@ namespace Mag_ACClient
 
             phase = Phase.LoggingOff;
             logoffFadePending = true;
+            hud?.Chat.StopLogging();
             hud?.AddChatMessage("Logging off...", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
         }

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -14,6 +16,16 @@ namespace Mag_ACClient
 {
     public sealed partial class LiveSessionController
     {
+        private const string RetailEmotesList =
+            "Standard Emotes:\n" +
+            "Note: These commands should be bound on either side by asterisks. (Example: *wave*)\n" +
+            "ShakeFist; Beckon; BeSeeingYou; BlowKiss; BowDeep; ClapHands; Cry; Laugh; Nod; Point; Shrug; Wave; Akimbo; HeartyLaugh; Salute; TapFoot; WaveHigh; WaveLow; Yawn; Stretch; Cringe; Kneel; Plead; Shiver; Shoo; Slouch; Spit; Surrender; Woah; Winded; YMCA; Eat; Drink; Teapot; Pray; Mock; Cheer; Helper; Warm Hands; Scratch Head; Shake Head";
+
+        private const string RetailSquelchChannelList =
+            "Squelch channels are as follows:\n  Speech, Tell, Combat, Magic, Emote, Appraisal, Spellcasting, Allegiance, Fellowship, Combat_Enemy, Combat_Self, Recall, Craft, Salvaging";
+
+        private int loadFileDepth;
+
         private bool TryHandleLocalSlashCommand(HudController controller, string trimmed)
         {
             if (string.IsNullOrEmpty(trimmed) || (trimmed[0] != '@' && trimmed[0] != '/'))
@@ -34,6 +46,60 @@ namespace Mag_ACClient
                 case "lockui":
                     controller.SetLockUi(!controller.LockUi);
                     controller.AddScreenNotice(controller.LockUi ? "UI Locked" : "UI Unlocked");
+                    return true;
+
+                case "saveui":
+                    return HandleSaveLoadUiSlashCommand(controller, parts, save: true, auto: false);
+
+                case "loadui":
+                    return HandleSaveLoadUiSlashCommand(controller, parts, save: false, auto: false);
+
+                case "saveautoui":
+                    return HandleSaveLoadUiSlashCommand(controller, parts, save: true, auto: true);
+
+                case "loadautoui":
+                    return HandleSaveLoadUiSlashCommand(controller, parts, save: false, auto: true);
+
+                case "clear":
+                    controller.ClearChat(parts.Length >= 2 && parts[1].Equals("all", StringComparison.OrdinalIgnoreCase));
+                    return true;
+
+                case "log":
+                    return HandleLogSlashCommand(controller, trimmed, parts);
+
+                case "framerate":
+                    if (parts.Length > 1)
+                        controller.AddChatMessage("Unexpected arguments to @framerate", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    else
+                        controller.ShowFramerateDisplay = !controller.ShowFramerateDisplay;
+                    return true;
+
+                case "version":
+                    return HandleVersionSlashCommand(controller, parts);
+
+                case "emotes":
+                    controller.AddChatMessage(RetailEmotesList, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    return true;
+
+                case "help":
+                case "?":
+                    return HandleHelpSlashCommand(controller, parts);
+
+                case "speaker":
+                    controller.AddChatMessage("This command is no longer in use, please see @allegiance officer.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    return true;
+
+                case "chat":
+                    return HandleChatToggleSlashCommand(controller, parts);
+
+                case "notell":
+                    return HandleNoTellSlashCommand(controller, parts);
+
+                case "messagetypes":
+                case "message_types":
+                case "msgtypes":
+                case "msg_types":
+                    controller.AddChatMessage(RetailSquelchChannelList, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                     return true;
 
                 case "loc":
@@ -72,19 +138,42 @@ namespace Mag_ACClient
                     return true;
 
                 case "filter":
-                    if (parts.Length >= 3 && int.TryParse(parts[1], out var fTab) && Enum.TryParse<ChatMessageType>(parts[2], ignoreCase: true, out var chType) && fTab >= 0 && fTab < ChatManager.TabCount)
-                    {
-                        var enabled = controller.Chat.ToggleTabChannel(fTab, chType);
-                        controller.AddChatMessage(
-                            $"Tab {fTab} ({controller.Chat.Tabs[fTab].Name}): {chType} {(enabled ? "ON" : "OFF")}.",
-                            ChatManager.GetChannelColor(ChatMessageType.System),
-                            ChatMessageType.System);
-                        return true;
-                    }
-                    controller.AddChatMessage("Usage: @filter <0-4> <ChannelName>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return HandleFilterSlashCommand(controller, parts, squelch: true);
+
+                case "unfilter":
+                    return HandleFilterSlashCommand(controller, parts, squelch: false);
+
+                case "join":
+                    return HandleJoinLeaveChatSlashCommand(controller, parts, join: true);
+
+                case "leave":
+                    return HandleJoinLeaveChatSlashCommand(controller, parts, join: false);
+
+                case "index":
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                        client.Session.SendAction(new GameActionIndexChannels());
                     return true;
 
+                case "clist":
+                    return HandleChannelSlashCommand(controller, parts, ChannelSlashOp.List);
+
+                case "on":
+                    return HandleChannelSlashCommand(controller, parts, ChannelSlashOp.Add);
+
+                case "off":
+                    return HandleChannelSlashCommand(controller, parts, ChannelSlashOp.Remove);
+
+                case "hslist":
+                    return HandleHsListSlashCommand(controller, parts);
+
+                case "render":
+                    return HandleRenderSlashCommand(controller, parts);
+
+                case "loadfile":
+                    return HandleLoadFileSlashCommand(controller, trimmed, parts);
+
                 case "house":
+                case "hou":
                     return HandleHouseSlashCommand(controller, parts);
 
                 case "die":
@@ -123,6 +212,12 @@ namespace Mag_ACClient
                 case "friend":
                     return HandleFriendsSlashCommand(controller, parts);
 
+                case "friends_add":
+                    return HandleFriendsAddRemoveAlias(controller, parts, add: true);
+
+                case "friends_remove":
+                    return HandleFriendsAddRemoveAlias(controller, parts, add: false);
+
                 case "squelch":
                     return HandleSquelchSlashCommand(controller, parts, squelch: true);
 
@@ -144,6 +239,550 @@ namespace Mag_ACClient
                     return ModManager.TryDispatchCommand(cmd, parts, controller, client);
             }
         }
+
+        private enum ChannelSlashOp
+        {
+            List,
+            Add,
+            Remove
+        }
+
+        private bool HandleSaveLoadUiSlashCommand(HudController controller, string[] parts, bool save, bool auto)
+        {
+            if (auto)
+            {
+                if (parts.Length > 1)
+                {
+                    controller.AddChatMessage(
+                        save ? "Please use @help saveautoui for proper usage." : "Please use @help loadautoui for proper usage.",
+                        null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+            }
+            else if (parts.Length > 2)
+            {
+                controller.AddChatMessage(
+                    save ? "Please use @help saveui for proper usage." : "Please use @help loadui for proper usage.",
+                    null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var name = auto ? "#auto" : (parts.Length == 2 ? parts[1] : string.Empty);
+            if (!auto && name.Length > 16)
+            {
+                controller.AddChatMessage("The file name must be 16 characters or less.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var worldName = client?.Session.Server?.Name;
+            if (string.IsNullOrWhiteSpace(worldName))
+                worldName = "Dereth";
+            var charName = !string.IsNullOrWhiteSpace(controller.CharacterName) ? controller.CharacterName : "Character";
+            var (vw, vh) = currentContext?.ViewportSize ?? (1280, 720);
+            var path = HudController.ResolveScreenLayoutPath(options.PreferencesPath, name, worldName, charName, vw, vh);
+
+            if (save)
+            {
+                try
+                {
+                    var dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir))
+                        Directory.CreateDirectory(dir);
+                    File.WriteAllText(path, controller.FormatScreenLayout());
+                    controller.AddChatMessage($"UI layout saved to {Path.GetFileName(path)}.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                catch (Exception ex)
+                {
+                    controller.AddChatMessage($"Failed to save UI layout: {ex.Message}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                }
+            }
+            else
+            {
+                if (!File.Exists(path))
+                {
+                    controller.AddChatMessage($"Cannot open UI layout file {Path.GetFileName(path)}.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+
+                try
+                {
+                    var count = controller.ApplyScreenLayout(File.ReadAllText(path));
+                    controller.AddChatMessage($"Loaded UI layout from {Path.GetFileName(path)} ({count} panels).", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                catch (Exception ex)
+                {
+                    controller.AddChatMessage($"Failed to load UI layout: {ex.Message}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                }
+            }
+            return true;
+        }
+
+        private bool HandleLogSlashCommand(HudController controller, string trimmed, string[] parts)
+        {
+            var firstSpace = trimmed.IndexOf(' ');
+            var arg = firstSpace >= 0 ? trimmed.Substring(firstSpace + 1).Trim() : string.Empty;
+            if (string.IsNullOrWhiteSpace(arg))
+            {
+                if (controller.Chat.StopLogging())
+                    controller.AddChatMessage("Chat output now directed only to the screen.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                else
+                    controller.AddChatMessage("Please specify a file to append chat messages to.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                return true;
+            }
+
+            if (string.IsNullOrEmpty(Path.GetExtension(arg)))
+                arg += ".txt";
+
+            var path = Path.IsPathRooted(arg)
+                ? arg
+                : Path.Combine(Path.GetDirectoryName(options.PreferencesPath) ?? Environment.CurrentDirectory, arg);
+
+            if (controller.Chat.StartLogging(path))
+                controller.AddChatMessage($"Copying chat to {arg}.  Run command again with no arguments to turn off logging.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            else
+                controller.AddChatMessage($"Failed to redirect to file {arg}!", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            return true;
+        }
+
+        private bool HandleVersionSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length > 1)
+            {
+                controller.AddChatMessage("Unexpected arguments to @version", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var bcast = ChatManager.GetChannelColor(ChatMessageType.Broadcast);
+            controller.AddChatMessage("Using Turbine Chat.", bcast, ChatMessageType.Broadcast);
+            var version = !string.IsNullOrWhiteSpace(options.ClientVersion) ? options.ClientVersion : "1802";
+            controller.AddChatMessage($"Client version {version} (Mag-ACClient)", bcast, ChatMessageType.Broadcast);
+            return true;
+        }
+
+        private static bool HandleHelpSlashCommand(HudController controller, string[] parts)
+        {
+            var bcast = ChatManager.GetChannelColor(ChatMessageType.Broadcast);
+            controller.AddChatMessage("Note: You may substitute a forward slash (/) for the at symbol (@).", bcast, ChatMessageType.Broadcast);
+            if (parts.Length < 2)
+            {
+                controller.AddChatMessage(
+                    "Commands: say, tell, reply, retell, emote, afk, age, birth, loc, day, die, corpse, consent, permit, lifestone, marketplace, hor, hom, alh, house, hslist, allegiance, motd, friends, squelch, unsquelch, filter, unfilter, messagetypes, chat, notell, join, leave, index, clist, on, off, title, endurance, fillcomps, pklite, pkarena, pklarena, clear, log, lockui, saveui, loadui, saveautoui, loadautoui, framerate, render, version, emotes, loadfile, timestamps, tab, mods, logoff.\nFor more information, type @help <command>.",
+                    bcast, ChatMessageType.Broadcast);
+                return true;
+            }
+
+            var topic = parts[1].TrimStart('@', '/').ToLowerInvariant();
+            var help = topic switch
+            {
+                "saveui" => "usage: @saveui [filename] - Saves your current UI layout to UI-Default.txt or <filename>.txt (16 chars max).",
+                "loadui" => "usage: @loadui [filename] - Loads a saved UI layout from UI-Default.txt or <filename>.txt (16 chars max).",
+                "saveautoui" => "usage: @saveautoui - Saves your current UI layout to UI-<World>-<Character>-<W>-<H>.txt.",
+                "loadautoui" => "usage: @loadautoui - Loads your character/resolution-specific UI layout file.",
+                "clear" => "usage: @clear [all] - Clears the active chat tab, or all chat tabs with 'all'.",
+                "log" => "usage: @log [filename] - Appends chat output to a text file; run with no arguments to stop logging.",
+                "framerate" => "usage: @framerate - Toggles the framerate overlay display.",
+                "render" => "usage: @render <option> <value> - radius # (5..25) or fov # (10..160).",
+                "filter" => "usage: @filter -<MessageType> (global server filter) or @filter <0-4> <ChannelName> (local tab toggle). Run with no arguments to list filtered types.",
+                "unfilter" => "usage: @unfilter -<MessageType> - Removes a global message type filter.",
+                "messagetypes" or "message_types" or "msgtypes" or "msg_types" => RetailSquelchChannelList,
+                "chat" => "usage: @chat <on|off> - Enables or disables nearby spoken chat.",
+                "notell" => "usage: @notell <on|off> - Enables or disables incoming tells.",
+                "join" => "usage: @join <Allegiance|General|Trade|LFG|Roleplay|Society> - Joins a Turbine chat channel.",
+                "leave" => "usage: @leave <Allegiance|General|Trade|LFG|Roleplay|Society> - Leaves a Turbine chat channel.",
+                "hslist" => "usage: @hslist <apartment|cottage|villa|mansion> - Lists available houses of the given type.",
+                "loadfile" => "usage: @loadfile <filename> - Executes each line of a text file as chat input (substituting %DATE%).",
+                "emotes" => "usage: @emotes - Lists standard text-triggered emotes.",
+                "version" => "usage: @version - Displays client version information.",
+                "house" or "hou" => "usage: @house <query|recall|mansion_recall|open|close|hooks|abandon|boot|guest|storage|available>",
+                "friends" or "friends_add" or "friends_remove" => "usage: @friends <list|add|remove|clear> [name], @friends_add <name>, @friends_remove <-all|name>",
+                "squelch" or "unsquelch" => "usage: @squelch [-account] <name> | @unsquelch [-account] <name>",
+                "lockui" => "usage: @lockui - Toggles UI panel lock.",
+                "day" => "usage: @day - Toggles persistent daytime lighting.",
+                "loc" => "usage: @loc - Displays your current Dereth coordinates and cell.",
+                "mods" => "usage: @mods [list|info <id>]",
+                _ => null
+            };
+            if (help != null)
+                controller.AddChatMessage(help, bcast, ChatMessageType.Broadcast);
+            else
+                controller.AddChatMessage("Unknown command", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            return true;
+        }
+
+        private bool HandleChatToggleSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length != 2)
+            {
+                controller.AddChatMessage("Please specify if you want chat text on or off.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (parts[1].Equals("on", StringComparison.OrdinalIgnoreCase))
+                client?.Session.SendAction(new GameActionModifyGlobalSquelch(false, ChatMessageType.Speech));
+            else if (parts[1].Equals("off", StringComparison.OrdinalIgnoreCase))
+                client?.Session.SendAction(new GameActionModifyGlobalSquelch(true, ChatMessageType.Speech));
+            else
+                controller.AddChatMessage("Please specify on or off.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            return true;
+        }
+
+        private bool HandleNoTellSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length != 2)
+            {
+                controller.AddChatMessage("Please specify if you want tells on or off.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var squelch = !parts[1].Equals("off", StringComparison.OrdinalIgnoreCase);
+            client?.Session.SendAction(new GameActionModifyGlobalSquelch(squelch, ChatMessageType.Tell));
+            return true;
+        }
+
+        private bool HandleFilterSlashCommand(HudController controller, string[] parts, bool squelch)
+        {
+            // Preserve local tab shortcut: @filter <0-4> <ChannelName>.
+            if (squelch && parts.Length >= 3 && int.TryParse(parts[1], out var fTab) && Enum.TryParse<ChatMessageType>(parts[2], ignoreCase: true, out var chType) && fTab >= 0 && fTab < ChatManager.TabCount)
+            {
+                var enabled = controller.Chat.ToggleTabChannel(fTab, chType);
+                controller.AddChatMessage(
+                    $"Tab {fTab} ({controller.Chat.Tabs[fTab].Name}): {chType} {(enabled ? "ON" : "OFF")}.",
+                    ChatManager.GetChannelColor(ChatMessageType.System),
+                    ChatMessageType.System);
+                return true;
+            }
+
+            if (parts.Length < 2)
+            {
+                var global = client?.Social.GetGlobalSquelch();
+                if (!global.HasValue || global.Value.Filters == null || global.Value.Filters.Count == 0)
+                    controller.AddChatMessage("You are not globally filtering any message types.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                else
+                {
+                    var names = new List<string>(global.Value.Filters.Count);
+                    for (var i = 0; i < global.Value.Filters.Count; i++)
+                        names.Add(((ChatMessageType)global.Value.Filters[i]).ToString());
+                    controller.AddChatMessage("Filtered message types: " + string.Join(", ", names), ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                }
+                return true;
+            }
+
+            if (!parts[1].StartsWith('-'))
+            {
+                controller.AddChatMessage("You must specify a valid message type prefixed by a dash.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (parts.Length != 2 || !TryParseRetailMessageType(parts[1].Substring(1), out var ltt))
+            {
+                controller.AddChatMessage("Incorrect usage, use @help for proper arguements.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (client != null && client.Session.State == ClientSessionState.InWorld)
+                client.Session.SendAction(new GameActionModifyGlobalSquelch(squelch, ltt));
+            return true;
+        }
+
+        private bool HandleJoinLeaveChatSlashCommand(HudController controller, string[] parts, bool join)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            var room = parts.Length >= 2 ? parts[1].Trim().ToLowerInvariant() : string.Empty;
+            var opt1 = client.Character.Options1;
+            var opt2 = client.Character.Options2;
+            switch (room)
+            {
+                case "allegiance":
+                    opt1 = join ? (opt1 | CharacterOptions1.HearAllegianceChat) : (opt1 & ~CharacterOptions1.HearAllegianceChat);
+                    break;
+                case "general":
+                    opt2 = join ? (opt2 | CharacterOptions2.HearGeneralChat) : (opt2 & ~CharacterOptions2.HearGeneralChat);
+                    break;
+                case "trade":
+                    opt2 = join ? (opt2 | CharacterOptions2.HearTradeChat) : (opt2 & ~CharacterOptions2.HearTradeChat);
+                    break;
+                case "lfg":
+                    opt2 = join ? (opt2 | CharacterOptions2.HearLFGChat) : (opt2 & ~CharacterOptions2.HearLFGChat);
+                    break;
+                case "roleplay":
+                    opt2 = join ? (opt2 | CharacterOptions2.HearRoleplayChat) : (opt2 & ~CharacterOptions2.HearRoleplayChat);
+                    break;
+                case "society":
+                    opt2 = join ? (opt2 | CharacterOptions2.HearSocietyChat) : (opt2 & ~CharacterOptions2.HearSocietyChat);
+                    break;
+                default:
+                    controller.AddChatMessage("Usage: @join/@leave <Allegiance|General|Trade|LFG|Roleplay|Society>", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+            }
+
+            client.SaveCharacterOptions(opt1, opt2);
+            return true;
+        }
+
+        private bool HandleChannelSlashCommand(HudController controller, string[] parts, ChannelSlashOp op)
+        {
+            if (parts.Length != 2)
+            {
+                controller.AddChatMessage("Please specify the channel name.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var channel = ParseRetailChannel(parts[1]);
+            if (channel == Channel.Undef)
+            {
+                controller.AddChatMessage("Invalid channel name.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (client != null && client.Session.State == ClientSessionState.InWorld)
+            {
+                switch (op)
+                {
+                    case ChannelSlashOp.List:
+                        client.Session.SendAction(new GameActionListChannels(channel));
+                        break;
+                    case ChannelSlashOp.Add:
+                        client.Session.SendAction(new GameActionAddChannel(channel));
+                        break;
+                    case ChannelSlashOp.Remove:
+                        client.Session.SendAction(new GameActionRemoveChannel(channel));
+                        break;
+                }
+            }
+            return true;
+        }
+
+        private bool HandleHsListSlashCommand(HudController controller, string[] parts)
+        {
+            if (parts.Length < 2)
+            {
+                controller.AddChatMessage("Please see @help hslist for more information on how to use this command", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var houseType = parts[1].ToLowerInvariant() switch
+            {
+                "cottage" => HouseType.Cottage,
+                "villa" => HouseType.Villa,
+                "mansion" => HouseType.Mansion,
+                "apartment" => HouseType.Apartment,
+                _ => HouseType.Undef
+            };
+            if (houseType == HouseType.Undef)
+            {
+                controller.AddChatMessage("Please see @help hslist for more information on how to use this command", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (client != null && client.Session.State == ClientSessionState.InWorld)
+                client.ListAvailableHouses(houseType);
+            return true;
+        }
+
+        private bool HandleRenderSlashCommand(HudController controller, string[] parts)
+        {
+            const string Usage = "Usage:\n@render <option> <value>\n  radius #        : set landscape radius (between 5 and 25)\n  fov #           : set field of view (between 10 and 160)";
+            if (parts.Length < 2 || parts[1].Equals("usage", StringComparison.OrdinalIgnoreCase))
+            {
+                controller.AddChatMessage(Usage, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                return true;
+            }
+
+            if (parts[1].Equals("radius", StringComparison.OrdinalIgnoreCase))
+            {
+                if (parts.Length < 3)
+                {
+                    controller.AddChatMessage("Must specify a radius", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+
+                if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var radius) || radius < 5 || radius > 25)
+                {
+                    controller.AddChatMessage("Radius must be between 5 and 25", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+
+                if (preferences != null)
+                {
+                    preferences.LandscapeDrawDistance = radius;
+                    currentContext?.ApplyPreferences(preferences);
+                    SaveCurrentPreferences();
+                }
+                controller.AddChatMessage("Landscape radius set", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (parts[1].Equals("fov", StringComparison.OrdinalIgnoreCase))
+            {
+                if (parts.Length < 3)
+                {
+                    controller.AddChatMessage("Must specify a field of view", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+
+                if (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var fov) || fov < 10 || fov > 160)
+                {
+                    controller.AddChatMessage("Field of view must be between 10 and 160", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return true;
+                }
+
+                if (preferences != null)
+                {
+                    preferences.FieldOfView = fov;
+                    currentContext?.ApplyPreferences(preferences);
+                    SaveCurrentPreferences();
+                }
+                controller.AddChatMessage("Field of view set", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            controller.AddChatMessage(Usage, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            return true;
+        }
+
+        private bool HandleLoadFileSlashCommand(HudController controller, string trimmed, string[] parts)
+        {
+            var firstSpace = trimmed.IndexOf(' ');
+            var fileName = firstSpace >= 0 ? trimmed.Substring(firstSpace + 1).Trim() : string.Empty;
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                controller.AddChatMessage("You must provide a file name.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (loadFileDepth >= 4)
+            {
+                controller.AddChatMessage("Maximum @loadfile nesting depth exceeded.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var path = Path.IsPathRooted(fileName)
+                ? fileName
+                : Path.Combine(Path.GetDirectoryName(options.PreferencesPath) ?? Environment.CurrentDirectory, fileName);
+            if (!File.Exists(path) && File.Exists(fileName))
+                path = fileName;
+
+            if (!File.Exists(path))
+            {
+                controller.AddChatMessage($"Cannot open file {fileName}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            loadFileDepth++;
+            try
+            {
+                var dateStamp = DateTime.Now.ToString("yyyy-MM-dd-ddd", CultureInfo.InvariantCulture);
+                foreach (var rawLine in File.ReadLines(path))
+                {
+                    var line = rawLine.Replace("\r", string.Empty).Replace("%DATE%", dateStamp);
+                    if (string.IsNullOrWhiteSpace(line))
+                        continue;
+
+                    controller.AddChatMessage(line, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                    controller.ChatSubmitted?.Invoke(line);
+                }
+            }
+            catch (IOException)
+            {
+                controller.AddChatMessage($"Cannot open file {fileName}", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+            }
+            finally
+            {
+                loadFileDepth--;
+            }
+            return true;
+        }
+
+        private bool HandleFriendsAddRemoveAlias(HudController controller, string[] parts, bool add)
+        {
+            if (parts.Length < 2)
+            {
+                controller.AddChatMessage(
+                    add ? "You must specify the name of the friend you wish to add." : "You must specify the name of the friend you wish to remove.",
+                    null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            if (!add && parts[1].Equals("-all", StringComparison.OrdinalIgnoreCase))
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Session.SendAction(new GameActionRemoveAllFriends());
+                return true;
+            }
+
+            var forwarded = new string[parts.Length + 1];
+            forwarded[0] = "/friends";
+            forwarded[1] = add ? "add" : "remove";
+            Array.Copy(parts, 1, forwarded, 2, parts.Length - 1);
+            return HandleFriendsSlashCommand(controller, forwarded);
+        }
+
+        private static bool TryParseRetailMessageType(string name, out ChatMessageType type)
+        {
+            ChatMessageType? parsed = name.Trim().ToLowerInvariant() switch
+            {
+                "default" => ChatMessageType.Broadcast,
+                "all" => ChatMessageType.AllChannels,
+                "speech" => ChatMessageType.Speech,
+                "tell" => ChatMessageType.Tell,
+                "speech_direct_send" => ChatMessageType.OutgoingTell,
+                "system" => ChatMessageType.System,
+                "combat" => ChatMessageType.Combat,
+                "magic" => ChatMessageType.Magic,
+                "channel" => ChatMessageType.Channel,
+                "channel_send" => ChatMessageType.ChannelSend,
+                "social" => ChatMessageType.Social,
+                "social_send" => ChatMessageType.SocialSend,
+                "emote" => ChatMessageType.Emote,
+                "advancement" => ChatMessageType.Advancement,
+                "abuse" => ChatMessageType.Abuse,
+                "help" => ChatMessageType.Help,
+                "appraisal" or "assessment" => ChatMessageType.Appraisal,
+                "spellcasting" => ChatMessageType.Spellcasting,
+                "allegiance" => ChatMessageType.Allegiance,
+                "fellowship" => ChatMessageType.Fellowship,
+                "world_broadcast" => ChatMessageType.WorldBroadcast,
+                "combat_enemy" => ChatMessageType.CombatEnemy,
+                "combat_self" => ChatMessageType.CombatSelf,
+                "recall" => ChatMessageType.Recall,
+                "craft" => ChatMessageType.Craft,
+                "salvaging" => ChatMessageType.Salvaging,
+                "admin_tell" => ChatMessageType.AdminTell,
+                _ => null
+            };
+            if (parsed.HasValue)
+            {
+                type = parsed.Value;
+                return true;
+            }
+            type = ChatMessageType.Broadcast;
+            return false;
+        }
+
+        private static Channel ParseRetailChannel(string name) => name.Trim().ToLowerInvariant() switch
+        {
+            "allegiance" or "a" or "ab" => Channel.AllegianceBroadcast,
+            "co-vassals" or "covassals" or "covassal" or "c" => Channel.CoVassals,
+            "monarch" or "m" => Channel.Monarch,
+            "patron" or "p" => Channel.Patron,
+            "vassals" or "vassal" or "v" => Channel.Vassals,
+            "fellowship" or "fellows" or "fellow" or "f" or "group" or "g" or "party" => Channel.Fellow,
+            "av" or "av1" or "advocate" or "advocate1" => Channel.Advocate1,
+            "av2" or "advocate2" => Channel.Advocate2,
+            "av3" or "advocate3" => Channel.Advocate3,
+            "abuse" => Channel.Abuse,
+            "ad" or "admin" => Channel.Admin,
+            "au" or "audit" => Channel.Audit,
+            "help" => Channel.Help,
+            "sent" or "sentinel" => Channel.Sentinel,
+            "celestialhand" or "celhan" => Channel.SocietyCelHanBroadcast,
+            "eldrytchweb" or "eldweb" => Channel.SocietyEldWebBroadcast,
+            "radiantblood" or "radblo" => Channel.SocietyRadBloBroadcast,
+            "olthoi" or "ol" => Channel.Olthoi,
+            _ => Channel.Undef
+        };
 
         private static bool HandleModsSlashCommand(HudController controller, string[] parts)
         {

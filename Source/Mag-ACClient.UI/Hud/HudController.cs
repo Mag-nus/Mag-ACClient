@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Numerics;
+using System.Text;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -1205,6 +1207,10 @@ namespace Mag_ACClient.UI
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
         public bool ShowExaminePanel { get; set; }
+        public bool ShowFramerateDisplay { get; set; }
+        public float CurrentFps { get; private set; }
+        private double fpsAccumSeconds;
+        private int fpsAccumFrames;
         public TargetIndicatorState TargetIndicator { get; set; }
         public AppraisalData CurrentExamine { get; set; }
         public ItemIconSpec CurrentExamineIcon { get; set; }
@@ -2713,6 +2719,16 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            fpsAccumSeconds += dt;
+            fpsAccumFrames++;
+            if (fpsAccumSeconds >= 0.25 - 1e-6)
+            {
+                CurrentFps = (float)(fpsAccumFrames / fpsAccumSeconds);
+                fpsAccumSeconds = 0.0;
+                fpsAccumFrames = 0;
+            }
+            else if (CurrentFps <= 0f && dt > 1e-6)
+                CurrentFps = (float)(1.0 / dt);
             if (awaitingStatRaise)
             {
                 awaitingStatRaiseElapsed += dt;
@@ -2857,6 +2873,203 @@ namespace Mag_ACClient.UI
             }
         }
 
+        /// <summary>
+        /// Resolves a retail gmGamePlayUI::CreateScreenLayoutPath path: "#auto" -> UI-{world}-{char}-{w}-{h}.txt,
+        /// empty -> UI-Default.txt, otherwise {name}.txt in the preferences directory.
+        /// </summary>
+        public static string ResolveScreenLayoutPath(string preferencesPath, string name, string worldName, string characterName, int width, int height)
+        {
+            var dir = !string.IsNullOrWhiteSpace(preferencesPath) ? Path.GetDirectoryName(preferencesPath) : null;
+            if (string.IsNullOrWhiteSpace(dir))
+                dir = Environment.CurrentDirectory;
+
+            if (string.Equals(name, "#auto", StringComparison.OrdinalIgnoreCase))
+            {
+                var safeWorld = SanitizeLayoutToken(string.IsNullOrWhiteSpace(worldName) ? "Dereth" : worldName);
+                var safeChar = SanitizeLayoutToken(string.IsNullOrWhiteSpace(characterName) ? "Character" : characterName);
+                return Path.Combine(dir, string.Create(CultureInfo.InvariantCulture, $"UI-{safeWorld}-{safeChar}-{width}-{height}.txt"));
+            }
+
+            if (string.IsNullOrWhiteSpace(name))
+                return Path.Combine(dir, "UI-Default.txt");
+
+            var safeName = SanitizeLayoutToken(name.Trim());
+            if (!safeName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+                safeName += ".txt";
+            return Path.Combine(dir, safeName);
+        }
+
+        private static string SanitizeLayoutToken(string value)
+        {
+            var invalid = Path.GetInvalidFileNameChars();
+            var chars = value.ToCharArray();
+            for (var i = 0; i < chars.Length; i++)
+                if (Array.IndexOf(invalid, chars[i]) >= 0 || chars[i] == '/' || chars[i] == '\\')
+                    chars[i] = '_';
+            return new string(chars);
+        }
+
+        /// <summary>
+        /// Formats panel positions and sizes in retail gmGamePlayUI::SaveScreenLayout format.
+        /// </summary>
+        public string FormatScreenLayout()
+        {
+            var sb = new StringBuilder();
+            void AppendTag(string tag, UiElement panel)
+            {
+                if (panel == null)
+                    return;
+
+                int x, y, w, h;
+                if (panel.Bounds.Width > 0 && panel.Bounds.Height > 0)
+                {
+                    x = panel.Bounds.X;
+                    y = panel.Bounds.Y;
+                    w = panel.Bounds.Width;
+                    h = panel.Bounds.Height;
+                }
+                else
+                {
+                    // Resolve hidden panels against the current viewport so edge-anchored docks do not export raw 800x600 coordinates.
+                    var resolved = UiAnchor.Resolve(
+                        panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
+                        panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge,
+                        800, 600, viewportWidth, viewportHeight);
+                    x = resolved.X;
+                    y = resolved.Y;
+                    w = resolved.Width;
+                    h = resolved.Height;
+                }
+                if (ReferenceEquals(panel, chatPanel) && chatMaximized)
+                {
+                    y = chatSavedY;
+                    if (chatSavedHeight > 0)
+                        h = chatSavedHeight;
+                }
+                sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"{tag} X:{x} Y: {y} W: {w} H: {h}"));
+            }
+
+            AppendTag("<CHAT>", chatPanel);
+            AppendTag("<EXAM>", examinePanel);
+            AppendTag("<VITS>", vitalsPanel);
+            AppendTag("<ENVP>", envPanel);
+            AppendTag("<PANS>", dockPanel);
+            AppendTag("<TBAR>", toolbarPanel);
+            AppendTag("<INDI>", indicatorsPanel);
+            AppendTag("<PBAR>", powerBarPanel);
+            AppendTag("<COMB>", combPanel);
+            AppendTag("<RADA>", radarPanel);
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Applies panel rects from retail gmGamePlayUI::LoadScreenLayout text, returning how many known panels were updated.
+        /// </summary>
+        public int ApplyScreenLayout(string content)
+        {
+            if (string.IsNullOrWhiteSpace(content))
+                return 0;
+
+            var applied = 0;
+            using var reader = new StringReader(content);
+            string line;
+            while ((line = reader.ReadLine()) != null)
+            {
+                if (!TryParseScreenLayoutLine(line, out var tag, out var x, out var y, out var w, out var h))
+                    continue;
+
+                var panel = tag switch
+                {
+                    "<CHAT>" => chatPanel,
+                    "<EXAM>" => examinePanel,
+                    "<VITS>" => vitalsPanel,
+                    "<ENVP>" => envPanel,
+                    "<PANS>" => dockPanel,
+                    "<TBAR>" => toolbarPanel,
+                    "<INDI>" => indicatorsPanel,
+                    "<PBAR>" => powerBarPanel,
+                    "<COMB>" => combPanel,
+                    "<RADA>" => radarPanel,
+                    _ => null
+                };
+                if (panel == null)
+                    continue;
+
+                ApplyPanelRect(panel, x, y, w, h);
+                applied++;
+            }
+
+            if (applied > 0)
+            {
+                Layout(viewportWidth, viewportHeight);
+                LayoutChanged?.Invoke();
+            }
+            return applied;
+        }
+
+        private void ApplyPanelRect(UiElement panel, int x, int y, int width, int height)
+        {
+            if (ReferenceEquals(panel, chatPanel) && chatMaximized)
+                chatMaximized = false;
+
+            if (width > 0 && height > 0)
+            {
+                var clampedW = panel.MinWidth > 0 ? Math.Max(panel.MinWidth, width) : width;
+                var clampedH = panel.MinHeight > 0 ? Math.Max(panel.MinHeight, height) : height;
+                if (panel.MaxWidth > 0)
+                    clampedW = Math.Min(panel.MaxWidth, clampedW);
+                if (panel.MaxHeight > 0)
+                    clampedH = Math.Min(panel.MaxHeight, clampedH);
+                panel.ResizeAuthored(clampedW, clampedH);
+            }
+
+            var maxX = Math.Max(0, viewportWidth - Math.Max(1, panel.AuthoredWidth));
+            var maxY = Math.Max(0, viewportHeight - Math.Max(1, panel.AuthoredHeight));
+            panel.LeftEdge = 1;
+            panel.TopEdge = 1;
+            panel.RightEdge = 0;
+            panel.BottomEdge = 0;
+            panel.AuthoredX = Math.Clamp(x, 0, maxX);
+            panel.AuthoredY = Math.Clamp(y, 0, maxY);
+            userMovedPanels.Add(panel);
+        }
+
+        private static bool TryParseScreenLayoutLine(string line, out string tag, out int x, out int y, out int w, out int h)
+        {
+            tag = null;
+            x = y = w = h = 0;
+            if (string.IsNullOrWhiteSpace(line))
+                return false;
+
+            var trimmed = line.Trim();
+            var spaceIdx = trimmed.IndexOf(' ');
+            if (spaceIdx <= 0)
+                return false;
+
+            tag = trimmed.Substring(0, spaceIdx);
+            var rest = trimmed.AsSpan(spaceIdx + 1);
+            return TryParseTaggedInt(rest, "X:", out x)
+                && TryParseTaggedInt(rest, "Y:", out y)
+                && TryParseTaggedInt(rest, "W:", out w)
+                && TryParseTaggedInt(rest, "H:", out h);
+        }
+
+        private static bool TryParseTaggedInt(ReadOnlySpan<char> span, string label, out int value)
+        {
+            value = 0;
+            var idx = span.IndexOf(label, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+                return false;
+
+            var num = span.Slice(idx + label.Length).TrimStart();
+            var end = 0;
+            if (end < num.Length && (num[end] == '-' || num[end] == '+'))
+                end++;
+            while (end < num.Length && char.IsDigit(num[end]))
+                end++;
+            return end > 0 && int.TryParse(num.Slice(0, end), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        }
+
         private static void AssignDefaultTooltip(UiElement parent, uint elementId, string text)
         {
             var el = parent.FindById(elementId);
@@ -2925,6 +3138,7 @@ namespace Mag_ACClient.UI
             var overlayFont = ResolveFontCached(DefaultFontId);
             CustomOverlayDraw?.Invoke(list, overlayFont, fullClip);
             DrawScreenNotices(list, overlayFont, fullClip);
+            DrawFramerateOverlay(list, overlayFont, fullClip);
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
             else if (activeItemDrag.HasValue)
@@ -3083,6 +3297,18 @@ namespace Mag_ACClient.UI
                 font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color.WithAlpha(alpha), UiColor.Black.WithAlpha(alpha), fullClip, horizontalJustification: 1, oneLine: true);
                 y += rect.Height + 2;
             }
+        }
+
+        private void DrawFramerateOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        {
+            if (!ShowFramerateDisplay || font == null)
+                return;
+
+            var text = string.Create(CultureInfo.InvariantCulture, $"FPS: {CurrentFps:F2}  Degrade: 1.00");
+            var fpsY = indicatorsPanel != null && indicatorsPanel.Visible && indicatorsPanel.Bounds.X < 200 && indicatorsPanel.Bounds.Y < 40
+                ? indicatorsPanel.Bounds.Bottom + 4
+                : 8;
+            font.EmitText(list, text, 8, fpsY, Math.Max(160, viewportWidth - 16), new UiColor(255, 255, 0, 255), UiColor.Black, fullClip, oneLine: true);
         }
 
         private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip)

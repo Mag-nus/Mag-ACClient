@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -118,6 +119,74 @@ namespace Mag_ACClient.UI.Tests
 
             hud.Chat.AddMessage("Hello Dereth", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 3));
             Assert.AreEqual("[09:05:03] Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+        }
+
+        [TestMethod]
+        public void ChatClearAndLogFile_ClearsActiveOrAllTabsAndAppendsLines()
+        {
+            var chat = new ChatManager();
+            chat.AddMessage("Combat line", ChatMessageType.Combat);
+            chat.AddMessage("Speech line", ChatMessageType.Speech);
+            Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
+            Assert.AreEqual(1, chat.Tabs[1].Lines.Count);
+
+            chat.SelectTab(1);
+            chat.Clear(allTabs: false);
+            Assert.AreEqual(0, chat.Tabs[1].Lines.Count);
+            Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
+
+            chat.Clear(allTabs: true);
+            Assert.AreEqual(0, chat.Tabs[0].Lines.Count);
+
+            var tmpFile = Path.Combine(Path.GetTempPath(), $"mag-acclient-chatlog-{Guid.NewGuid():N}.txt");
+            try
+            {
+                Assert.IsTrue(chat.StartLogging(tmpFile));
+                chat.AddMessage("Logged greeting", ChatMessageType.Speech);
+                Assert.IsTrue(chat.StopLogging());
+                Assert.IsFalse(chat.StopLogging());
+                var text = File.ReadAllText(tmpFile);
+                StringAssert.Contains(text, "Logged greeting");
+            }
+            finally
+            {
+                if (File.Exists(tmpFile))
+                    File.Delete(tmpFile);
+            }
+        }
+
+        [TestMethod]
+        public void ScreenLayout_ResolvesRetailPathsAndRoundTripsPanelRects()
+        {
+            var prefsPath = Path.Combine("C:\\Temp", "UserPreferences.ini");
+            Assert.AreEqual(
+                Path.Combine("C:\\Temp", "UI-Default.txt"),
+                HudController.ResolveScreenLayoutPath(prefsPath, string.Empty, "Frostfell", "Aldric", 1280, 720));
+            Assert.AreEqual(
+                Path.Combine("C:\\Temp", "UI-Frostfell-Aldric-1280-720.txt"),
+                HudController.ResolveScreenLayoutPath(prefsPath, "#auto", "Frostfell", "Aldric", 1280, 720));
+            Assert.AreEqual(
+                Path.Combine("C:\\Temp", "raid.txt"),
+                HudController.ResolveScreenLayoutPath(prefsPath, "raid", "Frostfell", "Aldric", 1280, 720));
+
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.Layout(1280, 720);
+            var applied = hud.ApplyScreenLayout("<CHAT> X:40 Y: 500 W: 420 H: 150\n<VITS> X:520 Y: 12 W: 240 H: 54\n");
+            Assert.AreEqual(2, applied);
+
+            var exported = hud.FormatScreenLayout();
+            StringAssert.Contains(exported, "<CHAT> X:40 Y: 500 W: 420 H: 150");
+            StringAssert.Contains(exported, "<VITS> X:520 Y: 12 W: 240 H: 54");
+        }
+
+        [TestMethod]
+        public void FramerateDisplay_TracksAverageFpsOverQuarterSecondWindow()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.ShowFramerateDisplay = true;
+            for (var i = 0; i < 15; i++)
+                hud.Update(1.0 / 60.0);
+            Assert.IsTrue(hud.CurrentFps >= 55f && hud.CurrentFps <= 65f, $"Expected ~60 FPS, got {hud.CurrentFps:F2}");
         }
     }
 }

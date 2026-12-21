@@ -127,6 +127,14 @@ namespace Mag_ACClient.UI
                 chatLinesCompat.Add((entry.Text, entry.Color));
         }
 
+        public void ClearChat(bool allTabs)
+        {
+            Chat.Clear(allTabs);
+            chatLinesCompat.Clear();
+            foreach (var entry in Chat.Tabs[0].Lines)
+                chatLinesCompat.Add((entry.Text, entry.Color));
+        }
+
         public void ToggleChatMaximize()
         {
             if (chatPanel == null)
