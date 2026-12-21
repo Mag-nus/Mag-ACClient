@@ -80,14 +80,14 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(8192, System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(mono.Data));
 
             var datsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
-            if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(datsDir, "client_portal.dat")))
+            if (File.Exists(Path.Combine(datsDir, "client_portal.dat")))
             {
                 System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
                 if (ACE.DatLoader.DatManager.PortalDat == null)
                     ACE.DatLoader.DatManager.Initialize(datsDir, true);
                 var mp3Decoded = WaveDecoder.LoadFromDat(0x0A000393u);
                 Assert.IsNotNull(mp3Decoded, "EoR MP3 wave 0x0A000393 should load from portal dat.");
-                Assert.IsTrue(mp3Decoded.IsPcm, "Windows ACM should decode MP3 wave 0x0A000393 to PCM.");
+                Assert.IsTrue(mp3Decoded.IsPcm, "NLayer should decode MP3 wave 0x0A000393 to PCM.");
                 Assert.AreEqual(DecodedWave.FormatMp3, mp3Decoded.OriginalFormatTag);
                 Assert.IsTrue(mp3Decoded.Data.Length > 1000, $"Expected decoded PCM samples for 0x0A000393, got {mp3Decoded.Data.Length} bytes.");
             }
