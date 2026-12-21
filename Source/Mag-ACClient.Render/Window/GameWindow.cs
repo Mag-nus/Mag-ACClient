@@ -485,7 +485,7 @@ void main()
             var pregame = options.SkipWorldRender && options.ScreenshotPath == null;
             var initialWidth = pregame ? 800 : options.Width;
             var initialHeight = pregame ? 600 : options.Height;
-            var borderless = options.BorderlessWindow && !options.SkipWorldRender && !UseOffscreenBuffer;
+            var borderlessFullscreen = !pregame && options.FullScreen && !UseOffscreenBuffer;
             var windowOptions = WindowOptions.Default with
             {
                 Size = new Vector2D<int>(initialWidth, initialHeight),
@@ -494,7 +494,7 @@ void main()
                 PreferredDepthBufferBits = 24,
                 PreferredStencilBufferBits = 8,
                 IsVisible = !UseOffscreenBuffer,
-                WindowBorder = pregame ? WindowBorder.Fixed : borderless ? WindowBorder.Hidden : WindowBorder.Resizable,
+                WindowBorder = pregame ? WindowBorder.Fixed : borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Resizable,
                 VSync = !options.HeadlessWindow
             };
 
@@ -544,6 +544,8 @@ void main()
                 var initH = options.SkipWorldRender && options.ScreenshotPath == null ? 600 : options.Height;
                 EnsureOffscreenBuffer(initW, initH);
             }
+            else if (options.FullScreen && !options.SkipWorldRender)
+                ApplyWindowPresentation(renderWorld: true, options.Hud);
 
             if (options.Audio != null)
                 audioBackend = options.Audio;
@@ -1323,34 +1325,82 @@ void main()
             if (options.HeadlessWindow && gl != null)
                 EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
             else if (window != null && options.ScreenshotPath == null)
-            {
-                var fullscreen = renderWorld && options.FullScreen;
-                var borderless = renderWorld && !fullscreen && options.BorderlessWindow;
-                var targetState = fullscreen ? WindowState.Fullscreen : WindowState.Normal;
-                var targetBorder = renderWorld
-                    ? (borderless ? WindowBorder.Hidden : WindowBorder.Resizable)
-                    : WindowBorder.Fixed;
-                var targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
-                if (window.WindowState != targetState)
-                    window.WindowState = targetState;
-                // Avoid re-applying WindowBorder when unchanged: GLFW's Win32 style reset shrinks Fixed client height by 19 px.
-                if (!fullscreen && window.WindowBorder != targetBorder)
-                    window.WindowBorder = targetBorder;
-                if (!fullscreen && window.FramebufferSize != targetSize)
-                    window.Size = targetSize;
-                pendingClientSize = fullscreen ? null : targetSize;
-                pendingResizeRetries = 0;
-            }
+                ApplyWindowPresentation(renderWorld, activeHud);
             if (screen != null)
                 EnsureUiLayerBound(screen);
             if (renderWorld)
             {
-                activeHud?.Layout(worldWidth, worldHeight);
+                var hudSize = !UseOffscreenBuffer && options.FullScreen && window != null
+                    ? GetDesktopBounds().Size
+                    : new Vector2D<int>(worldWidth, worldHeight);
+                activeHud?.Layout(hudSize.X, hudSize.Y);
                 EnsureWorldInitialized();
                 if (objectLayer != null && !indoorOnly && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             }
             UpdateClearColor();
+        }
+
+        private Rectangle<int> GetDesktopBounds()
+        {
+            var monitor = window?.Monitor ?? (window != null ? Silk.NET.Windowing.Monitor.GetMainMonitor(window) : null);
+            if (monitor != null)
+            {
+                var bounds = monitor.Bounds;
+                if (bounds.Size.X > 0 && bounds.Size.Y > 0)
+                    return bounds;
+                var res = monitor.VideoMode.Resolution;
+                if (res.HasValue && res.Value.X > 0 && res.Value.Y > 0)
+                    return new Rectangle<int>(Vector2D<int>.Zero, res.Value);
+            }
+            return new Rectangle<int>(Vector2D<int>.Zero, new Vector2D<int>(worldWidth, worldHeight));
+        }
+
+        private void ApplyWindowPresentation(bool renderWorld, HudController activeHud)
+        {
+            if (window == null || UseOffscreenBuffer)
+                return;
+
+            // FullScreen runs as a desktop-sized borderless window in-world only; pregame stays a framed 800x600 window.
+            var borderlessFullscreen = renderWorld && options.FullScreen;
+            var wasBorderless = window.WindowBorder == WindowBorder.Hidden;
+            var targetBorder = renderWorld
+                ? (borderlessFullscreen ? WindowBorder.Hidden : WindowBorder.Resizable)
+                : WindowBorder.Fixed;
+
+            if (window.WindowState != WindowState.Normal)
+                window.WindowState = WindowState.Normal;
+            // Avoid re-applying WindowBorder when unchanged: GLFW's Win32 style reset shrinks Fixed client height by 19 px.
+            if (window.WindowBorder != targetBorder)
+                window.WindowBorder = targetBorder;
+
+            Vector2D<int> targetSize;
+            if (borderlessFullscreen)
+            {
+                var desktop = GetDesktopBounds();
+                targetSize = desktop.Size;
+                if (window.Position != desktop.Origin)
+                    window.Position = desktop.Origin;
+            }
+            else
+            {
+                targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
+                if (wasBorderless)
+                {
+                    var desktop = GetDesktopBounds();
+                    window.Position = new Vector2D<int>(
+                        desktop.Origin.X + Math.Max(0, (desktop.Size.X - targetSize.X) / 2),
+                        desktop.Origin.Y + Math.Max(32, (desktop.Size.Y - targetSize.Y) / 2));
+                }
+            }
+
+            if (window.FramebufferSize != targetSize)
+                window.Size = targetSize;
+            pendingClientSize = targetSize;
+            pendingResizeRetries = 0;
+
+            if (renderWorld)
+                activeHud?.Layout(targetSize.X, targetSize.Y);
         }
 
         internal void SetPlayer(PhysicsBody body, AnimatedObject visual)
@@ -1485,7 +1535,6 @@ void main()
 
             options.GameFovDegrees = prefs.FieldOfView;
             options.FullScreen = prefs.FullScreen;
-            options.BorderlessWindow = !prefs.FullScreen && prefs.BorderlessWindow;
             options.Radius = Math.Clamp(prefs.LandscapeDrawDistance, 2, 25);
             options.Trilinear = !string.Equals(prefs.TextureFiltering, "Bilinear", StringComparison.OrdinalIgnoreCase);
             hasDetail = options.LandscapeDetail && detailTexture != 0;
@@ -1501,25 +1550,7 @@ void main()
             {
                 window.VSync = prefs.SyncToRefresh;
                 if (!options.SkipWorldRender)
-                {
-                    var targetState = options.FullScreen ? WindowState.Fullscreen : WindowState.Normal;
-                    var targetBorder = options.BorderlessWindow ? WindowBorder.Hidden : WindowBorder.Resizable;
-                    var targetSize = new Vector2D<int>(worldWidth, worldHeight);
-                    if (window.WindowState != targetState)
-                        window.WindowState = targetState;
-                    if (!options.FullScreen)
-                    {
-                        if (window.WindowBorder != targetBorder)
-                            window.WindowBorder = targetBorder;
-                        if (window.FramebufferSize != targetSize)
-                            window.Size = targetSize;
-                        pendingClientSize = targetSize;
-                        pendingResizeRetries = 0;
-                    }
-                    else
-                        pendingClientSize = null;
-                    options.Hud?.Layout(worldWidth, worldHeight);
-                }
+                    ApplyWindowPresentation(renderWorld: true, options.Hud);
             }
             cameraStiffness = prefs.CameraStiffness;
             cameraAdjustmentSpeed = prefs.CameraAdjustmentSpeed;

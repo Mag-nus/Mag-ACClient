@@ -125,8 +125,7 @@ namespace Mag_ACClient.UI.Tests
                 DamageType = DamageType.Slash,
                 ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
                 HasArmorCleaving = true,
-                HasIgnoreShield = true,
-                ResistanceCleaving = ItemAppraisalFormatter.AllPhysicalAndElementalDamage,
+                ResistanceCleaving = DamageType.Slash | DamageType.Pierce,
                 RequiredSkillId = 43,
                 RequiredSkillLevel = 250,
                 IsPlayerKillerLite = true,
@@ -137,7 +136,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(retailLines.Contains("Burden: Unknown"));
             Assert.IsTrue(retailLines.Contains("Shield Level: Unknown"));
             Assert.IsTrue(retailLines.Contains("Damage: 12.5 - 25 (Slashing)"));
-            Assert.IsTrue(retailLines.Any(l => l.Contains("+1 Melee Defense") && l.Contains("Nether Rending") && !l.Contains("Shield Cleaving")));
+            Assert.IsTrue(retailLines.Any(l => l.Contains("+1 Melee Defense") && l.Contains("Nether Rending")));
             Assert.IsTrue(retailLines.Any(l => l.Contains("Resistance Cleaving: Slashing/Piercing")));
             Assert.IsTrue(retailLines.Contains("Requires Void Magic 250"));
             Assert.IsTrue(retailLines.Contains("Player Killer Lite"));
@@ -179,9 +178,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(1, retail.SortedCharacters[0].WireSlot);
             Assert.AreEqual(29, PregameController.ComputeCharRowHeight(320, 11, 2));
             Assert.AreEqual(16, PregameController.ComputeCharRowHeight(320, 30, 2));
-            Assert.AreEqual("Sanamar", retail.FormatStarterTownName("Sanamar"));
-            Assert.IsTrue(retail.ShouldShowChargenSkillBonusText);
-            Assert.AreEqual(10, retail.PickRandomHeritage(13, _ => 9));
         }
 
         [TestMethod]

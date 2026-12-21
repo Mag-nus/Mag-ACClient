@@ -847,16 +847,6 @@ namespace Mag_ACClient.UI
             return Math.Max(listHeight / divisor, floor);
         }
 
-        public string FormatStarterTownName(string datName) => datName;
-
-        public int PickRandomHeritage(int totalHeritages, Func<int, int> nextInt)
-        {
-            var count = Math.Max(1, totalHeritages);
-            return 1 + Math.Clamp(nextInt(count), 0, count - 1);
-        }
-
-        public bool ShouldShowChargenSkillBonusText => true;
-
         public void Layout(int width, int height)
         {
             viewportWidth = Math.Max(1, width);

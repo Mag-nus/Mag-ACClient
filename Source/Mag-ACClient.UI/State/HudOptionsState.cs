@@ -128,7 +128,7 @@ namespace Mag_ACClient.UI
         public static readonly string[] ChatFontFaceChoices = { "Arial", "Courier New", "Palatino Linotype", "Tahoma", "Times New Roman" };
         public static readonly string[] ChatFontSizeChoices = { "Tiny", "Small", "Medium", "Large", "Extra Large" };
 
-        // Retail EoR 11.6096 gmConfigUI::InitOptions — 6 sections in exact retail order (plus Borderless Window under Graphics).
+        // Retail EoR 11.6096 gmConfigUI::InitOptions — 6 sections in exact retail order.
         public static readonly HudConfigOptionRow[] ConfigOptionRows =
         {
             new(HudConfigOptionKind.Header, "", "Sound Options"),
@@ -147,7 +147,6 @@ namespace Mag_ACClient.UI
             new(HudConfigOptionKind.Header, "", "Graphics Options"),
             new(HudConfigOptionKind.Choice, "Resolution", "Resolution", Choices: ResolutionChoices),
             new(HudConfigOptionKind.Bool, "FullScreen", "Full Screen"),
-            new(HudConfigOptionKind.Bool, "BorderlessWindow", "Borderless Window"),
             new(HudConfigOptionKind.Bool, "SyncToRefresh", "Sync to Refresh"),
             new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", "Screen Brightness", -1f, 1f),
             new(HudConfigOptionKind.Bool, "AutomaticDegrades", "Automatic Degrades"),
@@ -383,11 +382,12 @@ namespace Mag_ACClient.UI
             SavedPreferences.CameraAdjustmentSpeed = PendingPreferences.CameraAdjustmentSpeed;
             SavedPreferences.AlignCameraToSlope = PendingPreferences.AlignCameraToSlope;
             SavedPreferences.FieldOfView = PendingPreferences.FieldOfView;
+            SavedPreferences.Resolution = PendingPreferences.Resolution;
+            SavedPreferences.FullScreen = PendingPreferences.FullScreen;
+            SavedPreferences.SyncToRefresh = PendingPreferences.SyncToRefresh;
             SavedPreferences.LandscapeDrawDistance = PendingPreferences.LandscapeDrawDistance;
             SavedPreferences.TextureFiltering = PendingPreferences.TextureFiltering;
-            SavedPreferences.LandscapeDetailTextures = PendingPreferences.LandscapeDetailTextures;
             SavedPreferences.BuildingDetailTextures = PendingPreferences.BuildingDetailTextures;
-            SavedPreferences.BorderlessWindow = PendingPreferences.BorderlessWindow;
             SavedPreferences.TurnWithTheMouse = PendingPreferences.TurnWithTheMouse;
             SavedPreferences.InvertMouseY = PendingPreferences.InvertMouseY;
             SavedPreferences.MouseLookSensitivity = PendingPreferences.MouseLookSensitivity;

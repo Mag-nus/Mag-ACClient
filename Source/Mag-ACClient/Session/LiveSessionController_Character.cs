@@ -672,7 +672,6 @@ namespace Mag_ACClient
                 HasCrushingBlow = floats.TryGetValue(PropertyFloat.CriticalMultiplier, out var cbF) && cbF > 0,
                 HasBitingStrike = floats.TryGetValue(PropertyFloat.CriticalFrequency, out var bsF) && bsF > 0,
                 HasArmorCleaving = floats.TryGetValue(PropertyFloat.IgnoreArmor, out var acF) && acF > 0,
-                HasIgnoreShield = floats.TryGetValue(PropertyFloat.IgnoreShield, out var igSh) && igSh > 0,
                 IsDyeable = bools.TryGetValue(PropertyBool.Dyable, out var dye) && dye,
                 IsUnique = ints.TryGetValue(PropertyInt.Unique, out var uniq) && uniq > 0,
                 HasMultiStrike = ints.TryGetValue(PropertyInt.AttackType, out var atkType) && ((AttackType)atkType & (AttackType.MultiStrike | AttackType.DoubleSlash | AttackType.TripleSlash | AttackType.DoubleThrust | AttackType.TripleThrust)) != 0,

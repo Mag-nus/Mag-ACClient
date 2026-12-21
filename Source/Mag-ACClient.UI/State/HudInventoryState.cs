@@ -86,25 +86,4 @@ namespace Mag_ACClient.UI
         uint SourceObjectId,
         string SourceName,
         ItemIconSpec SourceIcon);
-
-
-    /// <summary>
-    /// Equipment-slot validation helpers enforcing retail rules.
-    /// </summary>
-    public static class PaperdollRules
-    {
-        public static bool CanEquipShield(bool wieldingTwoHandedOrMissile) =>
-            !wieldingTwoHandedOrMissile;
-
-        public static bool CanAutoWieldTrinket(bool trinketAlreadyEquipped) =>
-            !trinketAlreadyEquipped;
-
-        public static List<uint> ResolveSpellComponents(uint spellId, string accountName)
-        {
-            if (DatManager.PortalDat?.SpellTable == null)
-                return new List<uint>();
-
-            return SpellFormulaResolver.Resolve(DatManager.PortalDat.SpellTable, spellId, accountName);
-        }
-    }
 }

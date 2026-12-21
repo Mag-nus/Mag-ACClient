@@ -78,7 +78,6 @@ namespace Mag_ACClient.UI
         public bool HasCrushingBlow { get; set; }
         public bool HasBitingStrike { get; set; }
         public bool HasArmorCleaving { get; set; }
-        public bool HasIgnoreShield { get; set; }
         public bool IsDyeable { get; set; }
         public bool IsUnique { get; set; }
         public bool HasMultiStrike { get; set; }
@@ -164,8 +163,6 @@ namespace Mag_ACClient.UI
     public static class ItemAppraisalFormatter
     {
         public const int VoidMagicSkillId = 43;
-        public const DamageType AllPhysicalAndElementalDamage =
-            DamageType.Slash | DamageType.Pierce | DamageType.Bludgeon | DamageType.Cold | DamageType.Fire | DamageType.Acid | DamageType.Electric;
 
         public static UiColor ToneColor(AppraisalTone tone) => tone switch
         {
@@ -182,20 +179,6 @@ namespace Mag_ACClient.UI
 
             return datName ?? string.Empty;
         }
-
-        public static string FormatHousePurchaseConfirmation() =>
-            "Are you sure you want to buy this house? You will not be able to purchase another house for 30 days.";
-
-        public static string FormatPklPortalMessage(bool interaction) =>
-            interaction
-                ? "Lite Player Killers may not interact with that portal!"
-                : "Lite Player Killers may not use this portal.";
-
-        public static string FormatPklCommandMessage() =>
-            "Only Player Killer Lite characters may use this command!";
-
-        public static string FormatSkillFormula(string defaultFormula) =>
-            defaultFormula ?? string.Empty;
 
         public static List<AppraisalLine> Format(AppraisalData data)
         {

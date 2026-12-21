@@ -520,9 +520,9 @@ namespace Mag_ACClient
                         WeaponTime = 20,
                         ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
                         HasArmorCleaving = true,
-                        HasIgnoreShield = true,
-                        ResistanceCleaving = ItemAppraisalFormatter.AllPhysicalAndElementalDamage,
-                        RequiredSkillId = 43,
+                        ResistanceCleaving = DamageType.Slash | DamageType.Pierce,
+                        RequiredSkillId = 45,
+                        RequiredSkillName = "Light Weapons",
                         RequiredSkillLevel = 250
                     }
                 };

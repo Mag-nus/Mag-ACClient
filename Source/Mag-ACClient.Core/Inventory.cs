@@ -170,8 +170,6 @@ namespace Mag_ACClient.Core
             uint itemId,
             EquipMask? targetSlot = null,
             bool preferLeftHand = false,
-            bool allowShieldWithAnyWeapon = false,
-            bool allowTrinketSwitching = false,
             int splitAmount = 0)
         {
             var playerId = session.CharacterId;
@@ -234,7 +232,7 @@ namespace Mag_ACClient.Core
                     var worn = FindWornAt(wielded, singleSlot, itemId);
                     if (worn != null)
                     {
-                        if (targetSlot.HasValue || (singleSlot == EquipMask.TrinketOne && allowTrinketSwitching))
+                        if (targetSlot.HasValue)
                         {
                             if (round >= MostUnblocking)
                                 return EquipResult.Declined($"The {worn.Name} is still in the way of the {item.Name}.");
@@ -297,12 +295,9 @@ namespace Mag_ACClient.Core
                 if (((valid & EquipMask.Shield) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.Shield)) || wantOffhandMelee)
                 {
                     // Retail refuses equipping a shield/offhand while wielding a 2H weapon, caster, or ammo launcher.
-                    if (!allowShieldWithAnyWeapon)
-                    {
-                        var mainBlocker = FindMainHandBlockingShield(wielded, itemId);
-                        if (mainBlocker != null)
-                            return EquipResult.Declined($"You cannot use the {item.Name} while wielding the {mainBlocker.Name}");
-                    }
+                    var mainBlocker = FindMainHandBlockingShield(wielded, itemId);
+                    if (mainBlocker != null)
+                        return EquipResult.Declined($"You cannot use the {item.Name} while wielding the {mainBlocker.Name}");
 
                     var existingOffhand = FindWornAt(wielded, EquipMask.Shield, itemId);
                     if (existingOffhand == null)
@@ -358,7 +353,7 @@ namespace Mag_ACClient.Core
                         return EquipResult.From(await MergeAsync(itemId, wornWeapon.Id, amount).ConfigureAwait(false));
                     }
 
-                    var blocker = FindBlockerForAutoEquip(item, wielded, itemId, allowShieldWithAnyWeapon);
+                    var blocker = FindBlockerForAutoEquip(item, wielded, itemId);
                     if (blocker == null)
                         return EquipResult.From(await WieldOrSplitAsync(item, hand, splitAmount).ConfigureAwait(false));
 
@@ -445,7 +440,7 @@ namespace Mag_ACClient.Core
             return launcherAmmo != AmmoType.None && launcherAmmo != itemAmmoType ? mainWeapon : null;
         }
 
-        private static KnownObject FindBlockerForAutoEquip(KnownObject weapon, List<KnownObject> wielded, uint ignoreId, bool allowShieldWithAnyWeapon)
+        private static KnownObject FindBlockerForAutoEquip(KnownObject weapon, List<KnownObject> wielded, uint ignoreId)
         {
             KnownObject shield = null;
             KnownObject ammunition = null;
@@ -467,7 +462,7 @@ namespace Mag_ACClient.Core
                 || weapon.Weenie.CombatUse == CombatUse.TwoHanded
                 || (weapon.Weenie.Type & ItemType.Caster) != 0;
 
-            if (shield != null && needsBothHands && !allowShieldWithAnyWeapon)
+            if (shield != null && needsBothHands)
                 return shield;
 
             if (ammunition != null && ammoType != AmmoType.None && (ammunition.Weenie.AmmoType ?? AmmoType.None) != ammoType)

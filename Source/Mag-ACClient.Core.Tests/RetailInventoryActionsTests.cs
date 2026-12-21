@@ -125,16 +125,16 @@ namespace Mag_ACClient.Core.Tests
             await server.SendAsync(TestMessages.ItemWielded(Character, 4, Cloak, EquipMask.Cloak));
             Assert.AreEqual(InventoryOutcome.Moved, (await cl.WaitAsync(Timeout)).Outcome);
 
-            // 3. Trinket equips, second trinket declines by default and unblocks when allowTrinketSwitching is true.
+            // 3. Trinket equips, second trinket declines on auto-equip and unblocks when dropped directly on the trinket slot.
             var t1 = client.Inventory.AutoEquipAsync(Trinket1);
             await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             await server.SendAsync(TestMessages.ItemWielded(Character, 5, Trinket1, EquipMask.TrinketOne));
             Assert.AreEqual(InventoryOutcome.Moved, (await t1.WaitAsync(Timeout)).Outcome);
 
-            var t2Denied = await client.Inventory.AutoEquipAsync(Trinket2, allowTrinketSwitching: false).WaitAsync(Timeout);
+            var t2Denied = await client.Inventory.AutoEquipAsync(Trinket2).WaitAsync(Timeout);
             Assert.AreEqual(InventoryOutcome.Declined, t2Denied.Outcome);
 
-            var t2Swap = client.Inventory.AutoEquipAsync(Trinket2, allowTrinketSwitching: true);
+            var t2Swap = client.Inventory.AutoEquipAsync(Trinket2, targetSlot: EquipMask.TrinketOne);
             await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(Timeout);
             await server.SendAsync(TestMessages.ItemPutInContainer(Character, 6, Trinket1, Character));
             await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);

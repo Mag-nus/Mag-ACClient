@@ -149,12 +149,6 @@ namespace Mag_ACClient.UI
             set => SetBool("Render", "MultiPassAlpha", value);
         }
 
-        public bool BorderlessWindow
-        {
-            get => GetBool("Render", "BorderlessWindow", false);
-            set => SetBool("Render", "BorderlessWindow", value);
-        }
-
         public bool PersistentAtDay
         {
             get => GetBool("Render", "PersistentAtDay", false);
@@ -315,12 +309,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public bool LandscapeDetailTextures
-        {
-            get => GetBool("Render", "LandscapeDetailTextures", false);
-            set => SetBool("Render", "LandscapeDetailTextures", value);
-        }
-
         public bool BuildingDetailTextures
         {
             get => GetBool("Render", "BuildingDetailTextures", true);
@@ -471,7 +459,6 @@ namespace Mag_ACClient.UI
             FieldOfView = 90f;
             Resolution = "1280x720";
             FullScreen = false;
-            BorderlessWindow = false;
             SyncToRefresh = true;
             ScreenBrightness = 0f;
             AutomaticDegrades = false;
@@ -481,7 +468,6 @@ namespace Mag_ACClient.UI
             EnvironmentTextureDetail = "High";
             TextureFiltering = "Trilinear";
             LandscapeDrawDistance = 8;
-            LandscapeDetailTextures = false;
             BuildingDetailTextures = true;
             MultiPassAlpha = false;
             MouseLookSensitivity = 0.55f;

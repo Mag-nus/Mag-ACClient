@@ -413,7 +413,6 @@ namespace Mag_ACClient.UI
             "PlaySoundOnlyWhenActive" => p.PlaySoundOnlyWhenActive,
             "AlignCameraToSlope" => p.AlignCameraToSlope,
             "FullScreen" => p.FullScreen,
-            "BorderlessWindow" => p.BorderlessWindow,
             "SyncToRefresh" => p.SyncToRefresh,
             "AutomaticDegrades" => p.AutomaticDegrades,
             "BuildingDetailTextures" => p.BuildingDetailTextures,
@@ -434,16 +433,7 @@ namespace Mag_ACClient.UI
                 case "InterfaceSound": p.InterfaceSoundEnabled = val; break;
                 case "PlaySoundOnlyWhenActive": p.PlaySoundOnlyWhenActive = val; break;
                 case "AlignCameraToSlope": p.AlignCameraToSlope = val; break;
-                case "FullScreen":
-                    p.FullScreen = val;
-                    if (val)
-                        p.BorderlessWindow = false;
-                    break;
-                case "BorderlessWindow":
-                    p.BorderlessWindow = val;
-                    if (val)
-                        p.FullScreen = false;
-                    break;
+                case "FullScreen": p.FullScreen = val; break;
                 case "SyncToRefresh": p.SyncToRefresh = val; break;
                 case "AutomaticDegrades": p.AutomaticDegrades = val; break;
                 case "BuildingDetailTextures": p.BuildingDetailTextures = val; break;

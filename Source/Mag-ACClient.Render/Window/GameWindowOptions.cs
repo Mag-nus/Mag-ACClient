@@ -169,11 +169,6 @@ namespace Mag_ACClient.Render
         public bool SkipWorldRender;
 
         /// <summary>
-        /// Renders the in-world window without a Win32 title bar or frame when true.
-        /// </summary>
-        public bool BorderlessWindow;
-
-        /// <summary>
         /// Optional audio backend; interactive sessions create an <see cref="OpenAlAudioEngine"/> automatically if unset.
         /// </summary>
         public IAudioBackend Audio;

@@ -267,7 +267,7 @@ namespace Mag_ACClient.Physics.Tests
         {
             Assert.AreEqual(4.5, ACE.Physics.Common.MovementSystem.GetRunRate(0f, 800, 1.0f), 1e-5);
             var above800 = ACE.Physics.Common.MovementSystem.GetRunRate(0f, 801, 1.5f);
-            Assert.IsTrue(above800 < 3.0, $"Expected Run > 800 to use formula with CustomDM scaling, got {above800}");
+            Assert.IsTrue(above800 < 3.0, $"Expected Run > 800 to use formula with run scaling, got {above800}");
         }
 
         [TestMethod]
