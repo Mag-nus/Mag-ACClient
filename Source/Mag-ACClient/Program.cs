@@ -21,15 +21,18 @@ namespace Mag_ACClient
         private const int DefaultPort = 9000;
 
         private const string Usage = @"Mag-ACClient: a graphical client for Asheron's Call, for one account and one character.
-So far it logs in, lists the account's characters, and makes and deletes them. It doesn't enter the world yet.
-  -host, -h <name[:port]>    The server, with its port after a colon if you like.
-  -port, -p <port>           The server's port. 9000 if not given.
-  -account, -a <name>        The account.
-  -password, -P <password>   Its password. -v, the retail client's, does the same.
-  -dats <folder>             The game's dat files, which making a character and drawing the ground take. If not given, the program's own folder or Dats inside it.
-  -outport, -q <port>        The local UDP port.
-  -prefs <file>              acclient's UserPreferences.ini, which is read and never written.
-  -log-level <level>         What is logged to the console: trace, debug, information, warning, error, critical or none. Warning if not given.";
+So far it logs in, lists the account's characters, makes and deletes them, and enters the world, which it shows as plain shapes with a console.
+
+  --host, -h <name[:port]>    The server, with its port after a colon if you like.
+  --port, -p <port>           The server's port. 9000 if not given.
+  --account, -a <name>        The account.
+  --password, -P <password>   Its password. -v, the retail client's, does the same.
+  --dats <folder>             The game's dat files, which making a character and drawing the ground take. If not given, the program's own folder or Dats inside it.
+  --outport, -q <port>        The local UDP port.
+  --prefs <file>              acclient's UserPreferences.ini, which is read and never written.
+  --log-level <level>         What is logged to the console: trace, debug, information, warning, error, critical or none. Warning if not given.
+  --help                      This text.
+  --version                   The client's version.";
 
         private static int Main(string[] args)
         {
@@ -39,14 +42,32 @@ So far it logs in, lists the account's characters, and makes and deletes them. I
                 return BadCommandLine;
             }
 
-            if (!ClientArguments.TryParse(args, manySessions: false, out var arguments, out var error) || !TryMakeOptions(arguments, out var options, out error))
+            if (!ClientArguments.TryParse(args, ClientKind.Graphical, out var arguments, out var error))
+            {
+                Console.Error.WriteLine(error);
+                return BadCommandLine;
+            }
+
+            if (arguments.Help)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+
+            if (arguments.Version)
+            {
+                Console.WriteLine(ProgramVersion.Describe(typeof(Program).Assembly));
+                return 0;
+            }
+
+            if (!TryMakeOptions(arguments, out var options, out error))
             {
                 Console.Error.WriteLine(error);
                 return BadCommandLine;
             }
 
             if (options.Physics == null)
-                Console.Error.WriteLine($"No dat files in '{AppContext.BaseDirectory}' or its Dats folder, and no -dats: characters can be listed and deleted, and not made.");
+                Console.Error.WriteLine($"No dat files in '{AppContext.BaseDirectory}' or its Dats folder, and no --dats: characters can be listed and deleted, and not made.");
 
             LogManager.Factory.AddProvider(new ConsoleLoggerProvider(arguments.LogLevel ?? LogLevel.Warning));
             ClientWindow.Run(options);
@@ -63,9 +84,9 @@ So far it logs in, lists the account's characters, and makes and deletes them. I
             error = null;
 
             if (string.IsNullOrEmpty(arguments.Host))
-                error = "Name the server with -host.";
+                error = "Name the server with --host.";
             else if (string.IsNullOrEmpty(arguments.Account) || string.IsNullOrEmpty(arguments.Password))
-                error = "Give an account with -account and its password with -password.";
+                error = "Give an account with --account and its password with --password.";
 
             if (error != null)
                 return false;
@@ -77,7 +98,7 @@ So far it logs in, lists the account's characters, and makes and deletes them. I
             {
                 physics = ClientPhysics.LoadFor(arguments.DatsFolder, AppContext.BaseDirectory);
 
-                // retail: the preferences file is the one -prefs names, and otherwise the one beside the client.
+                // retail: the preferences file is the one --prefs names, and otherwise the one beside the client.
                 var path = arguments.PreferencesPath ?? Path.Combine(AppContext.BaseDirectory, UserPreferences.FileName);
                 preferences = arguments.PreferencesPath != null || File.Exists(path) ? UserPreferences.Load(path) : UserPreferences.Empty;
             }

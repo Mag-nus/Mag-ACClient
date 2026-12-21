@@ -8,8 +8,8 @@ A character can run a Lua script while it is in the world. The engine is in `Sou
 
 | Client | How |
 |---|---|
-| CLI | `-script <file>` for every session, or a fourth column in the accounts file for one. While it runs, `/script <file>`, `/script -stop` and `/scripts` at the command input ([CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands)) |
-| TUI | `-script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
+| CLI | `--script <file>` for every session, or a fourth column in the accounts file for one. While it runs, `/script <file>`, `/script -stop` and `/scripts` at the command input ([CLI plan](Mag-ACClient-cli.md#chat-and-slash-commands)) |
+| TUI | `--script <file>`. On the input line, `/script <file>`, `/script -stop`, and `/script` alone to see how it is doing |
 
 - A script starts when its character is in the world, and from the top again each time the character comes back after a lost connection.
 - The file is read each time it starts, so giving the same file again reloads it.
@@ -193,7 +193,7 @@ end
 
 | Function | Does |
 |---|---|
-| `movement.available()` | Whether the character can be moved. It takes the dat files: see `-dats` |
+| `movement.available()` | Whether the character can be moved. It takes the dat files: see `--dats` |
 | `movement.start(direction)` | Sets the character off, until `movement.stop`: `"forward"`, `"backward"`, `"turn_left"`, `"turn_right"`, `"step_left"` or `"step_right"` |
 | `movement.stop(direction)` | Ends that movement, or with no direction all of them |
 | `movement.run(true)` | Has the character run; `false` has it walk. A new character runs |

@@ -62,7 +62,7 @@ namespace Mag_ACClient
         /// What the console says on entering the world with no dat files to read the ground from.
         /// </summary>
         internal const string NoGround = "No dat files were found, so the ground isn't drawn. Put them beside the program or in a Dats folder there, "
-            + "or name their folder with -dats.";
+            + "or name their folder with --dats.";
 
         /// <summary>
         /// What the console says when the logout key is pressed while the character touches nothing.
@@ -73,7 +73,7 @@ namespace Mag_ACClient
         /// What the list says under its button when there are no dat files to make a character from.
         /// </summary>
         internal const string NoDatFiles = "Making a character takes the game's dat files, and none were found. "
-            + "Put them beside the program or in a Dats folder there, or name their folder with -dats.";
+            + "Put them beside the program or in a Dats folder there, or name their folder with --dats.";
 
         /// <summary>
         /// The account's characters as the server last listed them, for a test to read.

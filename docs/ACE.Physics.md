@@ -6,7 +6,7 @@ ACE's physics library, `Source/ACE.Physics`, is a port of the retail client's, f
 
 In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as the public side:
 
-- **`ClientPhysics`** reads `client_portal.dat` and `client_cell_1.dat`, once for the process. `-dats <folder>` names their folder, and otherwise they are looked for in the program's own folder and in `Dats` inside it, and nowhere else. Without the files a character stands where the server puts it (`StandingCharacter`).
+- **`ClientPhysics`** reads `client_portal.dat` and `client_cell_1.dat`, once for the process. `--dats <folder>` names their folder, and otherwise they are looked for in the program's own folder and in `Dats` inside it, and nowhere else. Without the files a character stands where the server puts it (`StandingCharacter`).
 - **`CharacterWorld`** is one character's world: a `PhysicsWorld` in the client role, with the objects the server describes and the land around the character. It runs a frame every 34 ms.
   - Each session has its own, because each is told of other objects at other times. Sessions share only the dat files.
   - It keeps at most 49 landblocks and drops the farthest ones. An object out of view for 25 s is forgotten, as in retail.

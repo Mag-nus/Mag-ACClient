@@ -45,7 +45,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 ## What it shows
 
-**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `-character` or `-character-index` is entered as without asking, the first time. Creating and deleting characters wait until something needs them, as in the CLI.
+**The selection screen:** the account's characters, with the cursor on one. Enter goes into the world as it. A character named with `--character` or `--character-index` is entered as without asking, the first time. Creating and deleting characters wait until something needs them, as in the CLI.
 
 **The game screen**, eight windows:
 
@@ -75,7 +75,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
   - For an invitation to a fellowship or an oath of allegiance the server sends only a name, and the retail client words the question from its dat files. The wording here is this client's own.
   - A box that arrives while another is up waits behind it.
-- **The log**, which is the CLI's whole screen, is the chat window's third view here, each line under its logger's name. `-log-level` sets what it shows. There is no `serilog.json`: a full-screen client has no console to log to.
+- **The log**, which is the CLI's whole screen, is the chat window's third view here, each line under its logger's name. `--log-level` sets what it shows. There is no `serilog.json`: a full-screen client has no console to log to.
 
 **What needs the dat files, and isn't there:** the most a vital can be, spells' names, the retail client's wording of chat and questions, and the time of day.
 
@@ -101,7 +101,7 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 
 The character runs one Lua script at a time, the same scripts the CLI runs. [Scripting.md](Scripting.md) says what one can do.
 
-- `-script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
+- `--script <file>` starts it when the character enters the world. `/script <file>` on the input line starts another in its place, `/script -stop` stops it, and `/script` alone says how it is doing.
 - What it prints is in the log view, under `<account>/script`, with how it started and ended.
 - A script with a handler for the server's questions gets them first, and no box is shown for one it answers. One its handler returns nothing for is put to the player.
 - A script that calls `logout()` gets what `/logout` does. Leaving the world, or losing the connection, stops the script.
@@ -151,7 +151,7 @@ Colors aren't in the file yet.
   - A character is one cell. There is no support for characters two cells wide.
 - **One loop.** Keys, the server's messages, a 100 ms timer and the log all arrive as things to do, and one loop does them in turn. Each changes the model, and a frame is drawn when something changed. What takes time, such as a login or an appraisal, runs beside the loop and comes back as one more thing to do.
 - **The world is read from Core three times a second** into a snapshot, which the windows draw from.
-- **Arguments:** every one the [CLI](Mag-ACClient-cli.md#command-line-arguments) has, except those for many sessions (`-accounts`, `-clients`, `-launch-delay`), through Core's `ClientArguments`. acclient's preferences file is read the same way.
+- **Arguments:** every one the [CLI](Mag-ACClient-cli.md#command-line-arguments) has, except those for many sessions (`--accounts`, `--clients`, `--launch-delay`), through Core's `ClientArguments`.
 
 ## Project
 

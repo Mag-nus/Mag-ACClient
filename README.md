@@ -51,7 +51,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 ## Requirements
 
 - [.NET 10 SDK](https://dotnet.microsoft.com/download)
-- For a character that moves: `client_portal.dat` and `client_cell_1.dat` from your own copy of the game, beside the built program, in a `Dats` folder there, or wherever `-dats` says. They're large and copyrighted, so they are never committed. Without them a character stands where the server puts it.
+- For a character that moves: `client_portal.dat` and `client_cell_1.dat` from your own copy of the game, beside the built program, in a `Dats` folder there, or wherever `--dats` says. They're large and copyrighted, so they are never committed. Without them a character stands where the server puts it.
 - An ACE server to connect to.
 
 ## Building and running

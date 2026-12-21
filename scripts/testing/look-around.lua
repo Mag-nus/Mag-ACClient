@@ -9,7 +9,7 @@
 --   - the health of the nearest creature that isn't a player, which it asks the server for by examining the creature.
 -- Then it takes the character out of the world, which ends the session.
 --
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/testing/look-around.lua
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/testing/look-around.lua
 
 local place = character.position()
 print(character.name() .. ", level " .. tostring(character.level()))

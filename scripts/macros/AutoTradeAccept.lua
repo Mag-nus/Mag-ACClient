@@ -5,7 +5,7 @@
 -- As in Mag-Tools, it acts at most once every two seconds. That keeps the server's word of this character's own acceptance from
 -- setting it off again, and leaves it quiet on a character whose player has just accepted by hand.
 --
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/macros/AutoTradeAccept.lua
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/macros/AutoTradeAccept.lua
 -- Or from a script of your own in the scripts folder:  require("macros.AutoTradeAccept")
 --
 -- From Mag-Tools: Macros/AutoTradeAccept.cs. Its list holds regular expressions. This one holds names, with * for any run of

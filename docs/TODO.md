@@ -8,7 +8,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
-- [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `-dats` names (`ClientPhysics`).
+- [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `--dats` names (`ClientPhysics`).
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
 - [ ] Delete the two superseded plans, [ACE.Networking-migration.md](ACE.Networking-migration.md) and [ACE.Physics-migration.md](ACE.Physics-migration.md), if nobody needs them.
 
@@ -64,7 +64,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [x] Milestones 1–5 in the plan, as far as Core goes: selection, the eight windows, chat and typed lines, dialog boxes, appraisal.
 - [x] Run it on Windows.
 - [ ] The mouse, colors in `tui.json`, a filter for the nearby list, and keys to wield an item or move it between packs.
-- [x] Scripting, with the CLI: `-script`, and `/script` on the input line.
+- [x] Scripting, with the CLI: `--script`, and `/script` on the input line.
 - [ ] `/mt` lines on the input line, over the script functions.
 
 ## Entering the world

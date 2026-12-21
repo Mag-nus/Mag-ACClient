@@ -5,7 +5,7 @@
 -- This macro answers yes when the chance is 100 or more, as Mag-Tools does with its "Auto click Yes" tinkering option on.
 -- It answers nothing else. A question it leaves goes where it would without the script: the CLI answers no, and the TUI asks the player.
 --
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/macros/AutoPercentConfirmation.lua
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/macros/AutoPercentConfirmation.lua
 -- Or from a script of your own in the scripts folder:  require("macros.AutoPercentConfirmation")
 --
 -- From Mag-Tools: Macros/AutoPercentConfirmation.cs

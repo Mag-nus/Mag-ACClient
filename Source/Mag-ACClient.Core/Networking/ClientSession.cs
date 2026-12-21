@@ -475,6 +475,7 @@ namespace Mag_ACClient.Core.Networking
                 Port = options.Port,
                 Account = options.Account,
                 Password = options.Password,
+                ClientVersion = options.ClientVersion,
                 LocalPort = options.LocalPort,
                 LocalAddress = options.LocalAddress,
                 SimulatedPacketLoss = options.SimulatedPacketLoss,

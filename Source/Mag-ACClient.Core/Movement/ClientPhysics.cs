@@ -80,7 +80,7 @@ namespace Mag_ACClient.Core.Movement
             if (given != null)
             {
                 if (!IsIn(given))
-                    throw new FileNotFoundException($"-dats: '{given}' doesn't have {PortalFileName} and {CellFileName}.");
+                    throw new FileNotFoundException($"--dats: '{given}' doesn't have {PortalFileName} and {CellFileName}.");
 
                 return Load(given);
             }

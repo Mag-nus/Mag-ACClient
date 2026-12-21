@@ -4,7 +4,7 @@
 -- This macro logs the character out when that line comes, as Mag-Tools does with its "Log out on death" option on.
 -- In the CLI the session then ends. In the TUI the character goes back to the character list.
 --
--- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 -script scripts/macros/LogOutOnDeath.lua
+-- Run it with:  Mag-ACClient-cli -h <server> -a <account> -P <password> -i 0 --script scripts/macros/LogOutOnDeath.lua
 -- Or from a script of your own in the scripts folder:  require("macros.LogOutOnDeath")
 --
 -- From Mag-Tools: Macros/LogOutOnDeath.cs

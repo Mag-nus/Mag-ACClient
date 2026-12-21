@@ -179,14 +179,6 @@ namespace Mag_ACClient.Cli
                 // In: a later drop starts the waits over.
                 failuresInARow = 0;
 
-                // The retail client leaves from character selection by telling the server and closing the connection, which disposing the
-                // client does.
-                if (Settings.LoginOnly)
-                {
-                    logger.LogInformation("At character selection, which is as far as this session goes");
-                    return false;
-                }
-
                 if (!CharacterChoice.TryFind(characters.Characters, Settings.Character, Settings.CharacterIndex, out var character, out var problem))
                 {
                     logger.LogError("{Problem}", problem);
