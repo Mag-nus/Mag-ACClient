@@ -433,6 +433,56 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventBookDeletePageResponse delPage))
                                     hud?.ApplyBookPageDeleted(delPage.BookId, delPage.Page, delPage.Success);
                                 break;
+                            case GameEventType.JoinGameResponse:
+                                if (msg.TryReadEvent(out GameEventJoinGameResponse joinChess) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleJoinResponse(joinChess.BoardId, joinChess.Color);
+                                    hud.MiniGameActive = hud.Chess.IsActive;
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
+                            case GameEventType.StartGame:
+                                if (msg.TryReadEvent(out GameEventStartGame startChess) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleStartGame(startChess.BoardId, startChess.Color);
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
+                            case GameEventType.MoveResponse:
+                                if (msg.TryReadEvent(out GameEventMoveResponse chessMoveResp) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleMoveResponse(chessMoveResp.BoardId, chessMoveResp.Result);
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
+                            case GameEventType.OpponentTurn:
+                                if (msg.TryReadEvent(out GameEventOpponentTurn chessOppTurn) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleOpponentTurn(chessOppTurn.BoardId, chessOppTurn.Team, chessOppTurn.Move);
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
+                            case GameEventType.OpponentStalemate:
+                                if (msg.TryReadEvent(out GameEventOpponentStalemate chessStale) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleOpponentStalemate(chessStale.BoardId, chessStale.Offered);
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
+                            case GameEventType.GameOver:
+                                if (msg.TryReadEvent(out GameEventGameOver chessOver) && hud != null)
+                                {
+                                    var status = hud.Chess.HandleGameOver(chessOver.BoardId, chessOver.Winner);
+                                    hud.MiniGameActive = hud.Chess.IsActive;
+                                    if (!string.IsNullOrEmpty(status))
+                                        hud.AddChatMessage(status, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                }
+                                break;
                             default:
                                 if (data.Length >= 16)
                                 {

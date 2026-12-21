@@ -37,6 +37,7 @@ namespace Mag_ACClient.UI
         public const uint LayoutSlumlord = 0x2100000Eu;
         public const uint LayoutHouse = 0x21000025u;
         public const uint LayoutBarber = 0x21000068u;
+        public const uint LayoutMiniGame = 0x2100001Fu;
         public const uint DefaultFontId = 0x40000001u;
         public const uint BarberViewportElementId = 0x1000059Bu;
         public const uint ExamineCreatureViewportElementId = 0x10000148u;
@@ -86,6 +87,11 @@ namespace Mag_ACClient.UI
 
         // Retail Book panel (<PANS> -> 0x10000182).
         private const uint PanelsBookSlotId = 0x10000182u;
+        private const uint PanelsMiniGameSlotId = 0x10000188u;
+        private const uint MiniGameBoardGridId = 0x10000174u;
+        private const uint MiniGameResignBtnId = 0x10000175u;
+        private const uint MiniGamePassBtnId = 0x10000176u;
+        private const uint MiniGameStalemateBtnId = 0x10000177u;
         private const uint BookTitleId = 0x1000010Fu;
         private const uint BookTextId = 0x10000111u;
         private const uint BookPrevBtnId = 0x10000114u;
@@ -1081,6 +1087,11 @@ namespace Mag_ACClient.UI
         private bool draggingBarberShade;
         private int barberRotateDir;
         private int barberSkinDefaultY = -1;
+        private UiElement chessPageEl;
+        private UiElement chessBoardGridEl;
+        private UiElement chessResignBtnEl;
+        private UiElement chessPassBtnEl;
+        private UiElement chessStalemateBtnEl;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;
@@ -1252,6 +1263,7 @@ namespace Mag_ACClient.UI
         public HudHouseState House { get; } = new HudHouseState();
         public HudSlumlordState Slumlord { get; } = new HudSlumlordState();
         public HudBarberState Barber { get; } = new HudBarberState();
+        public HudChessState Chess { get; } = new HudChessState();
         public long CurrentUnixSeconds { get; set; }
         public bool IsAwaitingKeybind => Keyboard.IsOpen && Keyboard.AwaitingEntry != null && Keyboard.AwaitingSlot >= 0;
         public bool IsBarberViewportActive => Barber.IsOpen && barberViewportEl != null && barberViewportEl.Visible;
@@ -1266,6 +1278,10 @@ namespace Mag_ACClient.UI
         public Action SlumlordClosed { get; set; }
         public Action<HudBarberFinishData> BarberApplied { get; set; }
         public Action BarberCancelled { get; set; }
+        public Action<int, int, int, int> ChessMoveRequested { get; set; }
+        public Action ChessPassRequested { get; set; }
+        public Action<bool> ChessStalemateRequested { get; set; }
+        public Action ChessQuitRequested { get; set; }
         public float PlayerHeadingDegrees { get; set; }
         public double ServerClockSeconds { get; set; }
         public float RadarRangeMeters { get; set; } = 75f;
@@ -1718,7 +1734,11 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Debuffs, PanelsDebuffsSlotId);
                     RegisterPanelPage(body, HudPanelTab.Book, PanelsBookSlotId);
                     RegisterPanelPage(body, HudPanelTab.CharacterInfo, PanelsCharInfoSlotId);
+                    RegisterPanelPage(body, HudPanelTab.MiniGame, PanelsMiniGameSlotId);
                     vitaeTextEl = body.FindById(VitaeMainTextId);
+
+                    if (panelPages.TryGetValue(HudPanelTab.MiniGame, out var miniGamePage))
+                        BindMiniGamePanelElements(miniGamePage);
 
                     if (panelPages.TryGetValue(HudPanelTab.Paperdoll, out var charPage))
                         BindCharacterPanelElements(charPage);
@@ -2118,6 +2138,8 @@ namespace Mag_ACClient.UI
                 if (burdenLampEl != null)
                     burdenLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.CharacterInfo);
                 miniGameLampEl = indi.FindById(MiniGameLampId);
+                if (miniGameLampEl != null)
+                    miniGameLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.MiniGame);
                 var logoutBtn = indi.FindById(IndicatorsLogoutBtnId);
                 if (logoutBtn != null)
                     logoutBtn.Clicked = _ => LeaveWorldRequested?.Invoke();
@@ -2481,7 +2503,7 @@ namespace Mag_ACClient.UI
         private int lastActiveEnvPanel;
 
         private static bool IsTransientDockTab(HudPanelTab tab) =>
-            tab is HudPanelTab.Book or HudPanelTab.Vitae or HudPanelTab.Buffs or HudPanelTab.Debuffs or HudPanelTab.CharacterInfo;
+            tab is HudPanelTab.Book or HudPanelTab.Vitae or HudPanelTab.Buffs or HudPanelTab.Debuffs or HudPanelTab.CharacterInfo or HudPanelTab.MiniGame;
 
         public void CloseDockOrRestorePrevious()
         {

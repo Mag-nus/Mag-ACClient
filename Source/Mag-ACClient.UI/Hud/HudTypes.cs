@@ -19,7 +19,8 @@ namespace Mag_ACClient.UI
         Buffs = 10,
         Debuffs = 11,
         Book = 12,
-        CharacterInfo = 13
+        CharacterInfo = 13,
+        MiniGame = 14
     }
 
     public enum HudPowerBarMode

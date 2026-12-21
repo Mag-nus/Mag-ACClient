@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
+
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
@@ -511,6 +514,136 @@ namespace Mag_ACClient.UI
                     SyncButtonSelected(barberOption1Btn, Barber.Option1);
                 }
             }
+        }
+
+        public bool BeginChessGame(uint boardId)
+        {
+            var err = Chess.BeginJoin(boardId);
+            if (!string.IsNullOrEmpty(err))
+            {
+                AddChatMessage(err, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return false;
+            }
+
+            MiniGameActive = true;
+            ShowPanelsDock = true;
+            SelectTab(HudPanelTab.MiniGame);
+            AddChatMessage(Chess.StatusText, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+            return true;
+        }
+
+        private void BindMiniGamePanelElements(UiElement page)
+        {
+            chessPageEl = page;
+            chessBoardGridEl = page.FindById(MiniGameBoardGridId);
+            chessResignBtnEl = page.FindById(MiniGameResignBtnId);
+            chessPassBtnEl = page.FindById(MiniGamePassBtnId);
+            chessStalemateBtnEl = page.FindById(MiniGameStalemateBtnId);
+
+            if (chessBoardGridEl != null)
+            {
+                for (var cur = chessBoardGridEl; cur != null && cur != page; cur = cur.Parent)
+                    cur.Visible = true;
+                chessBoardGridEl.ClipChildren = true;
+                chessBoardGridEl.CustomDraw = DrawChessBoardGrid;
+                chessBoardGridEl.Clicked = el => HandleChessBoardClick(el, lastMouseX, lastMouseY);
+            }
+
+            if (chessResignBtnEl != null)
+                chessResignBtnEl.Clicked = _ =>
+                {
+                    if (!Chess.IsActive)
+                        return;
+                    ShowLocalConfirmation(
+                        "If a game is in progress, resigning will be recorded as your loss. Are you sure you want to resign?",
+                        accepted =>
+                        {
+                            if (!accepted)
+                                return;
+                            Chess.Resign();
+                            MiniGameActive = false;
+                            ChessQuitRequested?.Invoke();
+                            if (ActiveTab == HudPanelTab.MiniGame)
+                                CloseDockOrRestorePrevious();
+                        });
+                };
+
+            if (chessPassBtnEl != null)
+            {
+                // Retail gmMiniGameUI::PostInit hides Pass button until needed, but supports click dispatch.
+                chessPassBtnEl.Visible = false;
+                chessPassBtnEl.Clicked = _ =>
+                {
+                    if (!Chess.IsActive)
+                    {
+                        AddChatMessage("You are not currently playing a game.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                        return;
+                    }
+                    ChessPassRequested?.Invoke();
+                };
+            }
+
+            if (chessStalemateBtnEl != null)
+                chessStalemateBtnEl.Clicked = _ =>
+                {
+                    if (!Chess.IsActive)
+                    {
+                        AddChatMessage("You are not currently playing a game.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                        return;
+                    }
+                    var offered = Chess.ToggleStalemateOffer();
+                    ChessStalemateRequested?.Invoke(offered);
+                };
+        }
+
+        private void HandleChessBoardClick(UiElement gridEl, int mouseX, int mouseY)
+        {
+            if (gridEl == null || gridEl.Bounds.Width <= 0 || gridEl.Bounds.Height <= 0)
+                return;
+
+            var col = Math.Clamp((mouseX - gridEl.Bounds.X) * 8 / gridEl.Bounds.Width, 0, 7);
+            var row = Math.Clamp((mouseY - gridEl.Bounds.Y) * 8 / gridEl.Bounds.Height, 0, 7);
+            var (bx, by) = Chess.ScreenToBoard(col, row);
+            if (Chess.ClickSquare(bx, by) is var (fx, fy, tx, ty))
+                ChessMoveRequested?.Invoke(fx, fy, tx, ty);
+        }
+
+        private void DrawChessBoardGrid(UiElement el, UiDrawList list, UiRect clip)
+        {
+            var bounds = el.Bounds;
+            if (bounds.Width < 16 || bounds.Height < 16)
+                return;
+
+            var cellW = bounds.Width / 8f;
+            var cellH = bounds.Height / 8f;
+            var selColor = new UiColor(255, 224, 64, 240);
+
+            for (var row = 0; row < 8; row++)
+                for (var col = 0; col < 8; col++)
+                {
+                    var x0 = bounds.X + (int)MathF.Round(col * cellW);
+                    var y0 = bounds.Y + (int)MathF.Round(row * cellH);
+                    var x1 = bounds.X + (int)MathF.Round((col + 1) * cellW);
+                    var y1 = bounds.Y + (int)MathF.Round((row + 1) * cellH);
+                    var cellRect = new UiRect(x0, y0, Math.Max(1, x1 - x0), Math.Max(1, y1 - y0));
+
+                    var (bx, by) = Chess.ScreenToBoard(col, row);
+                    var piece = Chess.GetPiece(bx, by);
+                    if (piece.Kind != HudChessPieceKind.None)
+                    {
+                        var iconId = HudChessState.GetPieceIconId(piece);
+                        if (iconId != 0)
+                            list.AddImage(iconId, cellRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    }
+
+                    if (Chess.SelectedSquare is var (sx, sy) && sx == bx && sy == by)
+                    {
+                        list.AddSolid(new UiRect(cellRect.X, cellRect.Y, cellRect.Width, 2), selColor, clip);
+                        list.AddSolid(new UiRect(cellRect.X, cellRect.Bottom - 2, cellRect.Width, 2), selColor, clip);
+                        list.AddSolid(new UiRect(cellRect.X, cellRect.Y, 2, cellRect.Height), selColor, clip);
+                        list.AddSolid(new UiRect(cellRect.Right - 2, cellRect.Y, 2, cellRect.Height), selColor, clip);
+                    }
+                }
         }
     }
 }

@@ -518,6 +518,26 @@ namespace Mag_ACClient
                         finish.Option2));
                 }
             };
+            controller.ChessMoveRequested = (fx, fy, tx, ty) =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Session.SendAction(new GameActionChessMove(fx, fy, tx, ty));
+            };
+            controller.ChessPassRequested = () =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Session.SendAction(new GameActionChessMovePass());
+            };
+            controller.ChessStalemateRequested = offered =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Session.SendAction(new GameActionChessStalemate(offered));
+            };
+            controller.ChessQuitRequested = () =>
+            {
+                if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    client.Session.SendAction(new GameActionChessQuit());
+            };
             controller.Chat.ExpandReplyLocally = false;
             controller.TalkFocusSquelchToggled = targetName =>
             {

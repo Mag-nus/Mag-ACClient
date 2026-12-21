@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 
 using ACE.DatLoader;
 using ACE.Entity.Enum;
+using ACE.Networking.Common.Messages.GameActions;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
@@ -458,6 +459,11 @@ namespace Mag_ACClient
                 case RetailUseAction.Salvage:
                     if (obj != null && hud != null)
                         hud.OpenSalvagePanel(objectId, obj.Name);
+                    break;
+
+                case RetailUseAction.BeginGame:
+                    if (hud != null && hud.BeginChessGame(objectId))
+                        client.Session.SendAction(new GameActionChessJoin(objectId, -1));
                     break;
 
                 case RetailUseAction.Use:
