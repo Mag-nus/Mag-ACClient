@@ -526,7 +526,7 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.AreEqual(1, hud.Vendor.BuyBasket.Count);
             Assert.AreEqual(1, hud.Vendor.BuyBasket[0].Count);
-            Assert.IsTrue(hud.Chat.ActiveTab.Lines.Any(e => e.Text.Contains("Removing Mana Potion from shopping list")));
+            Assert.IsTrue(hud.ScreenNotices.Any(e => e.Text.Contains("Removing Mana Potion from shopping list")));
             hud.Update(0.1);
             hud.HandleMouseDown(bx, by);
             hud.HandleMouseUp();

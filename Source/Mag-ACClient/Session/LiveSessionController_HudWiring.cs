@@ -49,7 +49,8 @@ namespace Mag_ACClient
                         if (hud != null)
                         {
                             hud.TargetName = item.Name;
-                            hud.TargetHealthFraction = 1f;
+                            hud.TargetHasHealthBar = false;
+                            hud.TargetHealthFraction = 0f;
                             hud.SetSelectedItemDetails(item.ObjectId, item.StackCount, item.ManaFraction);
                         }
                     }
@@ -573,19 +574,12 @@ namespace Mag_ACClient
             }
 
             var serverTime = client.Session.Connection.ServerTime;
-            if (!force && !(firstSync && serverTime.HasValue) && lastSkySyncSeconds >= 0.0 && persistentAtDay == lastPersistentAtDay && inWorldSeconds - lastSkySyncSeconds < 0.5)
-                return;
-
             if (serverTime is double t)
             {
                 var (dayGroup, phase) = SkyState.ComputeDayGroupAndPhase(region, t);
-                if (!force && !firstSync && dayGroup == lastSkyDayGroup && persistentAtDay == lastPersistentAtDay && MathF.Abs(phase - lastSkyPhase) < 0.0002f)
-                {
-                    lastSkySyncSeconds = inWorldSeconds;
+                if (!force && !firstSync && dayGroup == lastSkyDayGroup && persistentAtDay == lastPersistentAtDay && MathF.Abs(phase - lastSkyPhase) < 1e-7f)
                     return;
-                }
 
-                lastSkySyncSeconds = inWorldSeconds;
                 lastSkyDayGroup = dayGroup;
                 lastSkyPhase = phase;
                 lastPersistentAtDay = persistentAtDay;
@@ -593,7 +587,6 @@ namespace Mag_ACClient
             }
             else if (force || firstSync)
             {
-                lastSkySyncSeconds = inWorldSeconds;
                 lastPersistentAtDay = persistentAtDay;
                 ctx.UpdateSky(0, 0.5f, persistentAtDay ? 0.5f : null);
             }
@@ -735,9 +728,10 @@ namespace Mag_ACClient
 
             while (pendingFeedback.TryDequeue(out var fb))
             {
-                hud.AddChatMessage(fb.Text, fb.Color, ChatMessageType.System);
+                if (fb.Chat)
+                    hud.AddChatMessage(fb.Text, fb.Color, ChatMessageType.System);
                 if (fb.Notice)
-                    hud.AddScreenNotice(fb.Text, fb.Color);
+                    hud.AddScreenNotice(fb.Text);
             }
 
             if (openGroundContainerId != 0)
@@ -802,12 +796,12 @@ namespace Mag_ACClient
                     var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
                     var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
                     hud.BurdenPercent = burdenPct;
-                    // Retail CPlayerSystem::OnLoadChanged emits encumbrance warnings when crossing 100% / 200% thresholds.
+                    // Retail CPlayerSystem::OnLoadChanged (PlayerSystem.c:2186,2196) emits encumbrance warnings on channel 0x1A.
                     var encTier = burdenPct >= 200 ? 2 : burdenPct >= 100 ? 1 : 0;
                     if (lastEncumbranceTier >= 0 && encTier > lastEncumbranceTier)
                     {
                         var encMsg = encTier >= 2 ? "You are severely encumbered!" : "You are encumbered!";
-                        hud.AddChatMessage(encMsg, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                        hud.AddChatMessage(encMsg, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                     }
                     lastEncumbranceTier = encTier;
                     hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
@@ -939,7 +933,7 @@ namespace Mag_ACClient
             ctx.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
         }
 
-        private void EnqueueFeedback(string text, bool isError = true, bool notice = false)
+        private void EnqueueFeedback(string text, bool isError = true, bool notice = true, bool chat = false)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return;
@@ -947,7 +941,7 @@ namespace Mag_ACClient
             var color = isError
                 ? ChatManager.GetChannelColor(ChatMessageType.Combat)
                 : ChatManager.GetChannelColor(ChatMessageType.System);
-            pendingFeedback.Enqueue((text, color, notice));
+            pendingFeedback.Enqueue((text, color, notice, chat));
         }
 
         private static string FormatConfirmationPrompt(ConfirmationType type, string rawText)

@@ -30,12 +30,12 @@ namespace Mag_ACClient.Assets
     public readonly record struct CursorVisualState(uint EnumId, uint TextureId, int HotspotX, int HotspotY);
 
     /// <summary>
-    /// Resolves retail OS cursor DIDs from DidMapper 0x25000006 (ClientUISystem::UpdateCursorState, 0x00564630)
+    /// Resolves retail OS cursor DIDs from DidMapper 0x2500000F (UICURSOR, ClientUISystem::UpdateCursorState 0x00564630)
     /// and decodes cursor textures to RGBA for OS cursor upload.
     /// </summary>
     public static class CursorResolver
     {
-        public const uint CursorDidMapperId = 0x25000006u;
+        public const uint CursorDidMapperId = 0x2500000Fu;
 
         public static CursorVisualState ResolveState(
             bool hasHoverObject,

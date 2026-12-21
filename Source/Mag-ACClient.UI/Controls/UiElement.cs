@@ -22,7 +22,7 @@ namespace Mag_ACClient.UI
         public const uint ResizeBarElementType = 9u;
         public const uint ScrollbarElementType = 11u;
 
-        // Retail UIElement_ResizeBar border edge flags (0x2A Bottom, 0x2B Right, 0x2C Left, 0x2D Top).
+        // Retail UIElement_ResizeBar border edge flags (0x2A Bottom, 0x2B Left, 0x2C Right, 0x2D Top).
         public const byte ResizeEdgeBottom = 1;
         public const byte ResizeEdgeRight = 2;
         public const byte ResizeEdgeLeft = 4;

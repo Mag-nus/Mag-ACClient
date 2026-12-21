@@ -3068,18 +3068,20 @@ namespace Mag_ACClient.UI
             if (screenNotices.Count == 0 || font == null)
                 return;
 
+            // Retail gmSpewBoxUI draws centered floating yellow text with drop shadow and no background box.
             var y = 74;
             for (var i = 0; i < screenNotices.Count; i++)
             {
                 var n = screenNotices[i];
                 var alpha = n.RemainingSeconds < 1.0 ? (float)Math.Clamp(n.RemainingSeconds, 0.0, 1.0) : 1f;
-                var (measuredW, measuredH) = font.Measure(n.Text, Math.Max(120, viewportWidth - 60), oneLine: true);
-                var textW = Math.Min(viewportWidth - 40, Math.Max(120, measuredW + 20));
+                var maxW = Math.Max(120, viewportWidth - 40);
+                var (measuredW, measuredH) = font.Measure(n.Text, maxW, oneLine: true);
+                var textW = Math.Min(maxW, Math.Max(120, measuredW + 16));
+                var lineH = Math.Max(font.LineHeight, measuredH);
                 var x = (viewportWidth - textW) / 2;
-                var rect = new UiRect(x, y, textW, Math.Max(font.LineHeight, measuredH) + 8);
-                list.AddSolid(rect, new UiColor(12, 14, 20, (byte)(185 * alpha)), fullClip);
-                font.EmitText(list, n.Text, rect.X + 8, rect.Y + 4, rect.Width - 16, n.Color.WithAlpha(alpha), UiColor.Black.WithAlpha(alpha), rect, horizontalJustification: 1, oneLine: true);
-                y += rect.Height + 4;
+                var rect = new UiRect(x, y, textW, lineH + 2);
+                font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color.WithAlpha(alpha), UiColor.Black.WithAlpha(alpha), fullClip, horizontalJustification: 1, oneLine: true);
+                y += rect.Height + 2;
             }
         }
 

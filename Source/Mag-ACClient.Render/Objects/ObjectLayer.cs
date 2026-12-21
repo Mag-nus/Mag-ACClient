@@ -262,6 +262,7 @@ void main()
         {
             public readonly List<(uint Vao, int Count, ScreenRect Clip)> Portals = new List<(uint, int, ScreenRect)>();
             public ScreenRect UnionClip = ScreenRect.Empty;
+            public bool IsStraddled;
             public readonly List<uint> CellOrder = new List<uint>();
             public readonly Dictionary<uint, ScreenRect> CellRects = new Dictionary<uint, ScreenRect>();
 
@@ -269,6 +270,7 @@ void main()
             {
                 Portals.Clear();
                 UnionClip = ScreenRect.Empty;
+                IsStraddled = false;
                 CellOrder.Clear();
                 CellRects.Clear();
             }
@@ -316,6 +318,10 @@ void main()
         private readonly List<AnimatedObject> staticAnimatedObjects = new List<AnimatedObject>();
         private readonly List<AnimatedObject> indoorStaticAnimScratch = new List<AnimatedObject>();
         private readonly List<AnimatedObject> indoorLiveAnimScratch = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> buildingPortalStaticScratch = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> buildingPortalLiveScratch = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> doorwayStraddleStaticScratch = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> doorwayStraddleLiveScratch = new List<AnimatedObject>();
         private AnimatedObject portalTunnelObject;
         private AnimatedObject previewCharacterObject;
         private AnimatedObject previewBackgroundObject;
@@ -748,7 +754,8 @@ void main()
             {
                 if (!blend)
                 {
-                    src = BlendingFactor.One;
+                    // Non-premultiplied DXT5 foliage edges (texel.a in 200..254) must weight source by SrcAlpha rather than One to avoid an additive bright sky halo.
+                    src = BlendingFactor.SrcAlpha;
                     dst = BlendingFactor.OneMinusSrcAlpha;
                 }
                 blend = true;
@@ -1006,14 +1013,18 @@ void main()
                 }
             }
 
-            // Retail GameSky::UseTime (0x508010): scheduled sky transparency enables alpha blending while preserving additive dst when flagged.
+            // Retail GameSky::UseTime (0x508010) -> CMaterial::SetTranslucencySimple + D3DPolyRender::SetSurface (0x59D520):
+            // CMaterial.Diffuse.a = 1 - trans; has_alpha only forces SrcAlpha/OneMinusSrcAlpha when (!blend || alphaTest) and never flips Translucent+Base1ClipMap back to Additive.
             if (piece != null && piece.Transparent >= 0f)
             {
                 alpha = Math.Clamp(1f - piece.Transparent * 0.01f, 0f, 1f);
-                src = BlendingFactor.SrcAlpha;
-                dst = draw.HasAdditive ? BlendingFactor.One : BlendingFactor.OneMinusSrcAlpha;
-                blend = true;
-                alphaTest = false;
+                if (alpha < 1f && (!blend || alphaTest))
+                {
+                    src = BlendingFactor.SrcAlpha;
+                    dst = BlendingFactor.OneMinusSrcAlpha;
+                    blend = true;
+                    alphaTest = false;
+                }
             }
 
             var depthWrite = alphaTest || !blend;
@@ -1044,14 +1055,14 @@ void main()
 
             if (piece != null)
             {
-                // Retail GameSky::Draw: non-weather sky sits at the viewer landblock origin (0,0,0), keeping the star layer's Z=0 rim below elevated terrain horizons; weather follows viewer XY at fixed Z=-120 unless bit 3 pins viewer Z.
+                // Center non-weather sky horizontally on the viewer while keeping world Z=0 so the star rim stays below elevated terrain horizons without 192 m landblock-crossing jumps.
                 Vector3 origin;
                 if (piece.IsWeather)
                     origin = piece.DropWeather
                         ? (cameraRelative ? new Vector3(0f, 0f, -120f - renderOrigin.Local.Z) : new Vector3(eye.X, eye.Y, -120f))
                         : eye;
                 else
-                    origin = cameraRelative ? -renderOrigin.Local : new Vector3(MathF.Floor(eye.X / RenderOrigin.BlockLength) * RenderOrigin.BlockLength, MathF.Floor(eye.Y / RenderOrigin.BlockLength) * RenderOrigin.BlockLength, 0f);
+                    origin = cameraRelative ? new Vector3(0f, 0f, -renderOrigin.Local.Z) : new Vector3(eye.X, eye.Y, 0f);
                 var model = Matrix4x4.CreateFromQuaternion(piece.Rotation) * Matrix4x4.CreateTranslation(origin);
                 gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
                 var uvOffset = piece.TexVelocity != Vector2.Zero && texTotals.TryGetValue(piece.ModelId, out var t) ? t : Vector2.Zero;
@@ -1077,10 +1088,12 @@ void main()
                 }
             }
 
-            // Retail D3DPolyRender::RenderMeshSubset: baked EnvCells skip surface luminosity, surface.Emissive > 0 overrides CMaterial.Emissive, and surface.Diffuse is ignored without CMaterial.
+            // Retail D3DPolyRender::RenderMeshSubset (0x59DA60): baked EnvCells skip surface luminosity; otherwise surface.Emissive > 0 temporarily overrides CMaterial.Emissive (piece.Luminosity).
             var emissive = draw.HasBakedLights
                 ? 0f
-                : (surface.Emissive > 0f ? surface.Emissive : (emissiveOverride ?? (piece != null && piece.Luminosity > 0f ? piece.Luminosity * 0.01f : 0f)));
+                : (surface.Emissive > 0f
+                    ? surface.Emissive
+                    : (piece != null && piece.Luminosity >= 0f ? piece.Luminosity * 0.01f : (emissiveOverride ?? 0f)));
             var diffuse = diffuseOverride ?? (piece != null && piece.MaxBright > 0f ? piece.MaxBright * 0.01f : 1f);
 
             var useSun = draw.Indoor ? 0 : 1;

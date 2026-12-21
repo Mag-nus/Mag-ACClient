@@ -90,6 +90,7 @@ namespace Mag_ACClient
         private uint selectedTargetId;
         private uint previousSelectedTargetId;
         private uint lastQueriedHealthTargetId;
+        private uint lastQueriedManaTargetId;
         private uint openGroundContainerId;
         private uint activeGroundContainerId;
         private long lastTradeVersion = -1;
@@ -105,7 +106,7 @@ namespace Mag_ACClient
         private float lastSentAttackPower = 0.5f;
         private (AttackHeight Height, float Power)? queuedAttack;
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
-        private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool)>();
+        private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice, bool Chat)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool, bool)>();
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
         private readonly List<RadarBlip> radarBlipsScratch = new List<RadarBlip>();
@@ -142,7 +143,6 @@ namespace Mag_ACClient
         private int lastPushedStamina = -1;
         private double lastEnchantSyncTime = -10.0;
         private double lastServerPacketTime;
-        private double lastSkySyncSeconds = -10.0;
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
@@ -197,6 +197,7 @@ namespace Mag_ACClient
         {
             currentContext = ctx;
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
+            ctx.ApplyPreferences(preferences);
             StartConnection(ctx);
         }
 
@@ -254,7 +255,8 @@ namespace Mag_ACClient
                 Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.ClientVersion}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
 
             client = new GameClient(clientOptions);
-            client.Motion.AutoRunChanged += on => hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", ChatManager.GetChannelColor(0));
+            // Retail CmdInterp.c:1450,1460 emits AutoRun ON/OFF on channel 0x1A (top-center transient notice).
+            client.Motion.AutoRunChanged += on => hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch
@@ -271,7 +273,7 @@ namespace Mag_ACClient
                     _ => null
                 };
                 if (!string.IsNullOrEmpty(text))
-                    hud?.AddChatMessage(text, ChatManager.GetChannelColor(0));
+                    hud?.AddChatMessage(text, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
             };
             phase = Phase.Connecting;
             loginTask = client.LogInAsync(shutdownCts.Token);
@@ -682,7 +684,7 @@ namespace Mag_ACClient
 
             phase = Phase.LoggingOff;
             logoffFadePending = true;
-            hud?.AddChatMessage("Logging off...", new UiColor(240, 220, 150, 255));
+            hud?.AddChatMessage("Logging off...", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
         }
 
@@ -732,6 +734,7 @@ namespace Mag_ACClient
             selectedTargetId = 0;
             previousSelectedTargetId = 0;
             lastQueriedHealthTargetId = 0;
+            lastQueriedManaTargetId = 0;
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
             lastTradeVersion = -1;
@@ -770,7 +773,6 @@ namespace Mag_ACClient
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
-            lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
@@ -873,6 +875,7 @@ namespace Mag_ACClient
             selectedTargetId = 0;
             previousSelectedTargetId = 0;
             lastQueriedHealthTargetId = 0;
+            lastQueriedManaTargetId = 0;
             openGroundContainerId = 0;
             activeGroundContainerId = 0;
             lastTradeVersion = -1;
@@ -912,7 +915,6 @@ namespace Mag_ACClient
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
-            lastSkySyncSeconds = -10.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
@@ -962,7 +964,8 @@ namespace Mag_ACClient
                         hud?.CancelUseTargetMode();
                         hud?.CancelItemDrag();
                         hud?.CancelAttackCharge();
-                        hud?.AddChatMessage("In Portal Space", new UiColor(200, 175, 255, 255));
+                        // Retail gmSmartBoxUI.c:803 sends "In Portal Space - Please Wait..." on channel 0x1A (top-center transient notice).
+                        hud?.AddChatMessage("In Portal Space - Please Wait...", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                         ctx.PlayPortalEnter();
                         if (portalHumVoiceHandle >= 0)
                             ctx.StopAudioVoice(portalHumVoiceHandle);
@@ -1432,12 +1435,10 @@ namespace Mag_ACClient
                 if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveLeftThe_Channel && !string.IsNullOrEmpty(chat.Text))
                     return ($"You have left the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
                 if (string.IsNullOrEmpty(chat.Text))
-                    return (chat.Error.Error != 0 ? CombatMessageFormatter.FormatWeenieError(chat.Error.Error) : null, ChatManager.GetChannelColor(ChatMessageType.Combat));
+                    return (chat.Error.Error != 0 ? CombatMessageFormatter.FormatWeenieError(chat.Error.Error) : null, ChatManager.GetChannelColor(chatType));
             }
 
-            var color = chat.Kind == ChatKind.Error && chatType == ChatMessageType.Broadcast
-                ? ChatManager.GetChannelColor(ChatMessageType.Combat)
-                : ChatManager.GetChannelColor(chatType);
+            var color = ChatManager.GetChannelColor(chatType);
 
             var text = chat.Text?.TrimEnd('\r', '\n');
             if (string.IsNullOrEmpty(text))
@@ -1486,7 +1487,7 @@ namespace Mag_ACClient
                 color = RadarColorToUi(RadarColor.Pink);
             else if ((flags & ObjectDescriptionFlag.FreePkStatus) != 0)
                 color = RadarColorToUi(RadarColor.Gold);
-            else if ((flags & ObjectDescriptionFlag.Attackable) != 0 && (flags & ObjectDescriptionFlag.Player) == 0)
+            else if ((obj.Weenie.Type & ItemType.Creature) != 0 && (flags & ObjectDescriptionFlag.Attackable) != 0 && (flags & ObjectDescriptionFlag.Player) == 0)
                 color = RadarColorToUi(RadarColor.Gold);
             else
                 color = UiColor.White;

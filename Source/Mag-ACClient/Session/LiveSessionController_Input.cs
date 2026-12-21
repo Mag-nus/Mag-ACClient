@@ -323,17 +323,24 @@ namespace Mag_ACClient
                 client.Session.SendAction(new GameActionQueryHealth(0));
                 lastQueriedHealthTargetId = 0;
             }
+            if (lastQueriedManaTargetId != 0 && lastQueriedManaTargetId != objectId)
+            {
+                client.Session.SendAction(new GameActionQueryItemMana(0));
+                lastQueriedManaTargetId = 0;
+            }
 
             if (selectedTargetId != objectId)
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = objectId;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
-            hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize));
+            hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
 
+            // Retail gmToolbarUI.c:2128-2140: only players/creatures query health (ObjectIsAttackable requires ItemType.Creature);
+            // owned non-stackable items query item mana so the server returns the blue mana meter when the item holds mana.
             var isHealthTarget = objectId == client.Objects.PlayerId
                 || (known.Weenie.Type & ItemType.Creature) != 0
-                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player);
             hud.TargetHasHealthBar = isHealthTarget;
             if (isHealthTarget)
             {
@@ -347,10 +354,11 @@ namespace Mag_ACClient
             else
             {
                 hud.TargetHealthFraction = 0f;
-                var wantsMana = (known.Weenie.UiEffects?.HasFlag(UiEffects.Magical) ?? false)
-                    || (known.Weenie.Type & ItemType.ManaStone) != 0;
-                if (wantsMana && IsObjectOwnedByPlayer(objectId))
+                if (known.StackSize <= 1 && IsObjectOwnedByPlayer(objectId) && lastQueriedManaTargetId != objectId)
+                {
+                    lastQueriedManaTargetId = objectId;
                     client.Session.SendAction(new GameActionQueryItemMana(objectId));
+                }
             }
         }
 
@@ -362,6 +370,9 @@ namespace Mag_ACClient
             if (lastQueriedHealthTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
                 client.Session.SendAction(new GameActionQueryHealth(0));
             lastQueriedHealthTargetId = 0;
+            if (lastQueriedManaTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
+                client.Session.SendAction(new GameActionQueryItemMana(0));
+            lastQueriedManaTargetId = 0;
             if (selectedTargetId != 0)
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = 0;

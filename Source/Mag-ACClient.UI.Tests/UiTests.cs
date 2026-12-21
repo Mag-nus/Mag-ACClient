@@ -747,6 +747,19 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.AreEqual(250, panel.Bounds.Width);
             Assert.AreEqual(180, panel.Bounds.Height);
+            Assert.AreEqual(100, panel.Bounds.X);
+            Assert.AreEqual(100, panel.Bounds.Y);
+
+            // Retail DAT ResizeBar properties: 0x2A Bottom, 0x2B Left, 0x2C Right, 0x2D Top.
+            var layout = new LayoutDesc();
+            var leftDesc = new ElementDesc { ElementId = 610, Type = UiElement.ResizeBarElementType, Properties = new Dictionary<uint, BaseProperty> { [0x2Bu] = new BaseProperty { ValueBool = true } } };
+            var rightDesc = new ElementDesc { ElementId = 611, Type = UiElement.ResizeBarElementType, Properties = new Dictionary<uint, BaseProperty> { [0x2Cu] = new BaseProperty { ValueBool = true } } };
+            var topDesc = new ElementDesc { ElementId = 612, Type = UiElement.ResizeBarElementType, Properties = new Dictionary<uint, BaseProperty> { [0x2Du] = new BaseProperty { ValueBool = true } } };
+            var bottomDesc = new ElementDesc { ElementId = 613, Type = UiElement.ResizeBarElementType, Properties = new Dictionary<uint, BaseProperty> { [0x2Au] = new BaseProperty { ValueBool = true } } };
+            Assert.AreEqual(UiElement.ResizeEdgeLeft, UiElement.FromElementDesc(leftDesc, layout, 0).ResizeEdges);
+            Assert.AreEqual(UiElement.ResizeEdgeRight, UiElement.FromElementDesc(rightDesc, layout, 0).ResizeEdges);
+            Assert.AreEqual(UiElement.ResizeEdgeTop, UiElement.FromElementDesc(topDesc, layout, 0).ResizeEdges);
+            Assert.AreEqual(UiElement.ResizeEdgeBottom, UiElement.FromElementDesc(bottomDesc, layout, 0).ResizeEdges);
 
             // UI-element tooltip persists when moving cursor inside the same hovered element.
             var tipBtn = new UiElement

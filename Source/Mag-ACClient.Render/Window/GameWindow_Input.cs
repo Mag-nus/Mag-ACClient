@@ -554,7 +554,9 @@ namespace Mag_ACClient.Render
                     ToggleDockTab(HudPanelTab.Options);
                     return true;
                 case "Screenshot":
-                    RequestScreenshot(Path.Combine(Environment.CurrentDirectory, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
+                    var screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mag-ACClient", "Screenshots");
+                    Directory.CreateDirectory(screenshotDir);
+                    RequestScreenshot(Path.Combine(screenshotDir, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
                     return true;
                 case "EmoteWave":
                     options.OnBoundEmote?.Invoke("wave");

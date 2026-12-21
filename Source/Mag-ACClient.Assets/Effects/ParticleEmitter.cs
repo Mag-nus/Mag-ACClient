@@ -174,12 +174,25 @@ namespace Mag_ACClient.Assets
                     }
                     else
                     {
+                        // For infinite emitters catching up after a long frame (e.g. login/portal load), skip past already-expired slots so live particles stay staggered.
+                        var isInfinite = info.TotalParticles <= 0 && info.TotalSeconds <= 0.0;
+                        if (isInfinite)
+                        {
+                            var minLiveBirth = elapsed - (info.Lifespan + info.LifespanRand);
+                            if (lastEmitTime + info.Birthrate < minLiveBirth)
+                            {
+                                var skipSteps = Math.Floor((minLiveBirth - lastEmitTime) / info.Birthrate);
+                                if (skipSteps > 0.0)
+                                    lastEmitTime += skipSteps * info.Birthrate;
+                            }
+                        }
+
                         const int MaxEmissionsPerTick = 16;
                         var emittedThisTick = 0;
                         while (!stopped && !IsExhausted() && particles.Count < info.MaxParticles && elapsed - lastEmitTime > info.Birthrate && emittedThisTick < MaxEmissionsPerTick)
                         {
                             lastEmitTime += info.Birthrate;
-                            EmitOne(emitterOrigin, emitterOrientation);
+                            EmitOne(emitterOrigin, emitterOrientation, lastEmitTime);
                             emittedThisTick++;
                         }
                         if (particles.Count >= info.MaxParticles || elapsed - lastEmitTime > info.Birthrate)
@@ -217,7 +230,7 @@ namespace Mag_ACClient.Assets
             return false;
         }
 
-        private void EmitOne(Vector3 emitterOrigin, Quaternion emitterOrientation)
+        private void EmitOne(Vector3 emitterOrigin, Quaternion emitterOrientation, double? birthTimeOverride = null)
         {
             if (info.MaxParticles <= 0 || particles.Count >= info.MaxParticles)
                 return;
@@ -233,6 +246,14 @@ namespace Mag_ACClient.Assets
             var b = info.B * Lerp(info.MinB, info.MaxB);
             var a = info.A * Lerp(info.MinA, info.MaxA);
             var offset = ComputeOffset();
+
+            var birthTime = birthTimeOverride ?? elapsed;
+            var initialAge = Math.Max(0.0, elapsed - birthTime);
+            if (initialAge >= lifespan)
+            {
+                totalEmitted++;
+                return;
+            }
 
             // Retail Particle::Init transforms offset/a/b/c into world space once at birth regardless of IsParentLocal; live tracking only updates baseOrigin.
             offset = Vector3.Transform(offset, emitterOrientation);
@@ -257,9 +278,10 @@ namespace Mag_ACClient.Assets
                 c = offset;
             }
 
+            var frac = lifespan > 1e-6 ? Math.Clamp((float)(initialAge / lifespan), 0f, 1f) : 1f;
             var instance = new ParticleInstance
             {
-                BirthTime = elapsed,
+                BirthTime = birthTime,
                 FrozenLifetime = 0.0,
                 Lifespan = lifespan,
                 StartOrigin = emitterOrigin,
@@ -272,10 +294,10 @@ namespace Mag_ACClient.Assets
                 FinalScale = finalScale,
                 StartTrans = startTrans,
                 FinalTrans = finalTrans,
-                CurrentScale = startScale,
-                CurrentTrans = startTrans
+                CurrentScale = startScale + (finalScale - startScale) * frac,
+                CurrentTrans = startTrans + (finalTrans - startTrans) * frac
             };
-            Evaluate(ref instance, 0f, emitterOrigin, emitterOrientation);
+            Evaluate(ref instance, (float)initialAge, emitterOrigin, emitterOrientation);
             particles.Add(instance);
             totalEmitted++;
         }

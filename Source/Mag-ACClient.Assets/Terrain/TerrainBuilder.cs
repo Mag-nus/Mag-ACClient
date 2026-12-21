@@ -118,7 +118,7 @@ namespace Mag_ACClient.Assets
         private readonly TexMerge texMerge;
         private readonly Dictionary<uint, TerrainTex> terrainTextures = new Dictionary<uint, TerrainTex>();
         private readonly Dictionary<uint, int> colorLayers = new Dictionary<uint, int>();
-        private readonly List<(byte[] rgba, int width, int height, float tiling)> colors = new List<(byte[], int, int, float)>();
+        private readonly List<(byte[] rgba, int width, int height, byte[] coarseRgba, int coarseWidth, int coarseHeight, float tiling)> colors = new List<(byte[], int, int, byte[], int, int, float)>();
         private readonly Dictionary<uint, int> alphaLayers = new Dictionary<uint, int>();
         private readonly List<(byte[] alpha, int width, int height)> alphas = new List<(byte[], int, int)>();
         private readonly List<CellSurface> fullSurfaces = new List<CellSurface>();
@@ -241,22 +241,33 @@ namespace Mag_ACClient.Assets
             (byte[] rgba, int width, int height, float tiling) roadTex = default;
             (byte[] rgba, int width, int height)[] roadAlpha = null;
 
+            static (byte[] rgba, int width, int height, float tiling) SelectSource(
+                (byte[] rgba, int width, int height, byte[] coarseRgba, int coarseWidth, int coarseHeight, float tiling) entry,
+                bool useCoarse,
+                int targetSize)
+            {
+                var t = Math.Max((int)entry.tiling, 1);
+                if (useCoarse && entry.coarseRgba != null && t * entry.coarseWidth >= targetSize && t * entry.coarseHeight >= targetSize)
+                    return (entry.coarseRgba, entry.coarseWidth, entry.coarseHeight, entry.tiling);
+                return (entry.rgba, entry.width, entry.height, entry.tiling);
+            }
+
             lock (cacheLock)
             {
                 surface = coarse ? coarseSurfaces[index] : fullSurfaces[index];
-                baseTex = colors[surface.Base];
+                baseTex = SelectSource(colors[surface.Base], coarse, size);
                 for (var i = 0; i < surface.Overlays.Length; i++)
                 {
                     if (surface.Overlays[i] < 0)
                         continue;
                     overlayTex ??= new (byte[], int, int, float)[surface.Overlays.Length];
                     overlayAlpha ??= new (byte[], int, int)[surface.Overlays.Length];
-                    overlayTex[i] = colors[surface.Overlays[i]];
+                    overlayTex[i] = SelectSource(colors[surface.Overlays[i]], coarse, size);
                     overlayAlpha[i] = alphas[surface.OverlayAlphas[i]];
                 }
                 if (surface.Road >= 0)
                 {
-                    roadTex = colors[surface.Road];
+                    roadTex = SelectSource(colors[surface.Road], coarse, size);
                     roadAlpha = new (byte[], int, int)[surface.RoadAlphas.Length];
                     for (var i = 0; i < surface.RoadAlphas.Length; i++)
                         if (surface.RoadAlphas[i] >= 0)
@@ -483,7 +494,7 @@ namespace Mag_ACClient.Assets
                     positions[x * vertexSide + y] = new Vector3(x * cellLength, y * cellLength, heights[landblock.Height[(x * VertexDim + y) * lodDiv]]);
 
             if (stitch != BlockSides.None && side > 1 && side < BlockSide)
-                Stitch(positions, landblock, side, stitch);
+                Stitch(positions, side, stitch);
 
             // The two triangles of every cell, as corners (SW 0, SE 1, NE 2, NW 3) of the cell, and where the corners are in the 9x9 terrain grid.
             var cells = new (int[] corners, int[] words, int[][] triangles)[side * side];
@@ -512,18 +523,86 @@ namespace Mag_ACClient.Assets
             for (var i = 0; i < normals.Length; i++)
                 normals[i] = normals[i].Length() < 0.0002f ? Vector3.UnitZ : Vector3.Normalize(normals[i]);
 
-            var vertices = new List<float>(side * side * 6 * TerrainBlock.FloatsPerVertex);
+            var innerSplitSide = BlockSides.None;
+            if (side == 4 && (stitch == BlockSides.North || stitch == BlockSides.South || stitch == BlockSides.East || stitch == BlockSides.West))
+                innerSplitSide = stitch switch
+                {
+                    BlockSides.North => BlockSides.South,
+                    BlockSides.South => BlockSides.North,
+                    BlockSides.East => BlockSides.West,
+                    _ => BlockSides.East
+                };
+
+            var skirtSides = lodDiv > 1 ? (BlockSides.North | BlockSides.South | BlockSides.East | BlockSides.West) : stitch;
+            var skirtDepth = lodDiv == 1 ? 8f : (lodDiv == 2 ? 16f : 24f);
+
+            var vertices = new List<float>((side * side * 6 + side * 24) * TerrainBlock.FloatsPerVertex);
             var surfaceSet = new HashSet<int>();
             var min = new Vector3(float.MaxValue);
             var max = new Vector3(float.MinValue);
 
-            foreach (var (corners, words, triangles) in cells)
-            {
-                var surface = GetSurface(landblock, words, lodDiv);
-                surfaceSet.Add(surface.Index);
-                foreach (var triangle in triangles)
-                    AddTriangle(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2]);
-            }
+            for (var x = 0; x < side; x++)
+                for (var y = 0; y < side; y++)
+                {
+                    var (corners, words, triangles) = cells[x * side + y];
+                    var surface = GetSurface(landblock, words, lodDiv);
+                    surfaceSet.Add(surface.Index);
+
+                    var splitEdge = BlockSides.None;
+                    int splitA = -1, splitB = -1, midGx = 0, midGy = 0;
+                    if (innerSplitSide == BlockSides.South && y == 0)
+                    {
+                        splitEdge = BlockSides.South;
+                        splitA = 0; splitB = 1; midGx = 2 * x + 1; midGy = 0;
+                    }
+                    else if (innerSplitSide == BlockSides.North && y == side - 1)
+                    {
+                        splitEdge = BlockSides.North;
+                        splitA = 3; splitB = 2; midGx = 2 * x + 1; midGy = BlockSide;
+                    }
+                    else if (innerSplitSide == BlockSides.West && x == 0)
+                    {
+                        splitEdge = BlockSides.West;
+                        splitA = 0; splitB = 3; midGx = 0; midGy = 2 * y + 1;
+                    }
+                    else if (innerSplitSide == BlockSides.East && x == side - 1)
+                    {
+                        splitEdge = BlockSides.East;
+                        splitA = 1; splitB = 2; midGx = BlockSide; midGy = 2 * y + 1;
+                    }
+
+                    Vector3 midPos = default, midNorm = default;
+                    Vector2 midUv = default;
+                    if (splitEdge != BlockSides.None)
+                    {
+                        var pA = positions[corners[splitA]];
+                        var pB = positions[corners[splitB]];
+                        midPos = new Vector3((pA.X + pB.X) * 0.5f, (pA.Y + pB.Y) * 0.5f, heights[landblock.Height[midGx * VertexDim + midGy]]);
+                        var nSum = normals[corners[splitA]] + normals[corners[splitB]];
+                        midNorm = nSum.LengthSquared() > 1e-6f ? Vector3.Normalize(nSum) : Vector3.UnitZ;
+                        midUv = (CornerUvs[splitA] + CornerUvs[splitB]) * 0.5f;
+                    }
+
+                    foreach (var triangle in triangles)
+                    {
+                        if (splitEdge != BlockSides.None)
+                            AddTriangleWithEdgeSplit(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2], splitA, splitB, midPos, midNorm, midUv);
+                        else
+                            AddTriangle(vertices, positions, normals, corners, surface, triangle[0], triangle[1], triangle[2]);
+                    }
+
+                    if (skirtSides != BlockSides.None)
+                    {
+                        if (skirtSides.HasFlag(BlockSides.South) && y == 0)
+                            AddEdgeSkirt(vertices, positions, normals, corners, surface, 0, 1, skirtDepth, splitEdge == BlockSides.South, midPos, midNorm, midUv);
+                        if (skirtSides.HasFlag(BlockSides.North) && y == side - 1)
+                            AddEdgeSkirt(vertices, positions, normals, corners, surface, 3, 2, skirtDepth, splitEdge == BlockSides.North, midPos, midNorm, midUv);
+                        if (skirtSides.HasFlag(BlockSides.West) && x == 0)
+                            AddEdgeSkirt(vertices, positions, normals, corners, surface, 0, 3, skirtDepth, splitEdge == BlockSides.West, midPos, midNorm, midUv);
+                        if (skirtSides.HasFlag(BlockSides.East) && x == side - 1)
+                            AddEdgeSkirt(vertices, positions, normals, corners, surface, 1, 2, skirtDepth, splitEdge == BlockSides.East, midPos, midNorm, midUv);
+                    }
+                }
 
             foreach (var p in positions)
             {
@@ -536,15 +615,12 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// The retail transition adjustment of a coarse block, so that its edges meet its neighbours': an edge toward a coarser block runs
-        /// straight between every other vertex, and for a block of 4x4 cells the edge toward the viewer's full-detail ring is pulled down
-        /// to hide the crack behind the nearer block (matching the retail client).
+        /// The retail transition adjustment of a coarse block, so that an edge toward a coarser block runs straight between every other vertex.
+        /// Ring-2 inner edges facing Ring-1 are geometrically split to match Ring-1's exact 9 vertices instead of using the retail pull-down hack.
         /// </summary>
-        private void Stitch(Vector3[] positions, CellLandblock landblock, int side, BlockSides stitch)
+        private static void Stitch(Vector3[] positions, int side, BlockSides stitch)
         {
             var vertexSide = side + 1;
-            var heights = region.LandDefs.LandHeightTable;
-
             for (var n = 1; n < side; n += 2)
             {
                 if (stitch.HasFlag(BlockSides.North))
@@ -555,36 +631,6 @@ namespace Mag_ACClient.Assets
                     positions[n].Z = (positions[n - 1].Z + positions[n + 1].Z) / 2;
                 if (stitch.HasFlag(BlockSides.East))
                     positions[side * vertexSide + n].Z = (positions[side * vertexSide + n - 1].Z + positions[side * vertexSide + n + 1].Z) / 2;
-            }
-
-            if (side != 4 || stitch != BlockSides.North && stitch != BlockSides.South && stitch != BlockSides.East && stitch != BlockSides.West)
-                return;
-
-            float Height(int a, int b) => heights[landblock.Height[a * VertexDim + b]];
-
-            foreach (var n in new[] { 1, 3 })
-            {
-                var g = 2 * n;
-                int vertex;
-                Func<int, float> sample;
-                switch (stitch)
-                {
-                    case BlockSides.North:
-                        (vertex, sample) = (n * vertexSide, k => Height(k, 0));
-                        break;
-                    case BlockSides.South:
-                        (vertex, sample) = (n * vertexSide + 4, k => Height(k, 8));
-                        break;
-                    case BlockSides.East:
-                        (vertex, sample) = (n, k => Height(0, k));
-                        break;
-                    default:
-                        (vertex, sample) = (4 * vertexSide + n, k => Height(8, k));
-                        break;
-                }
-                var low = 2 * sample(g - 1) - sample(g - 2);
-                var high = 2 * sample(g + 1) - sample(g + 2);
-                positions[vertex].Z = Math.Min(positions[vertex].Z, Math.Min(low, high));
             }
         }
         /// <summary>
@@ -915,16 +961,61 @@ namespace Mag_ACClient.Assets
 
             var texture = ReadTexture(tex.TexGID);
             var rgba = TextureDecoder.ToRgba(texture);
+            byte[] coarseRgba = null;
+            int coarseW = 0, coarseH = 0;
+            if (texture.Width >= 8 && texture.Height >= 8 && (texture.Width & 3) == 0 && (texture.Height & 3) == 0)
+            {
+                // Precompute a 4x4 box-averaged copy so coarse LOD blocks match mipmapped full-detail terrain tone instead of point-sampling every 4th texel.
+                coarseW = texture.Width >> 2;
+                coarseH = texture.Height >> 2;
+                coarseRgba = DownsampleBox4x4(rgba, texture.Width, texture.Height);
+            }
             lock (cacheLock)
             {
                 if (colorLayers.TryGetValue(tex.TexGID, out var existing))
                     return existing;
 
                 var layer = colors.Count;
-                colors.Add((rgba, texture.Width, texture.Height, tex.TexTiling));
+                colors.Add((rgba, texture.Width, texture.Height, coarseRgba, coarseW, coarseH, tex.TexTiling));
                 colorLayers[tex.TexGID] = layer;
                 return layer;
             }
+        }
+
+        private static byte[] DownsampleBox4x4(byte[] src, int srcW, int srcH)
+        {
+            var dstW = srcW >> 2;
+            var dstH = srcH >> 2;
+            var dst = new byte[dstW * dstH * 4];
+            var srcStride = srcW * 4;
+            for (var y = 0; y < dstH; y++)
+            {
+                var syBase = (y << 2) * srcStride;
+                var dstRow = y * dstW * 4;
+                for (var x = 0; x < dstW; x++)
+                {
+                    var sxBase = (x << 2) * 4;
+                    int r = 0, g = 0, b = 0, a = 0;
+                    for (var ky = 0; ky < 4; ky++)
+                    {
+                        var row = syBase + ky * srcStride + sxBase;
+                        for (var kx = 0; kx < 4; kx++)
+                        {
+                            var idx = row + (kx << 2);
+                            r += src[idx];
+                            g += src[idx + 1];
+                            b += src[idx + 2];
+                            a += src[idx + 3];
+                        }
+                    }
+                    var d = dstRow + (x << 2);
+                    dst[d] = (byte)((r + 8) >> 4);
+                    dst[d + 1] = (byte)((g + 8) >> 4);
+                    dst[d + 2] = (byte)((b + 8) >> 4);
+                    dst[d + 3] = (byte)((a + 8) >> 4);
+                }
+            }
+            return dst;
         }
 
         private int GetAlphaLayer(uint textureId)
@@ -969,6 +1060,68 @@ namespace Mag_ACClient.Assets
             throw new InvalidOperationException($"Surface texture {id:X8} has no texture in the dats.");
         }
 
+        private static void AddTriangleWithEdgeSplit(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int a, int b, int c, int edgeA, int edgeB, Vector3 midPos, Vector3 midNorm, Vector2 midUv)
+        {
+            if ((a == edgeA && b == edgeB) || (a == edgeB && b == edgeA))
+            {
+                AddVertex(vertices, positions, normals, corners, surface, a);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddVertex(vertices, positions, normals, corners, surface, c);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddVertex(vertices, positions, normals, corners, surface, b);
+                AddVertex(vertices, positions, normals, corners, surface, c);
+            }
+            else if ((b == edgeA && c == edgeB) || (b == edgeB && c == edgeA))
+            {
+                AddVertex(vertices, positions, normals, corners, surface, a);
+                AddVertex(vertices, positions, normals, corners, surface, b);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddVertex(vertices, positions, normals, corners, surface, a);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddVertex(vertices, positions, normals, corners, surface, c);
+            }
+            else if ((c == edgeA && a == edgeB) || (c == edgeB && a == edgeA))
+            {
+                AddVertex(vertices, positions, normals, corners, surface, a);
+                AddVertex(vertices, positions, normals, corners, surface, b);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddRawVertex(vertices, midPos, midNorm, midUv, surface.Index);
+                AddVertex(vertices, positions, normals, corners, surface, b);
+                AddVertex(vertices, positions, normals, corners, surface, c);
+            }
+            else
+                AddTriangle(vertices, positions, normals, corners, surface, a, b, c);
+        }
+
+        private static void AddEdgeSkirt(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int cornerA, int cornerB, float depth, bool hasMid, Vector3 midPos, Vector3 midNorm, Vector2 midUv)
+        {
+            var pA = positions[corners[cornerA]];
+            var nA = normals[corners[cornerA]];
+            var uvA = CornerUvs[cornerA];
+            var pB = positions[corners[cornerB]];
+            var nB = normals[corners[cornerB]];
+            var uvB = CornerUvs[cornerB];
+            if (hasMid)
+            {
+                AddSkirtQuad(vertices, pA, nA, uvA, midPos, midNorm, midUv, depth, surface.Index);
+                AddSkirtQuad(vertices, midPos, midNorm, midUv, pB, nB, uvB, depth, surface.Index);
+            }
+            else
+                AddSkirtQuad(vertices, pA, nA, uvA, pB, nB, uvB, depth, surface.Index);
+        }
+
+        private static void AddSkirtQuad(List<float> vertices, Vector3 pA, Vector3 nA, Vector2 uvA, Vector3 pB, Vector3 nB, Vector2 uvB, float depth, int surfaceIndex)
+        {
+            var lowA = new Vector3(pA.X, pA.Y, pA.Z - depth);
+            var lowB = new Vector3(pB.X, pB.Y, pB.Z - depth);
+            AddRawVertex(vertices, pA, nA, uvA, surfaceIndex);
+            AddRawVertex(vertices, pB, nB, uvB, surfaceIndex);
+            AddRawVertex(vertices, lowB, nB, uvB, surfaceIndex);
+            AddRawVertex(vertices, pA, nA, uvA, surfaceIndex);
+            AddRawVertex(vertices, lowB, nB, uvB, surfaceIndex);
+            AddRawVertex(vertices, lowA, nA, uvA, surfaceIndex);
+        }
+
         private static void AddTriangle(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int a, int b, int c)
         {
             AddVertex(vertices, positions, normals, corners, surface, a);
@@ -976,12 +1129,11 @@ namespace Mag_ACClient.Assets
             AddVertex(vertices, positions, normals, corners, surface, c);
         }
 
-        private static void AddVertex(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int corner)
-        {
-            var p = positions[corners[corner]];
-            var n = normals[corners[corner]];
-            var uv = CornerUvs[corner];
+        private static void AddVertex(List<float> vertices, Vector3[] positions, Vector3[] normals, int[] corners, CellSurface surface, int corner) =>
+            AddRawVertex(vertices, positions[corners[corner]], normals[corners[corner]], CornerUvs[corner], surface.Index);
 
+        private static void AddRawVertex(List<float> vertices, Vector3 p, Vector3 n, Vector2 uv, int surfaceIndex)
+        {
             // Retail lowers drawn terrain vertices by 0.01 m (keeping true Z for placement/physics) to prevent z-fighting with ground objects.
             vertices.Add(p.X);
             vertices.Add(p.Y);
@@ -991,6 +1143,6 @@ namespace Mag_ACClient.Assets
             vertices.Add(n.Z);
             vertices.Add(uv.X);
             vertices.Add(uv.Y);
-            vertices.Add(surface.Index);
+            vertices.Add(surfaceIndex);
         }    }
 }

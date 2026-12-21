@@ -424,7 +424,7 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x3Bu, out var pHidden))
                 target.Visible = !pHidden.ValueBool;
 
-            // Retail UIElement_ResizeBar border edge booleans: 0x2A Bottom, 0x2B Right, 0x2C Left, 0x2D Top.
+            // Retail UIElement_ResizeBar border edge booleans: 0x2A Bottom, 0x2B Left, 0x2C Right, 0x2D Top.
             byte resizeEdges = target.ResizeEdges ?? 0;
             var hasResizeEdge = false;
             if (state.Properties.TryGetValue(0x2Au, out var pEdgeB))
@@ -432,15 +432,15 @@ namespace Mag_ACClient.UI
                 hasResizeEdge = true;
                 if (pEdgeB.ValueBool) resizeEdges |= ResizeEdgeBottom; else resizeEdges &= unchecked((byte)~ResizeEdgeBottom);
             }
-            if (state.Properties.TryGetValue(0x2Bu, out var pEdgeR))
-            {
-                hasResizeEdge = true;
-                if (pEdgeR.ValueBool) resizeEdges |= ResizeEdgeRight; else resizeEdges &= unchecked((byte)~ResizeEdgeRight);
-            }
-            if (state.Properties.TryGetValue(0x2Cu, out var pEdgeL))
+            if (state.Properties.TryGetValue(0x2Bu, out var pEdgeL))
             {
                 hasResizeEdge = true;
                 if (pEdgeL.ValueBool) resizeEdges |= ResizeEdgeLeft; else resizeEdges &= unchecked((byte)~ResizeEdgeLeft);
+            }
+            if (state.Properties.TryGetValue(0x2Cu, out var pEdgeR))
+            {
+                hasResizeEdge = true;
+                if (pEdgeR.ValueBool) resizeEdges |= ResizeEdgeRight; else resizeEdges &= unchecked((byte)~ResizeEdgeRight);
             }
             if (state.Properties.TryGetValue(0x2Du, out var pEdgeT))
             {

@@ -21,7 +21,7 @@ namespace Mag_ACClient.Render
     /// </summary>
     internal sealed class WorldStreamer : IDisposable
     {
-        private const int MaxCompletedSurfaces = 8;
+        private const int MaxCompletedSurfaces = 16;
         private const int MaxSurfacePoolArrayLength = 16 * 1024 * 1024;
         private const int MaxSurfacePoolArraysPerBucket = 4;
 

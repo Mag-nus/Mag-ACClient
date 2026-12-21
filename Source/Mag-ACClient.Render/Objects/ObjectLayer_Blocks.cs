@@ -206,6 +206,8 @@ namespace Mag_ACClient.Render
             }
 
             // Stage 3: doorway portals and atomic commit into active scene dictionaries.
+            for (var i = 0; i < pending.Bucket.DynamicObjects.Count; i++)
+                RegisterSharedGfx(pending.Bucket.DynamicObjects[i], pending.BuildGfx);
             var key = (payload.BlockX, payload.BlockY);
             if (blockBuckets.Remove(key, out var oldBucket))
                 DeleteDraws(oldBucket.Draws);
@@ -696,6 +698,18 @@ namespace Mag_ACClient.Render
             foreach (var cell in indoorCellCache.Values)
                 for (var i = 0; i < cell.DynamicObjects.Count; i++)
                     CollectDynamicGfxIds(cell.DynamicObjects[i], referenced);
+            if (pendingBlockUpload != null)
+            {
+                for (var i = 0; i < pendingBlockUpload.Bucket.DynamicObjects.Count; i++)
+                    CollectDynamicGfxIds(pendingBlockUpload.Bucket.DynamicObjects[i], referenced);
+                if (pendingBlockUpload.InProgressCell != null)
+                    for (var i = 0; i < pendingBlockUpload.InProgressCell.DynamicObjects.Count; i++)
+                        CollectDynamicGfxIds(pendingBlockUpload.InProgressCell.DynamicObjects[i], referenced);
+                if (pendingBlockUpload.Buildings != null)
+                    foreach (var cell in pendingBlockUpload.Buildings.Cells.Values)
+                        for (var i = 0; i < cell.DynamicObjects.Count; i++)
+                            CollectDynamicGfxIds(cell.DynamicObjects[i], referenced);
+            }
             foreach (var bands in particleBands.Values)
                 for (var i = 0; i < bands.Length; i++)
                     if (bands[i].GfxId != 0)

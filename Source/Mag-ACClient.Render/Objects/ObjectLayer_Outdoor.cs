@@ -106,22 +106,100 @@ namespace Mag_ACClient.Render
 
         /// <summary>
         /// The sky objects drawn either before (<paramref name="after"/> = false) or after (<paramref name="after"/> = true) the landscape, without depth.
+        /// Retail GameSky::Draw(0) (0x507A50) draws before-sky pieces in DayGroup order, including child particle emitters (e.g. 0x02000714 sky aurora/nebula) before clouds.
         /// </summary>
-        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after, RenderOrigin? cameraOrigin = null)
+        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after, RenderOrigin? cameraOrigin = null, IReadOnlyDictionary<uint, List<ParticleEmitter>> beforeSkyEmitters = null)
         {
-            if (skyDraws.Count == 0)
+            if (skyDraws.Count == 0 && (after || beforeSkyEmitters == null || beforeSkyEmitters.Count == 0))
                 return;
 
             Begin(viewProjection, eye, sky, true, cameraOrigin: cameraOrigin);
             gl.Disable(EnableCap.DepthTest);
+            gl.DepthMask(false);
             // Retail GameSky::Draw keeps back-face culling enabled so dual-winding cloud meshes never double-blend.
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.Blend);
-            DrawList(skyDraws, null, after);
+            if (!after && beforeSkyEmitters != null && beforeSkyEmitters.Count > 0 && skyPieceRanges.Count > 0)
+            {
+                for (var pi = 0; pi < skyPieceRanges.Count; pi++)
+                {
+                    var (modelId, start, count) = skyPieceRanges[pi];
+                    for (var di = 0; di < count; di++)
+                        DrawOne(skyDraws[start + di], null, false);
+                    if (beforeSkyEmitters.TryGetValue(modelId, out var emitters) && emitters.Count > 0)
+                        DrawSkyParticles(emitters, eye, cameraOrigin);
+                }
+            }
+            else
+                DrawList(skyDraws, null, after);
+
+            gl.DepthMask(true);
             gl.Disable(EnableCap.Blend);
             gl.Disable(EnableCap.CullFace);
             gl.Enable(EnableCap.DepthTest);
+        }
+
+        private void DrawSkyParticles(IReadOnlyList<ParticleEmitter> emitters, Vector3 eye, RenderOrigin? cameraOrigin)
+        {
+            if (animatedBuilder == null || emitters == null || emitters.Count == 0)
+                return;
+
+            var eyePos = cameraOrigin.HasValue ? Vector3.Zero : eye;
+            var skyOrigin = cameraOrigin.HasValue ? new Vector3(0f, 0f, -cameraOrigin.Value.Local.Z) : new Vector3(eye.X, eye.Y, 0f);
+            var cellOriginLocal = cameraOrigin?.Local ?? Vector3.Zero;
+            var batch = particleBatchScratch;
+            batch.Clear();
+            for (var ei = 0; ei < emitters.Count; ei++)
+            {
+                var emitter = emitters[ei];
+                var gfxId = emitter.GfxObjId;
+                var particles = emitter.Particles;
+                if (gfxId == 0 || emitter.DegradedOut || particles.Count == 0)
+                    continue;
+
+                var bands = EnsureParticleBands(gfxId);
+                if (bands == null || bands.Length == 0)
+                    continue;
+
+                for (var pi = 0; pi < particles.Count; pi++)
+                {
+                    var p = particles[pi];
+                    if (p.CurrentTrans >= 1f)
+                        continue;
+
+                    var renderPos = p.WorldOrigin + skyOrigin;
+                    // Pass indoor: true so distant sky billboards face the viewer smoothly without outdoor 24 m landcell quantization snapping.
+                    var (band, target) = SelectDegradeBand(bands, renderPos, eyePos, p.CurrentScale, true, cellOriginLocal);
+                    if (band.GfxId == 0)
+                        continue;
+
+                    batch.Add((band.GfxId, band.Mode, false, renderPos, p.WorldOrientation, p.CurrentScale, p.CurrentTrans, target, Vector3.DistanceSquared(renderPos, eyePos)));
+                }
+            }
+
+            if (batch.Count == 0)
+                return;
+
+            batch.Sort(ParticleDistDescComparer);
+            gl.Uniform2(uUvOffsetLoc, 0f, 0f);
+            foreach (var (gfxId, mode, _, renderPos, orientation, scale, trans, target, _) in batch)
+            {
+                if (!sharedGfxDraws.TryGetValue(gfxId, out var meshDraws) || meshDraws.Count == 0)
+                    continue;
+
+                var model = BuildBillboardMatrix(renderPos, orientation, new Vector3(scale), mode, target);
+                gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
+                var alpha = Math.Clamp(1f - trans, 0f, 1f);
+                foreach (var draw in meshDraws)
+                {
+                    draw.Indoor = false;
+                    DrawOne(draw, null, null, alpha);
+                }
+            }
+
+            var identity = Matrix4x4.Identity;
+            gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
         }
 
         public void Render(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<AnimatedObject, bool> animatedFilter = null)
@@ -268,7 +346,8 @@ namespace Mag_ACClient.Render
             for (var i = 0; i < planes.Length; i++)
             {
                 var p = planes[i];
-                if (p.X * center.X + p.Y * center.Y + p.Z * center.Z + p.W < -radius)
+                var len = MathF.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z);
+                if (p.X * center.X + p.Y * center.Y + p.Z * center.Z + p.W < -radius * len)
                     return false;
             }
             return true;

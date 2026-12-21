@@ -339,7 +339,7 @@ namespace Mag_ACClient.Assets
         public Matrix4x4 GetPartWorldMatrix(int partIndex, Vector3 rootOrigin, Quaternion rootOrientation, float rootScale)
         {
             var part = resolvedParts[partIndex];
-            var effectiveScale = rootScale * Sequencer.Hooks.CurrentScale;
+            var effectiveScale = Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : rootScale;
             var (worldPos, worldRot) = GetPartWorldPose(partIndex, rootOrigin, rootOrientation, rootScale);
             var meshScale = part.DefaultScale * effectiveScale;
 
@@ -386,8 +386,8 @@ namespace Mag_ACClient.Assets
 
             var frames = Sequencer.GetCurrentFrames();
             var partFrame = frames != null && holding.PartId >= 0 && holding.PartId < frames.Count ? frames[holding.PartId] : null;
-            var effectiveScale = rootScale * Sequencer.Hooks.CurrentScale;
-            // Retail attaches HoldingLocation to the parent part's rigid animated frame (with parent ObjScale * hook scale, without DefaultScale), with unscaled holding.Frame.
+            var effectiveScale = Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : rootScale;
+            // Retail CPartArray::UpdateParts + CPhysicsObj::UpdateChild (0x512CA0): attaches unscaled holding.Frame to the parent part's rigid animated frame (with parent effective scale, without DefaultScale).
             var partOrigin = partFrame != null ? partFrame.Origin * effectiveScale : Vector3.Zero;
             var partRot = partFrame != null ? partFrame.Orientation : Quaternion.Identity;
 

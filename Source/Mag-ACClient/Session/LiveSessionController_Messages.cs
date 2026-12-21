@@ -5,6 +5,7 @@ using System.Numerics;
 
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
@@ -180,7 +181,19 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.QueryItemManaResponse:
                                 if (msg.TryReadEvent(out GameEventQueryItemManaResponse itemMana) && itemMana.ObjectId == selectedTargetId && hud != null)
-                                    hud.TargetItemManaFraction = itemMana.Success ? Math.Clamp(itemMana.Mana, 0f, 1f) : null;
+                                {
+                                    if (itemMana.Success)
+                                        hud.TargetItemManaFraction = Math.Clamp(itemMana.Mana, 0f, 1f);
+                                    else
+                                    {
+                                        hud.TargetItemManaFraction = null;
+                                        if (lastQueriedManaTargetId != 0)
+                                        {
+                                            lastQueriedManaTargetId = 0;
+                                            client.Session.SendAction(new GameActionQueryItemMana(0));
+                                        }
+                                    }
+                                }
                                 break;
                             case GameEventType.AttackerNotification:
                                 if (msg.TryReadEvent(out GameEventAttackerNotification atk))
@@ -594,6 +607,9 @@ namespace Mag_ACClient
             if (chat.Kind == ChatKind.Transient)
                 return (ChatMessageType)ChatManager.TransientNoticeChannel;
 
+            if (chat.Kind == ChatKind.Error)
+                return ResolveWeenieErrorChannel(chat.Error.Error != WeenieError.None ? (uint)chat.Error.Error : (uint)chat.Error.ErrorWithText);
+
             if (chat.Kind == ChatKind.Room)
                 return chat.RoomType switch
                 {
@@ -636,6 +652,39 @@ namespace Mag_ACClient
             ChatType.SocietyEldWeb => "Eldrytch Web",
             ChatType.SocietyRadBlo => "Radiant Blood",
             _ => "Chat"
+        };
+
+        // Retail ClientCommunicationSystem::HandleFailureEvent (CommunicationSystem.c:3012-5466):
+        // routes WeenieError / WeenieErrorWithString codes to channel 0x1A (top-center gmSpewBoxUI notice), 7 (Magic), or 0 (Broadcast).
+        private static ChatMessageType ResolveWeenieErrorChannel(uint errorCode) => errorCode switch
+        {
+            0x17 or 0x1D or 0x20 or 0x23 or 0x24 or 0x26 or 0x28 or 0x29 or 0x2A
+                or 0x36 or 0x37 or 0x38 or 0x39 or 0x3A or 0x3D or 0x3E or 0x48 or 0x49 or 0x4D
+                or 0x3EE or 0x3F1 or 0x3F7 or 0x3F8 or 0x3F9 or 0x3FA or 0x3FE or 0x3FF
+                or 0x400 or 0x401 or 0x403 or 0x404 or 0x407 or 0x408 or 0x40A or 0x40B or 0x40C
+                or 0x413 or 0x414 or 0x416 or 0x41D or 0x41E or 0x41F
+                or 0x422 or 0x423 or 0x424 or 0x425 or 0x427 or 0x428 or 0x429
+                or 0x432 or 0x433 or 0x434 or 0x435 or 0x437 or 0x438 or 0x439 or 0x43A or 0x43B or 0x43C
+                or 0x45E or 0x45F or 0x47F or 0x480 or 0x481 or 0x482
+                or 0x48E or 0x48F or 0x490 or 0x491 or 0x492 or 0x493 or 0x494 or 0x495 or 0x498 or 0x499 or 0x49A
+                or 0x4AF or 0x4B0 or 0x4B1 or 0x4B3 or 0x4B4 or 0x4B5 or 0x4B6 or 0x4B7 or 0x4BF or 0x4C0
+                or 0x4C5 or 0x4C6 or 0x4C7 or 0x4C8 or 0x4C9 or 0x4CA or 0x4CB or 0x4EB
+                or 0x4FC or 0x4FD or 0x4FE or 0x4FF or 0x500 or 0x501 or 0x505 or 0x506 or 0x50F
+                or 0x51A or 0x51F or 0x526 or 0x527 or 0x529 or 0x52A or 0x52B
+                or 0x54D or 0x550 or 0x552 or 0x553 or 0x554 or 0x555 or 0x561 or 0x584 or 0x585 or 0x586
+                => (ChatMessageType)ChatManager.TransientNoticeChannel,
+
+            0x4E or 0x4F or 0x50 or 0x51 or 0x52 or 0x53 or 0x54
+                or 0x402 or 0x43D or 0x45C or 0x45D or 0x466 or 0x474
+                or 0x49B or 0x49C or 0x49D or 0x49E or 0x49F or 0x4A0 or 0x4A1 or 0x4A2 or 0x4A3
+                or 0x4A4 or 0x4A5 or 0x4A6 or 0x4A7 or 0x4A8 or 0x4AA or 0x4AB or 0x4AC or 0x4AD or 0x4AE
+                or 0x4C4 or 0x4CC
+                or 0x4F3 or 0x4F4 or 0x4F5 or 0x4F6 or 0x4F7 or 0x4F8 or 0x4F9 or 0x4FA or 0x4FB
+                or 0x502 or 0x503 or 0x509 or 0x50A
+                or 0x587 or 0x588 or 0x589 or 0x58B or 0x58C or 0x58D or 0x58E or 0x58F or 0x590 or 0x591 or 0x592 or 0x593
+                => ChatMessageType.Magic,
+
+            _ => ChatMessageType.Broadcast
         };
 
         private bool IsIncomingChatSquelched(ChatMessage chat)

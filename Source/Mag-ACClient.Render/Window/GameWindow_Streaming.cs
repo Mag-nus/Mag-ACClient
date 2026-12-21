@@ -182,6 +182,16 @@ namespace Mag_ACClient.Render
                 blocks.Clear();
             }
 
+            if (pendingTerrainBlocks.Count > 0)
+            {
+                foreach (var pending in pendingTerrainBlocks.Values)
+                {
+                    gl.DeleteVertexArray(pending.Vao);
+                    gl.DeleteBuffer(pending.Vbo);
+                }
+                pendingTerrainBlocks.Clear();
+            }
+
             if (objectLayer != null)
             {
                 objectLayer.CancelPendingBlockUpload();
@@ -243,7 +253,9 @@ namespace Mag_ACClient.Render
                         {
                             var (lodDiv, stitch) = options.Lod ? TerrainBuilder.GetLod(x - centerX, y - centerY) : (1, BlockSides.None);
                             desiredTerrainTargets[(x, y)] = (lodDiv, stitch);
-                            if (!terrainBlocks.TryGetValue((x, y), out var existing) || existing.LodDiv != lodDiv || existing.Stitch != stitch)
+                            var matchesLive = terrainBlocks.TryGetValue((x, y), out var existing) && existing.LodDiv == lodDiv && existing.Stitch == stitch;
+                            var matchesPending = pendingTerrainBlocks.TryGetValue((x, y), out var pending) && pending.LodDiv == lodDiv && pending.Stitch == stitch;
+                            if (!matchesLive && !matchesPending)
                             {
                                 var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                 var prio = lodDiv == 1 ? distSq : 100 + distSq;
@@ -470,6 +482,12 @@ namespace Mag_ACClient.Render
             if (inPortalSpace)
                 EnqueueMissingPortalSurfaces();
 
+            // Pin active desired full-detail ring surfaces first so LRU eviction reclaims downgraded Ring-2 blocks behind the player instead of evicting live Ring-1 blocks.
+            if (fullCache != null && terrainBlocks.Count > 0)
+                foreach (var (key, target) in desiredTerrainTargets)
+                    if (target.LodDiv == 1 && terrainBlocks.TryGetValue(key, out var live) && !live.Coarse)
+                        fullCache.TouchOrCollectMissing(live.Surfaces, null);
+
             var terrainChanged = false;
             var objectChanged = false;
             var staticAnimChanged = false;
@@ -482,6 +500,39 @@ namespace Mag_ACClient.Render
                     continue;
 
                 var uploaded = UploadBlock(done.Block, done.LodDiv, done.Stitch);
+                var cache = uploaded.Coarse ? coarseCache : fullCache;
+                var allResident = true;
+                if (cache != null)
+                {
+                    missingSurfacesScratch.Clear();
+                    allResident = cache.TouchOrCollectMissing(uploaded.Surfaces, missingSurfacesScratch);
+                    if (!allResident)
+                    {
+                        var distSq = (uploaded.BlockX - streamedBlockX) * (uploaded.BlockX - streamedBlockX)
+                            + (uploaded.BlockY - streamedBlockY) * (uploaded.BlockY - streamedBlockY);
+                        var priority = uploaded.Coarse ? 150 + distSq : distSq;
+                        for (var i = 0; i < missingSurfacesScratch.Count; i++)
+                            worldStreamer.EnqueueSurface(uploaded.Coarse, missingSurfacesScratch[i], cache.Size, priority);
+                    }
+                }
+
+                // Keep any already-rendered block visible until all replacement surfaces are resident so LOD transitions never open holes in the ground.
+                if (!allResident && terrainBlocks.ContainsKey(key))
+                {
+                    if (pendingTerrainBlocks.TryGetValue(key, out var prevPending))
+                    {
+                        gl.DeleteVertexArray(prevPending.Vao);
+                        gl.DeleteBuffer(prevPending.Vbo);
+                    }
+                    pendingTerrainBlocks[key] = uploaded;
+                    continue;
+                }
+
+                if (pendingTerrainBlocks.Remove(key, out var supersededPending))
+                {
+                    gl.DeleteVertexArray(supersededPending.Vao);
+                    gl.DeleteBuffer(supersededPending.Vbo);
+                }
                 if (terrainBlocks.TryGetValue(key, out var old))
                 {
                     gl.DeleteVertexArray(old.Vao);
@@ -489,28 +540,14 @@ namespace Mag_ACClient.Render
                 }
                 terrainBlocks[key] = uploaded;
                 terrainChanged = true;
-
-                var cache = uploaded.Coarse ? coarseCache : fullCache;
-                if (cache != null)
-                {
-                    missingSurfacesScratch.Clear();
-                    if (!cache.TouchOrCollectMissing(uploaded.Surfaces, missingSurfacesScratch))
-                    {
-                        var distSq = (uploaded.BlockX - streamedBlockX) * (uploaded.BlockX - streamedBlockX)
-                            + (uploaded.BlockY - streamedBlockY) * (uploaded.BlockY - streamedBlockY);
-                        var priority = uploaded.Coarse ? 200 + distSq : 20 + distSq;
-                        for (var i = 0; i < missingSurfacesScratch.Count; i++)
-                            worldStreamer.EnqueueSurface(uploaded.Coarse, missingSurfacesScratch[i], cache.Size, priority);
-                    }
-                }
             }
 
             if (fullCache != null || coarseCache != null)
             {
                 gl.ActiveTexture(TextureUnit.Texture0);
-                // Reserve part of the frame budget for object/building uploads; in-world cap full 1024px surface uploads to 1 per frame to avoid frame spikes.
+                // Reserve part of the frame budget for object/building uploads while uploading up to 4 full surfaces per frame so Ring-1 upgrades complete swiftly at the border.
                 var hasObjWork = worldStreamer.HasCompletedObjects || (objectLayer != null && objectLayer.HasPendingBlockUpload);
-                var surfaceBudgetMs = hasObjWork ? budgetMs * 0.55 : budgetMs;
+                var surfaceBudgetMs = hasObjWork ? budgetMs * 0.65 : budgetMs;
                 var fullSurfacesThisFrame = 0;
                 while (sw.Elapsed.TotalMilliseconds < surfaceBudgetMs && worldStreamer.TryDequeueSurface(out var prepared))
                 {
@@ -530,7 +567,7 @@ namespace Mag_ACClient.Render
                     else if (!prepared.Coarse && inPortalSpace)
                         prewarmStalled = true;
 
-                    if (!inPortalSpace && fullSurfacesThisFrame >= 1)
+                    if (!inPortalSpace && fullSurfacesThisFrame >= 4)
                         break;
                 }
 
@@ -538,6 +575,53 @@ namespace Mag_ACClient.Render
                 {
                     fullCache?.Flush();
                     coarseCache?.Flush();
+                }
+            }
+
+            if (pendingTerrainBlocks.Count > 0)
+            {
+                readyPendingKeysScratch.Clear();
+                foreach (var (key, pending) in pendingTerrainBlocks)
+                {
+                    if (!desiredTerrainTargets.TryGetValue(key, out var target) || target.LodDiv != pending.LodDiv || target.Stitch != pending.Stitch)
+                    {
+                        readyPendingKeysScratch.Add(key);
+                        continue;
+                    }
+
+                    var cache = pending.Coarse ? coarseCache : fullCache;
+                    missingSurfacesScratch.Clear();
+                    if (cache == null || cache.TouchOrCollectMissing(pending.Surfaces, missingSurfacesScratch))
+                    {
+                        if (terrainBlocks.TryGetValue(key, out var old))
+                        {
+                            gl.DeleteVertexArray(old.Vao);
+                            gl.DeleteBuffer(old.Vbo);
+                        }
+                        terrainBlocks[key] = pending;
+                        readyPendingKeysScratch.Add(key);
+                        terrainChanged = true;
+                    }
+                    else
+                    {
+                        var distSq = (pending.BlockX - streamedBlockX) * (pending.BlockX - streamedBlockX)
+                            + (pending.BlockY - streamedBlockY) * (pending.BlockY - streamedBlockY);
+                        var priority = pending.Coarse ? 150 + distSq : distSq;
+                        for (var i = 0; i < missingSurfacesScratch.Count; i++)
+                            worldStreamer.EnqueueSurface(pending.Coarse, missingSurfacesScratch[i], cache.Size, priority);
+                    }
+                }
+
+                for (var i = 0; i < readyPendingKeysScratch.Count; i++)
+                {
+                    var key = readyPendingKeysScratch[i];
+                    var removed = pendingTerrainBlocks[key];
+                    pendingTerrainBlocks.Remove(key);
+                    if (!terrainBlocks.TryGetValue(key, out var active) || !ReferenceEquals(active, removed))
+                    {
+                        gl.DeleteVertexArray(removed.Vao);
+                        gl.DeleteBuffer(removed.Vbo);
+                    }
                 }
             }
 

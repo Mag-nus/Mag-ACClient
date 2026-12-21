@@ -290,7 +290,7 @@ namespace Mag_ACClient.UI
             var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, stock.UnitValue, qty, stock.IsTradeNote);
             if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
             {
-                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
             }
 
@@ -330,7 +330,7 @@ namespace Mag_ACClient.UI
             var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, item.UnitValue, item.Count, item.IsTradeNote);
             if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
             {
-                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
             }
             Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
@@ -344,7 +344,7 @@ namespace Mag_ACClient.UI
                 return;
             if (Vendor.CurrencyClassId == 0 && Vendor.GetBuyBasketTotal() > Vendor.PlayerPyreals)
             {
-                AddChatMessage("You don't have enough money.", ChatManager.GetChannelColor(ChatMessageType.Combat), ChatMessageType.System);
+                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
             }
             var batch = new List<(uint, int)>(Vendor.BuyBasket.Count);

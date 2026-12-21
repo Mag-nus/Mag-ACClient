@@ -35,6 +35,9 @@ namespace Mag_ACClient.Render
                 RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
         }
 
+        private readonly List<SkyPiece> activeSkyPiecesScratch = new List<SkyPiece>();
+        private readonly List<(PhysicsScriptRunner Runner, SkyPiece Piece)> nextWeatherScriptsScratch = new List<(PhysicsScriptRunner, SkyPiece)>();
+
         private void RebuildSkyObjects(int dayGroup, float timeOfDay)
         {
             if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
@@ -44,7 +47,8 @@ namespace Mag_ACClient.Render
                 return;
             }
 
-            var activePieces = new List<SkyPiece>();
+            var activePieces = activeSkyPiecesScratch;
+            activePieces.Clear();
             var pieceIndex = -1;
             foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay))
             {
@@ -81,17 +85,13 @@ namespace Mag_ACClient.Render
 
         private void SyncWeatherScripts(List<SkyPiece> activePieces)
         {
-            if (!options.Weather)
-            {
-                weatherScripts.Clear();
-                return;
-            }
-
-            var next = new List<(PhysicsScriptRunner Runner, SkyPiece Piece)>();
+            var next = nextWeatherScriptsScratch;
+            next.Clear();
+            // Retail GameSky::MakeObject creates non-weather before-sky scripts (e.g. 0x02000714 sky aurora) regardless of the weather toggle, and weather scripts only when Weather is enabled.
             for (var i = 0; i < activePieces.Count; i++)
             {
                 var piece = activePieces[i];
-                if (piece.DefaultScriptId == 0)
+                if (piece.DefaultScriptId == 0 || (piece.IsWeather && !options.Weather))
                     continue;
 
                 var existingIdx = weatherScripts.FindIndex(w => w.Piece.ModelId == piece.ModelId && w.Piece.DefaultScriptId == piece.DefaultScriptId);
@@ -118,7 +118,14 @@ namespace Mag_ACClient.Render
 
         private Vector3 ResolveWeatherAnchorOrigin(SkyPiece piece)
         {
+            // Before-sky non-weather scripts (e.g. 0x02000714 sky auroras) simulate in viewer-centered sky-local coordinates so IsParentLocal=0 emitters stay centered on the camera.
+            if (!piece.IsWeather && !piece.After)
+                return Vector3.Zero;
+
             var eye = followCamera != null ? followCamera.Position : position;
+            if (!piece.IsWeather)
+                return new Vector3(eye.X, eye.Y, 0f);
+
             return new Vector3(eye.X, eye.Y, piece.DropWeather ? -120f : eye.Z);
         }
 

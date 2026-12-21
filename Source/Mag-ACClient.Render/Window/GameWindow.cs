@@ -42,10 +42,10 @@ out vec2 vUv;
 flat out float vLayer;
 void main()
 {
-    // Retail lights the ground per vertex (the sun vector's length is its brightness) and fogs it per vertex, linearly over the distance to the eye.
+    // Retail lights and fogs the ground per vertex (D3DRS_FOGVERTEXMODE=LINEAR + D3DRS_RANGEFOGENABLE=1); the sun vector's length is its brightness.
     vec3 rel = aPosition + uBlockOffset;
     vLight = min(uSunColor * max(dot(aNormal, uSunVector), 0.0) + uAmbient, vec3(1.0));
-    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(rel)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
+    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(rel)) / max(uFogRange.y - uFogRange.x, 1e-4), 0.0, 1.0) : 1.0;
     vDepth = dot(rel, uForward);
     vUv = aUv;
     vLayer = aLayer;
@@ -154,6 +154,8 @@ void main()
         private int streamedBlockX = int.MinValue;
         private int streamedBlockY = int.MinValue;
         private readonly Dictionary<(int X, int Y), DrawBlock> terrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
+        private readonly Dictionary<(int X, int Y), DrawBlock> pendingTerrainBlocks = new Dictionary<(int X, int Y), DrawBlock>();
+        private readonly List<(int X, int Y)> readyPendingKeysScratch = new List<(int X, int Y)>();
         private readonly Dictionary<(int X, int Y), (int LodDiv, BlockSides Stitch)> desiredTerrainTargets = new Dictionary<(int X, int Y), (int, BlockSides)>();
         private readonly Dictionary<(int X, int Y), bool> objectBlocks = new Dictionary<(int X, int Y), bool>();
         private readonly HashSet<(int X, int Y)> desiredObjectTargets = new HashSet<(int X, int Y)>();
@@ -175,6 +177,7 @@ void main()
         private readonly List<DrawBlock> visibleBlocks = new List<DrawBlock>();
         private readonly Vector4[] frustumPlanes = new Vector4[6];
         private readonly List<ParticleEmitter> allEmittersScratch = new List<ParticleEmitter>();
+        private readonly Dictionary<uint, List<ParticleEmitter>> beforeSkyEmittersScratch = new Dictionary<uint, List<ParticleEmitter>>();
         private readonly HashSet<uint> skipBuildingCellsScratch = new HashSet<uint>();
         private readonly List<int> missingSurfacesScratch = new List<int>();
         private readonly List<(int X, int Y)> staleBlockKeysScratch = new List<(int X, int Y)>();
@@ -394,9 +397,14 @@ void main()
             worldWidth = options.Width;
             worldHeight = options.Height;
             outdoorAnimFilter = obj =>
-                !(obj.Indoor && (
-                    (viewerIndoorScene != null && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
-                    || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(obj.CellId))));
+            {
+                if (!obj.Indoor)
+                    return true;
+                if (viewerIndoorScene != null && viewerIndoorScene.Cells.ContainsKey(obj.CellId) && OverlapsViewerOutsidePortal(obj))
+                    return true;
+                return !((viewerIndoorScene != null && (obj.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(obj.CellId)))
+                    || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(obj.CellId)));
+            };
             outdoorParticleFilter = e =>
                 !(e.Indoor && (
                     (viewerIndoorScene != null && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId)))
@@ -411,6 +419,44 @@ void main()
                 return (Vector3.Transform(local.Origin, activeWeatherRotation) + activeWeatherAnchor, Quaternion.Concatenate(local.Orientation, activeWeatherRotation));
             };
             cachedRenderInlineViewport = slot => RenderInlineUiViewport(slot, inlineViewportW, inlineViewportH);
+        }
+
+        private bool OverlapsViewerOutsidePortal(AnimatedObject obj)
+        {
+            if (viewerIndoorScene == null || lastIndoorVisibility == null || lastIndoorVisibility.VisibleOutsidePortals.Count == 0 || obj.CellId == 0)
+                return false;
+
+            var scenePrefix = viewerIndoorScene.BlockPrefix;
+            Vector3 originInScene;
+            if (obj.HasLocalOrigin && (obj.CellId & 0xFFFF0000u) == scenePrefix)
+                originInScene = obj.LocalOrigin;
+            else
+            {
+                var sceneBX = (int)(scenePrefix >> 24);
+                var sceneBY = (int)(scenePrefix >> 16 & 0xFFu);
+                originInScene = obj.WorldOrigin - new Vector3(sceneBX * RenderOrigin.BlockLength, sceneBY * RenderOrigin.BlockLength, 0f);
+            }
+
+            var (center, radius) = obj.GetSelectionSphere(originInScene);
+            var testRadius = MathF.Max(1.0f, radius);
+            var radiusSq = testRadius * testRadius;
+            var portals = lastIndoorVisibility.VisibleOutsidePortals;
+            for (var i = 0; i < portals.Count; i++)
+            {
+                var (_, portal, _) = portals[i];
+                if (portal.IsCellBoundaryDummy || portal.WorldVertices == null || portal.WorldVertices.Length < 3)
+                    continue;
+
+                var signedDist = Vector3.Dot(center, portal.PlaneNormal) + portal.PlaneD;
+                if (MathF.Abs(signedDist) > testRadius)
+                    continue;
+
+                var sliceRadiusSq = MathF.Max(0f, radiusSq - signedDist * signedDist);
+                var projected = center - portal.PlaneNormal * signedDist;
+                if (PortalVisibility.IsPointWithinPolygonDistanceSq(projected, portal.WorldVertices, portal.PlaneNormal, sliceRadiusSq))
+                    return true;
+            }
+            return false;
         }
 
         public void Run()
@@ -1417,6 +1463,12 @@ void main()
                 gl.DeleteBuffer(block.Vbo);
             }
             terrainBlocks.Clear();
+            foreach (var block in pendingTerrainBlocks.Values)
+            {
+                gl.DeleteVertexArray(block.Vao);
+                gl.DeleteBuffer(block.Vbo);
+            }
+            pendingTerrainBlocks.Clear();
             blocks.Clear();
             objectLayer?.Dispose();
             uiLayer?.Dispose();
@@ -1448,12 +1500,41 @@ void main()
                 AddEmitters(allEmittersScratch, runner);
             if (options.Weather && viewerIndoorScene == null && !inPortalSpace)
                 for (var i = 0; i < weatherScripts.Count; i++)
-                    AddEmitters(allEmittersScratch, weatherScripts[i].Runner);
+                    if (weatherScripts[i].Piece.After)
+                        AddEmitters(allEmittersScratch, weatherScripts[i].Runner);
             foreach (var anim in options.AnimatedObjects)
                 CollectAnimatedEmitters(allEmittersScratch, anim);
             for (var i = 0; i < combinedStaticAnimated.Count; i++)
                 CollectAnimatedEmitters(allEmittersScratch, combinedStaticAnimated[i]);
             return allEmittersScratch.Count > 0 ? allEmittersScratch : null;
+        }
+
+        private Dictionary<uint, List<ParticleEmitter>> CollectBeforeSkyEmitters()
+        {
+            if (inPortalSpace || weatherScripts.Count == 0)
+                return null;
+
+            foreach (var list in beforeSkyEmittersScratch.Values)
+                list.Clear();
+
+            var any = false;
+            for (var i = 0; i < weatherScripts.Count; i++)
+            {
+                var (runner, piece) = weatherScripts[i];
+                if (piece.After || (piece.IsWeather && !options.Weather))
+                    continue;
+
+                if (!beforeSkyEmittersScratch.TryGetValue(piece.ModelId, out var list))
+                {
+                    list = new List<ParticleEmitter>();
+                    beforeSkyEmittersScratch[piece.ModelId] = list;
+                }
+                var before = list.Count;
+                AddEmitters(list, runner);
+                if (list.Count > before)
+                    any = true;
+            }
+            return any ? beforeSkyEmittersScratch : null;
         }
 
         private uint CreateProgram()

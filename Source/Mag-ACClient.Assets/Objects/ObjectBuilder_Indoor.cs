@@ -124,20 +124,16 @@ namespace Mag_ACClient.Assets
             if (scene.Portals.Count == 0 || cellIndices.Count == 0)
                 return null;
 
-            var loadedCells = new Dictionary<uint, EnvCell>();
-            var queue = new Queue<uint>(cellIndices);
-            while (queue.Count > 0)
+            // Retail CBldPortal::add_to_stablist / PreFetchCells only loads the portal's OtherCellId + StabList for outdoor building views
+            // so dungeon-connected huts (e.g. 0x1568 with 878 EnvCells) do not pull hundreds of underground cells into the outdoor block upload.
+            var loadedCells = new Dictionary<uint, EnvCell>(cellIndices.Count);
+            foreach (var idx in cellIndices)
             {
-                var idx = queue.Dequeue();
                 var id = blockPrefix | idx;
                 if (!DatManager.CellDat.AllFiles.ContainsKey(id))
                     continue;
 
-                var cell = DatManager.CellDat.ReadFromDat<EnvCell>(id);
-                loadedCells[idx] = cell;
-                foreach (var other in cell.VisibleCells)
-                    if (other >= 0x0100 && other < cutoff && cellIndices.Add(other))
-                        queue.Enqueue(other);
+                loadedCells[idx] = DatManager.CellDat.ReadFromDat<EnvCell>(id);
             }
 
             var cellLightsCache = new Dictionary<uint, List<PointLight>>(loadedCells.Count);

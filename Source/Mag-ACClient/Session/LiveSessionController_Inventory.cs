@@ -383,7 +383,7 @@ namespace Mag_ACClient
                 var notice = (known.Weenie.Type & ItemType.Creature) != 0
                     ? $"Approaching {known.Name}"
                     : $"Using the {known.Name}";
-                EnqueueFeedback(notice, isError: false);
+                EnqueueFeedback(notice, isError: false, notice: true, chat: false);
             }
         }
 
@@ -451,8 +451,7 @@ namespace Mag_ACClient
                         var w = obj.Weenie;
                         var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
                         hud.BeginUseTargetMode(objectId, obj.Name, icon);
-                        EnqueueFeedback($"Choose a target for the {obj.Name}", isError: false);
-                        hud.AddScreenNotice($"Select a target for {obj.Name}...", durationSeconds: 3.0);
+                        EnqueueFeedback($"Select your target before using the {obj.Name}", isError: false);
                     }
                     break;
 
@@ -549,7 +548,7 @@ namespace Mag_ACClient
                 var useLine = tgtObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
                     ? $"Using the {srcObj.Name} on {tgtObj.Name}"
                     : $"Using the {srcObj.Name} with the {tgtObj.Name}";
-                EnqueueFeedback(useLine, isError: false);
+                EnqueueFeedback(useLine, isError: false, notice: true, chat: false);
 
                 // Retail ItemHolder::TargetAcquired (0x588EF0): empty Mana Stone Retained guard & drain confirmation.
                 var isEmptyManaStone = (srcObj.Weenie.Type & ItemType.ManaStone) != 0

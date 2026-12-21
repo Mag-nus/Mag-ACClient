@@ -373,6 +373,28 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
+        /// Traverses from an outdoor doorway portal using the full viewport when the camera eye straddles the doorway threshold plane.
+        /// </summary>
+        public static bool ComputeFromStraddledOutdoorPortal(
+            IReadOnlyDictionary<uint, IndoorCellData> cells,
+            uint blockPrefix,
+            OutdoorBuildingPortal portal,
+            Vector3 eye,
+            in Matrix4x4 viewProjection,
+            PortalVisibilityResult result)
+        {
+            result.Reset();
+            if (cells == null || portal == null || !cells.ContainsKey(portal.OtherCellId))
+                return false;
+
+            var ws = GetWorkspace();
+            ws.Reset();
+            var (rootStart, rootCount) = ws.PushPolygon(FullNdcQuad);
+            TraversePortals(ws, cells, blockPrefix, portal.OtherCellId, portal.OtherPortalIndex, portal.StabCells, ScreenRect.Full, rootStart, rootCount, eye, in viewProjection, result);
+            return result.VisibleCells.Count > 0;
+        }
+
+        /// <summary>
         /// Retail CPhysicsObj/CShadowObj cross-cell shadow admission: finds adjacent indoor cells whose connecting portal opening
         /// intersects the object's bounding sphere so doorway-straddling objects render and pick seamlessly from either cell.
         /// </summary>
@@ -411,7 +433,7 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        private static bool IsPointWithinPolygonDistanceSq(Vector3 pointOnPlane, Vector3[] vertices, Vector3 planeNormal, float maxDistSq)
+        public static bool IsPointWithinPolygonDistanceSq(Vector3 pointOnPlane, Vector3[] vertices, Vector3 planeNormal, float maxDistSq)
         {
             var n = vertices.Length;
             var allNonNeg = true;

@@ -7,6 +7,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
 
@@ -324,6 +325,35 @@ namespace Mag_ACClient.Assets.Tests
             var localOutdoorDraws = builder.Build(0xA9, 0xB4, includeEnvCells: false, localToBlock: true);
             Assert.IsTrue(localOutdoorDraws.Count > 0);
             Assert.IsTrue(localOutdoorDraws[0].Vertices[0] > -500f && localOutdoorDraws[0].Vertices[0] < 700f, "localToBlock draws must be landblock-local, not ~32,500 m world coords.");
+
+            // Landblock 0x1568 has a hut connected directly to an 878-cell dungeon; outdoor building portals must only load their StabList PVS (20 cells), not the underground dungeon.
+            var dungeonHutBuildings = builder.BuildBlockBuildings(0x15, 0x68, localToBlock: true);
+            Assert.IsNotNull(dungeonHutBuildings);
+            Assert.AreEqual(6, dungeonHutBuildings.Portals.Count);
+            Assert.AreEqual(20, dungeonHutBuildings.Cells.Count);
+        }
+
+        [TestMethod]
+        public void AnimatedObject_ScaledSetupDoesNotSquarePartOrChildScale()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            const float scale = 1.5f;
+            var drudge = new AnimatedObject(0x020007DDu, 0x09000008u) { Scale = scale };
+            drudge.Update(0.016);
+
+            var (handPos, _) = drudge.GetPartWorldPose(7, Vector3.Zero, Quaternion.Identity, drudge.Scale);
+            var (childPos, _) = drudge.GetChildWorldTransform(ParentLocation.RightHand, Vector3.Zero, Quaternion.Identity, drudge.Scale);
+            Assert.IsTrue(Vector3.Distance(handPos, childPos) < 0.25f, $"Held weapon must sit at the scaled hand ({handPos}), not squared-scale ({childPos}).");
+
+            var partMat = drudge.GetPartWorldMatrix(7, Vector3.Zero, Quaternion.Identity, drudge.Scale);
+            var row0Len = new Vector3(partMat.M11, partMat.M12, partMat.M13).Length();
+            Assert.AreEqual(scale, row0Len, 1e-4f, "Part mesh scale must equal effective scale, not scale^2.");
         }
 
         private static IndoorPortalPoly MakeQuadPortal(
@@ -838,7 +868,7 @@ namespace Mag_ACClient.Assets.Tests
                 DatManager.Initialize(dats, true);
 
             var defaultTexId = CursorResolver.ResolveCursorTextureId(1u);
-            Assert.AreNotEqual(0u, defaultTexId, "Expected DidMapper 0x25000006 to resolve default cursor enum 1.");
+            Assert.AreEqual(0x06004D68u, defaultTexId, "Expected DidMapper 0x2500000F (UICURSOR) to resolve default cursor enum 1.");
             var (rgba, w, h) = CursorResolver.DecodeCursorRgba(defaultTexId);
             Assert.IsNotNull(rgba);
             Assert.IsTrue(w > 0 && h > 0 && rgba.Length == w * h * 4);

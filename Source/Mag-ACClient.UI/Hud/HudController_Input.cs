@@ -236,7 +236,7 @@ namespace Mag_ACClient.UI
                                         entry.Count--;
                                     else
                                         ClearSelectedBuyBasketItem();
-                                    AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                                 }
                             }
                             return true;
@@ -256,7 +256,7 @@ namespace Mag_ACClient.UI
                                 if (isDouble)
                                 {
                                     ClearSelectedSellBasketItem();
-                                    AddChatMessage($"Removing {entry.Name} from shopping list", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                                    AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                                 }
                             }
                             return true;
@@ -1290,6 +1290,10 @@ namespace Mag_ACClient.UI
             {
                 newW = Math.Clamp(newW - newW % 10, minW, maxW);
                 newH = Math.Clamp(newH - newH % 10, minH, maxH);
+                if ((edges & UiElement.ResizeEdgeLeft) != 0)
+                    newX = resizeStartX + resizeStartW - newW;
+                if ((edges & UiElement.ResizeEdgeTop) != 0)
+                    newY = resizeStartY + resizeStartH - newH;
             }
 
             panel.LeftEdge = 1;

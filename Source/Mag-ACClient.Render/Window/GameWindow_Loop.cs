@@ -178,11 +178,14 @@ namespace Mag_ACClient.Render
                     runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
             foreach (var (runner, placement) in indoorScripts)
                 runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
-            if (options.Weather && viewerIndoorScene == null && !inPortalSpace)
+            if (viewerIndoorScene == null && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
                 {
                     var (runner, piece) = weatherScripts[i];
+                    if (piece.IsWeather && !options.Weather)
+                        continue;
+
                     var anchor = ResolveWeatherAnchorOrigin(piece);
                     runner.Update(deltaTime, anchor, piece.Rotation, indoor: false, cellId: 0u, ResolveWeatherPartPose(anchor, piece));
                 }
@@ -418,7 +421,7 @@ namespace Mag_ACClient.Render
                     if (renderOutdoor)
                     {
                         var pSky0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, false, renderOrigin);
+                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, false, renderOrigin, CollectBeforeSkyEmitters());
                         tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky0) * freqMs;
 
                         var pTer0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -699,19 +702,25 @@ namespace Mag_ACClient.Render
                 list.Add(emitters[i]);
         }
 
-        // Six planes of the OpenGL NDC [-1, +1] view frustum (a, b, c, d with normal pointing in), from the row-vector view projection.
+        // Six normalized planes of the OpenGL NDC [-1, +1] view frustum (a, b, c, d with normal pointing in), from the row-vector view projection.
         private static void FillFrustumPlanes(Matrix4x4 m, Vector4[] planes)
         {
             var w = new Vector4(m.M14, m.M24, m.M34, m.M44);
             var x = new Vector4(m.M11, m.M21, m.M31, m.M41);
             var y = new Vector4(m.M12, m.M22, m.M32, m.M42);
             var z = new Vector4(m.M13, m.M23, m.M33, m.M43);
-            planes[0] = w + x;
-            planes[1] = w - x;
-            planes[2] = w + y;
-            planes[3] = w - y;
-            planes[4] = w + z;
-            planes[5] = w - z;
+            planes[0] = NormalizePlane(w + x);
+            planes[1] = NormalizePlane(w - x);
+            planes[2] = NormalizePlane(w + y);
+            planes[3] = NormalizePlane(w - y);
+            planes[4] = NormalizePlane(w + z);
+            planes[5] = NormalizePlane(w - z);
+        }
+
+        private static Vector4 NormalizePlane(Vector4 p)
+        {
+            var len = MathF.Sqrt(p.X * p.X + p.Y * p.Y + p.Z * p.Z);
+            return len > 1e-6f ? p / len : p;
         }
 
         private static bool InFrustum(Vector4[] planes, DrawBlock block, RenderOrigin origin)

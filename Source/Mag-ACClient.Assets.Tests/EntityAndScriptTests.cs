@@ -107,9 +107,11 @@ namespace Mag_ACClient.Assets.Tests
             var hwEmitter = new ParticleEmitter(hwInfo, nextRandom: () => 0.5);
             Assert.AreEqual(0x01000002u, hwEmitter.GfxObjId);
 
-            // Large single frame (0.35 s) at 0.1 s birthrate must emit 3 particles instead of dropping to 1.
+            // Large single frame (0.35 s) at 0.1 s birthrate must emit 3 particles with staggered birth times instead of stacking them on one timestamp.
             hwEmitter.Update(0.35, Vector3.Zero, Quaternion.Identity);
             Assert.AreEqual(3, hwEmitter.Particles.Count);
+            Assert.IsTrue(hwEmitter.Particles[0].BirthTime < hwEmitter.Particles[1].BirthTime);
+            Assert.IsTrue(hwEmitter.Particles[1].BirthTime < hwEmitter.Particles[2].BirthTime);
         }
 
         [TestMethod]
