@@ -226,6 +226,7 @@ namespace Mag_ACClient.UI
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<ClickRegion> regions = new List<ClickRegion>();
+        private readonly List<(UiRect Rect, string Tooltip)> tooltipRegions = new List<(UiRect, string)>();
         private readonly List<UiElement> retailButtons = new List<UiElement>();
         private readonly Dictionary<CharGenPage, (UiElement Tab, UiElement Page)> retailPages = new Dictionary<CharGenPage, (UiElement, UiElement)>();
         private readonly List<(CharGenAttr Attr, UiElement Row, UiElement LockBtn, UiElement Slider, UiElement ValueEl)> retailAttrRows = new List<(CharGenAttr, UiElement, UiElement, UiElement, UiElement)>();
@@ -312,6 +313,7 @@ namespace Mag_ACClient.UI
         private int summaryScrollOffset;
         private uint selectedSkillId;
         private bool appearanceClothesTab;
+        private int heldHeadgearStyle = -1;
         private AppearanceCategory activeAppearanceCategory = AppearanceCategory.Hair;
         private bool zoomedIn = true;
         private float zoomFactor = 1f;
@@ -321,6 +323,11 @@ namespace Mag_ACClient.UI
         private float dragStartHeading;
         private UiRect previewViewportRect;
         private Func<uint, UiFont> currentFontResolver;
+        private double hoverIdleSeconds;
+
+        public bool ShowTooltips { get; set; } = true;
+        public double TooltipDelay { get; set; } = 0.5;
+        public string ActiveTooltipText { get; private set; }
 
         public CharGenModel Model { get; }
         public bool RetailLayoutsLoaded { get; }
@@ -423,6 +430,13 @@ namespace Mag_ACClient.UI
             if (page == CharGenPage.Profession || page == CharGenPage.Summary)
                 Model.FitTemplateToCharacter();
 
+            if (page == CharGenPage.Appearance && !appearanceClothesTab && Model.HeadgearStyle >= 0)
+            {
+                // Retail gmCGAppearancePage::SetChoice(FACE) holds headgear and clears Model.HeadgearStyle to -1.
+                heldHeadgearStyle = Model.HeadgearStyle;
+                Model.SetHeadgearStyle(-1);
+            }
+
             if (page == CharGenPage.Summary)
             {
                 // Retail gmCGSummaryPage::Update focuses the name box and selects ID_CharGen_NamePrompt if no name has been entered.
@@ -470,11 +484,12 @@ namespace Mag_ACClient.UI
             }
 
             Model.TrySetName(formatted);
-            if (!Model.IsOlthoi && (Model.RemainingAttributeCredits > 0 || Model.RemainingSkillCredits > 0))
+            // Retail gmCharGenMainUI::DoFinish warns only on remaining attribute credits (not skill credits).
+            if (!Model.IsOlthoi && Model.RemainingAttributeCredits > 0)
             {
                 dialog.ShowConfirm(
                     "Unspent Credits",
-                    PregameController.GetRetailString(StrCharGenCreditWarning, $"You have {Model.RemainingAttributeCredits} attribute and {Model.RemainingSkillCredits} skill credits left. Continue anyway?"),
+                    PregameController.GetRetailString(StrCharGenCreditWarning, $"You have {Model.RemainingAttributeCredits} attribute credits left. Continue anyway?"),
                     SubmitCreation);
                 return;
             }
@@ -524,6 +539,34 @@ namespace Mag_ACClient.UI
                     ? targetZoom
                     : zoomFactor + MathF.Sign(targetZoom - zoomFactor) * step;
             }
+
+            if (ShowTooltips && !HasActiveModal && !showHelp)
+            {
+                hoverIdleSeconds += dt;
+                if (hoverIdleSeconds >= TooltipDelay)
+                {
+                    string tip = null;
+                    for (var i = tooltipRegions.Count - 1; i >= 0; i--)
+                        if (tooltipRegions[i].Rect.Contains(lastMouseX, lastMouseY))
+                        {
+                            tip = tooltipRegions[i].Tooltip;
+                            break;
+                        }
+                    if (tip == null && root != null)
+                    {
+                        var hit = root.HitTest(lastMouseX, lastMouseY);
+                        for (var cur = hit; cur != null; cur = cur.Parent)
+                            if (!string.IsNullOrEmpty(cur.EffectiveTooltipText))
+                            {
+                                tip = cur.EffectiveTooltipText;
+                                break;
+                            }
+                    }
+                    ActiveTooltipText = tip;
+                }
+            }
+            else
+                ActiveTooltipText = null;
         }
 
         /// <summary>

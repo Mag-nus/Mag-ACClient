@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -104,25 +105,13 @@ namespace Mag_ACClient.UI
         private const int MinRowDivisor = 0x14;
 
         private const uint CreditsTextFieldId = 0x10000390u;
+        private const uint CreditsAltTextFieldId = 0x10000392u;
         private const uint CreditsPictureFieldId = 0x10000393u;
+        private const uint CreditsAltPictureFieldId = 0x10000394u;
         private const uint CreditsTextElemPropId = 0x10000002u;
         private const uint CreditsTableDidPropId = 0x10000003u;
+        private const uint CreditsSpeedPropId = 0x10000004u;
         private const uint CreditsPicturesPropId = 0x10000005u;
-
-        private static readonly string[] CreditsIntroHeader =
-        {
-            "Mag-ACClient",
-            "Open-source client for Asheron's Call",
-            "",
-            "",
-            "ASHERON'S CALL",
-            "",
-            "Originally created by Turbine Entertainment Software",
-            "1999 - 2017"
-        };
-
-        private static readonly string CreditsDismissHint =
-            "Click anywhere or press Escape to return to Character Select.";
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<CharacterSlotInfo> sortedCharacters = new List<CharacterSlotInfo>();
@@ -142,6 +131,10 @@ namespace Mag_ACClient.UI
         private double creditsScrollOffset;
         private bool showingCredits;
         private bool creditsLoaded;
+        private bool creditsLoadedAlternate;
+        private double creditsSpeedProp = 1.0;
+        private int creditsChunkCount = 1;
+        private double creditsPixelsPerSecond = 28.0;
         private string[] creditsLines;
         private uint[] creditsPictures;
         private UiElement creditsTextFieldEl;
@@ -153,6 +146,12 @@ namespace Mag_ACClient.UI
         private int creditsDesignHeight = 600;
         private bool useCustomConnectMessage;
         private Func<uint, UiFont> currentFontResolver;
+        private double hoverIdleSeconds;
+
+        public bool ShowTooltips { get; set; } = true;
+        public double TooltipDelay { get; set; } = 0.5;
+        public string ActiveTooltipText { get; private set; }
+        public double CreditsPixelsPerSecond => creditsPixelsPerSecond;
 
         private UiElement connectMeterEl;
         private UiElement patchMeterEl;
@@ -277,7 +276,7 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Sets the Login/DataPatch DDD phase and text from retail <c>StringTable 0x23000002</c>.
         /// </summary>
-        public void SetPatchState(DataPatchPhase phase, long completedBytes = 0, long totalBytes = 0, int queuePosition = 0)
+        public void SetPatchState(DataPatchPhase phase, long completedBytes = 0, long totalBytes = 0, int queuePosition = 0, string errorDetail = null, double bytesPerSecond = 0.0)
         {
             switch (phase)
             {
@@ -302,14 +301,19 @@ namespace Mag_ACClient.UI
                     var pct = Math.Clamp((int)(lvl * 100f), 0, 100);
                     var totalKb = totalBytes > 0 ? totalBytes >> 10 : 0L;
                     PatchProgress = lvl;
-                    PatchStatusMessage = FormatPatchProgressMessage(pct, totalKb);
+                    var baseMsg = FormatPatchProgressMessage(pct, totalKb);
+                    PatchStatusMessage = bytesPerSecond > 0.0
+                        ? string.Create(CultureInfo.InvariantCulture, $"{baseMsg} ({bytesPerSecond / 1024.0:0.0} KB/s)")
+                        : baseMsg;
                     break;
                 case DataPatchPhase.Done:
                     PatchProgress = 1f;
                     PatchStatusMessage = GetRetailString(StrPatchingDone, "Patching Done!");
                     break;
                 case DataPatchPhase.Error:
-                    PatchStatusMessage = "DAT update error.";
+                    PatchStatusMessage = string.IsNullOrWhiteSpace(errorDetail)
+                        ? "DAT update error."
+                        : $"DAT update error: {errorDetail}";
                     break;
             }
         }
@@ -422,7 +426,7 @@ namespace Mag_ACClient.UI
             });
 
             creditsBtnEl = root.FindById(CharSelectCreditsBtnId);
-            RegisterButton(creditsBtnEl, ShowCredits);
+            RegisterButton(creditsBtnEl, () => ShowCredits());
 
             exitBtnEl = root.FindById(CharSelectExitBtnId);
             RegisterButton(exitBtnEl, RequestExitConfirmation);
@@ -542,7 +546,26 @@ namespace Mag_ACClient.UI
             root?.UpdateAnimations(dt);
 
             if (showingCredits)
-                creditsScrollOffset += dt * 28.0;
+                creditsScrollOffset += dt * creditsPixelsPerSecond;
+
+            if (ShowTooltips && !HasActiveModal && !showingCredits && root != null)
+            {
+                hoverIdleSeconds += dt;
+                if (hoverIdleSeconds >= TooltipDelay)
+                {
+                    var hit = root.HitTest(lastMouseX, lastMouseY);
+                    string tip = null;
+                    for (var cur = hit; cur != null; cur = cur.Parent)
+                        if (!string.IsNullOrEmpty(cur.EffectiveTooltipText))
+                        {
+                            tip = cur.EffectiveTooltipText;
+                            break;
+                        }
+                    ActiveTooltipText = tip;
+                }
+            }
+            else
+                ActiveTooltipText = null;
 
             if (Mode != PregameScreenMode.CharacterSelect)
                 return;
@@ -562,14 +585,14 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public IReadOnlyList<string> CreditsLines => EnsureCreditsLoaded();
+        public IReadOnlyList<string> CreditsLines => EnsureCreditsLoaded(alternate: false);
 
-        public void ShowCredits()
+        public void ShowCredits(bool alternate = false)
         {
             if (Mode != PregameScreenMode.CharacterSelect || HasActiveModal)
                 return;
 
-            EnsureCreditsLoaded();
+            EnsureCreditsLoaded(alternate);
             showingCredits = true;
             creditsScrollOffset = 0.0;
         }
@@ -580,16 +603,21 @@ namespace Mag_ACClient.UI
             creditsScrollOffset = 0.0;
         }
 
-        private string[] EnsureCreditsLoaded()
+        private string[] EnsureCreditsLoaded(bool alternate = false)
         {
-            if (creditsLoaded && creditsLines != null)
+            if (creditsLoaded && creditsLines != null && creditsLoadedAlternate == alternate)
                 return creditsLines;
 
             creditsLoaded = true;
-            var lines = new List<string>(CreditsIntroHeader);
+            creditsLoadedAlternate = alternate;
+            creditsSpeedProp = 1.0;
+            creditsChunkCount = 1;
+            var lines = new List<string>();
             var pics = new List<uint>();
 
             // Retail gmCreditsUI::gmCreditsUI / Initialize (0x004E70A0 / 0x004E7310): resolve layout enum 0x10000004 via DidMapper 0x2500000E (fallback 0x21000003), then read text/picture fields & ID_Credits1..N.
+            var textFieldId = alternate ? CreditsAltTextFieldId : CreditsTextFieldId;
+            var picFieldId = alternate ? CreditsAltPictureFieldId : CreditsPictureFieldId;
             var creditsLayoutId = ResolveCreditsLayoutDid();
             if (DatManager.LanguageDat != null && creditsLayoutId != 0 && DatManager.LanguageDat.AllFiles.ContainsKey(creditsLayoutId))
             {
@@ -599,7 +627,7 @@ namespace Mag_ACClient.UI
                     creditsDesignWidth = layout.DisplayWidth > 0 ? layout.DisplayWidth : 800;
                     creditsDesignHeight = layout.DisplayHeight > 0 ? layout.DisplayHeight : 600;
 
-                    if (TryFindDesc(layout, CreditsPictureFieldId, out var picDesc))
+                    if (TryFindDesc(layout, picFieldId, out var picDesc) || (alternate && TryFindDesc(layout, CreditsPictureFieldId, out picDesc)))
                     {
                         creditsPictureFieldEl = UiElement.FromElementDesc(picDesc, layout);
                         if (TryFindProperty(picDesc, layout, CreditsPicturesPropId, out var picProp)
@@ -609,9 +637,12 @@ namespace Mag_ACClient.UI
                                     pics.Add(item.ValueDataFile);
                     }
 
-                    if (TryFindDesc(layout, CreditsTextFieldId, out var textFieldDesc))
+                    if (TryFindDesc(layout, textFieldId, out var textFieldDesc) || (alternate && TryFindDesc(layout, CreditsTextFieldId, out textFieldDesc)))
                     {
                         creditsTextFieldEl = UiElement.FromElementDesc(textFieldDesc, layout);
+                        if (TryFindProperty(textFieldDesc, layout, CreditsSpeedPropId, out var speedProp) && speedProp.ValueFloat > 0.01f)
+                            creditsSpeedProp = speedProp.ValueFloat;
+
                         if (TryFindProperty(textFieldDesc, layout, CreditsTextElemPropId, out var textElemProp))
                         {
                             var textElemId = textElemProp.ValueEnum != 0 ? textElemProp.ValueEnum : (uint)textElemProp.ValueInt;
@@ -629,20 +660,20 @@ namespace Mag_ACClient.UI
                         {
                             var tableDid = tableProp.ValueDataFile != 0 ? tableProp.ValueDataFile : tableProp.ValueEnum;
                             if (tableDid != 0)
-                                AppendRetailCreditChunks(tableDid, lines);
+                                creditsChunkCount = Math.Max(1, AppendRetailCreditChunks(tableDid, lines));
                         }
                     }
                 }
             }
 
             // Fallback: scan language StringTables for ID_Credits1 if the layout didn't resolve a table DID directly.
-            if (lines.Count == CreditsIntroHeader.Length && DatManager.LanguageDat != null)
+            if (lines.Count == 0 && DatManager.LanguageDat != null)
             {
                 var id1Hash = CharGenController.ComputeRetailStringHash("ID_Credits1");
                 foreach (var fileId in DatManager.LanguageDat.AllFiles.Keys)
                     if ((fileId >> 24) == 0x23u && UiElement.ResolveStringTableText(fileId, id1Hash, null) != null)
                     {
-                        AppendRetailCreditChunks(fileId, lines);
+                        creditsChunkCount = Math.Max(1, AppendRetailCreditChunks(fileId, lines));
                         break;
                     }
             }
@@ -652,9 +683,10 @@ namespace Mag_ACClient.UI
             return creditsLines;
         }
 
-        private static void AppendRetailCreditChunks(uint tableDid, List<string> lines)
+        private static int AppendRetailCreditChunks(uint tableDid, List<string> lines)
         {
             var sb = new StringBuilder();
+            var chunks = 0;
             for (var i = 1; i <= 500; i++)
             {
                 var hash = CharGenController.ComputeRetailStringHash($"ID_Credits{i}");
@@ -662,16 +694,16 @@ namespace Mag_ACClient.UI
                 if (chunk == null)
                     break;
                 sb.Append(chunk);
+                chunks++;
             }
 
             if (sb.Length > 0)
             {
-                lines.Add(string.Empty);
-                lines.Add(string.Empty);
                 var normalized = sb.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
                 foreach (var rawLine in normalized.Split('\n'))
                     lines.Add(rawLine);
             }
+            return chunks;
         }
 
         private static uint ResolveCreditsLayoutDid()
@@ -892,6 +924,9 @@ namespace Mag_ACClient.UI
             if (showingCredits)
                 DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 
+            if (!HasActiveModal && !showingCredits && !string.IsNullOrEmpty(ActiveTooltipText))
+                HudController.DrawTooltipBox(list, ResolveFont(DefaultFontId), ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, fullClip);
+
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);
         }
@@ -955,48 +990,32 @@ namespace Mag_ACClient.UI
         {
             list.AddSolid(fullClip, new UiColor(0, 0, 0, 245), fullClip);
 
-            var lines = EnsureCreditsLoaded();
+            var lines = EnsureCreditsLoaded(creditsLoadedAlternate);
             var font = resolveFont(creditsFontId) ?? resolveFont(DefaultFontId);
             if (font == null)
                 return;
 
-            // Render retail scrolling concept-art picture column when LayoutCredits (0x21000003) defines m_pictureField.
+            // Render retail scrolling concept-art picture column once without looping (gmCreditsUI::ScrollPictures).
             if (creditsPictureFieldEl != null && creditsPictures != null && creditsPictures.Length > 0)
             {
                 creditsPictureFieldEl.Layout(fullClip, creditsDesignWidth, creditsDesignHeight);
                 var picArea = creditsPictureFieldEl.Bounds.Intersect(fullClip);
                 if (!picArea.IsEmpty)
                 {
-                    var totalPicH = 0;
-                    var picSizes = new (int W, int H)[creditsPictures.Length];
-                    for (var i = 0; i < creditsPictures.Length; i++)
+                    var y = picArea.Bottom - (int)creditsScrollOffset;
+                    for (var i = 0; i < creditsPictures.Length && y < picArea.Bottom; i++)
                     {
                         var (tw, th) = getTextureSize(creditsPictures[i]);
                         if (tw <= 0 || th <= 0)
                             (tw, th) = (picArea.Width, Math.Max(120, picArea.Width * 3 / 4));
                         var drawW = Math.Min(tw, picArea.Width);
                         var drawH = tw > 0 ? Math.Max(1, (int)MathF.Round(th * (drawW / (float)tw))) : th;
-                        picSizes[i] = (drawW, drawH);
-                        totalPicH += drawH + 1;
-                    }
-
-                    if (totalPicH > 0)
-                    {
-                        var scrollPx = (int)creditsScrollOffset % totalPicH;
-                        var y = picArea.Y + picArea.Height / 2 - scrollPx;
-                        for (var pass = 0; pass < 2 && y < picArea.Bottom; pass++)
+                        if (y + drawH > picArea.Y)
                         {
-                            for (var i = 0; i < creditsPictures.Length && y < picArea.Bottom; i++)
-                            {
-                                var (dw, dh) = picSizes[i];
-                                if (y + dh > picArea.Y)
-                                {
-                                    var px = picArea.X + Math.Max(0, (picArea.Width - dw) / 2);
-                                    list.AddImage(creditsPictures[i], new UiRect(px, y, dw, dh), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
-                                }
-                                y += dh + 1;
-                            }
+                            var px = picArea.X + Math.Max(0, (picArea.Width - drawW) / 2);
+                            list.AddImage(creditsPictures[i], new UiRect(px, y, drawW, drawH), new Vector4(0f, 0f, 1f, 1f), UiColor.White, picArea);
                         }
+                        y += drawH + 1;
                     }
                 }
             }
@@ -1007,16 +1026,15 @@ namespace Mag_ACClient.UI
                 creditsTextFieldEl.Layout(fullClip, creditsDesignWidth, creditsDesignHeight);
                 textArea = creditsTextFieldEl.Bounds.Intersect(fullClip);
                 if (textArea.Width < 120 || textArea.Height < 120)
-                    textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 68));
+                    textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 48));
             }
             else
-                textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 68));
+                textArea = new UiRect(40, 24, Math.Max(0, viewportWidth - 80), Math.Max(0, viewportHeight - 48));
 
-            var hintH = Math.Max(22, font.LineHeight + 8);
-            var textClip = new UiRect(textArea.X, textArea.Y, textArea.Width, Math.Max(0, Math.Min(textArea.Height, viewportHeight - textArea.Y - hintH - 6)));
+            var textClip = textArea;
             var lineH = Math.Max(20, font.LineHeight + 5);
-            var yCursor = textClip.Y + (int)(textClip.Height * 0.42f) - (int)creditsScrollOffset;
-            var gold = new UiColor(245, 220, 150, 255);
+            var yCursor = textClip.Bottom - (int)creditsScrollOffset;
+            var startY = yCursor;
 
             for (var i = 0; i < lines.Length; i++)
             {
@@ -1030,27 +1048,29 @@ namespace Mag_ACClient.UI
                 var (_, measuredH) = font.Measure(line, textClip.Width, oneLine: false);
                 var rowH = Math.Max(lineH, measuredH + 4);
                 if (yCursor + rowH >= textClip.Y && yCursor < textClip.Bottom)
-                {
-                    var isTitle = i == 0 || i == 4;
-                    var color = isTitle ? gold : creditsTextColor;
-                    font.EmitText(list, line, textClip.X, yCursor, textClip.Width, color, UiColor.Black, textClip, horizontalJustification: creditsHJust, oneLine: false);
-                }
+                    font.EmitText(list, line, textClip.X, yCursor, textClip.Width, creditsTextColor, UiColor.Black, textClip, horizontalJustification: creditsHJust, oneLine: false);
                 yCursor += rowH;
             }
+
+            // Retail gmCreditsUI::Initialize speed from element property 0x10000004: (contentH / chunks + fieldH) / speedProp.
+            var contentH = Math.Max(lineH, yCursor - startY);
+            if (creditsSpeedProp > 0.01)
+                creditsPixelsPerSecond = Math.Clamp((contentH / (double)Math.Max(1, creditsChunkCount) + textClip.Height) / creditsSpeedProp, 12.0, 200.0);
 
             // Auto-close once the full credits roll has scrolled past the top (retail gmCreditsUI::ScrollText).
             if (yCursor < textClip.Y - lineH)
                 HideCredits();
-
-            var hintFont = resolveFont(DefaultFontId) ?? font;
-            var hintRect = new UiRect(20, viewportHeight - hintH - 4, Math.Max(0, viewportWidth - 40), hintH);
-            hintFont.EmitText(list, CreditsDismissHint, hintRect.X, hintRect.Y + 3, hintRect.Width, new UiColor(175, 175, 185, 220), UiColor.Black, fullClip, horizontalJustification: 1u, oneLine: true);
         }
 
         public bool ContainsPoint(int x, int y) => HasActiveModal || showingCredits || reconnectBtnRect.Contains(x, y) || root?.HitTest(x, y) != null;
 
         public void HandleMouseMove(int x, int y)
         {
+            if (x != lastMouseX || y != lastMouseY)
+            {
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+            }
             lastMouseX = x;
             lastMouseY = y;
             if (HasActiveModal)
@@ -1073,6 +1093,8 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
+            hoverIdleSeconds = 0.0;
+            ActiveTooltipText = null;
             if (HasActiveModal)
                 return dialog.HandleMouseDown(x, y);
 
@@ -1160,11 +1182,7 @@ namespace Mag_ACClient.UI
 
             if (showingCredits)
             {
-                if (c == '\x1B' || c == '\r' || c == '\n' || c == ' ')
-                {
-                    HideCredits();
-                    return true;
-                }
+                HideCredits();
                 return true;
             }
 

@@ -3512,19 +3512,22 @@ namespace Mag_ACClient.UI
             font.EmitText(list, text, 8, fpsY, Math.Max(160, viewportWidth - 16), new UiColor(255, 255, 0, 255), UiColor.Black, fullClip, oneLine: true);
         }
 
-        private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip)
+        private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip) =>
+            DrawTooltipBox(list, font, ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, fullClip);
+
+        internal static void DrawTooltipBox(UiDrawList list, UiFont font, string text, int mouseX, int mouseY, int viewportW, int viewportH, UiRect fullClip)
         {
-            if (font == null || string.IsNullOrEmpty(ActiveTooltipText))
+            if (font == null || string.IsNullOrEmpty(text))
                 return;
 
             const int Pad = 6;
             const int MaxWrapWidth = 256;
-            var (measuredW, measuredH) = font.Measure(ActiveTooltipText, MaxWrapWidth, oneLine: false);
+            var (measuredW, measuredH) = font.Measure(text, MaxWrapWidth, oneLine: false);
             var tipW = Math.Min(MaxWrapWidth + Pad * 2, Math.Max(60, measuredW + Pad * 2));
             var tipH = Math.Max(font.LineHeight, measuredH) + Pad * 2;
             // Retail UIElementManager::StartTooltip offsets by (+32, +32) clamped to [0, display - size].
-            var tx = Math.Clamp(lastMouseX + 32, 0, Math.Max(0, viewportWidth - tipW));
-            var ty = Math.Clamp(lastMouseY + 32, 0, Math.Max(0, viewportHeight - tipH));
+            var tx = Math.Clamp(mouseX + 32, 0, Math.Max(0, viewportW - tipW));
+            var ty = Math.Clamp(mouseY + 32, 0, Math.Max(0, viewportH - tipH));
             var box = new UiRect(tx, ty, tipW, tipH);
 
             list.AddSolid(box, new UiColor(18, 18, 26, 238), fullClip);
@@ -3532,7 +3535,7 @@ namespace Mag_ACClient.UI
             list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), new UiColor(175, 152, 96, 255), fullClip);
             list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
             list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
-            font.EmitText(list, ActiveTooltipText, box.X + Pad, box.Y + Pad, box.Width - Pad * 2, new UiColor(248, 236, 192, 255), null, box, oneLine: false);
+            font.EmitText(list, text, box.X + Pad, box.Y + Pad, box.Width - Pad * 2, new UiColor(248, 236, 192, 255), null, box, oneLine: false);
         }
 
         private void DrawConfirmationModal(

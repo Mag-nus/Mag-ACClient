@@ -1100,5 +1100,75 @@ namespace Mag_ACClient.UI.Tests
             bookNext.Clicked?.Invoke(bookNext);
             Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[^1].Text == "The My Journal is already open to a blank page");
         }
+
+        [TestMethod]
+        public void PregameCharGenBatch5B_Tooltips_CreditWarning_Keys_Headgear_Credits_AndDataPatch()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            var cg = new CharGenController(model, targetSlot: 0, rng: new Random(123), loadRetailLayouts: true);
+            cg.Layout(800, 600);
+            var drawList = new UiDrawList();
+
+            // S1-02: CharGen Skills category headers expose retail tooltips after hover delay.
+            cg.GoToPage(CharGenPage.Skills);
+            cg.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            var skillsList = cg.FindElement(0x100003F7u);
+            Assert.IsNotNull(skillsList);
+            cg.HandleMouseMove(skillsList.Bounds.X + 20, skillsList.Bounds.Y + 10);
+            cg.Update(0.6);
+            Assert.IsFalse(string.IsNullOrEmpty(cg.ActiveTooltipText), "Hovering over Specialized Skills header must resolve retail tooltip.");
+
+            // S1-05: Face tab holds and clears Model.HeadgearStyle = -1; Clothes tab restores it.
+            model.SetHeadgearStyle(0);
+            Assert.AreEqual(0, model.HeadgearStyle);
+            cg.GoToPage(CharGenPage.Appearance);
+            Assert.AreEqual(-1, model.HeadgearStyle, "Entering Appearance Face tab must clear Model.HeadgearStyle to -1.");
+            cg.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            var clothesTab = cg.FindElement(0x100003AAu);
+            Assert.IsNotNull(clothesTab);
+            cg.HandleMouseDown(clothesTab.Bounds.X + 6, clothesTab.Bounds.Y + 6);
+            cg.HandleMouseUp();
+            Assert.AreEqual(0, model.HeadgearStyle, "Switching to Clothes tab must restore held headgear.");
+
+            // S1-04: Profession Escape opens exit confirmation even while editing an attribute; Summary Enter commits name without submitting Finish.
+            cg.GoToPage(CharGenPage.Profession);
+            cg.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            var strVal = cg.FindElement(0x100003E6u).FindById(0x100002EFu);
+            cg.HandleMouseDown(strVal.Bounds.X + 4, strVal.Bounds.Y + 4);
+            cg.HandleMouseUp();
+            cg.HandleChar('\x1B');
+            Assert.IsTrue(cg.HasActiveModal, "Escape while editing an attribute must open exit confirmation.");
+            cg.DismissModal();
+
+            // S1-03 & S1-04: Summary Enter validates/commits name without firing CreateSubmitted; RequestFinish does not warn on leftover skill credits when attribute credits are 0.
+            var submitted = false;
+            cg.CreateSubmitted = _ => submitted = true;
+            cg.GoToPage(CharGenPage.Summary);
+            model.SetRawNameDraft("Alduressa");
+            cg.HandleChar('\r');
+            Assert.IsFalse(submitted, "Summary Enter must commit name without submitting Finish.");
+            Assert.IsFalse(cg.HasActiveModal);
+            Assert.AreEqual(0, model.RemainingAttributeCredits);
+            Assert.IsTrue(model.RemainingSkillCredits >= 0);
+            cg.RequestFinish();
+            Assert.IsTrue(submitted, "Finish with 0 attribute credits must submit even if skill credits remain.");
+
+            // S1-06 & S1-07a: Credits dismisses on any key; DataPatch formats error detail and patch rate.
+            var cs = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            cs.ShowCredits();
+            Assert.IsTrue(cs.IsShowingCredits);
+            cs.HandleChar('a');
+            Assert.IsFalse(cs.IsShowingCredits, "Credits must dismiss on any key.");
+
+            var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: false);
+            login.SetPatchState(DataPatchPhase.Progress, completedBytes: 512 * 1024, totalBytes: 1024 * 1024, bytesPerSecond: 256 * 1024);
+            Assert.IsTrue(login.PatchStatusMessage.Contains("256.0 KB/s", StringComparison.Ordinal));
+            login.SetPatchState(DataPatchPhase.Error, errorDetail: "Resource 0x1 ID 0x06000001 (error 0x2)");
+            Assert.IsTrue(login.PatchStatusMessage.Contains("0x06000001", StringComparison.Ordinal));
+        }
     }
 }

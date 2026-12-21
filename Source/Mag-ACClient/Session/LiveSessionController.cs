@@ -73,6 +73,7 @@ namespace Mag_ACClient
         private string lastPregamePopupString;
         private long dddTotalBytes;
         private long dddReceivedBytes;
+        private long dddStartTicks;
         private readonly DatPatchApplier datPatchApplier = new DatPatchApplier();
         private bool dddEndSent;
         private uint lastHoveredWorldObjectId;
@@ -594,6 +595,7 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.DDD_BeginDDD:
                         dddReceivedBytes = 0;
+                        dddStartTicks = Environment.TickCount64;
                         dddEndSent = false;
                         datPatchApplier.Reset();
                         if (msg.TryRead(out GameMessageDDDBeginDDD beginDdd))
@@ -639,8 +641,10 @@ namespace Mag_ACClient
                         }
                         if (pregame != null)
                         {
+                            var elapsedSec = dddStartTicks > 0 ? Math.Max(0.001, (Environment.TickCount64 - dddStartTicks) / 1000.0) : 0.0;
+                            var rateBps = elapsedSec > 0.0 ? dddReceivedBytes / elapsedSec : 0.0;
                             pregame.SetConnectProgress(1f);
-                            pregame.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes));
+                            pregame.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes), bytesPerSecond: rateBps);
                         }
                         break;
 
@@ -656,7 +660,12 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.DDD_ErrorMessage:
                         if (pregame != null)
-                            pregame.SetPatchState(DataPatchPhase.Error);
+                        {
+                            var errDetail = msg.TryRead(out GameMessageDDDErrorMessage dddErr)
+                                ? $"Resource 0x{dddErr.ResourceType:X} ID 0x{dddErr.DataId:X8} (error 0x{dddErr.Error:X})"
+                                : null;
+                            pregame.SetPatchState(DataPatchPhase.Error, errorDetail: errDetail);
+                        }
                         break;
 
                     case GameMessageOpcode.CharacterError:

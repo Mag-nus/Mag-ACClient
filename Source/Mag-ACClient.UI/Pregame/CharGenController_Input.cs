@@ -10,6 +10,8 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
+            hoverIdleSeconds = 0.0;
+            ActiveTooltipText = null;
             if (HasActiveModal)
                 return dialog.HandleMouseDown(x, y);
 
@@ -139,6 +141,11 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseMove(int x, int y)
         {
+            if (x != lastMouseX || y != lastMouseY)
+            {
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+            }
             lastMouseX = x;
             lastMouseY = y;
             if (HasActiveModal)
@@ -255,11 +262,7 @@ namespace Mag_ACClient.UI
             // Retail gmCharGenMainUI::ListenToGlobalMessage maps Escape directly to DoExit() from any page.
             if (c == '\x1B')
             {
-                if (focusedAttrInput.HasValue)
-                {
-                    focusedAttrInput = null;
-                    return true;
-                }
+                focusedAttrInput = null;
                 RequestExitConfirmation();
                 return true;
             }
@@ -300,7 +303,15 @@ namespace Mag_ACClient.UI
             {
                 if (c == '\r' || c == '\n')
                 {
-                    RequestFinish();
+                    // Retail gmCGSummaryPage validates and commits the name on Enter instead of triggering Finish.
+                    var formatted = CharGenModel.FormatName(Model.Name);
+                    if (string.IsNullOrEmpty(formatted))
+                        ShowError("Name Required", PregameController.GetRetailString(StrCharGenNoNameWarning, "You must enter a name for this character!"));
+                    else
+                    {
+                        Model.TrySetName(formatted);
+                        summaryNameFocused = false;
+                    }
                     return true;
                 }
                 if (c == '\b')

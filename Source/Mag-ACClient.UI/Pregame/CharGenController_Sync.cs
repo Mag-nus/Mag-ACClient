@@ -152,13 +152,23 @@ namespace Mag_ACClient.UI
                     appearanceClothesTab = false;
                     activeAppearanceCategory = AppearanceCategory.Hair;
                     zoomedIn = true;
+                    if (Model.HeadgearStyle >= 0)
+                    {
+                        heldHeadgearStyle = Model.HeadgearStyle;
+                        Model.SetHeadgearStyle(-1);
+                    }
                 });
                 RegisterRetailButton(appClothesTabEl, () =>
                 {
                     appearanceClothesTab = true;
-                    // Retail gmCGAppearancePage selects Headgear (0x100003B5) by default when switching to Clothes tab.
+                    // Retail gmCGAppearancePage selects Headgear (0x100003B5) by default when switching to Clothes tab and restores held headgear.
                     activeAppearanceCategory = AppearanceCategory.Headgear;
                     zoomedIn = false;
+                    if (heldHeadgearStyle >= 0 && Model.HeadgearStyle < 0)
+                    {
+                        Model.SetHeadgearStyle(heldHeadgearStyle);
+                        heldHeadgearStyle = -1;
+                    }
                 });
                 RegisterRetailButton(appZoomInBtnEl, () => zoomedIn = true);
                 RegisterRetailButton(appZoomOutBtnEl, () => zoomedIn = false);
@@ -322,6 +332,7 @@ namespace Mag_ACClient.UI
         {
             list.Clear();
             regions.Clear();
+            tooltipRegions.Clear();
             previewViewportRect = default;
 
             var full = new UiRect(0, 0, viewportWidth, viewportHeight);
@@ -336,6 +347,8 @@ namespace Mag_ACClient.UI
                 root.EmitDraws(list, getTextureSize, Resolve, full);
                 if (showHelp)
                     DrawHelpOverlay(list, Resolve(DefaultFontId), full);
+                if (!HasActiveModal && !showHelp && !string.IsNullOrEmpty(ActiveTooltipText))
+                    HudController.DrawTooltipBox(list, Resolve(DefaultFontId), ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, full);
                 if (HasActiveModal)
                     dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
                 return;
@@ -613,6 +626,9 @@ namespace Mag_ACClient.UI
                     lastAppearanceHeritageId = Model.HeritageGroup;
                     if (Model.IsGearKnight)
                     {
+                        // Retail gmCGAppearancePage::Update randomizes Gear Knight appearance & clothing when switching to Heritage 6.
+                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: false);
+                        Model.RandomizePage(CharGenPage.Appearance, rng, clothesTab: true);
                         if (hairEl != null)
                             hairEl.Text = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head");
                         if (eyesEl != null)
@@ -800,10 +816,27 @@ namespace Mag_ACClient.UI
                     list.AddImage(SkillHeaderBgImg, rowRect, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                     font?.EmitText(list, item.HeaderTitle, rowRect.X + SX(7), textY, SX(175), UiColor.White, null, clip, oneLine: true);
                     font?.EmitText(list, "Skill Level", rowRect.X + SX(232), textY, SX(107), UiColor.White, null, clip, oneLine: true);
-                    // Retail gmCGSkillsPage::ShowSkillsText clears the info box when a section header is clicked.
+                    // Retail gmCGSkillsPage::ShowSkillsText clears the info box when a section header is clicked,
+                    // and binds ID_CharGen_*_Tooltip on each skill category header.
                     var hdrClip = rowRect.Intersect(clip);
                     if (!hdrClip.IsEmpty)
+                    {
                         regions.Add(new ClickRegion(hdrClip, () => selectedSkillId = 0));
+                        var tipKey = item.HeaderTitle switch
+                        {
+                            "Specialized Skills" => "ID_CharGen_Specialized_Tooltip",
+                            "Trained Skills" => "ID_CharGen_Trained_Tooltip",
+                            "Useable Untrained Skills" => "ID_CharGen_UseableUntrained_Tooltip",
+                            "Unuseable Untrained Skills" => "ID_CharGen_UnuseableUntrained_Tooltip",
+                            _ => null
+                        };
+                        if (tipKey != null)
+                        {
+                            var tipText = PregameController.GetRetailString(ComputeRetailStringHash(tipKey), item.HeaderTitle);
+                            if (!string.IsNullOrEmpty(tipText))
+                                tooltipRegions.Add((hdrClip, tipText));
+                        }
+                    }
                     continue;
                 }
 
