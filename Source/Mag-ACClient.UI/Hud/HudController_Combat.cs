@@ -80,10 +80,15 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            // Retail Classic Combat: releasing early finishes filling to DesiredAttackPower before firing;
-            // holding past DesiredAttackPower fires at held power and queues a slider-power repeat follow-up.
+            // Retail Classic Combat: releasing while an attack response is pending or repeating queues/switches immediately;
+            // otherwise releasing early finishes filling to DesiredAttackPower before firing.
             var desired = Math.Clamp(DesiredAttackPower, 0f, 1f);
-            if (level < desired - 0.0001f)
+            if (IsCombatAttackActiveOrRepeating?.Invoke() == true)
+            {
+                var queuedPower = Math.Clamp(Math.Max(desired, level), 0f, 1f);
+                AttackRequested?.Invoke(height, queuedPower);
+            }
+            else if (level < desired - 0.0001f)
             {
                 finishingClassicCharge = true;
                 targetClassicPower = desired;
@@ -165,7 +170,7 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public void UpdateVitae(float multiplier, int deathLevel, int characterLevel, long vitaeCpPool)
+        public void UpdateVitae(float multiplier, int deathLevel, int characterLevel, long vitaeCpPool, bool isInitialSync = false)
         {
             var prevMult = VitaeMultiplier;
             VitaeMultiplier = Math.Clamp(multiplier, 0f, 1f);
@@ -173,8 +178,8 @@ namespace Mag_ACClient.UI
             VitaePenaltyPercent = penalty;
             VitaePanelText = text;
 
-            // Retail gmVitaeUI::RecvNotice_VitaeChanged auto-opens the Vitae panel when Vitae worsens.
-            if (VitaeMultiplier < prevMult - 0.0001f && (!ShowPanelsDock || ActiveTab != HudPanelTab.Vitae))
+            // Retail gmVitaeUI::RecvNotice_VitaeChanged auto-opens the Vitae panel only on mid-session worsening, never on initial login sync.
+            if (!isInitialSync && VitaeMultiplier < prevMult - 0.0001f && (!ShowPanelsDock || ActiveTab != HudPanelTab.Vitae))
             {
                 ShowPanelsDock = true;
                 SelectTab(HudPanelTab.Vitae);

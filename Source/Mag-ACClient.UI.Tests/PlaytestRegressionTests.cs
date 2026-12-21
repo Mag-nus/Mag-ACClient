@@ -892,5 +892,50 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(chatInput);
             Assert.IsTrue(chatInput.TextScrollOffsetX > 0, "Long single-line chat input must scroll horizontally to follow caret.");
         }
+
+        [TestMethod]
+        public void CombatMagicBatch3_ClassicQueueBypass_CastUnselectedError_VitaeInitialSync_AndComponentScrollbar()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // Classic combat release while attack is active/repeating fires immediately without finishingClassicCharge delay.
+            hud.CurrentCombatMode = CombatMode.Melee;
+            hud.AdvancedCombatUi = false;
+            hud.DesiredAttackPower = 0.8f;
+            hud.IsCombatAttackActiveOrRepeating = () => true;
+            float? firedPower = null;
+            hud.AttackRequested = (_, p) => firedPower = p;
+            hud.BeginAttackCharge(AttackHeight.High);
+            hud.ReleaseAttackCharge();
+            Assert.IsTrue(firedPower.HasValue, "Releasing during active/repeating attack must fire immediately.");
+            Assert.AreEqual(0.8f, firedPower.Value, 1e-4f);
+
+            // CastSelectedSpell with no spell selected emits retail notice instead of auto-casting slot 0.
+            var castFired = false;
+            hud.SpellCastRequested = _ => castFired = true;
+            hud.CastSelectedSpell();
+            Assert.IsFalse(castFired, "Cast with nothing selected must not auto-cast.");
+            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[^1].Text == "You must select a spell to cast");
+
+            // Vitae initial login sync must NOT auto-open the Vitae dock tab.
+            hud.ShowPanelsDock = false;
+            hud.UpdateVitae(0.85f, deathLevel: 50, characterLevel: 50, vitaeCpPool: 10000, isInitialSync: true);
+            Assert.IsFalse(hud.ShowPanelsDock, "Initial login Vitae sync must not auto-open Vitae panel.");
+            Assert.AreEqual(15, hud.VitaePenaltyPercent);
+
+            // Mid-session worsening Vitae DOES auto-open Vitae panel.
+            hud.UpdateVitae(0.80f, deathLevel: 50, characterLevel: 50, vitaeCpPool: 20000, isInitialSync: false);
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Vitae, hud.ActiveTab);
+
+            // SpellComponent DualDidMapper SCID <-> WCID round-trips cleanly from EoR DATs.
+            var leadScarabWcid = SpellFormulaResolver.ScidToWcid(1u);
+            Assert.AreEqual(691u, leadScarabWcid);
+            Assert.AreEqual(1u, SpellFormulaResolver.WcidToScid(leadScarabWcid));
+        }
     }
 }

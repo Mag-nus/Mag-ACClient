@@ -191,6 +191,7 @@ namespace Mag_ACClient
                 },
                 CombatToggleRequested = ToggleCombatMode,
                 CanBeginAttackCharge = ValidateAndPrepareAttackStart,
+                IsCombatAttackActiveOrRepeating = () => client != null && (client.Combat.IsAttackInProgress || client.Combat.IsRepeating),
                 AttackRequested = ExecuteCombatAttack,
                 RepeatPowerFollowUpRequested = OnOverchargeRepeatFollowUp,
                 DesiredAttackPowerChanged = OnDesiredAttackPowerChanged,
@@ -952,7 +953,8 @@ namespace Mag_ACClient
                     var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;
                     var charLvl = client.Character.GetInt(PropertyInt.Level) ?? 1;
                     var vitaePool = client.Character.GetInt(PropertyInt.VitaeCpPool) ?? 0;
-                    hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool);
+                    hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool, isInitialSync: !vitaeInitialized);
+                    vitaeInitialized = true;
 
                     SyncCharacterSheet();
                     SyncEnchantments();

@@ -50,7 +50,8 @@ namespace Mag_ACClient.UI
         uint SpellIconId,
         ItemIconSpec ItemIcon,
         ItemType TargetType,
-        bool IsSelfTargeted);
+        bool IsSelfTargeted,
+        Usable ItemUsable = Usable.Undef);
 
     public readonly record struct HudSpellDragPayload(
         uint SpellId,

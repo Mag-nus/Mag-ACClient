@@ -58,10 +58,9 @@ namespace Mag_ACClient.Core.Tests
             await WaitForAsync(() => client.Combat.CommenceCount == 1);
             Assert.IsTrue(client.Combat.IsAttackInProgress);
 
-            // Toggling back to Peace cancels the active attack before changing combat mode.
+            // Retail SetCombatMode sends ChangeCombatMode directly without a spurious CancelAttack.
             Assert.IsNull(client.Combat.ToggleMode());
             Assert.AreEqual(CombatMode.NonCombat, client.Combat.Mode);
-            await server.ReceiveActionAsync(GameActionType.CancelAttack).WaitAsync(Timeout);
             var exitMode = await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(Timeout);
             Assert.AreEqual((uint)CombatMode.NonCombat, BitConverter.ToUInt32(exitMode.Data, 12));
 

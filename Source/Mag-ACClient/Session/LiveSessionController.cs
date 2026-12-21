@@ -110,6 +110,10 @@ namespace Mag_ACClient
         private double attackCancelTime = -1.0;
         private float lastSentAttackPower = 0.5f;
         private (AttackHeight Height, float Power)? queuedAttack;
+        private CombatMode? pendingCombatMode;
+        private AttackHeight? heldAttackHeight;
+        private bool vitaeInitialized;
+        private readonly HashSet<uint> ownedComponentWcids = new HashSet<uint>();
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
         private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice, bool Chat)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool, bool)>();
         private double lastSelectionRangeCheck;
@@ -960,6 +964,10 @@ namespace Mag_ACClient
                     hud.Journal.SaveToFile();
             }
             hud = null;
+            pendingCombatMode = null;
+            heldAttackHeight = null;
+            vitaeInitialized = false;
+            ownedComponentWcids.Clear();
             teleportAnim.Reset();
             latestAnnouncement = string.Empty;
             logoffFadePending = false;
@@ -1249,6 +1257,19 @@ namespace Mag_ACClient
                         ClearSelection(willinglyLost: false);
                 }
             }
+
+            if (pendingCombatMode is CombatMode queuedMode && IsPlayerInReadyPosition(considerAttackingReady: false))
+            {
+                pendingCombatMode = null;
+                ApplyCombatModeChange(queuedMode);
+            }
+
+            if (heldAttackHeight is AttackHeight heldHeight
+                && !client.Combat.IsAttackInProgress
+                && !hud.IsChargingAttack
+                && (client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
+                && IsPlayerInReadyPosition())
+                hud.BeginAttackCharge(heldHeight);
 
             if (hud.IsChargingAttack && !IsPlayerInReadyPosition())
             {

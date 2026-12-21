@@ -275,14 +275,7 @@ namespace Mag_ACClient
                 return;
 
             var playerIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
-            var combatStance = lastPushedStance == MotionStance.SwordCombat
-                || lastPushedStance == MotionStance.TwoHandedSwordCombat
-                || lastPushedStance == MotionStance.TwoHandedStaffCombat
-                || lastPushedStance == MotionStance.BowCombat
-                || lastPushedStance == MotionStance.CrossbowCombat
-                || lastPushedStance == MotionStance.SlingCombat
-                || lastPushedStance == MotionStance.DualWieldCombat
-                || lastPushedStance == MotionStance.HandCombat;
+            var combatStance = client.Combat.Mode is CombatMode.Melee or CombatMode.Missile;
 
             var playerFlags = client.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
             var foundId = SelectionController.ExecuteAction(
@@ -300,7 +293,11 @@ namespace Mag_ACClient
                 isFellow: id => hud?.Social.Fellows.Exists(f => f.CharacterId == id) == true);
 
             if (foundId != 0 && client.Objects.TryGet(foundId, out var known))
+            {
                 SelectTarget(foundId, known);
+                if (action is SelectionKeyAction.UseClosestUnopenedCorpse or SelectionKeyAction.UseNextUnopenedCorpse)
+                    RequestUse(foundId);
+            }
         }
 
         private Vector3 ResolveObjectOrigin(KnownObject obj)
@@ -365,6 +362,7 @@ namespace Mag_ACClient
             selectedTargetId = objectId;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
+            hud.SelectedItemWeenieClassId = known.Weenie.ClassId;
             hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
             if (targetChanged && hud.ShowExaminePanel)
                 RequestExamine(objectId);
@@ -412,6 +410,7 @@ namespace Mag_ACClient
             if (hud != null)
             {
                 hud.TargetName = string.Empty;
+                hud.SelectedItemWeenieClassId = 0;
                 hud.TargetHasHealthBar = false;
                 hud.TargetHealthFraction = 0f;
                 hud.TargetItemManaFraction = null;

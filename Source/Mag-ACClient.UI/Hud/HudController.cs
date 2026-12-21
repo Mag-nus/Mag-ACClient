@@ -268,6 +268,7 @@ namespace Mag_ACClient.UI
         private const uint SpellbookScrollId = 0x10000296u;
         private const uint SpellbookDeleteBtnId = 0x100002A5u;
         private const uint SpellComponentListId = 0x10000464u;
+        private const uint SpellComponentScrollId = 0x10000465u;
 
         // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
         private const uint SkillGroupHeaderTexId = 0x06000F90u;
@@ -817,6 +818,7 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<HudPanelTab, UiElement> toolbarTabButtons = new Dictionary<HudPanelTab, UiElement>();
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
         private UiElement spellComponentListEl;
+        private UiElement spellComponentScrollEl;
 
         private UiElement spellcastingBackgroundEl;
         private UiElement spellcastingCaptionEl;
@@ -1400,6 +1402,8 @@ namespace Mag_ACClient.UI
         public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
         public Func<bool> CanBeginAttackCharge { get; set; }
+        public Func<bool> IsCombatAttackActiveOrRepeating { get; set; }
+        public uint SelectedItemWeenieClassId { get; set; }
         public Action<AttackHeight, float> AttackRequested { get; set; }
         public Action<AttackHeight, float> RepeatPowerFollowUpRequested { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
@@ -1967,6 +1971,9 @@ namespace Mag_ACClient.UI
                             spellComponentListEl.CustomDraw = DrawSpellComponentsList;
                             spellComponentListEl.Scrolled = (_, delta) => ScrollSpellComponents(delta);
                         }
+                        spellComponentScrollEl = magicPage.FindById(SpellComponentScrollId);
+                        if (spellComponentScrollEl != null)
+                            BindScrollbarArrows(spellComponentScrollEl, () => ScrollSpellComponents(1), () => ScrollSpellComponents(-1));
                     }
 
                     mapPanel = body.FindById(PanelsMapSlotId);

@@ -275,7 +275,6 @@ namespace Mag_ACClient.Core
             if (newMode != CombatMode.NonCombat && newMode != CombatMode.Melee && newMode != CombatMode.Missile && newMode != CombatMode.Magic)
                 throw new ArgumentOutOfRangeException(nameof(newMode));
 
-            bool cancelActive;
             lock (gate)
             {
                 if (newMode == mode)
@@ -287,13 +286,9 @@ namespace Mag_ACClient.Core
                 if (session.IsTeleporting)
                     return "You can't enter combat mode while in portal space";
 
-                cancelActive = pending != null || repeating;
                 repeating = false;
                 mode = newMode;
             }
-
-            if (cancelActive)
-                session.SendAction(new GameActionCancelAttack());
 
             session.SendAction(new GameActionChangeCombatMode(newMode));
             return null;

@@ -316,32 +316,17 @@ namespace Mag_ACClient.UI
                         return true;
                     }
 
-                    foreach (var (rowRect, minusRect, desiredRect, plusRect, wcid, desired, sampleObjectId) in visibleComponentRows)
+                    foreach (var (rowRect, _, desiredRect, _, wcid, desired, sampleObjectId) in visibleComponentRows)
                     {
                         if (!rowRect.Contains(x, y))
                             continue;
 
-                        var step = ShiftHeld ? 1 : 10;
                         if (desiredRect.Contains(x, y))
                         {
                             FocusComponentKeepEntry(wcid, desired);
                             return true;
                         }
                         BlurTextInputs();
-                        if (minusRect.Contains(x, y))
-                        {
-                            var next = Math.Max(0, desired - step);
-                            UpdateLocalComponentDesired(wcid, next);
-                            DesiredComponentLevelChanged?.Invoke(wcid, (uint)next);
-                            return true;
-                        }
-                        if (plusRect.Contains(x, y))
-                        {
-                            var next = Math.Min(5000, desired + step);
-                            UpdateLocalComponentDesired(wcid, next);
-                            DesiredComponentLevelChanged?.Invoke(wcid, (uint)next);
-                            return true;
-                        }
                         if (sampleObjectId != 0)
                             ComponentRowClicked?.Invoke(sampleObjectId);
                         return true;

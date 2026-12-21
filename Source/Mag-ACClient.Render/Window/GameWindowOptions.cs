@@ -33,7 +33,10 @@ namespace Mag_ACClient.Render
         NextPlayer,
         PreviousPlayer,
         PreviousSelection,
-        ClosestUnopenedCorpse
+        ClosestUnopenedCorpse,
+        NextUnopenedCorpse,
+        UseClosestUnopenedCorpse,
+        UseNextUnopenedCorpse
     }
 
     public sealed class GameWindowOptions

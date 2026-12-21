@@ -18,6 +18,55 @@ namespace Mag_ACClient.Assets
         public const ItemType RedirectableItemTarget = (ItemType)0x00008107u;
         public const ItemType PortalMagicTarget = (ItemType)0x10010000u;
         public const uint PrismaticTaperComponentId = 0xBCu;
+        public const uint SpellComponentDidMapperId = 0x27000002u;
+
+        private static Dictionary<uint, uint> cachedScidToWcid;
+        private static Dictionary<uint, uint> cachedWcidToScid;
+        private static bool componentDidMapLoaded;
+
+        /// <summary>
+        /// Retail SpellComponentTable::SCIDtoWCID via DualDidMapper 0x27000002.
+        /// </summary>
+        public static uint ScidToWcid(uint scid)
+        {
+            if (scid == 0)
+                return 0;
+            EnsureComponentDidMapLoaded();
+            return cachedScidToWcid != null && cachedScidToWcid.TryGetValue(scid, out var wcid) ? wcid : 0;
+        }
+
+        /// <summary>
+        /// Retail SpellComponentTable::WCIDtoSCID via DualDidMapper 0x27000002.
+        /// </summary>
+        public static uint WcidToScid(uint wcid)
+        {
+            if (wcid == 0)
+                return 0;
+            EnsureComponentDidMapLoaded();
+            return cachedWcidToScid != null && cachedWcidToScid.TryGetValue(wcid, out var scid) ? scid : 0;
+        }
+
+        private static void EnsureComponentDidMapLoaded()
+        {
+            if (componentDidMapLoaded)
+                return;
+            var portal = ACE.DatLoader.DatManager.PortalDat;
+            if (portal == null || !portal.AllFiles.ContainsKey(SpellComponentDidMapperId))
+                return;
+            componentDidMapLoaded = true;
+            var map = portal.ReadFromDat<DualDidMapper>(SpellComponentDidMapperId);
+            if (map?.ClientEnumToID == null || map.ClientEnumToID.Count == 0)
+                return;
+            cachedScidToWcid = new Dictionary<uint, uint>(map.ClientEnumToID.Count);
+            cachedWcidToScid = new Dictionary<uint, uint>(map.ClientEnumToID.Count);
+            foreach (var (scid, wcid) in map.ClientEnumToID)
+            {
+                if (scid == 0 || wcid == 0)
+                    continue;
+                cachedScidToWcid[scid] = wcid;
+                cachedWcidToScid.TryAdd(wcid, scid);
+            }
+        }
 
         /// <summary>
         /// Retail CSpellBase::InqScarabOnlyFormula (0x00597050): keeps only scarab components and appends 1..4 prismatic tapers (0xBC)

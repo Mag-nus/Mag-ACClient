@@ -181,16 +181,13 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var spellId = SelectedSpellBarSpellId;
-            if (spellId == 0)
+            if (SelectedSpellBarSpellId == 0)
             {
-                var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
-                if (drawable.Count > 0)
-                    spellId = SelectedSpellBarSpellId = drawable[0];
+                AddChatMessage("You must select a spell to cast", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return;
             }
 
-            if (spellId != 0)
-                SpellCastRequested?.Invoke(spellId);
+            SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
         }
 
         public void CastSpellBarQuickSlot(int slotIndex)
@@ -781,12 +778,24 @@ namespace Mag_ACClient.UI
 
             if (flat.Count == 0)
             {
+                if (spellComponentScrollEl != null)
+                    spellComponentScrollEl.Visible = false;
                 font.EmitText(list, "No spell components carried.", el.Bounds.X + 6, el.Bounds.Y + 6, Math.Max(0, el.Bounds.Width - 12), new UiColor(195, 195, 195, 230), UiColor.Black, clip, oneLine: true);
                 return;
             }
 
-            var start = Math.Clamp(componentScrollOffset, 0, Math.Max(0, flat.Count - 1));
             const int RowH = 22;
+            var visibleRows = Math.Max(1, (el.Bounds.Height - 2) / RowH);
+            var maxScroll = Math.Max(0, flat.Count - visibleRows);
+            componentScrollOffset = Math.Clamp(componentScrollOffset, 0, maxScroll);
+            if (spellComponentScrollEl != null)
+            {
+                spellComponentScrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(spellComponentScrollEl, componentScrollOffset, maxScroll, visibleRows);
+            }
+
+            var start = componentScrollOffset;
             var y = el.Bounds.Y + 2;
             for (var i = start; i < flat.Count; i++)
             {
@@ -803,16 +812,17 @@ namespace Mag_ACClient.UI
                 else
                 {
                     var comp = item.Comp;
-                    if (comp.SampleObjectId != 0 && comp.SampleObjectId == selectedItemObjectId)
+                    var isSelected = (comp.SampleObjectId != 0 && comp.SampleObjectId == selectedItemObjectId)
+                        || (SelectedItemWeenieClassId != 0 && comp.WeenieClassId == SelectedItemWeenieClassId);
+                    if (isSelected)
                         list.AddSolid(rowRect, new UiColor(72, 62, 34, 210), clip);
                     var iconId = ResolveIcon(comp.Icon);
                     if (iconId != 0)
                         list.AddImage(iconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
-                    var plusRect = new UiRect(rowRect.Right - 16, y + 2, 14, RowH - 4);
-                    var desiredX = plusRect.X - 36;
-                    var minusRect = new UiRect(desiredX - 16, y + 2, 14, RowH - 4);
-                    var ownedX = minusRect.X - 36;
+                    // Retail gmSpellComponentUI uses an inline numeric keep-count editbox (0x1000046B) without +/- buttons.
+                    var desiredRect = new UiRect(rowRect.Right - 42, y + 1, 40, RowH - 2);
+                    var ownedX = desiredRect.X - 38;
                     var nameW = Math.Max(20, ownedX - (rowRect.X + 26) - 4);
 
                     font.EmitText(list, comp.Name, rowRect.X + 26, y + 3, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
@@ -820,26 +830,19 @@ namespace Mag_ACClient.UI
                     var ownedColor = lowStock ? new UiColor(255, 130, 120, 255) : new UiColor(180, 235, 180, 255);
                     font.EmitText(list, comp.OwnedCount.ToString(), ownedX, y + 3, 34, ownedColor, UiColor.Black, clip, oneLine: true);
 
-                    list.AddSolid(minusRect, new UiColor(48, 44, 38, 220), clip);
-                    font.EmitText(list, "-", minusRect.X + 4, minusRect.Y, minusRect.Width, UiColor.White, null, clip, oneLine: true);
-                    var desiredRect = new UiRect(desiredX, y + 1, 34, RowH - 2);
                     var editingThis = componentKeepFocusedWcid == comp.WeenieClassId;
-                    if (editingThis)
-                    {
-                        list.AddSolid(desiredRect, new UiColor(26, 22, 16, 240), clip);
-                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, desiredRect.Width, 1), new UiColor(220, 196, 108, 255), clip);
-                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), new UiColor(220, 196, 108, 255), clip);
-                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), new UiColor(220, 196, 108, 255), clip);
-                        list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), new UiColor(220, 196, 108, 255), clip);
-                    }
+                    var borderColor = editingThis ? new UiColor(220, 196, 108, 255) : new UiColor(110, 98, 70, 200);
+                    list.AddSolid(desiredRect, new UiColor(26, 22, 16, editingThis ? (byte)240 : (byte)185), clip);
+                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, desiredRect.Width, 1), borderColor, clip);
+                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), borderColor, clip);
+                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
+                    list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
                     var desiredText = editingThis ? componentKeepEditText + "|" : comp.DesiredCount.ToString();
-                    font.EmitText(list, desiredText, desiredRect.X + 2, y + 3, desiredRect.Width - 4, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
-                    list.AddSolid(plusRect, new UiColor(48, 44, 38, 220), clip);
-                    font.EmitText(list, "+", plusRect.X + 3, plusRect.Y, plusRect.Width, UiColor.White, null, clip, oneLine: true);
+                    font.EmitText(list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
 
                     var clippedRow = rowRect.Intersect(clip);
                     if (!clippedRow.IsEmpty)
-                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), desiredRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
+                        visibleComponentRows.Add((clippedRow, default, desiredRect.Intersect(clip), default, comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
                 }
                 y += RowH;
             }

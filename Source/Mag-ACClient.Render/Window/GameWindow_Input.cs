@@ -587,6 +587,18 @@ namespace Mag_ACClient.Render
                     if (!inPortalSpace)
                         options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestUnopenedCorpse);
                     return true;
+                case "SelectNextCorpse":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.NextUnopenedCorpse);
+                    return true;
+                case "UseClosestCorpse":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.UseClosestUnopenedCorpse);
+                    return true;
+                case "UseNextCorpse":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.UseNextUnopenedCorpse);
+                    return true;
                 case "SelectNextFellow":
                     if (!inPortalSpace)
                         options.OnSelectFellow?.Invoke(true);

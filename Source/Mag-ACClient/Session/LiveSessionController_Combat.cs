@@ -9,6 +9,7 @@ using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient
@@ -19,30 +20,42 @@ namespace Mag_ACClient
         {
             var desired = client.Character.GetDesiredComponents();
             var ownedByWcid = new Dictionary<uint, (string Name, ItemIconSpec Icon, int Count, uint SampleId)>();
+            ownedComponentWcids.Clear();
 
-            void ScanContainer(IReadOnlyList<KnownObject> items)
+            // Retail ComponentTracker scans all owned containers recursively (including nested packs).
+            var visitedContainers = new HashSet<uint>();
+            var queue = new Queue<uint>();
+            if (playerId != 0 && visitedContainers.Add(playerId))
+                queue.Enqueue(playerId);
+
+            while (queue.Count > 0)
             {
-                foreach (var obj in items)
+                var containerId = queue.Dequeue();
+                foreach (var obj in client.Objects.GetContainerItems(containerId))
                 {
-                    if ((obj.Weenie.Type & ItemType.SpellComponents) == 0)
-                        continue;
-
-                    var wcid = obj.Weenie.ClassId;
-                    var stack = Math.Max(1, (int)obj.StackSize);
-                    if (ownedByWcid.TryGetValue(wcid, out var cur))
-                        ownedByWcid[wcid] = (cur.Name, cur.Icon, cur.Count + stack, cur.SampleId);
-                    else
+                    if ((obj.Weenie.Type & ItemType.SpellComponents) != 0)
                     {
-                        var w = obj.Weenie;
-                        var icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
-                        ownedByWcid[wcid] = (w.Name ?? $"Component {wcid}", icon, stack, obj.Id);
+                        var wcid = obj.Weenie.ClassId;
+                        ownedComponentWcids.Add(wcid);
+                        var stack = Math.Max(1, (int)obj.StackSize);
+                        if (ownedByWcid.TryGetValue(wcid, out var cur))
+                            ownedByWcid[wcid] = (cur.Name, cur.Icon, cur.Count + stack, cur.SampleId);
+                        else
+                        {
+                            var w = obj.Weenie;
+                            var icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
+                            ownedByWcid[wcid] = (w.Name ?? $"Component {wcid}", icon, stack, obj.Id);
+                        }
                     }
-                }
-            }
 
-            ScanContainer(client.Objects.GetContainerItems(playerId));
-            foreach (var pack in client.Objects.GetSubContainers(playerId))
-                ScanContainer(client.Objects.GetContainerItems(pack.Id));
+                    if (ObjectTable.IsContainerObject(obj) && visitedContainers.Add(obj.Id))
+                        queue.Enqueue(obj.Id);
+                }
+
+                foreach (var sub in client.Objects.GetSubContainers(containerId))
+                    if (visitedContainers.Add(sub.Id))
+                        queue.Enqueue(sub.Id);
+            }
 
             var compEntries = new List<SpellComponentEntry>(ownedByWcid.Count);
             foreach (var (wcid, info) in ownedByWcid)
@@ -51,7 +64,7 @@ namespace Mag_ACClient
                 {
                     WeenieClassId = wcid,
                     Name = info.Name,
-                    Category = ClassifyComponentCategory(info.Name),
+                    Category = ClassifyComponentCategory(wcid, info.Name),
                     Icon = info.Icon,
                     OwnedCount = info.Count,
                     DesiredCount = (int)desired.GetValueOrDefault(wcid),
@@ -74,6 +87,10 @@ namespace Mag_ACClient
                         continue;
 
                     var w = item.Weenie;
+                    var itemUsable = w.Usable ?? Usable.Undef;
+                    var endowSelf = itemUsable != Usable.Undef
+                        ? !UsableRequiresExternalTarget(itemUsable)
+                        : (endowSpell.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0;
                     endowment = new HudEndowmentInfo(
                         item.Id,
                         w.Name ?? "Caster",
@@ -82,7 +99,8 @@ namespace Mag_ACClient
                         endowSpell.Icon,
                         new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                         SpellFormulaResolver.GetSpellTargetType(endowSpell),
-                        (endowSpell.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0);
+                        endowSelf,
+                        itemUsable);
                     break;
                 }
             }
@@ -136,17 +154,22 @@ namespace Mag_ACClient
             hud.SetActiveEnchantments(active);
         }
 
-        private static uint ClassifyComponentCategory(string name)
+        private static uint ClassifyComponentCategory(uint wcid, string name)
         {
-            if (string.IsNullOrEmpty(name))
-                return 3;
-
             var table = DatManager.PortalDat?.SpellComponentsTable;
             if (table != null)
-                foreach (var comp in table.SpellComponents.Values)
-                    if (string.Equals(comp.Name, name, StringComparison.OrdinalIgnoreCase))
-                        return comp.Category < 7 ? comp.Category : 3u;
+            {
+                var scid = SpellFormulaResolver.WcidToScid(wcid);
+                if (scid != 0 && table.SpellComponents.TryGetValue(scid, out var byScid))
+                    return byScid.Category < 7 ? byScid.Category : 3u;
+                if (!string.IsNullOrEmpty(name))
+                    foreach (var comp in table.SpellComponents.Values)
+                        if (string.Equals(comp.Name, name, StringComparison.OrdinalIgnoreCase))
+                            return comp.Category < 7 ? comp.Category : 3u;
+            }
 
+            if (string.IsNullOrEmpty(name))
+                return 3;
             if (name.Contains("Scarab", StringComparison.OrdinalIgnoreCase))
                 return 0;
             if (name.Contains("Taper", StringComparison.OrdinalIgnoreCase))
@@ -163,6 +186,7 @@ namespace Mag_ACClient
             if (mode == CombatMode.NonCombat)
             {
                 queuedAttack = null;
+                heldAttackHeight = null;
                 attackCancelTime = -1.0;
                 lastAttackTargetId = 0;
                 client?.Combat.AbandonAttack();
@@ -186,7 +210,34 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            var error = client.Combat.ToggleMode();
+            var targetMode = client.Combat.Mode != CombatMode.NonCombat
+                ? CombatMode.NonCombat
+                : client.Combat.GetDefaultMode();
+            if (client.Combat.Mode == CombatMode.NonCombat && targetMode == CombatMode.NonCombat)
+            {
+                var err = client.Combat.ToggleMode();
+                if (!string.IsNullOrEmpty(err))
+                    EnqueueFeedback(err);
+                return;
+            }
+
+            // Retail ClientCombatSystem::SetCombatMode defers player-requested switches while !PlayerInReadyPosition(false).
+            if (!IsPlayerInReadyPosition(considerAttackingReady: false))
+            {
+                pendingCombatMode = targetMode;
+                return;
+            }
+
+            pendingCombatMode = null;
+            ApplyCombatModeChange(targetMode);
+        }
+
+        private void ApplyCombatModeChange(CombatMode targetMode)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var error = client.Combat.SetMode(targetMode);
             if (!string.IsNullOrEmpty(error))
             {
                 EnqueueFeedback(error);
@@ -226,8 +277,8 @@ namespace Mag_ACClient
             return true;
         }
 
-        private bool IsPlayerInReadyPosition() =>
-            client == null || !client.Motion.IsAvailable || client.Motion.IsPlayerInReadyPosition(client.Combat.Mode);
+        private bool IsPlayerInReadyPosition(bool considerAttackingReady = true) =>
+            client == null || !client.Motion.IsAvailable || client.Motion.IsPlayerInReadyPosition(client.Combat.Mode, considerAttackingReady);
 
         private bool ValidateAndPrepareAttackStart()
         {
@@ -238,7 +289,8 @@ namespace Mag_ACClient
             if (mode != CombatMode.Melee && mode != CombatMode.Missile)
                 return false;
 
-            if (!IsValidCombatTarget(selectedTargetId))
+            // Retail StartAttackRequest allows pre-charging <PBAR> without a target in Advanced Combat, deferring validation to release.
+            if (hud?.AdvancedCombatUi != true && !IsValidCombatTarget(selectedTargetId))
             {
                 EnqueueFeedback("You must select a valid combat target before attacking");
                 return false;
@@ -258,9 +310,16 @@ namespace Mag_ACClient
                 return;
 
             if (pressed)
+            {
+                heldAttackHeight = height;
                 hud.BeginAttackCharge(height);
+            }
             else
+            {
+                if (heldAttackHeight == height)
+                    heldAttackHeight = null;
                 hud.ReleaseAttackCharge();
+            }
         }
 
         private void ExecuteCombatAttack(AttackHeight height, float power)
@@ -353,16 +412,19 @@ namespace Mag_ACClient
         private KnownObject ResolveLastAttackerObject()
         {
             var attackerId = client?.Character.GetInstanceId(PropertyInstanceId.CurrentAttacker) ?? 0u;
-            if (attackerId == 0)
-                attackerId = lastAttackerId;
-            if (attackerId != 0
-                && attackerId != client.Objects.PlayerId
-                && client.Objects.TryGet(attackerId, out var byId)
-                && byId.Position.IsInWorld
-                && byId.ContainerId == 0)
-                return byId;
-
-            return !string.IsNullOrEmpty(lastAttackerName) ? FindObjectByName(lastAttackerName) : null;
+            if (attackerId == 0 || attackerId == client.Objects.PlayerId)
+                return null;
+            if (!client.Objects.TryGet(attackerId, out var byId) || !byId.Position.IsInWorld || byId.ContainerId != 0)
+                return null;
+            if (!bridge.TryGetVisual(attackerId, out var vis) || vis.NoDraw)
+                return null;
+            if (playerBodyInitialized)
+            {
+                var playerIndoor = DatWorldCollision.IsIndoor(playerBody.CellId);
+                if (!SelectionController.IsWithinSelectionRange(playerBody.WorldOrigin, ResolveObjectOrigin(byId), playerIndoor))
+                    return null;
+            }
+            return byId;
         }
 
         private void NotifyEnchantmentExpired(uint rawSpellId)
@@ -406,6 +468,17 @@ namespace Mag_ACClient
             return false;
         }
 
+        private static bool UsableRequiresExternalTarget(Usable usable)
+        {
+            var targetBits = (Usable)((uint)usable >> 16);
+            return (targetBits & (Usable.Wielded | Usable.Contained | Usable.Viewed | Usable.Remote)) != 0;
+        }
+
+        private static bool EndowmentRequiresTarget(HudEndowmentInfo endow) =>
+            endow.ItemUsable != Usable.Undef
+                ? UsableRequiresExternalTarget(endow.ItemUsable)
+                : !endow.IsSelfTargeted && endow.TargetType != ItemType.None;
+
         private void SyncSelectedSpellTargetCompatibility()
         {
             if (hud == null || client == null)
@@ -413,7 +486,30 @@ namespace Mag_ACClient
 
             ItemType targetType = ItemType.None;
             if (hud.EndowmentSelected && hud.CurrentEndowment is HudEndowmentInfo endow)
-                targetType = endow.IsSelfTargeted ? ItemType.None : endow.TargetType;
+            {
+                // Retail gmSpellcastingUI drives endowment targeting from the wielded caster's Usable flags.
+                var needsTarget = EndowmentRequiresTarget(endow);
+                hud.SelectedSpellRequiresTarget = needsTarget;
+                if (!needsTarget)
+                {
+                    hud.IsSelectedSpellTargetCompatible = true;
+                    return;
+                }
+                if (selectedTargetId == 0 || !client.Objects.TryGet(selectedTargetId, out var endowTarget))
+                {
+                    hud.IsSelectedSpellTargetCompatible = false;
+                    return;
+                }
+                var endowTargetType = endow.TargetType != ItemType.None ? endow.TargetType : ItemType.Creature;
+                hud.IsSelectedSpellTargetCompatible = SpellFormulaResolver.CheckTargetCompatibility(
+                    endowTargetType,
+                    endowTarget.Weenie.Type,
+                    endowTarget.Weenie.ObjectFlags,
+                    endowTarget.Id == client.Objects.PlayerId,
+                    endowTarget.StackSize,
+                    endowTarget.Name ?? string.Empty) == null;
+                return;
+            }
             else if (hud.SelectedSpellBarSpellId != 0
                 && DatManager.PortalDat?.SpellTable?.Spells.TryGetValue(hud.SelectedSpellBarSpellId & 0xFFFFu, out var sb) == true)
                 targetType = SpellFormulaResolver.GetSpellTargetType(sb);
@@ -456,6 +552,12 @@ namespace Mag_ACClient
                 return;
             }
 
+            if (!HasRequiredSpellComponents(spellTable, baseSpellId, sb))
+            {
+                hud?.AddChatMessage("You do not have all of this spell's components", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return;
+            }
+
             if ((sb.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0)
             {
                 client.Motion.YieldControlToServer();
@@ -494,8 +596,27 @@ namespace Mag_ACClient
             }
 
             client.Motion.YieldControlToServer();
-            EnqueueFeedback($"Casting {sb.Name}", isError: false);
             WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));
+        }
+
+        private bool HasRequiredSpellComponents(ACE.DatLoader.FileTypes.SpellTable spellTable, uint baseSpellId, ACE.DatLoader.Entity.SpellBase sb)
+        {
+            if (sb.Formula == null || sb.Formula.Count == 0)
+                return true;
+
+            var formula = HasFocusOrInfusedMagic(sb.School)
+                ? SpellFormulaResolver.ResolveScarabOnly(sb.Formula)
+                : SpellFormulaResolver.Resolve(spellTable, baseSpellId, options.Account ?? string.Empty);
+            for (var i = 0; i < formula.Count; i++)
+            {
+                var scid = formula[i];
+                if (scid == 0)
+                    continue;
+                var wcid = SpellFormulaResolver.ScidToWcid(scid);
+                if (wcid != 0 && !ownedComponentWcids.Contains(wcid))
+                    return false;
+            }
+            return true;
         }
 
         private void RequestUseEndowment()
@@ -503,9 +624,7 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
                 return;
 
-            if (endow.IsSelfTargeted && client.Objects.PlayerId != 0)
-                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, client.Objects.PlayerId, shutdownCts.Token));
-            else if (endow.TargetType != ItemType.None && selectedTargetId != 0)
+            if (EndowmentRequiresTarget(endow) && selectedTargetId != 0)
                 WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, selectedTargetId, shutdownCts.Token));
             else
                 WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, shutdownCts.Token));
