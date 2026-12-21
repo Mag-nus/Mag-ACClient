@@ -647,7 +647,7 @@ namespace Mag_ACClient.UI
         private readonly List<HudEnchantmentEntry> harmfulEnchantments = new List<HudEnchantmentEntry>();
         private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
-        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, uint, int, uint)>();
+        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect DesiredRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, UiRect, uint, int, uint)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
         private readonly List<(UiRect Rect, int AttrIndex)> visibleCharAttrRows = new List<(UiRect, int)>();
         private readonly List<(UiRect Rect, uint SkillId)> visibleCharSkillRows = new List<(UiRect, uint)>();
@@ -1125,6 +1125,9 @@ namespace Mag_ACClient.UI
         private uint lastVendorSellClickId;
         private string stackSplitEditText = string.Empty;
         private bool stackSplitReplaceOnType;
+        private uint componentKeepFocusedWcid;
+        private string componentKeepEditText = string.Empty;
+        private bool componentKeepReplaceOnType;
         private bool chargingAttack;
         private bool finishingClassicCharge;
         private float targetClassicPower;
@@ -1190,7 +1193,8 @@ namespace Mag_ACClient.UI
         public bool StackSplitFocused { get; set; }
         public bool SocialInputFocused => socialFocusedInput != 0;
         public bool JournalInputFocused => journalFocusedInput != 0;
-        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || SocialInputFocused || JournalInputFocused;
+        public bool ComponentKeepFocused => componentKeepFocusedWcid != 0;
+        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || ComponentKeepFocused || SocialInputFocused || JournalInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;

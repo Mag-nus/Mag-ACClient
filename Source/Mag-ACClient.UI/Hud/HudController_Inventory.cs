@@ -308,7 +308,7 @@ namespace Mag_ACClient.UI
                             selected: pack.Selected || isOpen,
                             openContainer: isOpen,
                             capacityFraction: pack.CapacityFraction,
-                            ghosted: pack.ObjectId == draggedId,
+                            ghosted: pack.ObjectId == draggedId || IsItemStagedInVendorOrTrade(pack.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: pack.Name);
                     }
@@ -344,7 +344,7 @@ namespace Mag_ACClient.UI
                             stackCount: item.StackCount,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
-                            ghosted: item.ObjectId == draggedId,
+                            ghosted: item.ObjectId == draggedId || IsItemStagedInVendorOrTrade(item.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: FormatItemTooltip(item));
                     }
@@ -373,7 +373,7 @@ namespace Mag_ACClient.UI
                         selected: worn.Selected,
                         stackCount: worn.StackCount,
                         structureFraction: worn.StructureFraction,
-                        ghosted: worn.ObjectId == draggedId,
+                        ghosted: worn.ObjectId == draggedId || IsItemStagedInVendorOrTrade(worn.ObjectId),
                         dragAcceptState: dragAccept,
                         tooltip: FormatItemTooltip(worn));
                 }
@@ -385,6 +385,17 @@ namespace Mag_ACClient.UI
                         ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
                 }
             }
+        }
+
+        private bool IsItemStagedInVendorOrTrade(uint objectId)
+        {
+            if (objectId == 0)
+                return false;
+            if (Vendor.IsOpen && Vendor.SellBasket.Exists(b => b.ObjectId == objectId))
+                return true;
+            if (Trade.Visible && Trade.SelfItems.Exists(t => t.ObjectId == objectId))
+                return true;
+            return false;
         }
 
         private void SyncGroundContainerElements()

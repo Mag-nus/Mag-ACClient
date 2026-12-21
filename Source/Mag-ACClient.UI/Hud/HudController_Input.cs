@@ -32,7 +32,28 @@ namespace Mag_ACClient.UI
                 SelectedStackSplitAmount = Math.Clamp(parsed, 1, SelectedItemStackCount);
         }
 
-        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepSocial = false, bool keepJournal = false)
+        public void FocusComponentKeepEntry(uint wcid, int currentDesired)
+        {
+            BlurTextInputs(keepComponentKeep: true);
+            componentKeepFocusedWcid = wcid;
+            componentKeepEditText = Math.Clamp(currentDesired, 0, 5000).ToString();
+            componentKeepReplaceOnType = true;
+        }
+
+        private void CommitComponentKeepIfEditing()
+        {
+            if (componentKeepFocusedWcid == 0)
+                return;
+
+            var wcid = componentKeepFocusedWcid;
+            componentKeepFocusedWcid = 0;
+            componentKeepReplaceOnType = false;
+            var parsed = int.TryParse(componentKeepEditText, out var val) ? Math.Clamp(val, 0, 5000) : 0;
+            UpdateLocalComponentDesired(wcid, parsed);
+            DesiredComponentLevelChanged?.Invoke(wcid, (uint)parsed);
+        }
+
+        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepComponentKeep = false, bool keepSocial = false, bool keepJournal = false)
         {
             if (!keepChat)
                 ChatFocused = false;
@@ -48,6 +69,8 @@ namespace Mag_ACClient.UI
             }
             if (!keepStackSplit && StackSplitFocused)
                 CommitStackSplitIfEditing();
+            if (!keepComponentKeep && ComponentKeepFocused)
+                CommitComponentKeepIfEditing();
             if (!keepSocial)
                 socialFocusedInput = 0;
             if (!keepJournal && journalFocusedInput != 0)
@@ -296,13 +319,18 @@ namespace Mag_ACClient.UI
                         return true;
                     }
 
-                    foreach (var (rowRect, minusRect, plusRect, wcid, desired, sampleObjectId) in visibleComponentRows)
+                    foreach (var (rowRect, minusRect, desiredRect, plusRect, wcid, desired, sampleObjectId) in visibleComponentRows)
                     {
                         if (!rowRect.Contains(x, y))
                             continue;
 
-                        ChatFocused = false;
                         var step = ShiftHeld ? 1 : 10;
+                        if (desiredRect.Contains(x, y))
+                        {
+                            FocusComponentKeepEntry(wcid, desired);
+                            return true;
+                        }
+                        BlurTextInputs();
                         if (minusRect.Contains(x, y))
                         {
                             var next = Math.Max(0, desired - step);
@@ -856,7 +884,12 @@ namespace Mag_ACClient.UI
             }
 
             if (activeItemDrag.HasValue)
+            {
+                // Retail gmVendorUI::UpdateDragOver auto-switches to the Selling tab when dragging an item over the vendor panel.
+                if (Vendor.IsOpen && Vendor.ActiveTab != 2 && envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
+                    SelectVendorTab(2);
                 return;
+            }
 
             if (draggingElement != null)
             {
@@ -1021,6 +1054,38 @@ namespace Mag_ACClient.UI
             if (journalFocusedInput != 0)
             {
                 HandleJournalInputChar(c);
+                return true;
+            }
+
+            if (ComponentKeepFocused)
+            {
+                if (c == '\r' || c == '\n')
+                    CommitComponentKeepIfEditing();
+                else if (c == '\x1B')
+                {
+                    componentKeepFocusedWcid = 0;
+                    componentKeepReplaceOnType = false;
+                }
+                else if (c == '\b')
+                {
+                    if (componentKeepReplaceOnType)
+                    {
+                        componentKeepEditText = string.Empty;
+                        componentKeepReplaceOnType = false;
+                    }
+                    else if (componentKeepEditText.Length > 0)
+                        componentKeepEditText = componentKeepEditText.Substring(0, componentKeepEditText.Length - 1);
+                }
+                else if (char.IsAsciiDigit(c))
+                {
+                    if (componentKeepReplaceOnType)
+                    {
+                        componentKeepEditText = c.ToString();
+                        componentKeepReplaceOnType = false;
+                    }
+                    else if (componentKeepEditText.Length < 4)
+                        componentKeepEditText += c;
+                }
                 return true;
             }
 

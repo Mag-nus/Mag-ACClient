@@ -176,5 +176,44 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(buffsPanel.Visible);
             Assert.AreEqual("SELECT A SPELL", buffsPanel.FindById(0x10000126u).Text);
         }
+
+        [TestMethod]
+        public void SpellbookAutoSelectsNewlyLearnedSpellAndComponentKeepBoxClamps0To5000()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 }
+            });
+            Assert.AreEqual(0u, hud.SelectedSpellbookSpellId, "Initial spellbook load should not force selection");
+
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 },
+                new SpellbookEntry { SpellId = 2002, Name = "Strength Self IV", School = MagicSchool.CreatureEnchantment, Level = 4 }
+            });
+            Assert.AreEqual(2002u, hud.SelectedSpellbookSpellId, "Newly learned spell should auto-select");
+
+            hud.SetSpellComponents(new[]
+            {
+                new SpellComponentEntry { WeenieClassId = 784, Name = "Lead Scarab", Category = 0, OwnedCount = 12, DesiredCount = 25 }
+            });
+            uint changedWcid = 0;
+            uint changedDesired = 0;
+            hud.DesiredComponentLevelChanged = (w, d) =>
+            {
+                changedWcid = w;
+                changedDesired = d;
+            };
+
+            hud.FocusComponentKeepEntry(784, 25);
+            Assert.IsTrue(hud.ComponentKeepFocused);
+            foreach (var c in "9999")
+                hud.HandleChar(c);
+            hud.HandleChatKey(ChatEditKey.Enter);
+            Assert.IsFalse(hud.ComponentKeepFocused);
+            Assert.AreEqual(784u, changedWcid);
+            Assert.AreEqual(5000u, changedDesired);
+        }
     }
 }

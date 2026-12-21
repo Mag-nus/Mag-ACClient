@@ -254,6 +254,28 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            if (ComponentKeepFocused)
+            {
+                if (key == ChatEditKey.Enter)
+                    CommitComponentKeepIfEditing();
+                else if (key == ChatEditKey.Escape)
+                {
+                    componentKeepFocusedWcid = 0;
+                    componentKeepReplaceOnType = false;
+                }
+                else if (key == ChatEditKey.Backspace)
+                {
+                    if (componentKeepReplaceOnType)
+                    {
+                        componentKeepEditText = string.Empty;
+                        componentKeepReplaceOnType = false;
+                    }
+                    else if (componentKeepEditText.Length > 0)
+                        componentKeepEditText = componentKeepEditText.Substring(0, componentKeepEditText.Length - 1);
+                }
+                return true;
+            }
+
             if (StackSplitFocused)
             {
                 if (key == ChatEditKey.Enter)

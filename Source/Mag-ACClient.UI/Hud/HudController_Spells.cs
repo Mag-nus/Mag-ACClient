@@ -10,17 +10,31 @@ namespace Mag_ACClient.UI
     {
         public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
         {
+            var hadPrevious = spellbookById.Count > 0;
+            HashSet<uint> previousIds = hadPrevious ? new HashSet<uint>(spellbookById.Keys) : null;
             spellbookEntries.Clear();
             spellbookById.Clear();
+            uint newestSpellId = 0;
             if (spells != null)
                 foreach (var entry in spells)
                     if (entry != null)
                     {
                         spellbookEntries.Add(entry);
-                        spellbookById[entry.SpellId & 0xFFFFu] = entry;
+                        var baseId = entry.SpellId & 0xFFFFu;
+                        spellbookById[baseId] = entry;
+                        if (previousIds != null && !previousIds.Contains(baseId))
+                            newestSpellId = entry.SpellId;
                     }
 
-            if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
+            if (newestSpellId != 0)
+            {
+                SelectedSpellbookSpellId = newestSpellId;
+                var filtered = GetFilteredSpellbookEntries();
+                var idx = filtered.FindIndex(s => (s.SpellId & 0xFFFFu) == (newestSpellId & 0xFFFFu));
+                if (idx >= 0)
+                    spellbookScrollOffset = idx;
+            }
+            else if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
                 SelectedSpellbookSpellId = 0;
             spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, Math.Max(0, GetFilteredSpellbookEntries().Count - 1));
             ReconcileSpellbarSelection();
@@ -759,13 +773,24 @@ namespace Mag_ACClient.UI
 
                     list.AddSolid(minusRect, new UiColor(48, 44, 38, 220), clip);
                     font.EmitText(list, "-", minusRect.X + 4, minusRect.Y, minusRect.Width, UiColor.White, null, clip, oneLine: true);
-                    font.EmitText(list, comp.DesiredCount.ToString(), desiredX, y + 3, 34, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
+                    var desiredRect = new UiRect(desiredX, y + 1, 34, RowH - 2);
+                    var editingThis = componentKeepFocusedWcid == comp.WeenieClassId;
+                    if (editingThis)
+                    {
+                        list.AddSolid(desiredRect, new UiColor(26, 22, 16, 240), clip);
+                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, desiredRect.Width, 1), new UiColor(220, 196, 108, 255), clip);
+                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), new UiColor(220, 196, 108, 255), clip);
+                        list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), new UiColor(220, 196, 108, 255), clip);
+                        list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), new UiColor(220, 196, 108, 255), clip);
+                    }
+                    var desiredText = editingThis ? componentKeepEditText + "|" : comp.DesiredCount.ToString();
+                    font.EmitText(list, desiredText, desiredRect.X + 2, y + 3, desiredRect.Width - 4, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
                     list.AddSolid(plusRect, new UiColor(48, 44, 38, 220), clip);
                     font.EmitText(list, "+", plusRect.X + 3, plusRect.Y, plusRect.Width, UiColor.White, null, clip, oneLine: true);
 
                     var clippedRow = rowRect.Intersect(clip);
                     if (!clippedRow.IsEmpty)
-                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
+                        visibleComponentRows.Add((clippedRow, minusRect.Intersect(clip), desiredRect.Intersect(clip), plusRect.Intersect(clip), comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
                 }
                 y += RowH;
             }

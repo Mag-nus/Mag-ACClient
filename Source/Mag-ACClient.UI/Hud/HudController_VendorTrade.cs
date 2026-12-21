@@ -418,18 +418,38 @@ namespace Mag_ACClient.UI
                 acceptBtn.SetState(Trade.TradeButtonState);
             tradePanel.FindById(TradePartnerIndicatorId)?.SetState(Trade.PartnerIndicatorState);
 
-            PopulateTradeSlots(tradePartnerListEl, Trade.PartnerItems);
-            PopulateTradeSlots(tradeSelfListEl, Trade.SelfItems);
+            PopulateTradeSlots(tradePartnerListEl, Trade.PartnerItems, isSelfList: false);
+            PopulateTradeSlots(tradeSelfListEl, Trade.SelfItems, isSelfList: true);
         }
 
-        private void PopulateTradeSlots(UiElement listEl, List<HudItemEntry> items)
+        private bool IsDraggedItemAcceptableForVendorSell(HudItemDragPayload drag)
+        {
+            if (drag.Item == null || drag.Source == HudItemDragSource.Paperdoll || drag.Source == HudItemDragSource.GroundContainer || drag.Source == HudItemDragSource.ToolbarShortcut)
+                return false;
+            return !Vendor.SellBasket.Exists(b => b.ObjectId == drag.Item.ObjectId);
+        }
+
+        private bool IsDraggedItemAcceptableForTrade(HudItemDragPayload drag)
+        {
+            if (drag.Item == null || drag.Source == HudItemDragSource.Paperdoll || drag.Source == HudItemDragSource.GroundContainer || drag.Source == HudItemDragSource.ToolbarShortcut)
+                return false;
+            return !Trade.SelfItems.Exists(t => t.ObjectId == drag.Item.ObjectId);
+        }
+
+        private void PopulateTradeSlots(UiElement listEl, List<HudItemEntry> items, bool isSelfList)
         {
             if (listEl == null || listEl.Children.Count == 0)
                 return;
 
+            var draggingOverSelf = isSelfList && activeItemDrag.HasValue && listEl.Visible && listEl.Bounds.Contains(lastMouseX, lastMouseY);
+            var dragState = draggingOverSelf
+                ? (IsDraggedItemAcceptableForTrade(activeItemDrag.Value) ? UiElement.DragAcceptStateAccept : UiElement.DragAcceptStateRefuse)
+                : 0u;
+
             for (var s = 0; s < listEl.Children.Count; s++)
             {
                 var slot = listEl.Children[s];
+                var hoverSlot = draggingOverSelf && slot.Visible && slot.Bounds.Contains(lastMouseX, lastMouseY);
                 if (s < items.Count)
                 {
                     var item = items[s];
@@ -437,10 +457,15 @@ namespace Mag_ACClient.UI
                         slot,
                         ResolveIcon(item.Icon),
                         stackCount: item.StackCount,
+                        dragAcceptState: hoverSlot ? dragState : 0u,
                         tooltip: FormatItemTooltip(item));
                 }
                 else
+                {
                     UiElement.ResetItemSlotEmpty(slot);
+                    if (hoverSlot && dragState != 0u)
+                        ShowEmptySlotDragAccept(slot, dragState);
+                }
             }
         }
 
@@ -537,10 +562,15 @@ namespace Mag_ACClient.UI
             {
                 var slotCount = vendorSellListEl.Children.Count;
                 vendorSellScroll = Math.Clamp(vendorSellScroll, 0, Math.Max(0, Vendor.SellBasket.Count - slotCount));
+                var draggingOverSell = Vendor.ActiveTab == 2 && activeItemDrag.HasValue && vendorSellListEl.Visible && vendorSellListEl.Bounds.Contains(lastMouseX, lastMouseY);
+                var sellDragState = draggingOverSell
+                    ? (IsDraggedItemAcceptableForVendorSell(activeItemDrag.Value) ? UiElement.DragAcceptStateAccept : UiElement.DragAcceptStateRefuse)
+                    : 0u;
                 for (var s = 0; s < slotCount; s++)
                 {
                     var slot = vendorSellListEl.Children[s];
                     var idx = vendorSellScroll + s;
+                    var hoverSlot = draggingOverSell && slot.Visible && slot.Bounds.Contains(lastMouseX, lastMouseY);
                     if (idx < Vendor.SellBasket.Count)
                     {
                         var entry = Vendor.SellBasket[idx];
@@ -549,12 +579,17 @@ namespace Mag_ACClient.UI
                             ResolveIcon(entry.Icon),
                             selected: idx == Vendor.SelectedSellIndex,
                             stackCount: entry.Count,
+                            dragAcceptState: hoverSlot ? sellDragState : 0u,
                             tooltip: entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
                         if (Vendor.ActiveTab == 2)
                             visibleVendorSellSlots.Add((slot, default, idx));
                     }
                     else
+                    {
                         UiElement.ResetItemSlotEmpty(slot);
+                        if (hoverSlot && sellDragState != 0u)
+                            ShowEmptySlotDragAccept(slot, sellDragState);
+                    }
                 }
                 SyncHorizScrollbar(vendorSellScrollEl, vendorSellScroll, slotCount, Vendor.SellBasket.Count);
             }
