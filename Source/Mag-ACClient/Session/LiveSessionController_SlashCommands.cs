@@ -1099,10 +1099,10 @@ namespace Mag_ACClient
                     commandLine = "@lfg " + text;
                     break;
                 case HudChatTalkFocus.Roleplay:
-                    commandLine = "@rp " + text;
+                    commandLine = "@crp " + text;
                     break;
                 case HudChatTalkFocus.Society:
-                    commandLine = "@s " + text;
+                    commandLine = "@soc " + text;
                     break;
                 case HudChatTalkFocus.Olthoi:
                     commandLine = "@o " + text;

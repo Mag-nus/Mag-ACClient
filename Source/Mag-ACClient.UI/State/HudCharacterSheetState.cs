@@ -30,7 +30,9 @@ namespace Mag_ACClient.UI
         uint CostPlus10,
         int MaxRanks,
         HudStatTone Tone,
-        string Description);
+        string Description,
+        int VitaeDelta = 0,
+        int BuffDelta = 0);
 
     public readonly record struct HudSkillEntry(
         uint SkillId,
@@ -48,7 +50,9 @@ namespace Mag_ACClient.UI
         float NextRankProgress,
         HudStatTone Tone,
         string FormulaText,
-        string Description);
+        string Description,
+        int VitaeDelta = 0,
+        int BuffDelta = 0);
 
     public readonly record struct HudTitleEntry(uint TitleId, string Name);
 
@@ -143,8 +147,8 @@ namespace Mag_ACClient.UI
         /// </summary>
         public static string BuildCharacterInfoSummary(
             Func<PropertyInt, int?> getInt,
-            int effectiveStrength,
-            int effectiveEndurance,
+            int rawStrength,
+            int rawEndurance,
             int innateStrength,
             int innateEndurance,
             int innateCoordination,
@@ -188,14 +192,14 @@ namespace Mag_ACClient.UI
                 lines.Add($"Enlightenment: {enlightenment}");
 
             lines.Add(string.Empty);
-            var resistScore = effectiveStrength + effectiveEndurance;
+            var resistScore = rawStrength + rawEndurance;
             var resistTier = resistScore > 440 ? "Indomitable"
                 : resistScore > 380 ? "Resilient"
                 : resistScore > 320 ? "Hardy"
                 : resistScore > 260 ? "Mediocre"
                 : resistScore > 200 ? "Poor"
                 : "None";
-            var regenScore = effectiveStrength + 2 * effectiveEndurance;
+            var regenScore = rawStrength + 2 * rawEndurance;
             var regenTier = regenScore > 690 ? "Indomitable"
                 : regenScore > 580 ? "Resilient"
                 : regenScore > 470 ? "Hardy"

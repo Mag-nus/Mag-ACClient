@@ -148,7 +148,11 @@ namespace Mag_ACClient.UI
             var lumLabel = pageEl.FindById(CharHeaderLumLabelId);
             var lumVal = pageEl.FindById(CharHeaderLumValueId);
             if (lumLabel != null)
+            {
                 lumLabel.Visible = showLum;
+                if (showLum)
+                    lumLabel.Text = "Luminance:";
+            }
             if (lumVal != null)
             {
                 lumVal.Visible = showLum;
@@ -209,11 +213,14 @@ namespace Mag_ACClient.UI
                 var entry = sheet.Attributes[sheet.SelectedAttributeIndex];
                 if (titleEl != null)
                 {
-                    // Retail gmAttributeUI::DisplaySelectionFooter_Attribute/Attribute2nd: "Name: Val (+mod)" or "Name: Cur/Max (+mod)".
+                    // Retail gmAttributeUI::DisplaySelectionFooter_Attribute/Attribute2nd: "Name: Val (-vitae) (+mod)" or "Name: Cur/Max (-vitae) (+mod)".
                     var baseText = entry.IsVital
                         ? $"{entry.Name}: {entry.CurrentValue}/{entry.EffectiveValue}"
                         : $"{entry.Name}: {entry.EffectiveValue}";
-                    ApplyStatFooterTitle(titleEl, baseText, entry.EffectiveValue - entry.BaseValue, entry.Tone);
+                    var buffDelta = entry.VitaeDelta != 0 || entry.BuffDelta != 0
+                        ? entry.BuffDelta
+                        : entry.EffectiveValue - entry.BaseValue;
+                    ApplyStatFooterTitle(titleEl, baseText, entry.VitaeDelta, buffDelta);
                     titleEl.AuthoredWidth = 258;
                 }
                 if (l1 != null)
@@ -301,8 +308,11 @@ namespace Mag_ACClient.UI
                 {
                     if (isTrained)
                     {
-                        // Retail gmSkillUI::DisplaySelectionFooter: "Skill: Val" + colored " (+mod)" / " (-mod)" without formula.
-                        ApplyStatFooterTitle(titleEl, $"{sk.Name}: {sk.EffectiveValue}", sk.EffectiveValue - sk.BaseValue, sk.Tone);
+                        // Retail gmSkillUI::DisplaySelectionFooter: "Skill: Val" + separate purple vitae and blue/red buff/debuff suffixes.
+                        var buffDelta = sk.VitaeDelta != 0 || sk.BuffDelta != 0
+                            ? sk.BuffDelta
+                            : sk.EffectiveValue - sk.BaseValue;
+                        ApplyStatFooterTitle(titleEl, $"{sk.Name}: {sk.EffectiveValue}", sk.VitaeDelta, buffDelta);
                         titleEl.AuthoredWidth = 258;
                     }
                     else
@@ -472,21 +482,32 @@ namespace Mag_ACClient.UI
             SetDisplayTitleRequested?.Invoke(titleId);
         }
 
-        private static void ApplyStatFooterTitle(UiElement titleEl, string baseText, int delta, HudStatTone tone)
+        private static void ApplyStatFooterTitle(UiElement titleEl, string baseText, int vitaeDelta, int buffDelta)
         {
-            if (delta == 0)
+            if (vitaeDelta >= 0 && buffDelta == 0)
             {
                 titleEl.Text = baseText;
                 titleEl.TextColorRuns = null;
                 return;
             }
 
-            var suffix = delta > 0 ? $" (+{delta})" : $" ({delta})";
-            titleEl.Text = baseText + suffix;
-            var modColor = tone != HudStatTone.Base
-                ? StatToneColor(tone)
-                : delta > 0 ? StatToneColor(HudStatTone.Buffed) : StatToneColor(HudStatTone.Debuffed);
-            titleEl.TextColorRuns = new[] { (baseText.Length, suffix.Length, modColor) };
+            var text = baseText;
+            var runs = new List<(int Start, int Length, UiColor Color)>(2);
+            if (vitaeDelta < 0)
+            {
+                var vitaeSuffix = $" ({vitaeDelta})";
+                runs.Add((text.Length, vitaeSuffix.Length, StatToneColor(HudStatTone.Vitae)));
+                text += vitaeSuffix;
+            }
+            if (buffDelta != 0)
+            {
+                var buffSuffix = buffDelta > 0 ? $" (+{buffDelta})" : $" ({buffDelta})";
+                var buffColor = StatToneColor(buffDelta > 0 ? HudStatTone.Buffed : HudStatTone.Debuffed);
+                runs.Add((text.Length, buffSuffix.Length, buffColor));
+                text += buffSuffix;
+            }
+            titleEl.Text = text;
+            titleEl.TextColorRuns = runs.ToArray();
         }
 
         private static UiColor StatToneColor(HudStatTone tone) => tone switch

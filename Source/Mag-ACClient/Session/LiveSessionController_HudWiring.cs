@@ -846,7 +846,7 @@ namespace Mag_ACClient
             if (openGroundContainerId != 0)
             {
                 if (!client.Objects.TryGet(openGroundContainerId, out var gc)
-                    || (gc.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(gc)) > 8.5f * 8.5f))
+                    || (gc.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(gc)) > ComputeContainerCloseRadiusSq(gc)))
                 {
                     openGroundContainerId = 0;
                     activeGroundContainerId = 0;
@@ -1239,6 +1239,12 @@ namespace Mag_ACClient
                 hud.Contracts.SelectedContractId = displayId;
             else if (hud.Contracts.SelectedContractId != 0 && !list.Exists(c => c.ContractId == hud.Contracts.SelectedContractId))
                 hud.Contracts.SelectedContractId = list.Count > 0 ? list[0].ContractId : 0u;
+        }
+
+        private static float ComputeContainerCloseRadiusSq(KnownObject obj)
+        {
+            var radius = obj?.Weenie.UseRadius is float ur && ur > 0f ? ur : 8.5f;
+            return radius * radius;
         }
 
         private static string FormatDatPosition(ACE.DatLoader.Entity.Position pos)

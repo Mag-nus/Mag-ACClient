@@ -46,7 +46,7 @@ namespace Mag_ACClient
                     || string.Equals(examData.ScribeName, hud.CharacterName, StringComparison.OrdinalIgnoreCase));
             hud.CurrentExamine = examData;
             hud.CurrentExamineIcon = known != null
-                ? new ItemIconSpec(known.Weenie.IconId, known.Weenie.IconUnderlayId ?? 0, known.Weenie.IconOverlayId ?? 0, known.Weenie.Type, known.Weenie.UiEffects ?? UiEffects.Undef)
+                ? new ItemIconSpec(known.Weenie.IconId, OverlayId: known.Weenie.IconOverlayId ?? 0, UnderlayId: known.Weenie.IconUnderlayId ?? 0, known.Weenie.Type, known.Weenie.UiEffects ?? UiEffects.Undef)
                 : default;
             hud.ShowExaminePanel = true;
         }
@@ -81,12 +81,12 @@ namespace Mag_ACClient
             return new HudVitals(curHp, Math.Max(1, maxHp), curStam, Math.Max(1, maxStam), curMana, Math.Max(1, maxMana));
         }
 
-        private static int ApplyVitalModifiers(CharacterState character, PropertyAttribute2nd vital, int baseMax)
+        private static int ApplyVitalModifiers(CharacterState character, PropertyAttribute2nd vital, int baseMax, bool applyVitae = true)
         {
             var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.SecondAtt, (uint)vital);
             // Retail and ACE multiply base * mult * vitae left-to-right in single-precision float before rounding.
             var scaled = (float)baseMax * (float)mult;
-            if (character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
+            if (applyVitae && character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
                 scaled *= vitae.StatModValue;
             return Math.Max(1, RoundHalfUp(scaled + (float)add));
         }
@@ -109,7 +109,7 @@ namespace Mag_ACClient
             return Math.Max(1, RoundHalfUp(value * mult + add));
         }
 
-        public static uint ComputeEffectiveSkill(CharacterState character, Skill skill, uint fallback = 20)
+        public static uint ComputeEffectiveSkill(CharacterState character, Skill skill, uint fallback = 20, bool applyVitae = true)
         {
             if (character == null)
                 return fallback;
@@ -145,7 +145,7 @@ namespace Mag_ACClient
 
             var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.Skill, (uint)skill);
             var scaled = (float)baseVal * (float)mult;
-            if (character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
+            if (applyVitae && character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
                 scaled *= vitae.StatModValue;
 
             var eff = RoundHalfUp(scaled + (float)add);
@@ -236,7 +236,6 @@ namespace Mag_ACClient
                 }
             }
 
-            var hasVitae = ch.Vitae is Enchantment ve && ve.StatModValue > 0f && ve.StatModValue < 1f;
             sheet.Attributes.Clear();
             var attrOrder = new (PropertyAttribute Attr, string Name)[]
             {
@@ -254,40 +253,50 @@ namespace Mag_ACClient
                 var st = ch.GetAttribute(attr);
                 var baseVal = st.HasValue ? (int)(st.Value.Initial + st.Value.Ranks) : 10;
                 var effVal = GetEffectiveAttribute(ch, attr, baseVal);
+                var buffDelta = effVal - baseVal;
                 var ranks = st.HasValue ? (int)st.Value.Ranks : 0;
                 var xpSpent = st.HasValue ? st.Value.ExperienceSpent : 0u;
                 var cost1 = HudCharacterSheetState.ComputeXpCost(attrTable, ranks, xpSpent, 1, out _);
                 var cost10 = HudCharacterSheetState.ComputeXpCost(attrTable, ranks, xpSpent, 10, out _);
-                var tone = effVal > baseVal ? HudStatTone.Buffed : effVal < baseVal ? HudStatTone.Debuffed : HudStatTone.Base;
+                var tone = buffDelta > 0 ? HudStatTone.Buffed : buffDelta < 0 ? HudStatTone.Debuffed : HudStatTone.Base;
                 sheet.Attributes.Add(new HudAttributeEntry(
                     (uint)attr, false, label, HudCharacterSheetState.ResolveStatIcon(false, (uint)attr),
-                    baseVal, effVal, effVal, ranks, xpSpent, cost1, cost10, attrMaxRanks, tone, string.Empty));
+                    baseVal, effVal, effVal, ranks, xpSpent, cost1, cost10, attrMaxRanks, tone, string.Empty,
+                    VitaeDelta: 0, BuffDelta: buffDelta));
             }
 
             var vitals = ComputeVitals(ch);
             var endRaw = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
             var selfRaw = GetRawAttribute(ch, PropertyAttribute.Self, 10);
+            var endEff = GetEffectiveAttribute(ch, PropertyAttribute.Endurance, 10);
+            var selfEff = GetEffectiveAttribute(ch, PropertyAttribute.Self, 10);
             var vitalTable = xpTable?.VitalXpList;
             var vitalMaxRanks = vitalTable != null && vitalTable.Count > 0 ? vitalTable.Count - 1 : 196;
             var gearMaxHp = Math.Max(0, ch.GetInt(PropertyInt.GearMaxHealth) ?? 0);
             var enlightenment = Math.Max(0, ch.GetInt(PropertyInt.Enlightenment) ?? 0);
-            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int BaseAttr, int Cur, int Max)[]
+            var vitalDefs = new (PropertyAttribute2nd Vital, string Name, VitalState? State, int RawBaseAttr, int EffBaseAttr, int Cur, int Max)[]
             {
-                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
-                (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, endRaw, vitals.Stamina, vitals.MaxStamina),
-                (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, selfRaw, vitals.Mana, vitals.MaxMana)
+                (PropertyAttribute2nd.MaxHealth, "Health", ch.Health, (endRaw + 1) / 2 + gearMaxHp + 2 * enlightenment, (endEff + 1) / 2 + gearMaxHp + 2 * enlightenment, vitals.Health, vitals.MaxHealth),
+                (PropertyAttribute2nd.MaxStamina, "Stamina", ch.Stamina, endRaw, endEff, vitals.Stamina, vitals.MaxStamina),
+                (PropertyAttribute2nd.MaxMana, "Mana", ch.Mana, selfRaw, selfEff, vitals.Mana, vitals.MaxMana)
             };
-            foreach (var (vital, label, st, baseAttr, cur, max) in vitalDefs)
+            foreach (var (vital, label, st, rawBaseAttr, effBaseAttr, cur, max) in vitalDefs)
             {
                 var ranks = st.HasValue ? (int)st.Value.Ranks : 0;
                 var xpSpent = st.HasValue ? st.Value.ExperienceSpent : 0u;
-                var baseMax = baseAttr + (st.HasValue ? (int)st.Value.Initial + ranks : 0);
+                var innateAndRanks = st.HasValue ? (int)st.Value.Initial + ranks : 0;
+                var baseMax = rawBaseAttr + innateAndRanks;
+                var effPreVitaeBase = st.HasValue ? effBaseAttr + innateAndRanks : 100;
+                var maxNoVitae = ApplyVitalModifiers(ch, vital, effPreVitaeBase, applyVitae: false);
+                var vitaeDelta = max - maxNoVitae;
+                var buffDelta = maxNoVitae - baseMax;
                 var cost1 = HudCharacterSheetState.ComputeXpCost(vitalTable, ranks, xpSpent, 1, out _);
                 var cost10 = HudCharacterSheetState.ComputeXpCost(vitalTable, ranks, xpSpent, 10, out _);
-                var tone = max > baseMax ? HudStatTone.Buffed : hasVitae && max < baseMax ? HudStatTone.Vitae : max < baseMax ? HudStatTone.Debuffed : HudStatTone.Base;
+                var tone = buffDelta > 0 ? HudStatTone.Buffed : buffDelta < 0 ? HudStatTone.Debuffed : HudStatTone.Base;
                 sheet.Attributes.Add(new HudAttributeEntry(
                     (uint)vital, true, label, HudCharacterSheetState.ResolveStatIcon(true, (uint)vital),
-                    baseMax, max, cur, ranks, xpSpent, cost1, cost10, vitalMaxRanks, tone, string.Empty));
+                    baseMax, max, cur, ranks, xpSpent, cost1, cost10, vitalMaxRanks, tone, string.Empty,
+                    VitaeDelta: vitaeDelta, BuffDelta: buffDelta));
             }
 
             sheet.Skills.Clear();
@@ -341,14 +350,18 @@ namespace Mag_ACClient
                     if (adv >= SkillAdvancementClass.Trained)
                         baseSkill += enlightenment;
                     var effSkill = (int)ComputeEffectiveSkill(ch, skillEnum, fallback: (uint)Math.Max(0, baseSkill));
+                    var effSkillNoVitae = (int)ComputeEffectiveSkill(ch, skillEnum, fallback: (uint)Math.Max(0, baseSkill), applyVitae: false);
+                    var vitaeDelta = effSkill - effSkillNoVitae;
+                    var buffDelta = effSkillNoVitae - baseSkill;
                     var tone = adv == SkillAdvancementClass.Inactive
                         ? HudStatTone.Base
-                        : effSkill > baseSkill ? HudStatTone.Buffed : hasVitae && effSkill < baseSkill ? HudStatTone.Vitae : effSkill < baseSkill ? HudStatTone.Debuffed : HudStatTone.Base;
+                        : buffDelta > 0 ? HudStatTone.Buffed : buffDelta < 0 ? HudStatTone.Debuffed : HudStatTone.Base;
 
                     var formulaText = FormatSkillFormula(sb.Formula);
                     skillsTmp.Add(new HudSkillEntry(
                         skillId, sb.Name, sb.IconId, adv, baseSkill, effSkill, ranks, xpSpent,
-                        cost1, cost10, maxRanks, trainCost, nextProg, tone, formulaText, sb.Description ?? string.Empty));
+                        cost1, cost10, maxRanks, trainCost, nextProg, tone, formulaText, sb.Description ?? string.Empty,
+                        VitaeDelta: vitaeDelta, BuffDelta: buffDelta));
                 }
                 skillsTmp.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
                 sheet.Skills.AddRange(skillsTmp);
@@ -362,8 +375,9 @@ namespace Mag_ACClient
             titlesTmp.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
             sheet.Titles.AddRange(titlesTmp);
 
+            var rawStr = GetRawAttribute(ch, PropertyAttribute.Strength, 10);
+            var rawEnd = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
             var effStr = GetEffectiveAttribute(ch, PropertyAttribute.Strength, 10);
-            var effEnd = GetEffectiveAttribute(ch, PropertyAttribute.Endurance, 10);
             var initStr = (int)(ch.GetAttribute(PropertyAttribute.Strength)?.Initial ?? 10u);
             var initEnd = (int)(ch.GetAttribute(PropertyAttribute.Endurance)?.Initial ?? 10u);
             var initCoord = (int)(ch.GetAttribute(PropertyAttribute.Coordination)?.Initial ?? 10u);
@@ -376,8 +390,8 @@ namespace Mag_ACClient
             var loadRatio = encCap > 0f ? encVal / encCap : 0f;
             sheet.InfoSummaryText = HudCharacterSheetState.BuildCharacterInfoSummary(
                 ch.GetInt,
-                effStr,
-                effEnd,
+                rawStr,
+                rawEnd,
                 initStr,
                 initEnd,
                 initCoord,

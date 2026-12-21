@@ -613,7 +613,7 @@ namespace Mag_ACClient
                 {
                     ObjectId = item.ObjectId,
                     Name = wd.Name ?? $"Item 0x{item.ObjectId:X8}",
-                    Icon = new ItemIconSpec(wd.IconId, wd.IconUnderlayId ?? 0, wd.IconOverlayId ?? 0, wd.Type, wd.UiEffects ?? UiEffects.Undef),
+                    Icon = new ItemIconSpec(wd.IconId, OverlayId: wd.IconOverlayId ?? 0, UnderlayId: wd.IconUnderlayId ?? 0, wd.Type, wd.UiEffects ?? UiEffects.Undef),
                     UnitValue = unitVal,
                     StockAmount = item.Amount,
                     StackSize = stackSize,

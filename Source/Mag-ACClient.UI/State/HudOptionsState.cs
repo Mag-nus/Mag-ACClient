@@ -385,14 +385,23 @@ namespace Mag_ACClient.UI
             SavedPreferences.Resolution = PendingPreferences.Resolution;
             SavedPreferences.FullScreen = PendingPreferences.FullScreen;
             SavedPreferences.SyncToRefresh = PendingPreferences.SyncToRefresh;
+            SavedPreferences.ScreenBrightness = PendingPreferences.ScreenBrightness;
+            SavedPreferences.AutomaticDegrades = PendingPreferences.AutomaticDegrades;
+            SavedPreferences.GraphicsPerformance = PendingPreferences.GraphicsPerformance;
+            SavedPreferences.DegradeDistance = PendingPreferences.DegradeDistance;
             SavedPreferences.LandscapeDrawDistance = PendingPreferences.LandscapeDrawDistance;
             SavedPreferences.TextureFiltering = PendingPreferences.TextureFiltering;
+            SavedPreferences.LandscapeTextureDetail = PendingPreferences.LandscapeTextureDetail;
+            SavedPreferences.EnvironmentTextureDetail = PendingPreferences.EnvironmentTextureDetail;
             SavedPreferences.BuildingDetailTextures = PendingPreferences.BuildingDetailTextures;
+            SavedPreferences.MultiPassAlpha = PendingPreferences.MultiPassAlpha;
             SavedPreferences.TurnWithTheMouse = PendingPreferences.TurnWithTheMouse;
             SavedPreferences.InvertMouseY = PendingPreferences.InvertMouseY;
             SavedPreferences.MouseLookSensitivity = PendingPreferences.MouseLookSensitivity;
             SavedPreferences.ShowTooltips = PendingPreferences.ShowTooltips;
             SavedPreferences.TooltipDelay = PendingPreferences.TooltipDelay;
+            SavedPreferences.ChatFontFace = PendingPreferences.ChatFontFace;
+            SavedPreferences.ChatFontSize = PendingPreferences.ChatFontSize;
             ConfigDirty = false;
         }
 

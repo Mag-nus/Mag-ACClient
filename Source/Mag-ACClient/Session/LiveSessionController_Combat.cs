@@ -34,7 +34,7 @@ namespace Mag_ACClient
                     else
                     {
                         var w = obj.Weenie;
-                        var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
+                        var icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
                         ownedByWcid[wcid] = (w.Name ?? $"Component {wcid}", icon, stack, obj.Id);
                     }
                 }
@@ -80,7 +80,7 @@ namespace Mag_ACClient
                         endowSpellId,
                         endowSpell.Name ?? $"Spell {endowSpellId}",
                         endowSpell.Icon,
-                        new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                        new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                         SpellFormulaResolver.GetSpellTargetType(endowSpell),
                         (endowSpell.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0);
                     break;

@@ -287,8 +287,9 @@ namespace Mag_ACClient.UI
             if (stock.StockAmount > 0)
                 qty = Math.Min(qty, stock.StockAmount);
 
-            var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, stock.UnitValue, qty, stock.IsTradeNote);
-            if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
+            var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, stock.UnitValue, qty, stock.IsTradeNote);
+            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
+            if (cost > available)
             {
                 AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
@@ -327,8 +328,9 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen || Vendor.SelectedBuyIndex < 0 || Vendor.SelectedBuyIndex >= Vendor.BuyBasket.Count)
                 return;
             var item = Vendor.BuyBasket[Vendor.SelectedBuyIndex];
-            var cost = VendorState.ComputeVendorBuyPrice(Vendor.BuyRate, item.UnitValue, item.Count, item.IsTradeNote);
-            if (Vendor.CurrencyClassId == 0 && cost > Vendor.PlayerPyreals)
+            var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, item.UnitValue, item.Count, item.IsTradeNote);
+            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
+            if (cost > available)
             {
                 AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
@@ -342,7 +344,8 @@ namespace Mag_ACClient.UI
         {
             if (!Vendor.IsOpen || Vendor.BuyBasket.Count == 0)
                 return;
-            if (Vendor.CurrencyClassId == 0 && Vendor.GetBuyBasketTotal() > Vendor.PlayerPyreals)
+            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
+            if (Vendor.GetBuyBasketTotal() > available)
             {
                 AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;

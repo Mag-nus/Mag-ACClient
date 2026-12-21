@@ -369,7 +369,7 @@ namespace Mag_ACClient.UI
                             if (rect.Contains(x, y))
                             {
                                 ChatFocused = false;
-                                CharacterSheet.SelectedAttributeIndex = attrIdx;
+                                CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
                                 return true;
                             }
                     if (charSkillPageEl != null && charSkillPageEl.Visible)
@@ -377,7 +377,7 @@ namespace Mag_ACClient.UI
                             if (rect.Contains(x, y))
                             {
                                 ChatFocused = false;
-                                CharacterSheet.SelectedSkillId = skillId;
+                                CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skillId ? 0u : skillId;
                                 return true;
                             }
                     if (charTitlePageEl != null && charTitlePageEl.Visible)

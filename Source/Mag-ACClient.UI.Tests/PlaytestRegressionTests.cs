@@ -657,5 +657,170 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.ShowPanelsDock);
             Assert.AreEqual(HudPanelTab.Options, hud.ActiveTab);
         }
+
+        [TestMethod]
+        public void ApplyConfigToPreferences_CopiesAllConfigOptions()
+        {
+            var opts = new HudOptionsState();
+            opts.PendingPreferences.ScreenBrightness = 0.75f;
+            opts.PendingPreferences.AutomaticDegrades = true;
+            opts.PendingPreferences.GraphicsPerformance = 0.4f;
+            opts.PendingPreferences.DegradeDistance = 85f;
+            opts.PendingPreferences.LandscapeTextureDetail = "High";
+            opts.PendingPreferences.EnvironmentTextureDetail = "Low";
+            opts.PendingPreferences.MultiPassAlpha = true;
+            opts.PendingPreferences.ChatFontFace = "Arial";
+            opts.PendingPreferences.ChatFontSize = 3;
+
+            opts.ApplyConfigToPreferences();
+
+            Assert.AreEqual(0.75f, opts.SavedPreferences.ScreenBrightness, 1e-4f);
+            Assert.IsTrue(opts.SavedPreferences.AutomaticDegrades);
+            Assert.AreEqual(0.4f, opts.SavedPreferences.GraphicsPerformance, 1e-4f);
+            Assert.AreEqual(85f, opts.SavedPreferences.DegradeDistance, 1e-4f);
+            Assert.AreEqual("High", opts.SavedPreferences.LandscapeTextureDetail);
+            Assert.AreEqual("Low", opts.SavedPreferences.EnvironmentTextureDetail);
+            Assert.IsTrue(opts.SavedPreferences.MultiPassAlpha);
+            Assert.AreEqual("Arial", opts.SavedPreferences.ChatFontFace);
+            Assert.AreEqual(3, opts.SavedPreferences.ChatFontSize);
+        }
+
+        [TestMethod]
+        public void VendorBuy_UsesSellRateAndChecksAlternateCurrency()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Vendor.VendorId = 0x70001000u;
+            hud.Vendor.VendorName = "Merchant";
+            hud.Vendor.BuyRate = 0.5f;
+            hud.Vendor.SellRate = 1.5f;
+            hud.Vendor.PlayerPyreals = 100;
+            hud.Vendor.StockItems.Add(new VendorStockItem
+            {
+                ObjectId = 0x70001001u,
+                Name = "Health Potion",
+                UnitValue = 100,
+                StackSize = 1,
+                StockAmount = 10
+            });
+            hud.Vendor.SelectedStockIndex = 0;
+
+            var bought = false;
+            hud.VendorBuyRequested = (_, _) => bought = true;
+
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            // SellRate 1.5 * 100 = 150 > 100 pyreals: must be blocked even though BuyRate 0.5 * 100 = 50.
+            var buyBtn = hud.FindElement(0x100000C2u);
+            Assert.IsNotNull(buyBtn);
+            buyBtn.Clicked?.Invoke(buyBtn);
+            Assert.IsFalse(bought, "Buy must check SellRate (150), not BuyRate (50).");
+
+            // Alternate currency vendor must check CurrencyAmount, not PlayerPyreals.
+            hud.Vendor.PlayerPyreals = 10000;
+            hud.Vendor.CurrencyClassId = 20630u;
+            hud.Vendor.CurrencyAmount = 100;
+            buyBtn.Clicked?.Invoke(buyBtn);
+            Assert.IsFalse(bought, "Alternate currency buy must be blocked when CurrencyAmount < cost.");
+
+            hud.Vendor.CurrencyAmount = 200;
+            buyBtn.Clicked?.Invoke(buyBtn);
+            Assert.IsTrue(bought, "Alternate currency buy should succeed once CurrencyAmount >= cost.");
+        }
+
+        [TestMethod]
+        public void CharacterSheet_SeparatesVitaeAndBuffFooter_PopulatesLuminance_AndTogglesRowSelection()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Paperdoll);
+            hud.CharacterSheet.Level = 275;
+            hud.CharacterSheet.Luminance = 12345;
+            hud.CharacterSheet.MaxLuminance = 1500000;
+            hud.CharacterSheet.Attributes.Add(new HudAttributeEntry(
+                (uint)ACE.Entity.Enum.Properties.PropertyAttribute2nd.MaxHealth, true, "Health", 0,
+                BaseValue: 200, EffectiveValue: 209, CurrentValue: 209, Ranks: 0, XpSpent: 0,
+                CostPlus1: 100, CostPlus10: 1000, MaxRanks: 196, HudStatTone.Buffed, string.Empty,
+                VitaeDelta: -11, BuffDelta: 20));
+            hud.CharacterSheet.SelectedAttributeIndex = 0;
+
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var attrPage = hud.FindElement(0x1000022Bu);
+            Assert.IsNotNull(attrPage);
+            var lumLabel = attrPage.FindById(0x100005C5u);
+            Assert.IsNotNull(lumLabel);
+            Assert.IsTrue(lumLabel.Visible);
+            Assert.AreEqual("Luminance:", lumLabel.Text);
+
+            var footerTitle = attrPage.FindById(0x10000241u)?.FindById(0x1000024Eu);
+            Assert.IsNotNull(footerTitle);
+            Assert.AreEqual("Health: 209/209 (-11) (+20)", footerTitle.Text);
+            Assert.IsNotNull(footerTitle.TextColorRuns);
+            Assert.AreEqual(2, footerTitle.TextColorRuns.Count);
+
+            // Clicking the already-selected attribute row toggles selection off (-1).
+            var attrList = attrPage.FindById(0x1000023Du);
+            Assert.IsNotNull(attrList);
+            Assert.IsTrue(hud.HandleMouseDown(attrList.Bounds.X + 20, attrList.Bounds.Y + 8));
+            Assert.AreEqual(-1, hud.CharacterSheet.SelectedAttributeIndex);
+        }
+
+        [TestMethod]
+        public void Inventory_PaperdollDragOverlay_AndGroundContainerRejectsContainers()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Inventory);
+            var armor = new HudItemEntry { ObjectId = 0x70002001u, Name = "Breastplate", ValidLocations = EquipMask.ChestArmor };
+            var wand = new HudItemEntry { ObjectId = 0x70002002u, Name = "Orb", ValidLocations = EquipMask.Held };
+            var pack = new HudItemEntry { ObjectId = 0x70002003u, Name = "Small Pouch", IsContainer = true, ItemsCapacity = 10 };
+            hud.SetInventoryContents(0x70000001u, new[] { armor, wand }, new[] { pack }, new Dictionary<uint, IReadOnlyList<HudItemEntry>> { [pack.ObjectId] = Array.Empty<HudItemEntry>() });
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var dragMask = hud.FindElement(0x100001D6u);
+            var dragOverlay = hud.FindElement(0x1000046Du);
+            Assert.IsNotNull(dragMask);
+            Assert.IsNotNull(dragOverlay);
+            Assert.IsFalse(dragOverlay.Visible);
+
+            // Dragging wearable armor over 3D paperdoll body shows legal overlay state (0x10000040).
+            hud.BeginWorldItemDrag(armor);
+            hud.HandleMouseMove(dragMask.Bounds.X + 10, dragMask.Bounds.Y + 10);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsTrue(dragOverlay.Visible);
+            Assert.AreEqual(0x10000040u, dragOverlay.StateId);
+
+            // Dragging non-wearable wand shows illegal overlay state (0x10000041).
+            hud.BeginWorldItemDrag(wand);
+            hud.HandleMouseMove(dragMask.Bounds.X + 10, dragMask.Bounds.Y + 10);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsTrue(dragOverlay.Visible);
+            Assert.AreEqual(0x10000041u, dragOverlay.StateId);
+            hud.CancelItemDrag();
+
+            // Dropping a container into a ground container's item grid must be rejected.
+            var chest = new HudItemEntry { ObjectId = 0x70003000u, Name = "Chest", IsContainer = true };
+            hud.SetGroundContainer(chest.ObjectId, chest, chest.ObjectId, Array.Empty<HudItemEntry>(), Array.Empty<HudItemEntry>());
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var dropped = false;
+            hud.ItemDroppedOnContainer = (_, _, _) => dropped = true;
+            var groundItems = hud.FindElement(0x1000006Au);
+            Assert.IsNotNull(groundItems);
+            hud.BeginWorldItemDrag(pack);
+            hud.HandleMouseMove(groundItems.Bounds.X + 10, groundItems.Bounds.Y + 10);
+            hud.HandleMouseUp();
+            Assert.IsFalse(dropped, "Containers must not be dropped into a ground container's item list.");
+        }
     }
 }

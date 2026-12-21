@@ -86,7 +86,7 @@ namespace Mag_ACClient
                         Name = w.Name ?? $"Item 0x{sc.ObjectId:X8}",
                         Icon = isSelfPack
                             ? new ItemIconSpec(0, IsPlayer: true)
-                            : new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                            : new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                         StackCount = Math.Max(1, (int)scObj.StackSize)
                     });
                 }
@@ -450,7 +450,7 @@ namespace Mag_ACClient
                     if (obj != null && hud != null)
                     {
                         var w = obj.Weenie;
-                        var icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
+                        var icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
                         hud.BeginUseTargetMode(objectId, obj.Name, icon);
                         EnqueueFeedback($"Select your target before using the {obj.Name}", isError: false);
                     }
@@ -714,6 +714,8 @@ namespace Mag_ACClient
                 OnItemDroppedOnContainer(payload, targetItem.ContainerId, targetItem.SlotIndex);
         }
 
+        private const EquipMask PaperdollBodyWearMask = (EquipMask)0x08007FFFu;
+
         private void OnItemDroppedOnPaperdoll(HudItemDragPayload payload, EquipMask targetMask)
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
@@ -722,6 +724,18 @@ namespace Mag_ACClient
             {
                 EnqueueFeedback("You cannot move or use an item while attacking");
                 return;
+            }
+
+            if (targetMask == EquipMask.None)
+            {
+                var valid = client.Objects.TryGet(payload.Item.ObjectId, out var obj)
+                    ? obj.Weenie.ValidLocations ?? EquipMask.None
+                    : payload.Item.ValidLocations;
+                if ((valid & PaperdollBodyWearMask) == 0)
+                {
+                    hud?.AddChatMessage("You can't put that item there", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return;
+                }
             }
 
             EquipMask? requested = targetMask != EquipMask.None ? targetMask : null;
@@ -868,7 +882,7 @@ namespace Mag_ACClient
             {
                 ObjectId = item.Id,
                 Name = w.Name ?? $"Item 0x{item.Id:X8}",
-                Icon = new ItemIconSpec(w.IconId, w.IconUnderlayId ?? 0, w.IconOverlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
+                Icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                 StackCount = Math.Max(1, (int)item.StackSize),
                 MaxStackSize = w.MaxStackSize ?? 0,
                 WeenieClassId = w.ClassId,

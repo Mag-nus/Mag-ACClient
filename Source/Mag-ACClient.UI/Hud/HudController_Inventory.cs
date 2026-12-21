@@ -224,10 +224,45 @@ namespace Mag_ACClient.UI
             return inventoryItems;
         }
 
+        private void SyncPaperdollDragOverlay()
+        {
+            if (paperdollDragOverlayEl == null)
+                return;
+
+            var show = false;
+            var state = PaperdollDragLegalState;
+            if (activeItemDrag.HasValue
+                && activeItemDrag.Value.Source != HudItemDragSource.ToolbarShortcut
+                && activeItemDrag.Value.Item != null
+                && paperdollDragMaskEl != null
+                && paperdollDragMaskEl.Visible
+                && paperdollDragMaskEl.Bounds.Contains(lastMouseX, lastMouseY))
+            {
+                var payload = activeItemDrag.Value;
+                var alreadyWorn = payload.Source == HudItemDragSource.Paperdoll
+                    && (payload.SourceEquipMask & PaperdollBodyWearMask) != 0;
+                if (!alreadyWorn)
+                {
+                    show = true;
+                    state = (payload.Item.ValidLocations & PaperdollBodyWearMask) != 0
+                        ? PaperdollDragLegalState
+                        : PaperdollDragIllegalState;
+                }
+            }
+
+            paperdollDragOverlayEl.Visible = show;
+            if (show && paperdollDragOverlayEl.HasState(state) && paperdollDragOverlayEl.StateId != state)
+                paperdollDragOverlayEl.SetState(state);
+        }
+
         private int GetActiveInventorySlotCapacity(int itemCount)
         {
             var viewingSidePack = ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId;
-            return Math.Max(itemCount, viewingSidePack ? 24 : 102);
+            if (!viewingSidePack)
+                return Math.Max(itemCount, 102);
+            var activePack = sidePacks.Find(p => p.ObjectId == ActiveInventoryContainerId);
+            var packCap = activePack != null && activePack.ItemsCapacity > 0 ? activePack.ItemsCapacity : 24;
+            return Math.Max(itemCount, packCap);
         }
 
         private const uint PaperdollClickMapAssetEnum = 0x1000000Cu;
@@ -390,6 +425,8 @@ namespace Mag_ACClient.UI
 
             var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
             var dragHoverEl = activeItemDrag.HasValue && TryFindItemSlotAt(lastMouseX, lastMouseY, out var hoverHit) ? hoverHit.SlotElement : null;
+
+            SyncPaperdollDragOverlay();
 
             if (invTopContainerEl != null && invTopContainerEl.Children.Count > 0)
             {
@@ -861,7 +898,7 @@ namespace Mag_ACClient.UI
 
                     case HudItemDragSource.InventoryGrid:
                     case HudItemDragSource.GroundContainer:
-                        if (target.Source == HudItemDragSource.InventoryGrid && payload.Item.IsContainer)
+                        if (payload.Item.IsContainer)
                             return;
                         if (target.Item != null && target.Item.ObjectId != payload.Item.ObjectId)
                         {

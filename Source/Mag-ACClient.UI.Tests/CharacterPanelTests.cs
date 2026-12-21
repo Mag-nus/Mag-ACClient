@@ -193,8 +193,8 @@ namespace Mag_ACClient.UI.Tests
 
             var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
                 p => props.TryGetValue(p, out var v) ? v : null,
-                effectiveStrength: 230,
-                effectiveEndurance: 220,
+                rawStrength: 230,
+                rawEndurance: 220,
                 innateStrength: 100,
                 innateEndurance: 100,
                 innateCoordination: 60,
@@ -265,8 +265,8 @@ namespace Mag_ACClient.UI.Tests
         {
             var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
                 _ => 0,
-                effectiveStrength: 100,
-                effectiveEndurance: 100,
+                rawStrength: 100,
+                rawEndurance: 100,
                 innateStrength: 60,
                 innateEndurance: 60,
                 innateCoordination: 60,

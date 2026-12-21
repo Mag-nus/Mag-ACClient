@@ -579,6 +579,10 @@ namespace Mag_ACClient.UI
         private const uint PaperdollPanelId = 0x100001CDu;
         private const uint PaperdollViewportId = 0x100001D5u;
         private const uint PaperdollDragMaskId = 0x100001D6u;
+        private const uint PaperdollDragOverlayId = 0x1000046Du;
+        private const uint PaperdollDragLegalState = 0x10000040u;
+        private const uint PaperdollDragIllegalState = 0x10000041u;
+        private const EquipMask PaperdollBodyWearMask = (EquipMask)0x08007FFFu;
         private const uint PaperdollSlotsCheckboxId = 0x100005BEu;
 
         /// <summary>
@@ -885,6 +889,7 @@ namespace Mag_ACClient.UI
         private UiElement paperdollPanelEl;
         private UiElement paperdollViewportEl;
         private UiElement paperdollDragMaskEl;
+        private UiElement paperdollDragOverlayEl;
         private UiElement paperdollSlotsCheckboxEl;
         private readonly List<(UiElement SlotList, EquipMask Mask, string Label)> paperdollSlots = new List<(UiElement, EquipMask, string)>();
         private UiElement examinePanel;
@@ -1877,6 +1882,9 @@ namespace Mag_ACClient.UI
                                 list.AddViewport(PaperdollViewportElementId, el.Bounds, clip);
                         };
                     paperdollDragMaskEl = paperdollPanelEl.FindById(PaperdollDragMaskId);
+                    paperdollDragOverlayEl = paperdollPanelEl.FindById(PaperdollDragOverlayId);
+                    if (paperdollDragOverlayEl != null)
+                        paperdollDragOverlayEl.Visible = false;
                     paperdollSlotsCheckboxEl = paperdollPanelEl.FindById(PaperdollSlotsCheckboxId);
                     if (paperdollSlotsCheckboxEl != null)
                     {
