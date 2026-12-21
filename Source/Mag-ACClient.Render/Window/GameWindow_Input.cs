@@ -62,6 +62,39 @@ namespace Mag_ACClient.Render
             {
                 if (options.Hud.ChatFocused)
                 {
+                    var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+                    var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
+                    var ctrlText = kbText != null && (kbText.IsKeyPressed(Key.ControlLeft) || kbText.IsKeyPressed(Key.ControlRight));
+                    if (ctrlText)
+                    {
+                        if (key == Key.A)
+                        {
+                            options.Hud.HandleChatKey(ChatEditKey.SelectAll);
+                            return;
+                        }
+                        if (key == Key.C)
+                        {
+                            var copied = options.Hud.Chat.CopySelection();
+                            if (!string.IsNullOrEmpty(copied) && kbText != null)
+                                kbText.ClipboardText = copied;
+                            return;
+                        }
+                        if (key == Key.X)
+                        {
+                            var cut = options.Hud.Chat.CutSelection();
+                            if (!string.IsNullOrEmpty(cut) && kbText != null)
+                                kbText.ClipboardText = cut;
+                            return;
+                        }
+                        if (key == Key.V)
+                        {
+                            var clip = kbText?.ClipboardText;
+                            if (!string.IsNullOrEmpty(clip))
+                                options.Hud.Chat.InsertText(clip);
+                            return;
+                        }
+                    }
+
                     switch (key)
                     {
                         case Key.Enter:
@@ -74,16 +107,16 @@ namespace Mag_ACClient.Render
                             options.Hud.HandleChatKey(ChatEditKey.Delete);
                             break;
                         case Key.Left:
-                            options.Hud.HandleChatKey(ChatEditKey.Left);
+                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectLeft : ChatEditKey.Left);
                             break;
                         case Key.Right:
-                            options.Hud.HandleChatKey(ChatEditKey.Right);
+                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectRight : ChatEditKey.Right);
                             break;
                         case Key.Home:
-                            options.Hud.HandleChatKey(ChatEditKey.Home);
+                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectHome : ChatEditKey.Home);
                             break;
                         case Key.End:
-                            options.Hud.HandleChatKey(ChatEditKey.End);
+                            options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectEnd : ChatEditKey.End);
                             break;
                         case Key.Up:
                             options.Hud.HandleChatKey(ChatEditKey.Up);

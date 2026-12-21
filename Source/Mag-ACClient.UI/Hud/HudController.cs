@@ -21,6 +21,7 @@ namespace Mag_ACClient.UI
         public const uint LayoutVitals = 0x2100006Cu;
         public const uint LayoutEnvironment = 0x2100006Du;
         public const uint LayoutChat = 0x2100006Fu;
+        public const uint LayoutFloatyChat = 0x2100005Bu;
         public const uint LayoutRadar = 0x21000074u;
         public const uint LayoutToolbar = 0x21000070u;
         public const uint LayoutExamine = 0x2100006Bu;
@@ -168,6 +169,11 @@ namespace Mag_ACClient.UI
         private const uint ChatMaximizeStateRestored = 0x10000048u;
         private const uint ChatUnreadArrowId = 0x1000048Cu;
         private static readonly uint[] ChatLampButtonIds = { 0x10000522u, 0x10000523u, 0x10000524u, 0x10000525u };
+        private static readonly uint[] FloatingChatRootIds = { 0x10000505u, 0x1000050Eu, 0x1000050Fu, 0x10000510u };
+        private const uint FloatingChatCloseBtnId = 0x100004EAu;
+        private const uint FloatingChatTitleId = 0x100004D9u;
+        public const uint SmallFontId = 0x40000008u;
+        public const uint LargeFontId = 0x4000000Cu;
 
         private const uint ToolbarRootId = 0x10000602u;
         private const uint TargetNameId = 0x1000019Fu;
@@ -722,6 +728,8 @@ namespace Mag_ACClient.UI
         private UiElement chatTargetMenuBtn;
         private UiElement chatUnreadArrow;
         private readonly UiElement[] chatLampButtons = new UiElement[4];
+        private readonly UiElement[] floatingChatPanels = new UiElement[4];
+        private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
         private int chatSavedY;
@@ -1221,6 +1229,7 @@ namespace Mag_ACClient.UI
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
         public bool ShowExaminePanel { get; set; }
+        public int ChatFontSize { get; set; } = 1;
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
         private double fpsAccumSeconds;
@@ -1574,9 +1583,9 @@ namespace Mag_ACClient.UI
                     chatLampButtons[i] = lamp;
                     if (lamp != null)
                     {
-                        lamp.Clicked = _ => Chat.SelectTab(Chat.ActiveTabIndex == tabIdx ? 0 : tabIdx);
+                        lamp.Clicked = _ => ToggleFloatingChatWindow(tabIdx);
                         if (string.IsNullOrEmpty(lamp.TooltipText))
-                            lamp.TooltipText = $"Chat Tab {tabIdx} ({Chat.Tabs[tabIdx].Name})";
+                            lamp.TooltipText = $"Toggle Chat Window {tabIdx} ({Chat.Tabs[tabIdx].Name})";
                     }
                 }
                 ShowScrollbar(chat, ChatScrollbarId);
@@ -1594,6 +1603,8 @@ namespace Mag_ACClient.UI
                     chatInputBox.Clicked = _ => ChatFocused = true;
                 root.AddChild(chat);
             }
+
+            MountFloatingChatWindows(loadRetailLayouts: true);
 
             // Toolbar 0x21000070 (310x100, bottom-right, clipped to row 1 at height 100).
             if (toolbar != null)
@@ -2368,6 +2379,7 @@ namespace Mag_ACClient.UI
             };
             chatPanel.AddChild(chatInputBox);
             root.AddChild(chatPanel);
+            MountFloatingChatWindows(loadRetailLayouts: false);
 
             dockPanel = new UiElement
             {
@@ -2849,6 +2861,7 @@ namespace Mag_ACClient.UI
             ShowTooltips = prefs.ShowTooltips;
             DefaultTooltipDelay = prefs.TooltipDelay;
             Chat.ShowTimestamps = prefs.ShowChatTimestamps;
+            ChatFontSize = prefs.ChatFontSize;
             Options.LoadPreferences(prefs);
             SyncChatOptionsToManager();
             SetLockUi(prefs.LockUi);
@@ -2859,6 +2872,12 @@ namespace Mag_ACClient.UI
             ApplyPanelPos(combPanel, prefs.GetPanelPosition("Comb"));
             ApplyPanelPos(powerBarPanel, prefs.GetPanelPosition("PBar"));
             ApplyPanelPos(indicatorsPanel, prefs.GetPanelPosition("Indi"));
+            for (var i = 0; i < floatingChatPanels.Length; i++)
+            {
+                ApplyPanelPos(floatingChatPanels[i], prefs.GetPanelPosition($"FloatChat{i + 1}"));
+                if (floatingChatPanels[i] != null)
+                    floatingChatPanels[i].Visible = prefs.GetFloatingChatVisible(i + 1);
+            }
         }
 
         public void SavePreferences(ClientPreferencesStore prefs)
@@ -2870,6 +2889,7 @@ namespace Mag_ACClient.UI
             prefs.ShowTooltips = ShowTooltips;
             prefs.TooltipDelay = DefaultTooltipDelay;
             prefs.ShowChatTimestamps = Chat.ShowTimestamps;
+            prefs.ChatFontSize = ChatFontSize;
             SavePanelPos(prefs, "Vitals", vitalsPanel);
             SavePanelPos(prefs, "Radar", radarPanel);
             SavePanelPos(prefs, "Chat", chatPanel);
@@ -2877,6 +2897,12 @@ namespace Mag_ACClient.UI
             SavePanelPos(prefs, "Comb", combPanel);
             SavePanelPos(prefs, "PBar", powerBarPanel);
             SavePanelPos(prefs, "Indi", indicatorsPanel);
+            for (var i = 0; i < floatingChatPanels.Length; i++)
+            {
+                SavePanelPos(prefs, $"FloatChat{i + 1}", floatingChatPanels[i]);
+                if (floatingChatPanels[i] != null)
+                    prefs.SetFloatingChatVisible(i + 1, floatingChatPanels[i].Visible);
+            }
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos)
@@ -2981,6 +3007,10 @@ namespace Mag_ACClient.UI
             }
 
             AppendTag("<CHAT>", chatPanel);
+            AppendTag("<FCH1>", floatingChatPanels[0]);
+            AppendTag("<FCH2>", floatingChatPanels[1]);
+            AppendTag("<FCH3>", floatingChatPanels[2]);
+            AppendTag("<FCH4>", floatingChatPanels[3]);
             AppendTag("<EXAM>", examinePanel);
             AppendTag("<VITS>", vitalsPanel);
             AppendTag("<ENVP>", envPanel);
@@ -3012,6 +3042,10 @@ namespace Mag_ACClient.UI
                 var panel = tag switch
                 {
                     "<CHAT>" => chatPanel,
+                    "<FCH1>" => floatingChatPanels[0],
+                    "<FCH2>" => floatingChatPanels[1],
+                    "<FCH3>" => floatingChatPanels[2],
+                    "<FCH4>" => floatingChatPanels[3],
                     "<EXAM>" => examinePanel,
                     "<VITS>" => vitalsPanel,
                     "<ENVP>" => envPanel,

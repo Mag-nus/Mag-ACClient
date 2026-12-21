@@ -142,6 +142,29 @@ namespace Mag_ACClient
                     controller.AddChatMessage("Usage: @tab <0-4>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                     return true;
 
+                case "chatfont":
+                    if (parts.Length >= 2)
+                    {
+                        var mode = parts[1].ToLowerInvariant() switch
+                        {
+                            "small" or "0" => 0,
+                            "normal" or "default" or "1" => 1,
+                            "large" or "2" => 2,
+                            _ => -1
+                        };
+                        if (mode >= 0)
+                        {
+                            controller.ChatFontSize = mode;
+                            if (preferences != null)
+                                preferences.ChatFontSize = mode;
+                            SaveCurrentPreferences();
+                            controller.AddChatMessage($"Chat font size set to {(mode == 0 ? "Small" : mode == 2 ? "Large" : "Normal")}.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                            return true;
+                        }
+                    }
+                    controller.AddChatMessage("Usage: @chatfont <small|normal|large>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+
                 case "filter":
                     return HandleFilterSlashCommand(controller, parts, squelch: true);
 

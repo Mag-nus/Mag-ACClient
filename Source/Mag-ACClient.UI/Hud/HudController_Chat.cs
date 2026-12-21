@@ -353,16 +353,31 @@ namespace Mag_ACClient.UI
                     Chat.Delete();
                     return true;
                 case ChatEditKey.Left:
-                    Chat.MoveLeft();
+                    Chat.MoveLeft(extendSelection: false);
                     return true;
                 case ChatEditKey.Right:
-                    Chat.MoveRight();
+                    Chat.MoveRight(extendSelection: false);
                     return true;
                 case ChatEditKey.Home:
-                    Chat.MoveHome();
+                    Chat.MoveHome(extendSelection: false);
                     return true;
                 case ChatEditKey.End:
-                    Chat.MoveEnd();
+                    Chat.MoveEnd(extendSelection: false);
+                    return true;
+                case ChatEditKey.SelectLeft:
+                    Chat.MoveLeft(extendSelection: true);
+                    return true;
+                case ChatEditKey.SelectRight:
+                    Chat.MoveRight(extendSelection: true);
+                    return true;
+                case ChatEditKey.SelectHome:
+                    Chat.MoveHome(extendSelection: true);
+                    return true;
+                case ChatEditKey.SelectEnd:
+                    Chat.MoveEnd(extendSelection: true);
+                    return true;
+                case ChatEditKey.SelectAll:
+                    Chat.SelectAll();
                     return true;
                 case ChatEditKey.Up:
                     Chat.HistoryUp();
@@ -387,24 +402,117 @@ namespace Mag_ACClient.UI
             }
         }
 
+        public void ToggleFloatingChatWindow(int tabIndex)
+        {
+            if (tabIndex < 1 || tabIndex > floatingChatPanels.Length)
+                return;
+
+            var panel = floatingChatPanels[tabIndex - 1];
+            if (panel == null)
+                return;
+
+            panel.Visible = !panel.Visible;
+            if (panel.Visible)
+                Chat.Tabs[tabIndex].HasUnread = false;
+            Layout(viewportWidth, viewportHeight);
+            LayoutChanged?.Invoke();
+        }
+
+        public bool IsFloatingChatWindowOpen(int tabIndex) =>
+            tabIndex >= 1 && tabIndex <= floatingChatPanels.Length && floatingChatPanels[tabIndex - 1]?.Visible == true;
+
+        private void MountFloatingChatWindows(bool loadRetailLayouts)
+        {
+            for (var i = 0; i < floatingChatPanels.Length; i++)
+            {
+                var idx = i;
+                var tabIdx = i + 1;
+                UiElement panel = null;
+                if (loadRetailLayouts)
+                    panel = UiElement.FromLayoutChild(LayoutMainHud, FloatingChatRootIds[i]);
+
+                if (panel == null)
+                {
+                    panel = new UiElement
+                    {
+                        ElementId = FloatingChatRootIds[i],
+                        AuthoredX = 12 + i * 24,
+                        AuthoredY = 260 - i * 20,
+                        AuthoredWidth = 340,
+                        AuthoredHeight = 110,
+                        ZLevel = 9,
+                        ClipChildren = true,
+                        Draggable = true,
+                        MinWidth = 180,
+                        MinHeight = 70,
+                        BackgroundColor = new UiColor(12, 14, 18, 195),
+                        BorderColor = new UiColor(120, 105, 72, 230)
+                    };
+                }
+
+                panel.Visible = false;
+                panel.ZLevel = 9;
+                panel.ClipChildren = true;
+                panel.ApplyFloatyLockState(LockUi);
+                panel.Scrolled = (_, delta) => Chat.ScrollTab(tabIdx, delta);
+
+                var titleEl = panel.FindById(FloatingChatTitleId);
+                if (titleEl != null)
+                    titleEl.Text = Chat.Tabs[tabIdx].Name;
+
+                var closeBtn = panel.FindById(FloatingChatCloseBtnId);
+                if (closeBtn != null)
+                    closeBtn.Clicked = _ =>
+                    {
+                        panel.Visible = false;
+                        LayoutChanged?.Invoke();
+                    };
+
+                var scrollEl = panel.FindById(ChatScrollbarId);
+                floatingChatScrollEls[i] = scrollEl;
+                if (scrollEl != null)
+                {
+                    ShowScrollbar(panel, ChatScrollbarId);
+                    BindScrollbarArrows(scrollEl, () => Chat.ScrollTab(tabIdx, 1), () => Chat.ScrollTab(tabIdx, -1));
+                }
+
+                var logEl = panel.FindById(ChatLogTextId) ?? panel;
+                logEl.ClipChildren = true;
+                logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: false);
+                floatingChatPanels[i] = panel;
+                root.AddChild(panel);
+            }
+        }
+
+        private uint ResolveChatFontId(uint elementFontId) => ChatFontSize switch
+        {
+            0 => SmallFontId,
+            2 => LargeFontId,
+            _ => elementFontId != 0 ? elementFontId : DefaultFontId
+        };
+
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
         {
             visibleTellLinks.Clear();
+            DrawChatLogForTab(Chat.ActiveTabIndex, chatScrollEl, el, list, clip, recordTellLinks: true);
+        }
 
-            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
-            if (font == null)
+        private void DrawChatLogForTab(int tabIndex, UiElement scrollEl, UiElement el, UiDrawList list, UiRect clip, bool recordTellLinks)
+        {
+            var font = currentFontResolver?.Invoke(ResolveChatFontId(el.FontId)) ?? currentFontResolver?.Invoke(DefaultFontId);
+            if (font == null || tabIndex < 0 || tabIndex >= Chat.Tabs.Count)
                 return;
 
-            var activeTab = Chat.ActiveTab;
+            var activeTab = Chat.Tabs[tabIndex];
             var lineH = Math.Max(12, font.LineHeight);
             var logTop = el.Bounds.Y + 2;
             var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
-            if (chatScrollEl != null)
+            if (scrollEl != null)
             {
                 var visibleLines = Math.Max(1, availableH / lineH);
                 var maxScroll = Math.Max(0, activeTab.Lines.Count - visibleLines);
                 var thumbPos = Math.Clamp(maxScroll - activeTab.ScrollOffset, 0, maxScroll);
-                UiElement.SyncVerticalScrollbarThumb(chatScrollEl, thumbPos, maxScroll, visibleLines);
+                UiElement.SyncVerticalScrollbarThumb(scrollEl, thumbPos, maxScroll, visibleLines);
             }
             if (activeTab.Lines.Count == 0)
                 return;
@@ -431,7 +539,7 @@ namespace Mag_ACClient.UI
             {
                 var (entry, h) = visibleChatScratch[i];
                 font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip);
-                if (!string.IsNullOrEmpty(entry.TellTarget))
+                if (recordTellLinks && !string.IsNullOrEmpty(entry.TellTarget))
                 {
                     var clippedLink = new UiRect(el.Bounds.X + 4, y, maxW, h).Intersect(logClip);
                     if (!clippedLink.IsEmpty)

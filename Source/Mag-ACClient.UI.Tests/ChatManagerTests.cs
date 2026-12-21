@@ -188,5 +188,57 @@ namespace Mag_ACClient.UI.Tests
                 hud.Update(1.0 / 60.0);
             Assert.IsTrue(hud.CurrentFps >= 55f && hud.CurrentFps <= 65f, $"Expected ~60 FPS, got {hud.CurrentFps:F2}");
         }
+
+        [TestMethod]
+        public void ChatSelectionAndClipboard_SupportsSelectAllShiftArrowsCopyCutAndPaste()
+        {
+            var chat = new ChatManager();
+            chat.InsertText("Hello Dereth");
+            chat.MoveLeft(extendSelection: true);
+            chat.MoveLeft(extendSelection: true);
+            chat.MoveLeft(extendSelection: true);
+            chat.MoveLeft(extendSelection: true);
+            chat.MoveLeft(extendSelection: true);
+            chat.MoveLeft(extendSelection: true);
+            Assert.IsTrue(chat.HasSelection);
+            Assert.AreEqual("Dereth", chat.CopySelection());
+
+            var cut = chat.CutSelection();
+            Assert.AreEqual("Dereth", cut);
+            Assert.AreEqual("Hello ", chat.InputText);
+            Assert.IsFalse(chat.HasSelection);
+
+            chat.InsertText("Holtburg\r\n");
+            Assert.AreEqual("Hello Holtburg", chat.InputText);
+
+            chat.SelectAll();
+            Assert.AreEqual("Hello Holtburg", chat.SelectedText);
+            chat.InsertChar('!');
+            Assert.AreEqual("!", chat.InputText);
+        }
+
+        [TestMethod]
+        public void FloatingChatWindows_TogglePersistAndRoundTripInScreenLayout()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.Layout(1280, 720);
+            Assert.IsFalse(hud.IsFloatingChatWindowOpen(1));
+
+            hud.ToggleFloatingChatWindow(1);
+            Assert.IsTrue(hud.IsFloatingChatWindowOpen(1));
+
+            var prefs = new ClientPreferencesStore();
+            hud.ChatFontSize = 2;
+            hud.SavePreferences(prefs);
+            Assert.IsTrue(prefs.GetFloatingChatVisible(1));
+            Assert.IsFalse(prefs.GetFloatingChatVisible(2));
+            Assert.AreEqual(2, prefs.ChatFontSize);
+
+            var exported = hud.FormatScreenLayout();
+            StringAssert.Contains(exported, "<FCH1>");
+            StringAssert.Contains(exported, "<FCH4>");
+            Assert.AreEqual(1, hud.ApplyScreenLayout("<FCH1> X:50 Y: 200 W: 360 H: 120\n"));
+            StringAssert.Contains(hud.FormatScreenLayout(), "<FCH1> X:50 Y: 200 W: 360 H: 120");
+        }
     }
 }

@@ -18,7 +18,12 @@ namespace Mag_ACClient.UI
         Home,
         End,
         Up,
-        Down
+        Down,
+        SelectLeft,
+        SelectRight,
+        SelectHome,
+        SelectEnd,
+        SelectAll
     }
 
     public readonly record struct ChatEntry(string Text, UiColor Color, ChatMessageType Type, string TellTarget = null);
@@ -115,6 +120,21 @@ namespace Mag_ACClient.UI
         public string LastTellSender { get; private set; }
         public string InputText => input.ToString();
         public int CaretIndex { get; private set; }
+        public int SelectionAnchor { get; private set; } = -1;
+        public bool HasSelection => SelectionAnchor >= 0 && SelectionAnchor != CaretIndex;
+        public (int Start, int End) SelectionRange => HasSelection
+            ? (Math.Min(SelectionAnchor, CaretIndex), Math.Max(SelectionAnchor, CaretIndex))
+            : (CaretIndex, CaretIndex);
+        public string SelectedText
+        {
+            get
+            {
+                if (!HasSelection)
+                    return string.Empty;
+                var (start, end) = SelectionRange;
+                return input.ToString(start, end - start);
+            }
+        }
         public IReadOnlyList<string> History => history;
         public bool IsLoggingToFile => logWriter != null;
         public string LogFilePath => logFilePath;
@@ -249,9 +269,14 @@ namespace Mag_ACClient.UI
                 tabs[index].HasUnread = false;
         }
 
-        public void ScrollActiveTab(int delta)
+        public void ScrollActiveTab(int delta) => ScrollTab(ActiveTabIndex, delta);
+
+        public void ScrollTab(int tabIndex, int delta)
         {
-            var tab = ActiveTab;
+            if (tabIndex < 0 || tabIndex >= tabs.Length)
+                return;
+
+            var tab = tabs[tabIndex];
             tab.ScrollOffset = Math.Clamp(tab.ScrollOffset + delta, 0, Math.Max(0, tab.Lines.Count - 1));
             if (tab.ScrollOffset == 0)
                 tab.HasUnread = false;
@@ -338,7 +363,11 @@ namespace Mag_ACClient.UI
 
         public void InsertChar(char c)
         {
-            if (char.IsControl(c) || input.Length >= MaxInputLength)
+            if (char.IsControl(c))
+                return;
+
+            DeleteSelection();
+            if (input.Length >= MaxInputLength)
                 return;
 
             input.Insert(CaretIndex, c);
@@ -346,8 +375,67 @@ namespace Mag_ACClient.UI
             historyIndex = -1;
         }
 
+        public void InsertText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            DeleteSelection();
+            for (var i = 0; i < text.Length && input.Length < MaxInputLength; i++)
+            {
+                var c = text[i];
+                if (char.IsControl(c))
+                    continue;
+                input.Insert(CaretIndex, c);
+                CaretIndex++;
+            }
+            historyIndex = -1;
+        }
+
+        public void SelectAll()
+        {
+            if (input.Length == 0)
+            {
+                SelectionAnchor = -1;
+                CaretIndex = 0;
+                return;
+            }
+            SelectionAnchor = 0;
+            CaretIndex = input.Length;
+        }
+
+        public void ClearSelection() => SelectionAnchor = -1;
+
+        public bool DeleteSelection()
+        {
+            if (!HasSelection)
+            {
+                SelectionAnchor = -1;
+                return false;
+            }
+
+            var (start, end) = SelectionRange;
+            input.Remove(start, end - start);
+            CaretIndex = start;
+            SelectionAnchor = -1;
+            historyIndex = -1;
+            return true;
+        }
+
+        public string CopySelection() => SelectedText;
+
+        public string CutSelection()
+        {
+            var text = SelectedText;
+            DeleteSelection();
+            return text;
+        }
+
         public void Backspace()
         {
+            if (DeleteSelection())
+                return;
+
             if (CaretIndex <= 0)
                 return;
 
@@ -358,6 +446,9 @@ namespace Mag_ACClient.UI
 
         public void Delete()
         {
+            if (DeleteSelection())
+                return;
+
             if (CaretIndex >= input.Length)
                 return;
 
@@ -365,10 +456,27 @@ namespace Mag_ACClient.UI
             historyIndex = -1;
         }
 
-        public void MoveLeft() => CaretIndex = Math.Max(0, CaretIndex - 1);
-        public void MoveRight() => CaretIndex = Math.Min(input.Length, CaretIndex + 1);
-        public void MoveHome() => CaretIndex = 0;
-        public void MoveEnd() => CaretIndex = input.Length;
+        public void MoveLeft(bool extendSelection = false) => MoveCaret(Math.Max(0, CaretIndex - 1), extendSelection);
+        public void MoveRight(bool extendSelection = false) => MoveCaret(Math.Min(input.Length, CaretIndex + 1), extendSelection);
+        public void MoveHome(bool extendSelection = false) => MoveCaret(0, extendSelection);
+        public void MoveEnd(bool extendSelection = false) => MoveCaret(input.Length, extendSelection);
+
+        private void MoveCaret(int newPos, bool extendSelection)
+        {
+            if (extendSelection)
+            {
+                if (SelectionAnchor < 0)
+                    SelectionAnchor = CaretIndex;
+                CaretIndex = Math.Clamp(newPos, 0, input.Length);
+                if (SelectionAnchor == CaretIndex)
+                    SelectionAnchor = -1;
+            }
+            else
+            {
+                SelectionAnchor = -1;
+                CaretIndex = Math.Clamp(newPos, 0, input.Length);
+            }
+        }
 
         public void HistoryUp()
         {
@@ -416,6 +524,7 @@ namespace Mag_ACClient.UI
         {
             input.Clear();
             CaretIndex = 0;
+            SelectionAnchor = -1;
             historyIndex = -1;
         }
 
@@ -456,6 +565,12 @@ namespace Mag_ACClient.UI
             if (!focused)
                 return text;
 
+            if (HasSelection)
+            {
+                var (start, end) = SelectionRange;
+                return text.Substring(0, start) + "[" + text.Substring(start, end - start) + "]" + text.Substring(end);
+            }
+
             var pos = Math.Clamp(CaretIndex, 0, text.Length);
             return text.Insert(pos, "|");
         }
@@ -466,6 +581,7 @@ namespace Mag_ACClient.UI
             if (!string.IsNullOrEmpty(value))
                 input.Append(value.Length > MaxInputLength ? value.Substring(0, MaxInputLength) : value);
             CaretIndex = input.Length;
+            SelectionAnchor = -1;
         }
     }
 }

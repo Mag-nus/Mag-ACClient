@@ -208,6 +208,18 @@ namespace Mag_ACClient.UI
             set => SetFloat("Chat", "ActiveOpacity", Math.Clamp(value, 0f, 1f));
         }
 
+        public int ChatFontSize
+        {
+            get => Math.Clamp((int)MathF.Round(GetFloat("Chat", "FontSize", 1f)), 0, 2);
+            set => SetString("Chat", "FontSize", Math.Clamp(value, 0, 2).ToString(CultureInfo.InvariantCulture));
+        }
+
+        public bool GetFloatingChatVisible(int windowNumber) =>
+            GetBool("Chat", $"FloatWindow{windowNumber}Visible", false);
+
+        public void SetFloatingChatVisible(int windowNumber, bool visible) =>
+            SetBool("Chat", $"FloatWindow{windowNumber}Visible", visible);
+
         public ulong GetChatWindowFilter(int windowIndex, ulong defaultMask)
         {
             var raw = GetString("Chat", $"Window{windowIndex}Mask", null);
