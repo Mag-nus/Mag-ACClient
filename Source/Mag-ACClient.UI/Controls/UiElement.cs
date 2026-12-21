@@ -220,6 +220,8 @@ namespace Mag_ACClient.UI
         public bool AutoTooltipOnTruncate { get; set; }
         public int SelectionStart { get; set; } = -1;
         public int SelectionEnd { get; set; } = -1;
+        public int CaretIndex { get; set; } = -1;
+        public bool CaretVisible { get; set; }
         public bool TextOutlineEnabled { get; set; }
         public UiColor? TextOutlineColor { get; set; } = UiColor.Black;
         public int TextPaddingX { get; set; }

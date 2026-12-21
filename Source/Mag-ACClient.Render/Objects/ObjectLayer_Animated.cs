@@ -147,10 +147,8 @@ namespace Mag_ACClient.Render
                 CollectAnimatedTree(obj, liveAnimScratch);
             if (portalTunnelObject != null)
                 CollectAnimatedTree(portalTunnelObject, liveAnimScratch);
-            if (previewCharacterObject != null)
-                CollectAnimatedTree(previewCharacterObject, liveAnimScratch);
-            if (previewBackgroundObject != null)
-                CollectAnimatedTree(previewBackgroundObject, liveAnimScratch);
+            foreach (var pObj in previewObjects)
+                CollectAnimatedTree(pObj, liveAnimScratch);
 
             staleAnimScratch.Clear();
             foreach (var cached in animatedCache.Keys)
@@ -185,9 +183,14 @@ namespace Mag_ACClient.Render
         /// </summary>
         public void ClearCharacterPreview()
         {
-            previewCharacterObject = null;
-            previewBackgroundObject = null;
+            previewObjects.Clear();
             PruneAnimatedCache();
+        }
+
+        public void RemoveCharacterPreview(AnimatedObject obj)
+        {
+            if (obj != null && previewObjects.Remove(obj))
+                PruneAnimatedCache();
         }
 
         /// <summary>
@@ -213,8 +216,9 @@ namespace Mag_ACClient.Render
             if (character == null || animatedBuilder == null)
                 return;
 
-            previewCharacterObject = character;
-            previewBackgroundObject = background;
+            previewObjects.Add(character);
+            if (background != null)
+                previewObjects.Add(background);
 
             var view = Matrix4x4.CreateLookAt(cameraPos, cameraPos + Vector3.UnitY, Vector3.UnitZ);
             var proj = CreateOpenGlPerspective(vfovRadians, Math.Max(0.1f, aspect), 0.1f, 200f);

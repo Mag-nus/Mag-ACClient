@@ -130,6 +130,19 @@ void main()
         private float portalRollDegrees;
         private bool prewarmStalled;
         private AnimatedObject portalTunnel;
+        private sealed class InlinePreviewSlot
+        {
+            public CharacterPreviewState State;
+            public AnimatedObject Character;
+            public AnimatedObject Background;
+            public uint SetupId;
+            public uint MotionTableId;
+            public uint AnimationId;
+            public float AnimationFps = -1f;
+            public int AppearanceVersion = -1;
+            public uint BackgroundSetupId;
+        }
+
         private CharacterPreviewState characterPreview;
         private AnimatedObject previewCharacter;
         private AnimatedObject previewBackground;
@@ -139,6 +152,7 @@ void main()
         private float previewAnimationFps = -1f;
         private int previewAppearanceVersion = -1;
         private uint previewBackgroundSetupId;
+        private readonly Dictionary<uint, InlinePreviewSlot> inlinePreviews = new Dictionary<uint, InlinePreviewSlot>();
         private Matrix4x4 lastView = Matrix4x4.Identity;
         private Matrix4x4 lastProjection = Matrix4x4.Identity;
         private RenderOrigin lastRenderOrigin;
@@ -916,63 +930,143 @@ void main()
         }
 
         /// <summary>
-        /// Configures or clears the 3D Character Creation preview turntable objects.
+        /// Configures or clears a standalone or inline 3D preview turntable.
         /// </summary>
         internal void SetCharacterPreview(CharacterPreviewState preview)
         {
+            if (preview.InlineElementId != 0)
+            {
+                SetInlineCharacterPreview(preview.InlineElementId, preview);
+                return;
+            }
+
             characterPreview = preview;
             if (!preview.Visible)
             {
                 if (previewCharacter != null || previewBackground != null)
                 {
+                    objectLayer?.RemoveCharacterPreview(previewCharacter);
+                    objectLayer?.RemoveCharacterPreview(previewBackground);
                     previewCharacter = null;
                     previewBackground = null;
                     previewCharacterSetupId = 0;
                     previewCharacterMotionTableId = 0;
                     previewBackgroundSetupId = 0;
                     previewAppearanceVersion = -1;
-                    objectLayer?.ClearCharacterPreview();
                 }
                 return;
             }
 
             EnsureObjectLayerInitialized();
-            if (preview.SetupId != previewCharacterSetupId || preview.MotionTableId != previewCharacterMotionTableId)
+            SyncPreviewObject(
+                preview,
+                ref previewCharacter,
+                ref previewBackground,
+                ref previewCharacterSetupId,
+                ref previewCharacterMotionTableId,
+                ref previewAnimationId,
+                ref previewAnimationFps,
+                ref previewAppearanceVersion,
+                ref previewBackgroundSetupId);
+        }
+
+        /// <summary>
+        /// Configures or clears a specific inline UI 3D viewport (Paperdoll, Examine Creature, Barber) independently so multiple viewports render simultaneously.
+        /// </summary>
+        internal void SetInlineCharacterPreview(uint elementId, CharacterPreviewState preview)
+        {
+            if (elementId == 0)
             {
-                previewCharacterSetupId = preview.SetupId;
-                previewCharacterMotionTableId = preview.MotionTableId;
-                previewAppearanceVersion = preview.AppearanceVersion;
-                previewAnimationId = 0;
-                previewAnimationFps = -1f;
-                previewCharacter = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
+                SetCharacterPreview(preview);
+                return;
+            }
+
+            if (!preview.Visible)
+            {
+                if (inlinePreviews.Remove(elementId, out var removed))
+                {
+                    objectLayer?.RemoveCharacterPreview(removed.Character);
+                    objectLayer?.RemoveCharacterPreview(removed.Background);
+                }
+                return;
+            }
+
+            EnsureObjectLayerInitialized();
+            if (!inlinePreviews.TryGetValue(elementId, out var slot))
+            {
+                slot = new InlinePreviewSlot();
+                inlinePreviews[elementId] = slot;
+            }
+
+            slot.State = preview with { InlineElementId = elementId };
+            SyncPreviewObject(
+                slot.State,
+                ref slot.Character,
+                ref slot.Background,
+                ref slot.SetupId,
+                ref slot.MotionTableId,
+                ref slot.AnimationId,
+                ref slot.AnimationFps,
+                ref slot.AppearanceVersion,
+                ref slot.BackgroundSetupId);
+        }
+
+        private void SyncPreviewObject(
+            CharacterPreviewState preview,
+            ref AnimatedObject character,
+            ref AnimatedObject background,
+            ref uint setupId,
+            ref uint motionTableId,
+            ref uint animationId,
+            ref float animationFps,
+            ref int appearanceVersion,
+            ref uint backgroundSetupId)
+        {
+            if (preview.SetupId != setupId || preview.MotionTableId != motionTableId)
+            {
+                objectLayer?.RemoveCharacterPreview(character);
+                setupId = preview.SetupId;
+                motionTableId = preview.MotionTableId;
+                appearanceVersion = preview.AppearanceVersion;
+                animationId = 0;
+                animationFps = -1f;
+                character = preview.SetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.SetupId)
                     ? new AnimatedObject(preview.SetupId, preview.MotionTableId, appearance: preview.Appearance) { IsLocalPlayer = true }
                     : null;
             }
-            else if (preview.AppearanceVersion != previewAppearanceVersion && previewCharacter != null)
+            else if (preview.AppearanceVersion != appearanceVersion && character != null)
             {
-                previewAppearanceVersion = preview.AppearanceVersion;
-                previewCharacter.SetAppearance(preview.Appearance);
+                appearanceVersion = preview.AppearanceVersion;
+                character.SetAppearance(preview.Appearance);
             }
 
-            if (previewCharacter != null && (preview.AnimationId != previewAnimationId || MathF.Abs(preview.AnimationFps - previewAnimationFps) > 1e-3f))
+            if (character != null && (preview.AnimationId != animationId || MathF.Abs(preview.AnimationFps - animationFps) > 1e-3f))
             {
-                previewAnimationId = preview.AnimationId;
-                previewAnimationFps = preview.AnimationFps;
+                animationId = preview.AnimationId;
+                animationFps = preview.AnimationFps;
                 if (preview.AnimationId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.AnimationId))
                 {
                     var anim = ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.Animation>(preview.AnimationId);
                     if (anim.PartFrames.Count > 0)
                     {
-                        previewCharacter.Sequencer.Clear();
-                        previewCharacter.Sequencer.Append(new AnimSequenceNode(preview.AnimationId, anim.PartFrames, anim.PosFrames, 0, -1, preview.AnimationFps, cyclic: preview.AnimationFps > 0f));
+                        character.Sequencer.Clear();
+                        if (preview.AnimationFps <= 0f)
+                        {
+                            // Retail gmPaperDollUI::RedressCreature freezes at frame 1, 0.0 FPS.
+                            var staticFrame = anim.PartFrames.Count > 1 ? 1 : 0;
+                            character.Sequencer.Append(new AnimSequenceNode(preview.AnimationId, anim.PartFrames, anim.PosFrames, staticFrame, staticFrame, 0f, cyclic: false));
+                        }
+                        else
+                            character.Sequencer.Append(new AnimSequenceNode(preview.AnimationId, anim.PartFrames, anim.PosFrames, 0, -1, preview.AnimationFps, cyclic: true));
                     }
                 }
             }
 
-            if (preview.BackgroundSetupId != previewBackgroundSetupId)
+            if (preview.BackgroundSetupId != backgroundSetupId)
             {
-                previewBackgroundSetupId = preview.BackgroundSetupId;
-                previewBackground = preview.BackgroundSetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.BackgroundSetupId)
+                objectLayer?.RemoveCharacterPreview(background);
+                backgroundSetupId = preview.BackgroundSetupId;
+                background = preview.BackgroundSetupId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(preview.BackgroundSetupId)
                     ? new AnimatedObject(preview.BackgroundSetupId) { IsLocalPlayer = true }
                     : null;
             }
@@ -996,6 +1090,7 @@ void main()
             previewCharacterMotionTableId = 0;
             previewBackgroundSetupId = 0;
             previewAppearanceVersion = -1;
+            inlinePreviews.Clear();
             objectLayer?.ClearCharacterPreview();
             autoRun = false;
             toggleAutoRunPending = false;
@@ -1242,6 +1337,7 @@ void main()
                 EnsureUiLayerBound(screen);
             if (renderWorld)
             {
+                activeHud?.Layout(worldWidth, worldHeight);
                 EnsureWorldInitialized();
                 if (objectLayer != null && !indoorOnly && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);

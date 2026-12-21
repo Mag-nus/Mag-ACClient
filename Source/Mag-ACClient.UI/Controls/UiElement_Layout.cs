@@ -11,40 +11,70 @@ namespace Mag_ACClient.UI
         /// </summary>
         public void PopulateItemListSlots()
         {
-            if (Type == ItemListElementType && ItemSlotTemplateId != 0 && Children.Count == 0)
+            if (Type == ItemListElementType && ItemSlotTemplateId != 0)
             {
-                var probe = FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
-                if (probe != null && probe.AuthoredWidth > 0 && probe.AuthoredHeight > 0)
-                {
-                    var slotW = probe.AuthoredWidth;
-                    var slotH = probe.AuthoredHeight;
-                    var cols = ItemListColumns > 0 ? ItemListColumns : Math.Max(1, AuthoredWidth / slotW);
-                    var rows = Math.Max(1, AuthoredHeight / slotH);
-                    var maxVisible = cols * rows;
-                    var count = ItemListSlotCount > 0 ? Math.Min(ItemListSlotCount, maxVisible) : maxVisible;
-                    ClipChildren = true;
-
-                    for (var i = 0; i < count; i++)
-                    {
-                        var slot = i == 0 ? probe : FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
-                        if (slot == null)
-                            break;
-
-                        slot.AuthoredX = (i % cols) * slotW;
-                        slot.AuthoredY = (i / cols) * slotH;
-                        slot.LeftEdge = 0;
-                        slot.TopEdge = 0;
-                        slot.RightEdge = 0;
-                        slot.BottomEdge = 0;
-                        ResetItemSlotEmpty(slot);
-                        AddChild(slot);
-                    }
-                }
+                ReflowItemListSlots();
                 return;
             }
 
             foreach (var child in Children)
                 child.PopulateItemListSlots();
+        }
+
+        /// <summary>
+        /// Reflows an <c>UIElement_ItemList</c> grid when its authored dimensions change (adding/removing slots and updating column/row positions).
+        /// </summary>
+        public void ReflowItemListSlots()
+        {
+            if (Type != ItemListElementType || ItemSlotTemplateId == 0)
+                return;
+
+            var probe = Children.Count > 0 ? Children[0] : FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+            if (probe == null || probe.AuthoredWidth <= 0 || probe.AuthoredHeight <= 0)
+                return;
+
+            var slotW = probe.AuthoredWidth;
+            var slotH = probe.AuthoredHeight;
+            var cols = ItemListSlotCount > 0 && ItemListColumns > 0
+                ? ItemListColumns
+                : Math.Max(1, AuthoredWidth / slotW);
+            var rows = Math.Max(1, AuthoredHeight / slotH);
+            var maxVisible = cols * rows;
+            var targetCount = ItemListSlotCount > 0 ? Math.Min(ItemListSlotCount, maxVisible) : maxVisible;
+            ClipChildren = true;
+
+            if (Children.Count == 0 && targetCount > 0)
+            {
+                ResetItemSlotEmpty(probe);
+                AddChild(probe);
+            }
+
+            while (Children.Count < targetCount)
+            {
+                var slot = FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
+                if (slot == null)
+                    break;
+                ResetItemSlotEmpty(slot);
+                AddChild(slot);
+            }
+
+            if (Children.Count > targetCount)
+            {
+                for (var i = Children.Count - 1; i >= targetCount; i--)
+                    Children[i].Parent = null;
+                Children.RemoveRange(targetCount, Children.Count - targetCount);
+            }
+
+            for (var i = 0; i < Children.Count; i++)
+            {
+                var slot = Children[i];
+                slot.AuthoredX = (i % cols) * slotW;
+                slot.AuthoredY = (i / cols) * slotH;
+                slot.LeftEdge = 0;
+                slot.TopEdge = 0;
+                slot.RightEdge = 0;
+                slot.BottomEdge = 0;
+            }
         }
 
         public static void MarkItemSlotDirty(UiElement slot)
@@ -363,6 +393,29 @@ namespace Mag_ACClient.UI
                     if (emptySb != null)
                         emptySb.Visible = false;
                 }
+                if (CaretVisible && CaretIndex >= 0)
+                {
+                    var caretFont = getFont(FontId);
+                    var caretClip = effectiveClip.Intersect(Bounds);
+                    if (caretFont != null && !caretClip.IsEmpty)
+                    {
+                        var mt = Math.Min(Math.Max(0, MarginTop > 0 ? MarginTop : TextPaddingY), Math.Max(0, Bounds.Height));
+                        var mb = Math.Min(Math.Max(0, MarginBottom > 0 ? MarginBottom : TextPaddingY), Math.Max(0, Bounds.Height - mt));
+                        var ml = Math.Min(Math.Max(0, MarginLeft > 0 ? MarginLeft : TextPaddingX), Math.Max(0, Bounds.Width));
+                        var mr = Math.Min(Math.Max(0, MarginRight > 0 ? MarginRight : TextPaddingX), Math.Max(0, Bounds.Width - ml));
+                        var availW = Math.Max(0, Bounds.Width - ml - mr);
+                        var scrollableH = caretFont.LineHeight + mt + mb;
+                        var paperH = Math.Max(scrollableH, Bounds.Height);
+                        var oy = CalcJustification(paperH - mt - mb, Math.Max(scrollableH, caretFont.LineHeight), VerticalJustification);
+                        var lineOffsetX = HorizontalJustification switch
+                        {
+                            1u => availW >> 1,
+                            3u or 5u => availW,
+                            _ => 0
+                        };
+                        list.AddSolid(new UiRect(Bounds.X + ml + lineOffsetX, Bounds.Y + mt + oy, 1, caretFont.LineHeight), TextColor, caretClip);
+                    }
+                }
             }
             else
             {
@@ -429,7 +482,8 @@ namespace Mag_ACClient.UI
                         font.EmitTextFromLines(
                             list, Text, wrappedLines, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
                             HorizontalJustification, TextColorRuns,
-                            SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth);
+                            SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth,
+                            CaretIndex, CaretVisible);
                     }
                 }
             }

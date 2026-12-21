@@ -237,6 +237,7 @@ namespace Mag_ACClient.Assets
         private double frameNumber;
         private bool finished;
         private IReadOnlyList<Frame> placementFrames;
+        private Frame[] interpolatedFrames;
 
         public VisualHookState Hooks { get; } = new VisualHookState();
         public Action<AnimationHook> HookTriggered { get; set; }
@@ -255,6 +256,15 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public void ApplyExternalFrame(AnimationFrame frame, AnimationHookDir dir = AnimationHookDir.Forward, bool applyHooks = true)
         {
+            ApplyExternalFrame(null, frame, 1f, dir, applyHooks);
+        }
+
+        /// <summary>
+        /// Applies an authoritative physics sequence frame interpolated from <paramref name="previousFrame"/> to <paramref name="frame"/> at render-frame alpha,
+        /// keeping skeletal animation in phase with interpolated world translation across 30 Hz physics ticks.
+        /// </summary>
+        public void ApplyExternalFrame(AnimationFrame previousFrame, AnimationFrame frame, float alpha, AnimationHookDir dir = AnimationHookDir.Forward, bool applyHooks = true)
+        {
             if (nodes.Count > 0)
             {
                 nodes.Clear();
@@ -264,7 +274,41 @@ namespace Mag_ACClient.Assets
                 finished = false;
             }
 
-            placementFrames = frame?.Frames;
+            if (previousFrame != null
+                && frame != null
+                && !ReferenceEquals(previousFrame, frame)
+                && previousFrame.Frames != null
+                && frame.Frames != null
+                && previousFrame.Frames.Count == frame.Frames.Count
+                && frame.Frames.Count > 0)
+            {
+                var t = Math.Clamp(alpha, 0f, 1f);
+                if (t <= 0.001f)
+                    placementFrames = previousFrame.Frames;
+                else if (t >= 0.999f)
+                    placementFrames = frame.Frames;
+                else
+                {
+                    var count = frame.Frames.Count;
+                    if (interpolatedFrames == null || interpolatedFrames.Length != count)
+                    {
+                        interpolatedFrames = new Frame[count];
+                        for (var i = 0; i < count; i++)
+                            interpolatedFrames[i] = new Frame();
+                    }
+                    for (var i = 0; i < count; i++)
+                    {
+                        var a = previousFrame.Frames[i];
+                        var b = frame.Frames[i];
+                        interpolatedFrames[i].Origin = Vector3.Lerp(a.Origin, b.Origin, t);
+                        interpolatedFrames[i].Orientation = Quaternion.Slerp(a.Orientation, b.Orientation, t);
+                    }
+                    placementFrames = interpolatedFrames;
+                }
+            }
+            else
+                placementFrames = frame?.Frames;
+
             if (!applyHooks || frame?.Hooks == null)
                 return;
 

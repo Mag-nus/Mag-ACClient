@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
@@ -473,19 +474,39 @@ namespace Mag_ACClient.UI
             if (linkLampEl != null)
             {
                 var silence = SecondsSinceLastServerPacket;
+                var loss = Math.Clamp(LinkPacketLossPercent, 0f, 100f);
                 uint linkState;
-                if (silence <= 5.0)
-                    linkState = LinkStateGood;
-                else if (silence <= 20.0)
-                    linkState = LinkStateYellow;
-                else if (silence <= 40.0)
-                    linkState = ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : LinkStateWarn;
-                else
+                if (silence > 40.0)
                     linkState = LinkStateDead;
+                else if (silence > 20.0 || loss >= 25f)
+                    linkState = ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : LinkStateWarn;
+                else if (silence > 10.0 || loss >= 10f)
+                    linkState = LinkStateYellow;
+                else
+                    linkState = LinkStateGood;
 
                 if (linkLampEl.HasState(linkState))
                     linkLampEl.SetState(linkState);
-                linkLampEl.TooltipText = silence <= 5.0 ? "Connection: Good" : $"Connection silence: {silence:F0}s";
+                var pingTip = LinkRoundTripMs.HasValue ? $"{LinkRoundTripMs.Value:F0} ms" : "----";
+                linkLampEl.TooltipText = silence > 10.0
+                    ? $"Connection silence: {silence:F0}s (Loss: {loss:F1}%)"
+                    : $"Connection: {(linkState == LinkStateGood ? "Good" : "Degraded")} (Ping: {pingTip}, Loss: {loss:F1}%)";
+            }
+
+            if (linkStatusTextEl != null)
+            {
+                var pingText = LinkRoundTripMs.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0} ms")
+                    : "????";
+                linkStatusTextEl.Text = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"This panel shows the quality of your connection to the game server.\n\n" +
+                    $"Green indicates a good connection. Yellow indicates packet loss or latency. Flashing red indicates a severe interruption.\n\n" +
+                    $"Packet Loss: {Math.Clamp(LinkPacketLossPercent, 0f, 100f):F2}%\n" +
+                    $"Ping: {pingText}\n" +
+                    $"Packets Sent: {LinkDatagramsSent}\n" +
+                    $"Packets Received: {LinkDatagramsReceived}\n" +
+                    $"Packets Resent: {LinkPacketsResent}");
             }
 
             if (buffsLampEl != null)

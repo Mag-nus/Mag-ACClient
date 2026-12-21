@@ -472,6 +472,7 @@ namespace Mag_ACClient.UI
                 Make(3, "Screenshot", "Take Screenshot", "PrintScreen"),
                 // 4: Character
                 Make(4, "UseSelection", "Use Selected Item", "R", "U"),
+                Make(4, "PickupSelection", "Put in Backpack", "F"),
                 Make(4, "CastSpell", "Cast Selected Spell", ""),
                 Make(4, "TargetSelf", "Select Self", "F1"),
                 // 5: Emotes
@@ -549,7 +550,7 @@ namespace Mag_ACClient.UI
             return result;
         }
 
-        public bool IsActionHeld(string actionKey, Func<string, bool> isKeyNamePressed)
+        public bool IsActionHeld(string actionKey, Func<string, bool> isKeyNamePressed, bool allowAlt = false)
         {
             if (string.IsNullOrEmpty(actionKey) || isKeyNamePressed == null)
                 return false;
@@ -566,7 +567,7 @@ namespace Mag_ACClient.UI
                     if (string.IsNullOrWhiteSpace(bind))
                         continue;
 
-                    if (MatchHeldBind(bind, isKeyNamePressed))
+                    if (MatchHeldBind(bind, isKeyNamePressed, allowAlt))
                         return true;
                 }
                 return false;
@@ -615,16 +616,18 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private static bool MatchHeldBind(string bind, Func<string, bool> isKeyNamePressed)
+        private static bool MatchHeldBind(string bind, Func<string, bool> isKeyNamePressed, bool allowAlt)
         {
             ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
             if (string.IsNullOrEmpty(mainKey) || !isKeyNamePressed(mainKey))
                 return false;
             if (reqShift && !isKeyNamePressed("Shift"))
                 return false;
-            if (reqCtrl && !isKeyNamePressed("Ctrl"))
+            var mainIsCtrl = mainKey.Equals("Ctrl", StringComparison.OrdinalIgnoreCase);
+            if (!mainIsCtrl && reqCtrl != isKeyNamePressed("Ctrl"))
                 return false;
-            if (reqAlt && !isKeyNamePressed("Alt"))
+            var mainIsAlt = mainKey.Equals("Alt", StringComparison.OrdinalIgnoreCase);
+            if (!mainIsAlt && (reqAlt ? !isKeyNamePressed("Alt") : (!allowAlt && isKeyNamePressed("Alt"))))
                 return false;
             return true;
         }

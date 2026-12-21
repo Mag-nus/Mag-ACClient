@@ -240,6 +240,37 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
+        public void FollowCamera_AlignToSlope_UsesContactPlaneNormalOnFlatBridge()
+        {
+            var body = new PhysicsBody();
+            // Standing on a flat bridge (ContactPlaneNormal = UnitZ) above a steep riverbank terrain underneath.
+            body.SyncFromWorld(0xC98C0018u, new Vector3(68f, 180f, 22f), Quaternion.Identity, grounded: true, contactPlaneNormal: Vector3.UnitZ);
+
+            var steepRiverbank = new FakeWorld
+            {
+                GroundFunc = (_, _, _, y) => new GroundSample { Height = 10f - (y - 180f) * 0.8f, Normal = Vector3.Normalize(new Vector3(0f, 0.8f, 1f)) }
+            };
+            var flatCam = new FollowCamera { AlignToSlope = false };
+            var slopeCam = new FollowCamera { AlignToSlope = true };
+            for (var i = 0; i < 30; i++)
+            {
+                flatCam.Update(body, steepRiverbank, 0.05f);
+                slopeCam.Update(body, steepRiverbank, 0.05f);
+            }
+
+            Assert.AreEqual(flatCam.Position.Z, slopeCam.Position.Z, 1e-3f,
+                $"Bridge contact plane (UnitZ) should keep camera level instead of tilting to terrain below; flatZ={flatCam.Position.Z}, slopeZ={slopeCam.Position.Z}");
+        }
+
+        [TestMethod]
+        public void MovementSystem_GetRunRate_MatchesRetailExact800()
+        {
+            Assert.AreEqual(4.5, ACE.Physics.Common.MovementSystem.GetRunRate(0f, 800, 1.0f), 1e-5);
+            var above800 = ACE.Physics.Common.MovementSystem.GetRunRate(0f, 801, 1.5f);
+            Assert.IsTrue(above800 < 3.0, $"Expected Run > 800 to use formula with CustomDM scaling, got {above800}");
+        }
+
+        [TestMethod]
         public void PlayerMovementController_TriggersMoveToStatePositionReportAndJump()
         {
             var world = new FakeWorld();

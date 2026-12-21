@@ -70,6 +70,7 @@ namespace Mag_ACClient.Assets
         public double ClickFlashRemaining { get; set; }
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
+        public uint[] ShadowCellIds { get; set; }
         public bool Hidden { get; set; }
         public bool NoDraw { get; set; }
         public bool LightsEnabled { get; set; } = true;

@@ -17,7 +17,8 @@ namespace Mag_ACClient.Assets
         ItemType ItemType = ItemType.None,
         UiEffects Effects = UiEffects.Undef,
         bool IsPlayer = false,
-        bool BlackKey = false);
+        bool BlackKey = false,
+        bool ForDrag = false);
 
     public readonly record struct RenderedItemIcons(IconRgba Icon, IconRgba DragIcon);
 
@@ -76,8 +77,17 @@ namespace Mag_ACClient.Assets
 
         private static Dictionary<uint, uint> cachedBackgrounds;
         private static Dictionary<uint, uint> cachedEffects;
+        private static Dictionary<uint, uint> cachedUiAssets;
         private static uint cachedPlayerIcon;
         private static bool mapsLoaded;
+
+        public static uint ResolveUiAssetId(uint enumKey)
+        {
+            EnsureMapsLoaded();
+            if (cachedUiAssets != null && cachedUiAssets.TryGetValue(enumKey, out var id))
+                return id;
+            return 0;
+        }
 
         public static int LowestSetBit(uint value) => value == 0 ? -1 : BitOperations.TrailingZeroCount(value);
 
@@ -260,13 +270,15 @@ namespace Mag_ACClient.Assets
             if (mapsLoaded)
                 return;
 
-            mapsLoaded = true;
             cachedBackgrounds = new Dictionary<uint, uint>(FallbackBackgrounds);
             cachedEffects = new Dictionary<uint, uint>(FallbackEffects);
+            cachedUiAssets = new Dictionary<uint, uint>();
             cachedPlayerIcon = DefaultPlayerIconId;
 
             if (DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
                 return;
+
+            mapsLoaded = true;
 
             var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
             if (master.ClientEnumToID.TryGetValue(BackgroundsMasterEnum, out var bgMapId) && DatManager.PortalDat.AllFiles.ContainsKey(bgMapId))
@@ -286,6 +298,8 @@ namespace Mag_ACClient.Assets
             if (master.ClientEnumToID.TryGetValue(UiAssetMasterEnum, out var uiAssetId) && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
             {
                 var uiAsset = DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId);
+                if (uiAsset.ClientEnumToID.Count > 0)
+                    cachedUiAssets = new Dictionary<uint, uint>(uiAsset.ClientEnumToID);
                 if (uiAsset.ClientEnumToID.TryGetValue(PlayerIconAssetEnum, out var pIcon) && pIcon != 0)
                     cachedPlayerIcon = pIcon;
             }

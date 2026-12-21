@@ -479,6 +479,7 @@ namespace Mag_ACClient.UI
                 var logEl = panel.FindById(ChatLogTextId) ?? panel;
                 logEl.ClipChildren = true;
                 logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: false);
+                floatingChatLogEls[i] = logEl;
                 floatingChatPanels[i] = panel;
                 root.AddChild(panel);
             }
@@ -495,6 +496,193 @@ namespace Mag_ACClient.UI
         {
             visibleTellLinks.Clear();
             DrawChatLogForTab(Chat.ActiveTabIndex, chatScrollEl, el, list, clip, recordTellLinks: true);
+        }
+
+        private readonly UiElement[] floatingChatLogEls = new UiElement[4];
+        private readonly List<(int TabIndex, int LineIndex, UiRect Rect, string Text, int TextX, int MaxWidth, UiFont Font, UiRect Clip)> visibleChatLogLines =
+            new List<(int, int, UiRect, string, int, int, UiFont, UiRect)>();
+        private bool selectingChatLog;
+        private int chatLogSelTab = -1;
+        private int chatLogSelAnchorLine = -1;
+        private int chatLogSelAnchorChar;
+        private int chatLogSelFocusLine = -1;
+        private int chatLogSelFocusChar;
+
+        public bool HasChatLogSelection =>
+            chatLogSelTab >= 0
+            && chatLogSelAnchorLine >= 0
+            && chatLogSelFocusLine >= 0
+            && (chatLogSelAnchorLine != chatLogSelFocusLine || chatLogSelAnchorChar != chatLogSelFocusChar);
+
+        public void ClearChatLogSelection()
+        {
+            selectingChatLog = false;
+            chatLogSelTab = -1;
+            chatLogSelAnchorLine = -1;
+            chatLogSelAnchorChar = 0;
+            chatLogSelFocusLine = -1;
+            chatLogSelFocusChar = 0;
+        }
+
+        public string CopyChatLogSelection()
+        {
+            if (!HasChatLogSelection || chatLogSelTab < 0 || chatLogSelTab >= Chat.Tabs.Count)
+                return string.Empty;
+
+            var lines = Chat.Tabs[chatLogSelTab].Lines;
+            if (lines.Count == 0)
+                return string.Empty;
+
+            GetOrderedChatLogSelection(out var startLine, out var startChar, out var endLine, out var endChar);
+            startLine = Math.Clamp(startLine, 0, lines.Count - 1);
+            endLine = Math.Clamp(endLine, startLine, lines.Count - 1);
+
+            if (startLine == endLine)
+            {
+                var text = lines[startLine].Text ?? string.Empty;
+                var a = Math.Clamp(startChar, 0, text.Length);
+                var b = Math.Clamp(endChar, a, text.Length);
+                return text.Substring(a, b - a);
+            }
+
+            var sb = new System.Text.StringBuilder();
+            for (var i = startLine; i <= endLine; i++)
+            {
+                var text = lines[i].Text ?? string.Empty;
+                var a = i == startLine ? Math.Clamp(startChar, 0, text.Length) : 0;
+                var b = i == endLine ? Math.Clamp(endChar, 0, text.Length) : text.Length;
+                if (b >= a)
+                    sb.Append(text, a, b - a);
+                if (i < endLine)
+                    sb.Append(Environment.NewLine);
+            }
+            return sb.ToString();
+        }
+
+        private void GetOrderedChatLogSelection(out int startLine, out int startChar, out int endLine, out int endChar)
+        {
+            if (chatLogSelAnchorLine < chatLogSelFocusLine
+                || (chatLogSelAnchorLine == chatLogSelFocusLine && chatLogSelAnchorChar <= chatLogSelFocusChar))
+            {
+                startLine = chatLogSelAnchorLine;
+                startChar = chatLogSelAnchorChar;
+                endLine = chatLogSelFocusLine;
+                endChar = chatLogSelFocusChar;
+            }
+            else
+            {
+                startLine = chatLogSelFocusLine;
+                startChar = chatLogSelFocusChar;
+                endLine = chatLogSelAnchorLine;
+                endChar = chatLogSelAnchorChar;
+            }
+        }
+
+        private bool IsChatLogElement(UiElement el)
+        {
+            if (el == null)
+                return false;
+            if (ReferenceEquals(el, chatLogEl))
+                return true;
+            for (var i = 0; i < floatingChatLogEls.Length; i++)
+                if (ReferenceEquals(el, floatingChatLogEls[i]))
+                    return true;
+            return false;
+        }
+
+        private double caretBlinkElapsed;
+        private string lastCaretText;
+        private int lastCaretIndex = -1;
+        private int lastCaretAnchor = -1;
+        private bool lastCaretFocused;
+
+        private bool IsChatCaretVisible()
+        {
+            if (!ChatFocused)
+            {
+                lastCaretFocused = false;
+                caretBlinkElapsed = 0.0;
+                return false;
+            }
+
+            var text = Chat.InputText;
+            if (!lastCaretFocused
+                || lastCaretIndex != Chat.CaretIndex
+                || lastCaretAnchor != Chat.SelectionAnchor
+                || !string.Equals(lastCaretText, text, StringComparison.Ordinal))
+            {
+                lastCaretFocused = true;
+                lastCaretIndex = Chat.CaretIndex;
+                lastCaretAnchor = Chat.SelectionAnchor;
+                lastCaretText = text;
+                caretBlinkElapsed = 0.0;
+            }
+
+            // Retail UIElement_Text blinks at Windows GetCaretBlinkTime() (530 ms default) and resets visible on edit/move.
+            return ((int)(caretBlinkElapsed / 0.53) & 1) == 0;
+        }
+
+        private bool TryHitChatLogChar(int x, int y, out int tabIndex, out int lineIndex, out int charIndex, int? tabFilter = null)
+        {
+            tabIndex = -1;
+            lineIndex = -1;
+            charIndex = 0;
+
+            var bestIdx = -1;
+            var bestDistY = int.MaxValue;
+            for (var i = 0; i < visibleChatLogLines.Count; i++)
+            {
+                var row = visibleChatLogLines[i];
+                if (tabFilter.HasValue && row.TabIndex != tabFilter.Value)
+                    continue;
+                if (!tabFilter.HasValue && !row.Clip.Contains(x, y))
+                    continue;
+
+                var distY = y < row.Rect.Y ? row.Rect.Y - y : y >= row.Rect.Bottom ? y - row.Rect.Bottom + 1 : 0;
+                if (distY < bestDistY)
+                {
+                    bestDistY = distY;
+                    bestIdx = i;
+                    if (distY == 0)
+                        break;
+                }
+            }
+
+            if (bestIdx < 0)
+                return false;
+
+            var hit = visibleChatLogLines[bestIdx];
+            tabIndex = hit.TabIndex;
+            lineIndex = hit.LineIndex;
+            charIndex = FindCharIndexAtPoint(hit.Font, hit.Text, hit.TextX, hit.Rect.Y, hit.MaxWidth, x, y);
+            return true;
+        }
+
+        private static int FindCharIndexAtPoint(UiFont font, string text, int textX, int textY, int maxWidth, int mouseX, int mouseY)
+        {
+            if (string.IsNullOrEmpty(text) || font == null)
+                return 0;
+
+            var wrapped = font.WrapLinesIntoScratch(text, maxWidth, oneLine: false);
+            if (wrapped.Count == 0)
+                return 0;
+
+            var lineH = Math.Max(1, font.LineHeight);
+            var subRow = Math.Clamp((mouseY - textY) / lineH, 0, wrapped.Count - 1);
+            var span = wrapped[subRow];
+            if (mouseX <= textX || span.Length == 0)
+                return span.StartIndex;
+
+            var relX = mouseX - textX;
+            var prevW = 0;
+            for (var i = 1; i <= span.Length; i++)
+            {
+                var w = font.Measure(text.Substring(span.StartIndex, i), maxWidth, oneLine: true).Width;
+                if (relX < (prevW + w) / 2)
+                    return span.StartIndex + i - 1;
+                prevW = w;
+            }
+            return span.StartIndex + span.Length;
         }
 
         private void DrawChatLogForTab(int tabIndex, UiElement scrollEl, UiElement el, UiDrawList list, UiRect clip, bool recordTellLinks)
@@ -523,6 +711,7 @@ namespace Mag_ACClient.UI
             // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
             visibleChatScratch.Clear();
             var usedH = 0;
+            var firstLineIdx = end;
             for (var i = end - 1; i >= 0; i--)
             {
                 var entry = activeTab.Lines[i];
@@ -530,18 +719,45 @@ namespace Mag_ACClient.UI
                 if (visibleChatScratch.Count > 0 && usedH + h > availableH)
                     break;
                 visibleChatScratch.Add((entry, h));
+                firstLineIdx = i;
                 usedH += h;
             }
+
+            var hasSel = HasChatLogSelection && chatLogSelTab == tabIndex;
+            var selStartLine = 0;
+            var selStartChar = 0;
+            var selEndLine = -1;
+            var selEndChar = 0;
+            if (hasSel)
+                GetOrderedChatLogSelection(out selStartLine, out selStartChar, out selEndLine, out selEndChar);
 
             var y = logTop;
             var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, Math.Max(0, el.Bounds.Bottom - logTop)));
             for (var i = visibleChatScratch.Count - 1; i >= 0; i--)
             {
                 var (entry, h) = visibleChatScratch[i];
-                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip);
+                var lineIndex = firstLineIdx + (visibleChatScratch.Count - 1 - i);
+                var lineRect = new UiRect(el.Bounds.X + 4, y, maxW, h);
+                visibleChatLogLines.Add((tabIndex, lineIndex, lineRect, entry.Text ?? string.Empty, el.Bounds.X + 4, maxW, font, logClip));
+
+                var selA = -1;
+                var selB = -1;
+                if (hasSel && lineIndex >= selStartLine && lineIndex <= selEndLine)
+                {
+                    var text = entry.Text ?? string.Empty;
+                    var a = lineIndex == selStartLine ? Math.Clamp(selStartChar, 0, text.Length) : 0;
+                    var b = lineIndex == selEndLine ? Math.Clamp(selEndChar, a, text.Length) : text.Length;
+                    if (b > a)
+                    {
+                        selA = a;
+                        selB = b;
+                    }
+                }
+
+                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, selectionStart: selA, selectionEnd: selB);
                 if (recordTellLinks && !string.IsNullOrEmpty(entry.TellTarget))
                 {
-                    var clippedLink = new UiRect(el.Bounds.X + 4, y, maxW, h).Intersect(logClip);
+                    var clippedLink = lineRect.Intersect(logClip);
                     if (!clippedLink.IsEmpty)
                         visibleTellLinks.Add((clippedLink, entry.TellTarget));
                 }

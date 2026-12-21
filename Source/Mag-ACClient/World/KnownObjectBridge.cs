@@ -318,6 +318,7 @@ namespace Mag_ACClient
                 var dxBlock = ((int)(physSnap.Position.Cell >> 24) - (int)(physSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
                 var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
                 entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
+                entry.Visual.ShadowCellIds = physSnap.ShadowCellIds;
 
                 // Replay every authoritative animation hook drained on frame exits from ACE.Physics in exact exit order (never dropping skipped frames).
                 if (physSnap.ExecutedHooks != null)
@@ -329,7 +330,13 @@ namespace Mag_ACClient
                 if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
                 {
                     drivenByPhysicsFrame = true;
-                    if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
+                    var prevFrame = physSnap.PreviousStaticAnimFrame;
+                    if (prevFrame != null && !ReferenceEquals(prevFrame, physSnap.StaticAnimFrame))
+                    {
+                        entry.LastStaticFrame = physSnap.StaticAnimFrame;
+                        entry.Visual.Sequencer.ApplyExternalFrame(prevFrame, physSnap.StaticAnimFrame, interpolationAlpha, applyHooks: false);
+                    }
+                    else if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
                     {
                         entry.LastStaticFrame = physSnap.StaticAnimFrame;
                         entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, applyHooks: false);
@@ -345,9 +352,15 @@ namespace Mag_ACClient
             }
             else if (physicsSnapshots != null && obj.ParentId == 0)
             {
-                // Object targets an unloaded cell (CurCell == null in CharacterWorld): park out of frame until resident.
+                // Object targets an unloaded cell (CurCell == null in CharacterWorld): park out of frame until resident,
+                // except transient indoor cell-seam frames where the object is already resident in the same dungeon block.
                 entry.DrivenByPhysics = true;
-                entry.LostCellHidden = true;
+                var keepResidentIndoor = entry.Visual.Indoor
+                    && entry.Visual.CellId != 0
+                    && obj.Position.IsInWorld
+                    && (obj.Position.Cell & 0xFFFF0000u) == (entry.Visual.CellId & 0xFFFF0000u);
+                if (!keepResidentIndoor)
+                    entry.LostCellHidden = true;
             }
             else if (obj.Position.IsInWorld)
             {

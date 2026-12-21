@@ -397,6 +397,8 @@ namespace Mag_ACClient.Render
                         continue;
 
                     var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                    if (obj.Indoor && indoorLightPoolActive)
+                        BindLightsForObject(pos, sharedGfxMeta.TryGetValue(band.GfxId, out var tMeta) ? tMeta.BoundRadius * MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z))) : 2f);
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
                     uploadedModel = true;
                     for (var j = 0; j < meshDraws.Count; j++)
@@ -430,6 +432,8 @@ namespace Mag_ACClient.Render
                         continue;
 
                     var model = BuildBillboardMatrix(pos, obj.WorldOrientation, obj.Scale, band.Mode, target);
+                    if (obj.Indoor && indoorLightPoolActive)
+                        BindLightsForObject(pos, sharedGfxMeta.TryGetValue(band.GfxId, out var tMeta) ? tMeta.BoundRadius * MathF.Max(MathF.Abs(obj.Scale.X), MathF.Max(MathF.Abs(obj.Scale.Y), MathF.Abs(obj.Scale.Z))) : 2f);
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
                     uploadedModel = true;
                     for (var j = 0; j < meshDraws.Count; j++)

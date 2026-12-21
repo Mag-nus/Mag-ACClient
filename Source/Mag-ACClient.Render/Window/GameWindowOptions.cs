@@ -204,6 +204,7 @@ namespace Mag_ACClient.Render
         public Action<SelectionKeyAction> OnSelectionKey;
         public Action OnExamineSelected;
         public Action OnUseSelected;
+        public Action OnPickupSelected;
         public Action OnCombatToggle;
         public Action OnCancelAttack;
         public Action OnSelectLastAttacker;

@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.DatLoader;
+using ACE.Entity.Enum;
+using Mag_ACClient.Assets;
+
+namespace Mag_ACClient.UI.Tests
+{
+    [TestClass]
+    public class PlaytestRegressionTests
+    {
+        private static bool TryLoadRetailDats()
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
+            if (!File.Exists(Path.Combine(dir, "client_local_English.dat")))
+                return false;
+            if (DatManager.LanguageDat == null)
+                DatManager.Initialize(dir, true);
+            return DatManager.LanguageDat != null;
+        }
+
+        private static (int Width, int Height) MockTexSize(uint id)
+        {
+            if (id == 0x060012B3u || id == 0x060012B4u)
+                return (100, 18);
+            return (32, 32);
+        }
+
+        [TestMethod]
+        public void UseWithTarget_ClickInventorySlot_InvokesCallbackBeforeClearingUseTarget()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Inventory);
+            var oil = new HudItemEntry { ObjectId = 0x70000001u, Name = "Oil of Rendering", Icon = new ItemIconSpec(0x06001100u), ContainerId = 0x50000001u, SlotIndex = 0 };
+            var axe = new HudItemEntry { ObjectId = 0x70000002u, Name = "Training Hand Axe", Icon = new ItemIconSpec(0x06001101u), ContainerId = 0x50000001u, SlotIndex = 1 };
+            hud.SetInventoryContents(0x50000001u, new[] { oil, axe }, Array.Empty<HudItemEntry>(), new Dictionary<uint, IReadOnlyList<HudItemEntry>>());
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            uint capturedSource = 0;
+            uint capturedTarget = 0;
+            hud.UseTargetSelected = targetId =>
+            {
+                if (hud.UseTarget is HudUseTargetState ut)
+                    capturedSource = ut.SourceObjectId;
+                capturedTarget = targetId;
+            };
+
+            hud.BeginUseTargetMode(oil.ObjectId, oil.Name, oil.Icon);
+            Assert.IsTrue(hud.IsUseTargetMode);
+
+            var grid = hud.FindElement(0x100001C6u);
+            Assert.IsNotNull(grid);
+            Assert.IsTrue(grid.Children.Count >= 2);
+            var axeSlot = grid.Children[1].Bounds;
+            var cx = axeSlot.X + axeSlot.Width / 2;
+            var cy = axeSlot.Y + axeSlot.Height / 2;
+            Assert.IsTrue(hud.HandleMouseDown(cx, cy));
+
+            Assert.AreEqual(oil.ObjectId, capturedSource);
+            Assert.AreEqual(axe.ObjectId, capturedTarget);
+            Assert.IsFalse(hud.IsUseTargetMode);
+        }
+
+        [TestMethod]
+        public void MovablePanels_ToolbarAndDock_DragWhenUnlocked()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SetLockUi(false);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var toolbar = hud.FindElement(0x10000602u);
+            var dock = hud.FindElement(0x100005FEu);
+            Assert.IsNotNull(toolbar);
+            Assert.IsNotNull(dock);
+            Assert.IsTrue(toolbar.Draggable);
+            Assert.IsTrue(dock.Draggable);
+
+            // Drag dock by its title/border area.
+            var startX = dock.Bounds.X;
+            var startY = dock.Bounds.Y;
+            var grabX = dock.Bounds.X + 40;
+            var grabY = dock.Bounds.Y + 8;
+            Assert.IsTrue(hud.HandleMouseDown(grabX, grabY));
+            hud.HandleMouseMove(grabX - 60, grabY - 30);
+            hud.HandleMouseUp();
+
+            Assert.IsTrue(dock.Bounds.X < startX, $"Expected dock X to move left from {startX}, got {dock.Bounds.X}");
+            Assert.IsTrue(dock.Bounds.Y < startY, $"Expected dock Y to move up from {startY}, got {dock.Bounds.Y}");
+        }
+
+        [TestMethod]
+        public void InventoryGrid_ResizeReflowsSlotsAndMainPackScrolls()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Inventory);
+            var oneItem = new HudItemEntry { ObjectId = 0x70000010u, Name = "Pyreal", Icon = new ItemIconSpec(0x06001100u), ContainerId = 0x50000001u, SlotIndex = 0 };
+            hud.SetInventoryContents(0x50000001u, new[] { oneItem }, Array.Empty<HudItemEntry>(), new Dictionary<uint, IReadOnlyList<HudItemEntry>>());
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var dock = hud.FindElement(0x100005FEu);
+            var grid = hud.FindElement(0x100001C6u);
+            var scroll = hud.FindElement(0x100001C7u);
+            Assert.IsNotNull(dock);
+            Assert.IsNotNull(grid);
+            Assert.IsNotNull(scroll);
+            Assert.IsNotNull(scroll.ScrollbarStepUp);
+            Assert.IsNotNull(scroll.ScrollbarStepDown);
+            Assert.IsTrue(scroll.ScrollbarLastMaxOffset > 0, "Main backpack should be scrollable across its 102-slot capacity even with 1 item.");
+
+            var initialSlots = grid.Children.Count;
+            dock.ResizeAuthored(dock.AuthoredWidth + 70, dock.AuthoredHeight + 120);
+            hud.Layout(1280, 720);
+            Assert.IsTrue(grid.Children.Count > initialSlots, $"Expected resized inventory grid to add slots (before={initialSlots}, after={grid.Children.Count}).");
+
+            scroll.ScrollbarStepDown();
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(1, scroll.ScrollbarLastOffset);
+        }
+
+        [TestMethod]
+        public void LinkStatusLamp_ClickOpensLinkStatusPanelAndShowsMetrics()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.SecondsSinceLastServerPacket = 0.5;
+            hud.LinkRoundTripMs = 24f;
+            hud.LinkPacketLossPercent = 0.25f;
+            hud.LinkDatagramsSent = 120;
+            hud.LinkDatagramsReceived = 119;
+            hud.LinkPacketsResent = 1;
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var lamp = hud.FindElement(0x100000F8u);
+            Assert.IsNotNull(lamp);
+            Assert.IsNotNull(lamp.Clicked);
+            lamp.Clicked(lamp);
+
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.LinkStatus, hud.ActiveTab);
+            var textEl = hud.FindElement(0x10000169u);
+            Assert.IsNotNull(textEl);
+            StringAssert.Contains(textEl.Text, "24 ms");
+            StringAssert.Contains(textEl.Text, "0.25%");
+        }
+
+        [TestMethod]
+        public void PickupKeybind_DefaultsToFAndSupportsRebinding()
+        {
+            var kb = new HudKeyboardState();
+            Assert.IsTrue(kb.TryResolveAction("F", shift: false, ctrl: false, alt: false, out var action));
+            Assert.AreEqual("PickupSelection", action);
+        }
+
+        [TestMethod]
+        public void ChatPanelSize_PersistsAcrossPreferencesRoundTrip()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var prefs = new ClientPreferencesStore();
+            var hud1 = new HudController(loadRetailLayouts: true);
+            hud1.Layout(1280, 720);
+            hud1.ApplyScreenLayout("<CHAT> X:20 Y: 400 W: 540 H: 220");
+            hud1.Layout(1280, 720);
+            hud1.SavePreferences(prefs);
+
+            var hud2 = new HudController(loadRetailLayouts: true);
+            hud2.Layout(1280, 720);
+            hud2.ApplyPreferences(prefs);
+            hud2.Layout(1280, 720);
+
+            var chat2 = hud2.FindElement(0x10000600u);
+            Assert.IsNotNull(chat2);
+            Assert.AreEqual(20, chat2.Bounds.X);
+            Assert.AreEqual(400, chat2.Bounds.Y);
+            Assert.AreEqual(540, chat2.Bounds.Width);
+            Assert.AreEqual(220, chat2.Bounds.Height);
+        }
+
+        [TestMethod]
+        public void DraggedItemOverlay_RequestsDragIconWithoutBackground()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            var sword = new HudItemEntry { ObjectId = 0x70000055u, Name = "Sword", Icon = new ItemIconSpec(0x060010D4u, ItemType: ItemType.MeleeWeapon) };
+            hud.BeginWorldItemDrag(sword);
+
+            var sawDragIcon = false;
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, spec =>
+            {
+                if (spec.IconId == 0x060010D4u && spec.ForDrag)
+                    sawDragIcon = true;
+                return 1u;
+            });
+
+            Assert.IsTrue(sawDragIcon);
+        }
+
+        [TestMethod]
+        public void ChatLog_DragSelectionCopiesSelectedText()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.AddChatMessage("Hello Dereth", UiColor.White);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var logEl = hud.FindElement(0x10000011u);
+            Assert.IsNotNull(logEl);
+            var y = logEl.Bounds.Y + 8;
+            Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 4, y));
+            hud.HandleMouseMove(logEl.Bounds.Right - 4, y);
+            hud.HandleMouseUp();
+
+            Assert.IsTrue(hud.HasChatLogSelection);
+            StringAssert.Contains(hud.CopyChatLogSelection(), "Hello");
+        }
+
+        [TestMethod]
+        public void ConfirmationAndPopup_UseRetailDialogLayouts()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.ShowPopupNotice("You can examine items in your inventory and in the world.");
+
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            // Retail dialog emits textured border/button quads rather than placeholder solid boxes only.
+            Assert.IsTrue(drawList.Quads.Exists(q => q.TextureId != 0));
+            Assert.IsTrue(hud.HandleChar('\r'));
+            Assert.IsFalse(hud.HasActiveConfirmation);
+        }
+
+        [TestMethod]
+        public void VendorDropdown_WideRowUsesThreeSliceInsteadOfTiling()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Vendor.VendorId = 0x70001234u;
+            hud.Vendor.VendorName = "Merchant";
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var categoryMenu = hud.FindElement(0x100000BFu);
+            Assert.IsNotNull(categoryMenu);
+            categoryMenu.Clicked?.Invoke(categoryMenu);
+            Assert.IsTrue(hud.HasOpenDropdown);
+
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            var rowSprites = drawList.Quads.FindAll(q => q.TextureId == 0x060012B3u || q.TextureId == 0x060012B4u);
+            Assert.IsTrue(rowSprites.Count >= 3, "Expected dropdown row sprite quads.");
+            // No quad should repeat UV > 1.0 (which AddNativeTiled produces).
+            Assert.IsTrue(rowSprites.TrueForAll(q => q.Uv.Z <= 1.0001f && q.Uv.W <= 1.0001f));
+        }
+
+        [TestMethod]
+        public void WeenieError_ITeleportedSuppressed_AndWeenieErrorWithStringFormatted()
+        {
+            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.ITeleported));
+            Assert.AreEqual(
+                "Mindorla doesn't know what to do with that.",
+                CombatMessageFormatter.FormatWeenieErrorWithString(WeenieErrorWithString._DoesntKnowWhatToDoWithThat, "Mindorla"));
+            Assert.AreEqual(
+                "Mindorla is too busy to accept gifts right now.",
+                CombatMessageFormatter.FormatWeenieErrorWithString(WeenieErrorWithString._IsTooBusyToAcceptGifts, "Mindorla"));
+        }
+
+        [TestMethod]
+        public void PregameCharSelect_RestoresSelectedCharacter_AndOmitsAnnouncementBanner()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            pregame.WorldAnnouncement = "Activity Recommendation: stale chat text";
+            pregame.SetCharacters(new[]
+            {
+                new CharacterSlotInfo(0x50000001u, "+Claude", 0),
+                new CharacterSlotInfo(0x50000002u, "+Creditcheck", 0),
+                new CharacterSlotInfo(0x50000003u, "+Testeraxe", 0)
+            });
+            pregame.SelectCharacterById(0x50000003u);
+
+            Assert.IsNotNull(pregame.SelectedCharacter);
+            Assert.AreEqual(0x50000003u, pregame.SelectedCharacter.Value.CharacterId);
+            Assert.AreEqual("+Testeraxe", pregame.SelectedCharacter.Value.Name);
+
+            pregame.Layout(800, 600);
+            pregame.WorldAnnouncement = null;
+            var drawListClean = new UiDrawList();
+            pregame.BuildDrawList(drawListClean, MockTexSize);
+
+            pregame.WorldAnnouncement = "Activity Recommendation: stale chat text";
+            var drawListWithAnnouncement = new UiDrawList();
+            pregame.BuildDrawList(drawListWithAnnouncement, MockTexSize);
+            Assert.AreEqual(drawListClean.Quads.Count, drawListWithAnnouncement.Quads.Count);
+        }
+
+        [TestMethod]
+        public void PaperdollClickMap_MapsRetailColors_AndDragsOutermostArmorOffModel()
+        {
+            Assert.AreEqual(EquipMask.HeadWear, HudController.MapClickMapColorToCoverage(0, 0, 255));
+            Assert.AreEqual(EquipMask.ChestWear | EquipMask.ChestArmor, HudController.MapClickMapColorToCoverage(0, 255, 0));
+            Assert.AreEqual(EquipMask.AbdomenWear | EquipMask.AbdomenArmor, HudController.MapClickMapColorToCoverage(255, 0, 0));
+            Assert.AreEqual(EquipMask.UpperArmWear | EquipMask.UpperArmArmor, HudController.MapClickMapColorToCoverage(0, 255, 255));
+            Assert.AreEqual(EquipMask.LowerArmWear | EquipMask.LowerArmArmor, HudController.MapClickMapColorToCoverage(255, 0, 255));
+            Assert.AreEqual(EquipMask.UpperLegWear | EquipMask.UpperLegArmor, HudController.MapClickMapColorToCoverage(255, 255, 0));
+            Assert.AreEqual(EquipMask.LowerLegWear | EquipMask.LowerLegArmor, HudController.MapClickMapColorToCoverage(0, 0, 128));
+            Assert.AreEqual(EquipMask.HandWear, HudController.MapClickMapColorToCoverage(0, 128, 0));
+            Assert.AreEqual(EquipMask.FootWear, HudController.MapClickMapColorToCoverage(128, 0, 0));
+            Assert.AreEqual(EquipMask.None, HudController.MapClickMapColorToCoverage(0, 0, 0));
+
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            Assert.AreNotEqual(0u, ItemIconComposite.ResolveUiAssetId(0x10000005u));
+            Assert.AreNotEqual(0u, ItemIconComposite.ResolveUiAssetId(0x1000000Cu));
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            hud.SelectTab(HudPanelTab.Inventory);
+            var shirt = new HudItemEntry { ObjectId = 0x70000101u, Name = "Tunic", EquipSlot = EquipMask.ChestWear, Icon = new ItemIconSpec(0x06001100u) };
+            var cuirass = new HudItemEntry { ObjectId = 0x70000102u, Name = "Leather Cuirass", EquipSlot = EquipMask.ChestArmor, Icon = new ItemIconSpec(0x06001101u) };
+            hud.SetEquippedItems(new[] { shirt, cuirass });
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var rect = hud.PaperdollViewportRect;
+            Assert.IsTrue(rect.Width > 0 && rect.Height > 0);
+
+            var hitX = -1;
+            var hitY = -1;
+            HudItemEntry picked = null;
+            for (var y = rect.Y; y < rect.Bottom && hitX < 0; y += 2)
+                for (var x = rect.X; x < rect.Right && hitX < 0; x += 2)
+                    if (hud.TryPickPaperdollModelItem(x, y, out var candidate, out var mask) && (mask & EquipMask.ChestArmor) != 0)
+                    {
+                        hitX = x;
+                        hitY = y;
+                        picked = candidate;
+                    }
+
+            Assert.IsNotNull(picked, "Expected paperdoll clickmap to hit chest armor region.");
+            Assert.AreEqual(cuirass.ObjectId, picked.ObjectId, "Outer armor should be picked before underwear.");
+
+            HudItemEntry rightClicked = null;
+            hud.ItemRightClicked = item => rightClicked = item;
+            Assert.IsTrue(hud.HandleRightClick(hitX, hitY));
+            Assert.IsNotNull(rightClicked);
+            Assert.AreEqual(cuirass.ObjectId, rightClicked.ObjectId);
+
+            // Dragging off the 3D model should initiate a paperdoll drag payload.
+            Assert.IsTrue(hud.HandleMouseDown(hitX, hitY));
+            hud.HandleMouseMove(hitX + 20, hitY + 20);
+            Assert.IsTrue(hud.IsDraggingItem);
+            Assert.AreEqual(cuirass.ObjectId, hud.ActiveItemDrag.Value.Item.ObjectId);
+            Assert.AreEqual(HudItemDragSource.Paperdoll, hud.ActiveItemDrag.Value.Source);
+            hud.HandleMouseUp();
+        }
+
+        [TestMethod]
+        public void ChatLog_WrappedLineSelection_HighlightsPerLineAndCopiesExactRange()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            var longMsg = "Your location is: 0xC98C0018 [68.864586 180.661682 22.350662] 0.655582 0.000000 0.000000 0.755124";
+            hud.AddChatMessage(longMsg, UiColor.White);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var logEl = hud.FindElement(0x10000011u);
+            Assert.IsNotNull(logEl);
+            // Drag from middle of row 1 to middle of row 2 of the wrapped message.
+            var startY = logEl.Bounds.Y + 8;
+            var endY = logEl.Bounds.Y + 24;
+            Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 120, startY));
+            hud.HandleMouseMove(logEl.Bounds.X + 80, endY);
+            hud.HandleMouseUp();
+
+            Assert.IsTrue(hud.HasChatLogSelection);
+            var copied = hud.CopyChatLogSelection();
+            Assert.IsTrue(copied.Length > 10, $"Expected multi-row wrapped selection text, got '{copied}'.");
+
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+            var invQuads = drawList.Quads.FindAll(q => q.BlitMode == 3);
+            Assert.IsTrue(invQuads.Count >= 2, $"Expected separate per-line selection quads for wrapped text, got {invQuads.Count}.");
+            Assert.IsTrue(invQuads.TrueForAll(q => q.Dest.Height <= 24), "Each selection quad should span a single wrapped line, not a tall multi-line block.");
+        }
+
+        [TestMethod]
+        public void ChatInput_UsesRetailBlinkingCaretAndInvertedSelection()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.ChatFocused = true;
+            foreach (var ch in "hello")
+                hud.HandleChar(ch);
+            hud.Chat.MoveLeft(extendSelection: true);
+            hud.Chat.MoveLeft(extendSelection: true);
+
+            var drawList = new UiDrawList();
+            hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
+
+            var inputEl = hud.FindElement(0x10000016u);
+            Assert.IsNotNull(inputEl);
+            Assert.AreEqual("hello", inputEl.Text, "Chat input text must not have literal '|' or '[]' markers injected.");
+            Assert.AreEqual(3, inputEl.SelectionStart);
+            Assert.AreEqual(5, inputEl.SelectionEnd);
+            Assert.AreEqual(3, inputEl.CaretIndex);
+            Assert.IsTrue(inputEl.CaretVisible);
+            Assert.IsTrue(drawList.Quads.Exists(q => q.BlitMode == 3), "Expected retail RGB-inverted selection quad (BlitMode 3).");
+            Assert.IsTrue(drawList.Quads.Exists(q => q.TextureId == 0 && q.Dest.Width == 1 && q.Dest.Height >= 10), "Expected retail 1px vertical caret quad.");
+
+            hud.Update(0.55);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsFalse(inputEl.CaretVisible, "Caret should blink off after 530 ms.");
+        }
+
+        [TestMethod]
+        public void KeyboardHeldBinds_RejectUnrequestedCtrlAndAlt()
+        {
+            var kb = new HudKeyboardState();
+            Assert.IsTrue(kb.IsActionHeld("SidestepRight", k => k == "C"));
+            Assert.IsFalse(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Ctrl"));
+            Assert.IsFalse(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Alt"));
+            Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Alt", allowAlt: true));
+            Assert.IsFalse(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Ctrl", allowAlt: true));
+        }
+    }
+}

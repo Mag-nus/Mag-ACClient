@@ -294,6 +294,24 @@ namespace Mag_ACClient.UI
         public void SetPanelPosition(string panelKey, int x, int y) =>
             SetString("UI", panelKey + "Pos", $"{x.ToString(CultureInfo.InvariantCulture)},{y.ToString(CultureInfo.InvariantCulture)}");
 
+        public (int W, int H)? GetPanelSize(string panelKey)
+        {
+            var raw = GetString("UI", panelKey + "Size", null);
+            if (string.IsNullOrWhiteSpace(raw))
+                return null;
+
+            var parts = raw.Split(',');
+            if (parts.Length == 2
+                && int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var w)
+                && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var h)
+                && w > 0 && h > 0)
+                return (w, h);
+            return null;
+        }
+
+        public void SetPanelSize(string panelKey, int width, int height) =>
+            SetString("UI", panelKey + "Size", $"{width.ToString(CultureInfo.InvariantCulture)},{height.ToString(CultureInfo.InvariantCulture)}");
+
         public string GetString(string section, string key, string defaultValue = null)
         {
             if (sections.TryGetValue(section, out var map) && map.TryGetValue(key, out var val))

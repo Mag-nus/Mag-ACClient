@@ -74,6 +74,9 @@ namespace Mag_ACClient.Render
         public void SetCharacterPreview(CharacterPreviewState preview) =>
             viewer.SetCharacterPreview(preview);
 
+        public void SetInlineCharacterPreview(uint elementId, CharacterPreviewState preview) =>
+            viewer.SetInlineCharacterPreview(elementId, preview);
+
         public void ResetWorld() =>
             viewer.ResetWorld();
 

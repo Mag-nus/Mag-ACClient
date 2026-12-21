@@ -111,9 +111,10 @@ void main()
                 return existing;
 
             var rendered = ItemIconComposite.RenderFromDat(spec);
-            var handle = UploadRgba(rendered.Icon.Width, rendered.Icon.Height, rendered.Icon.Data);
+            var img = spec.ForDrag ? rendered.DragIcon : rendered.Icon;
+            var handle = UploadRgba(img.Width, img.Height, img.Data);
             var id = nextDynamicTextureId++;
-            textures[id] = (handle, rendered.Icon.Width, rendered.Icon.Height);
+            textures[id] = (handle, img.Width, img.Height);
             compositeIcons[spec] = id;
             return id;
         }

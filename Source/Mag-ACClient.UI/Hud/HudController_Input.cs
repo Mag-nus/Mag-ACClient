@@ -101,11 +101,8 @@ namespace Mag_ACClient.UI
 
             if (HasActiveConfirmation)
             {
-                ComputeConfirmationRects(out _, out var yesRect, out var noRect);
-                if (yesRect.Contains(x, y))
-                    RespondToConfirmation(true);
-                else if (noRect.Contains(x, y))
-                    RespondToConfirmation(false);
+                SyncConfirmationDialog();
+                confirmationDialog.HandleMouseDown(x, y);
                 return true;
             }
 
@@ -410,8 +407,8 @@ namespace Mag_ACClient.UI
                                 // Retail gmFellowshipUI.c:1735-1748: clicking a fellow while in UseTargetMode executes target-use on that fellow.
                                 if (IsUseTargetMode)
                                 {
-                                    CancelUseTargetMode();
                                     UseTargetSelected?.Invoke(fellowId);
+                                    CancelUseTargetMode();
                                     return true;
                                 }
                                 Social.SelectedFellowId = fellowId;
@@ -471,9 +468,22 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && !TryFindItemSlotAt(x, y, out _))
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdSlot) || pdSlot.IsDropOnlyMask))
             {
                 BlurTextInputs();
+                if (TryPickPaperdollModelItem(x, y, out var modelItem, out var modelMask))
+                {
+                    if (IsUseTargetMode)
+                    {
+                        UseTargetSelected?.Invoke(modelItem.ObjectId);
+                        CancelUseTargetMode();
+                        return true;
+                    }
+
+                    pendingItemDrag = new PendingItemDrag(new HudItemDragPayload(modelItem, HudItemDragSource.Paperdoll, 0, -1, modelMask, 0), x, y);
+                    return true;
+                }
+
                 var isDouble = hudElapsedSeconds - lastPaperdollClickTime <= 0.4;
                 lastPaperdollClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                 if (isDouble)
@@ -500,8 +510,8 @@ namespace Mag_ACClient.UI
                 if (IsUseTargetMode && slotHit.Item != null)
                 {
                     var targetId = slotHit.Item.ObjectId;
-                    CancelUseTargetMode();
                     UseTargetSelected?.Invoke(targetId);
+                    CancelUseTargetMode();
                     return true;
                 }
 
@@ -553,11 +563,26 @@ namespace Mag_ACClient.UI
                 foreach (var (linkRect, tellTarget) in visibleTellLinks)
                     if (linkRect.Contains(x, y))
                     {
+                        ClearChatLogSelection();
                         Chat.BeginTell(tellTarget);
                         ChatFocused = true;
                         return true;
                     }
             }
+
+            if (IsChatLogElement(hit) && TryHitChatLogChar(x, y, out var selTab, out var selLine, out var selChar))
+            {
+                BlurTextInputs();
+                selectingChatLog = true;
+                chatLogSelTab = selTab;
+                chatLogSelAnchorLine = selLine;
+                chatLogSelAnchorChar = selChar;
+                chatLogSelFocusLine = selLine;
+                chatLogSelFocusChar = selChar;
+                return true;
+            }
+            if (HasChatLogSelection)
+                ClearChatLogSelection();
 
             if (hit != chatInputBox)
                 ChatFocused = false;
@@ -586,7 +611,7 @@ namespace Mag_ACClient.UI
             for (var cur = hit; cur != null; cur = cur.Parent)
                 if (cur.Clicked != null)
                 {
-                    if (!cur.Enabled || (cur.StateId == UiElement.StateDisabled && cur != buffsLampEl && cur != debuffsLampEl && cur != vitaeLampEl))
+                    if (!cur.Enabled || (cur.StateId == UiElement.StateDisabled && cur != linkLampEl && cur != buffsLampEl && cur != debuffsLampEl && cur != vitaeLampEl))
                         return true;
                     if (cur.ButtonHotClick)
                     {
@@ -610,18 +635,42 @@ namespace Mag_ACClient.UI
                 }
 
             if (!LockUi && pressedElement == null && hudRepeatAction == null)
-                for (var cur = hit; cur != null; cur = cur.Parent)
-                    if (cur.Draggable)
+            {
+                var dragbar = FindAncestorByType(hit, UiElement.DragbarElementType);
+                UiElement dragTarget = null;
+                if (dragbar != null)
+                {
+                    // Retail UIElement_Dragbar::StartMouseMoving moves its owning top-level panel.
+                    for (var cur = dragbar.Parent; cur != null && cur != root; cur = cur.Parent)
                     {
-                        draggingElement = cur;
-                        draggedThisGesture = false;
-                        dragOffsetX = x - cur.Bounds.X;
-                        dragOffsetY = y - cur.Bounds.Y;
-                        draggingDragbar = FindAncestorByType(hit, UiElement.DragbarElementType);
-                        if (draggingDragbar != null && draggingDragbar.HasState(UiElement.StatePressed))
-                            draggingDragbar.SetState(UiElement.StatePressed);
-                        break;
+                        if (cur.Draggable || cur.Parent == root)
+                        {
+                            dragTarget = cur;
+                            break;
+                        }
                     }
+                }
+                else
+                {
+                    for (var cur = hit; cur != null; cur = cur.Parent)
+                        if (cur.Draggable)
+                        {
+                            dragTarget = cur;
+                            break;
+                        }
+                }
+
+                if (dragTarget != null)
+                {
+                    draggingElement = dragTarget;
+                    draggedThisGesture = false;
+                    dragOffsetX = x - dragTarget.Bounds.X;
+                    dragOffsetY = y - dragTarget.Bounds.Y;
+                    draggingDragbar = dragbar;
+                    if (draggingDragbar != null && draggingDragbar.HasState(UiElement.StatePressed))
+                        draggingDragbar.SetState(UiElement.StatePressed);
+                }
+            }
             return true;
         }
 
@@ -751,6 +800,17 @@ namespace Mag_ACClient.UI
                 }
             }
 
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdRightSlot) || pdRightSlot.IsDropOnlyMask)
+                && TryPickPaperdollModelItem(x, y, out var rightModelItem, out _))
+            {
+                SelectHudItem(rightModelItem);
+                if (ItemRightClicked != null)
+                    ItemRightClicked(rightModelItem);
+                else
+                    InventoryItemClicked?.Invoke(rightModelItem);
+                return true;
+            }
+
             if (TryFindItemSlotAt(x, y, out var slotHit) && slotHit.Item != null)
             {
                 SelectHudItem(slotHit.Item);
@@ -773,6 +833,18 @@ namespace Mag_ACClient.UI
             draggingHudScrollbar = null;
             hudRepeatAction = null;
             hudRepeatElement = null;
+            if (HasActiveConfirmation)
+            {
+                confirmationDialog.HandleMouseUp(lastMouseX, lastMouseY);
+                return;
+            }
+
+            if (selectingChatLog)
+            {
+                selectingChatLog = false;
+                return;
+            }
+
             barberRotateDir = 0;
 
             if (resizingHandle != null)
@@ -926,6 +998,16 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (selectingChatLog)
+            {
+                if (TryHitChatLogChar(x, y, out _, out var mLine, out var mChar, tabFilter: chatLogSelTab))
+                {
+                    chatLogSelFocusLine = mLine;
+                    chatLogSelFocusChar = mChar;
+                }
+                return;
+            }
+
             if (draggingElement != null)
             {
                 var targetX = x - dragOffsetX;
@@ -969,7 +1051,10 @@ namespace Mag_ACClient.UI
             }
 
             if (HasActiveConfirmation)
+            {
+                confirmationDialog.HandleMouseMove(x, y);
                 return;
+            }
 
             if (activeDropdown != null)
             {
@@ -1073,10 +1158,8 @@ namespace Mag_ACClient.UI
         {
             if (HasActiveConfirmation)
             {
-                if (c == '\r' || c == '\n')
-                    RespondToConfirmation(true);
-                else if (c == '\x1B')
-                    RespondToConfirmation(false);
+                SyncConfirmationDialog();
+                confirmationDialog.HandleChar(c);
                 return true;
             }
 

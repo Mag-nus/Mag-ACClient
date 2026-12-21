@@ -637,6 +637,36 @@ namespace Mag_ACClient
             return obj.ContainerId != 0 && client.Objects.TryGet(obj.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
+        private void RequestPickup(uint objectId)
+        {
+            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld || objectId == 0)
+                return;
+
+            var playerId = client.Objects.PlayerId;
+            if (playerId == 0 || objectId == playerId || !client.Objects.TryGet(objectId, out var obj))
+                return;
+
+            if (client.Combat.IsAttackInProgress)
+            {
+                EnqueueFeedback("You cannot move or use an item while attacking");
+                return;
+            }
+
+            if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Stuck) || (obj.Weenie.Type & ItemType.Creature) != 0)
+            {
+                EnqueueFeedback($"You cannot pick up the {obj.Name}");
+                return;
+            }
+
+            var targetContainerId = hud != null && hud.ActiveInventoryContainerId != 0 && IsObjectOwnedByPlayer(hud.ActiveInventoryContainerId)
+                ? hud.ActiveInventoryContainerId
+                : playerId;
+            if (targetContainerId == objectId)
+                targetContainerId = playerId;
+
+            WatchInventoryTask(client.Inventory.PutInContainerAsync(objectId, targetContainerId, 0));
+        }
+
         private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || targetContainerId == 0)

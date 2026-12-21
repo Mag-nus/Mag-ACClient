@@ -20,7 +20,8 @@ namespace Mag_ACClient.UI
         Debuffs = 11,
         Book = 12,
         CharacterInfo = 13,
-        MiniGame = 14
+        MiniGame = 14,
+        LinkStatus = 15
     }
 
     public enum HudPowerBarMode
@@ -64,7 +65,8 @@ namespace Mag_ACClient.UI
         uint ContextId,
         string Text,
         bool IsLocal = false,
-        Action<bool> LocalCallback = null);
+        Action<bool> LocalCallback = null,
+        bool IsMessageOnly = false);
 
     public sealed class HudScreenNotice
     {

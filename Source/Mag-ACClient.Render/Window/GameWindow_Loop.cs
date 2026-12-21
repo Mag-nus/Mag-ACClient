@@ -41,6 +41,10 @@ namespace Mag_ACClient.Render
                 return false;
             if (vis.ContainsCell(obj.CellId))
                 return true;
+            if (obj.ShadowCellIds != null)
+                for (var i = 0; i < obj.ShadowCellIds.Length; i++)
+                    if (vis.ContainsCell(obj.ShadowCellIds[i]))
+                        return true;
             if (viewerIndoorScene == null || !viewerIndoorScene.Cells.ContainsKey(obj.CellId))
                 return false;
 
@@ -138,14 +142,14 @@ namespace Mag_ACClient.Render
                 options.OnHostPlayerInput(new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
-                    WalkForward = hasFocus && IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up),
-                    WalkBackwards = hasFocus && IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down),
-                    TurnLeft = hasFocus && IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left),
-                    TurnRight = hasFocus && IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right),
+                    WalkForward = hasFocus && IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up, allowAlt: true),
+                    WalkBackwards = hasFocus && IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down, allowAlt: true),
+                    TurnLeft = hasFocus && IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true),
+                    TurnRight = hasFocus && IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true),
                     SideStepLeft = hasFocus && IsActionHeld(keyboard, "SidestepLeft", Key.Z),
                     SideStepRight = hasFocus && IsActionHeld(keyboard, "SidestepRight", Key.C),
-                    HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight),
-                    HoldSidestep = hasFocus && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
+                    HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true),
+                    HoldSidestep = hasFocus && !(keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
                     ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
                     JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
@@ -165,9 +169,17 @@ namespace Mag_ACClient.Render
                 portalTunnel?.Update(deltaTime);
             if (characterPreview.Visible)
             {
-                previewCharacter?.Update(deltaTime);
+                if (characterPreview.AnimationId == 0 || characterPreview.AnimationFps > 0f)
+                    previewCharacter?.Update(deltaTime);
                 previewBackground?.Update(deltaTime);
             }
+            foreach (var inline in inlinePreviews.Values)
+                if (inline.State.Visible)
+                {
+                    if (inline.State.AnimationId == 0 || inline.State.AnimationFps > 0f)
+                        inline.Character?.Update(deltaTime);
+                    inline.Background?.Update(deltaTime);
+                }
             objectLayer?.Update((float)deltaTime);
             AdvanceSkyOverride((float)deltaTime);
             var drawParticles = !options.SkipWorldRender;
@@ -238,13 +250,14 @@ namespace Mag_ACClient.Render
                 }
                 else
                 {
+                    var ctrl = keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight);
                     var alt = keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight);
-                    var fwdPos = keyboard.IsKeyPressed(Key.W) || keyboard.IsKeyPressed(Key.Up);
-                    var fwdNeg = keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || keyboard.IsKeyPressed(Key.X);
-                    var strafeLeft = keyboard.IsKeyPressed(Key.Z) || (alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left)));
-                    var strafeRight = keyboard.IsKeyPressed(Key.C) || (alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right)));
-                    var turnLeft = !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left));
-                    var turnRight = !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right));
+                    var fwdPos = !ctrl && (keyboard.IsKeyPressed(Key.W) || keyboard.IsKeyPressed(Key.Up));
+                    var fwdNeg = !ctrl && (keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || (!alt && keyboard.IsKeyPressed(Key.X)));
+                    var strafeLeft = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.Z)) || (alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left))));
+                    var strafeRight = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.C)) || (alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right))));
+                    var turnLeft = !ctrl && !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left));
+                    var turnRight = !ctrl && !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right));
 
                     if (fwdPos || fwdNeg)
                         autoRun = false;
@@ -381,6 +394,11 @@ namespace Mag_ACClient.Render
                     (vfov, zNear) = TeleportAnim.SetViewDistanceProjection(vdist);
                 lastViewportW = size.X;
                 lastViewportH = size.Y;
+                if (!options.HeadlessWindow && pendingClientSize == null && size.X > 0 && size.Y > 0)
+                {
+                    worldWidth = size.X;
+                    worldHeight = size.Y;
+                }
 
                 if (inPortalSpace)
                 {
@@ -601,7 +619,7 @@ namespace Mag_ACClient.Render
             {
                 var vp = characterPreview.Viewport.Intersect(new UiRect(0, 0, size.X, size.Y));
                 if (vp.Width > 0 && vp.Height > 0)
-                    RenderCharacterPreviewRegion(vp, vp, size.X, size.Y);
+                    RenderCharacterPreviewRegion(previewCharacter, previewBackground, characterPreview, vp, vp, size.X, size.Y);
             }
 
             if (options.ScreenshotPath != null && !screenshotTaken)
@@ -635,17 +653,17 @@ namespace Mag_ACClient.Render
 
         private void RenderInlineUiViewport(UiViewportSlot slot, int viewportW, int viewportH)
         {
-            if (!characterPreview.Visible || characterPreview.InlineElementId != slot.ElementId || previewCharacter == null || objectLayer == null)
+            if (objectLayer == null || !inlinePreviews.TryGetValue(slot.ElementId, out var entry) || !entry.State.Visible || entry.Character == null)
                 return;
 
             var clip = slot.Clip.Intersect(new UiRect(0, 0, viewportW, viewportH));
             if (clip.Width <= 0 || clip.Height <= 0 || slot.Bounds.Width <= 0 || slot.Bounds.Height <= 0)
                 return;
 
-            RenderCharacterPreviewRegion(slot.Bounds, clip, viewportW, viewportH);
+            RenderCharacterPreviewRegion(entry.Character, entry.Background, entry.State, slot.Bounds, clip, viewportW, viewportH);
         }
 
-        private void RenderCharacterPreviewRegion(UiRect bounds, UiRect clip, int viewportW, int viewportH)
+        private void RenderCharacterPreviewRegion(AnimatedObject character, AnimatedObject background, CharacterPreviewState state, UiRect bounds, UiRect clip, int viewportW, int viewportH)
         {
             gl.Enable(EnableCap.ScissorTest);
             gl.Scissor(clip.X, viewportH - clip.Bottom, (uint)clip.Width, (uint)clip.Height);
@@ -653,7 +671,7 @@ namespace Mag_ACClient.Render
             gl.Clear(ClearBufferMask.DepthBufferBit);
 
             var previewAspect = (float)bounds.Width / Math.Max(1, bounds.Height);
-            objectLayer.RenderCharacterPreview(previewCharacter, previewBackground, characterPreview.CameraPosition, characterPreview.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
+            objectLayer.RenderCharacterPreview(character, background, state.CameraPosition, state.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
 
             gl.Disable(EnableCap.ScissorTest);
             gl.Viewport(0, 0, (uint)viewportW, (uint)viewportH);

@@ -899,15 +899,6 @@ namespace Mag_ACClient.UI
             if (Mode == PregameScreenMode.Disconnected && ReconnectRequested != null && !HasActiveModal)
                 DrawReconnectButton(list, ResolveFont(DefaultFontId), fullClip);
 
-            if (!string.IsNullOrWhiteSpace(WorldAnnouncement) && !showingCredits)
-            {
-                var font = ResolveFont(DefaultFontId);
-                var barH = Math.Max(22, (font?.LineHeight ?? 14) + 8);
-                var barRect = new UiRect(12, viewportHeight - barH - 10, Math.Max(0, viewportWidth - 24), barH);
-                list.AddSolid(barRect, new UiColor(12, 14, 22, 210), fullClip);
-                font?.EmitText(list, WorldAnnouncement, barRect.X + 8, barRect.Y + 4, Math.Max(0, barRect.Width - 16), new UiColor(240, 220, 150, 255), null, barRect, oneLine: true);
-            }
-
             if (showingCredits)
                 DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 

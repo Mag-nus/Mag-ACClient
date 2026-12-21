@@ -249,6 +249,12 @@ namespace Mag_ACClient.UI
             node.AuthoredWidth = resolved.Width;
             node.AuthoredHeight = resolved.Height;
 
+            if (node.Type == ItemListElementType && node.ItemSlotTemplateId != 0 && node.Children.Count > 0)
+            {
+                node.ReflowItemListSlots();
+                return;
+            }
+
             foreach (var child in node.Children)
                 ReanchorSubtree(child, beforeW, beforeH, node.AuthoredWidth, node.AuthoredHeight);
         }

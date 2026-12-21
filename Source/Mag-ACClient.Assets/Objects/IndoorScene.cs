@@ -503,15 +503,17 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     // Retail portal plane classification (0x5A5C80): in-plane band leaves either side eligible.
+                    // At depth 0 (viewer root cell), allow a wider threshold so crossing a doorway never drops the outgoing portal before ViewerCellId updates.
                     var dist = Vector3.Dot(eye, portal.PlaneNormal) + portal.PlaneD;
+                    var band = depth == 0 ? 0.45f : PlaneBand;
                     if (portal.OutgoingFromPositiveSide)
                     {
-                        if (dist < -PlaneBand)
+                        if (dist < -band)
                             continue;
                     }
                     else
                     {
-                        if (dist > PlaneBand)
+                        if (dist > band)
                             continue;
                     }
 

@@ -75,6 +75,8 @@ namespace Mag_ACClient.Render
                         if (key == Key.C)
                         {
                             var copied = options.Hud.Chat.CopySelection();
+                            if (string.IsNullOrEmpty(copied))
+                                copied = options.Hud.CopyChatLogSelection();
                             if (!string.IsNullOrEmpty(copied) && kbText != null)
                                 kbText.ClipboardText = copied;
                             return;
@@ -233,6 +235,16 @@ namespace Mag_ACClient.Render
                 var shiftHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ShiftLeft) || combatKb.IsKeyPressed(Key.ShiftRight));
                 var ctrlHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.ControlLeft) || combatKb.IsKeyPressed(Key.ControlRight));
                 var altHeldCombat = combatKb != null && (combatKb.IsKeyPressed(Key.AltLeft) || combatKb.IsKeyPressed(Key.AltRight));
+                if (ctrlHeldCombat && key == Key.C)
+                {
+                    if (options.Hud != null && options.Hud.HasChatLogSelection)
+                    {
+                        var copiedLog = options.Hud.CopyChatLogSelection();
+                        if (!string.IsNullOrEmpty(copiedLog) && combatKb != null)
+                            combatKb.ClipboardText = copiedLog;
+                    }
+                    return;
+                }
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
                 var keyName = FormatBindKeyName(key);
                 if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
@@ -240,21 +252,19 @@ namespace Mag_ACClient.Render
                     if (DispatchKeyboardAction(boundAction, pressed: true, combatMode, shiftHeldCombat))
                         return;
                 }
+                if (ctrlHeldCombat || altHeldCombat)
+                    return;
                 switch (key)
                 {
-                    case Key.GraveAccent:
-                        if (!inPortalSpace)
-                            options.OnCombatToggle?.Invoke();
-                        break;
                     case Key.PageUp:
                         if (!inPortalSpace)
                         {
                             if (combatMode == CombatMode.Magic)
                             {
                                 if (shiftHeldCombat)
-                                    options.Hud.SelectLastSpellBarTab();
+                                    options.Hud?.SelectLastSpellBarTab();
                                 else
-                                    options.Hud.StepSpellBarTab(1);
+                                    options.Hud?.StepSpellBarTab(1);
                             }
                             else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(1);
@@ -266,104 +276,17 @@ namespace Mag_ACClient.Render
                             if (combatMode == CombatMode.Magic)
                             {
                                 if (shiftHeldCombat)
-                                    options.Hud.SelectFirstSpellBarTab();
+                                    options.Hud?.SelectFirstSpellBarTab();
                                 else
-                                    options.Hud.StepSpellBarTab(-1);
+                                    options.Hud?.StepSpellBarTab(-1);
                             }
                             else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(-1);
                         }
                         break;
-                    case Key.PageDown:
-                        if (!inPortalSpace)
-                        {
-                            if (combatMode == CombatMode.Magic)
-                            {
-                                if (shiftHeldCombat)
-                                    options.Hud.SelectLastSpellBarSelection();
-                                else
-                                    options.Hud.StepSpellBarSelection(1);
-                            }
-                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                                options.OnAttackKey?.Invoke(AttackHeight.High, true);
-                        }
-                        break;
-                    case Key.End:
-                        if (!inPortalSpace)
-                        {
-                            if (combatMode == CombatMode.Magic)
-                                options.Hud.CastSelectedSpell();
-                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                                options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
-                        }
-                        break;
-                    case Key.Delete:
-                        if (!inPortalSpace)
-                        {
-                            if (combatMode == CombatMode.Magic)
-                            {
-                                if (shiftHeldCombat)
-                                    options.Hud.SelectFirstSpellBarSelection();
-                                else
-                                    options.Hud.StepSpellBarSelection(-1);
-                            }
-                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                                options.OnAttackKey?.Invoke(AttackHeight.Low, true);
-                        }
-                        break;
-                    case Key.Home:
-                        if (!inPortalSpace)
-                            options.OnSelectLastAttacker?.Invoke();
-                        break;
-                    case Key.F5:
-                        ToggleDockTab(HudPanelTab.Spellbook);
-                        break;
-                    case Key.F10:
-                        ToggleDockTab(HudPanelTab.Map);
-                        break;
-                    case Key.F11:
-                        ToggleDockTab(HudPanelTab.Options);
-                        break;
-                    case Key.F12:
-                        ToggleDockTab(HudPanelTab.Inventory);
-                        break;
-                    case Key.Q:
-                        if (options.OnHostPlayerInput != null)
-                            toggleAutoRunPending = true;
-                        else
-                            autoRun = !autoRun;
-                        break;
-                    case Key.E:
-                        options.OnExamineSelected?.Invoke();
-                        break;
-                    case Key.R:
-                        options.OnUseSelected?.Invoke();
-                        break;
                     case Key.T:
                         if (!inPortalSpace && options.Hud != null && options.Hud.SelectedItemStackCount >= 2)
                             options.Hud.FocusStackSplitEntry();
-                        break;
-                    case Key.Keypad0:
-                        followCamera.ResetToDefault();
-                        break;
-                    case Key.KeypadDecimal:
-                        followCamera.EnterInHead();
-                        break;
-                    case Key.V:
-                        if (followCamera.FirstPerson)
-                            followCamera.ResetToDefault();
-                        else
-                            followCamera.EnterInHead();
-                        break;
-                    case Key.Keypad5:
-                        followCamera.ToggleLookDown();
-                        break;
-                    case Key.KeypadMultiply:
-                        followCamera.ToggleMapMode();
-                        break;
-                    case Key.Backspace:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestCompassItem);
                         break;
                     case Key.Minus:
                         if (!inPortalSpace)
@@ -412,6 +335,34 @@ namespace Mag_ACClient.Render
                     case Key.P:
                         if (!inPortalSpace)
                             options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousSelection);
+                        break;
+                    default:
+                        // Offline viewer fallback when no HudController keymap is attached.
+                        if (options.Hud == null)
+                            switch (key)
+                            {
+                                case Key.Q:
+                                    autoRun = !autoRun;
+                                    break;
+                                case Key.Keypad0:
+                                    followCamera.ResetToDefault();
+                                    break;
+                                case Key.KeypadDecimal:
+                                    followCamera.EnterInHead();
+                                    break;
+                                case Key.V:
+                                    if (followCamera.FirstPerson)
+                                        followCamera.ResetToDefault();
+                                    else
+                                        followCamera.EnterInHead();
+                                    break;
+                                case Key.Keypad5:
+                                    followCamera.ToggleLookDown();
+                                    break;
+                                case Key.KeypadMultiply:
+                                    followCamera.ToggleMapMode();
+                                    break;
+                            }
                         break;
                 }
             }
@@ -570,6 +521,9 @@ namespace Mag_ACClient.Render
                 case "UseSelection":
                     options.OnUseSelected?.Invoke();
                     return true;
+                case "PickupSelection":
+                    options.OnPickupSelected?.Invoke();
+                    return true;
                 case "CastSpell":
                     if (!inPortalSpace)
                         options.Hud?.CastSelectedSpell();
@@ -666,11 +620,15 @@ namespace Mag_ACClient.Render
             return key != Key.Unknown && kb.IsKeyPressed(key);
         }
 
-        private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown)
+        private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown, bool allowAlt = false)
         {
             if (options.Hud != null)
-                return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token));
+                return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token), allowAlt);
 
+            if (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight))
+                return false;
+            if (!allowAlt && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight)))
+                return false;
             return kb.IsKeyPressed(fallbackA) || (fallbackB != Key.Unknown && kb.IsKeyPressed(fallbackB));
         }
 

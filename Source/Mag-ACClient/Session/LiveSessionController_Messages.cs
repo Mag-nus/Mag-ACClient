@@ -161,7 +161,15 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.ObjectDelete:
                         if (msg.TryRead(out GameMessageObjectDelete deletedObj))
+                        {
                             openedCorpses.Remove(deletedObj.ObjectId);
+                            if (deletedObj.ObjectId == lastAttackTargetId)
+                            {
+                                lastAttackTargetId = 0;
+                                if (client.Combat.IsAttackInProgress && attackCancelTime < 0.0)
+                                    attackCancelTime = inWorldSeconds;
+                            }
+                        }
                         break;
 
                     case GameMessageOpcode.InventoryRemoveObject:
@@ -206,6 +214,7 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.AttackerNotification:
+                                lastAttackActivityTime = inWorldSeconds;
                                 if (msg.TryReadEvent(out GameEventAttackerNotification atk)
                                     && !IsMessageTypeGloballySquelched((ChatMessageType)22)
                                     && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
@@ -226,6 +235,7 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.EvasionAttackerNotification:
+                                lastAttackActivityTime = inWorldSeconds;
                                 if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk)
                                     && !IsMessageTypeGloballySquelched((ChatMessageType)22)
                                     && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
@@ -242,6 +252,8 @@ namespace Mag_ACClient
                             case GameEventType.KillerNotification:
                                 if (msg.TryReadEvent(out GameEventKillerNotification killer) && !string.IsNullOrWhiteSpace(killer.Text))
                                     hud?.AddChatMessage(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                if (client.Combat.IsAttackInProgress && (lastAttackTargetId == 0 || !IsValidCombatTarget(lastAttackTargetId)))
+                                    attackCancelTime = inWorldSeconds;
                                 break;
                             case GameEventType.VictimNotification:
                                 if (msg.TryReadEvent(out GameEventVictimNotification victim))
@@ -249,7 +261,9 @@ namespace Mag_ACClient
                                     if (!string.IsNullOrWhiteSpace(victim.Text))
                                         hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                     queuedAttack = null;
-                                    client.Combat.CancelAttack();
+                                    attackCancelTime = -1.0;
+                                    lastAttackTargetId = 0;
+                                    client.Combat.AbandonAttack();
                                     hud?.CancelAttackCharge();
                                     hud?.CancelUseTargetMode();
                                     hud?.CancelItemDrag();
@@ -275,11 +289,14 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.CombatCommenceAttack:
+                                lastAttackActivityTime = inWorldSeconds;
                                 // Retail freezes the powerbar at requestedAttackPower when the swing commences.
                                 if (hud != null && !hud.IsChargingAttack)
                                     hud.FreezeAttackPowerBar(lastSentAttackPower);
                                 break;
                             case GameEventType.AttackDone:
+                                lastAttackActivityTime = inWorldSeconds;
+                                attackCancelTime = -1.0;
                                 if (msg.TryReadEvent(out GameEventAttackDone atkDone))
                                 {
                                     if (atkDone.Error != WeenieError.None)

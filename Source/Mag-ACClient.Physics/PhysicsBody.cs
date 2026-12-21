@@ -32,6 +32,7 @@ namespace Mag_ACClient.Physics
 
         public bool OnWalkable { get; private set; }
         public bool InContact { get; private set; }
+        public bool HasContactPlane { get; private set; }
         public Vector3 ContactPlaneNormal { get; private set; } = Vector3.UnitZ;
         public float WaterDepth { get; private set; }
 
@@ -49,6 +50,7 @@ namespace Mag_ACClient.Physics
             quantumRemainder = 0f;
             OnWalkable = grounded;
             InContact = grounded;
+            HasContactPlane = false;
             ContactPlaneNormal = Vector3.UnitZ;
             aceBody = null;
         }
@@ -56,13 +58,24 @@ namespace Mag_ACClient.Physics
         /// <summary>
         /// Synchronizes this proxy body directly from an authoritative <c>ACE.Physics</c> object snapshot.
         /// </summary>
-        public void SyncFromWorld(uint cellId, Vector3 origin, Quaternion orientation, bool grounded)
+        public void SyncFromWorld(uint cellId, Vector3 origin, Quaternion orientation, bool grounded, Vector3? contactPlaneNormal = null, Vector3 velocity = default)
         {
             CellId = cellId;
             Origin = origin;
             Orientation = Quaternion.Normalize(orientation);
             OnWalkable = grounded;
             InContact = grounded;
+            if (contactPlaneNormal.HasValue && contactPlaneNormal.Value.LengthSquared() > 1e-4f)
+            {
+                HasContactPlane = true;
+                ContactPlaneNormal = Vector3.Normalize(contactPlaneNormal.Value);
+            }
+            else
+            {
+                HasContactPlane = false;
+                ContactPlaneNormal = Vector3.UnitZ;
+            }
+            Velocity = velocity;
         }
 
         /// <summary>
@@ -73,6 +86,7 @@ namespace Mag_ACClient.Physics
             CellId = cellId;
             Origin = origin;
             Velocity = Vector3.Zero;
+            HasContactPlane = false;
             ContactPlaneNormal = Vector3.UnitZ;
             aceBody = null;
         }

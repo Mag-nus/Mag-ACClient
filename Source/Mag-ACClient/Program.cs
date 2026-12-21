@@ -25,6 +25,7 @@ namespace Mag_ACClient
         /// </summary>
         static int Main(string[] args)
         {
+            InstallCrashLogging();
             var dats = "Dats";
             var block = 0xA9B4;
             uint? cell = null;
@@ -358,6 +359,11 @@ namespace Mag_ACClient
                 {
                     new GameWindow(options).Run();
                 }
+                catch (Exception ex)
+                {
+                    LogCrash("GameWindow.Run (live)", ex);
+                    return 1;
+                }
                 finally
                 {
                     liveBridge?.Dispose();
@@ -566,12 +572,49 @@ namespace Mag_ACClient
             {
                 new GameWindow(options).Run();
             }
+            catch (Exception ex)
+            {
+                LogCrash("GameWindow.Run", ex);
+                return 1;
+            }
             finally
             {
                 offlineBridge?.Dispose();
                 ModManager.Shutdown();
             }
             return offlineRunner != null ? offlineRunner.ExitCode : 0;
+        }
+
+        private static void InstallCrashLogging()
+        {
+            AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+            {
+                if (e.ExceptionObject is Exception ex)
+                    LogCrash("AppDomain.UnhandledException", ex);
+                else
+                    LogCrash("AppDomain.UnhandledException", new Exception(e.ExceptionObject?.ToString() ?? "Unknown unhandled object"));
+            };
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                LogCrash("TaskScheduler.UnobservedTaskException", e.Exception);
+            };
+        }
+
+        private static void LogCrash(string source, Exception ex)
+        {
+            try
+            {
+                var entry = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [{source}] {ex}{Environment.NewLine}{Environment.NewLine}";
+                Console.Error.Write(entry);
+                Console.Error.Flush();
+                Console.Out.Flush();
+                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mag-ACClient");
+                Directory.CreateDirectory(dir);
+                File.AppendAllText(Path.Combine(dir, "crash.log"), entry, Encoding.UTF8);
+            }
+            catch
+            {
+            }
         }
 
         private static Vector3 ParseVector(string value)

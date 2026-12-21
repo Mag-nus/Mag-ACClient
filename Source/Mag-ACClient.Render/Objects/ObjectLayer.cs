@@ -27,6 +27,8 @@ uniform vec3 uEye;
 uniform vec3 uSunVector;
 uniform vec3 uSunColor;
 uniform vec3 uAmbient;
+uniform float uEmissive;
+uniform float uDiffuse;
 uniform vec2 uFogRange;
 uniform vec2 uUvOffset;
 uniform bool uForceFarDepth;
@@ -39,10 +41,7 @@ uniform vec3 uLightColor[8];
 uniform float uLightIntensity[8];
 uniform float uLightFalloff[8];
 out float vFog;
-out vec3 vSun;
-out vec3 vBakedLight;
-out vec3 vDynLight;
-out vec3 vAmbient;
+out vec3 vLight;
 out vec2 vUv;
 void main()
 {
@@ -50,10 +49,10 @@ void main()
     vec3 nraw = transpose(inverse(mat3(uModel))) * aNormal;
     float nlen = length(nraw);
     vec3 normal = nlen > 1e-6 ? nraw / nlen : vec3(0.0, 0.0, 1.0);
-    vSun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
+    vec3 sun = uUseSun ? uSunColor * max(dot(normal, uSunVector), 0.0) : vec3(0.0);
 
     // Retail shared 8-light D3DLIGHT_POINT budget: baked EnvCells use dynamic slots only; unbaked indoor meshes also include static PVS lights up to 8 total.
-    vDynLight = vec3(0.0);
+    vec3 dynLight = vec3(0.0);
     int hwLightCount = uUseStaticLights ? uLightCount : uDynamicLightCount;
     for (int i = 0; i < hwLightCount; i++)
     {
@@ -64,12 +63,12 @@ void main()
         {
             float ndotl = dist > 0.001 ? max(dot(normal, delta / dist), 0.0) : 1.0;
             float atten = dist > 0.001 ? 1.0 / dist : 1.0;
-            vDynLight += uLightColor[i] * (uLightIntensity[i] * atten * ndotl);
+            dynLight += uLightColor[i] * (uLightIntensity[i] * atten * ndotl);
         }
     }
 
-    vBakedLight = aBakedLight;
-    vAmbient = uAmbient;
+    // Retail D3D9 fixed-function T&L clamps per-vertex lighting to [0, 1] before Gouraud interpolation.
+    vLight = clamp(vec3(uEmissive) + aBakedLight + uAmbient + uDiffuse * (sun + dynLight), 0.0, 1.0);
     vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
     gl_Position = uViewProj * vec4(world, 1.0);
@@ -79,10 +78,7 @@ void main()
 
         private const string FragmentShader = @"#version 330 core
 in float vFog;
-in vec3 vSun;
-in vec3 vBakedLight;
-in vec3 vDynLight;
-in vec3 vAmbient;
+in vec3 vLight;
 in vec2 vUv;
 uniform sampler2D uTexture;
 uniform sampler2D uDetail;
@@ -93,24 +89,20 @@ uniform float uAlpha;
 uniform bool uClip;
 uniform float uAlphaTestRef;
 uniform bool uFogEnabled;
-uniform float uEmissive;
-uniform float uDiffuse;
 out vec4 oColor;
 void main()
 {
     vec4 texel = texture(uTexture, vUv);
     if (uClip && texel.a < uAlphaTestRef)
         discard;
-    // Retail fixed-function material: emissive + baked static lights + ambient + diffuse * (sun + hardware point lights).
-    vec3 light = clamp(vec3(uEmissive) + vBakedLight + vAmbient + uDiffuse * (vSun + vDynLight), 0.0, 1.0);
-    vec3 color = texel.rgb * light;
+    vec3 color = texel.rgb * vLight;
     if (uFogEnabled)
         color = mix(uFogColor, color, vFog);
     // Retail 2-pass Building/Environment detail (D3DBLEND_DESTCOLOR, D3DBLEND_INVSRCALPHA) runs with FFLighting and FFFogEnable active.
     if (uDetailEnabled)
     {
         vec4 detail = texture(uDetail, vUv * uDetailTiling);
-        vec3 detailLit = detail.rgb * light;
+        vec3 detailLit = detail.rgb * vLight;
         vec3 detailSrc = uFogEnabled ? mix(uFogColor, detailLit, vFog) : detailLit;
         color = clamp(color * (detailSrc + vec3(1.0 - detail.a)), 0.0, 1.0);
     }
@@ -208,6 +200,15 @@ void main()
         private const float ViewerLightHeight = 2f;
         private const int MaxDynamicLights = 8;
         private const int MaxShaderLights = 8;
+        private const int MaxFrameStaticLights = 64;
+        private readonly List<PointLight> frameDynamicLights = new List<PointLight>(MaxDynamicLights);
+        private readonly List<PointLight> frameStaticLights = new List<PointLight>(MaxFrameStaticLights);
+        private readonly List<PointLight> frameDefaultLights = new List<PointLight>(MaxShaderLights);
+        private readonly List<(PointLight Light, float DistSq)> objectLightScratch = new List<(PointLight, float)>(MaxFrameStaticLights);
+        private int frameDefaultDynamicCount;
+        private int frameDefaultTotalCount;
+        private bool indoorLightPoolActive;
+        private bool lightsOverriddenForObject;
         private const long TextureEvictDelayFrames = 180;
         private const int MaxTextureDeletesPerFrame = 8;
 
@@ -326,8 +327,7 @@ void main()
         private readonly List<AnimatedObject> doorwayStraddleStaticScratch = new List<AnimatedObject>();
         private readonly List<AnimatedObject> doorwayStraddleLiveScratch = new List<AnimatedObject>();
         private AnimatedObject portalTunnelObject;
-        private AnimatedObject previewCharacterObject;
-        private AnimatedObject previewBackgroundObject;
+        private readonly HashSet<AnimatedObject> previewObjects = new HashSet<AnimatedObject>();
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
@@ -885,8 +885,10 @@ void main()
             gl.Uniform1(uForceFarDepthLoc, 0);
             activeDynamicLightCount = 0;
             activeTotalLightCount = 0;
+            indoorLightPoolActive = false;
+            lightsOverriddenForObject = false;
 
-            // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors shares an 8-light D3DLIGHT_POINT budget (dynamic lights first, then nearest static PVS lights for unbaked meshes).
+            // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors shares an 8-light D3DLIGHT_POINT budget with per-object selection.
             if (!skyPass && (indoorOnly || includeViewerLight || overrideLights != null))
                 UploadPointLights(shaderEye, indoorOnly, overrideLights, includeViewerLight, viewerLightOrigin, visibleCellFilter);
             this.eye = shaderEye;
@@ -894,12 +896,15 @@ void main()
 
         private void UploadPointLights(Vector3 shaderEye, bool indoorOnly, IReadOnlyList<PointLight> overrideLights, bool includeViewerLight, Vector3? viewerLightOrigin, Func<uint, bool> visibleCellFilter, List<AnimatedObject> indoorAnimSource = null)
         {
+            var sortOrigin = viewerLightOrigin ?? shaderEye;
+            frameDynamicLights.Clear();
+            frameStaticLights.Clear();
             activeLightBuffer.Clear();
             if (indoorOnly || includeViewerLight)
             {
-                activeLightBuffer.Add(new PointLight
+                frameDynamicLights.Add(new PointLight
                 {
-                    Position = viewerLightOrigin ?? shaderEye,
+                    Position = sortOrigin,
                     Color = Vector3.One,
                     Intensity = ViewerLightIntensity,
                     Falloff = ViewerLightFalloff
@@ -919,50 +924,124 @@ void main()
                             continue;
 
                         var rootRel = ResolveAnimatedOrigin(obj);
-                        CollectAnimatedDynamicLights(obj, rootRel, obj.WorldOrientation, shaderEye);
+                        CollectAnimatedDynamicLights(obj, rootRel, obj.WorldOrientation, sortOrigin);
                     }
                     if (lightScratch.Count > 0)
                     {
                         lightScratch.Sort(LightDistAscComparer);
-                        var dynTake = Math.Min(MaxDynamicLights - activeLightBuffer.Count, lightScratch.Count);
+                        var dynTake = Math.Min(MaxDynamicLights - frameDynamicLights.Count, lightScratch.Count);
                         for (var i = 0; i < dynTake; i++)
-                            activeLightBuffer.Add(lightScratch[i].Light);
+                            frameDynamicLights.Add(lightScratch[i].Light);
                     }
                 }
             }
 
-            activeDynamicLightCount = activeLightBuffer.Count;
-
-            // Append nearest in-range static PVS lights into remaining hardware slots (up to 8 total) for unbaked indoor meshes.
+            // Collect static PVS lights sorted from the player (retail Render::insert_light) so per-object selection can pick the closest in-range lights per mesh.
             var sourceLights = overrideLights ?? (indoorOnly ? pointLights : null);
-            var remaining = MaxShaderLights - activeDynamicLightCount;
-            if (remaining > 0 && sourceLights != null && sourceLights.Count > 0)
+            if (sourceLights != null && sourceLights.Count > 0)
             {
                 lightScratch.Clear();
                 for (var i = 0; i < sourceLights.Count; i++)
                 {
                     var l = sourceLights[i];
                     var relPos = cameraRelative ? renderOrigin.ToRelativeWorld(l.Position) : l.Position;
-                    var distSq = Vector3.DistanceSquared(relPos, shaderEye);
-                    var maxRange = l.Falloff * 1.5f + 32f;
+                    var distSq = Vector3.DistanceSquared(relPos, sortOrigin);
+                    var maxRange = l.Falloff * 1.5f + 64f;
                     if (distSq <= maxRange * maxRange)
                         lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
                 }
                 lightScratch.Sort(LightDistAscComparer);
-                var take = Math.Min(remaining, lightScratch.Count);
-                for (var i = 0; i < take; i++)
-                    activeLightBuffer.Add(lightScratch[i].Light);
+                var staticTake = Math.Min(MaxFrameStaticLights, lightScratch.Count);
+                for (var i = 0; i < staticTake; i++)
+                    frameStaticLights.Add(lightScratch[i].Light);
             }
 
+            for (var i = 0; i < frameDynamicLights.Count; i++)
+                activeLightBuffer.Add(frameDynamicLights[i]);
+            activeDynamicLightCount = activeLightBuffer.Count;
+
+            var defaultStaticTake = Math.Min(MaxShaderLights - activeDynamicLightCount, frameStaticLights.Count);
+            for (var i = 0; i < defaultStaticTake; i++)
+                activeLightBuffer.Add(frameStaticLights[i]);
+
             activeTotalLightCount = activeLightBuffer.Count;
+            frameDefaultDynamicCount = activeDynamicLightCount;
+            frameDefaultTotalCount = activeTotalLightCount;
+            frameDefaultLights.Clear();
             for (var i = 0; i < activeTotalLightCount; i++)
+                frameDefaultLights.Add(activeLightBuffer[i]);
+
+            indoorLightPoolActive = frameDynamicLights.Count > 0 || frameStaticLights.Count > 0;
+            lightsOverriddenForObject = false;
+            UploadLightUniforms(activeLightBuffer, activeDynamicLightCount, activeTotalLightCount);
+        }
+
+        /// <summary>
+        /// Retail Render::minimize_object_lighting (0x54D3D0): selects up to 8 in-range indoor lights closest to the object being drawn
+        /// so nearby room lights are not evicted by camera-sorted distant lights.
+        /// </summary>
+        private void BindLightsForObject(Vector3 objRelPos, float objRadius)
+        {
+            if (!indoorLightPoolActive || frameStaticLights.Count == 0)
+                return;
+
+            activeLightBuffer.Clear();
+            var padRadius = MathF.Max(0.5f, objRadius);
+            for (var i = 0; i < frameDynamicLights.Count && activeLightBuffer.Count < MaxShaderLights; i++)
             {
-                var light = activeLightBuffer[i];
+                var l = frameDynamicLights[i];
+                var range = l.Falloff * 1.5f + padRadius;
+                if (Vector3.DistanceSquared(l.Position, objRelPos) <= range * range)
+                    activeLightBuffer.Add(l);
+            }
+
+            var dynCount = activeLightBuffer.Count;
+            var remaining = MaxShaderLights - dynCount;
+            if (remaining > 0)
+            {
+                objectLightScratch.Clear();
+                for (var i = 0; i < frameStaticLights.Count; i++)
+                {
+                    var l = frameStaticLights[i];
+                    var range = l.Falloff * 1.5f + padRadius;
+                    var distSq = Vector3.DistanceSquared(l.Position, objRelPos);
+                    if (distSq <= range * range)
+                        objectLightScratch.Add((l, distSq));
+                }
+                if (objectLightScratch.Count > 1)
+                    objectLightScratch.Sort(LightDistAscComparer);
+
+                var take = Math.Min(remaining, objectLightScratch.Count);
+                for (var i = 0; i < take; i++)
+                    activeLightBuffer.Add(objectLightScratch[i].Light);
+            }
+
+            lightsOverriddenForObject = true;
+            UploadLightUniforms(activeLightBuffer, dynCount, activeLightBuffer.Count);
+        }
+
+        private void RestoreFrameDefaultLights()
+        {
+            if (!lightsOverriddenForObject)
+                return;
+
+            lightsOverriddenForObject = false;
+            UploadLightUniforms(frameDefaultLights, frameDefaultDynamicCount, frameDefaultTotalCount);
+        }
+
+        private void UploadLightUniforms(List<PointLight> lights, int dynCount, int totalCount)
+        {
+            activeDynamicLightCount = dynCount;
+            activeTotalLightCount = totalCount;
+            for (var i = 0; i < totalCount; i++)
+            {
+                var light = lights[i];
                 gl.Uniform3(uLightPosLoc[i], light.Position.X, light.Position.Y, light.Position.Z);
                 gl.Uniform3(uLightColorLoc[i], light.Color.X, light.Color.Y, light.Color.Z);
                 gl.Uniform1(uLightIntensityLoc[i], light.Intensity);
                 gl.Uniform1(uLightFalloffLoc[i], light.Falloff);
             }
+            stateUniformsValid = false;
         }
 
         private bool skyMode;

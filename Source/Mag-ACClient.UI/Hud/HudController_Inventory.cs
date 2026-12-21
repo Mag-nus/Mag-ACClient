@@ -224,10 +224,122 @@ namespace Mag_ACClient.UI
             return inventoryItems;
         }
 
+        private int GetActiveInventorySlotCapacity(int itemCount)
+        {
+            var viewingSidePack = ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId;
+            return Math.Max(itemCount, viewingSidePack ? 24 : 102);
+        }
+
+        private const uint PaperdollClickMapAssetEnum = 0x1000000Cu;
+        private const EquipMask ArmorOuterLayerMask = EquipMask.ChestArmor | EquipMask.AbdomenArmor | EquipMask.UpperArmArmor | EquipMask.LowerArmArmor | EquipMask.UpperLegArmor | EquipMask.LowerLegArmor;
+
+        private bool paperdollClickMapLoaded;
+        private int paperdollClickMapWidth;
+        private int paperdollClickMapHeight;
+        private byte[] paperdollClickMapRgba;
+
+        private void EnsurePaperdollClickMapLoaded()
+        {
+            if (paperdollClickMapLoaded)
+                return;
+            paperdollClickMapLoaded = true;
+
+            var texId = ItemIconComposite.ResolveUiAssetId(PaperdollClickMapAssetEnum);
+            if (texId == 0 || ACE.DatLoader.DatManager.PortalDat == null)
+                return;
+
+            var tex = TerrainBuilder.ReadTexture(texId);
+            if (tex == null || tex.Width <= 0 || tex.Height <= 0 || tex.SourceData == null || tex.SourceData.Length == 0)
+                return;
+
+            paperdollClickMapRgba = TextureDecoder.ToRgba(tex);
+            paperdollClickMapWidth = tex.Width;
+            paperdollClickMapHeight = tex.Height;
+        }
+
+        /// <summary>
+        /// Retail gmPaperDollUI::GetPaperDollItemUnderMouse (0x4A4920): samples the clickmap texture (0x25000000 cat 7 key 0x1000000C)
+        /// and resolves the outermost worn item covering that body region.
+        /// </summary>
+        public bool TryPickPaperdollModelItem(int screenX, int screenY, out HudItemEntry item, out EquipMask coverageMask)
+        {
+            item = null;
+            coverageMask = EquipMask.None;
+            if (!IsPaperdollViewportActive)
+                return false;
+
+            var hitBounds = paperdollDragMaskEl != null && paperdollDragMaskEl.Bounds.Width > 0 && paperdollDragMaskEl.Bounds.Height > 0
+                ? paperdollDragMaskEl.Bounds
+                : PaperdollViewportRect;
+            if (!hitBounds.Contains(screenX, screenY))
+                return false;
+
+            EnsurePaperdollClickMapLoaded();
+            if (paperdollClickMapRgba == null || paperdollClickMapWidth <= 0 || paperdollClickMapHeight <= 0)
+                return false;
+
+            var px = Math.Clamp((int)((screenX - hitBounds.X) * (long)paperdollClickMapWidth / Math.Max(1, hitBounds.Width)), 0, paperdollClickMapWidth - 1);
+            var py = Math.Clamp((int)((screenY - hitBounds.Y) * (long)paperdollClickMapHeight / Math.Max(1, hitBounds.Height)), 0, paperdollClickMapHeight - 1);
+            var off = (py * paperdollClickMapWidth + px) * 4;
+            if (off + 3 >= paperdollClickMapRgba.Length)
+                return false;
+
+            coverageMask = MapClickMapColorToCoverage(paperdollClickMapRgba[off], paperdollClickMapRgba[off + 1], paperdollClickMapRgba[off + 2]);
+            if (coverageMask == EquipMask.None)
+                return false;
+
+            item = FindUpperEquippedForCoverage(coverageMask);
+            return item != null;
+        }
+
+        public static EquipMask MapClickMapColorToCoverage(byte r, byte g, byte b)
+        {
+            static bool Match(byte cr, byte cg, byte cb, byte tr, byte tg, byte tb) =>
+                Math.Abs(cr - tr) <= 16 && Math.Abs(cg - tg) <= 16 && Math.Abs(cb - tb) <= 16;
+
+            if (Match(r, g, b, 0, 0, 255))
+                return EquipMask.HeadWear;
+            if (Match(r, g, b, 0, 255, 0))
+                return EquipMask.ChestWear | EquipMask.ChestArmor;
+            if (Match(r, g, b, 255, 0, 0))
+                return EquipMask.AbdomenWear | EquipMask.AbdomenArmor;
+            if (Match(r, g, b, 0, 255, 255))
+                return EquipMask.UpperArmWear | EquipMask.UpperArmArmor;
+            if (Match(r, g, b, 255, 0, 255))
+                return EquipMask.LowerArmWear | EquipMask.LowerArmArmor;
+            if (Match(r, g, b, 255, 255, 0))
+                return EquipMask.UpperLegWear | EquipMask.UpperLegArmor;
+            if (Match(r, g, b, 0, 0, 128))
+                return EquipMask.LowerLegWear | EquipMask.LowerLegArmor;
+            if (Match(r, g, b, 0, 128, 0))
+                return EquipMask.HandWear;
+            if (Match(r, g, b, 128, 0, 0))
+                return EquipMask.FootWear;
+            return EquipMask.None;
+        }
+
+        private HudItemEntry FindUpperEquippedForCoverage(EquipMask coverageMask)
+        {
+            HudItemEntry best = null;
+            var bestIsArmor = false;
+            foreach (var worn in equippedItems.Values)
+            {
+                if ((worn.EquipSlot & coverageMask) == 0)
+                    continue;
+                var isArmor = (worn.EquipSlot & coverageMask & ArmorOuterLayerMask) != 0;
+                if (best == null || (isArmor && !bestIsArmor))
+                {
+                    best = worn;
+                    bestIsArmor = isArmor;
+                }
+            }
+            return best;
+        }
+
         private void ScrollInventoryGrid(int delta)
         {
             var items = GetActiveInventoryItems();
-            invScrollRow = ClampGridScrollRow(invScrollRow - delta, items.Count, invItemGridEl);
+            invScrollRow = ClampGridScrollRow(invScrollRow - delta, GetActiveInventorySlotCapacity(items.Count), invItemGridEl);
         }
 
         private void ScrollGroundGrid(int delta)
@@ -239,21 +351,23 @@ namespace Mag_ACClient.UI
         {
             if (grid == null)
                 return 6;
-            if (grid.ItemListColumns > 0)
+            if (grid.ItemListSlotCount > 0 && grid.ItemListColumns > 0)
                 return grid.ItemListColumns;
             if (grid.Children.Count > 0 && grid.Children[0].AuthoredWidth > 0)
                 return Math.Max(1, grid.AuthoredWidth / grid.Children[0].AuthoredWidth);
+            if (grid.ItemListColumns > 0)
+                return grid.ItemListColumns;
             return 6;
         }
 
-        private static int ClampGridScrollRow(int row, int itemCount, UiElement grid)
+        private static int ClampGridScrollRow(int row, int slotCount, UiElement grid)
         {
             if (grid == null || grid.Children.Count == 0)
                 return 0;
 
             var cols = GetGridColumns(grid);
             var visibleRows = Math.Max(1, grid.Children.Count / cols);
-            var totalRows = Math.Max(1, (itemCount + cols - 1) / cols);
+            var totalRows = Math.Max(1, (slotCount + cols - 1) / cols);
             var maxScroll = Math.Max(0, totalRows - visibleRows);
             return Math.Clamp(row, 0, maxScroll);
         }
@@ -325,6 +439,12 @@ namespace Mag_ACClient.UI
             if (invItemGridEl != null && invItemGridEl.Children.Count > 0)
             {
                 var cols = GetGridColumns(invItemGridEl);
+                var visibleRows = Math.Max(1, invItemGridEl.Children.Count / cols);
+                var slotCapacity = GetActiveInventorySlotCapacity(activeItems.Count);
+                var totalRows = Math.Max(1, (slotCapacity + cols - 1) / cols);
+                var maxScroll = Math.Max(0, totalRows - visibleRows);
+                invScrollRow = Math.Clamp(invScrollRow, 0, maxScroll);
+                UiElement.SyncVerticalScrollbarThumb(invGridScrollEl, invScrollRow, maxScroll, visibleRows);
                 var startIndex = invScrollRow * cols;
                 for (var i = 0; i < invItemGridEl.Children.Count; i++)
                 {

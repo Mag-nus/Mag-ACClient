@@ -254,6 +254,8 @@ namespace Mag_ACClient.UI
         private const uint EffectsInfoTextId = 0x10000126u;
         private const uint PanelsVitaeSlotId = 0x1000018Au;
         private const uint VitaeMainTextId = 0x100001C3u;
+        private const uint PanelsLinkStatusSlotId = 0x10000187u;
+        private const uint LinkStatusMainTextId = 0x10000169u;
 
         // Retail Spellbook (0x100002AC), SpellComponent (0x10000464), and SpellcastingPanel (0x10000061 -> 0x100000A2) ElementIds.
         private const uint SpellbookListId = 0x10000295u;
@@ -786,6 +788,7 @@ namespace Mag_ACClient.UI
         private UiElement burdenLampEl;
         private UiElement miniGameLampEl;
         private UiElement vitaeTextEl;
+        private UiElement linkStatusTextEl;
         private UiElement buffsListEl;
         private UiElement buffsInfoEl;
         private UiElement debuffsListEl;
@@ -877,6 +880,7 @@ namespace Mag_ACClient.UI
         private UiElement invTopContainerEl;
         private UiElement invSidePacksEl;
         private UiElement invItemGridEl;
+        private UiElement invGridScrollEl;
         private int invScrollRow;
         private UiElement paperdollPanelEl;
         private UiElement paperdollViewportEl;
@@ -1188,6 +1192,7 @@ namespace Mag_ACClient.UI
             bool IsDropOnlyMask = false);
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
         private readonly List<HudConfirmationRequest> confirmationQueue = new List<HudConfirmationRequest>();
+        private readonly RetailDialogHost confirmationDialog;
         private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
         private bool draggedThisGesture;
         private int viewportWidth = 1280;
@@ -1227,6 +1232,11 @@ namespace Mag_ACClient.UI
         public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || ComponentKeepFocused || SocialInputFocused || JournalInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
+        public float? LinkRoundTripMs { get; set; }
+        public float LinkPacketLossPercent { get; set; }
+        public long LinkDatagramsSent { get; set; }
+        public long LinkDatagramsReceived { get; set; }
+        public long LinkPacketsResent { get; set; }
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
         public string ActiveTooltipText { get; private set; }
         public Action<ConfirmationType, uint, bool> ConfirmationResponded { get; set; }
@@ -1452,6 +1462,8 @@ namespace Mag_ACClient.UI
         public HudController(bool loadRetailLayouts = true)
         {
             cachedResolveFontDelegate = ResolveFontCached;
+            confirmationDialog = new RetailDialogHost(loadRetailLayouts);
+            confirmationDialog.UiSoundTriggered = (a, b) => UiSoundTriggered?.Invoke(a, b);
             root = new UiElement
             {
                 ElementId = LayoutMainHud,
@@ -1637,6 +1649,7 @@ namespace Mag_ACClient.UI
                 toolbar.BottomEdge = 1;
                 toolbar.ZLevel = 10;
                 toolbar.ClipChildren = true;
+                toolbar.Draggable = true;
                 toolbar.ApplyFloatyLockState(LockUi);
                 toolbar.PopulateItemListSlots();
 
@@ -1709,6 +1722,7 @@ namespace Mag_ACClient.UI
                 panels.BottomEdge = 1;
                 panels.ZLevel = 11;
                 panels.ClipChildren = true;
+                panels.Draggable = true;
                 panels.Visible = ShowPanelsDock;
                 panels.ApplyFloatyLockState(LockUi);
 
@@ -1735,7 +1749,9 @@ namespace Mag_ACClient.UI
                     RegisterPanelPage(body, HudPanelTab.Book, PanelsBookSlotId);
                     RegisterPanelPage(body, HudPanelTab.CharacterInfo, PanelsCharInfoSlotId);
                     RegisterPanelPage(body, HudPanelTab.MiniGame, PanelsMiniGameSlotId);
+                    RegisterPanelPage(body, HudPanelTab.LinkStatus, PanelsLinkStatusSlotId);
                     vitaeTextEl = body.FindById(VitaeMainTextId);
+                    linkStatusTextEl = body.FindById(LinkStatusMainTextId);
 
                     if (panelPages.TryGetValue(HudPanelTab.MiniGame, out var miniGamePage))
                         BindMiniGamePanelElements(miniGamePage);
@@ -1839,6 +1855,8 @@ namespace Mag_ACClient.UI
                         HideById(dockContent, hiddenSlot);
 
                     ShowScrollbar(dockContent, InventoryGridScrollbarId);
+                    invGridScrollEl = dockContent.FindById(InventoryGridScrollbarId);
+                    BindScrollbarArrows(invGridScrollEl, () => ScrollInventoryGrid(1), () => ScrollInventoryGrid(-1));
 
                     invTitleEl = dockContent.FindById(InventoryTitleId);
                     invContentsEl = dockContent.FindById(InventoryContentsTitleId);
@@ -2125,6 +2143,8 @@ namespace Mag_ACClient.UI
                 indi.ApplyFloatyLockState(LockUi);
 
                 linkLampEl = indi.FindById(LinkLampId);
+                if (linkLampEl != null)
+                    linkLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.LinkStatus);
                 buffsLampEl = indi.FindById(BuffsLampId);
                 if (buffsLampEl != null)
                     buffsLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.Buffs);
@@ -2280,6 +2300,7 @@ namespace Mag_ACClient.UI
                 kb.BottomEdge = 3;
                 kb.ZLevel = 1;
                 kb.ClipChildren = true;
+                kb.Draggable = true;
                 BindKeyboardModalElements(kb);
                 root.AddChild(kb);
             }
@@ -2325,6 +2346,7 @@ namespace Mag_ACClient.UI
                 barber.BottomEdge = 3;
                 barber.ZLevel = 1;
                 barber.ClipChildren = true;
+                barber.Draggable = true;
                 BindBarberModalElements(barber);
                 root.AddChild(barber);
             }
@@ -2343,6 +2365,7 @@ namespace Mag_ACClient.UI
                     map.RightEdge = 1;
                     map.BottomEdge = 1;
                     map.ZLevel = 7;
+                    map.Draggable = true;
                     map.Visible = false;
                     root.AddChild(map);
                 }
@@ -2743,21 +2766,41 @@ namespace Mag_ACClient.UI
 
         public void ShowPopupNotice(string text)
         {
-            if (!string.IsNullOrWhiteSpace(text))
-                ShowLocalConfirmation(text.Trim(), null);
+            if (string.IsNullOrWhiteSpace(text))
+                return;
+
+            confirmationQueue.Add(new HudConfirmationRequest(ConfirmationType.Undefined, 0, text.Trim(), IsLocal: true, LocalCallback: null, IsMessageOnly: true));
+            SyncConfirmationDialog();
         }
 
-        public void ShowConfirmation(ConfirmationType type, uint contextId, string text) =>
+        public void ShowConfirmation(ConfirmationType type, uint contextId, string text)
+        {
             confirmationQueue.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim()));
+            SyncConfirmationDialog();
+        }
 
-        public void ShowLocalConfirmation(string text, Action<bool> callback) =>
+        public void ShowLocalConfirmation(string text, Action<bool> callback)
+        {
             confirmationQueue.Add(new HudConfirmationRequest(ConfirmationType.Undefined, 0, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(), IsLocal: true, LocalCallback: callback));
+            SyncConfirmationDialog();
+        }
 
         public void CancelConfirmation(ConfirmationType type, uint contextId)
         {
+            var headChanged = false;
             for (var i = confirmationQueue.Count - 1; i >= 0; i--)
                 if (!confirmationQueue[i].IsLocal && confirmationQueue[i].Type == type && (contextId == 0 || confirmationQueue[i].ContextId == contextId))
+                {
+                    if (i == 0)
+                        headChanged = true;
                     confirmationQueue.RemoveAt(i);
+                }
+
+            if (headChanged || confirmationQueue.Count == 0)
+            {
+                confirmationDialog.Dismiss(invokeCancel: false);
+                SyncConfirmationDialog();
+            }
         }
 
         public void RespondToConfirmation(bool accepted)
@@ -2767,6 +2810,8 @@ namespace Mag_ACClient.UI
 
             var req = confirmationQueue[0];
             confirmationQueue.RemoveAt(0);
+            confirmationDialog.Dismiss(invokeCancel: false);
+            SyncConfirmationDialog();
             if (req.IsLocal)
             {
                 req.LocalCallback?.Invoke(accepted);
@@ -2774,6 +2819,26 @@ namespace Mag_ACClient.UI
             }
 
             ConfirmationResponded?.Invoke(req.Type, req.ContextId, accepted);
+        }
+
+        private void SyncConfirmationDialog()
+        {
+            if (confirmationQueue.Count == 0)
+            {
+                if (confirmationDialog.IsOpen)
+                    confirmationDialog.Dismiss(invokeCancel: false);
+                return;
+            }
+
+            var req = confirmationQueue[0];
+            var desiredKind = req.IsMessageOnly ? RetailDialogKind.Message : RetailDialogKind.Confirm;
+            if (confirmationDialog.IsOpen && confirmationDialog.Kind == desiredKind && string.Equals(confirmationDialog.Message, req.Text, StringComparison.Ordinal))
+                return;
+
+            if (req.IsMessageOnly)
+                confirmationDialog.ShowMessage("Notice", req.Text, () => RespondToConfirmation(true));
+            else
+                confirmationDialog.ShowConfirm("Confirmation", req.Text, () => RespondToConfirmation(true), () => RespondToConfirmation(false));
         }
 
         /// <summary>
@@ -2785,6 +2850,8 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            if (ChatFocused)
+                caretBlinkElapsed += dt;
             fpsAccumSeconds += dt;
             fpsAccumFrames++;
             if (fpsAccumSeconds >= 0.25 - 1e-6)
@@ -2888,16 +2955,19 @@ namespace Mag_ACClient.UI
             Options.LoadPreferences(prefs);
             SyncChatOptionsToManager();
             SetLockUi(prefs.LockUi);
-            ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"));
-            ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"));
-            ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"));
-            ApplyPanelPos(envPanel, prefs.GetPanelPosition("Env"));
-            ApplyPanelPos(combPanel, prefs.GetPanelPosition("Comb"));
-            ApplyPanelPos(powerBarPanel, prefs.GetPanelPosition("PBar"));
-            ApplyPanelPos(indicatorsPanel, prefs.GetPanelPosition("Indi"));
+            ApplyPanelPos(vitalsPanel, prefs.GetPanelPosition("Vitals"), prefs.GetPanelSize("Vitals"));
+            ApplyPanelPos(radarPanel, prefs.GetPanelPosition("Radar"), prefs.GetPanelSize("Radar"));
+            ApplyPanelPos(chatPanel, prefs.GetPanelPosition("Chat"), prefs.GetPanelSize("Chat"));
+            ApplyPanelPos(envPanel, prefs.GetPanelPosition("Env"), prefs.GetPanelSize("Env"));
+            ApplyPanelPos(combPanel, prefs.GetPanelPosition("Comb"), prefs.GetPanelSize("Comb"));
+            ApplyPanelPos(powerBarPanel, prefs.GetPanelPosition("PBar"), prefs.GetPanelSize("PBar"));
+            ApplyPanelPos(indicatorsPanel, prefs.GetPanelPosition("Indi"), prefs.GetPanelSize("Indi"));
+            ApplyPanelPos(dockPanel, prefs.GetPanelPosition("Dock"), prefs.GetPanelSize("Dock"));
+            ApplyPanelPos(toolbarPanel, prefs.GetPanelPosition("Toolbar"), prefs.GetPanelSize("Toolbar"));
+            ApplyPanelPos(examinePanel, prefs.GetPanelPosition("Examine"), prefs.GetPanelSize("Examine"));
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
-                ApplyPanelPos(floatingChatPanels[i], prefs.GetPanelPosition($"FloatChat{i + 1}"));
+                ApplyPanelPos(floatingChatPanels[i], prefs.GetPanelPosition($"FloatChat{i + 1}"), prefs.GetPanelSize($"FloatChat{i + 1}"));
                 if (floatingChatPanels[i] != null)
                     floatingChatPanels[i].Visible = prefs.GetFloatingChatVisible(i + 1);
             }
@@ -2920,6 +2990,9 @@ namespace Mag_ACClient.UI
             SavePanelPos(prefs, "Comb", combPanel);
             SavePanelPos(prefs, "PBar", powerBarPanel);
             SavePanelPos(prefs, "Indi", indicatorsPanel);
+            SavePanelPos(prefs, "Dock", dockPanel);
+            SavePanelPos(prefs, "Toolbar", toolbarPanel);
+            SavePanelPos(prefs, "Examine", examinePanel);
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
                 SavePanelPos(prefs, $"FloatChat{i + 1}", floatingChatPanels[i]);
@@ -2928,28 +3001,38 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos)
+        private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos, (int W, int H)? size = null)
         {
-            if (panel == null || pos == null)
+            if (panel == null || (pos == null && size == null))
                 return;
 
-            var maxX = Math.Max(0, viewportWidth - Math.Max(panel.Bounds.Width, panel.AuthoredWidth));
-            var maxY = Math.Max(0, viewportHeight - Math.Max(panel.Bounds.Height, panel.AuthoredHeight));
-            panel.LeftEdge = 1;
-            panel.TopEdge = 1;
-            panel.RightEdge = 0;
-            panel.BottomEdge = 0;
-            panel.AuthoredX = Math.Clamp(pos.Value.X, 0, maxX);
-            panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
+            if (size != null)
+                panel.ResizeAuthored(size.Value.W, size.Value.H);
+
+            if (pos != null)
+            {
+                var w = Math.Max(panel.Bounds.Width, panel.AuthoredWidth);
+                var h = Math.Max(panel.Bounds.Height, panel.AuthoredHeight);
+                var maxX = Math.Max(0, viewportWidth - w);
+                var maxY = Math.Max(0, viewportHeight - h);
+                panel.LeftEdge = 1;
+                panel.TopEdge = 1;
+                panel.RightEdge = 0;
+                panel.BottomEdge = 0;
+                panel.AuthoredX = Math.Clamp(pos.Value.X, 0, maxX);
+                panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
+            }
             userMovedPanels.Add(panel);
         }
 
         private void SavePanelPos(ClientPreferencesStore prefs, string key, UiElement panel)
         {
-            if (panel != null && userMovedPanels.Contains(panel) && panel.Bounds.Width > 0)
+            if (panel != null && userMovedPanels.Contains(panel) && panel.Bounds.Width > 0 && panel.Bounds.Height > 0)
             {
                 var saveY = ReferenceEquals(panel, chatPanel) && chatMaximized ? chatSavedY : panel.Bounds.Y;
+                var saveH = ReferenceEquals(panel, chatPanel) && chatMaximized && chatSavedHeight > 0 ? chatSavedHeight : panel.Bounds.Height;
                 prefs.SetPanelPosition(key, panel.Bounds.X, saveY);
+                prefs.SetPanelSize(key, panel.Bounds.Width, saveH);
             }
         }
 
@@ -3212,6 +3295,7 @@ namespace Mag_ACClient.UI
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
+            visibleChatLogLines.Clear();
             currentIconResolver = iconResolver;
             activeGetTextureSize = getTextureSize;
             activeFontResolver = fontResolver;
@@ -3235,7 +3319,7 @@ namespace Mag_ACClient.UI
                 DrawUseTargetCursorOverlay(list, overlayFont, fullClip);
 
             if (HasActiveConfirmation)
-                DrawConfirmationModal(list, overlayFont, fullClip);
+                DrawConfirmationModal(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             else if (activeDropdown != null)
                 DrawActiveDropdown(list, getTextureSize, cachedResolveFontDelegate, fullClip);
             else if (!string.IsNullOrEmpty(ActiveTooltipText))
@@ -3285,7 +3369,22 @@ namespace Mag_ACClient.UI
                 {
                     var (tw, th) = getTextureSize(bgTex);
                     if (tw > 0 && th > 0)
-                        list.AddNativeTiled(bgTex, tw, th, rowRect, UiColor.White, innerClip);
+                    {
+                        if (rowRect.Width > tw && tw > 8)
+                        {
+                            // Preserve crisp 4px left/right sprite borders while stretching the interior to avoid a 100px tiling seam.
+                            const int BorderPx = 4;
+                            var uL = BorderPx / (float)tw;
+                            var uR = 1f - uL;
+                            var midW = Math.Max(0, rowRect.Width - BorderPx * 2);
+                            list.AddImage(bgTex, new UiRect(rowRect.X, rowRect.Y, BorderPx, rowRect.Height), new System.Numerics.Vector4(0f, 0f, uL, 1f), UiColor.White, innerClip);
+                            if (midW > 0)
+                                list.AddImage(bgTex, new UiRect(rowRect.X + BorderPx, rowRect.Y, midW, rowRect.Height), new System.Numerics.Vector4(uL, 0f, uR, 1f), UiColor.White, innerClip);
+                            list.AddImage(bgTex, new UiRect(rowRect.Right - BorderPx, rowRect.Y, BorderPx, rowRect.Height), new System.Numerics.Vector4(uR, 0f, 1f, 1f), UiColor.White, innerClip);
+                        }
+                        else
+                            list.AddImage(bgTex, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, innerClip);
+                    }
                 }
                 if (highlight && dd.RowSelectedBgTextureId == 0)
                     list.AddSolid(rowRect, dd.HoverBgColor, innerClip);
@@ -3328,7 +3427,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var drag = activeItemDrag.Value;
-            var iconId = ResolveIcon(drag.Item.Icon);
+            var iconId = ResolveIcon(drag.Item.Icon with { ForDrag = true });
             var size = ItemIconComposite.IconSize;
             var dest = new UiRect(lastMouseX - size / 2, lastMouseY - size / 2, size, size);
             if (iconId != 0)
@@ -3422,39 +3521,17 @@ namespace Mag_ACClient.UI
             font.EmitText(list, ActiveTooltipText, box.X + Pad, box.Y + Pad, box.Width - Pad * 2, new UiColor(248, 236, 192, 255), null, box, oneLine: false);
         }
 
-        private void ComputeConfirmationRects(out UiRect box, out UiRect yesRect, out UiRect noRect)
-        {
-            var boxW = Math.Min(420, Math.Max(260, viewportWidth - 40));
-            var boxH = 148;
-            var bx = (viewportWidth - boxW) / 2;
-            var by = (viewportHeight - boxH) / 2;
-            box = new UiRect(bx, by, boxW, boxH);
-            yesRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
-            noRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
-        }
-
-        private void DrawConfirmationModal(UiDrawList list, UiFont font, UiRect fullClip)
+        private void DrawConfirmationModal(
+            UiDrawList list,
+            Func<uint, (int Width, int Height)> getTextureSize,
+            Func<uint, UiFont> resolveFont,
+            UiRect fullClip)
         {
             if (confirmationQueue.Count == 0)
                 return;
 
-            var req = confirmationQueue[0];
-            list.AddSolid(fullClip, new UiColor(0, 0, 0, 145), fullClip);
-            ComputeConfirmationRects(out var box, out var yesRect, out var noRect);
-
-            list.AddSolid(box, new UiColor(24, 22, 30, 248), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 2), new UiColor(168, 145, 92, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Bottom - 2, box.Width, 2), new UiColor(168, 145, 92, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, 2, box.Height), new UiColor(168, 145, 92, 255), fullClip);
-            list.AddSolid(new UiRect(box.Right - 2, box.Y, 2, box.Height), new UiColor(168, 145, 92, 255), fullClip);
-
-            font?.EmitText(list, "Confirmation", box.X + 14, box.Y + 12, box.Width - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
-            font?.EmitText(list, req.Text, box.X + 14, box.Y + 40, box.Width - 28, UiColor.White, null, new UiRect(box.X + 14, box.Y + 40, box.Width - 28, box.Height - 86), oneLine: false);
-
-            list.AddSolid(yesRect, new UiColor(52, 98, 62, 255), box);
-            list.AddSolid(noRect, new UiColor(92, 48, 52, 255), box);
-            font?.EmitText(list, "Yes", yesRect.X + 26, yesRect.Y + 6, yesRect.Width - 8, UiColor.White, null, yesRect, oneLine: true);
-            font?.EmitText(list, "No", noRect.X + 30, noRect.Y + 6, noRect.Width - 8, UiColor.White, null, noRect, oneLine: true);
+            SyncConfirmationDialog();
+            confirmationDialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, resolveFont, fullClip);
         }
 
         public UiElement RootElement => root;
@@ -3505,7 +3582,22 @@ namespace Mag_ACClient.UI
                 radarCoords.Text = CoordinatesText;
 
             if (chatInputBox != null)
-                chatInputBox.Text = Chat.FormatInputWithCaret(ChatFocused);
+            {
+                chatInputBox.Text = Chat.InputText;
+                if (ChatFocused && Chat.HasSelection)
+                {
+                    var (selStart, selEnd) = Chat.SelectionRange;
+                    chatInputBox.SelectionStart = selStart;
+                    chatInputBox.SelectionEnd = selEnd;
+                }
+                else
+                {
+                    chatInputBox.SelectionStart = -1;
+                    chatInputBox.SelectionEnd = -1;
+                }
+                chatInputBox.CaretIndex = ChatFocused ? Chat.CaretIndex : -1;
+                chatInputBox.CaretVisible = IsChatCaretVisible();
+            }
             if (chatUnreadArrow != null)
                 chatUnreadArrow.Visible = Chat.ActiveTab.ScrollOffset > 0 && Chat.ActiveTab.HasUnread;
             for (var i = 0; i < chatLampButtons.Length; i++)
@@ -3617,6 +3709,10 @@ namespace Mag_ACClient.UI
                         return string.IsNullOrEmpty(dur) ? eff.Name : $"{eff.Name} ({dur})";
                     }
                 }
+
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && (!TryFindItemSlotAt(x, y, out var pdTipSlot) || pdTipSlot.IsDropOnlyMask)
+                && TryPickPaperdollModelItem(x, y, out var paperdollTipItem, out _))
+                return FormatItemTooltip(paperdollTipItem);
 
             if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
                 return blipName;

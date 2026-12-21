@@ -243,20 +243,37 @@ namespace Mag_ACClient.Physics
             else
             {
                 var targetSlope = 0f;
-                if (AlignToSlope && world != null && target.CellId != 0 && (target.CellId & 0xFFFFu) < 0x100u)
+                if (AlignToSlope)
                 {
-                    var bx = (int)(target.CellId >> 24);
-                    var by = (int)((target.CellId >> 16) & 0xFFu);
                     var fwd = Vector3.Transform(Vector3.UnitY, heading);
                     var horizLen = MathF.Sqrt(fwd.X * fwd.X + fwd.Y * fwd.Y);
                     if (horizLen > 1e-4f)
                     {
-                        var dx = fwd.X / horizLen * 2.0f;
-                        var dy = fwd.Y / horizLen * 2.0f;
-                        var g0 = world.SampleGround(bx, by, target.Origin.X, target.Origin.Y);
-                        var g1 = world.SampleGround(bx, by, target.Origin.X + dx, target.Origin.Y + dy);
-                        if (g0.Normal.LengthSquared() > 0f && g1.Normal.LengthSquared() > 0f)
-                            targetSlope = Math.Clamp(MathF.Atan2(g1.Height - g0.Height, 2.0f), -0.45f, 0.45f);
+                        var fwdHoriz = new Vector3(fwd.X / horizLen, fwd.Y / horizLen, 0f);
+                        if (target.HasContactPlane)
+                        {
+                            // Retail CameraManager: align to the physics contact plane normal (covers bridges, buildings, indoor ramps, and terrain).
+                            if (target.InContact && target.ContactPlaneNormal.LengthSquared() > 1e-4f)
+                            {
+                                var n = Vector3.Normalize(target.ContactPlaneNormal);
+                                var proj = fwdHoriz - Vector3.Dot(fwdHoriz, n) * n;
+                                var projHoriz = MathF.Sqrt(proj.X * proj.X + proj.Y * proj.Y);
+                                if (projHoriz > 1e-4f)
+                                    targetSlope = Math.Clamp(MathF.Atan2(proj.Z, projHoriz), -0.45f, 0.45f);
+                            }
+                        }
+                        else if (world != null && target.CellId != 0 && (target.CellId & 0xFFFFu) < 0x100u)
+                        {
+                            var bx = (int)(target.CellId >> 24);
+                            var by = (int)((target.CellId >> 16) & 0xFFu);
+                            var g0 = world.SampleGround(bx, by, target.Origin.X, target.Origin.Y);
+                            if (g0.Normal.LengthSquared() > 0f && MathF.Abs(target.Origin.Z - g0.Height) < 0.75f)
+                            {
+                                var g1 = world.SampleGround(bx, by, target.Origin.X + fwdHoriz.X * 2.0f, target.Origin.Y + fwdHoriz.Y * 2.0f);
+                                if (g1.Normal.LengthSquared() > 0f)
+                                    targetSlope = Math.Clamp(MathF.Atan2(g1.Height - g0.Height, 2.0f), -0.45f, 0.45f);
+                            }
+                        }
                     }
                 }
                 slopePitchOffset = dt > 0f ? slopePitchOffset + (targetSlope - slopePitchOffset) * Math.Clamp(dt * 6f, 0f, 1f) : targetSlope;

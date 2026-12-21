@@ -32,7 +32,11 @@ namespace Mag_ACClient.Core
         MotionCommand TurnCommand,
         float TurnSpeed,
         AnimationFrame StaticAnimFrame,
-        IReadOnlyList<AnimationHook> ExecutedHooks = null);
+        IReadOnlyList<AnimationHook> ExecutedHooks = null,
+        uint[] ShadowCellIds = null,
+        AnimationFrame PreviousStaticAnimFrame = null,
+        Vector3? ContactPlaneNormal = null,
+        Vector3 Velocity = default);
 
     /// <summary>
     /// Moves the character about, as the retail client's movement keys do.

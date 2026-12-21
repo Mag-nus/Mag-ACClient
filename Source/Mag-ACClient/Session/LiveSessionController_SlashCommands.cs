@@ -108,11 +108,17 @@ namespace Mag_ACClient
                     return true;
 
                 case "loc":
+                {
+                    var o = playerBody.Origin;
+                    var q = playerBody.Orientation;
                     controller.AddChatMessage(
-                        $"Location: {controller.CoordinatesText} (Cell 0x{playerBody.CellId:X8}, World {playerBody.WorldOrigin.X:F1}, {playerBody.WorldOrigin.Y:F1}, {playerBody.WorldOrigin.Z:F1})",
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Your location is: 0x{playerBody.CellId:X8} [{o.X:F6} {o.Y:F6} {o.Z:F6}] {q.W:F6} {q.X:F6} {q.Y:F6} {q.Z:F6}"),
                         ChatManager.GetChannelColor(ChatMessageType.Broadcast),
                         ChatMessageType.Broadcast);
                     return true;
+                }
 
                 case "day":
                     localDayOverride = !(localDayOverride ?? lastPersistentAtDay);

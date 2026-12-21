@@ -139,16 +139,26 @@ namespace Mag_ACClient.UI
             string truncateString = null,
             int truncateLineIdx = -1,
             int truncateCharIdx = -1,
-            int truncateLineWidth = 0)
+            int truncateLineWidth = 0,
+            int caretIndex = -1,
+            bool caretVisible = false)
         {
-            if (string.IsNullOrEmpty(text) || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
+            if (ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
+
+            if (string.IsNullOrEmpty(text))
+            {
+                if (caretVisible && caretIndex >= 0)
+                    list.AddSolid(new UiRect(x, y, 1, LineHeight), color, clip);
+                return;
+            }
 
             WrapLineSpansInto(text, maxWidth, oneLine, wrapScratch);
             EmitTextFromLines(
                 list, text, wrapScratch, x, y, maxWidth, color, outlineColor, clip,
                 horizontalJustification, colorRuns, selectionStart, selectionEnd,
-                truncateString, truncateLineIdx, truncateCharIdx, truncateLineWidth);
+                truncateString, truncateLineIdx, truncateCharIdx, truncateLineWidth,
+                caretIndex, caretVisible);
         }
 
         internal void EmitTextFromLines(
@@ -168,7 +178,9 @@ namespace Mag_ACClient.UI
             string truncateString = null,
             int truncateLineIdx = -1,
             int truncateCharIdx = -1,
-            int truncateLineWidth = 0)
+            int truncateLineWidth = 0,
+            int caretIndex = -1,
+            bool caretVisible = false)
         {
             if (string.IsNullOrEmpty(text) || lines.Count == 0 || ForegroundTextureId == 0 || ForegroundWidth <= 0 || ForegroundHeight <= 0)
                 return;
@@ -186,6 +198,12 @@ namespace Mag_ACClient.UI
             var hasSelection = selectionStart >= 0 && selectionEnd > selectionStart;
 
             var startPass = outlineColor.HasValue ? 0 : 1;
+            var drawCaret = caretVisible && caretIndex >= 0;
+            var clampedCaret = drawCaret ? Math.Clamp(caretIndex, 0, text.Length) : -1;
+            var caretDrawn = false;
+            var caretX = x;
+            var caretY = y;
+
             for (var pass = startPass; pass < 2; pass++)
             {
                 var lineY = y;
@@ -212,6 +230,13 @@ namespace Mag_ACClient.UI
 
                     for (var ci = span.StartIndex; ci < endIdx; ci++)
                     {
+                        if (pass == 1 && drawCaret && !caretDrawn && ci == clampedCaret)
+                        {
+                            caretX = cursorX;
+                            caretY = lineY;
+                            caretDrawn = true;
+                        }
+
                         var c = text[ci];
                         if (c == '\r' || c == '\n')
                             continue;
@@ -227,6 +252,13 @@ namespace Mag_ACClient.UI
                         }
                     }
 
+                    if (pass == 1 && drawCaret && !caretDrawn && (clampedCaret <= endIdx || li == lineCount - 1))
+                    {
+                        caretX = cursorX;
+                        caretY = lineY;
+                        caretDrawn = true;
+                    }
+
                     if (isTruncLine)
                         for (var ei = 0; ei < truncateString.Length; ei++)
                             cursorX = EmitSingleChar(list, truncateString[ei], cursorX, lineY, pass, hasBg, color, outlineColor, clip);
@@ -238,6 +270,10 @@ namespace Mag_ACClient.UI
                     lineY += LineHeight;
                 }
             }
+
+            // Retail UIElement_Text::DrawSelf (acclient.c:163960): 1px solid vertical bar in TextColor at cursor X (zero character shift).
+            if (drawCaret && caretDrawn)
+                list.AddSolid(new UiRect(caretX, caretY, 1, LineHeight), color, clip);
         }
 
         private int EmitSingleChar(

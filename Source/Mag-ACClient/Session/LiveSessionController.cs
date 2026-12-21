@@ -69,6 +69,7 @@ namespace Mag_ACClient
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
         private string latestAnnouncement = string.Empty;
+        private uint lastSelectedCharacterId;
         private string lastPregamePopupString;
         private long dddTotalBytes;
         private long dddReceivedBytes;
@@ -103,6 +104,9 @@ namespace Mag_ACClient
         private string lastAttackerName;
         private uint lastAttackerId;
         private double lastAttackerTime = -100.0;
+        private uint lastAttackTargetId;
+        private double lastAttackActivityTime = -100.0;
+        private double attackCancelTime = -1.0;
         private float lastSentAttackPower = 0.5f;
         private (AttackHeight Height, float Power)? queuedAttack;
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
@@ -143,6 +147,7 @@ namespace Mag_ACClient
         private int lastPushedStamina = -1;
         private double lastEnchantSyncTime = -10.0;
         private double lastServerPacketTime;
+        private long lastTransportDatagramsReceived;
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
@@ -183,6 +188,7 @@ namespace Mag_ACClient
             viewerOptions.OnSelectionKey = OnSelectionKey;
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
+            viewerOptions.OnPickupSelected = () => RequestPickup(selectedTargetId);
             viewerOptions.OnCombatToggle = ToggleCombatMode;
             viewerOptions.OnCancelAttack = CancelActiveCombatAttack;
             viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
@@ -392,6 +398,8 @@ namespace Mag_ACClient
                 slots.Add(new CharacterSlotInfo(c.Id, c.Name, i, c.SecondsGreyedOut));
             }
             pregame.SetCharacters(slots, (int)Math.Max(1, list.SlotCount));
+            if (lastSelectedCharacterId != 0)
+                pregame.SelectCharacterById(lastSelectedCharacterId);
             ctx.SetScreen(pregame, renderWorld: false);
 
             if (options.Verbose)
@@ -510,6 +518,7 @@ namespace Mag_ACClient
             charGen = null;
             if (client != null && client.Session.Characters is GameMessageCharacterList updated)
             {
+                lastSelectedCharacterId = created.Id;
                 EnterCharacterSelect(ctx, updated, allowAutoEnter: false);
                 pregame?.SelectCharacterById(created.Id);
                 if (pregame?.SelectedCharacter is CharacterSlotInfo newSlot && !newSlot.PendingDelete)
@@ -543,12 +552,7 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.ServerMessage:
-                        if (msg.TryRead(out GameMessageServerMessage serverMsg) && !string.IsNullOrWhiteSpace(serverMsg.Text))
-                        {
-                            latestAnnouncement = serverMsg.Text.Trim();
-                            if (pregame != null)
-                                pregame.WorldAnnouncement = latestAnnouncement;
-                        }
+                        // Retail routes 0xF7E0 ServerMessage strictly to in-world chat, not Character Select.
                         break;
 
                     case GameMessageOpcode.DDD_Interrogation:
@@ -717,6 +721,7 @@ namespace Mag_ACClient
             SaveCurrentPreferences();
             client?.Motion.HandleLogOff();
             teleportAnim.Reset();
+            latestAnnouncement = string.Empty;
             logoffFadePending = false;
             inPortalSpace = false;
             portalWorldWaitSeconds = 0.0;
@@ -775,13 +780,21 @@ namespace Mag_ACClient
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
+            lastTransportDatagramsReceived = 0;
+            lastAttackTargetId = 0;
+            lastAttackActivityTime = -100.0;
+            attackCancelTime = -1.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
             lastWeatherEnabled = true;
             localDayOverride = null;
-            if (hud != null && hud.Journal.Dirty)
-                hud.Journal.SaveToFile();
+            if (hud != null)
+            {
+                SaveCurrentPreferences();
+                if (hud.Journal.Dirty)
+                    hud.Journal.SaveToFile();
+            }
             hud = null;
         }
 
@@ -870,6 +883,7 @@ namespace Mag_ACClient
                 return;
 
             phase = Phase.EnteringWorld;
+            lastSelectedCharacterId = slot.CharacterId;
             playerBodyInitialized = false;
             physicsSnapshots.Clear();
             ResetHostInputTracking();
@@ -917,6 +931,10 @@ namespace Mag_ACClient
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
+            lastTransportDatagramsReceived = 0;
+            lastAttackTargetId = 0;
+            lastAttackActivityTime = -100.0;
+            attackCancelTime = -1.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
@@ -927,10 +945,15 @@ namespace Mag_ACClient
 
             enteringCharacterName = slot.Name;
             enterSwitchedToPortal = false;
-            if (hud != null && hud.Journal.Dirty)
-                hud.Journal.SaveToFile();
+            if (hud != null)
+            {
+                SaveCurrentPreferences();
+                if (hud.Journal.Dirty)
+                    hud.Journal.SaveToFile();
+            }
             hud = null;
             teleportAnim.Reset();
+            latestAnnouncement = string.Empty;
             logoffFadePending = false;
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
@@ -1037,6 +1060,8 @@ namespace Mag_ACClient
                 enterSwitchedToPortal = true;
                 hud = CreateHudController(enteringCharacterName ?? "Character");
                 ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
+                if (preferences != null)
+                    hud.ApplyPreferences(preferences);
                 StepPortalTransition(ctx, 0.0, worldLoadingOrTeleporting: true);
             }
 
@@ -1185,7 +1210,13 @@ namespace Mag_ACClient
                     var (_, interpLocal, interpRot) = KnownObjectBridge.InterpolateCellPose(playerSnap.PreviousPosition, playerSnap.Position, interpAlpha);
                     var dxBlock = ((int)(playerSnap.Position.Cell >> 24) - (int)(playerSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
                     var dyBlock = ((int)(playerSnap.Position.Cell >> 16 & 0xFFu) - (int)(playerSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
-                    playerBody.SyncFromWorld(playerSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot, playerSnap.Grounded);
+                    playerBody.SyncFromWorld(
+                        playerSnap.ResolvedCellId,
+                        new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z),
+                        interpRot,
+                        playerSnap.Grounded,
+                        playerSnap.ContactPlaneNormal,
+                        playerSnap.Velocity);
                 }
             }
             else if (!hasPhysicsWorld && player != null && player.Position.IsInWorld && (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq))
@@ -1213,8 +1244,25 @@ namespace Mag_ACClient
             if (hud.IsChargingAttack && !IsPlayerInReadyPosition())
             {
                 queuedAttack = null;
+                attackCancelTime = inWorldSeconds;
                 client.Combat.CancelAttack();
                 hud.CancelAttackCharge();
+            }
+
+            if (client.Combat.IsAttackInProgress)
+            {
+                var attackStuck = client.Combat.Mode == CombatMode.NonCombat
+                    || (attackCancelTime >= 0.0 && inWorldSeconds - attackCancelTime >= 1.5)
+                    || (lastAttackTargetId != 0 && !IsValidCombatTarget(lastAttackTargetId) && inWorldSeconds - lastAttackActivityTime >= 1.5)
+                    || inWorldSeconds - lastAttackActivityTime >= 6.0;
+                if (attackStuck)
+                {
+                    queuedAttack = null;
+                    attackCancelTime = -1.0;
+                    lastAttackTargetId = 0;
+                    client.Combat.AbandonAttack();
+                    hud.CancelAttackCharge();
+                }
             }
 
             bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
@@ -1432,10 +1480,13 @@ namespace Mag_ACClient
 
             if (chat.Kind == ChatKind.Error)
             {
-                if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveEnteredThe_Channel && !string.IsNullOrEmpty(chat.Text))
-                    return ($"You have entered the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
-                if (chat.Error.ErrorWithText == WeenieErrorWithString.YouHaveLeftThe_Channel && !string.IsNullOrEmpty(chat.Text))
-                    return ($"You have left the {chat.Text} channel.", ChatManager.GetChannelColor(ChatMessageType.Broadcast));
+                if (chat.Error.ErrorWithText != 0)
+                {
+                    var channelColor = chat.Error.ErrorWithText is WeenieErrorWithString.YouHaveEnteredThe_Channel or WeenieErrorWithString.YouHaveLeftThe_Channel
+                        ? ChatManager.GetChannelColor(ChatMessageType.Broadcast)
+                        : ChatManager.GetChannelColor(chatType);
+                    return (CombatMessageFormatter.FormatWeenieErrorWithString(chat.Error.ErrorWithText, chat.Text), channelColor);
+                }
                 if (string.IsNullOrEmpty(chat.Text))
                     return (chat.Error.Error != 0 ? CombatMessageFormatter.FormatWeenieError(chat.Error.Error) : null, ChatManager.GetChannelColor(chatType));
             }

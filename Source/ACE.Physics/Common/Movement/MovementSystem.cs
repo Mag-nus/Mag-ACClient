@@ -37,7 +37,8 @@ namespace ACE.Physics.Common
         {
             var loadMod = GetBurdenMod(burden);
 
-            if (runSkill >= 800.0f)
+            // Retail and ACE.Server compare for exactly 800 (values above 800 use the asymptotic formula rather than jumping to 18 m/s).
+            if (runSkill == 800)
                 return 18.0f / 4.0f;
 
             return ((loadMod * ((float)runSkill / (runSkill + 200) * 11) + 4) / scaling) / 4.0f;

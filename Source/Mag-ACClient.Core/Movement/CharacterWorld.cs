@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
+using AnimationFrame = ACE.DatLoader.Entity.AnimationFrame;
 using AnimationHook = ACE.DatLoader.Entity.AnimationHook;
 using ACE.Entity;
 using ACE.Entity.Enum;
@@ -102,6 +103,7 @@ namespace Mag_ACClient.Core.Movement
             public DescribedWeenie Weenie;
             public WorldPosition PrevPosition;
             public bool HasPrevPosition;
+            public AnimationFrame PrevAnimFrame;
 
             // Who carries, wears or wields it, or 0. It goes when its holder goes.
             public uint HolderId;
@@ -783,6 +785,22 @@ namespace Mag_ACClient.Core.Movement
                         executedHooks = entry.VisualHooks.ToArray();
                         entry.VisualHooks.Clear();
                     }
+                    uint[] shadowCellIds = null;
+                    if (body.ShadowObjects is { Count: > 1 } shadows)
+                    {
+                        var list = new List<uint>(shadows.Count);
+                        for (var si = 0; si < shadows.Count; si++)
+                        {
+                            var cid = shadows[si].Cell?.Id ?? 0u;
+                            if (cid != 0 && cid != body.CurCell.Id && !list.Contains(cid))
+                                list.Add(cid);
+                        }
+                        if (list.Count > 0)
+                            shadowCellIds = list.ToArray();
+                    }
+                    Vector3? contactNormal = (body.TransientState & TransientStateFlags.Contact) != 0 && body.ContactPlane.Normal.LengthSquared() > 1e-4f
+                        ? Vector3.Normalize(body.ContactPlane.Normal)
+                        : null;
                     destination[id] = new WorldObjectSnapshot(
                         id,
                         body.Position,
@@ -800,7 +818,11 @@ namespace Mag_ACClient.Core.Movement
                         state != null ? (MotionCommand)state.TurnCommand : MotionCommand.Invalid,
                         state != null ? state.TurnSpeed : 1f,
                         animFrame,
-                        executedHooks);
+                        executedHooks,
+                        shadowCellIds,
+                        entry.PrevAnimFrame,
+                        contactNormal,
+                        body.GetVelocity());
                 }
 
                 if (world == null || lastStepTime <= 0.0)
@@ -855,6 +877,7 @@ namespace Mag_ACClient.Core.Movement
                     {
                         entry.PrevPosition = entry.Body.Position;
                         entry.HasPrevPosition = true;
+                        entry.PrevAnimFrame = entry.Body.PartArray?.Sequence?.GetCurrAnimFrame();
                     }
 
                 world.CurrentTime = now;

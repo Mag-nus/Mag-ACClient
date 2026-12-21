@@ -163,6 +163,9 @@ namespace Mag_ACClient
             if (mode == CombatMode.NonCombat)
             {
                 queuedAttack = null;
+                attackCancelTime = -1.0;
+                lastAttackTargetId = 0;
+                client?.Combat.AbandonAttack();
                 hud?.CancelAttackCharge();
                 return;
             }
@@ -200,6 +203,7 @@ namespace Mag_ACClient
                 return;
 
             queuedAttack = null;
+            attackCancelTime = inWorldSeconds;
             client.Combat.CancelAttack();
             hud?.CancelAttackCharge();
         }
@@ -271,6 +275,9 @@ namespace Mag_ACClient
             }
 
             lastSentAttackPower = power;
+            lastAttackTargetId = selectedTargetId;
+            lastAttackActivityTime = inWorldSeconds;
+            attackCancelTime = -1.0;
             var task = mode == CombatMode.Missile
                 ? client.Combat.FireMissileAsync(selectedTargetId, height, power)
                 : client.Combat.AttackAsync(selectedTargetId, height, power);

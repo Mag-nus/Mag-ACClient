@@ -576,7 +576,6 @@ namespace Mag_ACClient
             };
             if (preferences != null)
             {
-                controller.ApplyPreferences(preferences);
                 controller.LockUiChanged = SaveCurrentPreferences;
                 controller.LayoutChanged = SaveCurrentPreferences;
             }
@@ -757,7 +756,20 @@ namespace Mag_ACClient
                 lastAllegianceRefreshVersion = allegRefreshVer;
                 client.SetAllegiancePanelOpen(true);
             }
+            var netStats = client.Session.Connection.GetStatistics();
+            if (netStats.DatagramsReceived != lastTransportDatagramsReceived)
+            {
+                lastTransportDatagramsReceived = netStats.DatagramsReceived;
+                lastServerPacketTime = inWorldSeconds;
+            }
+            var totalNetPkts = netStats.DatagramsSent + netStats.DatagramsReceived;
+            var lostNetPkts = netStats.PacketsResent + netStats.DatagramsDropped;
             hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
+            hud.LinkRoundTripMs = netStats.RoundTripTime.HasValue ? netStats.RoundTripTime.Value * 1000f : null;
+            hud.LinkPacketLossPercent = totalNetPkts > 0 ? (float)Math.Clamp(lostNetPkts * 100.0 / totalNetPkts, 0.0, 100.0) : 0f;
+            hud.LinkDatagramsSent = netStats.DatagramsSent;
+            hud.LinkDatagramsReceived = netStats.DatagramsReceived;
+            hud.LinkPacketsResent = netStats.PacketsResent;
             hud.IsDualWieldStance = stance == MotionStance.DualWieldCombat;
             hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
 
@@ -941,9 +953,12 @@ namespace Mag_ACClient
                         IsOlthoi: hud.Barber.IsOlthoi,
                         InlineElementId: HudController.BarberViewportElementId,
                         MotionTableId: player.Physics.MotionTableId ?? 0));
-                    return;
                 }
+                else
+                    ctx.SetInlineCharacterPreview(HudController.BarberViewportElementId, default);
             }
+            else
+                ctx.SetInlineCharacterPreview(HudController.BarberViewportElementId, default);
 
             if (hud.IsExamineCreatureViewportActive
                 && hud.CurrentExamine != null
@@ -963,7 +978,7 @@ namespace Mag_ACClient
                 if (client.Objects.TryGet(hud.CurrentExamine.ObjectId, out var examineObj))
                     examineMtable = examineObj.Physics.MotionTableId ?? 0;
 
-                ctx.SetCharacterPreview(new CharacterPreviewState(
+                ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, new CharacterPreviewState(
                     Visible: true,
                     Viewport: rect,
                     SetupId: examineVisual.SetupId,
@@ -975,30 +990,40 @@ namespace Mag_ACClient
                     IsOlthoi: false,
                     InlineElementId: HudController.ExamineCreatureViewportElementId,
                     MotionTableId: examineMtable));
-                return;
             }
+            else
+                ctx.SetInlineCharacterPreview(HudController.ExamineCreatureViewportElementId, default);
 
-            if (!hud.IsPaperdollViewportActive
-                || !bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
-                || playerVisual.SetupId == 0)
+            if (hud.IsPaperdollViewportActive
+                && bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
+                && playerVisual.SetupId != 0)
             {
-                ctx.SetCharacterPreview(default);
-                return;
+                var heritage = (HeritageGroup)(client.Character.GetInt(PropertyInt.HeritageGroup) ?? 0);
+                // Retail gmPaperDollUI::gmPaperDollUI / UpdateForRace: static frame 1, 0.0 FPS pose from DidMapper 0x25000000 category 7.
+                var poseEnum = (uint)heritage switch
+                {
+                    12u => 0x10000011u, // Gear Knight
+                    13u => 0x10000013u, // Undead
+                    _ => 0x10000005u
+                };
+                var paperdollAnimId = ItemIconComposite.ResolveUiAssetId(poseEnum);
+                ctx.SetInlineCharacterPreview(HudController.PaperdollViewportElementId, new CharacterPreviewState(
+                    Visible: true,
+                    Viewport: hud.PaperdollViewportRect,
+                    SetupId: playerVisual.SetupId,
+                    BackgroundSetupId: 0,
+                    AppearanceVersion: playerVisual.AppearanceVersion,
+                    Appearance: playerVisual.Appearance,
+                    HeadingDegrees: hud.PaperdollCurrentHeading,
+                    CameraPosition: HudController.GetPaperdollCameraPosition(heritage, hud.PaperdollZoomOffset),
+                    IsOlthoi: heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid,
+                    InlineElementId: HudController.PaperdollViewportElementId,
+                    MotionTableId: paperdollAnimId != 0 ? 0u : (player.Physics.MotionTableId ?? 0),
+                    AnimationId: paperdollAnimId,
+                    AnimationFps: 0f));
             }
-
-            var heritage = (HeritageGroup)(client.Character.GetInt(PropertyInt.HeritageGroup) ?? 0);
-            ctx.SetCharacterPreview(new CharacterPreviewState(
-                Visible: true,
-                Viewport: hud.PaperdollViewportRect,
-                SetupId: playerVisual.SetupId,
-                BackgroundSetupId: 0,
-                AppearanceVersion: playerVisual.AppearanceVersion,
-                Appearance: playerVisual.Appearance,
-                HeadingDegrees: hud.PaperdollCurrentHeading,
-                CameraPosition: HudController.GetPaperdollCameraPosition(heritage, hud.PaperdollZoomOffset),
-                IsOlthoi: heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid,
-                InlineElementId: HudController.PaperdollViewportElementId,
-                MotionTableId: player.Physics.MotionTableId ?? 0));
+            else
+                ctx.SetInlineCharacterPreview(HudController.PaperdollViewportElementId, default);
         }
 
         private void PushMovementStats(GameWindowContext ctx, int currentStamina, MotionStance stance)

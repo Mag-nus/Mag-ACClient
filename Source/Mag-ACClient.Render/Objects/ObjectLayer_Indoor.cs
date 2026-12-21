@@ -85,7 +85,7 @@ namespace Mag_ACClient.Render
             gl.CullFace(TriangleFace.Back);
             gl.Enable(EnableCap.ScissorTest);
 
-            // Opaque pass: reverse traversal order (far-to-near) clipped per cell view rect.
+            // Opaque pass: reverse traversal order (far-to-near) clipped per cell view rect for EnvCell walls.
             for (var i = visibility.VisibleCells.Count - 1; i >= 0; i--)
             {
                 var (cellId, rect) = visibility.VisibleCells[i];
@@ -98,8 +98,12 @@ namespace Mag_ACClient.Render
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&blockModel);
                     DrawList(cell.OpaqueDraws, false, null);
                 }
-                DrawDynamic(cell.DynamicObjects, false);
             }
+
+            // Draw indoor static props and animated objects un-scissored against the EnvCell wall Z-buffer (retail DrawObjCellForDummies)
+            // plus 1-hop neighbor cells connected via visible portals so doorway-straddling props never pop across cell seams.
+            gl.Disable(EnableCap.ScissorTest);
+            DrawIndoorCellDynamicObjects(visibility, activeViewerIndoorScene, translucent: false);
 
             var viewerSceneOffset = cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY);
             DrawIndoorAnimatedList(staticAnimatedObjects, false, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
@@ -122,9 +126,10 @@ namespace Mag_ACClient.Render
                     gl.UniformMatrix4(uModelLoc, 1, false, (float*)&blockModel);
                     DrawList(cell.TranslucentDraws, true, null);
                 }
-                DrawDynamic(cell.DynamicObjects, true);
             }
 
+            gl.Disable(EnableCap.ScissorTest);
+            DrawIndoorCellDynamicObjects(visibility, activeViewerIndoorScene, translucent: true);
             DrawIndoorAnimatedList(staticAnimatedObjects, true, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
             DrawIndoorAnimatedList(animatedObjects, true, activeViewerIndoorScene?.Cells, activeViewerIndoorScene?.BlockPrefix ?? 0u, viewerSceneOffset, cellRects, viewportW, viewportH);
             gl.Disable(EnableCap.ScissorTest);
@@ -536,6 +541,27 @@ namespace Mag_ACClient.Render
             return false;
         }
 
+        private static bool SphereTouchesAnyCellPortal(IndoorCellData cell, Vector3 center, float testRadius)
+        {
+            var radiusSq = testRadius * testRadius;
+            for (var i = 0; i < cell.Portals.Count; i++)
+            {
+                var portal = cell.Portals[i];
+                if (portal.IsOutdoorExit || portal.WorldVertices == null || portal.WorldVertices.Length < 3)
+                    continue;
+
+                var signedDist = Vector3.Dot(center, portal.PlaneNormal) + portal.PlaneD;
+                if (MathF.Abs(signedDist) > testRadius)
+                    continue;
+
+                var sliceRadiusSq = MathF.Max(0f, radiusSq - signedDist * signedDist);
+                var projected = center - portal.PlaneNormal * signedDist;
+                if (PortalVisibility.IsPointWithinPolygonDistanceSq(projected, portal.WorldVertices, portal.PlaneNormal, sliceRadiusSq))
+                    return true;
+            }
+            return false;
+        }
+
         private void ApplyScissor(in ScreenRect rect, int viewportW, int viewportH)
         {
             var x0 = Math.Clamp((int)MathF.Floor((rect.MinX * 0.5f + 0.5f) * viewportW) - 1, 0, viewportW);
@@ -543,6 +569,41 @@ namespace Mag_ACClient.Render
             var x1 = Math.Clamp((int)MathF.Ceiling((rect.MaxX * 0.5f + 0.5f) * viewportW) + 1, 0, viewportW);
             var y1 = Math.Clamp((int)MathF.Ceiling((rect.MaxY * 0.5f + 0.5f) * viewportH) + 1, 0, viewportH);
             gl.Scissor(x0, y0, (uint)Math.Max(0, x1 - x0), (uint)Math.Max(0, y1 - y0));
+        }
+
+        private readonly HashSet<uint> drawnDynamicCellsScratch = new HashSet<uint>();
+
+        private void DrawIndoorCellDynamicObjects(PortalVisibilityResult visibility, IndoorScene scene, bool translucent)
+        {
+            drawnDynamicCellsScratch.Clear();
+            for (var i = visibility.VisibleCells.Count - 1; i >= 0; i--)
+            {
+                var cellId = visibility.VisibleCells[i].CellId;
+                if (drawnDynamicCellsScratch.Add(cellId) && uploadedIndoorCells.TryGetValue(cellId, out var cell) && cell.DynamicObjects.Count > 0)
+                    DrawDynamic(cell.DynamicObjects, translucent);
+            }
+
+            if (scene != null)
+            {
+                var blockPrefix = scene.BlockPrefix;
+                for (var i = visibility.VisibleCells.Count - 1; i >= 0; i--)
+                {
+                    var cellId = visibility.VisibleCells[i].CellId;
+                    if (!scene.Cells.TryGetValue(cellId, out var cellData))
+                        continue;
+
+                    for (var pi = 0; pi < cellData.Portals.Count; pi++)
+                    {
+                        var portal = cellData.Portals[pi];
+                        if (portal.IsOutdoorExit)
+                            continue;
+                        var neighborId = blockPrefix | portal.OtherCellIndex;
+                        if (drawnDynamicCellsScratch.Add(neighborId) && uploadedIndoorCells.TryGetValue(neighborId, out var neighbor) && neighbor.DynamicObjects.Count > 0)
+                            DrawDynamic(neighbor.DynamicObjects, translucent);
+                    }
+                }
+            }
+            RestoreFrameDefaultLights();
         }
 
         private bool TryResolveIndoorObjectRect(
@@ -564,17 +625,44 @@ namespace Mag_ACClient.Render
             if (!matched)
                 rect = ScreenRect.Empty;
 
-            if (sceneCells != null && sceneCells.ContainsKey(obj.CellId))
+            if (obj.ShadowCellIds != null)
+                for (var i = 0; i < obj.ShadowCellIds.Length; i++)
+                    if (cellRects.TryGetValue(obj.ShadowCellIds[i], out var physShadowRect))
+                    {
+                        matched = true;
+                        rect = rect.Union(physShadowRect);
+                    }
+
+            if (sceneCells != null)
             {
                 var originInScene = cameraRelOrigin - sceneBlockOffset;
                 var (sphereCenter, sphereRadius) = obj.GetSelectionSphere(originInScene);
-                PortalVisibility.CollectShadowCells(sceneCells, blockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
-                for (var i = 0; i < shadowCellScratch.Count; i++)
-                    if (cellRects.TryGetValue(shadowCellScratch[i], out var shadowRect))
+                if (sceneCells.ContainsKey(obj.CellId))
+                {
+                    PortalVisibility.CollectShadowCells(sceneCells, blockPrefix, obj.CellId, sphereCenter, MathF.Max(0.5f, sphereRadius), shadowCellScratch);
+                    for (var i = 0; i < shadowCellScratch.Count; i++)
+                        if (cellRects.TryGetValue(shadowCellScratch[i], out var shadowRect))
+                        {
+                            matched = true;
+                            rect = rect.Union(shadowRect);
+                        }
+                }
+                else if (!matched && (obj.CellId & 0xFFFF0000u) == blockPrefix)
+                {
+                    // Fallback when an indoor object's cell momentarily falls outside the loaded root PVS: admit if its bounding sphere overlaps any visible cell's portal.
+                    var testRadius = MathF.Max(0.75f, sphereRadius);
+                    foreach (var (visCellId, visRect) in cellRects)
                     {
-                        matched = true;
-                        rect = rect.Union(shadowRect);
+                        if (!sceneCells.TryGetValue(visCellId, out var visCell))
+                            continue;
+                        if (SphereTouchesAnyCellPortal(visCell, sphereCenter, testRadius))
+                        {
+                            matched = true;
+                            rect = rect.Union(visRect);
+                            break;
+                        }
                     }
+                }
             }
 
             return matched;
@@ -593,6 +681,9 @@ namespace Mag_ACClient.Render
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
 
+            // Retail DrawObjCellForDummies relies on the EnvCell Z-buffer rather than 2D scissor rects so doorway-straddling models never clip.
+            gl.Disable(EnableCap.ScissorTest);
+
             if (translucent)
             {
                 translucentAnimatedScratch.Clear();
@@ -608,14 +699,8 @@ namespace Mag_ACClient.Render
                 for (var i = 0; i < translucentAnimatedScratch.Count; i++)
                 {
                     var (obj, origin, _) = translucentAnimatedScratch[i];
-                    if (obj.CellId != 0 && TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out var rect) && !rect.IsEmpty)
-                    {
-                        gl.Enable(EnableCap.ScissorTest);
-                        ApplyScissor(rect, viewportW, viewportH);
-                    }
-                    else
-                        gl.Disable(EnableCap.ScissorTest);
-
+                    var (center, radius) = obj.GetSelectionSphere(origin);
+                    BindLightsForObject(center, radius);
                     DrawAnimatedObject(obj, origin, obj.WorldOrientation, true);
                 }
             }
@@ -624,21 +709,16 @@ namespace Mag_ACClient.Render
                 foreach (var obj in objects)
                 {
                     var origin = ResolveAnimatedOrigin(obj);
-                    if (!TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out var rect))
+                    if (!TryResolveIndoorObjectRect(obj, origin, sceneCells, blockPrefix, sceneBlockOffset, cellRects, out _))
                         continue;
 
-                    if (obj.CellId != 0 && !rect.IsEmpty)
-                    {
-                        gl.Enable(EnableCap.ScissorTest);
-                        ApplyScissor(rect, viewportW, viewportH);
-                    }
-                    else
-                        gl.Disable(EnableCap.ScissorTest);
-
+                    var (center, radius) = obj.GetSelectionSphere(origin);
+                    BindLightsForObject(center, radius);
                     DrawAnimatedObject(obj, origin, obj.WorldOrientation, false);
                 }
             }
 
+            RestoreFrameDefaultLights();
             var identity = Matrix4x4.Identity;
             gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
             gl.Uniform2(uUvOffsetLoc, 0f, 0f);
