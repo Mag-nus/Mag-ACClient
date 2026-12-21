@@ -463,6 +463,29 @@ namespace Mag_ACClient.UI
                     return true;
             }
 
+            if (IsExamineCreatureViewportActive && ExamineCreatureViewportRect.Contains(x, y))
+            {
+                BlurTextInputs();
+                draggingPortraitTarget = 2;
+                portraitDragLastX = x;
+                return true;
+            }
+
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y) && !TryFindItemSlotAt(x, y, out _))
+            {
+                BlurTextInputs();
+                var isDouble = hudElapsedSeconds - lastPaperdollClickTime <= 0.4;
+                lastPaperdollClickTime = isDouble ? -10.0 : hudElapsedSeconds;
+                if (isDouble)
+                    ResetPaperdollCamera();
+                else
+                {
+                    draggingPortraitTarget = 1;
+                    portraitDragLastX = x;
+                }
+                return true;
+            }
+
             if (TryFindRadarBlipAt(x, y, out var radarHitId, out _))
             {
                 BlurTextInputs();
@@ -746,6 +769,7 @@ namespace Mag_ACClient.UI
             draggingStackSlider = false;
             draggingPowerSlider = false;
             draggingBarberShade = false;
+            draggingPortraitTarget = 0;
             draggingHudScrollbar = null;
             hudRepeatAction = null;
             hudRepeatElement = null;
@@ -891,6 +915,17 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (draggingPortraitTarget != 0)
+            {
+                var dx = x - portraitDragLastX;
+                portraitDragLastX = x;
+                if (draggingPortraitTarget == 1)
+                    PaperdollCurrentHeading = (PaperdollCurrentHeading + dx * 1.25f + 360f) % 360f;
+                else if (draggingPortraitTarget == 2)
+                    ExamineCurrentHeading = (ExamineCurrentHeading + dx * 1.25f + 360f) % 360f;
+                return;
+            }
+
             if (draggingElement != null)
             {
                 var targetX = x - dragOffsetX;
@@ -1013,6 +1048,12 @@ namespace Mag_ACClient.UI
                     activeDropdown.ScrollOffset = Math.Clamp(activeDropdown.ScrollOffset - delta, 0, maxScroll);
                     return true;
                 }
+            }
+
+            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y))
+            {
+                AdjustPaperdollZoom(delta);
+                return true;
             }
 
             var hit = root.HitTest(x, y);

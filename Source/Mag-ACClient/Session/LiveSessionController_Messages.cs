@@ -176,8 +176,13 @@ namespace Mag_ACClient
                         switch (msg.EventType())
                         {
                             case GameEventType.UpdateHealth:
-                                if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hp.ObjectId == selectedTargetId && hud != null)
-                                    hud.TargetHealthFraction = hp.Health;
+                                if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hud != null)
+                                {
+                                    if (hp.ObjectId == selectedTargetId)
+                                        hud.TargetHealthFraction = hp.Health;
+                                    if (hud.ShowExaminePanel && hud.CurrentExamine != null && hud.CurrentExamine.ObjectId == hp.ObjectId)
+                                        UpdateExamineHealthRow(hud.CurrentExamine, hp.Health);
+                                }
                                 break;
                             case GameEventType.QueryItemManaResponse:
                                 if (msg.TryReadEvent(out GameEventQueryItemManaResponse itemMana) && itemMana.ObjectId == selectedTargetId && hud != null)
@@ -773,6 +778,31 @@ namespace Mag_ACClient
             {
                 var otherMsg = dismissed ? $"{name} has been dismissed from your fellowship." : $"{name} has left your fellowship.";
                 hud?.AddChatMessage(otherMsg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+            }
+        }
+
+        private static void UpdateExamineHealthRow(AppraisalData data, float healthFraction)
+        {
+            if (data == null || data.CreatureStats.Count == 0)
+                return;
+
+            for (var i = 0; i < data.CreatureStats.Count; i++)
+            {
+                var row = data.CreatureStats[i];
+                if (!string.Equals(row.Label, "Health", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(row.Value))
+                    continue;
+
+                var slash = row.Value.IndexOf('/');
+                if (slash < 0)
+                    continue;
+
+                var maxPart = row.Value.Substring(slash + 1).Trim().Replace(",", string.Empty);
+                if (int.TryParse(maxPart, out var maxHp) && maxHp > 0)
+                {
+                    var curHp = Math.Clamp((int)MathF.Round(healthFraction * maxHp), 0, maxHp);
+                    data.CreatureStats[i] = row with { Value = $"{curHp} / {maxHp}" };
+                }
+                break;
             }
         }
     }

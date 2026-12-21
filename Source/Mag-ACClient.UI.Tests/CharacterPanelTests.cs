@@ -259,5 +259,40 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0, hud.VitaePenaltyPercent);
             Assert.AreEqual("Your Vitae, or life force, is at full strength.", hud.VitaePanelText);
         }
+
+        [TestMethod]
+        public void CharacterInfoRankTitlePrefixAndPaperdollZoomRotateAndExamineViewport()
+        {
+            var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
+                _ => 0,
+                effectiveStrength: 100,
+                effectiveEndurance: 100,
+                innateStrength: 60,
+                innateEndurance: 60,
+                innateCoordination: 60,
+                innateQuickness: 60,
+                innateFocus: 60,
+                innateSelf: 60,
+                encumbranceVal: 0,
+                encumbranceCapacity: 15000,
+                loadRatio: 0f,
+                allegianceRankTitle: "High Queen",
+                characterName: "Elysa");
+            StringAssert.StartsWith(summary, "High Queen Elysa");
+
+            var baseCam = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, 0f);
+            var zoomedIn = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, -0.5f);
+            var zoomedOut = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, 0.5f);
+            Assert.IsTrue(zoomedIn.Y > baseCam.Y, "Negative zoom offset moves camera closer to portrait");
+            Assert.IsTrue(zoomedOut.Y < baseCam.Y, "Positive zoom offset moves camera farther from portrait");
+
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.AdjustPaperdollZoom(2);
+            Assert.IsTrue(hud.PaperdollZoomOffset < 0f);
+            hud.PaperdollCurrentHeading = 90f;
+            hud.ResetPaperdollCamera();
+            Assert.AreEqual(HudController.PaperdollHeadingDegrees, hud.PaperdollCurrentHeading);
+            Assert.AreEqual(0f, hud.PaperdollZoomOffset);
+        }
     }
 }

@@ -153,11 +153,15 @@ namespace Mag_ACClient.UI
             int innateSelf,
             int encumbranceVal,
             int encumbranceCapacity,
-            float loadRatio)
+            float loadRatio,
+            string allegianceRankTitle = null,
+            string characterName = null)
         {
             int IntVal(PropertyInt prop, int fallback = 0) => getInt != null ? getInt(prop) ?? fallback : fallback;
 
             var lines = new List<string>(64);
+            if (!string.IsNullOrWhiteSpace(allegianceRankTitle) && !string.IsNullOrWhiteSpace(characterName))
+                lines.Add($"{allegianceRankTitle} {characterName}");
 
             var birth = IntVal(PropertyInt.CreationTimestamp);
             if (birth > 0)

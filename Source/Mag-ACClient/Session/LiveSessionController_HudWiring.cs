@@ -912,6 +912,39 @@ namespace Mag_ACClient
                 }
             }
 
+            if (hud.IsExamineCreatureViewportActive
+                && hud.CurrentExamine != null
+                && bridge.TryGetVisual(hud.CurrentExamine.ObjectId, out var examineVisual)
+                && examineVisual.SetupId != 0)
+            {
+                // Retail BasicCreatureExamineUI::Init (gmExaminationUI.c:431): auto-frame camera from bounding box and viewport aspect.
+                var rect = hud.ExamineCreatureViewportRect;
+                var aspect = rect.Width > 0 ? (float)rect.Height / rect.Width : 1f;
+                var (_, radius) = examineVisual.GetWorldSelectionSphere();
+                var h = Math.Max(0.8f, radius * 1.8f);
+                var w = Math.Max(0.6f, radius * 1.2f);
+                var fit = (h / w >= aspect) ? h : w * aspect;
+                var dist = Math.Clamp(fit * 1.2071068f + w * 0.5f, 1.4f, 12.0f);
+                var camPos = new Vector3(0f, -dist, h * 0.5f);
+                uint examineMtable = 0;
+                if (client.Objects.TryGet(hud.CurrentExamine.ObjectId, out var examineObj))
+                    examineMtable = examineObj.Physics.MotionTableId ?? 0;
+
+                ctx.SetCharacterPreview(new CharacterPreviewState(
+                    Visible: true,
+                    Viewport: rect,
+                    SetupId: examineVisual.SetupId,
+                    BackgroundSetupId: 0,
+                    AppearanceVersion: examineVisual.AppearanceVersion,
+                    Appearance: examineVisual.Appearance,
+                    HeadingDegrees: hud.ExamineCurrentHeading,
+                    CameraPosition: camPos,
+                    IsOlthoi: false,
+                    InlineElementId: HudController.ExamineCreatureViewportElementId,
+                    MotionTableId: examineMtable));
+                return;
+            }
+
             if (!hud.IsPaperdollViewportActive
                 || !bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual)
                 || playerVisual.SetupId == 0)
@@ -928,8 +961,8 @@ namespace Mag_ACClient
                 BackgroundSetupId: 0,
                 AppearanceVersion: playerVisual.AppearanceVersion,
                 Appearance: playerVisual.Appearance,
-                HeadingDegrees: HudController.PaperdollHeadingDegrees,
-                CameraPosition: HudController.GetPaperdollCameraPosition(heritage),
+                HeadingDegrees: hud.PaperdollCurrentHeading,
+                CameraPosition: HudController.GetPaperdollCameraPosition(heritage, hud.PaperdollZoomOffset),
                 IsOlthoi: heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid,
                 InlineElementId: HudController.PaperdollViewportElementId,
                 MotionTableId: player.Physics.MotionTableId ?? 0));

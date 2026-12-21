@@ -38,6 +38,7 @@ namespace Mag_ACClient.UI
         public const uint LayoutBarber = 0x21000068u;
         public const uint DefaultFontId = 0x40000001u;
         public const uint BarberViewportElementId = 0x1000059Bu;
+        public const uint ExamineCreatureViewportElementId = 0x10000148u;
 
         // Retail child ElementIds inside the EoR floaty layouts.
         private const uint VitalsRootId = 0x100005F9u;
@@ -570,13 +571,18 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Retail gmPaperDollUI::UpdateForRace camera framing per heritage group (looking along +Y).
         /// </summary>
-        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage) => heritage switch
+        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage, float zoomOffset = 0f)
         {
-            HeritageGroup.Gearknight or HeritageGroup.Tumerok => new Vector3(0.12f, -3.00f, 0.88f),
-            HeritageGroup.Lugian => new Vector3(0.12f, -3.40f, 1.00f),
-            HeritageGroup.Empyrean or HeritageGroup.Olthoi or HeritageGroup.OlthoiAcid => new Vector3(0.12f, -3.40f, 0.88f),
-            _ => new Vector3(0.12f, -2.40f, 0.88f)
-        };
+            var basePos = heritage switch
+            {
+                HeritageGroup.Gearknight or HeritageGroup.Tumerok => new Vector3(0.12f, -3.00f, 0.88f),
+                HeritageGroup.Lugian => new Vector3(0.12f, -3.40f, 1.00f),
+                HeritageGroup.Empyrean or HeritageGroup.Olthoi or HeritageGroup.OlthoiAcid => new Vector3(0.12f, -3.40f, 0.88f),
+                _ => new Vector3(0.12f, -2.40f, 0.88f)
+            };
+            var y = Math.Clamp(basePos.Y - zoomOffset, -4.50f, -1.10f);
+            return new Vector3(basePos.X, y, basePos.Z);
+        }
 
         private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
 
@@ -749,6 +755,9 @@ namespace Mag_ACClient.UI
         private UiElement combatLowBtn;
         private bool draggingPowerSlider;
         private bool mouseChargingAttack;
+        private int draggingPortraitTarget; // 1 = paperdoll, 2 = examine creature
+        private int portraitDragLastX;
+        private double lastPaperdollClickTime = -10.0;
 
         private UiElement powerBarPanel;
         private UiElement powerBarMeterEl;
@@ -870,6 +879,7 @@ namespace Mag_ACClient.UI
         private UiElement examineInscriptionEl;
         private UiElement examineSignatureEl;
         private UiElement examineCreatureLevelEl;
+        private UiElement examineCreatureViewportEl;
         private UiElement examineCreatureStatsEl;
         private UiElement examineCreatureExtraEl;
         private UiElement examineCreatureSubpanelEl;
@@ -1383,6 +1393,22 @@ namespace Mag_ACClient.UI
         public bool ShowPaperdollBodySlots { get; set; }
         public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
         public UiRect PaperdollViewportRect => IsPaperdollViewportActive ? paperdollViewportEl.Bounds : default;
+        public float PaperdollCurrentHeading { get; set; } = PaperdollHeadingDegrees;
+        public float PaperdollZoomOffset { get; set; }
+        public bool IsExamineCreatureViewportActive => ShowExaminePanel && CurrentExamine != null && CurrentExamine.EffectiveKind == AppraisalKind.Creature && examineCreatureViewportEl != null && examineCreatureViewportEl.Visible && examineCreatureViewportEl.Bounds.Width > 0;
+        public UiRect ExamineCreatureViewportRect => IsExamineCreatureViewportActive ? examineCreatureViewportEl.Bounds : default;
+        public float ExamineCurrentHeading { get; set; } = PaperdollHeadingDegrees;
+
+        public void ResetPaperdollCamera()
+        {
+            PaperdollCurrentHeading = PaperdollHeadingDegrees;
+            PaperdollZoomOffset = 0f;
+        }
+
+        public void AdjustPaperdollZoom(int scrollDelta)
+        {
+            PaperdollZoomOffset = Math.Clamp(PaperdollZoomOffset - scrollDelta * 0.15f, -0.9f, 1.0f);
+        }
         public int AetheriaSlotsMask { get; set; }
         public float? TargetItemManaFraction { get; set; }
         public int SelectedItemStackCount { get; private set; }
@@ -2141,6 +2167,7 @@ namespace Mag_ACClient.UI
                 if (examineCreaturePage != null)
                 {
                     examineCreatureLevelEl = examineCreaturePage.FindById(ExamineCreatureLevelId);
+                    examineCreatureViewportEl = examine.FindById(ExamineCreatureViewportElementId);
                     examineCreatureStatsEl = examineCreaturePage.FindById(ExamineCreatureStatsListId);
                     if (examineCreatureStatsEl != null)
                     {

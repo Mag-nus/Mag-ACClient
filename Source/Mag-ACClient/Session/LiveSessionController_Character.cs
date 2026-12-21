@@ -386,7 +386,9 @@ namespace Mag_ACClient
                 initSelf,
                 encVal,
                 (int)MathF.Round(encCap),
-                loadRatio);
+                loadRatio,
+                hud.Social.HasAllegiance ? hud.Social.PlayerRankTitle : null,
+                sheet.Name);
         }
 
         private void SyncSocialState()

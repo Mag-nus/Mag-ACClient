@@ -331,12 +331,15 @@ namespace Mag_ACClient
                 lastQueriedManaTargetId = 0;
             }
 
-            if (selectedTargetId != objectId)
+            var targetChanged = selectedTargetId != objectId;
+            if (targetChanged)
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = objectId;
             lastSelectionRangeCheck = inWorldSeconds;
             hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
             hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
+            if (targetChanged && hud.ShowExaminePanel)
+                RequestExamine(objectId);
 
             // Retail gmToolbarUI.c:2128-2140: only players/creatures query health (ObjectIsAttackable requires ItemType.Creature);
             // owned non-stackable items query item mana so the server returns the blue mana meter when the item holds mana.
