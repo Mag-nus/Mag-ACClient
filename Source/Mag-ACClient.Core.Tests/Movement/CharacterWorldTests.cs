@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -27,6 +29,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         private const uint Character = 0x50000001;
         private const uint Other = 0x80000010;
         private const uint Item = 0x80000020;
+        private const uint Third = 0x80000030;
 
         // The middle of Holtburg, and a human's model and animations.
         private const uint Holtburg = 0xA9B40019;
@@ -342,6 +345,189 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void TheCharacter_TurnsToAnObject()
+        {
+            Create(Other, At(94, 7.1f));
+            Create(Item, null, holder: Other);
+
+            Assert.AreEqual(PursuitOutcome.Done, motion.Face(Other));
+            clock.Advance(2);
+
+            Assert.AreEqual(90, WorldGeometry.GetHeading(motion.Position.Value), 1);
+            Assert.IsFalse(motion.IsMoving);
+
+            // Not to itself, to what somebody holds, or to what it has never heard of.
+            Assert.AreEqual(PursuitOutcome.NoObject, motion.Face(Character));
+            Assert.AreEqual(PursuitOutcome.NoObject, motion.Face(Item));
+            Assert.AreEqual(PursuitOutcome.NoObject, motion.Face(Third));
+        }
+
+        [TestMethod]
+        public void TheCharacter_GoesToAnObject_AsAPlayerWouldRunThere()
+        {
+            Create(Other, At(96, 20));
+            queue.Sent.Clear();
+
+            var going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30));
+            clock.Advance(6);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Other) <= 2, $"{DistanceTo(Other)} m");
+
+            // It lets go of the key at 2 m, and comes to a stand within a meter of there.
+            Assert.IsTrue(DistanceTo(Other) > 1, "It went on after it was near enough.");
+            Assert.IsFalse(motion.IsMoving);
+
+            // The server is told that it runs, and then that it stands. It turned to the object before it set off, so no key had to steer it.
+            var states = queue.Sent.OfType<GameActionMoveToState>().ToList();
+            Assert.AreEqual(2, states.Count);
+            Assert.AreEqual(MotionCommand.WalkForward, states[0].State.ForwardCommand);
+            Assert.AreEqual(HoldKey.Run, states[0].State.CurrentHoldKey);
+            Assert.IsNull(states[0].State.TurnCommand);
+            Assert.IsFalse(states[1].State.HasMovement);
+            Assert.IsTrue(queue.Sent.OfType<GameActionAutonomousPosition>().Count() >= 3);
+        }
+
+        [TestMethod]
+        public void AnObjectThatTouches_IsAsNearAsItGets()
+        {
+            Create(Other, At(84, 12));
+
+            var going = motion.GoToAsync(Other, 0, TimeSpan.FromSeconds(30));
+            clock.Advance(4);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
+        public void SomethingInTheWay_EndsTheWay()
+        {
+            Create(Other, At(84, 12));
+            Create(Third, At(84, 20));
+
+            var going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            clock.Advance(3);
+            Assert.IsFalse(going.IsCompleted);
+
+            clock.Advance(3);
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+            Assert.IsFalse(((GameActionMoveToState)queue.Sent.Last(sent => sent is GameActionMoveToState)).State.HasMovement, "It still holds the key.");
+            Assert.IsTrue(motion.Position.Value.Frame.Origin.Y < 12);
+        }
+
+        [TestMethod]
+        public void TheWayToAnObject_EndsWhenItCantGoOn()
+        {
+            // The object goes away.
+            Create(Other, At(84, 60));
+            var going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30));
+            clock.Advance(1);
+            Assert.IsTrue(motion.IsMoving);
+
+            Send(new GameMessageObjectDelete(Other, 1));
+            clock.Advance(0.5);
+            Assert.AreEqual(PursuitOutcome.NoObject, Outcome(going));
+            Assert.IsFalse(motion.IsMoving);
+
+            // Time runs out.
+            Create(Third, At(84, 100));
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(2));
+            clock.Advance(1.5);
+            Assert.IsFalse(going.IsCompleted);
+            clock.Advance(1);
+            Assert.AreEqual(PursuitOutcome.TimedOut, Outcome(going));
+            Assert.IsFalse(motion.IsMoving);
+
+            // The caller stops waiting.
+            using (var cancel = new CancellationTokenSource())
+            {
+                going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), cancel.Token);
+                clock.Advance(1);
+                cancel.Cancel();
+
+                Assert.AreEqual(PursuitOutcome.Stopped, Outcome(going));
+                clock.Advance(0.1);
+                Assert.IsFalse(motion.IsMoving);
+            }
+
+            // The character is told to do something else.
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            clock.Advance(1);
+            motion.Start(MotionCommand.WalkBackwards);
+            Assert.AreEqual(PursuitOutcome.Stopped, Outcome(going));
+            Assert.AreEqual(MotionCommand.WalkBackwards, ((GameActionMoveToState)queue.Sent.Last()).State.ForwardCommand);
+            motion.StopAll();
+
+            // The server moves the character itself.
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            clock.Advance(1);
+            queue.Sent.Clear();
+
+            Send(new GameMessageMovementEvent(Character, 1, MovementSequence: 2, ServerControlSequence: 2, IsAutonomous: false,
+                new MovementData { Type = MovementType.Invalid, CurrentStyle = MotionStance.NonCombat }));
+            clock.Advance(0.1);
+
+            Assert.AreEqual(PursuitOutcome.Interrupted, Outcome(going));
+            Assert.AreEqual(0, queue.Sent.OfType<GameActionMoveToState>().Count(), "The server has the character: a key let go says nothing.");
+
+            // What isn't there can't be gone to.
+            Assert.AreEqual(PursuitOutcome.NoObject, Outcome(motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30))));
+        }
+
+        [TestMethod]
+        public void AnObjectThatMovesAbout_IsFollowed()
+        {
+            Create(Other, At(84, 20));
+
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3));
+            clock.Advance(5);
+
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.IsFalse(motion.IsMoving);
+            Assert.IsTrue(motion.IsFollowing);
+
+            // Half a meter past the distance doesn't set it off again.
+            var stood = motion.Position.Value;
+            MoveOther(84, 20 + 3.5f - DistanceTo(Other), sequence: 2);
+            clock.Advance(2);
+
+            Assert.AreEqual(3.5f, DistanceTo(Other), 0.1f);
+            Assert.AreEqual(stood, motion.Position.Value);
+
+            // Further off does, and the object's turn to one side on the way is followed with the turn key.
+            MoveOther(84, 45, sequence: 3);
+            clock.Advance(2);
+            Assert.IsTrue(motion.IsMoving);
+
+            queue.Sent.Clear();
+            MoveOther(92, 45, sequence: 4);
+            clock.Advance(8);
+
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.IsFalse(motion.IsMoving);
+            Assert.IsTrue(queue.Sent.OfType<GameActionMoveToState>().Any(state => state.State.TurnCommand == MotionCommand.TurnRight));
+            Assert.IsFalse(queue.Sent.OfType<GameActionMoveToState>().Last().State.HasMovement);
+
+            // Told to stop, it follows no longer.
+            Assert.IsTrue(motion.StopAll());
+            Assert.IsFalse(motion.IsFollowing);
+
+            MoveOther(84, 20, sequence: 5);
+            clock.Advance(3);
+            Assert.IsFalse(motion.IsMoving);
+
+            // It follows until the object goes.
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3));
+            clock.Advance(1);
+            Send(new GameMessageObjectDelete(Other, 1));
+            clock.Advance(0.5);
+
+            Assert.IsFalse(motion.IsFollowing);
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
         public void ACreatureThatTurnsAndSidestepsAtOnce_DoesntEndTheProcess()
         {
             // In these tables each of the two motions starts the other again, without end.
@@ -404,6 +590,33 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             Assert.IsTrue(Send(new GameMessageUpdatePosition(Character, place, null, null, true, 1, sequence, sequence, ForcePositionSequence: 1)));
             clock.Advance(0.05);
+        }
+
+        /// <summary>
+        /// A place on the ground of Holtburg, by its distance from the landblock's west and south edges.
+        /// </summary>
+        private static WorldPosition At(float x, float y)
+        {
+            return start with { Frame = new WorldFrame(new Vector3(x, y, 94.005f), Quaternion.Identity) };
+        }
+
+        private float DistanceTo(uint objectId)
+        {
+            return motion.Position.Value.Distance(world.PositionOf(objectId).Value);
+        }
+
+        /// <summary>
+        /// The server says that the other object is somewhere else now.
+        /// </summary>
+        private void MoveOther(float x, float y, ushort sequence)
+        {
+            Send(new GameMessageUpdatePosition(Other, At(x, y), null, null, true, 1, PositionSequence: sequence, TeleportSequence: 1, ForcePositionSequence: 1));
+        }
+
+        private static PursuitOutcome Outcome(Task<PursuitOutcome> going)
+        {
+            Assert.IsTrue(going.Wait(TimeSpan.FromSeconds(5)), "It never ended.");
+            return going.Result;
         }
 
         private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions, uint setup = Human)

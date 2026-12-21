@@ -16,10 +16,14 @@ In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as 
   - Where the library's README and retail differ, it keeps to retail: the interpreter has its turn in every frame, and control goes to the server after a movement is applied, not before ([ACE-ISSUES.md](ACE-ISSUES.md) #22).
   - A fault in the physics is logged (`SessionLog` 116 and 117), and the simulation goes on.
 - **`CharacterCommands`** is the library's `CommandInterpreter`: keys in, and `MoveToState`, `AutonomousPosition` and `Jump` out.
+- **`Pursuit`** takes the character to an object or keeps it near one, for `Motion.GoToAsync` and `Follow`. The retail client has nothing of the kind, so it presses the keys a player would: forward, and a turn key while the object is more than 8 degrees to one side. Before it sets off, and when the object is more than 60 degrees to one side, it turns on the spot with `CommandInterpreter::TurnToHeading`, which the retail client has for plugins. So the server is told what it is told of a player who runs there.
+  - A turn to a heading can't be made on the run: the physics stops the character when the turn is over (`MoveToManager::CleanUpAndCallWeenie`), and the server isn't told.
+  - A turn key turns 3.8 degrees in a frame on the run, and twice that in a frame of two steps, which is why the key is let go at 4 degrees and not at 0.
+  - After the forward key is let go a running character goes on for 0.7 m.
 - **`CharacterAbilities`** works out the run and jump skills as `CACQualities::InqRunRate` and `InqJumpVelocity` do: attributes, ranks, augmentations, enchantments, vitae, burden and stamina.
 - **The object table** takes the character's own place from here, and everything else's from the server.
 
-**Not done:** going to a place by itself; the poses; a moving object's place in the object table, which stays what the server last said.
+**Not done:** going to a place that isn't an object, and around what is in the way; the poses; a moving object's place in the object table, which stays what the server last said.
 
 ## How well it matches
 

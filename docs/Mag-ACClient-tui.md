@@ -38,9 +38,9 @@ All three share `Mag-ACClient.Core`: the session, the state of the world, chat a
 - **Retail on the wire.** Holtburger departs from retail on purpose. Here the interface is new but what it sends is retail's, and the input line takes `acclient.exe`'s slash commands.
 - **The windows are set by a file**, [`tui.json`](#the-windows-file). Holtburger's layout is in its code.
 - **Letters where Holtburger has emoji.** A nearby object's kind is a letter in brackets, and the network window's state a letter. An emoji is two cells wide on some terminals and one on others.
-- **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open: Core can't do those yet.
+- **Fewer tabs and keys.** There is no trade or party tab, no combat mode, and no approach, follow, use or open. A script can change the combat mode, go to an object, follow one and use one; the dashboard has no keys for them.
 - **No mouse.**
-- **Movement.** Holtburger can approach and follow. This client's character moves when a script or the server has it move; it has no keys for it yet.
+- **Movement.** Holtburger can approach and follow from its dashboard. This client's character moves when a script or the server has it move, and a script can have it go to an object or follow one; the dashboard has no keys for it yet.
 - **Scripting.** Holtburger runs JavaScript. This client runs Lua, as the CLI does: one script at a time ([Scripting.md](Scripting.md)).
 
 ## What it shows

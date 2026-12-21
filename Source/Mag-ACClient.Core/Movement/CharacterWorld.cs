@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Threading;
+using System.Threading.Tasks;
 
 using Microsoft.Extensions.Logging;
 
@@ -63,6 +64,7 @@ namespace Mag_ACClient.Core.Movement
         private WorldPosition lastPlace;
         private bool runsByItself;
         private double? jumpAt;
+        private Pursuit pursuit;
         private double lastSweep;
         private bool hasFailed;
 
@@ -188,8 +190,9 @@ namespace Mag_ACClient.Core.Movement
         /// <summary>
         /// Has the character do something, if it is in the world.
         /// </summary>
+        /// <param name="endsPursuit">Whether the character stops going to an object or following one, as it does when it is told where to go.</param>
         /// <returns>What <paramref name="action"/> returns, or false without a character.</returns>
-        public bool Do(Func<CharacterCommands, bool> action)
+        public bool Do(Func<CharacterCommands, bool> action, bool endsPursuit = false)
         {
             bool done;
 
@@ -198,11 +201,145 @@ namespace Mag_ACClient.Core.Movement
                 if (player == null)
                     return false;
 
+                if (endsPursuit)
+                    EndPursuit(PursuitOutcome.Stopped);
+
                 done = action(commands);
             }
 
             FlushUnlessClosed();
             return done;
+        }
+
+        /// <summary>
+        /// Lets go of every key and stops the character, whatever it was doing.
+        /// retail: CommandInterpreter::StopCompletely
+        /// </summary>
+        public bool StopCompletely()
+        {
+            bool done;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return false;
+
+                // Its keys go with all the others, in the one message that says the character stands.
+                pursuit?.Abandon(PursuitOutcome.Stopped);
+                pursuit = null;
+
+                done = commands.StopCompletely();
+            }
+
+            FlushUnlessClosed();
+            return done;
+        }
+
+        /// <summary>
+        /// Whether the character is following an object.
+        /// </summary>
+        public bool IsFollowing
+        {
+            get
+            {
+                lock (gate)
+                    return pursuit != null && pursuit.Follows;
+            }
+        }
+
+        /// <summary>
+        /// Turns the character to an object, and returns at once.
+        /// retail: CommandInterpreter::TurnToHeading, which is there for plugins
+        /// </summary>
+        public PursuitOutcome Face(uint objectId)
+        {
+            lock (gate)
+            {
+                if (player == null)
+                    return PursuitOutcome.NoCharacter;
+
+                var target = BodyInWorld(objectId);
+                if (target == null)
+                    return PursuitOutcome.NoObject;
+
+                EndPursuit(PursuitOutcome.Stopped);
+                commands.TurnToHeading(player.Position.Heading(target.Position), run: true);
+            }
+
+            FlushUnlessClosed();
+            return PursuitOutcome.Done;
+        }
+
+        /// <summary>
+        /// Sets the character off to an object, in place of whatever it was doing.
+        /// </summary>
+        /// <param name="within">How near it is to come, in meters.</param>
+        /// <param name="follows">Whether it stays after the object once it is there.</param>
+        /// <param name="timeout">The seconds it may take, or null for no limit.</param>
+        /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
+        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, out Pursuit begun)
+        {
+            begun = null;
+
+            lock (gate)
+            {
+                if (player == null)
+                    return PursuitOutcome.NoCharacter;
+
+                if (BodyInWorld(objectId) == null)
+                    return PursuitOutcome.NoObject;
+
+                EndPursuit(PursuitOutcome.Stopped);
+
+                // retail: CommandInterpreter::HandleKeyboardCommand. A key takes the character back from the server, unless it is dead.
+                commands.TakeControlFromServer();
+
+                if (!commands.ControlledByServer)
+                {
+                    // The keys held are let go, so that the ones pressed from now on are all there is.
+                    if (!commands.IsStandingStill())
+                        commands.StopCompletely();
+
+                    pursuit = begun = new Pursuit(objectId, within, follows, world.CurrentTime + timeout);
+                }
+            }
+
+            FlushUnlessClosed();
+            return begun != null ? PursuitOutcome.Done : PursuitOutcome.Interrupted;
+        }
+
+        /// <summary>
+        /// Ends what <see cref="Pursue"/> began, unless it is over already or the character has since been sent after something else.
+        /// </summary>
+        public void EndPursuit(Pursuit begun, PursuitOutcome outcome)
+        {
+            lock (gate)
+            {
+                if (!ReferenceEquals(pursuit, begun))
+                    return;
+
+                EndPursuit(outcome);
+            }
+
+            FlushUnlessClosed();
+        }
+
+        private void EndPursuit(PursuitOutcome outcome)
+        {
+            var ended = pursuit;
+            pursuit = null;
+            ended?.End(commands, outcome);
+        }
+
+        /// <summary>
+        /// The body of an object other than the character that has a place of its own in the world, or null.
+        /// </summary>
+        private PhysicsObj BodyInWorld(uint objectId)
+        {
+            if (!objects.TryGetValue(objectId, out var known) || known.HolderId != 0 || ReferenceEquals(known.Body, player))
+                return null;
+
+            return known.Body.CurCell != null ? known.Body : null;
         }
 
         /// <summary>
@@ -305,6 +442,9 @@ namespace Mag_ACClient.Core.Movement
                     commands.DoJump();
                 }
 
+                if (pursuit != null && pursuit.Step(commands, BodyInWorld(pursuit.TargetId), now) is PursuitOutcome outcome)
+                    EndPursuit(outcome);
+
                 // retail: ACCmdInterp::RecvNotice_PlayerOptionChanged
                 var runs = commands.RunsByItself;
                 if (runs != runsByItself)
@@ -361,6 +501,8 @@ namespace Mag_ACClient.Core.Movement
         {
             frames?.Dispose();
             frames = null;
+            pursuit?.Abandon(PursuitOutcome.Interrupted);
+            pursuit = null;
             world = null;
             abilities = null;
             commands = null;
@@ -720,6 +862,9 @@ namespace Mag_ACClient.Core.Movement
                     Constrain(player, update.Position);
                     player.SetVelocity(Vector3.Zero, sendEvent: true);
                     ReportPlace();
+
+                    // Once the character is there, so that the keys let go are told from the new place.
+                    EndPursuit(PursuitOutcome.Interrupted);
                     return true;
 
                 default:
