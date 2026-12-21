@@ -65,8 +65,10 @@ namespace Mag_ACClient.Audio
         private readonly Context* context;
         private readonly VoiceSlot[] voices;
         private readonly Dictionary<uint, uint> buffers = new Dictionary<uint, uint>();
+        private readonly Dictionary<uint, uint> monoBuffers = new Dictionary<uint, uint>();
         private int nextVoice;
         private Vector3 listenerPos;
+        private float listenerHeadingRad;
         private bool initialized;
 
         private float effectVolume = 1.0f;
@@ -265,13 +267,19 @@ namespace Mag_ACClient.Audio
 
         public void SetListener(Vector3 position, Vector3 forward, Vector3 up)
         {
+            var moved = Vector3.DistanceSquared(listenerPos, position) > 0.01f;
+            var newHeading = MathF.Atan2(forward.X, forward.Y);
+            var turned = MathF.Abs(MathF.IEEERemainder(newHeading - listenerHeadingRad, MathF.Tau)) > 0.02f;
             listenerPos = position;
+            listenerHeadingRad = newHeading;
             if (!initialized)
                 return;
 
             al.SetListenerProperty(ListenerVector3.Position, position.X, position.Y, position.Z);
             var orientation = stackalloc float[6] { forward.X, forward.Y, forward.Z, up.X, up.Y, up.Z };
             al.SetListenerProperty(ListenerFloatArray.Orientation, orientation);
+            if (moved || turned)
+                RefreshActiveVoices();
         }
 
         public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f) =>
@@ -288,7 +296,7 @@ namespace Mag_ACClient.Audio
             if (gain <= 0f)
                 return -1;
 
-            var buffer = EnsureBuffer(waveId);
+            var buffer = EnsureBuffer(waveId, requireMono: worldPos.HasValue);
             if (buffer == 0)
                 return -1;
 
@@ -305,7 +313,7 @@ namespace Mag_ACClient.Audio
             if (!initialized || waveId == 0)
                 return -1;
 
-            var buffer = EnsureBuffer(waveId);
+            var buffer = EnsureBuffer(waveId, requireMono: false);
             if (buffer == 0)
                 return -1;
 
@@ -374,16 +382,15 @@ namespace Mag_ACClient.Audio
 
         private void ApplySpatialPosition(uint src, Vector3? worldPos)
         {
+            al.SetSourceProperty(src, SourceBoolean.SourceRelative, true);
             if (worldPos.HasValue && stereoEnabled)
             {
-                al.SetSourceProperty(src, SourceBoolean.SourceRelative, false);
-                al.SetSourceProperty(src, SourceVector3.Position, worldPos.Value.X, worldPos.Value.Y, worldPos.Value.Z);
+                var panDb = SpatialAttenuation.ComputePanDb(listenerPos, listenerHeadingRad, worldPos.Value);
+                var panPos = SpatialAttenuation.ComputeDirectSoundPanPosition(panDb);
+                al.SetSourceProperty(src, SourceVector3.Position, panPos.X, panPos.Y, panPos.Z);
             }
             else
-            {
-                al.SetSourceProperty(src, SourceBoolean.SourceRelative, true);
-                al.SetSourceProperty(src, SourceVector3.Position, 0f, 0f, 0f);
-            }
+                al.SetSourceProperty(src, SourceVector3.Position, 0f, 0f, -1f);
         }
 
         private void RefreshActiveVoices()
@@ -406,9 +413,11 @@ namespace Mag_ACClient.Audio
             }
         }
 
-        private uint EnsureBuffer(uint waveId)
+        private uint EnsureBuffer(uint waveId, bool requireMono = false)
         {
-            if (buffers.TryGetValue(waveId, out var existing))
+            if (requireMono && monoBuffers.TryGetValue(waveId, out var existingMono))
+                return existingMono;
+            if (!requireMono && buffers.TryGetValue(waveId, out var existing))
                 return existing;
 
             var decoded = WaveDecoder.LoadFromDat(waveId);
@@ -416,8 +425,29 @@ namespace Mag_ACClient.Audio
             {
                 // Avoid permanently negative-caching before PortalDat is loaded.
                 if (ACE.DatLoader.DatManager.PortalDat != null)
+                {
                     buffers[waveId] = 0;
+                    monoBuffers[waveId] = 0;
+                }
                 return 0;
+            }
+
+            if (requireMono && decoded.Channels == 2)
+            {
+                var mono = WaveDecoder.DownmixToMono(decoded);
+                var monoFmt = mono.BitsPerSample == 16 ? BufferFormat.Mono16 : BufferFormat.Mono8;
+                var monoBuf = al.GenBuffer();
+                fixed (byte* pm = mono.Data)
+                    al.BufferData(monoBuf, monoFmt, pm, mono.Data.Length, mono.SampleRate);
+                monoBuffers[waveId] = monoBuf;
+                return monoBuf;
+            }
+
+            if (buffers.TryGetValue(waveId, out var cached))
+            {
+                if (requireMono)
+                    monoBuffers[waveId] = cached;
+                return cached;
             }
 
             var format = (decoded.Channels, decoded.BitsPerSample) switch
@@ -431,6 +461,7 @@ namespace Mag_ACClient.Audio
             if (format == 0)
             {
                 buffers[waveId] = 0;
+                monoBuffers[waveId] = 0;
                 return 0;
             }
 
@@ -438,6 +469,8 @@ namespace Mag_ACClient.Audio
             fixed (byte* p = decoded.Data)
                 al.BufferData(buf, format, p, decoded.Data.Length, decoded.SampleRate);
             buffers[waveId] = buf;
+            if (decoded.Channels == 1)
+                monoBuffers[waveId] = buf;
             return buf;
         }
 
@@ -467,7 +500,11 @@ namespace Mag_ACClient.Audio
             foreach (var b in buffers.Values)
                 if (b != 0)
                     al.DeleteBuffer(b);
+            foreach (var kv in monoBuffers)
+                if (kv.Value != 0 && (!buffers.TryGetValue(kv.Key, out var orig) || orig != kv.Value))
+                    al.DeleteBuffer(kv.Value);
             buffers.Clear();
+            monoBuffers.Clear();
 
             alc.MakeContextCurrent(null);
             if (context != null)

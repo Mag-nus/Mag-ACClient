@@ -487,6 +487,18 @@ namespace Mag_ACClient
             controller.BarberApplied = finish =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld)
+                {
+                    if (bridge.TryGetVisual(client.Objects.PlayerId, out var playerVisual))
+                    {
+                        var appliedMotion = controller.Barber.ResolveAppliedMotionTableId();
+                        if (appliedMotion != 0)
+                            playerVisual.SetMotionTable(appliedMotion);
+                        var (destroyParticles, pesScriptId) = controller.Barber.ResolveAppliedParticleScript(finish.SetupId);
+                        if (destroyParticles)
+                            playerVisual.DestroyParticles();
+                        if (pesScriptId != 0)
+                            playerVisual.QueueScript(pesScriptId);
+                    }
                     client.FinishBarber(new GameActionFinishBarber(
                         finish.BasePaletteId,
                         finish.HeadObjectId,
@@ -504,6 +516,7 @@ namespace Mag_ACClient
                         finish.SetupId,
                         finish.Option1,
                         finish.Option2));
+                }
             };
             controller.Chat.ExpandReplyLocally = false;
             controller.TalkFocusSquelchToggled = targetName =>

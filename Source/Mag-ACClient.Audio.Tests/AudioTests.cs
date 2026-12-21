@@ -44,6 +44,53 @@ namespace Mag_ACClient.Audio.Tests
             // Pan inside 5 m is 0; at 10 m due East (+X) facing North (+Y, heading=0): +15 dB (right).
             Assert.AreEqual(0, SpatialAttenuation.ComputePanDb(Vector3.Zero, 0f, new Vector3(4f, 0f, 0f)));
             Assert.AreEqual(15, SpatialAttenuation.ComputePanDb(Vector3.Zero, 0f, new Vector3(10f, 0f, 0f)));
+
+            // DirectSound pan gains: 0 dB -> (1, 1); +15 dB -> left attenuated by 10^(-15/20), right = 1.
+            var (l0, r0) = SpatialAttenuation.ComputePanGains(0);
+            Assert.AreEqual(1f, l0, 1e-5f);
+            Assert.AreEqual(1f, r0, 1e-5f);
+            var (l15, r15) = SpatialAttenuation.ComputePanGains(15);
+            Assert.AreEqual(MathF.Pow(10f, -15f / 20f), l15, 1e-4f);
+            Assert.AreEqual(1f, r15, 1e-5f);
+
+            var p0 = SpatialAttenuation.ComputeDirectSoundPanPosition(0);
+            Assert.AreEqual(0f, p0.X, 1e-5f);
+            Assert.AreEqual(-1f, p0.Z, 1e-5f);
+            var p15 = SpatialAttenuation.ComputeDirectSoundPanPosition(15);
+            Assert.IsTrue(p15.X > 0.65f && p15.X < 0.75f);
+            Assert.AreEqual(1f, p15.Length(), 1e-4f);
+        }
+
+        [TestMethod]
+        public void WaveDecoder_DownmixesStereoToMonoAndDecodesRealMp3Wave()
+        {
+            var stereo = new DecodedWave
+            {
+                Id = 0x0A000002u,
+                FormatTag = DecodedWave.FormatPcm,
+                OriginalFormatTag = DecodedWave.FormatPcm,
+                Channels = 2,
+                SampleRate = 22050,
+                BitsPerSample = 16,
+                Data = new byte[] { 0x00, 0x10, 0x00, 0x30 } // L=4096, R=12288 -> avg=8192 (0x2000)
+            };
+            var mono = WaveDecoder.DownmixToMono(stereo);
+            Assert.AreEqual(1, mono.Channels);
+            Assert.AreEqual(2, mono.Data.Length);
+            Assert.AreEqual(8192, System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(mono.Data));
+
+            var datsDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
+            if (OperatingSystem.IsWindows() && File.Exists(Path.Combine(datsDir, "client_portal.dat")))
+            {
+                System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+                if (ACE.DatLoader.DatManager.PortalDat == null)
+                    ACE.DatLoader.DatManager.Initialize(datsDir, true);
+                var mp3Decoded = WaveDecoder.LoadFromDat(0x0A000393u);
+                Assert.IsNotNull(mp3Decoded, "EoR MP3 wave 0x0A000393 should load from portal dat.");
+                Assert.IsTrue(mp3Decoded.IsPcm, "Windows ACM should decode MP3 wave 0x0A000393 to PCM.");
+                Assert.AreEqual(DecodedWave.FormatMp3, mp3Decoded.OriginalFormatTag);
+                Assert.IsTrue(mp3Decoded.Data.Length > 1000, $"Expected decoded PCM samples for 0x0A000393, got {mp3Decoded.Data.Length} bytes.");
+            }
         }
 
         [TestMethod]

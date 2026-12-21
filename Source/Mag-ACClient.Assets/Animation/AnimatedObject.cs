@@ -49,7 +49,7 @@ namespace Mag_ACClient.Assets
         public AppearanceSpec Appearance { get; private set; } = AppearanceSpec.Empty;
         public int AppearanceVersion { get; private set; }
         public AnimSequencer Sequencer { get; } = new AnimSequencer();
-        public MotionController Motion { get; }
+        public MotionController Motion { get; private set; }
         public PhysicsScriptRunner ScriptRunner => scriptRunner;
         public Vector3 WorldOrigin { get; set; }
         public Vector3 LocalOrigin { get; set; }
@@ -176,6 +176,14 @@ namespace Mag_ACClient.Assets
 
         public bool QueueScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity = 0f) =>
             scriptTableId != 0 && EnsureScriptRunner().QueueFromTable(scriptTableId, scriptType, modIntensity);
+
+        public void SetMotionTable(uint motionTableId)
+        {
+            if (motionTableId != 0 && DatManager.PortalDat != null && DatManager.PortalDat.AllFiles.ContainsKey(motionTableId))
+                Motion = new MotionController(DatManager.PortalDat.ReadFromDat<MotionTable>(motionTableId), Sequencer);
+        }
+
+        public void DestroyParticles() => scriptRunner?.ClearEmitters();
 
         /// <summary>
         /// Replaces the object's ObjDesc appearance and recomputes resolved parts, texture maps, and the composited palette.

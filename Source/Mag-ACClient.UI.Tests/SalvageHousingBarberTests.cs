@@ -261,6 +261,26 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0x02001A9Eu, undeadFinish.SetupId);
             if (undead.NoseStripList.Count > 0 && undead.NoseStripList[0].ObjDesc.TextureChanges.Count > 1)
                 Assert.AreEqual(undead.NoseStripList[0].ObjDesc.TextureChanges[1].NewTexture, undeadFinish.NoseTextureId);
+            var (undeadDestroyNoFlame, undeadPesNoFlame) = barber.ResolveAppliedParticleScript(undeadFinish.SetupId);
+            Assert.IsTrue(undeadDestroyNoFlame);
+            Assert.AreEqual(0u, undeadPesNoFlame);
+            barber.ToggleOption1();
+            var undeadFlame = barber.BuildFinishData();
+            var (undeadDestroyFlame, undeadPesFlame) = barber.ResolveAppliedParticleScript(undeadFlame.SetupId);
+            Assert.IsTrue(undeadDestroyFlame);
+            Assert.AreEqual(0x330012D4u, undeadPesFlame);
+
+            // 6. Empyrean Earthbound toggles motion table DID; Gear Knight/Olthoi relabel Barber buttons.
+            var emp = DatManager.PortalDat.CharGen.HeritageGroups[9u].Genders[2];
+            barber.Open(new HudBarberFinishData(emp.BasePalette, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, emp.SetupID, 0u, 0u), heritageGroup: 9u, gender: 2u);
+            Assert.AreEqual(0x0900020Au, barber.ResolveAppliedMotionTableId());
+            barber.ToggleOption1();
+            Assert.AreEqual(0x0900020Du, barber.ResolveAppliedMotionTableId());
+
+            barber.Open(new HudBarberFinishData(gk.BasePalette, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, gk.SetupID, 0u, 0u), heritageGroup: 6u, gender: 1u);
+            Assert.IsFalse(string.IsNullOrEmpty(barber.HairLabel));
+            Assert.AreNotEqual("Hair Style", barber.HairLabel);
+            Assert.AreNotEqual("Skin", barber.SkinLabel);
         }
     }
 }

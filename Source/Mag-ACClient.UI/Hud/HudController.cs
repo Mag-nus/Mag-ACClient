@@ -1080,6 +1080,7 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] barberColorArrows = new UiElement[9];
         private bool draggingBarberShade;
         private int barberRotateDir;
+        private int barberSkinDefaultY = -1;
         private UiElement[] fallbackTabs;
 
         private UiElement draggingElement;

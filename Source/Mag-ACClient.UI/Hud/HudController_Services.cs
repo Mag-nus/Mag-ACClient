@@ -362,6 +362,7 @@ namespace Mag_ACClient.UI
                 var right = spinner.FindById(BarberSpinRightId);
                 if (category == HudBarberState.CategorySkin)
                 {
+                    barberSkinDefaultY = spinner.AuthoredY;
                     if (left != null)
                         left.Visible = false;
                     if (right != null)
@@ -449,6 +450,16 @@ namespace Mag_ACClient.UI
             if (!Barber.IsOpen)
                 return;
 
+            if (barberSpinners[HudBarberState.CategoryHair] != null)
+                barberSpinners[HudBarberState.CategoryHair].Text = Barber.HairLabel;
+            if (barberSpinners[HudBarberState.CategoryEyes] != null)
+                barberSpinners[HudBarberState.CategoryEyes].Text = Barber.EyesLabel;
+            if (barberSpinners[HudBarberState.CategorySkin] != null)
+            {
+                barberSpinners[HudBarberState.CategorySkin].Text = Barber.SkinLabel;
+                if (barberSkinDefaultY >= 0)
+                    barberSpinners[HudBarberState.CategorySkin].AuthoredY = Barber.ShowNoseAndMouth ? barberSkinDefaultY : 88;
+            }
             if (barberSpinners[HudBarberState.CategoryNose] != null)
                 barberSpinners[HudBarberState.CategoryNose].Visible = Barber.ShowNoseAndMouth;
             if (barberSpinners[HudBarberState.CategoryMouth] != null)

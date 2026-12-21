@@ -34,6 +34,22 @@ namespace Mag_ACClient.UI
         public const int CategoryMouth = 3;
         public const int CategorySkin = 4;
 
+        private const uint BaldTextureId = 0x050010B7u;
+        private const uint EmpyreanMaleFloatMotionId = 0x0900020Bu;
+        private const uint EmpyreanFemaleFloatMotionId = 0x0900020Au;
+        private const uint EmpyreanMaleMotionId = 0x0900020Eu;
+        private const uint EmpyreanFemaleMotionId = 0x0900020Du;
+        private const uint UndeadMaleSkeletonPesId = 0x330012D4u;
+        private const uint UndeadMaleZombiePesId = 0x330012D3u;
+        private const uint UndeadFemaleSkeletonPesId = 0x330012D5u;
+        private const uint UndeadFemaleZombiePesId = 0x330012D6u;
+        private const uint UmbraenMaleCrownPesId = 0x33001256u;
+        private const uint UmbraenMaleNoCrownPesId = 0x330012BBu;
+        private const uint UmbraenFemaleCrownPesId = 0x33001257u;
+        private const uint UmbraenFemaleNoCrownPesId = 0x330012BAu;
+        private const uint PenumbraenMaleCrownPesId = 0x33001255u;
+        private const uint PenumbraenFemaleCrownPesId = 0x33001254u;
+
         private const uint UndeadMaleSkeleton = 0x02001A9Cu;
         private const uint UndeadMaleSkeletonNoFlame = 0x02001A9Eu;
         private const uint UndeadMaleZombie = 0x02001A9Du;
@@ -85,6 +101,66 @@ namespace Mag_ACClient.UI
             5u or 10u => "Suppress Crown",
             _ => string.Empty
         };
+
+        public string HairLabel => IsGearKnight
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_HairButton"), "Head")
+            : IsOlthoi
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_HairButton"), "Head")
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_HairStyle"), "Hair Style");
+
+        public string EyesLabel => IsGearKnight
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_EyesButton"), "Core")
+            : IsOlthoi
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_EyesButton"), "Eyes")
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Eyes"), "Eyes");
+
+        public string SkinLabel => IsGearKnight
+            ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_GearText_SkinButton"), "Armor")
+            : IsOlthoi
+                ? PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_OlthoiText_SkinButton"), "Carapace")
+                : PregameController.GetRetailString(CharGenController.ComputeRetailStringHash("ID_CharGen_Skin"), "Skin");
+
+        /// <summary>
+        /// Retail gmBarberUI (0x100005A6): Empyreans immediately switch between floating and earthbound motion tables on FinishBarber.
+        /// </summary>
+        public uint ResolveAppliedMotionTableId()
+        {
+            if (HeritageGroup != 9u)
+                return 0u;
+            var female = Gender == 2u;
+            if (Option1)
+                return female ? EmpyreanFemaleMotionId : EmpyreanMaleMotionId;
+            return female ? EmpyreanFemaleFloatMotionId : EmpyreanMaleFloatMotionId;
+        }
+
+        /// <summary>
+        /// Retail gmBarberUI (0x100005A6): Undead, Umbraen, and Penumbraen clear existing particles and play the setup's PES script on FinishBarber.
+        /// </summary>
+        public (bool DestroyParticles, uint ScriptId) ResolveAppliedParticleScript(uint appliedSetupId)
+        {
+            var female = Gender == 2u;
+            if (HeritageGroup == 11u)
+            {
+                var isZombie = appliedSetupId == UndeadMaleZombie
+                    || appliedSetupId == UndeadMaleZombieNoFlame
+                    || appliedSetupId == UndeadFemaleZombie
+                    || appliedSetupId == UndeadFemaleZombieNoFlame;
+                if (Option1)
+                    return (true, 0u);
+                return (true, isZombie
+                    ? (female ? UndeadFemaleZombiePesId : UndeadMaleZombiePesId)
+                    : (female ? UndeadFemaleSkeletonPesId : UndeadMaleSkeletonPesId));
+            }
+            if (HeritageGroup == 5u)
+                return (true, Option1
+                    ? (female ? UmbraenFemaleNoCrownPesId : UmbraenMaleNoCrownPesId)
+                    : (female ? UmbraenFemaleCrownPesId : UmbraenMaleCrownPesId));
+            if (HeritageGroup == 10u)
+                return (true, Option1
+                    ? 0u
+                    : (female ? PenumbraenFemaleCrownPesId : PenumbraenMaleCrownPesId));
+            return (false, 0u);
+        }
 
         public int ActiveColorCount => ActiveCategory switch
         {
@@ -169,7 +245,8 @@ namespace Mag_ACClient.UI
 
             Option1 = InferInitialOption1(startData, heritageGroup);
             HairIndex = FindHairIndex(startData);
-            var isBald = sexData != null && HairIndex >= 0 && HairIndex < sexData.HairStyleList.Count && sexData.HairStyleList[HairIndex].Bald;
+            var isBald = startData.HairTextureId == BaldTextureId
+                || (sexData != null && HairIndex >= 0 && HairIndex < sexData.HairStyleList.Count && sexData.HairStyleList[HairIndex].Bald);
             EyesIndex = FindEyesIndex(startData, isBald);
             NoseIndex = FindFaceIndex(sexData?.NoseStripList, startData.NoseTextureId);
             MouthIndex = FindFaceIndex(sexData?.MouthStripList, startData.MouthTextureId);
@@ -440,17 +517,20 @@ namespace Mag_ACClient.UI
             if (sexData == null || sexData.HairStyleList.Count == 0)
                 return 0;
 
+            var wantBald = startData.HairTextureId == BaldTextureId;
             if (startData.HeadObjectId != 0)
             {
                 for (var i = 0; i < sexData.HairStyleList.Count; i++)
                 {
                     var hs = sexData.HairStyleList[i];
+                    if (wantBald && !hs.Bald)
+                        continue;
                     var hasHead = false;
                     for (var p = 0; p < hs.ObjDesc.AnimPartChanges.Count; p++)
                         if (hs.ObjDesc.AnimPartChanges[p].PartID == startData.HeadObjectId)
                             hasHead = true;
                     var tex = sexData.GetHairTexture((uint)i) ?? 0u;
-                    if (hasHead && (tex == startData.HairTextureId || startData.HairTextureId == 0))
+                    if (hasHead && (tex == startData.HairTextureId || startData.HairTextureId == 0 || wantBald))
                         return i;
                 }
                 for (var i = 0; i < sexData.HairStyleList.Count; i++)
