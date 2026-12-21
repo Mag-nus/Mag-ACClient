@@ -82,6 +82,10 @@ namespace ACE.Physics.Common
         /// </summary>
         public List<PhysicsObj> ServerObjects { get; private set; } = new List<PhysicsObj>();
 
+        // The static objects with an animation or a script of their own, in a client's world. Null in a server's.
+        // Objects are only added, and from any thread: an indoor cell brings its own when it is first asked for.
+        private readonly List<PhysicsObj> animatedObjects;
+
         // the indoor cells that are loaded, by the low half of their id
         private readonly ConcurrentDictionary<uint, EnvCell> envCells = new ConcurrentDictionary<uint, EnvCell>();
         private readonly object envCellLock = new object();
@@ -98,6 +102,9 @@ namespace ACE.Physics.Common
             World = world;
             Dat = landblock;
             Id = landblock.Id;
+
+            if (!world.IsServer)
+                animatedObjects = new List<PhysicsObj>();
 
             ConstructVertices();
             ConstructPolygons();
@@ -132,6 +139,90 @@ namespace ACE.Physics.Common
 
             if (World.UseSceneFiles)
                 GetLandScenes();
+
+            if (!World.IsServer)
+                RecalcCrossCellsAround();
+        }
+
+        // retail works the static objects of every landblock it holds out again each time it takes its landblocks (LScape::grab_visible_cells).
+        // Here the landblocks around one that arrives do it: only their objects can have reached for its cells
+        private void RecalcCrossCellsAround()
+        {
+            var blockX = (int)(Id >> 24);
+            var blockY = (int)((Id >> 16) & 0xFF);
+
+            for (var x = blockX - 1; x <= blockX + 1; x++)
+            {
+                for (var y = blockY - 1; y <= blockY + 1; y++)
+                {
+                    if (x < 0 || y < 0 || x > 0xFF || y > 0xFF || x == blockX && y == blockY)
+                        continue;
+
+                    World.FindLandblock(((uint)x << 24) | ((uint)y << 16) | 0xFFFF)?.RecalcCrossCells();
+                }
+            }
+        }
+
+        // the static objects that reached for a cell that was not there: the ones the dat places outdoors and in the indoor cells that are loaded, and the scenery
+        private void RecalcCrossCells()
+        {
+            RecalcCrossCells(StaticObjects);
+            RecalcCrossCells(Scenery);
+
+            foreach (var cell in envCells.Values)
+                RecalcCrossCells(cell.StaticObjects);
+        }
+
+        private static void RecalcCrossCells(List<PhysicsObj> objects)
+        {
+            if (objects == null)
+                return;
+
+            foreach (var obj in objects)
+            {
+                if (obj.HasMissingCells)
+                    obj.CalcCrossCellsStatic();
+            }
+        }
+
+        /// <summary>
+        /// Moves the static objects of the landblock that have an animation or a script of their own on to the time of the world:
+        /// the objects the dat places outdoors and in the indoor cells that are loaded, and the scenery.<para />
+        /// The physics does not do this by itself. A client that draws calls it once a frame, after
+        /// <see cref="PhysicsWorld.UpdateObjects"/>, for each landblock it draws: an object takes a step when a thirtieth of a second
+        /// has passed since its last. In a server's world it does nothing.
+        /// </summary>
+        public void AnimateStaticObjects()
+        {
+            if (animatedObjects == null)
+                return;
+
+            for (var i = 0; ; i++)
+            {
+                PhysicsObj obj;
+
+                // the lock is not held while the object takes its step: the step tells the host of hooks
+                lock (animatedObjects)
+                {
+                    if (i >= animatedObjects.Count)
+                        return;
+
+                    obj = animatedObjects[i];
+                }
+
+                obj.AnimateStaticObject();
+            }
+        }
+
+        // retail: CPhysics::AddStaticAnimatingObject. Retail has one list for the world and takes an object off it when it is destroyed.
+        // Here a landblock keeps its own, which goes with the landblock: nothing destroys the objects of a landblock that is dropped.
+        internal void AddIfAnimated(PhysicsObj obj)
+        {
+            if (animatedObjects == null || (obj.State & (PhysicsState.HasDefaultAnim | PhysicsState.HasDefaultScript)) == 0)
+                return;
+
+            lock (animatedObjects)
+                animatedObjects.Add(obj);
         }
 
         private void ConstructVertices()
@@ -486,6 +577,7 @@ namespace ACE.Physics.Common
                 obj.AddObjToCell(cell, frame);
 
                 StaticObjects.Add(obj);
+                AddIfAnimated(obj);
             }
 
             foreach (var kvp in Info.RestrictionTables)
@@ -616,6 +708,7 @@ namespace ACE.Physics.Common
                         physicsObj.SetScaleStatic(scale);
 
                         Scenery.Add(physicsObj);
+                        AddIfAnimated(physicsObj);
                     }
                 }
             }
@@ -777,7 +870,9 @@ namespace ACE.Physics.Common
         }
 
         /// <summary>
-        /// Makes the objects that reach into this landblock's cells forget those cells. Used when the landblock is unloaded.
+        /// Makes the objects that reach into this landblock's cells forget those cells. Used when the landblock is unloaded.<para />
+        /// In a client's world the landblock's own static objects leave their cells too, those of the landblocks around included:
+        /// there they would stay behind, and the landblock that comes back would add them a second time (retail: CLandBlock::release_objs).
         /// </summary>
         public void ReleaseShadowObjs()
         {
@@ -786,6 +881,24 @@ namespace ACE.Physics.Common
 
             foreach (var cell in envCells.Values)
                 cell.ReleaseShadowObjs();
+
+            if (World.IsServer)
+                return;
+
+            RemoveShadowsFromCells(StaticObjects);
+            RemoveShadowsFromCells(Scenery);
+
+            foreach (var cell in envCells.Values)
+                RemoveShadowsFromCells(cell.StaticObjects);
+        }
+
+        private static void RemoveShadowsFromCells(List<PhysicsObj> objects)
+        {
+            if (objects == null)
+                return;
+
+            foreach (var obj in objects)
+                obj.RemoveShadowsFromCells();
         }
 
         /// <summary>
