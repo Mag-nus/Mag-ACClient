@@ -7,12 +7,11 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
-using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
-    public class Slice3AInventoryUiTests
+    public class InventoryUiTests
     {
         private static bool TryLoadRetailDats()
         {

@@ -6,7 +6,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
-using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
 {

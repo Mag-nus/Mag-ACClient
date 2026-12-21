@@ -962,6 +962,52 @@ namespace Mag_ACClient.Assets.Tests
             return region;
         }
 
+        [TestMethod]
+        public void PortalVisibility_ComputeFromOutdoorPortal_CullsSubPixelOpeningAndReusesResult()
+        {
+            var cellId = 0xA9B40100u;
+            var cells = new Dictionary<uint, IndoorCellData>
+            {
+                [cellId] = new IndoorCellData { CellId = cellId }
+            };
+            var view = Matrix4x4.CreateLookAt(Vector3.Zero, Vector3.UnitY, Vector3.UnitZ);
+            var proj = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI / 3f, 16f / 9f, 0.1f, 2000f);
+            var viewProj = view * proj;
+
+            var nearPortal = new OutdoorBuildingPortal
+            {
+                OtherCellId = cellId,
+                OtherPortalIndex = 0,
+                WorldVertices = new[]
+                {
+                    new Vector3(-1f, 10f, -1f),
+                    new Vector3(1f, 10f, -1f),
+                    new Vector3(1f, 10f, 1f),
+                    new Vector3(-1f, 10f, 1f)
+                }
+            };
+            var tinyFarPortal = new OutdoorBuildingPortal
+            {
+                OtherCellId = cellId,
+                OtherPortalIndex = 0,
+                WorldVertices = new[]
+                {
+                    new Vector3(-0.05f, 1500f, -0.05f),
+                    new Vector3(0.05f, 1500f, -0.05f),
+                    new Vector3(0.05f, 1500f, 0.05f),
+                    new Vector3(-0.05f, 1500f, 0.05f)
+                }
+            };
+
+            var reusable = new PortalVisibilityResult();
+            Assert.IsTrue(PortalVisibility.ComputeFromOutdoorPortal(cells, 0xA9B40000u, nearPortal, Vector3.Zero, in viewProj, 1280, 720, reusable, out var nearClip));
+            Assert.AreEqual(1, reusable.VisibleCells.Count);
+            Assert.IsFalse(nearClip.IsEmpty);
+
+            Assert.IsFalse(PortalVisibility.ComputeFromOutdoorPortal(cells, 0xA9B40000u, tinyFarPortal, Vector3.Zero, in viewProj, 1280, 720, reusable, out _));
+            Assert.AreEqual(0, reusable.VisibleCells.Count);
+        }
+
         private static string FindDatsFolder()
         {
             var dir = AppContext.BaseDirectory;

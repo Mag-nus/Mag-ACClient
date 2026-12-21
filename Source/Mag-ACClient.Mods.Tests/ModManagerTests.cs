@@ -5,7 +5,6 @@ using System.Runtime.Loader;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using Mag_ACClient.Mods;
 using Mag_ACClient.UI;
 
 [assembly: DoNotParallelize]

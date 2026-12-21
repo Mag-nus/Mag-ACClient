@@ -1,4 +1,3 @@
-using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -9,14 +8,15 @@ using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
-using Mag_ACClient.Assets;
-using Mag_ACClient.UI;
-
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
     public class UiTests
     {
+        [AssemblyInitialize]
+        public static void AssemblyInitialize(TestContext context) =>
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
         [TestMethod]
         public void UiAnchor_ResolvesFixedFollowCenterAndProportionalEdges()
         {
@@ -141,6 +141,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(retailLines.Any(l => l.Contains("Resistance Cleaving: Slashing/Piercing")));
             Assert.IsTrue(retailLines.Contains("Requires Void Magic 250"));
             Assert.IsTrue(retailLines.Contains("Player Killer Lite"));
+            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null));
         }
 
         [TestMethod]
@@ -291,12 +292,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(2, list.Quads.Count);
             Assert.AreEqual(45, list.Quads[1].Clip.Y);
             Assert.AreEqual(15, list.Quads[1].Clip.Height);
-        }
-
-        [TestMethod]
-        public void ItemAppraisalFormatter_DefaultsSkill43ToVoidMagicInRetail()
-        {
-            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null));
         }
 
         [TestMethod]

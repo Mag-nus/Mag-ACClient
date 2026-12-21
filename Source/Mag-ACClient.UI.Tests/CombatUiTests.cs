@@ -1,4 +1,3 @@
-using System;
 using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -6,12 +5,11 @@ using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
-using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
-    public class Slice3BCombatUiTests
+    public class CombatUiTests
     {
         private static bool TryLoadRetailDats()
         {

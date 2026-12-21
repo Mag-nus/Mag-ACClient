@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -12,8 +11,6 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.Structures;
-
-using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
 {

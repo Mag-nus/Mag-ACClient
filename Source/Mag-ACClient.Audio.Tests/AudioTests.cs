@@ -7,8 +7,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
 
-using Mag_ACClient.Audio;
-
 namespace Mag_ACClient.Audio.Tests
 {
     [TestClass]

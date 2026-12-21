@@ -3,8 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 
-using Mag_ACClient.UI;
-
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]

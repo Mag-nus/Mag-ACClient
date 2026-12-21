@@ -2,8 +2,6 @@ using System;
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using Mag_ACClient.UI;
-
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]

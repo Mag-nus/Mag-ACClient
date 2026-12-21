@@ -13,7 +13,7 @@ using Mag_ACClient.UI;
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
-    public class Slice3DExamineVendorTradeTests
+    public class ExamineVendorTradeTests
     {
         private static bool TryLoadRetailDats()
         {

@@ -8,13 +8,15 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 
-using Mag_ACClient.Physics;
-
 namespace Mag_ACClient.Physics.Tests
 {
     [TestClass]
     public class PhysicsTests
     {
+        [AssemblyInitialize]
+        public static void AssemblyInitialize(TestContext context) =>
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
         private sealed class FakeWorld : IWorldCollision
         {
             public Func<int, int, float, float, GroundSample> GroundFunc { get; set; } = (_, _, _, _) => new GroundSample { Height = 0f, Normal = Vector3.UnitZ };
@@ -491,6 +493,25 @@ namespace Mag_ACClient.Physics.Tests
             body.SyncFromWorld(0xFEFE002Au, body.Origin + new Vector3(0.0001f, 0f, 0f), body.Orientation, grounded: true);
             cam.Update(body, null, 1f / 60f);
             Assert.AreEqual(baselineLocal, cam.LocalPosition);
+        }
+
+        [TestMethod]
+        public void DatWorldCollision_EvictOutsideRadiusAndClearCaches_AreSafe()
+        {
+            var collision = new DatWorldCollision();
+            collision.EvictOutsideRadius(0xA9, 0xB4, keepRadius: 4);
+            collision.ClearCaches();
+
+            var dats = FindDatsFolder();
+            if (dats == null)
+                return;
+
+            EnsureDatsInitialized(dats);
+            var sample1 = collision.SampleGround(0xA9, 0xB4, 96f, 96f);
+            collision.EvictOutsideRadius(0x01, 0x01, keepRadius: 2);
+            var sample2 = collision.SampleGround(0xA9, 0xB4, 96f, 96f);
+            Assert.AreEqual(sample1.Height, sample2.Height, 1e-4f);
+            collision.ClearCaches();
         }
 
         private static string FindDatsFolder()
