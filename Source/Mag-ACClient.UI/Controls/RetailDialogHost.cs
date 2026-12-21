@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace Mag_ACClient.UI
 {

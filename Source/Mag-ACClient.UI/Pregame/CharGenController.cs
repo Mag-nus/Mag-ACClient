@@ -138,7 +138,6 @@ namespace Mag_ACClient.UI
         private const uint SkillsCreditsId = 0x100003F9u;
         private const uint SkillsInfoTitleId = 0x100003FBu;
         private const uint SkillsInfoBodyId = 0x100003FCu;
-        private const uint SkillsDescId = 0x100003FDu;
 
         private const uint SkillRowIconImg = 0x06004D3Du;
         private const uint SkillHeaderBgImg = 0x06004D0Bu;
@@ -255,7 +254,6 @@ namespace Mag_ACClient.UI
         private UiElement skillsCreditsValEl;
         private UiElement skillsInfoTitleEl;
         private UiElement skillsInfoBodyEl;
-        private UiElement skillsDescEl;
         private UiElement appFemaleBtnEl;
         private UiElement appMaleBtnEl;
         private UiElement appFaceTabEl;

@@ -2,18 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Numerics;
 
-using Silk.NET.Core;
 using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
-using Silk.NET.Windowing;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
-using Mag_ACClient.Audio;
 using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 

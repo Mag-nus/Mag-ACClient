@@ -9,10 +9,7 @@ using ACE.Entity.Enum;
 using ACE.Physics.Common;
 
 using AceEnvCell = ACE.Physics.Common.EnvCell;
-using AcePolygon = ACE.Physics.Common.Polygon;
 using AceSphere = ACE.Physics.Common.Sphere;
-using AceWaterType = ACE.Physics.Common.WaterType;
-using DatEnvCell = ACE.DatLoader.FileTypes.EnvCell;
 
 namespace Mag_ACClient.Physics
 {

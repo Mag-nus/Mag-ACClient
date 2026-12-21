@@ -103,7 +103,6 @@ namespace Mag_ACClient.UI
         private const uint CreditsPictureFieldId = 0x10000393u;
         private const uint CreditsTextElemPropId = 0x10000002u;
         private const uint CreditsTableDidPropId = 0x10000003u;
-        private const uint CreditsSpeedPropId = 0x10000004u;
         private const uint CreditsPicturesPropId = 0x10000005u;
 
         private static readonly string[] CreditsIntroHeader =

@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Numerics;
-using Silk.NET.OpenGL;
 
 using Mag_ACClient.Assets;
 

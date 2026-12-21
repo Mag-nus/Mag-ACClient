@@ -1,12 +1,7 @@
 using System;
-using System.Collections.Generic;
 using System.Globalization;
-using System.Numerics;
-using System.Text;
 
 using ACE.Entity.Enum;
-using ACE.Entity.Enum.Properties;
-using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI
 {

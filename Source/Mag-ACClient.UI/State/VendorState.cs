@@ -1,15 +1,7 @@
 using System;
-using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
-using System.Text;
 
-using ACE.DatLoader;
-using ACE.DatLoader.Entity;
-using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
-using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI

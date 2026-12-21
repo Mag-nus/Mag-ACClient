@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
-using System.Text;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -135,7 +134,6 @@ namespace Mag_ACClient.UI
         private const uint TradePartnerIndicatorId = 0x1000007Fu;
         private const uint TradePartnerTotalId = 0x10000080u;
         private const uint TradePartnerListId = 0x10000081u;
-        private const uint TradeSelfNameId = 0x10000085u;
         private const uint TradeAcceptButtonId = 0x10000086u;
         private const uint TradeSelfTotalId = 0x10000087u;
         private const uint TradeSelfListId = 0x10000088u;
@@ -278,7 +276,6 @@ namespace Mag_ACClient.UI
         {
             "Scarabs", "Herbs", "Gems", "Alchemical", "Talismans", "Tapers", "Peas"
         };
-        private const uint SpellcastingPanelId = 0x100000A2u;
         private const uint SpellcastingBackgroundId = 0x100000A0u;
         private const uint SpellcastingCaptionId = 0x1000048Bu;
         private const uint SpellcastingCastBtnId = 0x100000B2u;
@@ -466,11 +463,9 @@ namespace Mag_ACClient.UI
         private const uint MapPlayerIconId = 0x100001EDu;
         private const uint MapHouseIconId = 0x100001EEu;
         private const uint MapCoordsLabelId = 0x100001EFu;
-        private const uint QuestContractsTabId = 0x100005D3u;
         private const uint QuestContractsPageId = 0x100005D4u;
         private const uint QuestJournalTabId = 0x10000560u;
         private const uint QuestJournalPageId = 0x10000563u;
-        private const uint QuestPageListTabId = 0x10000561u;
         private const uint QuestPageListPageId = 0x10000564u;
         private const uint ContractSortNameBtnId = 0x100005CEu;
         private const uint ContractSortStatusBtnId = 0x100005D6u;
@@ -696,9 +691,6 @@ namespace Mag_ACClient.UI
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
-        private UiElement hpMeter;
-        private UiElement stamMeter;
-        private UiElement manaMeter;
         private UiElement hpFill;
         private UiElement stamFill;
         private UiElement manaFill;
@@ -783,7 +775,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
         private UiElement spellComponentListEl;
 
-        private UiElement spellcastingPanelEl;
         private UiElement spellcastingBackgroundEl;
         private UiElement spellcastingCaptionEl;
         private UiElement spellcastingCastBtn;
@@ -1441,9 +1432,6 @@ namespace Mag_ACClient.UI
                 vitals.ApplyFloatyLockState(LockUi);
 
                 HideById(vitals, VitalsOrnamentId);
-                hpMeter = vitals.FindById(HpMeterId);
-                stamMeter = vitals.FindById(StamMeterId);
-                manaMeter = vitals.FindById(ManaMeterId);
                 hpFill = BindMeter(vitals, HpMeterId);
                 stamFill = BindMeter(vitals, StamMeterId);
                 manaFill = BindMeter(vitals, ManaMeterId);
@@ -1956,7 +1944,6 @@ namespace Mag_ACClient.UI
                 if (spellcastingPage != null)
                 {
                     spellcastingPage.Visible = false;
-                    spellcastingPanelEl = spellcastingPage.FindById(SpellcastingPanelId) ?? spellcastingPage;
                     spellcastingBackgroundEl = spellcastingPage.FindById(SpellcastingBackgroundId) ?? comb.FindById(SpellcastingBackgroundId);
                     spellcastingCaptionEl = spellcastingPage.FindById(SpellcastingCaptionId) ?? comb.FindById(SpellcastingCaptionId);
                     spellcastingCastBtn = spellcastingPage.FindById(SpellcastingCastBtnId) ?? comb.FindById(SpellcastingCastBtnId);

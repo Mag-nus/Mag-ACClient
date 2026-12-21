@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 
-using Mag_ACClient.Assets;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient

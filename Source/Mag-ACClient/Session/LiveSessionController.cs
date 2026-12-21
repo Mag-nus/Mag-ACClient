@@ -2,27 +2,22 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 
-using ACE.Common;
 using ACE.DatLoader;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Client;
 using ACE.Networking.Common.Messages;
-using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.GameEvents;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
-using Mag_ACClient.Audio;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;

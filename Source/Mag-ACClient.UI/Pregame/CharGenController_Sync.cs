@@ -3,12 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 
-using ACE.DatLoader;
-using ACE.DatLoader.Entity;
-using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
-using ACE.Entity.Enum.Properties;
-using ACE.Networking.Common.Messages.Structures;
 
 using Mag_ACClient.Assets;
 
@@ -119,7 +114,6 @@ namespace Mag_ACClient.UI
                 skillsCreditsValEl = sPair.Page.FindById(SkillsCreditsId)?.FindById(ProfStatValueId);
                 skillsInfoTitleEl = sPair.Page.FindById(SkillsInfoTitleId);
                 skillsInfoBodyEl = sPair.Page.FindById(SkillsInfoBodyId);
-                skillsDescEl = sPair.Page.FindById(SkillsDescId);
                 if (skillsListEl != null)
                 {
                     skillsListEl.ClipChildren = true;

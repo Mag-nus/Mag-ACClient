@@ -1,5 +1,3 @@
-using System;
-
 namespace Mag_ACClient.Physics
 {
     /// <summary>

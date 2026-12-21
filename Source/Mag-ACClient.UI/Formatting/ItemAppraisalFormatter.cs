@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Linq;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;

@@ -1,5 +1,3 @@
-using System;
-
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 
