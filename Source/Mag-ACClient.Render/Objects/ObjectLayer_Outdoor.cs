@@ -380,7 +380,10 @@ namespace Mag_ACClient.Render
                             continue;
                     }
 
-                    translucentDynamicScratch.Add((obj, pos, Vector3.DistanceSquared(pos, eye)));
+                    var sortPos = meta.SortCenter != Vector3.Zero
+                        ? pos + Vector3.Transform(meta.SortCenter * obj.Scale, obj.WorldOrientation)
+                        : pos;
+                    translucentDynamicScratch.Add((obj, pos, Vector3.DistanceSquared(sortPos, eye)));
                 }
                 if (translucentDynamicScratch.Count == 0)
                     return;

@@ -277,7 +277,10 @@ void main()
         }
 
         private readonly Dictionary<uint, List<Draw>> sharedGfxDraws = new Dictionary<uint, List<Draw>>();
-        private readonly Dictionary<uint, (float BoundRadius, bool HasOpaque, bool HasTranslucent)> sharedGfxMeta = new Dictionary<uint, (float, bool, bool)>();
+        public float DegradeDistance { get; set; } = 50f;
+        public float DegradeBias { get; set; } = 1f;
+
+        private readonly Dictionary<uint, (float BoundRadius, bool HasOpaque, bool HasTranslucent, Vector3 SortCenter)> sharedGfxMeta = new Dictionary<uint, (float, bool, bool, Vector3)>();
         private readonly Dictionary<int, BuildingPortalGroup> visibleBuildingsScratch = new Dictionary<int, BuildingPortalGroup>();
         private readonly Stack<BuildingPortalGroup> buildingGroupPool = new Stack<BuildingPortalGroup>();
         private readonly Dictionary<uint, ScreenRect> cellRectsScratch = new Dictionary<uint, ScreenRect>();
@@ -488,9 +491,16 @@ void main()
                     }
                 }
                 sharedGfxDraws[band.GfxId] = list;
-                sharedGfxMeta[band.GfxId] = (maxRadius, hasOpaque, hasTranslucent);
+                sharedGfxMeta[band.GfxId] = (maxRadius, hasOpaque, hasTranslucent, ReadGfxSortCenter(band.GfxId));
             }
             return bands;
+        }
+
+        private static Vector3 ReadGfxSortCenter(uint gfxId)
+        {
+            if (gfxId != 0 && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(gfxId))
+                return ACE.DatLoader.DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.GfxObj>(gfxId)?.SortCenter ?? Vector3.Zero;
+            return Vector3.Zero;
         }
         public int ZeroRefTextureCount
         {
@@ -794,10 +804,10 @@ void main()
         }
 
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
-        private static (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 renderOrigin, Vector3 eye, float scaleZ, bool indoor, Vector3 cellOriginOffset = default)
+        private (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 renderOrigin, Vector3 eye, float scaleZ, bool indoor, Vector3 cellOriginOffset = default)
         {
-            const float DegradeDistance = 50f;
-            const float Bias = 1f;
+            var degradeDistance = DegradeDistance;
+            var bias = DegradeBias;
 
             // Retail viewer_heading points away from the viewer (obj - eye) so billboard front faces (-Y) face the camera.
             var fromEye = renderOrigin - eye;
@@ -805,13 +815,13 @@ void main()
             var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
             if (!indoor)
             {
-                // Outdoors past 50 m, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
+                // Outdoors past DegradeDistance, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
                 var worldLocalX = renderOrigin.X + cellOriginOffset.X;
                 var worldLocalY = renderOrigin.Y + cellOriginOffset.Y;
                 var dx = MathF.Floor(worldLocalX / 24f) * 24f + 12f - (eye.X + cellOriginOffset.X);
                 var dy = MathF.Floor(worldLocalY / 24f) * 24f + 12f - (eye.Y + cellOriginOffset.Y);
                 var d2d = MathF.Sqrt(dx * dx + dy * dy);
-                if (d2d > DegradeDistance)
+                if (d2d > degradeDistance)
                 {
                     rawDist = d2d;
                     target = new Vector3(dx / d2d, dy / d2d, 0f);
@@ -819,7 +829,7 @@ void main()
             }
 
             var scaledDist = scaleZ > 0.001f ? rawDist / scaleZ : rawDist;
-            var d = MathF.Abs(scaledDist) - DegradeDistance;
+            var d = MathF.Abs(scaledDist) - degradeDistance;
             if (d < 0f)
                 d = 0f;
 
@@ -827,7 +837,7 @@ void main()
             for (var i = 0; i < bands.Length; i++)
             {
                 var b = bands[i];
-                var threshold = Bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * Bias : b.IdealDist - (b.IdealDist - b.MaxDist) * Bias;
+                var threshold = bias < 0f ? b.IdealDist + (b.IdealDist - b.MinDist) * bias : b.IdealDist - (b.IdealDist - b.MaxDist) * bias;
                 if (d < threshold)
                 {
                     band = b;

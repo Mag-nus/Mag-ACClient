@@ -249,12 +249,12 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        public void Update(double dt)
+        public void Update(double dt, Vector3? viewerOrigin = null, bool drawParticles = true)
         {
             if (ClickFlashRemaining > 0.0)
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             Sequencer.Update(dt);
-            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose);
+            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles);
             foreach (var child in Children)
             {
                 var (childOrigin, childRot) = GetChildWorldTransform(child.Location, WorldOrigin, WorldOrientation, Scale);
@@ -262,7 +262,7 @@ namespace Mag_ACClient.Assets
                 child.Child.WorldOrientation = childRot;
                 child.Child.Indoor = Indoor;
                 child.Child.CellId = CellId;
-                child.Child.Update(dt);
+                child.Child.Update(dt, viewerOrigin, drawParticles);
             }
         }
 

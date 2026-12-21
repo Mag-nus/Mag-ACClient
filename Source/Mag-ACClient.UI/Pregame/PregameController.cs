@@ -17,7 +17,8 @@ namespace Mag_ACClient.UI
     {
         Login = 0,
         CharacterSelect = 1,
-        Disconnected = 2
+        Disconnected = 2,
+        Intro = 3
     }
 
     public enum DataPatchPhase
@@ -43,6 +44,7 @@ namespace Mag_ACClient.UI
     public sealed class PregameController : IUiScreen
     {
         public const uint LayoutLogin = 0x21000000u;
+        public const uint LayoutIntro = 0x21000001u;
         public const uint LayoutDisconnected = 0x21000002u;
         public const uint LayoutCredits = 0x21000003u;
         public const uint LayoutCharSelect = 0x21000004u;
@@ -78,6 +80,8 @@ namespace Mag_ACClient.UI
         private const uint LoginPatchMeterId = 0x1000041Fu;
         private const uint LoginConnectTextId = 0x10000420u;
         private const uint LoginPatchTextId = 0x10000421u;
+        private const uint IntroRootId = 0x10000419u;
+        private const uint IntroStatesPropId = 0x10000047u;
 
         private const uint DisconnectedRootId = 0x10000416u;
         private const uint DisconnectedTextId = 0x10000417u;
@@ -123,6 +127,7 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<CharacterSlotInfo> sortedCharacters = new List<CharacterSlotInfo>();
         private readonly List<UiElement> interactiveButtons = new List<UiElement>();
+        private readonly Queue<uint> introStates = new Queue<uint>();
         private readonly RetailDialogHost dialog;
         private UiElement root;
         private int designWidth = 800;
@@ -200,7 +205,10 @@ namespace Mag_ACClient.UI
         public Action<CharacterSlotInfo> RestoreCharacterRequested { get; set; }
         public Action ExitRequested { get; set; }
         public Action ReconnectRequested { get; set; }
+        public Action IntroCompleted { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
+        public int RemainingIntroFrames => introStates.Count;
+        public bool IntroDone { get; private set; }
 
         public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true)
         {
@@ -215,6 +223,7 @@ namespace Mag_ACClient.UI
             {
                 PregameScreenMode.CharacterSelect => (LayoutCharSelect, CharSelectRootId),
                 PregameScreenMode.Disconnected => (LayoutDisconnected, DisconnectedRootId),
+                PregameScreenMode.Intro => (LayoutIntro, IntroRootId),
                 _ => (LayoutLogin, LoginRootId)
             };
 
@@ -345,6 +354,13 @@ namespace Mag_ACClient.UI
         private void BindRetailElements()
         {
             interactiveButtons.Clear();
+            if (Mode == PregameScreenMode.Intro)
+            {
+                LoadIntroStates();
+                AdvanceIntroFrame();
+                return;
+            }
+
             if (Mode == PregameScreenMode.Disconnected)
             {
                 statusTextEl = root.FindById(DisconnectedTextId) ?? root.FindById(LoginConnectTextId);
@@ -713,6 +729,57 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        public void AdvanceIntroFrame()
+        {
+            if (Mode != PregameScreenMode.Intro || IntroDone)
+                return;
+
+            if (introStates.Count > 0)
+            {
+                var nextState = introStates.Dequeue();
+                if (root != null && root.HasState(nextState))
+                    root.SetState(nextState);
+                return;
+            }
+
+            SkipIntro();
+        }
+
+        public void SkipIntro()
+        {
+            if (Mode != PregameScreenMode.Intro || IntroDone)
+                return;
+
+            introStates.Clear();
+            IntroDone = true;
+            IntroCompleted?.Invoke();
+        }
+
+        private void LoadIntroStates()
+        {
+            introStates.Clear();
+            if (DatManager.LanguageDat == null || !DatManager.LanguageDat.AllFiles.ContainsKey(LayoutIntro))
+                return;
+
+            var layout = DatManager.LanguageDat.ReadFromDat<LayoutDesc>(LayoutIntro);
+            if (layout == null || !TryFindDesc(layout, IntroRootId, out var desc))
+                return;
+
+            if (TryFindProperty(desc, layout, IntroStatesPropId, out var prop)
+                && prop.PropertyType == BasePropertyType.Array && prop.ValueArray != null)
+            {
+                foreach (var item in prop.ValueArray)
+                    if (item.ValueEnum != 0)
+                        introStates.Enqueue(item.ValueEnum);
+                    else if (item.ValueInt != 0)
+                        introStates.Enqueue((uint)item.ValueInt);
+            }
+            if (introStates.Count == 0)
+                foreach (var stId in desc.States.Keys)
+                    if (stId != 0)
+                        introStates.Enqueue(stId);
+        }
+
         public void RequestExitConfirmation()
         {
             if (HasActiveModal)
@@ -1034,6 +1101,12 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            if (Mode == PregameScreenMode.Intro)
+            {
+                AdvanceIntroFrame();
+                return true;
+            }
+
             if (Mode == PregameScreenMode.Disconnected && ReconnectRequested != null && reconnectBtnRect.Contains(x, y))
             {
                 ReconnectRequested.Invoke();
@@ -1149,6 +1222,14 @@ namespace Mag_ACClient.UI
                     ExitRequested?.Invoke();
                     return true;
                 }
+            }
+            else if (Mode == PregameScreenMode.Intro)
+            {
+                if (c == '\x1B')
+                    SkipIntro();
+                else
+                    AdvanceIntroFrame();
+                return true;
             }
             else if (Mode == PregameScreenMode.Login && c == '\x1B')
             {

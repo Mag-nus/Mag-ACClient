@@ -113,6 +113,9 @@ namespace Mag_ACClient.Render
         public void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null) =>
             viewer.UpdateSky(dayGroup, timeOfDay, lightingTimeOfDay);
 
+        public void SetSkyOverride(SkyOverrideState ov) =>
+            viewer.SetSkyOverride(ov);
+
         public void SetWeatherEnabled(bool enabled) =>
             viewer.SetWeatherEnabled(enabled);
 

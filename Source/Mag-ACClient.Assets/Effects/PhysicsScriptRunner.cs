@@ -97,7 +97,9 @@ namespace Mag_ACClient.Assets
             Quaternion parentOrientation,
             bool indoor = false,
             uint cellId = 0,
-            Func<int, (Vector3 Origin, Quaternion Orientation)?> getPartPose = null)
+            Func<int, (Vector3 Origin, Quaternion Orientation)?> getPartPose = null,
+            Vector3? viewerOrigin = null,
+            bool drawParticles = true)
         {
             if (dt > 0.0)
             {
@@ -134,7 +136,10 @@ namespace Mag_ACClient.Assets
                     emitOrigin = partOrigin;
                     emitRot = partRot;
                 }
-                emitter.Update(dt, emitOrigin, emitRot);
+                var shouldDraw = drawParticles
+                    && (!viewerOrigin.HasValue || emitter.DegradeDistance <= 0f
+                        || Vector3.DistanceSquared(viewerOrigin.Value, emitOrigin) <= emitter.DegradeDistance * emitter.DegradeDistance);
+                emitter.Update(dt, emitOrigin, emitRot, shouldDraw);
                 if (emitter.IsFinished)
                     emitters.RemoveAt(i);
             }

@@ -263,6 +263,47 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void SkyState_OverrideLerpAndGameTimeCalendarMatchRetail()
+        {
+            var ov = SkyOverrideState.FromEnvironChange(1); // RedFog
+            Assert.IsTrue(ov.HasValue && ov.Value.Enabled);
+            var state = ov.Value;
+            Assert.IsTrue(state.Advance(1.25f, 0.1f)); // 12.5 ticks * 0.04 = 0.5
+            Assert.AreEqual(0.5f, state.Transition, 1e-4f);
+
+            var sky = new SkyState
+            {
+                AmbientLevel = 1.0f,
+                AmbientColor = Vector3.One,
+                FogStart = 100f,
+                FogEnd = 250f,
+                FogColor = Vector3.One,
+                FogEnabled = false
+            };
+            sky.ApplyOverride(in state);
+            Assert.IsTrue(sky.FogEnabled);
+            Assert.AreEqual(0.7f, sky.AmbientLevel, 1e-4f);
+            Assert.AreEqual(50f, sky.FogStart, 1e-4f);
+            Assert.AreEqual(150f, sky.FogEnd, 1e-4f);
+
+            var bf2 = SkyOverrideState.FromEnvironChange(6);
+            Assert.IsTrue(bf2.HasValue && bf2.Value.RadarBlank);
+            Assert.IsNull(SkyOverrideState.FromEnvironChange(105));
+
+            var dats = FindDatsFolder();
+            if (dats != null)
+            {
+                if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                    DatManager.Initialize(dats, true);
+                var dtInfo = SkyState.FormatGameDateTime(DatManager.PortalDat.RegionDesc, 0.0);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(dtInfo.DateString));
+                Assert.IsFalse(string.IsNullOrWhiteSpace(dtInfo.TimeString));
+                Assert.IsFalse(string.IsNullOrWhiteSpace(dtInfo.SeasonName));
+                Assert.IsTrue(dtInfo.Year > 0 && dtInfo.DayOfSeason >= 1);
+            }
+        }
+
+        [TestMethod]
         public void PortalVisibility_ComputeFromEntryRespectsAllowedStabCells()
         {
             const uint Block = 0xA9B40000u;

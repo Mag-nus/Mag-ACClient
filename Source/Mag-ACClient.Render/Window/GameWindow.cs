@@ -120,6 +120,8 @@ void main()
         private IndoorScene viewerIndoorScene;
         private PortalVisibilityResult lastIndoorVisibility;
         private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
+        private SkyOverrideState skyOverride;
+        private float? lastSkyLightingTime;
         private Vector2D<int>? pendingClientSize;
         private int pendingResizeRetries;
         private bool inPortalSpace;

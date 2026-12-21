@@ -14,15 +14,40 @@ namespace Mag_ACClient.Render
         {
             options.SkyGroup = dayGroup;
             options.SkyTime = timeOfDay;
+            lastSkyLightingTime = lightingTimeOfDay;
             if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
                 return;
 
             options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
+            if (skyOverride.Enabled)
+                options.Sky.ApplyOverride(in skyOverride);
             if (!indoorOnly && (!options.Sky.FogEnabled || options.Sky.FogEnd > 0f))
                 retainedIndoorFog = options.Sky;
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
                 RebuildSkyObjects(dayGroup, timeOfDay);
             UpdateClearColor();
+        }
+
+        internal void SetSkyOverride(SkyOverrideState ov)
+        {
+            skyOverride = ov;
+            if (options.SkyGroup.HasValue)
+                UpdateSky(options.SkyGroup.Value, options.SkyTime, lastSkyLightingTime);
+            else if (skyOverride.Enabled && options.Sky != null)
+            {
+                options.Sky.ApplyOverride(in skyOverride);
+                UpdateClearColor();
+            }
+        }
+
+        private void AdvanceSkyOverride(float deltaSeconds)
+        {
+            if (!skyOverride.Enabled)
+                return;
+
+            var tickSize = (float)(ACE.DatLoader.DatManager.PortalDat?.RegionDesc?.SkyInfo?.TickSize ?? 0.1);
+            if (skyOverride.Advance(deltaSeconds, tickSize > 0.001f ? tickSize : 0.1f) && options.SkyGroup.HasValue)
+                UpdateSky(options.SkyGroup.Value, options.SkyTime, lastSkyLightingTime);
         }
 
         internal void SetWeatherEnabled(bool enabled)

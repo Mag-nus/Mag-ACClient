@@ -169,15 +169,17 @@ namespace Mag_ACClient.Render
                 previewBackground?.Update(deltaTime);
             }
             objectLayer?.Update((float)deltaTime);
+            AdvanceSkyOverride((float)deltaTime);
+            var drawParticles = !options.SkipWorldRender;
             foreach (var animated in options.AnimatedObjects)
-                animated.Update(deltaTime);
+                animated.Update(deltaTime, position, drawParticles);
             for (var i = 0; i < combinedStaticAnimated.Count; i++)
-                combinedStaticAnimated[i].Update(deltaTime);
+                combinedStaticAnimated[i].Update(deltaTime, position, drawParticles);
             foreach (var list in blockScripts.Values)
                 foreach (var (runner, placement) in list)
-                    runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+                    runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
             foreach (var (runner, placement) in indoorScripts)
-                runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
+                runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
             if (viewerIndoorScene == null && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
@@ -195,7 +197,7 @@ namespace Mag_ACClient.Render
                 var (runner, getOrigin, getRot, indoor, getCellId) = options.ScriptRunners[i];
                 var cellId = getCellId != null ? getCellId() : 0u;
                 var isIndoor = cellId != 0 ? DatWorldCollision.IsIndoor(cellId) : indoor;
-                runner.Update(deltaTime, getOrigin(), getRot(), isIndoor, cellId);
+                runner.Update(deltaTime, getOrigin(), getRot(), isIndoor, cellId, viewerOrigin: position, drawParticles: drawParticles);
                 if (options.OnHostUpdate != null && !runner.IsActive)
                     options.ScriptRunners.RemoveAt(i);
             }

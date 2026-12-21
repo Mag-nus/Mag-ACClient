@@ -6,6 +6,53 @@ using ACE.DatLoader.FileTypes;
 namespace Mag_ACClient.Assets
 {
     /// <summary>
+    /// Retail <c>LScape::m_override_*</c> state driven by <c>CPlayerSystem::Handle_Admin__Environs</c> (PlayerSystem.c:728-855)
+    /// and blended per tick in <c>LScape::UseTime</c> (LScape.c:969-1035).
+    /// </summary>
+    public struct SkyOverrideState
+    {
+        public bool Enabled;
+        public float Transition;
+        public float AmbientLevel;
+        public uint AmbientColor;
+        public float FogMin;
+        public float FogMax;
+        public uint FogColor;
+        public bool RadarBlank;
+
+        /// <summary>
+        /// Maps a retail <c>EnvironChangeType</c> integer to its exact <c>LScape</c> override state, or null for sound-only codes (101..124).
+        /// </summary>
+        public static SkyOverrideState? FromEnvironChange(int environOption) => environOption switch
+        {
+            0 => new SkyOverrideState { Enabled = false },
+            1 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.4f, AmbientColor = 0x64960000u, FogMin = 0f, FogMax = 50f, FogColor = 0x64960000u },
+            2 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.3f, AmbientColor = 0x64320096u, FogMin = 0f, FogMax = 50f, FogColor = 0x64320096u },
+            3 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.4f, AmbientColor = 0x64646464u, FogMin = 0f, FogMax = 30f, FogColor = 0x64646464u },
+            4 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.3f, AmbientColor = 0x641E6400u, FogMin = 0f, FogMax = 50f, FogColor = 0x641E6400u },
+            5 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.8f, AmbientColor = 0x64969696u, FogMin = 0f, FogMax = 40f, FogColor = 0x64000000u },
+            6 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.8f, AmbientColor = 0x64969696u, FogMin = 0f, FogMax = 40f, FogColor = 0x64000000u, RadarBlank = true },
+            9999 => new SkyOverrideState { Enabled = true, AmbientLevel = 0.4f, AmbientColor = 0x32646464u, FogMin = 0f, FogMax = 30f, FogColor = 0x64646464u },
+            _ => null
+        };
+
+        /// <summary>
+        /// Advances retail <c>m_override_transition</c> (+0.04 per <c>SkyDesc.TickSize</c>, clamped to [0, 1]).
+        /// </summary>
+        public bool Advance(float deltaSeconds, float tickSize = 0.1f)
+        {
+            if (!Enabled || Transition >= 1f || deltaSeconds <= 0f)
+                return false;
+
+            var step = 0.04f * (deltaSeconds / MathF.Max(0.01f, tickSize));
+            Transition = MathF.Min(1f, Transition + step);
+            return true;
+        }
+    }
+
+    public readonly record struct GameDateTimeInfo(string DateString, string TimeString, string SeasonName, int Year, int DayOfSeason);
+
+    /// <summary>
     /// The lighting and fog of one moment of one day group of the region's sky, as the retail client computes them: the two bracketing
     /// times of day are blended, and the sun is a vector whose length is its brightness.
     /// </summary>
@@ -69,6 +116,87 @@ namespace Mag_ACClient.Assets
             var dayGroup = (int)(((ulong)hash * (ulong)groupCount) >> 32);
             return (dayGroup, phase);
         }
+
+        /// <summary>
+        /// Retail <c>GameTime::CalcDayBegin</c> + <c>CalcTimeOfDay</c> + <c>GetDateTimeString</c> (GameTime.c:59-195):
+        /// formats Dereth's calendar date (<c>"Season Day, Year YearSpec"</c>) and time-of-day label.
+        /// </summary>
+        public static GameDateTimeInfo FormatGameDateTime(RegionDesc region, double gameTime)
+        {
+            var gt = region?.GameTime;
+            if (gt == null || gt.DayLength <= 0f || gt.DaysPerYear <= 0)
+                return new GameDateTimeInfo(string.Empty, string.Empty, string.Empty, 0, 1);
+
+            var yearLength = (double)gt.DayLength * gt.DaysPerYear;
+            var totalTime = gameTime + gt.ZeroTimeOfYear;
+            var yearOffset = (long)Math.Floor(totalTime / yearLength);
+            var offsetInYear = totalTime - yearOffset * yearLength;
+            var year = (int)gt.ZeroYear + (int)yearOffset;
+            var dayOfYear = (int)Math.Floor(offsetInYear / gt.DayLength);
+            var dayPhase = (float)((offsetInYear - dayOfYear * (double)gt.DayLength) / gt.DayLength);
+
+            var seasonIdx = 0;
+            if (gt.Seasons != null && gt.Seasons.Count > 1)
+                for (var i = 1; i < gt.Seasons.Count; i++)
+                {
+                    if (dayOfYear < gt.Seasons[i].StartDate)
+                        break;
+                    seasonIdx = i;
+                }
+
+            var seasonName = gt.Seasons != null && seasonIdx < gt.Seasons.Count ? (gt.Seasons[seasonIdx].Name ?? string.Empty) : string.Empty;
+            var seasonBegin = gt.Seasons != null && seasonIdx < gt.Seasons.Count ? (int)gt.Seasons[seasonIdx].StartDate : 0;
+            var dayOfSeason = dayOfYear - seasonBegin + 1;
+
+            var todIdx = 0;
+            if (gt.TimesOfDay != null && gt.TimesOfDay.Count > 1)
+                for (var i = 1; i < gt.TimesOfDay.Count; i++)
+                {
+                    if (dayPhase < gt.TimesOfDay[i].Start)
+                        break;
+                    todIdx = i;
+                }
+
+            var timeStr = gt.TimesOfDay != null && todIdx < gt.TimesOfDay.Count ? (gt.TimesOfDay[todIdx].Name ?? string.Empty) : string.Empty;
+            var yearSpec = gt.YearSpec ?? string.Empty;
+            var dateStr = string.IsNullOrEmpty(yearSpec)
+                ? $"{seasonName} {dayOfSeason}, {year}"
+                : $"{seasonName} {dayOfSeason}, {year} {yearSpec}";
+            return new GameDateTimeInfo(dateStr, timeStr, seasonName, year, dayOfSeason);
+        }
+
+        /// <summary>
+        /// Applies retail <c>LScape::m_override_enabled</c> ambient and fog interpolation (LScape.c:969-1035).
+        /// </summary>
+        public void ApplyOverride(in SkyOverrideState ov)
+        {
+            if (!ov.Enabled)
+                return;
+
+            var t = Math.Clamp(ov.Transition, 0f, 1f);
+            var ovAmb = ColorToVec3(ov.AmbientColor);
+            var ovFog = ColorToVec3(ov.FogColor);
+            if (t >= 1f)
+            {
+                AmbientLevel = ov.AmbientLevel;
+                AmbientColor = ovAmb;
+                FogStart = ov.FogMin;
+                FogEnd = ov.FogMax;
+                FogColor = ovFog;
+                FogEnabled = true;
+                return;
+            }
+
+            AmbientLevel = AmbientLevel - (AmbientLevel - ov.AmbientLevel) * t;
+            AmbientColor = Vector3.Lerp(AmbientColor, ovAmb, t);
+            FogStart = FogStart - (FogStart - ov.FogMin) * t;
+            FogEnd = FogEnd - (FogEnd - ov.FogMax) * t;
+            FogColor = Vector3.Lerp(FogColor, ovFog, t);
+            FogEnabled = true;
+        }
+
+        private static Vector3 ColorToVec3(uint argb) =>
+            new Vector3(((argb >> 16) & 0xFF) / 255f, ((argb >> 8) & 0xFF) / 255f, (argb & 0xFF) / 255f);
 
         /// <summary>
         /// Retail DayGroup::GetTimeOfDay (0x501530): picks the last key at or before timeOfDay (first interval before times[0], last key wraps to times[0] at 1.0).

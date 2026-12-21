@@ -100,10 +100,13 @@ namespace Mag_ACClient
                     case GameMessageOpcode.AdminEnvirons:
                         if (msg.TryRead(out GameMessageAdminEnvirons env))
                         {
-                            if (env.Change == EnvironChangeType.BlackFog2 && hud != null)
-                                hud.RadarBlank = true;
-                            else if (env.Change == EnvironChangeType.Clear && hud != null)
-                                hud.RadarBlank = false;
+                            var environOv = SkyOverrideState.FromEnvironChange((int)env.Change);
+                            if (environOv.HasValue)
+                            {
+                                ctx.SetSkyOverride(environOv.Value);
+                                if (hud != null)
+                                    hud.RadarBlank = environOv.Value.RadarBlank;
+                            }
                             ctx.PlayEnvironSound((int)env.Change);
                         }
                         break;

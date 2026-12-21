@@ -253,6 +253,10 @@ namespace Mag_ACClient.UI.Tests
             login.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("Looking for data to patch...", patchText.Text);
 
+            login.SetPatchState(DataPatchPhase.Queued, queuePosition: 7);
+            login.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsTrue(patchText.Text.Contains("7", StringComparison.Ordinal), $"Expected queue position 7 in '{patchText.Text}'.");
+
             login.SetPatchState(DataPatchPhase.Progress, completedBytes: 512 * 1024, totalBytes: 1024 * 1024);
             login.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("50% of 1024K complete...", patchText.Text);
@@ -260,6 +264,17 @@ namespace Mag_ACClient.UI.Tests
             login.SetPatchState(DataPatchPhase.Done);
             login.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("Patching Done!", patchText.Text);
+
+            // Retail gmIntroUI splash mode advances through states and completes on Escape.
+            var intro = new PregameController(PregameScreenMode.Intro, loadRetailLayouts: true);
+            var introFinished = false;
+            intro.IntroCompleted = () => introFinished = true;
+            if (!intro.IntroDone)
+            {
+                intro.HandleChar('\x1B');
+                Assert.IsTrue(intro.IntroDone);
+                Assert.IsTrue(introFinished);
+            }
         }
 
         [TestMethod]

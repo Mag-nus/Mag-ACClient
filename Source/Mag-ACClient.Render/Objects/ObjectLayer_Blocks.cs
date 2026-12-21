@@ -808,7 +808,7 @@ namespace Mag_ACClient.Render
                 }
             }
             sharedGfxDraws[gfxId] = list;
-            sharedGfxMeta[gfxId] = (maxRadius, hasOpaque, hasTranslucent);
+            sharedGfxMeta[gfxId] = (maxRadius, hasOpaque, hasTranslucent, ReadGfxSortCenter(gfxId));
         }
 
         public void SetObjectBuilder(ObjectBuilder builder)
