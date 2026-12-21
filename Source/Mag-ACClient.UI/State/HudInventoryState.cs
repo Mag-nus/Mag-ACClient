@@ -82,8 +82,16 @@ namespace Mag_ACClient.UI
         EquipMask SourceEquipMask,
         int SplitAmount);
 
+    public enum HudTargetCursorMode
+    {
+        ItemUse = 0,
+        UseObject = 1,
+        ExamineObject = 2
+    }
+
     public readonly record struct HudUseTargetState(
         uint SourceObjectId,
         string SourceName,
-        ItemIconSpec SourceIcon);
+        ItemIconSpec SourceIcon,
+        HudTargetCursorMode Mode = HudTargetCursorMode.ItemUse);
 }

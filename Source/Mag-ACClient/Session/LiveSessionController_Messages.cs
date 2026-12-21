@@ -412,6 +412,13 @@ namespace Mag_ACClient
                                 knownFellowNames.Clear();
                                 hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
                                 break;
+                            case GameEventType.PingResponse:
+                                if (lastPingRequestTime >= 0.0)
+                                {
+                                    measuredPingRttMs = (float)Math.Max(0.0, (inWorldSeconds - lastPingRequestTime) * 1000.0);
+                                    lastPingRequestTime = -1.0;
+                                }
+                                break;
                             case GameEventType.CharacterConfirmationRequest:
                                 if (msg.TryReadEvent(out GameEventCharacterConfirmationRequest confirmReq))
                                 {

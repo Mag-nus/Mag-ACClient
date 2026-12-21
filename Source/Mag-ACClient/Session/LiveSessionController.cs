@@ -143,6 +143,8 @@ namespace Mag_ACClient
         private bool wasInFellowship;
         private readonly Dictionary<uint, string> knownFellowNames = new Dictionary<uint, string>();
         private double lastContractSyncTime = -10.0;
+        private double lastPingRequestTime = -1.0;
+        private float? measuredPingRttMs;
         private double lastMapSyncTime = -10.0;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;

@@ -161,9 +161,22 @@ namespace Mag_ACClient
 
             if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
             {
-                var sourceId = hud.UseTarget.Value.SourceObjectId;
+                var targetState = hud.UseTarget.Value;
                 hud.CancelUseTargetMode();
-                RequestUseWithTarget(sourceId, pickedId);
+                switch (targetState.Mode)
+                {
+                    case HudTargetCursorMode.UseObject:
+                        SelectTarget(pickedId, known);
+                        RequestUse(pickedId);
+                        break;
+                    case HudTargetCursorMode.ExamineObject:
+                        SelectTarget(pickedId, known);
+                        RequestExamine(pickedId);
+                        break;
+                    default:
+                        RequestUseWithTarget(targetState.SourceObjectId, pickedId);
+                        break;
+                }
                 return;
             }
 

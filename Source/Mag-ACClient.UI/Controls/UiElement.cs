@@ -233,6 +233,7 @@ namespace Mag_ACClient.UI
         public int MarginRight { get; set; }
         public int MarginBottom { get; set; }
         public int TextScrollOffsetPx { get; set; }
+        public int TextScrollOffsetX { get; set; }
         public int MaxTextScrollPx { get; private set; }
         public uint MenuListId { get; set; }
         public uint MenuPopupElementId { get; set; }
@@ -466,6 +467,55 @@ namespace Mag_ACClient.UI
             var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
             thumb.AuthoredX = 0;
             thumb.AuthoredY = topY + (int)MathF.Round(travel * frac);
+            if (scrollEl.Bounds.Width > 0 && scrollEl.Bounds.Height > 0)
+                thumb.Layout(scrollEl.Bounds, scrollEl.AuthoredWidth > 0 ? scrollEl.AuthoredWidth : scrollEl.Bounds.Width, scrollEl.AuthoredHeight > 0 ? scrollEl.AuthoredHeight : scrollEl.Bounds.Height);
+        }
+
+        public static void SyncHorizontalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset, int visibleSpan = 0)
+        {
+            if (scrollEl == null)
+                return;
+
+            scrollEl.ScrollbarLastOffset = offset;
+            scrollEl.ScrollbarLastMaxOffset = Math.Max(0, maxOffset);
+            scrollEl.ScrollbarLastVisibleSpan = visibleSpan;
+
+            var thumb = scrollEl.FindById(0x00000001u);
+            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
+            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
+            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
+            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
+            if (btnA == btnB)
+                btnB = null;
+            if (thumb == null)
+                return;
+
+            var leftBtn = btnA != null && btnB != null
+                ? (btnA.AuthoredX <= btnB.AuthoredX ? btnA : btnB)
+                : btnA ?? btnB;
+            var rightBtn = btnA != null && btnB != null
+                ? (btnA.AuthoredX <= btnB.AuthoredX ? btnB : btnA)
+                : null;
+
+            var leftX = leftBtn != null ? leftBtn.AuthoredX + leftBtn.AuthoredWidth : 0;
+            var rightX = rightBtn != null ? rightBtn.AuthoredX : scrollEl.AuthoredWidth;
+            var trackW = Math.Max(0, rightX - leftX);
+            var proportional = scrollEl.ScrollbarProportional || thumb.Children.Count > 0;
+            if (visibleSpan > 0 && trackW > 0 && proportional)
+            {
+                var minW = Math.Min(scrollEl.ScrollbarMinThumbSize > 0 ? scrollEl.ScrollbarMinThumbSize : 16, trackW);
+                var totalSpan = visibleSpan + Math.Max(0, maxOffset);
+                var targetW = maxOffset <= 0
+                    ? trackW
+                    : Math.Clamp((int)MathF.Round(trackW * (visibleSpan / (float)totalSpan)), minW, trackW);
+                if (thumb.AuthoredWidth != targetW)
+                    thumb.ResizeAuthored(targetW, thumb.AuthoredHeight);
+            }
+
+            var travel = Math.Max(0, trackW - thumb.AuthoredWidth);
+            var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
+            thumb.AuthoredX = leftX + (int)MathF.Round(travel * frac);
+            thumb.AuthoredY = 0;
             if (scrollEl.Bounds.Width > 0 && scrollEl.Bounds.Height > 0)
                 thumb.Layout(scrollEl.Bounds, scrollEl.AuthoredWidth > 0 ? scrollEl.AuthoredWidth : scrollEl.Bounds.Width, scrollEl.AuthoredHeight > 0 ? scrollEl.AuthoredHeight : scrollEl.Bounds.Height);
         }

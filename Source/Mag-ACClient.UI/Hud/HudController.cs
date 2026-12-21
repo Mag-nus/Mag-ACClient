@@ -194,6 +194,11 @@ namespace Mag_ACClient.UI
         private const uint TabMapId = 0x1000019Au;
         private const uint TabOptionsId = 0x1000019Bu;
         private const uint TabInventoryId = 0x100001B1u;
+        private const uint ToolbarInvDragOverlayId = 0x1000046Cu;
+        private const uint ToolbarInvDragAcceptState = 0x10000046u;
+        private const uint ToolbarSelFieldId = 0x1000019Eu;
+        private const uint ToolbarSelFieldHealthState = 0x1000000Bu;
+        private const uint ToolbarSelFieldStackState = 0x1000000Cu;
         private const uint ToolbarUseBtnId = 0x1000019Du;
         private const uint ToolbarExamineBtnId = 0x100001A5u;
         private const uint ToolbarStancePeaceId = 0x10000192u;
@@ -203,7 +208,9 @@ namespace Mag_ACClient.UI
         private static readonly uint[] ToolbarShortcutSlotIds =
         {
             0x100001A7u, 0x100001A8u, 0x100001A9u, 0x100001AAu, 0x100001ABu,
-            0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu
+            0x100001ACu, 0x100001ADu, 0x100001AEu, 0x100001AFu,
+            0x100006B7u, 0x100006B8u, 0x100006B9u, 0x100006BAu, 0x100006BBu,
+            0x100006BCu, 0x100006BDu, 0x100006BEu, 0x100006BFu
         };
 
         // Retail Combat Bar (<COMB> 0x100006B5 -> CombatWindow 0x1000005C & SpellcastingPanel 0x10000061).
@@ -375,6 +382,7 @@ namespace Mag_ACClient.UI
         private const uint GroundContainerSubPacksId = 0x10000067u;
         private const uint GroundContainerCloseBtnId = 0x10000068u;
         private const uint GroundContainerItemGridId = 0x1000006Au;
+        private const uint GroundContainerScrollId = 0x1000006Bu;
 
         private const uint PanelsRootId = 0x100005FEu;
         private const uint PanelsBodyId = 0x10000180u;
@@ -659,7 +667,7 @@ namespace Mag_ACClient.UI
         private readonly Dictionary<uint, List<HudItemEntry>> sidePackContents = new Dictionary<uint, List<HudItemEntry>>();
         private readonly Dictionary<EquipMask, HudItemEntry> equippedItems = new Dictionary<EquipMask, HudItemEntry>();
         private readonly List<HudItemEntry> equippedItemList = new List<HudItemEntry>();
-        private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[9];
+        private readonly HudShortcutEntry[] toolbarShortcuts = new HudShortcutEntry[18];
         private readonly List<SpellbookEntry> spellbookEntries = new List<SpellbookEntry>();
         private readonly Dictionary<uint, SpellbookEntry> spellbookById = new Dictionary<uint, SpellbookEntry>();
         private readonly List<SpellComponentEntry> spellComponents = new List<SpellComponentEntry>();
@@ -750,6 +758,9 @@ namespace Mag_ACClient.UI
         private double awaitingStatRaiseElapsed;
 
         private UiElement toolbarPanel;
+        private UiElement toolbarSelFieldEl;
+        private UiElement toolbarUseBtn;
+        private UiElement toolbarInvDragOverlayEl;
         private UiElement targetNameEl;
         private UiElement targetHealthEl;
         private UiElement targetItemManaEl;
@@ -759,7 +770,7 @@ namespace Mag_ACClient.UI
         private UiElement stanceMeleeEl;
         private UiElement stanceMissileEl;
         private UiElement stanceMagicEl;
-        private readonly UiElement[] toolbarShortcutEls = new UiElement[9];
+        private readonly UiElement[] toolbarShortcutEls = new UiElement[18];
 
         private UiElement combPanel;
         private UiElement combatWindowPage;
@@ -824,6 +835,7 @@ namespace Mag_ACClient.UI
         private UiElement groundTopEl;
         private UiElement groundSubPacksEl;
         private UiElement groundItemsEl;
+        private UiElement groundItemsScrollEl;
         private int groundScrollRow;
         private UiElement vendorPage;
         private UiElement vendorTabItemsBtn;
@@ -1122,10 +1134,14 @@ namespace Mag_ACClient.UI
         private bool resizedThisGesture;
         private UiElement draggingDragbar;
         private UiElement draggingHudScrollbar;
+        private int hudScrollGrabX;
         private int hudScrollGrabY;
         private int hudScrollResetOffset;
         private int hudScrollAppliedOffset;
         private int hudScrollCenterX;
+        private int hudScrollCenterY;
+        private uint nextFloatyFrontOrder = 100u;
+        private double lastLinkPingRequestSeconds = -1000.0;
         private UiElement hudRepeatElement;
         private Action hudRepeatAction;
         private double hudRepeatElapsed;
@@ -1338,6 +1354,8 @@ namespace Mag_ACClient.UI
         public bool IsPlayerOlthoi { get; set; }
         public Action ExamineTargetRequested { get; set; }
         public Action UseSelectedRequested { get; set; }
+        public Action PingRequested { get; set; }
+        public bool SelectedTargetUseable { get; set; } = true;
         public bool TargetHasHealthBar { get; set; }
         public int? MissileAmmoCount { get; set; }
         public Action<HudItemEntry> InventoryItemClicked { get; set; }
@@ -1353,6 +1371,8 @@ namespace Mag_ACClient.UI
         public Action<HudItemDragPayload, int> ItemDroppedOnShortcut { get; set; }
         public Action<HudItemDragPayload, int, int> ItemDroppedOnWorld { get; set; }
         public Action<uint> UseTargetSelected { get; set; }
+        public Action<uint> ActionTargetUseSelected { get; set; }
+        public Action<uint> ActionTargetExamineSelected { get; set; }
         public Action<SpellBookFilterOptions> SpellbookFilterChanged { get; set; }
         public Action<uint, int, int> SpellAddedToBar { get; set; }
         public Action<uint, int> SpellRemovedFromBar { get; set; }
@@ -1659,6 +1679,10 @@ namespace Mag_ACClient.UI
                 toolbar.PopulateItemListSlots();
 
                 HideById(toolbar, TargetGlowId);
+                toolbarSelFieldEl = toolbar.FindById(ToolbarSelFieldId);
+                toolbarInvDragOverlayEl = toolbar.FindById(ToolbarInvDragOverlayId);
+                if (toolbarInvDragOverlayEl != null)
+                    toolbarInvDragOverlayEl.Visible = false;
                 targetNameEl = toolbar.FindById(TargetNameId);
                 targetHealthEl = toolbar.FindById(TargetHealthId);
                 targetItemManaEl = toolbar.FindById(TargetItemManaId);
@@ -1689,12 +1713,12 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabMapId, HudPanelTab.Map);
                 BindTabClick(toolbar, TabOptionsId, HudPanelTab.Options);
                 BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
-                var useBtn = toolbar.FindById(ToolbarUseBtnId);
-                if (useBtn != null)
+                toolbarUseBtn = toolbar.FindById(ToolbarUseBtnId);
+                if (toolbarUseBtn != null)
                 {
-                    if (string.IsNullOrEmpty(useBtn.TooltipText))
-                        useBtn.TooltipText = "Use Selected";
-                    useBtn.Clicked = _ => UseSelectedRequested?.Invoke();
+                    if (string.IsNullOrEmpty(toolbarUseBtn.TooltipText))
+                        toolbarUseBtn.TooltipText = "Use Selected";
+                    toolbarUseBtn.Clicked = _ => UseSelectedRequested?.Invoke();
                 }
                 var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
                 if (examineBtn != null)
@@ -1976,6 +2000,12 @@ namespace Mag_ACClient.UI
                     groundItemsEl = groundContainerPage.FindById(GroundContainerItemGridId);
                     if (groundItemsEl != null)
                         groundItemsEl.Scrolled = (_, delta) => ScrollGroundGrid(delta);
+                    groundItemsScrollEl = groundContainerPage.FindById(GroundContainerScrollId);
+                    if (groundItemsScrollEl != null)
+                    {
+                        groundItemsScrollEl.ScrollbarIsHorizontal = true;
+                        BindScrollbarArrows(groundItemsScrollEl, () => ScrollGroundGrid(1), () => ScrollGroundGrid(-1));
+                    }
                     var groundCloseBtn = groundContainerPage.FindById(GroundContainerCloseBtnId);
                     if (groundCloseBtn != null)
                         groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
@@ -2170,7 +2200,7 @@ namespace Mag_ACClient.UI
                     miniGameLampEl.Clicked = _ => ToggleIndicatorPanel(HudPanelTab.MiniGame);
                 var logoutBtn = indi.FindById(IndicatorsLogoutBtnId);
                 if (logoutBtn != null)
-                    logoutBtn.Clicked = _ => LeaveWorldRequested?.Invoke();
+                    logoutBtn.Clicked = _ => RequestLogoffWithConfirmation();
                 root.AddChild(indi);
             }
 
@@ -2526,8 +2556,21 @@ namespace Mag_ACClient.UI
         private HudPanelTab? previouslyShownPanelTab;
         private int lastActiveEnvPanel;
 
+        private void RequestLogoffWithConfirmation()
+        {
+            var prompt = UiElement.ResolveStringTableText(
+                0x23000001u,
+                0x0EB1C41Du,
+                "This will exit your character from the game world.\n\nAre you sure?");
+            ShowLocalConfirmation(prompt, accepted =>
+            {
+                if (accepted)
+                    LeaveWorldRequested?.Invoke();
+            });
+        }
+
         private static bool IsTransientDockTab(HudPanelTab tab) =>
-            tab is HudPanelTab.Book or HudPanelTab.Vitae or HudPanelTab.Buffs or HudPanelTab.Debuffs or HudPanelTab.CharacterInfo or HudPanelTab.MiniGame;
+            tab is HudPanelTab.Book or HudPanelTab.Vitae or HudPanelTab.Buffs or HudPanelTab.Debuffs or HudPanelTab.CharacterInfo or HudPanelTab.MiniGame or HudPanelTab.LinkStatus;
 
         public void CloseDockOrRestorePrevious()
         {
@@ -3622,6 +3665,29 @@ namespace Mag_ACClient.UI
                     else
                         targetStackSliderEl.FillFraction = frac;
                 }
+            }
+
+            if (toolbarUseBtn != null)
+            {
+                var canUse = !hasTarget || SelectedTargetUseable;
+                toolbarUseBtn.SyncButtonState(canUse, ReferenceEquals(hoveredElement, toolbarUseBtn), ReferenceEquals(pressedElement, toolbarUseBtn));
+            }
+            if (toolbarSelFieldEl != null)
+            {
+                var showMeter = hasTarget && !showSplitter && (showItemMana || TargetHasHealthBar || TargetHealthFraction > 0f);
+                var fieldState = showSplitter ? ToolbarSelFieldStackState : showMeter ? ToolbarSelFieldHealthState : UiElement.StateNormal;
+                if (toolbarSelFieldEl.HasState(fieldState) && toolbarSelFieldEl.StateId != fieldState)
+                    toolbarSelFieldEl.SetState(fieldState);
+            }
+            if (toolbarInvDragOverlayEl != null)
+            {
+                var hoverInvTab = activeItemDrag.HasValue
+                    && activeItemDrag.Value.Source != HudItemDragSource.ToolbarShortcut
+                    && toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invTabBtn)
+                    && invTabBtn != null && invTabBtn.Visible && invTabBtn.Bounds.Contains(lastMouseX, lastMouseY);
+                toolbarInvDragOverlayEl.Visible = hoverInvTab;
+                if (hoverInvTab && toolbarInvDragOverlayEl.HasState(ToolbarInvDragAcceptState) && toolbarInvDragOverlayEl.StateId != ToolbarInvDragAcceptState)
+                    toolbarInvDragOverlayEl.SetState(ToolbarInvDragAcceptState);
             }
 
             SyncToolbarShortcuts();

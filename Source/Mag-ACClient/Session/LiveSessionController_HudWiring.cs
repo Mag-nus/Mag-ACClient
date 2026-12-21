@@ -35,8 +35,30 @@ namespace Mag_ACClient
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.Session.SendAction(new GameActionConfirmationResponse(type, contextId, accepted));
                 },
-                ExamineTargetRequested = () => RequestExamine(selectedTargetId),
-                UseSelectedRequested = () => RequestUse(selectedTargetId),
+                ExamineTargetRequested = () =>
+                {
+                    if (selectedTargetId != 0)
+                        RequestExamine(selectedTargetId);
+                    else
+                        hud?.BeginActionTargetMode(HudTargetCursorMode.ExamineObject);
+                },
+                UseSelectedRequested = () =>
+                {
+                    if (selectedTargetId != 0)
+                        RequestUse(selectedTargetId);
+                    else
+                        hud?.BeginActionTargetMode(HudTargetCursorMode.UseObject);
+                },
+                ActionTargetUseSelected = targetId => RequestUse(targetId),
+                ActionTargetExamineSelected = targetId => RequestExamine(targetId),
+                PingRequested = () =>
+                {
+                    if (client != null && client.Session.State == ClientSessionState.InWorld)
+                    {
+                        lastPingRequestTime = inWorldSeconds;
+                        client.Session.SendAction(new GameActionPingRequest());
+                    }
+                },
                 InventoryItemClicked = item =>
                 {
                     if (client != null && client.Objects.TryGet(item.ObjectId, out var known))
@@ -814,7 +836,17 @@ namespace Mag_ACClient
             var totalNetPkts = netStats.DatagramsSent + netStats.DatagramsReceived;
             var lostNetPkts = netStats.PacketsResent + netStats.DatagramsDropped;
             hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
-            hud.LinkRoundTripMs = netStats.RoundTripTime.HasValue ? netStats.RoundTripTime.Value * 1000f : null;
+            hud.LinkRoundTripMs = measuredPingRttMs ?? (netStats.RoundTripTime.HasValue ? netStats.RoundTripTime.Value * 1000f : null);
+            var selUseable = true;
+            if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selObj))
+            {
+                var u = selObj.Weenie.Usable ?? Usable.Undef;
+                selUseable = (u != Usable.Undef && u != Usable.No)
+                    || selObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
+                    || ObjectTable.IsContainerObject(selObj)
+                    || (selObj.Weenie.ValidLocations ?? EquipMask.None) != EquipMask.None;
+            }
+            hud.SelectedTargetUseable = selUseable;
             hud.LinkPacketLossPercent = totalNetPkts > 0 ? (float)Math.Clamp(lostNetPkts * 100.0 / totalNetPkts, 0.0, 100.0) : 0f;
             hud.LinkDatagramsSent = netStats.DatagramsSent;
             hud.LinkDatagramsReceived = netStats.DatagramsReceived;

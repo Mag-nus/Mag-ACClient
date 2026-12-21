@@ -73,7 +73,7 @@ namespace Mag_ACClient
             var hudShortcuts = new List<HudShortcutEntry>(shortcuts.Length);
             foreach (var sc in shortcuts)
             {
-                if (sc.Index >= 9)
+                if (sc.Index >= 18)
                     continue;
                 if (sc.ObjectId != 0 && client.Objects.TryGet(sc.ObjectId, out var scObj))
                 {

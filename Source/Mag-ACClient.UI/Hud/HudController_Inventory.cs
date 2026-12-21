@@ -162,7 +162,37 @@ namespace Mag_ACClient.UI
         {
             pendingItemDrag = null;
             activeItemDrag = null;
-            useTargetState = new HudUseTargetState(sourceObjectId, sourceName ?? "Item", sourceIcon);
+            useTargetState = new HudUseTargetState(sourceObjectId, sourceName ?? "Item", sourceIcon, HudTargetCursorMode.ItemUse);
+        }
+
+        public void BeginActionTargetMode(HudTargetCursorMode mode)
+        {
+            if (mode == HudTargetCursorMode.ItemUse)
+                return;
+            pendingItemDrag = null;
+            activeItemDrag = null;
+            var label = mode == HudTargetCursorMode.ExamineObject ? "Examine" : "Use";
+            useTargetState = new HudUseTargetState(0, label, default, mode);
+        }
+
+        internal void DispatchUseTargetSelection(uint targetObjectId)
+        {
+            if (!useTargetState.HasValue)
+                return;
+            var mode = useTargetState.Value.Mode;
+            switch (mode)
+            {
+                case HudTargetCursorMode.UseObject:
+                    ActionTargetUseSelected?.Invoke(targetObjectId);
+                    break;
+                case HudTargetCursorMode.ExamineObject:
+                    ActionTargetExamineSelected?.Invoke(targetObjectId);
+                    break;
+                default:
+                    UseTargetSelected?.Invoke(targetObjectId);
+                    break;
+            }
+            CancelUseTargetMode();
         }
 
         public void CancelUseTargetMode()
@@ -686,6 +716,17 @@ namespace Mag_ACClient.UI
             if (groundItemsEl != null && groundItemsEl.Children.Count > 0)
             {
                 var cols = GetGridColumns(groundItemsEl);
+                var visibleRows = Math.Max(1, groundItemsEl.Children.Count / cols);
+                var totalRows = Math.Max(1, (GroundContainer.Items.Count + cols - 1) / cols);
+                var maxScroll = Math.Max(0, totalRows - visibleRows);
+                groundScrollRow = Math.Clamp(groundScrollRow, 0, maxScroll);
+                if (groundItemsScrollEl != null)
+                {
+                    groundItemsScrollEl.Visible = maxScroll > 0;
+                    if (maxScroll > 0)
+                        UiElement.SyncHorizontalScrollbarThumb(groundItemsScrollEl, groundScrollRow, maxScroll, visibleRows);
+                }
+
                 var startIndex = groundScrollRow * cols;
                 for (var i = 0; i < groundItemsEl.Children.Count; i++)
                 {
@@ -739,7 +780,8 @@ namespace Mag_ACClient.UI
                         ghosted: activeItemDrag.HasValue && activeItemDrag.Value.Source == HudItemDragSource.ToolbarShortcut && activeItemDrag.Value.SourceSlotIndex == i && entry.ObjectId == draggedId,
                         shortcutNumeral: i + 1,
                         dragAcceptState: dragAccept,
-                        tooltip: $"{i + 1}: {entry.Name}");
+                        tooltip: $"{i + 1}: {entry.Name}",
+                        useAltNumeral: CurrentCombatMode == CombatMode.Magic);
                 }
                 else
                 {
@@ -916,8 +958,9 @@ namespace Mag_ACClient.UI
             if (isMainPackDrag && payload.Source != HudItemDragSource.ToolbarShortcut)
                 return;
 
-            // Retail gmToolbarUI::HandleDropRelease: dropping any item onto the toolbar Inventory tab button stows it in the backpack.
-            if (toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
+            // Retail gmToolbarUI::HandleDropRelease: dropping a non-shortcut item onto the toolbar Inventory tab stows it in the backpack.
+            if (payload.Source != HudItemDragSource.ToolbarShortcut
+                && toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
                 && invBtn != null && invBtn.Visible && invBtn.Bounds.Contains(x, y) && MainPackId != 0)
             {
                 ItemDroppedOnContainer?.Invoke(payload, MainPackId, 0);

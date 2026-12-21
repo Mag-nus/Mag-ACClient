@@ -133,7 +133,8 @@ namespace Mag_ACClient.UI
             bool ghosted = false,
             int shortcutNumeral = 0,
             uint dragAcceptState = 0,
-            string tooltip = null)
+            string tooltip = null,
+            bool useAltNumeral = false)
         {
             slot.isItemSlotEmpty = false;
             var icon = slot.FindById(ItemSlotIconChildId);
@@ -173,7 +174,9 @@ namespace Mag_ACClient.UI
                 if (shortcutNumeral > 0)
                 {
                     var idx = shortcutNumeral - 1;
-                    var arr = numeral.ShortcutNumeralTextures;
+                    var arr = useAltNumeral && numeral.ShortcutNumeralAltTextures is { Length: > 0 }
+                        ? numeral.ShortcutNumeralAltTextures
+                        : numeral.ShortcutNumeralTextures;
                     uint texId;
                     if (arr != null && arr.Length > 0)
                         texId = arr[Math.Min(idx, arr.Length - 1)];
@@ -310,7 +313,27 @@ namespace Mag_ACClient.UI
             return drawOrderScratch;
         }
 
-        public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip)
+        private bool HasDescendantById(uint elementId)
+        {
+            for (var i = 0; i < Children.Count; i++)
+            {
+                var child = Children[i];
+                if (child.ElementId == elementId || child.HasDescendantById(elementId))
+                    return true;
+            }
+            return false;
+        }
+
+        private void OffsetSubtreeBounds(int dx, int dy)
+        {
+            if (dx == 0 && dy == 0)
+                return;
+            Bounds = new UiRect(Bounds.X + dx, Bounds.Y + dy, Bounds.Width, Bounds.Height);
+            for (var i = 0; i < Children.Count; i++)
+                Children[i].OffsetSubtreeBounds(dx, dy);
+        }
+
+        public void EmitDraws(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect clip, UiElement activeMeterOwner = null)
         {
             if (!Visible)
                 return;
@@ -320,15 +343,17 @@ namespace Mag_ACClient.UI
             if (effectiveClip.IsEmpty)
                 return;
 
+            var childMeterOwner = activeMeterOwner ?? (FillFraction < 1f && HasDescendantById(2u) ? this : null);
+
             if (DrawAfterChildren)
             {
-                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+                EmitChildren(list, getTextureSize, getFont, effectiveClip, childMeterOwner);
                 EmitSelf(list, getTextureSize, getFont, effectiveClip);
             }
             else
             {
                 EmitSelf(list, getTextureSize, getFont, effectiveClip);
-                EmitChildren(list, getTextureSize, getFont, effectiveClip);
+                EmitChildren(list, getTextureSize, getFont, effectiveClip, childMeterOwner);
             }
 
             PostCustomDraw?.Invoke(this, list, effectiveClip);
@@ -339,13 +364,7 @@ namespace Mag_ACClient.UI
             if (BackgroundColor.A > 0)
                 list.AddSolid(Bounds, BackgroundColor.WithAlpha(Alpha), effectiveClip);
 
-            var hasMeterChild = false;
-            for (var i = 0; i < Children.Count; i++)
-                if (Children[i].ElementId == 2u)
-                {
-                    hasMeterChild = true;
-                    break;
-                }
+            var hasMeterChild = HasDescendantById(2u);
             var isFrameMeter = MeterFrameMode && MeterFrameTextures != null && MeterFrameTextures.Length > 0;
             if (ImageTextureId != 0 && (hasMeterChild || isFrameMeter || FillFraction > 0f))
             {
@@ -389,6 +408,7 @@ namespace Mag_ACClient.UI
                 {
                     MaxTextScrollPx = 0;
                     TextScrollOffsetPx = 0;
+                    TextScrollOffsetX = 0;
                     var emptySb = FindTextScrollbar();
                     if (emptySb != null)
                         emptySb.Visible = false;
@@ -469,6 +489,32 @@ namespace Mag_ACClient.UI
                         }
                     }
 
+                    var scrollX = 0;
+                    if (TextOneLine && (TextEditable || CaretIndex >= 0) && availW > 0)
+                    {
+                        var totalW = wrappedLines.Count > 0 ? wrappedLines[0].Width : 0;
+                        var maxScrollX = Math.Max(0, totalW - availW + 2);
+                        if (maxScrollX == 0)
+                            TextScrollOffsetX = 0;
+                        else
+                        {
+                            var clampedCaret = CaretIndex >= 0 ? Math.Clamp(CaretIndex, 0, Text.Length) : Text.Length;
+                            var caretPx = clampedCaret > 0
+                                ? font.Measure(Text.Substring(0, clampedCaret), int.MaxValue, oneLine: true).Width
+                                : 0;
+                            var viewW = Math.Max(1, availW - 2);
+                            var curScrollX = Math.Clamp(TextScrollOffsetX, 0, maxScrollX);
+                            if (caretPx < curScrollX)
+                                curScrollX = caretPx;
+                            else if (caretPx > curScrollX + viewW)
+                                curScrollX = caretPx - viewW;
+                            TextScrollOffsetX = Math.Clamp(curScrollX, 0, maxScrollX);
+                            scrollX = TextScrollOffsetX;
+                        }
+                    }
+                    else
+                        TextScrollOffsetX = 0;
+
                     // Retail UIElement_Text::DrawSelf (acclient.c:162500-162555) clips glyphs to full Bounds (never margin-inset),
                     // passes max(scrollableHeight, fontHeight) including top+bottom margins to CalcJustification, and does not modulate glyph alpha by UIRegion.Alpha.
                     var textClip = effectiveClip.Intersect(Bounds);
@@ -480,7 +526,7 @@ namespace Mag_ACClient.UI
                         var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
                         var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
                         font.EmitTextFromLines(
-                            list, Text, wrappedLines, Bounds.X + ml, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
+                            list, Text, wrappedLines, Bounds.X + ml - scrollX, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
                             HorizontalJustification, TextColorRuns,
                             SelectionStart, SelectionEnd, TruncateString, truncLine, truncChar, truncWidth,
                             CaretIndex, CaretVisible);
@@ -583,7 +629,7 @@ namespace Mag_ACClient.UI
                 SetState(targetState);
         }
 
-        private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip)
+        private void EmitChildren(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> getFont, UiRect effectiveClip, UiElement activeMeterOwner = null)
         {
             if (Children.Count == 0)
                 return;
@@ -594,23 +640,29 @@ namespace Mag_ACClient.UI
             {
                 var child = drawOrder[i];
                 var childClip = effectiveClip;
-                if (child.ElementId == 2u && FillFraction < 1f)
+                if (child.ElementId == 2u && activeMeterOwner != null && activeMeterOwner.FillFraction < 1f)
                 {
-                    if (MeterMoveFill)
+                    if (activeMeterOwner.MeterMoveFill)
                     {
                         var savedBounds = child.Bounds;
-                        // Retail UIElement_Meter::UpdateChild shifts child 2 by parent meter Bounds dimensions, not child bounds.
-                        child.Bounds = ComputeMeterMovedBounds(savedBounds, Bounds, FillFraction, FillDirection);
+                        // Retail UIElement_Meter::UpdateChild shifts child 2 and its descendant subtree by parent meter Bounds dimensions.
+                        var moved = ComputeMeterMovedBounds(savedBounds, activeMeterOwner.Bounds, activeMeterOwner.FillFraction, activeMeterOwner.FillDirection);
+                        var dx = moved.X - savedBounds.X;
+                        var dy = moved.Y - savedBounds.Y;
+                        child.OffsetSubtreeBounds(dx, dy);
                         childClip = effectiveClip.Intersect(savedBounds);
                         if (!childClip.IsEmpty)
-                            child.EmitDraws(list, getTextureSize, getFont, childClip);
-                        child.Bounds = savedBounds;
+                            child.EmitDraws(list, getTextureSize, getFont, childClip, activeMeterOwner: null);
+                        child.OffsetSubtreeBounds(-dx, -dy);
                         continue;
                     }
-                    childClip = effectiveClip.Intersect(ComputeMeterClip(child.Bounds, FillFraction, FillDirection));
+                    childClip = effectiveClip.Intersect(ComputeMeterClip(child.Bounds, activeMeterOwner.FillFraction, activeMeterOwner.FillDirection));
+                    if (!childClip.IsEmpty)
+                        child.EmitDraws(list, getTextureSize, getFont, childClip, activeMeterOwner: null);
+                    continue;
                 }
                 if (!childClip.IsEmpty)
-                    child.EmitDraws(list, getTextureSize, getFont, childClip);
+                    child.EmitDraws(list, getTextureSize, getFont, childClip, activeMeterOwner);
             }
         }
 

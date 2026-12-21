@@ -214,7 +214,31 @@ namespace Mag_ACClient.UI
                     previouslyShownPanelTab = ActiveTab;
                 ShowPanelsDock = true;
                 SelectTab(tab);
+                if (tab == HudPanelTab.LinkStatus)
+                    RequestLinkPingNow();
             }
+        }
+
+        private void RequestLinkPingNow()
+        {
+            lastLinkPingRequestSeconds = hudElapsedSeconds;
+            PingRequested?.Invoke();
+        }
+
+        private static string FormatLinkStatusTemplate(uint tableId, uint stringId, string value, string fallback)
+        {
+            var lang = ACE.DatLoader.DatManager.LanguageDat;
+            if (lang != null && lang.AllFiles.ContainsKey(tableId))
+            {
+                var st = lang.ReadFromDat<ACE.DatLoader.FileTypes.StringTable>(tableId);
+                if (st?.StringTableData != null)
+                {
+                    foreach (var entry in st.StringTableData)
+                        if (entry.Id == stringId && entry.Strings != null && entry.Strings.Count > 0)
+                            return string.Join(value, entry.Strings);
+                }
+            }
+            return fallback;
         }
 
         private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit, string tooltip)
@@ -474,39 +498,43 @@ namespace Mag_ACClient.UI
             if (linkLampEl != null)
             {
                 var silence = SecondsSinceLastServerPacket;
-                var loss = Math.Clamp(LinkPacketLossPercent, 0f, 100f);
+                // Retail gmUIElement_LinkStatusIndicator::UseTime: <=5s Green, <=20s Yellow, <=40s Flashing, >40s Dead.
                 uint linkState;
                 if (silence > 40.0)
                     linkState = LinkStateDead;
-                else if (silence > 20.0 || loss >= 25f)
+                else if (silence > 20.0)
                     linkState = ((int)(hudElapsedSeconds / 0.75) & 1) == 0 ? LinkStateYellow : LinkStateWarn;
-                else if (silence > 10.0 || loss >= 10f)
+                else if (silence > 5.0)
                     linkState = LinkStateYellow;
                 else
                     linkState = LinkStateGood;
 
                 if (linkLampEl.HasState(linkState))
                     linkLampEl.SetState(linkState);
+                var loss = Math.Clamp(LinkPacketLossPercent, 0f, 100f);
                 var pingTip = LinkRoundTripMs.HasValue ? $"{LinkRoundTripMs.Value:F0} ms" : "----";
-                linkLampEl.TooltipText = silence > 10.0
+                linkLampEl.TooltipText = silence > 5.0
                     ? $"Connection silence: {silence:F0}s (Loss: {loss:F1}%)"
-                    : $"Connection: {(linkState == LinkStateGood ? "Good" : "Degraded")} (Ping: {pingTip}, Loss: {loss:F1}%)";
+                    : $"Connection: Good (Ping: {pingTip}, Loss: {loss:F1}%)";
             }
 
             if (linkStatusTextEl != null)
             {
-                var pingText = LinkRoundTripMs.HasValue
-                    ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0} ms")
+                if (ShowPanelsDock && ActiveTab == HudPanelTab.LinkStatus
+                    && (lastLinkPingRequestSeconds < 0.0 || hudElapsedSeconds - lastLinkPingRequestSeconds >= 120.0))
+                    RequestLinkPingNow();
+
+                const uint StrTable = 0x23000001u;
+                var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
+                var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
+                var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
+                var lossVal = string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(LinkPacketLossPercent, 0f, 100f):F2}");
+                var pingVal = LinkRoundTripMs.HasValue
+                    ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
                     : "????";
-                linkStatusTextEl.Text = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"This panel shows the quality of your connection to the game server.\n\n" +
-                    $"Green indicates a good connection. Yellow indicates packet loss or latency. Flashing red indicates a severe interruption.\n\n" +
-                    $"Packet Loss: {Math.Clamp(LinkPacketLossPercent, 0f, 100f):F2}%\n" +
-                    $"Ping: {pingText}\n" +
-                    $"Packets Sent: {LinkDatagramsSent}\n" +
-                    $"Packets Received: {LinkDatagramsReceived}\n" +
-                    $"Packets Resent: {LinkPacketsResent}");
+                var lossLine = FormatLinkStatusTemplate(StrTable, 0x0CADBA93u, lossVal, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%");
+                var pingLine = FormatLinkStatusTemplate(StrTable, 0x0D6485F7u, pingVal, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)");
+                linkStatusTextEl.Text = info + colors + disc + lossLine + pingLine;
             }
 
             if (buffsLampEl != null)

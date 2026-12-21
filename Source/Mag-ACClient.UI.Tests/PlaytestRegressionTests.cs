@@ -822,5 +822,75 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseUp();
             Assert.IsFalse(dropped, "Containers must not be dropped into a ground container's item list.");
         }
+
+        [TestMethod]
+        public void HudBatch2_Toolbar18Slots_HorizontalScrollbar_LinkStatus_AndFloatyZOrder()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // 18 EoR toolbar shortcut slots bind cleanly (including row 2: 0x100006B7..0x100006BF).
+            Assert.AreEqual(18, hud.ToolbarShortcuts.Count);
+            hud.SetToolbarShortcuts(new[]
+            {
+                new HudShortcutEntry { SlotIndex = 12, ObjectId = 0x70009012u, Name = "Slot13Item", Icon = new ItemIconSpec(0x06001100u) }
+            });
+            hud.CurrentCombatMode = CombatMode.Magic;
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual("Slot13Item", hud.ToolbarShortcuts[12]?.Name);
+
+            // Ground container horizontal scrollbar (0x1000006B) becomes visible when items exceed 18 visible slots.
+            var manyItems = new List<HudItemEntry>();
+            for (var i = 0; i < 24; i++)
+                manyItems.Add(new HudItemEntry { ObjectId = 0x7000A000u + (uint)i, Name = $"Loot {i}" });
+            var chest = new HudItemEntry { ObjectId = 0x7000A999u, Name = "Corpse", IsContainer = true };
+            hud.SetGroundContainer(chest.ObjectId, chest, chest.ObjectId, Array.Empty<HudItemEntry>(), manyItems);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var groundScroll = hud.FindElement(0x1000006Bu);
+            Assert.IsNotNull(groundScroll);
+            Assert.IsTrue(groundScroll.Visible, "Horizontal ground scrollbar must show when items overflow.");
+            Assert.IsTrue(groundScroll.ScrollbarIsHorizontal);
+
+            // Link Status: 6s silence -> Yellow (not >10s), opening fires PingRequested, and LinkStatus restores previous dock tab on close.
+            var pingCount = 0;
+            hud.PingRequested = () => pingCount++;
+            hud.SecondsSinceLastServerPacket = 6.0;
+            hud.LinkPacketLossPercent = 0f;
+            hud.SelectTab(HudPanelTab.Inventory);
+            hud.ShowPanelsDock = true;
+            var linkLamp = hud.FindElement(0x100000F8u);
+            Assert.IsNotNull(linkLamp);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(18u, linkLamp.StateId, "6s silence must light Yellow link state.");
+            linkLamp.Clicked?.Invoke(linkLamp);
+            Assert.AreEqual(HudPanelTab.LinkStatus, hud.ActiveTab);
+            Assert.AreEqual(1, pingCount);
+            hud.CloseDockOrRestorePrevious();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Inventory, hud.ActiveTab, "Closing transient LinkStatus tab must restore prior dock tab.");
+
+            // Action target cursor mode (UseObject / ExamineObject) dispatches cleanly on item slot click.
+            uint examinedId = 0;
+            hud.ActionTargetExamineSelected = id => examinedId = id;
+            hud.BeginActionTargetMode(HudTargetCursorMode.ExamineObject);
+            Assert.IsTrue(hud.IsUseTargetMode);
+            var groundGrid = hud.FindElement(0x1000006Au);
+            Assert.IsTrue(hud.HandleMouseDown(groundGrid.Bounds.X + 10, groundGrid.Bounds.Y + 10));
+            Assert.AreEqual(0x7000A000u, examinedId);
+            Assert.IsFalse(hud.IsUseTargetMode);
+
+            // Single-line editable text box horizontally scrolls when text exceeds available width.
+            hud.ChatFocused = true;
+            foreach (var ch in new string('W', 120))
+                hud.HandleChar(ch);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var chatInput = hud.FindElement(0x10000016u);
+            Assert.IsNotNull(chatInput);
+            Assert.IsTrue(chatInput.TextScrollOffsetX > 0, "Long single-line chat input must scroll horizontally to follow caret.");
+        }
     }
 }

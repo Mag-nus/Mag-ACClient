@@ -187,12 +187,15 @@ namespace Mag_ACClient.UI.Tests
             hud.StepDesiredAttackPower(1);
             Assert.AreEqual(beforePeace, hud.DesiredAttackPower, 1e-4f);
 
-            // Indicators Logout button (0x100000FA = 268435706) fires LeaveWorldRequested.
+            // Indicators Logout button (0x100000FA = 268435706) opens retail logout confirmation before firing LeaveWorldRequested.
             var logoutFired = false;
             hud.LeaveWorldRequested = () => logoutFired = true;
             var logoutBtn = hud.FindElement(0x100000FAu);
             Assert.IsNotNull(logoutBtn);
             logoutBtn.Clicked?.Invoke(logoutBtn);
+            Assert.IsFalse(logoutFired, "Logout must wait for confirmation.");
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(accepted: true);
             Assert.IsTrue(logoutFired);
 
             // Vitae lamp (<INDI> 0x100000F4) updates state, Vitae panel text, and auto-opens Vitae tab on worsening.
