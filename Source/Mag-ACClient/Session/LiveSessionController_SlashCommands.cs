@@ -81,6 +81,11 @@ namespace Mag_ACClient
                     controller.AddChatMessage(RetailEmotesList, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                     return true;
 
+                case "ready":
+                case "stand":
+                    TryPerformChatPose(controller, "ready");
+                    return true;
+
                 case "help":
                 case "?":
                     return HandleHelpSlashCommand(controller, parts);

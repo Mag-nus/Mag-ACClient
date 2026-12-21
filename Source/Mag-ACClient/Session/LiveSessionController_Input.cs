@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 
+using ACE.DatLoader;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameActions;
 
 using Mag_ACClient.Assets;
@@ -449,7 +451,62 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || string.IsNullOrWhiteSpace(emoteCmd))
                 return;
 
-            client.Chat.Submit("@" + emoteCmd);
+            TryPerformChatPose(hud, emoteCmd);
+        }
+
+        private bool TryProcessSpeechPoses(HudController controller, string input, out string remainingSpeech)
+        {
+            remainingSpeech = input;
+            if (client == null || string.IsNullOrEmpty(input) || (input.IndexOf('*') < 0 && input.IndexOf('<') < 0))
+                return false;
+
+            var table = DatManager.PortalDat?.ChatPoseTable;
+            var (remaining, poses) = ChatPoseResolver.ExtractSpeechPoses(table, input);
+            if (poses.Count == 0)
+                return false;
+
+            for (var i = 0; i < poses.Count; i++)
+                ExecuteChatPose(controller, poses[i]);
+            remainingSpeech = remaining;
+            return true;
+        }
+
+        private bool TryPerformChatPose(HudController controller, string keyword)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || string.IsNullOrWhiteSpace(keyword))
+                return false;
+
+            var table = DatManager.PortalDat?.ChatPoseTable;
+            if (!ChatPoseResolver.TryResolvePose(table, keyword, out var pose))
+                return false;
+
+            ExecuteChatPose(controller, pose);
+            return true;
+        }
+
+        private void ExecuteChatPose(HudController controller, ResolvedChatPose pose)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            if (pose.Motion != MotionCommand.Invalid)
+            {
+                if (pose.Motion != MotionCommand.Ready && client.Combat.Mode != CombatMode.NonCombat)
+                {
+                    controller?.AddChatMessage("You can't do that in combat.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    return;
+                }
+                client.Motion.SetKey(pose.Motion, true);
+            }
+
+            if (!string.IsNullOrEmpty(pose.OtherEmote))
+            {
+                var gender = client.Character.GetInt(PropertyInt.Gender) ?? 1;
+                client.Chat.SoulEmote(ChatPoseResolver.FormatOtherEmote(pose.OtherEmote, gender));
+            }
+
+            if (!string.IsNullOrEmpty(pose.MyEmote))
+                controller?.AddChatMessage("You " + pose.MyEmote, ChatManager.GetChannelColor(ChatMessageType.Emote), ChatMessageType.Emote);
         }
 
         private void TryAutoSelectCombatTarget()
