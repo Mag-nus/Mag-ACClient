@@ -26,7 +26,16 @@ namespace Mag_ACClient.UI
         SelectAll
     }
 
-    public readonly record struct ChatEntry(string Text, UiColor Color, ChatMessageType Type, string TellTarget = null, int TellStart = -1, int TellLength = 0);
+    public readonly record struct ChatTellSpan(int Start, int Length, string Target);
+
+    public readonly record struct ChatEntry(
+        string Text,
+        UiColor Color,
+        ChatMessageType Type,
+        string TellTarget = null,
+        int TellStart = -1,
+        int TellLength = 0,
+        IReadOnlyList<ChatTellSpan> TellSpans = null);
 
     public sealed class ChatTab
     {
@@ -118,6 +127,8 @@ namespace Mag_ACClient.UI
         public bool ShowTimestamps { get; set; }
         public bool ExpandReplyLocally { get; set; } = true;
         public string LastTellSender { get; private set; }
+        public string LastMonarchSender { get; set; }
+        public string LastPatronSender { get; set; }
         public string InputText => input.ToString();
         public int CaretIndex { get; private set; }
         public int SelectionAnchor { get; private set; } = -1;
@@ -141,20 +152,20 @@ namespace Mag_ACClient.UI
 
         public ChatManager()
         {
-            // Main drops only bit 26 (overhead transient notice); tabs 1-4 start with practical EoR presets.
-            const ulong MainMask = ulong.MaxValue & ~(1UL << TransientNoticeChannel);
-            const ulong CombatMask = (1UL << 6) | (1UL << 7) | (1UL << 17) | (1UL << 21) | (1UL << 22);
-            const ulong TellsMask = (1UL << 3) | (1UL << 4) | (1UL << 10) | (1UL << 11) | (1UL << 19) | (1UL << 31);
-            const ulong AllegianceMask = (1UL << 18) | (1UL << 33) | (1UL << 19);
-            const ulong ChannelsMask = (1UL << 8) | (1UL << 9) | (1UL << 27) | (1UL << 28) | (1UL << 29) | (1UL << 30) | (1UL << 32);
+            // Retail gmChatOptionsUI defaults: Main 0x1FBFFFFFF (drops Error/bit 26), Floaty 1..4 exact EoR masks.
+            const ulong MainMask = 0x1FBFFFFFFul;
+            const ulong Floaty1Mask = 0x0000101Cul;
+            const ulong Floaty2Mask = 0x00040C00ul;
+            const ulong Floaty3Mask = 0x00080000ul;
+            const ulong Floaty4Mask = 0x78000000ul;
 
             tabs = new[]
             {
                 new ChatTab(0, "Main", MainMask),
-                new ChatTab(1, "Combat", CombatMask),
-                new ChatTab(2, "Tells", TellsMask),
-                new ChatTab(3, "Allegiance", AllegianceMask),
-                new ChatTab(4, "Channels", ChannelsMask)
+                new ChatTab(1, "Chat Window 1", Floaty1Mask),
+                new ChatTab(2, "Chat Window 2", Floaty2Mask),
+                new ChatTab(3, "Chat Window 3", Floaty3Mask),
+                new ChatTab(4, "Chat Window 4", Floaty4Mask)
             };
         }
 
@@ -176,18 +187,28 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Strips retail &lt;Tell:...&gt; and &lt;Examine:...&gt; markup, returning clean text, the clickable tell target, and the target display span.
+        /// Strips retail &lt;Tell:...&gt; and &lt;Examine:...&gt; markup, returning clean text, the first clickable tell target, and its display span.
         /// </summary>
         public static (string DisplayText, string TellTarget, int TellStart, int TellLength) ParseMarkupWithSpan(string raw)
         {
+            var (display, spans) = ParseMarkupWithSpans(raw);
+            if (spans != null && spans.Count > 0)
+                return (display, spans[0].Target, spans[0].Start, spans[0].Length);
+            return (display, null, -1, 0);
+        }
+
+        /// <summary>
+        /// Strips retail &lt;Tell:...&gt; and &lt;Examine:...&gt; markup, returning clean text and every clickable tell span in order.
+        /// </summary>
+        public static (string DisplayText, List<ChatTellSpan> TellSpans) ParseMarkupWithSpans(string raw)
+        {
             if (string.IsNullOrEmpty(raw) || raw.IndexOf('<') < 0)
-                return (raw ?? string.Empty, null, -1, 0);
+                return (raw ?? string.Empty, null);
 
             var sb = new StringBuilder(raw.Length);
-            string tellTarget = null;
-            var tellStart = -1;
-            var tellLength = 0;
-            var inTell = false;
+            List<ChatTellSpan> spans = null;
+            string activeTarget = null;
+            var activeStart = -1;
             var i = 0;
             while (i < raw.Length)
             {
@@ -199,13 +220,11 @@ namespace Mag_ACClient.UI
                         var tag = raw.Substring(i + 1, close - i - 1);
                         if (tag.StartsWith("Tell:", StringComparison.OrdinalIgnoreCase))
                         {
-                            // Format: Tell:IIDString:hexId:SenderName or Tell:SenderName
                             var lastColon = tag.LastIndexOf(':');
-                            if (lastColon >= 0 && lastColon + 1 < tag.Length && tellTarget == null)
+                            if (lastColon >= 0 && lastColon + 1 < tag.Length)
                             {
-                                tellTarget = tag.Substring(lastColon + 1).Trim();
-                                tellStart = sb.Length;
-                                inTell = true;
+                                activeTarget = tag.Substring(lastColon + 1).Trim();
+                                activeStart = sb.Length;
                             }
                             i = close + 1;
                             continue;
@@ -213,11 +232,14 @@ namespace Mag_ACClient.UI
                         if (tag.Equals(@"\Tell", StringComparison.OrdinalIgnoreCase)
                             || tag.Equals("/Tell", StringComparison.OrdinalIgnoreCase))
                         {
-                            if (inTell)
+                            if (!string.IsNullOrEmpty(activeTarget) && activeStart >= 0)
                             {
-                                tellLength = Math.Max(0, sb.Length - tellStart);
-                                inTell = false;
+                                var len = sb.Length - activeStart;
+                                if (len > 0)
+                                    (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, len, activeTarget));
                             }
+                            activeTarget = null;
+                            activeStart = -1;
                             i = close + 1;
                             continue;
                         }
@@ -233,9 +255,9 @@ namespace Mag_ACClient.UI
                 sb.Append(raw[i]);
                 i++;
             }
-            if (inTell)
-                tellLength = Math.Max(0, sb.Length - tellStart);
-            return (sb.ToString(), tellTarget, tellStart, tellLength);
+            if (!string.IsNullOrEmpty(activeTarget) && activeStart >= 0 && sb.Length > activeStart)
+                (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, sb.Length - activeStart, activeTarget));
+            return (sb.ToString(), spans);
         }
 
         public void AddMessage(string rawText, ChatMessageType type = ChatMessageType.Broadcast, UiColor? colorOverride = null, string senderName = null, DateTime? timestamp = null)
@@ -244,7 +266,8 @@ namespace Mag_ACClient.UI
                 return;
 
             var color = colorOverride ?? GetChannelColor(type);
-            var (clean, parsedTell, parsedTellStart, parsedTellLength) = ParseMarkupWithSpan(rawText);
+            var (clean, parsedSpans) = ParseMarkupWithSpans(rawText);
+            var parsedTell = parsedSpans != null && parsedSpans.Count > 0 ? parsedSpans[0].Target : null;
             var tellTarget = !string.IsNullOrWhiteSpace(parsedTell)
                 ? parsedTell
                 : !string.IsNullOrWhiteSpace(senderName) ? senderName.Trim() : null;
@@ -262,25 +285,35 @@ namespace Mag_ACClient.UI
                 if (string.IsNullOrWhiteSpace(rawLine) && split.Length > 1)
                     continue;
 
-                var lineTellStart = -1;
-                var lineTellLen = 0;
-                if (!string.IsNullOrWhiteSpace(parsedTell) && parsedTellStart >= lineStart && parsedTellStart < lineStart + rawLine.Length && parsedTellLength > 0)
+                List<ChatTellSpan> lineSpans = null;
+                if (parsedSpans != null && parsedSpans.Count > 0)
                 {
-                    lineTellStart = prefix.Length + (parsedTellStart - lineStart);
-                    lineTellLen = Math.Min(parsedTellLength, rawLine.Length - (parsedTellStart - lineStart));
+                    var lineEnd = lineStart + rawLine.Length;
+                    for (var s = 0; s < parsedSpans.Count; s++)
+                    {
+                        var sp = parsedSpans[s];
+                        var segStart = Math.Max(sp.Start, lineStart);
+                        var segEnd = Math.Min(sp.Start + sp.Length, lineEnd);
+                        if (segEnd > segStart)
+                            (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(prefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target));
+                    }
                 }
-                else if (string.IsNullOrWhiteSpace(parsedTell) && !string.IsNullOrWhiteSpace(tellTarget))
+                else if (!string.IsNullOrWhiteSpace(tellTarget))
                 {
                     var nameIdx = rawLine.IndexOf(tellTarget, StringComparison.Ordinal);
                     if (nameIdx >= 0)
-                    {
-                        lineTellStart = prefix.Length + nameIdx;
-                        lineTellLen = tellTarget.Length;
-                    }
+                        lineSpans = new List<ChatTellSpan> { new ChatTellSpan(prefix.Length + nameIdx, tellTarget.Length, tellTarget) };
                 }
 
-                var lineTellTarget = lineTellStart >= 0 && lineTellLen > 0 ? tellTarget : null;
-                var entry = new ChatEntry(prefix + rawLine, color, type, lineTellTarget, lineTellStart, lineTellLen);
+                var firstSpan = lineSpans != null && lineSpans.Count > 0 ? lineSpans[0] : default;
+                var entry = new ChatEntry(
+                    prefix + rawLine,
+                    color,
+                    type,
+                    firstSpan.Length > 0 ? firstSpan.Target : null,
+                    firstSpan.Length > 0 ? firstSpan.Start : -1,
+                    firstSpan.Length,
+                    lineSpans);
                 if (logWriter != null)
                 {
                     try
@@ -415,12 +448,45 @@ namespace Mag_ACClient.UI
                 return;
 
             DeleteSelection();
+            if (c == ' ' && CaretIndex == input.Length && TryExpandReplyPrefixOnSpace())
+                return;
             if (input.Length >= MaxInputLength)
                 return;
 
             input.Insert(CaretIndex, c);
             CaretIndex++;
             historyIndex = -1;
+        }
+
+        /// <summary>
+        /// Retail ChatInterface live spacebar expansion: /r, /rp, /reply, /mr, /pr expand inline into @tell &lt;name&gt;, .
+        /// </summary>
+        public bool TryExpandReplyPrefixOnSpace()
+        {
+            if (input.Length < 2 || (input[0] != '/' && input[0] != '@'))
+                return false;
+
+            var cmd = input.ToString(1, input.Length - 1);
+            string target = null;
+            if (cmd.Equals("r", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("rp", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("reply", StringComparison.OrdinalIgnoreCase))
+                target = LastTellSender;
+            else if (cmd.Equals("mr", StringComparison.OrdinalIgnoreCase))
+                target = LastMonarchSender;
+            else if (cmd.Equals("pr", StringComparison.OrdinalIgnoreCase))
+                target = LastPatronSender;
+
+            if (string.IsNullOrWhiteSpace(target))
+                return false;
+
+            var expanded = $"@tell {target}, ";
+            input.Clear();
+            input.Append(expanded.Length > MaxInputLength ? expanded.Substring(0, MaxInputLength) : expanded);
+            CaretIndex = input.Length;
+            SelectionAnchor = -1;
+            historyIndex = -1;
+            return true;
         }
 
         public void InsertText(string text)

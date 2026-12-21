@@ -35,13 +35,20 @@ namespace Mag_ACClient
                         continue;
                     }
 
-                    // Retail gmCCommunicationSystem::DoSquelchQuery filters speech/tells/emotes/rooms from squelched players.
-                    if (IsIncomingChatSquelched(chat))
+                    var resolvedType = ResolveChatMessageType(chat);
+                    // Retail gmCCommunicationSystem::DoSquelchQuery filters speech/tells/emotes/rooms from squelched players by message type.
+                    if (IsIncomingChatSquelched(chat, resolvedType))
                         continue;
 
-                    var resolvedType = ResolveChatMessageType(chat);
                     if (IsMessageTypeGloballySquelched(resolvedType))
                         continue;
+                    if (hud != null && chat.Kind == ChatKind.Channel && !string.IsNullOrWhiteSpace(chat.SenderName))
+                    {
+                        if ((chat.Channel & Channel.Monarch) != 0)
+                            hud.Chat.LastMonarchSender = chat.SenderName.Trim();
+                        else if ((chat.Channel & Channel.Patron) != 0)
+                            hud.Chat.LastPatronSender = chat.SenderName.Trim();
+                    }
                     var (line, color) = FormatChatMessage(chat, resolvedType);
                     if (string.IsNullOrEmpty(line))
                         continue;
@@ -792,7 +799,7 @@ namespace Mag_ACClient
             return false;
         }
 
-        private bool IsIncomingChatSquelched(ChatMessage chat)
+        private bool IsIncomingChatSquelched(ChatMessage chat, ChatMessageType resolvedType)
         {
             if (client == null || chat == null)
                 return false;
@@ -804,14 +811,22 @@ namespace Mag_ACClient
             if (squelched.Length == 0)
                 return false;
 
+            var code = (uint)resolvedType;
             for (var i = 0; i < squelched.Length; i++)
             {
                 var sq = squelched[i];
-                if (chat.SenderId != 0 && sq.CharacterId == chat.SenderId)
+                var matchesSender = (chat.SenderId != 0 && sq.CharacterId == chat.SenderId)
+                    || (!string.IsNullOrEmpty(chat.SenderName) && !string.IsNullOrEmpty(sq.Info.Name)
+                        && string.Equals(sq.Info.Name, chat.SenderName, StringComparison.OrdinalIgnoreCase));
+                if (!matchesSender)
+                    continue;
+
+                var filters = sq.Info.Filters;
+                if (filters == null || filters.Count == 0)
                     return true;
-                if (!string.IsNullOrEmpty(chat.SenderName) && !string.IsNullOrEmpty(sq.Info.Name)
-                    && string.Equals(sq.Info.Name, chat.SenderName, StringComparison.OrdinalIgnoreCase))
-                    return true;
+                for (var f = 0; f < filters.Count; f++)
+                    if (filters[f] == 0u || filters[f] == code)
+                        return true;
             }
             return false;
         }

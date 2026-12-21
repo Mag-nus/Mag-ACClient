@@ -478,10 +478,52 @@ namespace Mag_ACClient.UI
 
                 var logEl = panel.FindById(ChatLogTextId) ?? panel;
                 logEl.ClipChildren = true;
-                logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: false);
+                logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: true);
                 floatingChatLogEls[i] = logEl;
                 floatingChatPanels[i] = panel;
                 root.AddChild(panel);
+            }
+        }
+
+        public bool SetFloatingChatWindowTitle(int windowNumber, string title)
+        {
+            if (windowNumber < 1 || windowNumber > floatingChatPanels.Length)
+                return false;
+            var clean = string.IsNullOrWhiteSpace(title) ? $"Chat Window {windowNumber}" : title.Trim();
+            if (windowNumber < Chat.Tabs.Count)
+                Chat.Tabs[windowNumber].Name = clean;
+            var panel = floatingChatPanels[windowNumber - 1];
+            var titleEl = panel?.FindById(FloatingChatTitleId);
+            if (titleEl != null)
+                titleEl.Text = clean;
+            return true;
+        }
+
+        private void UpdateChatWindowOpacities(double dt)
+        {
+            var inactive = Options.SavedChatInactiveOpacity;
+            var active = Math.Max(inactive, Options.SavedChatActiveOpacity);
+            var step = Math.Max(0.05f, (float)(dt * 1.0));
+
+            void StepWindow(int idx, UiElement panel, bool isActive)
+            {
+                if (panel == null)
+                    return;
+                var target = isActive ? active : inactive;
+                var cur = chatWindowOpacities[idx];
+                if (cur < target)
+                    cur = Math.Min(target, cur + step);
+                else if (cur > target)
+                    cur = Math.Max(target, cur - step);
+                chatWindowOpacities[idx] = cur;
+                panel.Alpha = cur;
+            }
+
+            StepWindow(0, chatPanel, ChatFocused || (chatPanel != null && chatPanel.Visible && chatPanel.Bounds.Contains(lastMouseX, lastMouseY)));
+            for (var i = 0; i < floatingChatPanels.Length; i++)
+            {
+                var p = floatingChatPanels[i];
+                StepWindow(i + 1, p, p != null && p.Visible && p.Bounds.Contains(lastMouseX, lastMouseY));
             }
         }
 
@@ -494,7 +536,6 @@ namespace Mag_ACClient.UI
 
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
         {
-            visibleTellLinks.Clear();
             DrawChatLogForTab(Chat.ActiveTabIndex, chatScrollEl, el, list, clip, recordTellLinks: true);
         }
 
@@ -755,9 +796,30 @@ namespace Mag_ACClient.UI
                     }
                 }
 
-                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, selectionStart: selA, selectionEnd: selB);
-                if (recordTellLinks && !string.IsNullOrEmpty(entry.TellTarget) && entry.TellStart >= 0 && entry.TellLength > 0)
-                    RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, entry.TellStart, entry.TellLength, entry.TellTarget);
+                (int Start, int Length, UiColor Color)[] tellColorRuns = null;
+                if (entry.TellSpans != null && entry.TellSpans.Count > 0)
+                {
+                    tellColorRuns = new (int, int, UiColor)[entry.TellSpans.Count];
+                    for (var s = 0; s < entry.TellSpans.Count; s++)
+                        tellColorRuns[s] = (entry.TellSpans[s].Start, entry.TellSpans[s].Length, UiColor.White);
+                }
+                else if (entry.TellStart >= 0 && entry.TellLength > 0)
+                    tellColorRuns = new[] { (entry.TellStart, entry.TellLength, UiColor.White) };
+
+                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, colorRuns: tellColorRuns, selectionStart: selA, selectionEnd: selB);
+                if (recordTellLinks)
+                {
+                    if (entry.TellSpans != null && entry.TellSpans.Count > 0)
+                    {
+                        for (var s = 0; s < entry.TellSpans.Count; s++)
+                        {
+                            var sp = entry.TellSpans[s];
+                            RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, sp.Start, sp.Length, sp.Target);
+                        }
+                    }
+                    else if (!string.IsNullOrEmpty(entry.TellTarget) && entry.TellStart >= 0 && entry.TellLength > 0)
+                        RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, entry.TellStart, entry.TellLength, entry.TellTarget);
+                }
                 y += h;
             }
         }

@@ -261,6 +261,12 @@ namespace Mag_ACClient
                 case "title":
                     return HandleTitleSlashCommand(controller, parts);
 
+                case "mr":
+                    return HandleRoleReplySlashCommand(controller, parts, isMonarch: true);
+
+                case "pr":
+                    return HandleRoleReplySlashCommand(controller, parts, isMonarch: false);
+
                 case "endurance":
                 case "end":
                     return HandleEnduranceSlashCommand(controller);
@@ -1144,7 +1150,22 @@ namespace Mag_ACClient
                         client.Session.SendAction(new GameActionSetAllegianceName(rest));
                     return true;
                 case "hometown":
+                case "ho":
                     client.Session.SendAction(new GameActionRecallAllegianceHometown());
+                    return true;
+                case "house":
+                    client.Chat.Submit("@hom");
+                    return true;
+                case "motd":
+                    return HandleMotdSlashCommand(controller, rest, parts.Length > 2 ? parts[1..] : new[] { "motd" });
+                case "broadcast":
+                case "br":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Chat.Submit("@ab " + rest);
+                    return true;
+                case "ch":
+                    if (!string.IsNullOrWhiteSpace(rest))
+                        client.Chat.Submit("@a " + rest);
                     return true;
                 case "ban":
                     if (parts.Length >= 3)
@@ -1169,6 +1190,17 @@ namespace Mag_ACClient
                     return true;
                 case "officer":
                 case "officers":
+                case "title":
+                    if (sub == "title")
+                    {
+                        if (parts.Length >= 3 && parts[2].Equals("clear", StringComparison.OrdinalIgnoreCase))
+                            client.Session.SendAction(new GameActionClearAllegianceOfficerTitles());
+                        else if (parts.Length >= 4 && uint.TryParse(parts[2], out var titleLvl))
+                            client.Session.SendAction(new GameActionSetAllegianceOfficerTitle(titleLvl, string.Join(' ', parts, 3, parts.Length - 3)));
+                        else
+                            client.Session.SendAction(new GameActionListAllegianceOfficerTitles());
+                        return true;
+                    }
                     if (parts.Length < 3 || parts[2].Equals("list", StringComparison.OrdinalIgnoreCase))
                         client.Session.SendAction(new GameActionListAllegianceOfficers());
                     else if (parts[2].Equals("clear", StringComparison.OrdinalIgnoreCase))
@@ -1188,33 +1220,78 @@ namespace Mag_ACClient
                     }
                     return true;
                 case "lock":
-                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.On));
-                    return true;
-                case "unlock":
-                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Off));
-                    return true;
-                case "approve":
-                    if (!string.IsNullOrWhiteSpace(rest))
-                        client.Session.SendAction(new GameActionSetAllegianceApprovedVassal(rest));
+                    if (parts.Length >= 3)
+                    {
+                        var lockSub = parts[2].ToLowerInvariant();
+                        var lockArg = parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty;
+                        switch (lockSub)
+                        {
+                            case "on":
+                                client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.On));
+                                return true;
+                            case "off":
+                                client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Off));
+                                return true;
+                            case "toggle":
+                                client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Toggle));
+                                return true;
+                            case "check":
+                                client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Check));
+                                return true;
+                            case "bypass":
+                                if (lockArg.Equals("clear", StringComparison.OrdinalIgnoreCase))
+                                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.ClearApproved));
+                                else if (string.IsNullOrWhiteSpace(lockArg) || lockArg.Equals("check", StringComparison.OrdinalIgnoreCase))
+                                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.CheckApproved));
+                                else
+                                    client.Session.SendAction(new GameActionSetAllegianceApprovedVassal(lockArg));
+                                return true;
+                        }
+                    }
+                    client.Session.SendAction(new GameActionDoAllegianceLockAction(AllegianceLockAction.Toggle));
                     return true;
                 case "boot":
-                    if (!string.IsNullOrWhiteSpace(rest))
-                        client.Session.SendAction(new GameActionAllegianceChatBoot(rest, string.Empty));
-                    return true;
-                case "gag":
-                    if (!string.IsNullOrWhiteSpace(rest))
-                        client.Session.SendAction(new GameActionAllegianceChatGag(rest, true));
-                    return true;
-                case "ungag":
-                    if (!string.IsNullOrWhiteSpace(rest))
-                        client.Session.SendAction(new GameActionAllegianceChatGag(rest, false));
+                    if (parts.Length >= 3)
+                    {
+                        var accountBoot = parts[2].Equals("-account", StringComparison.OrdinalIgnoreCase);
+                        var bootName = accountBoot
+                            ? (parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty)
+                            : rest;
+                        if (!string.IsNullOrWhiteSpace(bootName))
+                            client.Session.SendAction(new GameActionBreakAllegianceBoot(bootName, accountBoot));
+                    }
                     return true;
                 case "chat":
-                    if (!string.IsNullOrWhiteSpace(rest))
-                        client.Chat.Submit("@a " + rest);
+                    if (parts.Length >= 3)
+                    {
+                        var chatSub = parts[2].ToLowerInvariant();
+                        var chatArg = parts.Length >= 4 ? string.Join(' ', parts, 3, parts.Length - 3) : string.Empty;
+                        switch (chatSub)
+                        {
+                            case "on":
+                                client.Session.SendAction(new GameActionModifyGlobalSquelch(false, ChatMessageType.Allegiance));
+                                return true;
+                            case "off":
+                                client.Session.SendAction(new GameActionModifyGlobalSquelch(true, ChatMessageType.Allegiance));
+                                return true;
+                            case "kick":
+                                if (!string.IsNullOrWhiteSpace(chatArg))
+                                    client.Session.SendAction(new GameActionAllegianceChatBoot(chatArg, string.Empty));
+                                return true;
+                            case "gag":
+                                if (!string.IsNullOrWhiteSpace(chatArg))
+                                    client.Session.SendAction(new GameActionAllegianceChatGag(chatArg, true));
+                                return true;
+                            case "ungag":
+                                if (!string.IsNullOrWhiteSpace(chatArg))
+                                    client.Session.SendAction(new GameActionAllegianceChatGag(chatArg, false));
+                                return true;
+                        }
+                    }
+                    controller.AddChatMessage("Usage: /allegiance chat <on|off|kick|gag|ungag> [name]", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                     return true;
                 default:
-                    controller.AddChatMessage("Usage: /allegiance <info|name|hometown|ban|unban|officer|lock|unlock|approve|boot|gag|ungag|chat>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    controller.AddChatMessage("Usage: /allegiance <info|name|hometown|house|motd|broadcast|ban|unban|officer|title|lock|boot|chat>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                     return true;
             }
         }
@@ -1321,11 +1398,27 @@ namespace Mag_ACClient
                 return true;
             }
 
-            var accountScope = parts[1].Equals("-account", StringComparison.OrdinalIgnoreCase);
-            var startIdx = accountScope ? 2 : 1;
+            var accountScope = false;
+            var filterType = ChatMessageType.AllChannels;
+            var startIdx = 1;
+            while (startIdx < parts.Length && parts[startIdx].StartsWith("-", StringComparison.Ordinal))
+            {
+                var flag = parts[startIdx].Substring(1);
+                if (flag.Equals("account", StringComparison.OrdinalIgnoreCase))
+                    accountScope = true;
+                else if (TryParseSquelchMessageType(flag, out var parsedType))
+                    filterType = parsedType;
+                else
+                {
+                    controller.AddChatMessage($"Unknown squelch filter '-{flag}'.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    return true;
+                }
+                startIdx++;
+            }
+
             if (parts.Length <= startIdx)
             {
-                controller.AddChatMessage("Usage: /squelch [-account] <name> | /unsquelch [-account] <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                controller.AddChatMessage("Usage: /squelch [-account | -<type>] <name> | /unsquelch [-account | -<type>] <name>", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                 return true;
             }
 
@@ -1340,49 +1433,110 @@ namespace Mag_ACClient
                     charId = existing.CharacterId;
                 else if (FindObjectByName(name) is KnownObject obj)
                     charId = obj.Id;
-                client.SetCharacterSquelch(squelch, charId, name);
+                client.SetCharacterSquelch(squelch, charId, name, filterType);
             }
+            return true;
+        }
+
+        private static bool TryParseSquelchMessageType(string token, out ChatMessageType type)
+        {
+            switch (token.ToLowerInvariant())
+            {
+                case "all":
+                case "default":
+                    type = ChatMessageType.AllChannels;
+                    return true;
+                case "speech":
+                case "say":
+                    type = ChatMessageType.Speech;
+                    return true;
+                case "tell":
+                case "tells":
+                    type = ChatMessageType.Tell;
+                    return true;
+                case "combat":
+                    type = ChatMessageType.Combat;
+                    return true;
+                case "magic":
+                    type = ChatMessageType.Magic;
+                    return true;
+                case "emote":
+                case "emotes":
+                    type = ChatMessageType.Emote;
+                    return true;
+                case "broadcast":
+                    type = ChatMessageType.Broadcast;
+                    return true;
+                case "allegiance":
+                    type = ChatMessageType.Allegiance;
+                    return true;
+                case "fellowship":
+                    type = ChatMessageType.Fellowship;
+                    return true;
+                case "general":
+                    type = (ChatMessageType)27;
+                    return true;
+                case "trade":
+                    type = (ChatMessageType)28;
+                    return true;
+                case "lfg":
+                    type = (ChatMessageType)29;
+                    return true;
+                case "roleplay":
+                    type = (ChatMessageType)30;
+                    return true;
+                case "society":
+                    type = (ChatMessageType)32;
+                    return true;
+                default:
+                    if (Enum.TryParse(token, ignoreCase: true, out ChatMessageType enumVal))
+                    {
+                        type = enumVal;
+                        return true;
+                    }
+                    type = ChatMessageType.AllChannels;
+                    return false;
+            }
+        }
+
+        private bool HandleRoleReplySlashCommand(HudController controller, string[] parts, bool isMonarch)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return true;
+
+            var target = isMonarch ? controller.Chat.LastMonarchSender : controller.Chat.LastPatronSender;
+            if (string.IsNullOrWhiteSpace(target))
+            {
+                var role = isMonarch ? "monarch" : "patron";
+                controller.AddChatMessage($"No {role} has sent you a message yet.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                return true;
+            }
+
+            if (parts.Length < 2)
+            {
+                controller.Chat.BeginTell(target);
+                controller.ChatFocused = true;
+                return true;
+            }
+
+            var body = string.Join(' ', parts, 1, parts.Length - 1);
+            var result = client.Chat.Submit($"@t {target}, {body}");
+            if (!string.IsNullOrEmpty(result.Message))
+                controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
             return true;
         }
 
         private bool HandleTitleSlashCommand(HudController controller, string[] parts)
         {
-            if (client == null || client.Session.State != ClientSessionState.InWorld)
-                return true;
-
-            var titles = hud?.CharacterSheet.Titles;
-            if (parts.Length < 2 || parts[1].Equals("list", StringComparison.OrdinalIgnoreCase))
+            // Retail CommunicationSystem::DoTitle sets a popup/floating chat window's title and rejects main chat.
+            if (controller.ActiveChatWindowIndex <= 0)
             {
-                if (titles == null || titles.Count == 0)
-                    controller.AddChatMessage("You have no titles.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                else
-                {
-                    var labels = new List<string>(titles.Count);
-                    for (var i = 0; i < titles.Count; i++)
-                        labels.Add($"{titles[i].TitleId}: {titles[i].Name}");
-                    controller.AddChatMessage("Titles: " + string.Join(", ", labels), ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                }
+                controller.AddChatMessage("This command must be issued from a popup chat window.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                 return true;
             }
 
-            var query = string.Join(' ', parts, 1, parts.Length - 1);
-            if (uint.TryParse(query, out var parsedId))
-            {
-                client.SetDisplayTitle(parsedId);
-                return true;
-            }
-
-            if (titles != null)
-            {
-                for (var i = 0; i < titles.Count; i++)
-                    if (string.Equals(titles[i].Name, query, StringComparison.OrdinalIgnoreCase))
-                    {
-                        client.SetDisplayTitle(titles[i].TitleId);
-                        return true;
-                    }
-            }
-
-            controller.AddChatMessage($"Unknown title '{query}'. Use /title list to see available titles.", ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+            var title = parts.Length >= 2 ? string.Join(' ', parts, 1, parts.Length - 1) : string.Empty;
+            controller.SetFloatingChatWindowTitle(controller.ActiveChatWindowIndex, title);
             return true;
         }
 

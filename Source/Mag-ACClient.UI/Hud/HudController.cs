@@ -751,6 +751,8 @@ namespace Mag_ACClient.UI
         private readonly UiElement[] chatLampButtons = new UiElement[4];
         private readonly UiElement[] floatingChatPanels = new UiElement[4];
         private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
+        private readonly float[] chatWindowOpacities = { 0.45f, 0.45f, 0.45f, 0.45f, 0.45f };
+        public int ActiveChatWindowIndex { get; set; }
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
         private int chatSavedY;
@@ -2961,6 +2963,7 @@ namespace Mag_ACClient.UI
                 var duration = IsDualWieldStance ? 0.8 : 1.0;
                 powerBarLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, Math.Clamp(DesiredAttackPower, 0f, 1f));
             }
+            UpdateChatWindowOpacities(dt);
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
                 screenNotices[i].RemainingSeconds -= dt;
@@ -3304,6 +3307,7 @@ namespace Mag_ACClient.UI
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
             visibleChatLogLines.Clear();
+            visibleTellLinks.Clear();
             currentIconResolver = iconResolver;
             activeGetTextureSize = getTextureSize;
             activeFontResolver = fontResolver;
@@ -3623,9 +3627,9 @@ namespace Mag_ACClient.UI
                 var lamp = chatLampButtons[i];
                 if (lamp == null || i + 1 >= Chat.Tabs.Count)
                     continue;
-                var lit = Chat.ActiveTabIndex == i + 1 || Chat.Tabs[i + 1].HasUnread;
-                const uint LampLitState = 0x10000006u;
-                var desiredState = lit && lamp.HasState(LampLitState) ? LampLitState : UiElement.StateNormal;
+                // Retail gmChatUI: lamp lights (StateSelected = 6) when its corresponding floating chat window is visible.
+                var lit = floatingChatPanels[i]?.Visible == true;
+                var desiredState = lit && lamp.HasState(UiElement.StateSelected) ? UiElement.StateSelected : UiElement.StateNormal;
                 if (lamp.StateId != desiredState && !ReferenceEquals(pressedElement, lamp))
                     lamp.SetState(desiredState);
             }

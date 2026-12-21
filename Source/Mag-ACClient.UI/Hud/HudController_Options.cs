@@ -319,10 +319,11 @@ namespace Mag_ACClient.UI
                             else
                                 Options.SetPendingChatActiveOpacity(frac);
                         }
-                        else if (!row.IsHeader && row.WindowIndex >= 0 && row.WindowIndex < 5)
+                        else if (!row.IsHeader && row.WindowIndex >= 0 && row.WindowIndex < 5 && row.ChannelMask != 0)
                         {
-                            var bit = 1ul << row.ChannelBit;
-                            Options.PendingChatFilters[row.WindowIndex] ^= bit;
+                            var cur = Options.PendingChatFilters[row.WindowIndex];
+                            var isOn = (cur & row.ChannelMask) == row.ChannelMask;
+                            Options.PendingChatFilters[row.WindowIndex] = isOn ? cur & ~row.ChannelMask : cur | row.ChannelMask;
                             Options.ChatDirty = true;
                         }
                         return true;
@@ -659,7 +660,7 @@ namespace Mag_ACClient.UI
                 }
                 else
                 {
-                    var checkedVal = (Options.PendingChatFilters[row.WindowIndex] & (1ul << row.ChannelBit)) != 0;
+                    var checkedVal = row.ChannelMask != 0 && (Options.PendingChatFilters[row.WindowIndex] & row.ChannelMask) == row.ChannelMask;
                     DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 3, 13, 13), checkedVal, clip);
                     font.EmitText(list, row.Label, rowRect.X + 20, y + 2, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
                     var clipped = rowRect.Intersect(clip);

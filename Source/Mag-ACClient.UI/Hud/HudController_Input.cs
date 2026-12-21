@@ -543,8 +543,9 @@ namespace Mag_ACClient.UI
             {
                 var wasChatFocused = ChatFocused;
                 BlurTextInputs();
+                ActiveChatWindowIndex = selTab;
                 selectingChatLog = true;
-                chatLogClickAllowTell = !wasChatFocused && ReferenceEquals(hit, chatLogEl);
+                chatLogClickAllowTell = !wasChatFocused;
                 chatLogSelTab = selTab;
                 chatLogSelAnchorLine = selLine;
                 chatLogSelAnchorChar = selChar;
@@ -555,7 +556,9 @@ namespace Mag_ACClient.UI
             if (HasChatLogSelection)
                 ClearChatLogSelection();
 
-            if (hit != chatInputBox)
+            if (hit == chatInputBox)
+                ActiveChatWindowIndex = 0;
+            else
                 ChatFocused = false;
             if (hit != examineInscriptionEl && InscriptionFocused)
                 BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true, keepSocial: true, keepJournal: true);

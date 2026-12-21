@@ -41,7 +41,7 @@ namespace Mag_ACClient.UI
         Olthoi = 13
     }
 
-    public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, string Label);
+    public readonly record struct HudChatOptionRow(bool IsHeader, bool IsSlider, int WindowIndex, int ChannelBit, string Label, ulong ChannelMask = 0ul);
 
     public sealed class HudOptionsState
     {
@@ -173,6 +173,15 @@ namespace Mag_ACClient.UI
 
         public static readonly HudChatOptionRow[] ChatOptionRows = BuildChatOptionRows();
 
+        public static readonly ulong[] DefaultChatFilterMasks =
+        {
+            0x1FBFFFFFFul, // Main (all except Error/bit 26)
+            0x0000101Cul,  // Floaty 1: Area Speech + Tells
+            0x00040C00ul,  // Floaty 2: Allegiance
+            0x00080000ul,  // Floaty 3: Fellowship
+            0x78000000ul   // Floaty 4: General + Trade + LFG + Roleplay
+        };
+
         private static HudChatOptionRow[] BuildChatOptionRows()
         {
             var rows = new List<HudChatOptionRow>
@@ -182,23 +191,28 @@ namespace Mag_ACClient.UI
                 new(false, true, 0, 1, "Active Opacity")
             };
             string[] windowNames = { "Main Chat Window", "Chat Window 1", "Chat Window 2", "Chat Window 3", "Chat Window 4" };
-            (int Bit, string Name)[] channels =
+            (string Name, ulong Mask)[] sharedChannels =
             {
-                (0, "General / Speech"),
-                (1, "Combat"),
-                (2, "Tells"),
-                (3, "Allegiance"),
-                (4, "Fellowship"),
-                (5, "Magic"),
-                (6, "Trade"),
-                (7, "LFG"),
-                (8, "System / Broadcast")
+                ("Combat", 0x00600040ul),
+                ("Magic", 0x00020080ul),
+                ("Area Speech", 0x00001004ul),
+                ("Tells", 0x00000018ul),
+                ("Allegiance", 0x00040C00ul),
+                ("Fellowship", 0x00080000ul),
+                ("General", 0x08000000ul),
+                ("Trade", 0x10000000ul),
+                ("LFG", 0x20000000ul),
+                ("Roleplay", 0x40000000ul),
+                ("Society", 0x100000000ul),
+                ("Error", 0x04000000ul)
             };
             for (var w = 0; w < windowNames.Length; w++)
             {
                 rows.Add(new(true, false, w, -1, windowNames[w]));
-                for (var c = 0; c < channels.Length; c++)
-                    rows.Add(new(false, false, w, channels[c].Bit, channels[c].Name));
+                if (w > 0)
+                    rows.Add(new(false, false, w, 0, "Gameplay", 0x83912021ul));
+                for (var c = 0; c < sharedChannels.Length; c++)
+                    rows.Add(new(false, false, w, c + 1, sharedChannels[c].Name, sharedChannels[c].Mask));
             }
             return rows.ToArray();
         }
@@ -215,8 +229,8 @@ namespace Mag_ACClient.UI
         public float SavedChatActiveOpacity { get; set; } = 0.85f;
         public float PendingChatInactiveOpacity { get; set; } = 0.45f;
         public float PendingChatActiveOpacity { get; set; } = 0.85f;
-        public ulong[] SavedChatFilters { get; } = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
-        public ulong[] PendingChatFilters { get; } = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
+        public ulong[] SavedChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
+        public ulong[] PendingChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
         public bool ChatDirty { get; set; }
 
         // Config tab (backed by ClientPreferencesStore snapshot).
@@ -279,7 +293,8 @@ namespace Mag_ACClient.UI
             PendingChatActiveOpacity = SavedChatActiveOpacity;
             for (var i = 0; i < 5; i++)
             {
-                SavedChatFilters[i] = SavedPreferences.GetChatWindowFilter(i, SavedChatFilters[i]);
+                var loaded = SavedPreferences.GetChatWindowFilter(i, DefaultChatFilterMasks[i]);
+                SavedChatFilters[i] = (loaded & ~0x1FFul) != 0 ? loaded : ExpandChatOptionMaskToLogTextType(loaded);
                 PendingChatFilters[i] = SavedChatFilters[i];
             }
             ChatDirty = false;
@@ -362,9 +377,8 @@ namespace Mag_ACClient.UI
         {
             PendingChatInactiveOpacity = 0.45f;
             PendingChatActiveOpacity = 0.85f;
-            ulong[] defaults = { 0x1FFul, 0x002ul, 0x004ul, 0x008ul, 0x0D0ul };
             for (var i = 0; i < 5; i++)
-                PendingChatFilters[i] = defaults[i];
+                PendingChatFilters[i] = DefaultChatFilterMasks[i];
             ChatDirty = true;
         }
 

@@ -42,19 +42,19 @@ namespace Mag_ACClient.UI.Tests
         public void MultiTabFiltering_RoutesChannelsTracksUnreadAndDropsTransient26()
         {
             var chat = new ChatManager();
-            chat.AddMessage("Hit drudge for 42!", ChatMessageType.Combat);
+            chat.AddMessage("Allegiance hello!", ChatMessageType.Allegiance);
             chat.AddMessage(@"<Tell:IIDString:1:Bryn>Bryn<\Tell> tells you, ""hi""", ChatMessageType.Tell);
             chat.AddMessage("Overhead notice", (ChatMessageType)ChatManager.TransientNoticeChannel);
 
-            // Main receives Combat + Tell, drops transient 26.
+            // Main receives Allegiance + Tell, drops transient 26.
             Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
-            // Combat tab (1) received only Combat and is marked unread.
+            // Floaty 1 (default Area Speech + Tells) received Tell and captured LastTellSender.
             Assert.AreEqual(1, chat.Tabs[1].Lines.Count);
             Assert.IsTrue(chat.Tabs[1].HasUnread);
-            // Tells tab (2) received only Tell and captured LastTellSender.
+            Assert.AreEqual("Bryn", chat.LastTellSender);
+            // Floaty 2 (default Allegiance) received Allegiance.
             Assert.AreEqual(1, chat.Tabs[2].Lines.Count);
             Assert.IsTrue(chat.Tabs[2].HasUnread);
-            Assert.AreEqual("Bryn", chat.LastTellSender);
 
             chat.SelectTab(2);
             Assert.IsFalse(chat.Tabs[2].HasUnread);
@@ -85,18 +85,18 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Xabc", chat.Submit());
             Assert.AreEqual(string.Empty, chat.InputText);
 
-            // @r reply expansion uses LastTellSender.
+            // @r reply expands live on spacebar using LastTellSender.
             foreach (var c in "@r on my way")
                 chat.InsertChar(c);
-            Assert.AreEqual("@t Cassia, on my way", chat.Submit());
+            Assert.AreEqual("@tell Cassia, on my way", chat.Submit());
 
             // Up/Down history recall.
             chat.HistoryUp();
-            Assert.AreEqual("@r on my way", chat.InputText);
+            Assert.AreEqual("@tell Cassia, on my way", chat.InputText);
             chat.HistoryUp();
             Assert.AreEqual("Xabc", chat.InputText);
             chat.HistoryDown();
-            Assert.AreEqual("@r on my way", chat.InputText);
+            Assert.AreEqual("@tell Cassia, on my way", chat.InputText);
             chat.HistoryDown();
             Assert.AreEqual(string.Empty, chat.InputText);
 

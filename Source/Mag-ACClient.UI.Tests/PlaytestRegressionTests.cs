@@ -937,5 +937,71 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(691u, leadScarabWcid);
             Assert.AreEqual(1u, SpellFormulaResolver.WcidToScid(leadScarabWcid));
         }
+
+        [TestMethod]
+        public void ChatBatch4_RetailMasks_Opacity_Lamps_MultiTellInFloaty_AndSpacebarReplyExpansion()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // Retail Chat Options default masks & 12 Main / 13 Floaty channel toggles.
+            Assert.AreEqual(0x1FBFFFFFFul, hud.Chat.Tabs[0].ChannelMask);
+            Assert.AreEqual(0x0000101Cul, hud.Chat.Tabs[1].ChannelMask);
+            Assert.AreEqual(0x00040C00ul, hud.Chat.Tabs[2].ChannelMask);
+            Assert.AreEqual(0x00080000ul, hud.Chat.Tabs[3].ChannelMask);
+            Assert.AreEqual(0x78000000ul, hud.Chat.Tabs[4].ChannelMask);
+
+            // Multiple <Tell:...> tags per line parse all spans and click-to-tell works in floating chat windows.
+            var (clean, spans) = ChatManager.ParseMarkupWithSpans("<Tell:IIDString:1:Alice>Alice<\\Tell> tells <Tell:IIDString:2:Bob>Bob<\\Tell>, \"hi\"");
+            Assert.AreEqual("Alice tells Bob, \"hi\"", clean);
+            Assert.IsNotNull(spans);
+            Assert.AreEqual(2, spans.Count);
+            Assert.AreEqual("Alice", spans[0].Target);
+            Assert.AreEqual("Bob", spans[1].Target);
+
+            // Floating chat lamp reflects floating window visibility (state 6 when open, Normal when closed).
+            var lamp1 = hud.FindElement(0x10000522u);
+            Assert.IsNotNull(lamp1);
+            lamp1.Clicked?.Invoke(lamp1);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(UiElement.StateSelected, lamp1.StateId, "Lamp 1 must light while Floating Chat 1 is visible.");
+
+            // Floating chat window title can be updated via SetFloatingChatWindowTitle.
+            Assert.IsTrue(hud.SetFloatingChatWindowTitle(1, "Whispers"));
+            Assert.AreEqual("Whispers", hud.Chat.Tabs[1].Name);
+
+            // Chat Active/Inactive opacity modulates main chat panel alpha when focused vs blurred.
+            hud.Options.SavedChatInactiveOpacity = 0.25f;
+            hud.Options.SavedChatActiveOpacity = 0.90f;
+            hud.ChatFocused = true;
+            hud.Update(1.0);
+            var chatPanel = hud.FindElement(0x10000600u);
+            Assert.IsNotNull(chatPanel);
+            Assert.AreEqual(0.90f, chatPanel.Alpha, 1e-3f);
+            hud.ChatFocused = false;
+            hud.HandleMouseMove(0, 0);
+            hud.Update(1.0);
+            Assert.AreEqual(0.25f, chatPanel.Alpha, 1e-3f);
+
+            // Live spacebar expansion expands /r, /mr, /pr inline into @tell <name>, .
+            hud.Chat.AddMessage("Alice tells you, \"hello\"", ChatMessageType.Tell, senderName: "Alice");
+            hud.Chat.LastMonarchSender = "Queen Elysa";
+            hud.Chat.LastPatronSender = "Sir Boreas";
+            hud.Chat.ClearInput();
+            foreach (var c in "/r ")
+                hud.Chat.InsertChar(c);
+            Assert.AreEqual("@tell Alice, ", hud.Chat.InputText);
+            hud.Chat.ClearInput();
+            foreach (var c in "/mr ")
+                hud.Chat.InsertChar(c);
+            Assert.AreEqual("@tell Queen Elysa, ", hud.Chat.InputText);
+            hud.Chat.ClearInput();
+            foreach (var c in "/pr ")
+                hud.Chat.InsertChar(c);
+            Assert.AreEqual("@tell Sir Boreas, ", hud.Chat.InputText);
+        }
     }
 }
