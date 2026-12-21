@@ -213,7 +213,7 @@ void main()
         private const int MaxTextureDeletesPerFrame = 8;
 
         private readonly GL gl;
-        private readonly bool trilinear;
+        private bool trilinear;
         private readonly uint program;
         private readonly int uViewProjLoc;
         private readonly int uModelLoc;
@@ -251,6 +251,11 @@ void main()
         private float boundDetailTiling;
 
         public bool BuildingDetailEnabled { get; set; } = true;
+        public bool UserFogDisabled { get; set; }
+        public bool SuppressFog { get; set; }
+        public bool SuppressDegrades { get; set; }
+        private bool anisotropicFiltering = true;
+        private bool skyFogOverrideActive;
         private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
         private readonly Dictionary<uint, UploadedIndoorCell> indoorCellCache = new Dictionary<uint, UploadedIndoorCell>();
@@ -622,7 +627,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
-            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
             return handle;
         }
 
@@ -803,6 +808,25 @@ void main()
             };
         }
 
+        public void SetTextureFiltering(bool enableTrilinear, bool enableAnisotropic)
+        {
+            trilinear = enableTrilinear;
+            anisotropicFiltering = enableAnisotropic;
+            var minFilter = (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest);
+            foreach (var entry in textures.Values)
+            {
+                gl.BindTexture(TextureTarget.Texture2D, entry.Handle);
+                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, minFilter);
+                SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
+            }
+            if (detailTexture != 0)
+            {
+                gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, minFilter);
+                SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
+            }
+        }
+
         // Retail get_degrade (0x51EFC0) + calc_draw_frame billboarding (modes 2..5).
         private (DegradeBand Band, Vector3 Target) SelectDegradeBand(DegradeBand[] bands, Vector3 renderOrigin, Vector3 eye, float scaleZ, bool indoor, Vector3 cellOriginOffset = default)
         {
@@ -813,6 +837,8 @@ void main()
             var fromEye = renderOrigin - eye;
             var rawDist = fromEye.Length();
             var target = rawDist > 0.0002f ? fromEye / rawDist : Vector3.UnitZ;
+            if (SuppressDegrades)
+                return (bands[0], target);
             if (!indoor)
             {
                 // Outdoors past DegradeDistance, retail uses the 2D horizontal distance and level heading to the 24 m land cell center.
@@ -848,14 +874,16 @@ void main()
             return (band, target);
         }
 
-        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null, bool applySunAmbientBoost = true)
+        private void Begin(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool skyPass, bool indoorOnly = false, IReadOnlyList<PointLight> overrideLights = null, bool includeViewerLight = false, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null, bool applySunAmbientBoost = true, bool skyFogOverride = false)
         {
             cameraRelative = cameraOrigin.HasValue;
             renderOrigin = cameraOrigin ?? default;
+            skyFogOverrideActive = skyPass && skyFogOverride;
             var shaderEye = cameraRelative ? Vector3.Zero : eye;
             var ambient = indoorOnly
                 ? new Vector3(0.2f)
                 : (applySunAmbientBoost ? sky.AmbientColor * (sky.AmbientLevel + sky.SunVector.Length() * 0.2f) : sky.AmbientColor * sky.AmbientLevel);
+            var allowFog = sky.FogEnabled && !UserFogDisabled && !SuppressFog && (!skyPass || skyFogOverride);
             gl.UseProgram(program);
             gl.VertexAttrib3(3, 0f, 0f, 0f);
             gl.UniformMatrix4(uViewProjLoc, 1, false, (float*)&viewProjection);
@@ -863,7 +891,7 @@ void main()
             gl.Uniform3(uSunVectorLoc, indoorOnly ? 0f : sky.SunVector.X, indoorOnly ? 0f : sky.SunVector.Y, indoorOnly ? 0f : sky.SunVector.Z);
             gl.Uniform3(uSunColorLoc, sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(uAmbientLoc, ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(uFogRangeLoc, sky.FogStart, skyPass || !sky.FogEnabled ? 0f : sky.FogEnd);
+            gl.Uniform2(uFogRangeLoc, sky.FogStart, allowFog ? sky.FogEnd : 0f);
             gl.Uniform3(uFogColorLoc, sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
             gl.Uniform1(uTextureLoc, 0);
             gl.Uniform1(uDetailLoc, 1);
@@ -1192,7 +1220,7 @@ void main()
             var detailEnabled = wantDetail && targetDetailTex != 0 ? 1 : 0;
             var clip = alphaTest ? 1 : 0;
             var alphaTestRef = draw.AlphaTestRef;
-            var fogEnabled = !skyMode && !draw.HasAdditive ? 1 : 0;
+            var fogEnabled = (!skyMode || skyFogOverrideActive) && !draw.HasAdditive && !UserFogDisabled && !SuppressFog ? 1 : 0;
 
             if (!stateUniformsValid)
             {
@@ -1270,7 +1298,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
             textureWrap[id] = false;
-            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
             return id;
         }
 

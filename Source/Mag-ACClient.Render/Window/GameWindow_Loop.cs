@@ -140,13 +140,14 @@ namespace Mag_ACClient.Render
                         options.Hud.SetJumpPowerBar(false, 0f);
                 }
 
+                var isFirstPerson = followCamera != null && followCamera.FirstPerson;
                 options.OnHostPlayerInput(new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
                     WalkForward = hasFocus && IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up, allowAlt: true),
                     WalkBackwards = hasFocus && IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down, allowAlt: true),
-                    TurnLeft = hasFocus && IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true),
-                    TurnRight = hasFocus && IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true),
+                    TurnLeft = hasFocus && (IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))),
+                    TurnRight = hasFocus && (IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraRight", Key.Keypad6))),
                     SideStepLeft = hasFocus && IsActionHeld(keyboard, "SidestepLeft", Key.Z),
                     SideStepRight = hasFocus && IsActionHeld(keyboard, "SidestepRight", Key.C),
                     HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true),
@@ -257,8 +258,9 @@ namespace Mag_ACClient.Render
                     var fwdNeg = !ctrl && (keyboard.IsKeyPressed(Key.S) || keyboard.IsKeyPressed(Key.Down) || (!alt && keyboard.IsKeyPressed(Key.X)));
                     var strafeLeft = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.Z)) || (alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left))));
                     var strafeRight = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.C)) || (alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right))));
-                    var turnLeft = !ctrl && !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left));
-                    var turnRight = !ctrl && !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right));
+                    var isFirstPersonOffline = followCamera.FirstPerson;
+                    var turnLeft = !ctrl && !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left) || (isFirstPersonOffline && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4)));
+                    var turnRight = !ctrl && !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right) || (isFirstPersonOffline && IsActionHeld(keyboard, "CameraRight", Key.Keypad6)));
 
                     if (fwdPos || fwdNeg)
                         autoRun = false;
@@ -437,12 +439,18 @@ namespace Mag_ACClient.Render
                     Vector3? playerRelPos = options.PlayerBody != null
                         ? renderOrigin.ToRelative(options.PlayerBody.CellId, options.PlayerBody.Origin)
                         : null;
+                    var isMapMode = followCamera != null && followCamera.Mode == CameraMode.MapMode;
+                    if (objectLayer != null)
+                    {
+                        objectLayer.SuppressFog = isMapMode;
+                        objectLayer.SuppressDegrades = isMapMode;
+                    }
                     var allEmitters = CollectAllEmitters();
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                     if (renderOutdoor)
                     {
                         var pSky0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, false, renderOrigin, CollectBeforeSkyEmitters());
+                        objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, false, renderOrigin, CollectBeforeSkyEmitters(), fogOverride: skyOverride.Enabled);
                         tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky0) * freqMs;
 
                         var pTer0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -546,7 +554,7 @@ namespace Mag_ACClient.Render
                         if (viewerIndoorScene == null)
                         {
                             var pSky1 = System.Diagnostics.Stopwatch.GetTimestamp();
-                            objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin);
+                            objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin, fogOverride: skyOverride.Enabled);
                             tSky += (System.Diagnostics.Stopwatch.GetTimestamp() - pSky1) * freqMs;
                         }
 
@@ -766,10 +774,11 @@ namespace Mag_ACClient.Render
         {
             var sky = options.Sky;
             var ambient = sky.AmbientColor * sky.AmbientLevel;
+            var isMapMode = followCamera != null && followCamera.Mode == CameraMode.MapMode;
             gl.Uniform3(sunVectorLocation, sky.SunVector.X, sky.SunVector.Y, sky.SunVector.Z);
             gl.Uniform3(sunColorLocation, sky.SunColor.X, sky.SunColor.Y, sky.SunColor.Z);
             gl.Uniform3(ambientLocation, ambient.X, ambient.Y, ambient.Z);
-            gl.Uniform2(fogRangeLocation, sky.FogStart, sky.FogEnabled ? sky.FogEnd : 0f);
+            gl.Uniform2(fogRangeLocation, sky.FogStart, sky.FogEnabled && !userFogDisabled && !isMapMode ? sky.FogEnd : 0f);
             gl.Uniform3(fogColorLocation, sky.FogColor.X, sky.FogColor.Y, sky.FogColor.Z);
         }
 

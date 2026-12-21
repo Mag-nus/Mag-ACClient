@@ -440,10 +440,25 @@ namespace Mag_ACClient.Render
             return best;
         }
 
-        internal static void ApplyAnisotropicFiltering(GL gl, TextureTarget target)
+        public void SetFiltering(bool trilinear, bool anisotropic)
+        {
+            gl.BindTexture(TextureTarget.Texture2DArray, Array);
+            gl.TexParameter(TextureTarget.Texture2DArray, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
+            ApplyAnisotropicFiltering(gl, TextureTarget.Texture2DArray, anisotropic);
+        }
+
+        internal static void ApplyAnisotropicFiltering(GL gl, TextureTarget target, bool enabled = true)
         {
             while (gl.GetError() != GLEnum.NoError)
             {
+            }
+            if (!enabled)
+            {
+                gl.TexParameter(target, TextureMaxAnisotropy, 1f);
+                while (gl.GetError() != GLEnum.NoError)
+                {
+                }
+                return;
             }
             gl.GetFloat(MaxTextureMaxAnisotropy, out var maxSupported);
             if (gl.GetError() == GLEnum.NoError && maxSupported > 1f)

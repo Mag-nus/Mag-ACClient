@@ -266,6 +266,9 @@ void main()
         private float mouseLookSensitivity = 0.55f;
         private bool invertMouseY;
         private bool turnWithTheMouse;
+        private bool userFogDisabled;
+        private float degradeDistance = 50f;
+        private bool anisotropicFiltering = true;
         private bool autoRun;
         private bool offlineWasGrounded = true;
         private bool toggleAutoRunPending;
@@ -764,8 +767,11 @@ void main()
             {
                 objectLayer = new ObjectLayer(gl, options.Trilinear)
                 {
-                    BuildingDetailEnabled = options.BuildingDetail
+                    BuildingDetailEnabled = options.BuildingDetail,
+                    DegradeDistance = degradeDistance,
+                    UserFogDisabled = userFogDisabled
                 };
+                objectLayer.SetTextureFiltering(options.Trilinear, anisotropicFiltering);
                 objectLayer.SetObjectBuilder(objectBuilder);
                 if (textures.BuildingDetail != null)
                     objectLayer.SetDetailTexture(textures.BuildingDetailWidth, textures.BuildingDetailHeight, textures.BuildingDetail, textures.BuildingDetailTiling);
@@ -1163,6 +1169,8 @@ void main()
             }
 
             retainedIndoorFog = SkyState.DefaultIndoorFog;
+            skyOverride = default;
+            userFogDisabled = false;
             options.SkyGroup = null;
             options.Sky = SkyState.Default;
             options.Hud = null;
@@ -1535,12 +1543,38 @@ void main()
 
             options.GameFovDegrees = prefs.FieldOfView;
             options.FullScreen = prefs.FullScreen;
-            options.Radius = Math.Clamp(prefs.LandscapeDrawDistance, 2, 25);
-            options.Trilinear = !string.Equals(prefs.TextureFiltering, "Bilinear", StringComparison.OrdinalIgnoreCase);
+            var newRadius = Math.Clamp(prefs.LandscapeDrawDistance, 2, 25);
+            if (newRadius != options.Radius)
+            {
+                options.Radius = newRadius;
+                streamedBlockX = int.MinValue;
+                streamedBlockY = int.MinValue;
+            }
+            var trilinear = !string.Equals(prefs.TextureFiltering, "Bilinear", StringComparison.OrdinalIgnoreCase);
+            var aniso = string.Equals(prefs.TextureFiltering, "Anisotropic", StringComparison.OrdinalIgnoreCase);
+            if (trilinear != options.Trilinear || aniso != anisotropicFiltering)
+            {
+                options.Trilinear = trilinear;
+                anisotropicFiltering = aniso;
+                fullCache?.SetFiltering(trilinear, aniso);
+                coarseCache?.SetFiltering(trilinear, aniso);
+                objectLayer?.SetTextureFiltering(trilinear, aniso);
+                if (detailTexture != 0 && gl != null)
+                {
+                    gl.BindTexture(TextureTarget.Texture2D, detailTexture);
+                    gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
+                    SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, aniso);
+                }
+            }
+            degradeDistance = prefs.DegradeDistance;
+            options.LandscapeDetail = prefs.LandscapeDetailTextures;
             hasDetail = options.LandscapeDetail && detailTexture != 0;
             options.BuildingDetail = prefs.BuildingDetailTextures;
             if (objectLayer != null)
+            {
                 objectLayer.BuildingDetailEnabled = options.BuildingDetail;
+                objectLayer.DegradeDistance = degradeDistance;
+            }
             if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
             {
                 worldWidth = prefW;
@@ -1774,7 +1808,7 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.Repeat);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
-            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D);
+            SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
             return id;
         }
 

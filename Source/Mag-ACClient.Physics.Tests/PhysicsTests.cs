@@ -559,6 +559,35 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
+        public void FollowCamera_Batch6_FirstPersonZeroesYaw_MapModeUses450mLookDownAndStiffnessOne()
+        {
+            var body = new PhysicsBody();
+            body.SyncFromWorld(0xA9B40001u, new Vector3(10f, 10f, 0f), Quaternion.Identity, grounded: true);
+
+            // S7-03: FirstPerson keeps YawOffset zeroed so exiting first-person does not jump yaw.
+            var cam = new FollowCamera { YawOffset = 1.25f };
+            cam.Mode = CameraMode.FirstPerson;
+            cam.Update(body, null, 1f / 60f);
+            Assert.AreEqual(0f, cam.YawOffset, 1e-6f);
+
+            // S7-05: MapMode lifts ~450 m along LookDown frame with effective stiffness 1.0 (snaps in one frame even if Stiffness is low).
+            cam.Stiffness = 0.05f;
+            cam.Mode = CameraMode.MapMode;
+            cam.Update(body, null, 1f / 60f);
+            var dist = Vector3.Distance(cam.LocalPosition, body.Origin + FollowCamera.PivotOffset);
+            Assert.IsTrue(dist > 400f && dist < 460f, $"Expected MapMode ~450 m offset, got {dist:F1} m.");
+
+            // S7-02: Positive ZoomStep zooms out, negative ZoomStep zooms in.
+            cam.Mode = CameraMode.Follow;
+            var d0 = cam.Distance;
+            cam.ZoomStep(2f);
+            Assert.IsTrue(cam.Distance > d0, "Positive ZoomStep must zoom out.");
+            var dOut = cam.Distance;
+            cam.ZoomStep(-2f);
+            Assert.IsTrue(cam.Distance < dOut, "Negative ZoomStep must zoom in.");
+        }
+
+        [TestMethod]
         public void DatWorldCollision_EvictOutsideRadiusAndClearCaches_AreSafe()
         {
             var collision = new DatWorldCollision();

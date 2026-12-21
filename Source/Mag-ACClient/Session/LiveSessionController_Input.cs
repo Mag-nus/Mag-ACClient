@@ -145,12 +145,13 @@ namespace Mag_ACClient
 
             var excludeId = currentContext != null && currentContext.IsFirstPerson ? client.Objects.PlayerId : 0u;
             var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext != null ? currentContext.IsObjectAdmittedInScene : null, excludeId);
-            if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known))
+            if (pickedId == 0 || !client.Objects.TryGet(pickedId, out var known) || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
+            {
+                // Retail UIElement_SmartBoxWrapper cancels UseTargetMode when left-clicking empty space or a UI-hidden object.
+                if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
+                    hud.CancelUseTargetMode();
                 return;
-
-            // Retail rejects PublicWeenieDesc UI-hidden (0x80) after winning the pick without falling through.
-            if (known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
-                return;
+            }
 
             // Retail ClientCombatSystem::GetAttackTarget / SmartBox pick resolves wielded child objects up to their parent creature.
             if (known.WielderId != 0 && client.Objects.TryGet(known.WielderId, out var wielder) && !wielder.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))

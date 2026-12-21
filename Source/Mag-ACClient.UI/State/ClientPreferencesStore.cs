@@ -309,6 +309,12 @@ namespace Mag_ACClient.UI
             }
         }
 
+        public bool LandscapeDetailTextures
+        {
+            get => GetBool("Render", "LandscapeDetailTextures", true);
+            set => SetBool("Render", "LandscapeDetailTextures", value);
+        }
+
         public bool BuildingDetailTextures
         {
             get => GetBool("Render", "BuildingDetailTextures", true);

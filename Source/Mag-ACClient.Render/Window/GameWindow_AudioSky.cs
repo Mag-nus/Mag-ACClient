@@ -30,6 +30,7 @@ namespace Mag_ACClient.Render
 
         internal void SetSkyOverride(SkyOverrideState ov)
         {
+            var wasEnabled = skyOverride.Enabled;
             skyOverride = ov;
             if (options.SkyGroup.HasValue)
                 UpdateSky(options.SkyGroup.Value, options.SkyTime, lastSkyLightingTime);
@@ -38,6 +39,15 @@ namespace Mag_ACClient.Render
                 options.Sky.ApplyOverride(in skyOverride);
                 UpdateClearColor();
             }
+            if (wasEnabled != skyOverride.Enabled && worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
+        }
+
+        internal void SetDistanceFogDisabled(bool disabled)
+        {
+            userFogDisabled = disabled;
+            if (objectLayer != null)
+                objectLayer.UserFogDisabled = disabled;
         }
 
         private void AdvanceSkyOverride(float deltaSeconds)
@@ -78,6 +88,9 @@ namespace Mag_ACClient.Render
             foreach (var piece in SkyBuilder.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay))
             {
                 if (piece.IsWeather && !options.Weather)
+                    continue;
+                // Retail GameSky::Draw omits sky pieces with property bit 2 while /environ fog override is active.
+                if (skyOverride.Enabled && (piece.Properties & 2) != 0)
                     continue;
 
                 pieceIndex++;

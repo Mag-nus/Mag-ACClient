@@ -210,6 +210,9 @@ namespace Mag_ACClient.Physics
 
         public void Update(PhysicsBody target, IWorldCollision world, float dt)
         {
+            if (mode == CameraMode.FirstPerson)
+                YawOffset = 0f;
+
             var pivotLocal = target.Origin + Vector3.Transform(PivotOffset * target.Scale, target.Orientation);
             var yawRot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, YawOffset);
             var heading = mode == CameraMode.FirstPerson
@@ -229,9 +232,10 @@ namespace Mag_ACClient.Physics
             }
             else if (mode == CameraMode.MapMode)
             {
-                // Retail CameraSet::SetMapMode pulls straight up above the player looking down.
-                soughtDir = Vector3.Normalize(new Vector3(0f, 0.01f, -1f));
-                soughtLocal = pivotLocal + new Vector3(0f, 0f, 120f);
+                // Retail CameraSet::SetMapMode(1): offset (0, -450, 0.75) in the LookDown frame with stiffness 1.0.
+                soughtDir = Vector3.Normalize(Vector3.Transform(LookDownLocalDir, heading));
+                var lookFrame = DirectionToOrientation(soughtDir);
+                soughtLocal = pivotLocal + Vector3.Transform(new Vector3(0f, -450f, 0.75f), lookFrame);
             }
             else if (mode == CameraMode.LookDown)
             {
@@ -301,7 +305,8 @@ namespace Mag_ACClient.Physics
             }
             else
             {
-                var alpha = Stiffness > 0.9998f ? 1f : Math.Clamp(10f * Stiffness * dt, 0f, 1f);
+                var effectiveStiffness = mode == CameraMode.MapMode ? 1f : Stiffness;
+                var alpha = effectiveStiffness > 0.9998f ? 1f : Math.Clamp(10f * effectiveStiffness * dt, 0f, 1f);
                 blendedLocal = immediateTranslation || alpha >= 1f ? soughtLocal : Vector3.Lerp(prevLocal, soughtLocal, alpha);
                 blendedOrientation = alpha >= 1f ? soughtQuat : Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
                 if (!immediateTranslation

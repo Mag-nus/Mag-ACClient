@@ -190,6 +190,40 @@ namespace Mag_ACClient.Assets
             }
         }
 
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, float> degradeDistCache = new System.Collections.Concurrent.ConcurrentDictionary<uint, float>();
+
+        public static float ResolveGfxObjMaxDegradeDistance(uint gfxObjId)
+        {
+            if (gfxObjId == 0)
+                return 0f;
+            if (degradeDistCache.TryGetValue(gfxObjId, out var cached))
+                return cached;
+
+            // Retail CPhysicsPart::GetMaxDegradeDistance defaults to 100.0f when no GfxObjDegradeInfo is attached,
+            // and GfxObjDegradeInfo::get_max_degrade_distance returns degrades[count <= 2 ? 0 : count - 2].MaxDist
+            // (skipping the final sentinel/cull band).
+            var maxDist = 100f;
+            var portal = DatManager.PortalDat;
+            if (portal != null && portal.AllFiles.ContainsKey(gfxObjId))
+            {
+                var gfx = portal.ReadFromDat<GfxObj>(gfxObjId);
+                if (gfx != null && gfx.DIDDegrade != 0 && portal.AllFiles.ContainsKey(gfx.DIDDegrade))
+                {
+                    var deg = portal.ReadFromDat<GfxObjDegradeInfo>(gfx.DIDDegrade);
+                    if (deg?.Degrades != null && deg.Degrades.Count > 0)
+                    {
+                        var idx = deg.Degrades.Count <= 2 ? 0 : deg.Degrades.Count - 2;
+                        var candidate = deg.Degrades[idx].MaxDist;
+                        if (candidate > 0f && candidate < 1e6f)
+                            maxDist = candidate;
+                    }
+                }
+            }
+
+            degradeDistCache[gfxObjId] = maxDist;
+            return maxDist;
+        }
+
         private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, Quaternion rot, bool blocking, bool indoor, uint cellId)
         {
             if (emitterId != 0)
@@ -207,7 +241,13 @@ namespace Mag_ACClient.Assets
             if (info == null || info.HwGfxObjId == 0)
                 return;
 
-            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot) { Indoor = indoor, CellId = cellId });
+            var degradeDist = ResolveGfxObjMaxDegradeDistance(info.HwGfxObjId);
+            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot)
+            {
+                Indoor = indoor,
+                CellId = cellId,
+                DegradeDistance = degradeDist
+            });
         }
 
         private static PhysicsScript LoadDatScript(uint id) =>

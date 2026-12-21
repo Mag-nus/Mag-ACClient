@@ -67,7 +67,11 @@ namespace Mag_ACClient.Core.Networking
         // Whether login complete has gone out in this world session, and whether the server is moving the character somewhere else.
         private volatile bool inWorld;
         private volatile bool teleporting;
+        private volatile bool readyForLoginComplete;
+        private volatile bool readyForTeleportComplete;
         private volatile TaskCompletionSource<bool> teleportArrived;
+        private volatile TaskCompletionSource<bool> manualLoginComplete;
+        private volatile TaskCompletionSource<bool> manualTeleportComplete;
 
         // Counts world sessions, so that a report scheduled in one isn't sent in the next.
         private int worldSession;
@@ -170,6 +174,20 @@ namespace Mag_ACClient.Core.Networking
         /// </summary>
         public bool IsTeleporting => teleporting;
 
+        public bool IsReadyForLoginComplete => readyForLoginComplete;
+
+        public bool IsReadyForTeleportComplete => readyForTeleportComplete;
+
+        /// <summary>
+        /// Signals that the graphical portal tunnel / fade-in animation has completed and <c>GameActionLoginComplete</c>
+        /// may now be sent (used when <see cref="ClientSessionOptions.ManualLoginCompleteNotification"/> is true).
+        /// </summary>
+        public void NotifyPortalAnimationComplete()
+        {
+            manualLoginComplete?.TrySetResult(true);
+            manualTeleportComplete?.TrySetResult(true);
+        }
+
         /// <summary>
         /// Connects, answers the server's dat check, and returns the account's characters.
         /// </summary>
@@ -230,6 +248,9 @@ namespace Mag_ACClient.Core.Networking
                     carried.Start(characterId);
                     movement.EnterWorld(characterId);
                     worldQueriesSent = false;
+                    readyForLoginComplete = false;
+                    readyForTeleportComplete = false;
+                    manualLoginComplete = options.ManualLoginCompleteNotification ? new TaskCompletionSource<bool>(Async) : null;
                     Interlocked.Increment(ref worldSession);
 
                     Send(new GameMessageCharacterEnterWorld(characterId, AccountName));
@@ -239,7 +260,8 @@ namespace Mag_ACClient.Core.Networking
                     SendAction(new GameActionAllegianceUpdateRequest(PanelOpen: true));
 
                     await described.Task.WaitAsync(linked.Token).ConfigureAwait(false);
-                    await Task.Delay(options.LoginCompleteDelay, timeProvider, linked.Token).ConfigureAwait(false);
+                    if (!options.ManualLoginCompleteNotification)
+                        await Task.Delay(options.LoginCompleteDelay, timeProvider, linked.Token).ConfigureAwait(false);
 
                     // retail: when its portal animation ends the client reports in if the character and all it carries have arrived.
                     // Otherwise it reports in as soon as they have (CPlayerSystem::SendLoginCompleteNotification).
@@ -248,6 +270,10 @@ namespace Mag_ACClient.Core.Networking
                         SessionLog.WaitingForCarriedObjects(logger, carried.CountMissing());
 
                     await arrived.WaitAsync(linked.Token).ConfigureAwait(false);
+
+                    readyForLoginComplete = true;
+                    if (options.ManualLoginCompleteNotification && manualLoginComplete != null)
+                        await manualLoginComplete.Task.WaitAsync(linked.Token).ConfigureAwait(false);
 
                     SendAction(new GameActionLoginComplete());
                     inWorld = true;
@@ -656,6 +682,8 @@ namespace Mag_ACClient.Core.Networking
                 return;
 
             teleporting = true;
+            readyForTeleportComplete = false;
+            manualTeleportComplete = options.ManualLoginCompleteNotification ? new TaskCompletionSource<bool>(Async) : null;
             SessionLog.TeleportStarted(logger);
 
             var arrived = teleportArrived = new TaskCompletionSource<bool>(Async);
@@ -663,8 +691,8 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
-        /// Reports that the character has arrived, <see cref="ClientSessionOptions.TeleportCompleteDelay"/> after the teleport began.
-        /// If the new position comes later than that, the client reports as soon as it has it, where retail waits for its animation to come round.
+        /// Reports that the character has arrived, <see cref="ClientSessionOptions.TeleportCompleteDelay"/> after the teleport began
+        /// (or when <see cref="NotifyPortalAnimationComplete"/> fires if <see cref="ClientSessionOptions.ManualLoginCompleteNotification"/> is enabled).
         /// retail: gmSmartBoxUI::UseTime, CPlayerSystem::SendLoginCompleteNotification
         /// </summary>
         private async Task CompleteTeleportAsync(int session, Task arrived)
@@ -673,8 +701,19 @@ namespace Mag_ACClient.Core.Networking
 
             try
             {
-                await Task.Delay(options.TeleportCompleteDelay, timeProvider).ConfigureAwait(false);
-                await arrived.ConfigureAwait(false);
+                if (options.ManualLoginCompleteNotification)
+                {
+                    await arrived.ConfigureAwait(false);
+                    readyForTeleportComplete = true;
+                    var gate = manualTeleportComplete;
+                    if (gate != null)
+                        await gate.Task.ConfigureAwait(false);
+                }
+                else
+                {
+                    await Task.Delay(options.TeleportCompleteDelay, timeProvider).ConfigureAwait(false);
+                    await arrived.ConfigureAwait(false);
+                }
 
                 if (session != worldSession || !inWorld)
                     return;
@@ -693,7 +732,10 @@ namespace Mag_ACClient.Core.Networking
             finally
             {
                 if (session == worldSession)
+                {
                     teleporting = false;
+                    readyForTeleportComplete = false;
+                }
             }
         }
 
@@ -769,6 +811,10 @@ namespace Mag_ACClient.Core.Networking
             teleporting = false;
             Interlocked.Increment(ref worldSession);
             teleportArrived?.TrySetCanceled();
+            manualLoginComplete?.TrySetCanceled();
+            manualTeleportComplete?.TrySetCanceled();
+            readyForLoginComplete = false;
+            readyForTeleportComplete = false;
             movement.LeaveWorld();
             carried.Stop();
 
@@ -828,6 +874,10 @@ namespace Mag_ACClient.Core.Networking
             FailRequest(characterCreated, exception);
             FailRequest(characterDeleted, exception);
             teleportArrived?.TrySetCanceled();
+            manualLoginComplete?.TrySetCanceled();
+            manualTeleportComplete?.TrySetCanceled();
+            readyForLoginComplete = false;
+            readyForTeleportComplete = false;
         }
 
         private static void FailRequest<T>(TaskCompletionSource<T> request, Exception exception)

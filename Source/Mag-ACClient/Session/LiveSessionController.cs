@@ -177,6 +177,9 @@ namespace Mag_ACClient
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
         private bool lastWeatherEnabled = true;
+        private bool lastDistanceFogDisabled;
+        private bool teleportOccurredPending;
+        private bool wasSessionTeleporting;
         private bool? localDayOverride;
         private double inWorldSeconds;
         private double lastFrameDt = 1.0 / 60.0;
@@ -276,7 +279,8 @@ namespace Mag_ACClient
                         ClientVersion = options.ClientVersion
                     },
                     Dats = dats,
-                    LoginCompleteDelay = TimeSpan.FromSeconds(1.5)
+                    LoginCompleteDelay = TimeSpan.FromSeconds(1.5),
+                    ManualLoginCompleteNotification = true
                 },
                 ObjectTracking = ObjectTracking.All,
                 Physics = clientPhysics,
@@ -827,6 +831,9 @@ namespace Mag_ACClient
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
             lastWeatherEnabled = true;
+            lastDistanceFogDisabled = false;
+            teleportOccurredPending = false;
+            wasSessionTeleporting = false;
             localDayOverride = null;
             if (hud != null)
             {
@@ -979,6 +986,9 @@ namespace Mag_ACClient
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
             lastWeatherEnabled = true;
+            lastDistanceFogDisabled = false;
+            teleportOccurredPending = false;
+            wasSessionTeleporting = false;
             localDayOverride = preferences != null && preferences.GetString("Render", "PersistentAtDay", null) != null
                 ? preferences.PersistentAtDay
                 : null;
@@ -1016,10 +1026,12 @@ namespace Mag_ACClient
             var inputs = new TeleportInputs
             {
                 WorldTeleportInProgress = worldLoadingOrTeleporting,
+                TeleportOccurred = teleportOccurredPending,
                 LogOffDue = logOffDue,
                 GameViewDistance = ctx.GameViewDistance,
                 PortalAnimFrame = ctx.PortalAnimFrame
             };
+            teleportOccurredPending = false;
             teleportAnim.Update(ctx.ElapsedSeconds, in inputs);
 
             foreach (var effect in teleportAnim.TakeEffects())
@@ -1056,6 +1068,9 @@ namespace Mag_ACClient
                         break;
                     case TeleportEffect.SetLogOffStarted:
                         logoffFadePending = false;
+                        break;
+                    case TeleportEffect.SendLoginComplete:
+                        client?.Session.NotifyPortalAnimationComplete();
                         break;
                 }
             }
@@ -1116,7 +1131,8 @@ namespace Mag_ACClient
                     earlyStreamStarted = true;
                     ctx.StreamWorldAround(earlyPlayer.Position.Cell, KnownObjectBridge.ToWorldOrigin(earlyPlayer.Position));
                 }
-                StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true);
+                var entryStillLoading = !(client?.Session.IsReadyForLoginComplete ?? false) || (earlyStreamStarted && ctx.HasPendingWorldLoad);
+                StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: entryStillLoading);
             }
             else
                 pregame?.Update(dt);
@@ -1233,8 +1249,14 @@ namespace Mag_ACClient
             else
                 portalWorldWaitSeconds = 0.0;
 
+            var sessionTeleporting = client.Session.IsTeleporting;
+            if (sessionTeleporting && !wasSessionTeleporting)
+                teleportOccurredPending = true;
+            wasSessionTeleporting = sessionTeleporting;
+
             var waitForWorld = teleportAnim.State == TeleportAnimState.Tunnel && ctx.HasPendingWorldLoad;
-            var loadingOrTeleporting = client.Session.IsTeleporting || !playerBodyInitialized || waitForWorld;
+            var teleportStillLoading = sessionTeleporting && !client.Session.IsReadyForTeleportComplete;
+            var loadingOrTeleporting = teleportStillLoading || !playerBodyInitialized || waitForWorld;
             StepPortalTransition(ctx, dt, loadingOrTeleporting);
 
             client.Motion.Tick();

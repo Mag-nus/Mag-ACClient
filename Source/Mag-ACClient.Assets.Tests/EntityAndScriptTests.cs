@@ -455,6 +455,49 @@ namespace Mag_ACClient.Assets.Tests
             w.Write(framerate);
         }
 
+        [TestMethod]
+        public void PhysicsScriptRunner_Batch6_ResolveGfxObjMaxDegradeDistance_FindsPortalDegrades()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            if (DatManager.PortalDat == null)
+                DatManager.Initialize(dats, true);
+
+            // Find any GfxObj in PortalDat with a valid DIDDegrade chain and confirm ResolveGfxObjMaxDegradeDistance returns > 0.
+            uint sampleGfx = 0;
+            foreach (var fileId in DatManager.PortalDat.AllFiles.Keys)
+                if ((fileId >> 24) == 0x01u)
+                {
+                    var gfx = DatManager.PortalDat.ReadFromDat<GfxObj>(fileId);
+                    if (gfx != null && gfx.DIDDegrade != 0 && DatManager.PortalDat.AllFiles.ContainsKey(gfx.DIDDegrade))
+                    {
+                        var deg = DatManager.PortalDat.ReadFromDat<GfxObjDegradeInfo>(gfx.DIDDegrade);
+                        if (deg?.Degrades != null && deg.Degrades.Count > 0 && deg.Degrades[0].MaxDist > 0f)
+                        {
+                            sampleGfx = fileId;
+                            break;
+                        }
+                    }
+                }
+
+            Assert.AreNotEqual(0u, sampleGfx, "Expected at least one GfxObj with GfxObjDegradeInfo in PortalDat.");
+            var dist = PhysicsScriptRunner.ResolveGfxObjMaxDegradeDistance(sampleGfx);
+            Assert.IsTrue(dist > 0f, $"Expected positive degrade distance for GfxObj 0x{sampleGfx:X8}, got {dist}.");
+
+            // Spawning an emitter referencing that GfxObj populates ParticleEmitter.DegradeDistance and culls when viewer is past it.
+            var info = MakeEmitterInfo(sampleGfx, 0u, birthrate: 0.1, initial: 2, max: 5, total: 10);
+            var script = MakeParticleScript(0x32000001u, 1u, 0u);
+            var runner = new PhysicsScriptRunner(_ => script, _ => info);
+            runner.QueueScript(0x33000001u);
+            runner.Update(0.016, Vector3.Zero, Quaternion.Identity, viewerOrigin: new Vector3(dist + 50f, 0f, 0f), drawParticles: true);
+            Assert.AreEqual(1, runner.Emitters.Count);
+            Assert.AreEqual(dist, runner.Emitters[0].DegradeDistance, 1e-4f);
+            Assert.IsTrue(runner.Emitters[0].DegradedOut, "Emitter beyond DegradeDistance must degrade out.");
+        }
+
         private static string FindDatsFolder()
         {
             var dir = AppContext.BaseDirectory;

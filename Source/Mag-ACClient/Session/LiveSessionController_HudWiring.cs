@@ -686,6 +686,13 @@ namespace Mag_ACClient
                 ctx.SetWeatherEnabled(weatherEnabled);
             }
 
+            var distanceFogDisabled = client.Character.HasOption(CharacterOptions2.DisableDistanceFog);
+            if (force || firstSync || distanceFogDisabled != lastDistanceFogDisabled)
+            {
+                lastDistanceFogDisabled = distanceFogDisabled;
+                ctx.SetDistanceFogDisabled(distanceFogDisabled);
+            }
+
             var serverTime = client.Session.Connection.ServerTime;
             if (serverTime is double t)
             {

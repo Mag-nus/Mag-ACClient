@@ -828,8 +828,11 @@ namespace Mag_ACClient.Render
                 if (followCamera != null && options.PlayerBody != null)
                 {
                     followCamera.AdjustPitch(pitchDelta);
-                    if (turnWithTheMouse)
+                    // Retail CameraSet::Rotate turns player heading in InHead (FirstPerson) even when Use Mouse Turning is off.
+                    if (turnWithTheMouse || followCamera.FirstPerson)
                     {
+                        if (followCamera.FirstPerson)
+                            followCamera.YawOffset = 0f;
                         if (MathF.Abs(dx) > 0.25f)
                         {
                             mouseTurnSpeed = Math.Clamp(dx * 0.06f * sensScale, -1.5f, 1.5f);
@@ -881,18 +884,23 @@ namespace Mag_ACClient.Render
                 return;
 
             var camRate = (followCamera.AdjustmentSpeed / 40f) * dt;
-            if (IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))
-                followCamera.YawOffset += 1.6f * camRate;
-            if (IsActionHeld(keyboard, "CameraRight", Key.Keypad6))
-                followCamera.YawOffset -= 1.6f * camRate;
+            if (followCamera.FirstPerson)
+                followCamera.YawOffset = 0f;
+            else
+            {
+                if (IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))
+                    followCamera.YawOffset += 1.6f * camRate;
+                if (IsActionHeld(keyboard, "CameraRight", Key.Keypad6))
+                    followCamera.YawOffset -= 1.6f * camRate;
+            }
             if (IsActionHeld(keyboard, "CameraUp", Key.Keypad8))
                 followCamera.AdjustPitch(-1.2f * camRate);
             if (IsActionHeld(keyboard, "CameraDown", Key.Keypad2))
                 followCamera.AdjustPitch(1.2f * camRate);
             if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadSubtract))
-                followCamera.ZoomStep(-6f * camRate);
-            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadAdd))
                 followCamera.ZoomStep(6f * camRate);
+            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadAdd))
+                followCamera.ZoomStep(-6f * camRate);
         }
 
         private static int ResolveAxis(bool pos, bool neg, ref bool wasPos, ref bool wasNeg, ref int lastDir)

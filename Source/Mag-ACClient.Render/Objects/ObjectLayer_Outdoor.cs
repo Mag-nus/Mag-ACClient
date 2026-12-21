@@ -108,12 +108,12 @@ namespace Mag_ACClient.Render
         /// The sky objects drawn either before (<paramref name="after"/> = false) or after (<paramref name="after"/> = true) the landscape, without depth.
         /// Retail GameSky::Draw(0) (0x507A50) draws before-sky pieces in DayGroup order, including child particle emitters (e.g. 0x02000714 sky aurora/nebula) before clouds.
         /// </summary>
-        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after, RenderOrigin? cameraOrigin = null, IReadOnlyDictionary<uint, List<ParticleEmitter>> beforeSkyEmitters = null)
+        public void RenderSky(Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool after, RenderOrigin? cameraOrigin = null, IReadOnlyDictionary<uint, List<ParticleEmitter>> beforeSkyEmitters = null, bool fogOverride = false)
         {
             if (skyDraws.Count == 0 && (after || beforeSkyEmitters == null || beforeSkyEmitters.Count == 0))
                 return;
 
-            Begin(viewProjection, eye, sky, true, cameraOrigin: cameraOrigin);
+            Begin(viewProjection, eye, sky, true, cameraOrigin: cameraOrigin, skyFogOverride: fogOverride);
             gl.Disable(EnableCap.DepthTest);
             gl.DepthMask(false);
             // Retail GameSky::Draw keeps back-face culling enabled so dual-winding cloud meshes never double-blend.

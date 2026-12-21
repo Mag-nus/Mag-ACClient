@@ -119,6 +119,9 @@ namespace Mag_ACClient.Render
         public void SetSkyOverride(SkyOverrideState ov) =>
             viewer.SetSkyOverride(ov);
 
+        public void SetDistanceFogDisabled(bool disabled) =>
+            viewer.SetDistanceFogDisabled(disabled);
+
         public void SetWeatherEnabled(bool enabled) =>
             viewer.SetWeatherEnabled(enabled);
 

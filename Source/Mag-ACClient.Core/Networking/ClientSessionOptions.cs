@@ -52,6 +52,13 @@ namespace Mag_ACClient.Core.Networking
         public TimeSpan CharacterRequestTimeout { get; init; } = TimeSpan.FromSeconds(30);
 
         /// <summary>
+        /// When true, <see cref="ClientSession"/> waits for <see cref="ClientSession.NotifyPortalAnimationComplete"/>
+        /// (driven by the graphical <c>TeleportAnim</c> state machine) instead of fixed <see cref="LoginCompleteDelay"/>
+        /// / <see cref="TeleportCompleteDelay"/> timers before sending <c>GameActionLoginComplete</c>.
+        /// </summary>
+        public bool ManualLoginCompleteNotification { get; init; }
+
+        /// <summary>
         /// How long entering the world may take before the client gives up.
         /// retail: CPlayerSystem's 110 second watchdog
         /// </summary>
