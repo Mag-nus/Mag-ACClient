@@ -22,7 +22,7 @@ namespace Mag_ACClient.Render
             int viewportW,
             int viewportH,
             PortalVisibilityResult visibility,
-            IEnumerable<ParticleEmitter> indoorEmitters = null,
+            IReadOnlyList<ParticleEmitter> indoorEmitters = null,
             Vector3? playerRelPos = null)
         {
             if (uploadedIndoorCells.Count == 0 || visibility == null || visibility.VisibleCells.Count == 0)
@@ -151,7 +151,7 @@ namespace Mag_ACClient.Render
             int viewportW,
             int viewportH,
             IReadOnlySet<uint> skipCells = null,
-            IEnumerable<ParticleEmitter> indoorEmitters = null,
+            IReadOnlyList<ParticleEmitter> indoorEmitters = null,
             Vector3? playerRelPos = null,
             Vector4[] frustumPlanes = null)
         {
@@ -446,7 +446,7 @@ namespace Mag_ACClient.Render
                         continue;
                     translucentAnimatedScratch.Add((obj, origin, Vector3.DistanceSquared(origin, eye)));
                 }
-                translucentAnimatedScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                translucentAnimatedScratch.Sort(AnimatedDistDescComparer);
                 for (var i = 0; i < translucentAnimatedScratch.Count; i++)
                 {
                     var (obj, origin, _) = translucentAnimatedScratch[i];

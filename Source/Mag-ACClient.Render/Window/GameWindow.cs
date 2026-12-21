@@ -98,6 +98,7 @@ void main()
         private SurfaceCache coarseCache;
         private WorldStreamer worldStreamer;
         private bool worldInitialized;
+        private bool objectLayerInitialized;
         private bool reported;
         private uint screenshotBuffer;
         private uint screenshotColorBuffer;
@@ -170,6 +171,7 @@ void main()
         private readonly HashSet<AnimatedObject> combinedStaticAnimSet = new HashSet<AnimatedObject>();
         private readonly List<DrawBlock> blocks = new List<DrawBlock>();
         private readonly List<DrawBlock> sortedBlocks = new List<DrawBlock>();
+        private readonly DrawBlockDistanceComparer blockDistanceComparer = new DrawBlockDistanceComparer();
         private readonly List<DrawBlock> visibleBlocks = new List<DrawBlock>();
         private readonly Vector4[] frustumPlanes = new Vector4[6];
         private readonly List<ParticleEmitter> allEmittersScratch = new List<ParticleEmitter>();
@@ -191,6 +193,14 @@ void main()
         private Quaternion activeWeatherRotation;
         private int inlineViewportW;
         private int inlineViewportH;
+
+        private sealed class DrawBlockDistanceComparer : IComparer<DrawBlock>
+        {
+            public RenderOrigin Origin;
+
+            public int Compare(DrawBlock a, DrawBlock b) =>
+                BlockDistanceSq(a, Origin).CompareTo(BlockDistanceSq(b, Origin));
+        }
 
         private sealed class DrawBlock
         {
@@ -670,28 +680,16 @@ void main()
             _ => key.ToString()
         };
 
-        private void EnsureWorldInitialized()
+        private void EnsureObjectLayerInitialized()
         {
-            if (worldInitialized)
+            if (objectLayerInitialized)
                 return;
 
-            worldInitialized = true;
-            program = CreateProgram();
-            viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
-            blockOffsetLocation = gl.GetUniformLocation(program, "uBlockOffset");
-            forwardLocation = gl.GetUniformLocation(program, "uForward");
-            sunVectorLocation = gl.GetUniformLocation(program, "uSunVector");
-            sunColorLocation = gl.GetUniformLocation(program, "uSunColor");
-            ambientLocation = gl.GetUniformLocation(program, "uAmbient");
-            fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
-            fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
-
-            builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
-            objectBuilder = new ObjectBuilder(builder);
+            objectLayerInitialized = true;
+            builder ??= new TerrainBuilder { TextureDetail = options.TextureDetail };
+            objectBuilder ??= new ObjectBuilder(builder);
             var textures = builder.GetTextures();
-            UploadTextures(textures, reserveCapacity: true);
-
-            if (options.Objects)
+            if (options.Objects && objectLayer == null)
             {
                 objectLayer = new ObjectLayer(gl, options.Trilinear)
                 {
@@ -703,6 +701,27 @@ void main()
                 if (textures.EnvironmentDetail != null)
                     objectLayer.SetEnvironmentDetailTexture(textures.EnvironmentDetailWidth, textures.EnvironmentDetailHeight, textures.EnvironmentDetail, textures.EnvironmentDetailTiling);
             }
+        }
+
+        private void EnsureWorldInitialized()
+        {
+            if (worldInitialized)
+                return;
+
+            EnsureObjectLayerInitialized();
+            worldInitialized = true;
+            program = CreateProgram();
+            viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
+            blockOffsetLocation = gl.GetUniformLocation(program, "uBlockOffset");
+            forwardLocation = gl.GetUniformLocation(program, "uForward");
+            sunVectorLocation = gl.GetUniformLocation(program, "uSunVector");
+            sunColorLocation = gl.GetUniformLocation(program, "uSunColor");
+            ambientLocation = gl.GetUniformLocation(program, "uAmbient");
+            fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
+            fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
+
+            var textures = builder.GetTextures();
+            UploadTextures(textures, reserveCapacity: true);
 
             if (options.ScreenshotPath == null)
                 worldStreamer = new WorldStreamer(builder, objectBuilder);
@@ -866,7 +885,7 @@ void main()
                 return;
             }
 
-            EnsureWorldInitialized();
+            EnsureObjectLayerInitialized();
             if (preview.SetupId != previewCharacterSetupId || preview.MotionTableId != previewCharacterMotionTableId)
             {
                 previewCharacterSetupId = preview.SetupId;
@@ -940,9 +959,10 @@ void main()
             ambientScheduler?.Reset();
             audioBackend?.StopAll();
 
-            if (worldInitialized)
+            if (worldInitialized || objectLayerInitialized)
             {
-                worldStreamer?.Reset();
+                worldStreamer?.Dispose();
+                worldStreamer = null;
                 EvictOutdoorBlocks();
                 desiredTerrainTargets.Clear();
                 desiredObjectTargets.Clear();
@@ -962,10 +982,31 @@ void main()
                 objectLayer?.SetViewerIndoorScene(null, null);
                 objectLayer?.SyncAnimatedObjects(null);
                 objectLayer?.SetStaticAnimatedObjects(null);
-                objectLayer?.ResetWorldResources();
+                objectLayer?.Dispose();
+                objectLayer = null;
+                fullCache?.Dispose();
+                fullCache = null;
+                coarseCache?.Dispose();
+                coarseCache = null;
+                if (detailTexture != 0)
+                {
+                    gl.DeleteTexture(detailTexture);
+                    detailTexture = 0;
+                }
+                if (program != 0)
+                {
+                    gl.DeleteProgram(program);
+                    program = 0;
+                }
                 objectBuilder?.ClearTransientCaches();
+                objectBuilder = null;
+                builder = null;
+                worldInitialized = false;
+                objectLayerInitialized = false;
                 worldCollision?.ClearCaches();
                 ACE.DatLoader.DatManager.CellDat?.TrimFileCache(0);
+                ACE.DatLoader.DatManager.PortalDat?.TrimFileCache(0);
+                System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
                 UpdateClearColor();
             }
 

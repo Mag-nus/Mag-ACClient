@@ -322,7 +322,7 @@ namespace Mag_ACClient.Render
 
                     translucentAnimatedScratch.Add((obj, rootOrigin, Vector3.DistanceSquared(rootOrigin, eye)));
                 }
-                translucentAnimatedScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                translucentAnimatedScratch.Sort(AnimatedDistDescComparer);
                 for (var i = 0; i < translucentAnimatedScratch.Count; i++)
                 {
                     var (obj, rootOrigin, _) = translucentAnimatedScratch[i];

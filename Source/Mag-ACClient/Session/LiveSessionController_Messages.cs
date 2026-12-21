@@ -293,6 +293,9 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventAvailableHouses availEv))
                                     DisplayAvailableHouses(availEv);
                                 break;
+                            case GameEventType.HouseTransaction:
+                                houseTransactionPending = true;
+                                break;
                             case GameEventType.ViewContents:
                                 if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
                                 {

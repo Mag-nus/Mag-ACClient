@@ -12,30 +12,33 @@ namespace Mag_ACClient.Render
         /// <summary>
         /// Draws active particles from <paramref name="emitters"/> sorted far-to-near with dynamic retail DIDDegrade LOD selection, billboard alignment, and per-particle transparency.
         /// </summary>
-        public void RenderParticles(IEnumerable<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null)
+        public void RenderParticles(IReadOnlyList<ParticleEmitter> emitters, Matrix4x4 viewProjection, Vector3 eye, SkyState sky, bool indoorOnly = false, Func<ParticleEmitter, bool> filter = null, IReadOnlyList<PointLight> overrideLights = null, RenderOrigin? cameraOrigin = null, Vector3? viewerLightOrigin = null, Func<uint, bool> visibleCellFilter = null)
         {
-            if (animatedBuilder == null || emitters == null)
+            if (animatedBuilder == null || emitters == null || emitters.Count == 0)
                 return;
 
             var eyePos = cameraOrigin.HasValue ? Vector3.Zero : eye;
             var cellOriginLocal = cameraOrigin?.Local ?? Vector3.Zero;
             var batch = particleBatchScratch;
             batch.Clear();
-            foreach (var emitter in emitters)
+            for (var ei = 0; ei < emitters.Count; ei++)
             {
+                var emitter = emitters[ei];
                 if (filter != null && !filter(emitter))
                     continue;
 
                 var gfxId = emitter.GfxObjId;
-                if (gfxId == 0 || emitter.DegradedOut || emitter.Particles.Count == 0)
+                var particles = emitter.Particles;
+                if (gfxId == 0 || emitter.DegradedOut || particles.Count == 0)
                     continue;
 
                 var bands = EnsureParticleBands(gfxId);
                 if (bands == null || bands.Length == 0)
                     continue;
 
-                foreach (var p in emitter.Particles)
+                for (var pi = 0; pi < particles.Count; pi++)
                 {
+                    var p = particles[pi];
                     if (p.CurrentTrans >= 1f)
                         continue;
 
@@ -51,7 +54,7 @@ namespace Mag_ACClient.Render
             if (batch.Count == 0)
                 return;
 
-            batch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+            batch.Sort(ParticleDistDescComparer);
             Begin(viewProjection, eye, sky, false, indoorOnly, overrideLights, includeViewerLight: overrideLights != null || indoorOnly, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightOrigin, visibleCellFilter: visibleCellFilter);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
@@ -215,7 +218,7 @@ namespace Mag_ACClient.Render
                     var center = (bucket.Min + bucket.Max) * 0.5f + offset;
                     translucentBucketScratch.Add((bx, by, bucket, offset, Vector3.DistanceSquared(center, eye)));
                 }
-                translucentBucketScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                translucentBucketScratch.Sort(BucketDistDescComparer);
                 for (var i = 0; i < translucentBucketScratch.Count; i++)
                 {
                     var (_, _, bucket, offset, _) = translucentBucketScratch[i];
@@ -303,7 +306,7 @@ namespace Mag_ACClient.Render
                 if (translucentDynamicScratch.Count == 0)
                     return;
 
-                translucentDynamicScratch.Sort((a, b) => b.DistSq.CompareTo(a.DistSq));
+                translucentDynamicScratch.Sort(DynamicDistDescComparer);
                 for (var i = 0; i < translucentDynamicScratch.Count; i++)
                 {
                     var (obj, pos, _) = translucentDynamicScratch[i];

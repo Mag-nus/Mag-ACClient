@@ -9,7 +9,11 @@ namespace Mag_ACClient.UI
         public void SetRadarBlips(IEnumerable<RadarBlip> blips)
         {
             radarBlips.Clear();
-            radarBlips.AddRange(blips);
+            if (blips is IReadOnlyList<RadarBlip> list)
+                for (var i = 0; i < list.Count; i++)
+                    radarBlips.Add(list[i]);
+            else if (blips != null)
+                radarBlips.AddRange(blips);
         }
 
         private bool TryFindRadarBlipAt(int x, int y, out uint objectId, out string name)

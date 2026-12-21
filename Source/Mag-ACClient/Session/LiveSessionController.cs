@@ -130,7 +130,7 @@ namespace Mag_ACClient
         private long lastContractCharacterVersion = -1;
         private long lastSalvageResultVersion;
         private long lastHouseProfileVersion;
-        private long lastHouseTransactionVersion;
+        private bool houseTransactionPending;
         private long lastBarberVersion;
         private long lastAllegianceRefreshVersion;
         private int lastEncumbranceTier = -1;
@@ -758,7 +758,7 @@ namespace Mag_ACClient
             lastContractCharacterVersion = -1;
             lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
             lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
-            lastHouseTransactionVersion = client?.Character.HouseTransactionVersion ?? 0;
+            houseTransactionPending = false;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;
@@ -900,7 +900,7 @@ namespace Mag_ACClient
             lastContractCharacterVersion = -1;
             lastSalvageResultVersion = client?.Character.SalvageResultVersion ?? 0;
             lastHouseProfileVersion = client?.Character.HouseProfileVersion ?? 0;
-            lastHouseTransactionVersion = client?.Character.HouseTransactionVersion ?? 0;
+            houseTransactionPending = false;
             lastBarberVersion = client?.Character.BarberVersion ?? 0;
             lastContractSyncTime = -10.0;
             lastMapSyncTime = -10.0;

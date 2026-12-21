@@ -629,7 +629,8 @@ namespace Mag_ACClient.Render
         {
             sortedBlocks.Clear();
             sortedBlocks.AddRange(blocks);
-            sortedBlocks.Sort((a, b) => BlockDistanceSq(a, origin).CompareTo(BlockDistanceSq(b, origin)));
+            blockDistanceComparer.Origin = origin;
+            sortedBlocks.Sort(blockDistanceComparer);
         }
 
         private static float BlockDistanceSq(DrawBlock block, RenderOrigin origin)

@@ -692,10 +692,12 @@ namespace Mag_ACClient.Render
 
         private static void AddEmitters(List<ParticleEmitter> list, PhysicsScriptRunner runner)
         {
-            if (runner == null || runner.Emitters.Count == 0)
+            if (runner == null)
                 return;
 
-            list.AddRange(runner.Emitters);
+            var emitters = runner.Emitters;
+            for (var i = 0; i < emitters.Count; i++)
+                list.Add(emitters[i]);
         }
 
         // Six planes of the OpenGL NDC [-1, +1] view frustum (a, b, c, d with normal pointing in), from the row-vector view projection.

@@ -18,6 +18,7 @@ namespace Mag_ACClient
     {
         private sealed class Tracked
         {
+            public KnownObject LastKnownObject;
             public AnimatedObject Visual;
             public EntityInterpolator Interpolator;
             public ObjectAppearance LastAppearance;
@@ -43,6 +44,7 @@ namespace Mag_ACClient
 
         private readonly Dictionary<uint, Tracked> tracked = new Dictionary<uint, Tracked>();
         private readonly HashSet<uint> seenScratch = new HashSet<uint>();
+        private readonly List<uint> removedScratch = new List<uint>();
 
         public IEnumerable<AnimatedObject> RootObjects
         {
@@ -178,42 +180,87 @@ namespace Mag_ACClient
         {
             var seen = seenScratch;
             seen.Clear();
-            foreach (var obj in objects)
+            var hierarchyChanged = false;
+
+            if (objects is IReadOnlyList<KnownObject> list)
             {
-                if (obj.Physics.SetupId is not uint setupId || setupId == 0)
-                    continue;
-                if (!obj.Position.IsInWorld && obj.ParentId == 0)
-                    continue;
+                for (var i = 0; i < list.Count; i++)
+                    SyncOne(list[i], seen, physicsSnapshots, interpolationAlpha, ref hierarchyChanged);
+            }
+            else
+            {
+                foreach (var obj in objects)
+                    SyncOne(obj, seen, physicsSnapshots, interpolationAlpha, ref hierarchyChanged);
+            }
 
-                seen.Add(obj.Id);
-                WorldObjectSnapshot physSnap = default;
-                var hasPhysics = physicsSnapshots != null && physicsSnapshots.TryGetValue(obj.Id, out physSnap);
-                var isNew = false;
-                var motionChanged = false;
+            removedScratch.Clear();
+            foreach (var id in tracked.Keys)
+                if (!seen.Contains(id))
+                    removedScratch.Add(id);
+            if (removedScratch.Count > 0)
+            {
+                hierarchyChanged = true;
+                for (var i = 0; i < removedScratch.Count; i++)
+                    tracked.Remove(removedScratch[i]);
+            }
 
-                if (!tracked.TryGetValue(obj.Id, out var entry))
+            if (!hierarchyChanged)
+                return;
+
+            foreach (var entry in tracked.Values)
+                entry.Visual.Children.Clear();
+
+            foreach (var (id, entry) in tracked)
+                if (entry.ParentId != 0 && entry.ParentId != id && tracked.TryGetValue(entry.ParentId, out var parent) && !CreatesParentCycle(id, entry.ParentId))
                 {
-                    var placementId = (int)(obj.Placement ?? Placement.Default);
-                    var visual = new AnimatedObject(
-                        setupId,
-                        obj.Physics.MotionTableId ?? 0,
-                        ToAppearanceSpec(obj.Appearance),
-                        placementId,
-                        scriptTableId: obj.Physics.PhysicsScriptTableId ?? 0,
-                        defaultPlayScript: obj.Physics.DefaultScript,
-                        defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f);
-                    entry = new Tracked
-                    {
-                        Visual = visual,
-                        Interpolator = new EntityInterpolator(),
-                        LastAppearance = obj.Appearance,
-                        LastMotion = obj.Motion,
-                        LastPlacement = obj.Placement
-                    };
-                    tracked[obj.Id] = entry;
-                    isNew = true;
+                    entry.Visual.CellId = parent.Visual.CellId;
+                    entry.Visual.Indoor = parent.Visual.Indoor;
+                    parent.Visual.Children.Add(new AttachedChild(entry.ParentLocation, entry.Visual));
                 }
-                else
+        }
+
+        private void SyncOne(KnownObject obj, HashSet<uint> seen, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots, float interpolationAlpha, ref bool hierarchyChanged)
+        {
+            if (obj.Physics.SetupId is not uint setupId || setupId == 0)
+                return;
+            if (!obj.Position.IsInWorld && obj.ParentId == 0)
+                return;
+
+            seen.Add(obj.Id);
+            WorldObjectSnapshot physSnap = default;
+            var hasPhysics = physicsSnapshots != null && physicsSnapshots.TryGetValue(obj.Id, out physSnap);
+            var isNew = false;
+            var motionChanged = false;
+
+            if (!tracked.TryGetValue(obj.Id, out var entry))
+            {
+                var placementId = (int)(obj.Placement ?? Placement.Default);
+                var visual = new AnimatedObject(
+                    setupId,
+                    obj.Physics.MotionTableId ?? 0,
+                    ToAppearanceSpec(obj.Appearance),
+                    placementId,
+                    scriptTableId: obj.Physics.PhysicsScriptTableId ?? 0,
+                    defaultPlayScript: obj.Physics.DefaultScript,
+                    defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f);
+                entry = new Tracked
+                {
+                    Visual = visual,
+                    Interpolator = new EntityInterpolator(),
+                    LastAppearance = obj.Appearance,
+                    LastMotion = obj.Motion,
+                    LastPlacement = obj.Placement
+                };
+                tracked[obj.Id] = entry;
+                isNew = true;
+                hierarchyChanged = true;
+            }
+
+            // KnownObject snapshots from ObjectTable are immutable; skip expensive struct comparisons when the reference is unchanged.
+            if (isNew || !ReferenceEquals(entry.LastKnownObject, obj))
+            {
+                entry.LastKnownObject = obj;
+                if (!isNew)
                 {
                     if (!entry.LastAppearance.Equals(obj.Appearance))
                     {
@@ -254,85 +301,71 @@ namespace Mag_ACClient
                 }
                 entry.LastPhysicsState = obj.State;
                 entry.HasPhysicsState = true;
-                entry.ParentId = obj.ParentId;
-                entry.ParentLocation = obj.ParentLocation;
-
-                var drivenByPhysicsFrame = false;
-                if (hasPhysics)
+                if (entry.ParentId != obj.ParentId || entry.ParentLocation != obj.ParentLocation)
                 {
-                    entry.DrivenByPhysics = true;
-                    entry.LostCellHidden = false;
-                    var (_, interpLocal, interpRot) = InterpolateCellPose(physSnap.PreviousPosition, physSnap.Position, interpolationAlpha);
-                    var dxBlock = ((int)(physSnap.Position.Cell >> 24) - (int)(physSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
-                    var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
-                    entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
-
-                    // Replay every authoritative animation hook drained on frame exits from ACE.Physics in exact exit order (never dropping skipped frames).
-                    if (physSnap.ExecutedHooks != null)
-                        for (var h = 0; h < physSnap.ExecutedHooks.Count; h++)
-                            entry.Visual.ApplyPhysicsHook(physSnap.ExecutedHooks[h]);
-
-                    // Prefer the authoritative physics sequence frame for motion-driven creatures (attacks returning to Ready, sidesteps, turns, jumping/falling).
-                    // Objects without a motion state keep SetPlacementFrames so AnimatedObject's 30 fps DefaultAnimation loop (portals, lifestones) stays active.
-                    if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
-                    {
-                        drivenByPhysicsFrame = true;
-                        if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
-                        {
-                            entry.LastStaticFrame = physSnap.StaticAnimFrame;
-                            entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, applyHooks: false);
-                        }
-                    }
-                    else if (physSnap.HasMotionState && entry.Visual.Motion != null)
-                        ApplySnapshotMotion(entry, physSnap);
-                    else if (physSnap.StaticAnimFrame != null && !ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
-                    {
-                        entry.LastStaticFrame = physSnap.StaticAnimFrame;
-                        entry.Visual.Sequencer.SetPlacementFrames(physSnap.StaticAnimFrame.Frames);
-                    }
+                    entry.ParentId = obj.ParentId;
+                    entry.ParentLocation = obj.ParentLocation;
+                    hierarchyChanged = true;
                 }
-                else if (physicsSnapshots != null && obj.ParentId == 0)
-                {
-                    // Object targets an unloaded cell (CurCell == null in CharacterWorld): park out of frame until resident.
-                    entry.DrivenByPhysics = true;
-                    entry.LostCellHidden = true;
-                }
-                else if (obj.Position.IsInWorld)
-                {
-                    entry.DrivenByPhysics = false;
-                    entry.LostCellHidden = false;
-                    entry.Visual.HasLocalOrigin = false;
-                    entry.Visual.CellId = obj.Position.Cell;
-                    entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
-                    entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
-                    entry.Interpolator.Velocity = entry.Visual.Motion != null
-                        ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Frame.Orientation)
-                        : obj.Velocity;
-                    entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? obj.AngularVelocity;
-                }
-
-                // Apply packet motion only when not already driven frame-for-frame by the authoritative physics sequence.
-                if (!drivenByPhysicsFrame && (isNew || motionChanged))
-                    ApplyMotion(entry, obj.Motion, applyContinuous: !hasPhysics);
             }
 
-            var removed = new List<uint>();
-            foreach (var id in tracked.Keys)
-                if (!seen.Contains(id))
-                    removed.Add(id);
-            foreach (var id in removed)
-                tracked.Remove(id);
+            var drivenByPhysicsFrame = false;
+            if (hasPhysics)
+            {
+                entry.DrivenByPhysics = true;
+                entry.LostCellHidden = false;
+                var (_, interpLocal, interpRot) = InterpolateCellPose(physSnap.PreviousPosition, physSnap.Position, interpolationAlpha);
+                var dxBlock = ((int)(physSnap.Position.Cell >> 24) - (int)(physSnap.ResolvedCellId >> 24)) * TerrainBuilder.BlockLength;
+                var dyBlock = ((int)(physSnap.Position.Cell >> 16 & 0xFFu) - (int)(physSnap.ResolvedCellId >> 16 & 0xFFu)) * TerrainBuilder.BlockLength;
+                entry.Visual.SetCellPose(physSnap.ResolvedCellId, new Vector3(interpLocal.X + dxBlock, interpLocal.Y + dyBlock, interpLocal.Z), interpRot);
 
-            foreach (var entry in tracked.Values)
-                entry.Visual.Children.Clear();
+                // Replay every authoritative animation hook drained on frame exits from ACE.Physics in exact exit order (never dropping skipped frames).
+                if (physSnap.ExecutedHooks != null)
+                    for (var h = 0; h < physSnap.ExecutedHooks.Count; h++)
+                        entry.Visual.ApplyPhysicsHook(physSnap.ExecutedHooks[h]);
 
-            foreach (var (id, entry) in tracked)
-                if (entry.ParentId != 0 && entry.ParentId != id && tracked.TryGetValue(entry.ParentId, out var parent) && !CreatesParentCycle(id, entry.ParentId))
+                // Prefer the authoritative physics sequence frame for motion-driven creatures (attacks returning to Ready, sidesteps, turns, jumping/falling).
+                // Objects without a motion state keep SetPlacementFrames so AnimatedObject's 30 fps DefaultAnimation loop (portals, lifestones) stays active.
+                if (physSnap.HasMotionState && physSnap.StaticAnimFrame != null)
                 {
-                    entry.Visual.CellId = parent.Visual.CellId;
-                    entry.Visual.Indoor = parent.Visual.Indoor;
-                    parent.Visual.Children.Add(new AttachedChild(entry.ParentLocation, entry.Visual));
+                    drivenByPhysicsFrame = true;
+                    if (!ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
+                    {
+                        entry.LastStaticFrame = physSnap.StaticAnimFrame;
+                        entry.Visual.Sequencer.ApplyExternalFrame(physSnap.StaticAnimFrame, applyHooks: false);
+                    }
                 }
+                else if (physSnap.HasMotionState && entry.Visual.Motion != null)
+                    ApplySnapshotMotion(entry, physSnap);
+                else if (physSnap.StaticAnimFrame != null && !ReferenceEquals(entry.LastStaticFrame, physSnap.StaticAnimFrame))
+                {
+                    entry.LastStaticFrame = physSnap.StaticAnimFrame;
+                    entry.Visual.Sequencer.SetPlacementFrames(physSnap.StaticAnimFrame.Frames);
+                }
+            }
+            else if (physicsSnapshots != null && obj.ParentId == 0)
+            {
+                // Object targets an unloaded cell (CurCell == null in CharacterWorld): park out of frame until resident.
+                entry.DrivenByPhysics = true;
+                entry.LostCellHidden = true;
+            }
+            else if (obj.Position.IsInWorld)
+            {
+                entry.DrivenByPhysics = false;
+                entry.LostCellHidden = false;
+                entry.Visual.HasLocalOrigin = false;
+                entry.Visual.CellId = obj.Position.Cell;
+                entry.Visual.Indoor = (obj.Position.Cell & 0xFFFF) >= 0x0100;
+                entry.Interpolator.SetTarget(ToWorldOrigin(obj.Position), obj.Position.Frame.Orientation, obj.PositionSequence, obj.TeleportSequence);
+                entry.Interpolator.Velocity = entry.Visual.Motion != null
+                    ? Vector3.Transform(entry.Visual.Motion.Velocity, obj.Position.Frame.Orientation)
+                    : obj.Velocity;
+                entry.Interpolator.AngularVelocity = entry.Visual.Motion?.Omega ?? obj.AngularVelocity;
+            }
+
+            // Apply packet motion only when not already driven frame-for-frame by the authoritative physics sequence.
+            if (!drivenByPhysicsFrame && (isNew || motionChanged))
+                ApplyMotion(entry, obj.Motion, applyContinuous: !hasPhysics);
         }
 
         private bool CreatesParentCycle(uint childId, uint parentId)

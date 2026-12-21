@@ -147,10 +147,9 @@ namespace Mag_ACClient
                 }
             }
 
-            var txVer = ch.HouseTransactionVersion;
-            if (txVer != lastHouseTransactionVersion)
+            if (houseTransactionPending)
             {
-                lastHouseTransactionVersion = txVer;
+                houseTransactionPending = false;
                 if (hud.Slumlord.IsOpen && hud.Slumlord.SlumlordId != 0)
                     client.QuerySlumlord(hud.Slumlord.SlumlordId);
                 client.QueryHouse();

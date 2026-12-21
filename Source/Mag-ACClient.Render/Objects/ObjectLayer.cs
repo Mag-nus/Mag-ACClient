@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -310,6 +311,16 @@ void main()
         private readonly List<PointLight> staticPointLights = new List<PointLight>();
         private readonly List<PointLight> pointLights = new List<PointLight>();
         private readonly List<(PointLight Light, float DistSq)> lightScratch = new List<(PointLight, float)>();
+        private static readonly IComparer<(PointLight Light, float DistSq)> LightDistAscComparer =
+            Comparer<(PointLight Light, float DistSq)>.Create((a, b) => a.DistSq.CompareTo(b.DistSq));
+        private static readonly IComparer<(int BlockX, int BlockY, BlockBucket Bucket, Vector3 Offset, float DistSq)> BucketDistDescComparer =
+            Comparer<(int BlockX, int BlockY, BlockBucket Bucket, Vector3 Offset, float DistSq)>.Create((a, b) => b.DistSq.CompareTo(a.DistSq));
+        private static readonly IComparer<(DynamicObject Obj, Vector3 Pos, float DistSq)> DynamicDistDescComparer =
+            Comparer<(DynamicObject Obj, Vector3 Pos, float DistSq)>.Create((a, b) => b.DistSq.CompareTo(a.DistSq));
+        private static readonly IComparer<(AnimatedObject Obj, Vector3 Origin, float DistSq)> AnimatedDistDescComparer =
+            Comparer<(AnimatedObject Obj, Vector3 Origin, float DistSq)>.Create((a, b) => b.DistSq.CompareTo(a.DistSq));
+        private static readonly IComparer<(uint GfxId, int Mode, bool Indoor, Vector3 RenderPos, Quaternion Orientation, float Scale, float Trans, Vector3 Target, float DistSq)> ParticleDistDescComparer =
+            Comparer<(uint GfxId, int Mode, bool Indoor, Vector3 RenderPos, Quaternion Orientation, float Scale, float Trans, Vector3 Target, float DistSq)>.Create((a, b) => b.DistSq.CompareTo(a.DistSq));
         private readonly List<PointLight> activeLightBuffer = new List<PointLight>(MaxShaderLights);
         private readonly List<PointLight> pvsLightScratch = new List<PointLight>();
         private readonly List<(int BlockX, int BlockY, BlockBucket Bucket, Vector3 Offset, float DistSq)> translucentBucketScratch = new List<(int, int, BlockBucket, Vector3, float)>();
@@ -574,28 +585,36 @@ void main()
             if (hasBaked)
             {
                 const int BakedFloatsPerVertex = ObjectDraw.FloatsPerVertex + 3;
-                var packed = new float[draw.VertexCount * BakedFloatsPerVertex];
-                var srcVerts = draw.Vertices;
-                var baked = draw.BakedLights;
-                for (var i = 0; i < draw.VertexCount; i++)
+                var packedCount = draw.VertexCount * BakedFloatsPerVertex;
+                var packed = ArrayPool<float>.Shared.Rent(packedCount);
+                try
                 {
-                    var s = i * ObjectDraw.FloatsPerVertex;
-                    var b = i * 3;
-                    var d = i * BakedFloatsPerVertex;
-                    packed[d] = srcVerts[s];
-                    packed[d + 1] = srcVerts[s + 1];
-                    packed[d + 2] = srcVerts[s + 2];
-                    packed[d + 3] = srcVerts[s + 3];
-                    packed[d + 4] = srcVerts[s + 4];
-                    packed[d + 5] = srcVerts[s + 5];
-                    packed[d + 6] = srcVerts[s + 6];
-                    packed[d + 7] = srcVerts[s + 7];
-                    packed[d + 8] = baked[b];
-                    packed[d + 9] = baked[b + 1];
-                    packed[d + 10] = baked[b + 2];
+                    var srcVerts = draw.Vertices;
+                    var baked = draw.BakedLights;
+                    for (var i = 0; i < draw.VertexCount; i++)
+                    {
+                        var s = i * ObjectDraw.FloatsPerVertex;
+                        var b = i * 3;
+                        var d = i * BakedFloatsPerVertex;
+                        packed[d] = srcVerts[s];
+                        packed[d + 1] = srcVerts[s + 1];
+                        packed[d + 2] = srcVerts[s + 2];
+                        packed[d + 3] = srcVerts[s + 3];
+                        packed[d + 4] = srcVerts[s + 4];
+                        packed[d + 5] = srcVerts[s + 5];
+                        packed[d + 6] = srcVerts[s + 6];
+                        packed[d + 7] = srcVerts[s + 7];
+                        packed[d + 8] = baked[b];
+                        packed[d + 9] = baked[b + 1];
+                        packed[d + 10] = baked[b + 2];
+                    }
+                    fixed (float* p = packed)
+                        gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(packedCount * sizeof(float)), p, BufferUsageARB.StaticDraw);
                 }
-                fixed (float* p = packed)
-                    gl.BufferData(BufferTargetARB.ArrayBuffer, (nuint)(packed.Length * sizeof(float)), p, BufferUsageARB.StaticDraw);
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(packed);
+                }
 
                 var stride = (uint)(BakedFloatsPerVertex * sizeof(float));
                 Attribute(0, 3, 0, stride);
@@ -814,7 +833,7 @@ void main()
                         }
                         if (lightScratch.Count > 0)
                         {
-                            lightScratch.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+                            lightScratch.Sort(LightDistAscComparer);
                             var dynTake = Math.Min(MaxDynamicLights - activeLightBuffer.Count, lightScratch.Count);
                             for (var i = 0; i < dynTake; i++)
                                 activeLightBuffer.Add(lightScratch[i].Light);
@@ -839,7 +858,7 @@ void main()
                         if (distSq <= maxRange * maxRange)
                             lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
                     }
-                    lightScratch.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+                    lightScratch.Sort(LightDistAscComparer);
                     var take = Math.Min(remaining, lightScratch.Count);
                     for (var i = 0; i < take; i++)
                         activeLightBuffer.Add(lightScratch[i].Light);
