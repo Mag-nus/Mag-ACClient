@@ -166,6 +166,14 @@ namespace Mag_ACClient.Assets
         public ScreenRect OutdoorViewRect { get; set; } = ScreenRect.Empty;
         public List<(uint CellId, IndoorPortalPoly Portal, ScreenRect ClipRect)> VisibleOutsidePortals { get; } = new List<(uint, IndoorPortalPoly, ScreenRect)>();
 
+        public void Reset()
+        {
+            VisibleCells.Clear();
+            SeesOutside = false;
+            OutdoorViewRect = ScreenRect.Empty;
+            VisibleOutsidePortals.Clear();
+        }
+
         public bool ContainsCell(uint cellId)
         {
             for (var i = 0; i < VisibleCells.Count; i++)
@@ -186,6 +194,59 @@ namespace Mag_ACClient.Assets
         private const float MinClipPolyArea = 1e-6f;
         private const int MaxTraversalDepth = 24;
 
+        private sealed class Workspace
+        {
+            public readonly List<uint> CellOrder = new List<uint>(32);
+            public readonly Dictionary<uint, ScreenRect> CellViews = new Dictionary<uint, ScreenRect>(32);
+            public readonly Dictionary<uint, HashSet<uint>> InEdges = new Dictionary<uint, HashSet<uint>>(32);
+            public readonly Stack<HashSet<uint>> EdgeSetPool = new Stack<HashSet<uint>>(32);
+            public readonly HashSet<uint> AdjustVisited = new HashSet<uint>(32);
+            public readonly Dictionary<(uint CellId, int PortalIndex), ScreenRect> ExpandedPortals = new Dictionary<(uint, int), ScreenRect>(64);
+            public readonly PriorityQueue<(uint CellId, int EntryPortal, int PolyStart, int PolyCount, ScreenRect View, int Depth), (float DistSq, int Seq)> Pending = new();
+            public readonly List<Vector2> PolyArena = new List<Vector2>(256);
+            public Vector4[] ClipBuf = new Vector4[64];
+            public Vector4[] NearBuf = new Vector4[64];
+            public Vector2[] NdcBuf = new Vector2[64];
+            public Vector2[] WorkA = new Vector2[64];
+            public Vector2[] WorkB = new Vector2[64];
+            public Vector2[] ProjBuf = new Vector2[64];
+
+            public void Reset()
+            {
+                CellOrder.Clear();
+                CellViews.Clear();
+                foreach (var set in InEdges.Values)
+                {
+                    set.Clear();
+                    EdgeSetPool.Push(set);
+                }
+                InEdges.Clear();
+                AdjustVisited.Clear();
+                ExpandedPortals.Clear();
+                Pending.Clear();
+                PolyArena.Clear();
+            }
+
+            public (int Start, int Count) PushPolygon(ReadOnlySpan<Vector2> poly)
+            {
+                var start = PolyArena.Count;
+                for (var i = 0; i < poly.Length; i++)
+                    PolyArena.Add(poly[i]);
+                return (start, poly.Length);
+            }
+
+            public static void EnsureCapacity<T>(ref T[] buf, int needed)
+            {
+                if (buf.Length < needed)
+                    buf = new T[Math.Max(needed, buf.Length * 2)];
+            }
+        }
+
+        [ThreadStatic]
+        private static Workspace threadWorkspace;
+
+        private static Workspace GetWorkspace() => threadWorkspace ??= new Workspace();
+
         private static readonly Vector2[] FullNdcQuad =
         [
             new Vector2(-1f, -1f),
@@ -196,10 +257,21 @@ namespace Mag_ACClient.Assets
 
         public static PortalVisibilityResult Compute(IndoorScene scene, Vector3 eye, in Matrix4x4 viewProjection)
         {
-            if (scene == null || !scene.Cells.TryGetValue(scene.RootCellId, out _))
-                return new PortalVisibilityResult();
+            var result = new PortalVisibilityResult();
+            Compute(scene, eye, in viewProjection, result);
+            return result;
+        }
 
-            var result = TraversePortals(scene.Cells, scene.BlockPrefix, scene.RootCellId, -1, null, ScreenRect.Full, FullNdcQuad, eye, in viewProjection);
+        public static void Compute(IndoorScene scene, Vector3 eye, in Matrix4x4 viewProjection, PortalVisibilityResult result)
+        {
+            result.Reset();
+            if (scene == null || !scene.Cells.TryGetValue(scene.RootCellId, out _))
+                return;
+
+            var ws = GetWorkspace();
+            ws.Reset();
+            var (rootStart, rootCount) = ws.PushPolygon(FullNdcQuad);
+            TraversePortals(ws, scene.Cells, scene.BlockPrefix, scene.RootCellId, -1, null, ScreenRect.Full, rootStart, rootCount, eye, in viewProjection, result);
 
             // Open-air SeenOutside cells (courtyards/balconies) with no explicit outdoor portal polygons still see the landscape.
             if (scene.RootSeenOutside && !result.SeesOutside)
@@ -223,8 +295,6 @@ namespace Mag_ACClient.Assets
                     result.OutdoorViewRect = ScreenRect.Full;
                 }
             }
-
-            return result;
         }
 
         /// <summary>
@@ -241,11 +311,65 @@ namespace Mag_ACClient.Assets
             in Matrix4x4 viewProjection,
             Vector2[] entryPolygon = null)
         {
+            var result = new PortalVisibilityResult();
             if (cells == null || entryView.IsEmpty || !cells.ContainsKey(entryCellId))
-                return new PortalVisibilityResult();
+                return result;
 
-            var rootPoly = entryPolygon != null && entryPolygon.Length >= 3 ? entryPolygon : RectToPolygon(in entryView);
-            return TraversePortals(cells, blockPrefix, entryCellId, entryPortalIndex, allowedCells, entryView, rootPoly, eye, in viewProjection);
+            var ws = GetWorkspace();
+            ws.Reset();
+            int rootStart, rootCount;
+            if (entryPolygon != null && entryPolygon.Length >= 3)
+                (rootStart, rootCount) = ws.PushPolygon(entryPolygon);
+            else
+            {
+                Span<Vector2> rectPoly = stackalloc Vector2[4];
+                rectPoly[0] = new Vector2(entryView.MinX, entryView.MinY);
+                rectPoly[1] = new Vector2(entryView.MaxX, entryView.MinY);
+                rectPoly[2] = new Vector2(entryView.MaxX, entryView.MaxY);
+                rectPoly[3] = new Vector2(entryView.MinX, entryView.MaxY);
+                (rootStart, rootCount) = ws.PushPolygon(rectPoly);
+            }
+
+            TraversePortals(ws, cells, blockPrefix, entryCellId, entryPortalIndex, allowedCells, entryView, rootStart, rootCount, eye, in viewProjection, result);
+            return result;
+        }
+
+        /// <summary>
+        /// Zero-allocation exterior doorway/window projection + sub-pixel cull + indoor portal traversal into <paramref name="result"/>.
+        /// </summary>
+        public static bool ComputeFromOutdoorPortal(
+            IReadOnlyDictionary<uint, IndoorCellData> cells,
+            uint blockPrefix,
+            OutdoorBuildingPortal portal,
+            Vector3 eye,
+            in Matrix4x4 viewProjection,
+            int viewportW,
+            int viewportH,
+            PortalVisibilityResult result,
+            out ScreenRect entryClip)
+        {
+            result.Reset();
+            entryClip = ScreenRect.Empty;
+            if (cells == null || portal == null || portal.WorldVertices == null || portal.WorldVertices.Length < 3 || !cells.ContainsKey(portal.OtherCellId))
+                return false;
+
+            var ws = GetWorkspace();
+            ws.Reset();
+            var polyCount = ProjectPolygonVerticesNdcInto(ws, portal.WorldVertices, in viewProjection, out var polyBuf);
+            if (polyCount < 3)
+                return false;
+
+            entryClip = BoundsOfPolygon(polyBuf.AsSpan(0, polyCount));
+            if (entryClip.IsEmpty)
+                return false;
+
+            // Lossless sub-pixel cull: an opening narrower or shorter than half a pixel covers no framebuffer pixels.
+            if ((entryClip.MaxX - entryClip.MinX) * 0.5f * viewportW < 0.5f || (entryClip.MaxY - entryClip.MinY) * 0.5f * viewportH < 0.5f)
+                return false;
+
+            var (rootStart, rootCount) = ws.PushPolygon(polyBuf.AsSpan(0, polyCount));
+            TraversePortals(ws, cells, blockPrefix, portal.OtherCellId, portal.OtherPortalIndex, portal.StabCells, entryClip, rootStart, rootCount, eye, in viewProjection, result);
+            return result.VisibleCells.Count > 0;
         }
 
         /// <summary>
@@ -317,38 +441,42 @@ namespace Mag_ACClient.Assets
             return allNonNeg || allNonPos || minEdgeDistSq <= maxDistSq;
         }
 
-        private static PortalVisibilityResult TraversePortals(
+        private static void TraversePortals(
+            Workspace ws,
             IReadOnlyDictionary<uint, IndoorCellData> cells,
             uint blockPrefix,
             uint rootCellId,
             int rootEntryPortal,
             IReadOnlySet<uint> allowedCells,
             ScreenRect rootView,
-            Vector2[] rootPoly,
+            int rootPolyStart,
+            int rootPolyCount,
             Vector3 eye,
-            in Matrix4x4 viewProjection)
+            in Matrix4x4 viewProjection,
+            PortalVisibilityResult result)
         {
-            var result = new PortalVisibilityResult();
-            var cellOrder = new List<uint>();
-            var cellViews = new Dictionary<uint, ScreenRect>();
-            var inEdges = new Dictionary<uint, HashSet<uint>>();
-            var adjustVisited = new HashSet<uint>();
-            var expandedPortals = new Dictionary<(uint CellId, int PortalIndex), ScreenRect>();
-            var pending = new PriorityQueue<(uint CellId, int EntryPortal, Vector2[] ClipPoly, ScreenRect View, int Depth), (float DistSq, int Seq)>();
+            var cellOrder = ws.CellOrder;
+            var cellViews = ws.CellViews;
+            var inEdges = ws.InEdges;
+            var adjustVisited = ws.AdjustVisited;
+            var expandedPortals = ws.ExpandedPortals;
+            var pending = ws.Pending;
             var seq = 0;
 
             cellOrder.Add(rootCellId);
             cellViews[rootCellId] = rootView;
-            pending.Enqueue((rootCellId, rootEntryPortal, rootPoly, rootView, 0), (0f, seq++));
+            pending.Enqueue((rootCellId, rootEntryPortal, rootPolyStart, rootPolyCount, rootView, 0), (0f, seq++));
 
             while (pending.Count > 0)
             {
-                var (cellId, entryPortal, viewPoly, view, depth) = pending.Dequeue();
+                var (cellId, entryPortal, viewPolyStart, viewPolyCount, view, depth) = pending.Dequeue();
                 if (depth >= MaxTraversalDepth || !cells.TryGetValue(cellId, out var cell))
                     continue;
 
-                foreach (var portal in cell.Portals)
+                var portals = cell.Portals;
+                for (var pi = 0; pi < portals.Count; pi++)
                 {
+                    var portal = portals[pi];
                     if (portal.PortalIndex == entryPortal || portal.WorldVertices == null || portal.WorldVertices.Length < 3)
                         continue;
 
@@ -365,15 +493,17 @@ namespace Mag_ACClient.Assets
                             continue;
                     }
 
-                    var portalPoly = ProjectPolygonVerticesNdc(portal.WorldVertices, viewProjection);
-                    if (portalPoly == null)
+                    var portalPolyCount = ProjectPolygonVerticesNdcInto(ws, portal.WorldVertices, in viewProjection, out var portalPolyBuf);
+                    if (portalPolyCount < 3)
                         continue;
 
-                    var clippedPoly = ClipConvexPolygonsNdc(viewPoly, portalPoly);
-                    if (clippedPoly == null)
+                    // Copy view polygon slice from PolyArena into WorkA/Clip and clip against portalPolyBuf.
+                    var arenaSpan = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ws.PolyArena);
+                    var clippedCount = ClipConvexPolygonsInto(ws, arenaSpan.Slice(viewPolyStart, viewPolyCount), portalPolyBuf.AsSpan(0, portalPolyCount), out var clippedBuf);
+                    if (clippedCount < 3)
                         continue;
 
-                    var clipped = BoundsOfPolygon(clippedPoly);
+                    var clipped = BoundsOfPolygon(clippedBuf.AsSpan(0, clippedCount));
                     if (clipped.IsEmpty)
                         continue;
 
@@ -392,18 +522,23 @@ namespace Mag_ACClient.Assets
                         continue;
 
                     // Retail PView::OtherPortalClip (0x5A6510): intersect convex polygons with reciprocal opening when ExactMatch is clear.
+                    var finalPolyStart = -1;
+                    var finalPolyCount = 0;
                     if (!portal.ExactMatch && portal.OtherPortalIndex >= 0)
                     {
                         var otherPortal = FindPortalByIndex(otherCell, portal.OtherPortalIndex);
                         if (otherPortal?.WorldVertices != null && otherPortal.WorldVertices.Length >= 3)
                         {
-                            var otherPoly = ProjectPolygonVerticesNdc(otherPortal.WorldVertices, viewProjection);
-                            if (otherPoly == null)
+                            // Stash clippedBuf into PolyArena before reusing workspace scratch buffers for otherPortal projection.
+                            var (tmpStart, tmpCount) = ws.PushPolygon(clippedBuf.AsSpan(0, clippedCount));
+                            var otherPolyCount = ProjectPolygonVerticesNdcInto(ws, otherPortal.WorldVertices, in viewProjection, out var otherPolyBuf);
+                            if (otherPolyCount < 3)
                                 continue;
-                            clippedPoly = ClipConvexPolygonsNdc(clippedPoly, otherPoly);
-                            if (clippedPoly == null)
+                            arenaSpan = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(ws.PolyArena);
+                            clippedCount = ClipConvexPolygonsInto(ws, arenaSpan.Slice(tmpStart, tmpCount), otherPolyBuf.AsSpan(0, otherPolyCount), out clippedBuf);
+                            if (clippedCount < 3)
                                 continue;
-                            clipped = BoundsOfPolygon(clippedPoly);
+                            clipped = BoundsOfPolygon(clippedBuf.AsSpan(0, clippedCount));
                             if (clipped.IsEmpty)
                                 continue;
                         }
@@ -417,7 +552,7 @@ namespace Mag_ACClient.Assets
 
                     if (!inEdges.TryGetValue(otherCellId, out var preds))
                     {
-                        preds = new HashSet<uint>();
+                        preds = ws.EdgeSetPool.Count > 0 ? ws.EdgeSetPool.Pop() : new HashSet<uint>();
                         inEdges[otherCellId] = preds;
                     }
                     preds.Add(cellId);
@@ -435,15 +570,17 @@ namespace Mag_ACClient.Assets
                         AdjustCellOrder(cellOrder, inEdges, otherCellId, cellId, adjustVisited);
                     }
 
+                    (finalPolyStart, finalPolyCount) = ws.PushPolygon(clippedBuf.AsSpan(0, clippedCount));
                     var portalDistSq = Vector3.DistanceSquared(eye, portal.Center);
-                    pending.Enqueue((otherCellId, portal.OtherPortalIndex, clippedPoly, clipped, depth + 1), (portalDistSq, seq++));
+                    pending.Enqueue((otherCellId, portal.OtherPortalIndex, finalPolyStart, finalPolyCount, clipped, depth + 1), (portalDistSq, seq++));
                 }
             }
 
-            foreach (var cellId in cellOrder)
+            for (var i = 0; i < cellOrder.Count; i++)
+            {
+                var cellId = cellOrder[i];
                 result.VisibleCells.Add((cellId, cellViews[cellId]));
-
-            return result;
+            }
         }
 
         private static void AdjustCellOrder(
@@ -512,8 +649,9 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public static ScreenRect ProjectPolygonNdc(Vector3[] vertices, in Matrix4x4 viewProjection)
         {
-            var poly = ProjectPolygonVerticesNdc(vertices, in viewProjection);
-            return poly != null ? BoundsOfPolygon(poly) : ScreenRect.Empty;
+            var ws = GetWorkspace();
+            var count = ProjectPolygonVerticesNdcInto(ws, vertices, in viewProjection, out var buf);
+            return count >= 3 ? BoundsOfPolygon(buf.AsSpan(0, count)) : ScreenRect.Empty;
         }
 
         /// <summary>
@@ -521,38 +659,55 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public static Vector2[] ProjectPolygonVerticesNdc(Vector3[] vertices, in Matrix4x4 viewProjection)
         {
-            if (vertices == null || vertices.Length < 3)
+            var ws = GetWorkspace();
+            var count = ProjectPolygonVerticesNdcInto(ws, vertices, in viewProjection, out var buf);
+            if (count < 3)
                 return null;
 
-            var count = vertices.Length;
-            var clip = new List<Vector4>(count + 2);
-            for (var i = 0; i < count; i++)
-                clip.Add(Vector4.Transform(new Vector4(vertices[i], 1f), viewProjection));
+            var result = new Vector2[count];
+            buf.AsSpan(0, count).CopyTo(result);
+            return result;
+        }
 
-            var nearClipped = new List<Vector4>(clip.Count + 2);
-            for (var i = 0; i < clip.Count; i++)
+        private static int ProjectPolygonVerticesNdcInto(Workspace ws, Vector3[] vertices, in Matrix4x4 viewProjection, out Vector2[] output)
+        {
+            output = null;
+            if (vertices == null || vertices.Length < 3)
+                return 0;
+
+            var count = vertices.Length;
+            Workspace.EnsureCapacity(ref ws.ClipBuf, count);
+            Workspace.EnsureCapacity(ref ws.NearBuf, count * 2 + 2);
+            var clip = ws.ClipBuf;
+            for (var i = 0; i < count; i++)
+                clip[i] = Vector4.Transform(new Vector4(vertices[i], 1f), viewProjection);
+
+            var nearClipped = ws.NearBuf;
+            var nearCount = 0;
+            for (var i = 0; i < count; i++)
             {
                 var a = clip[i];
-                var b = clip[(i + 1) % clip.Count];
+                var b = clip[(i + 1) % count];
                 var aIn = a.W >= NearClipW;
                 var bIn = b.W >= NearClipW;
 
                 if (aIn)
-                    nearClipped.Add(a);
+                    nearClipped[nearCount++] = a;
 
                 if (aIn != bIn)
                 {
                     var t = (NearClipW - a.W) / (b.W - a.W);
-                    nearClipped.Add(Vector4.Lerp(a, b, t));
+                    nearClipped[nearCount++] = Vector4.Lerp(a, b, t);
                 }
             }
 
-            if (nearClipped.Count < 3)
-                return null;
+            if (nearCount < 3)
+                return 0;
 
-            var ndc = new Vector2[nearClipped.Count];
+            Workspace.EnsureCapacity(ref ws.NdcBuf, nearCount);
+            var ndc = ws.NdcBuf;
             var anyInDepth = false;
-            for (var i = 0; i < nearClipped.Count; i++)
+            for (var i = 0; i < nearCount; i++)
             {
                 var invW = 1f / nearClipped[i].W;
                 ndc[i] = new Vector2(nearClipped[i].X * invW, nearClipped[i].Y * invW);
@@ -561,9 +716,16 @@ namespace Mag_ACClient.Assets
             }
 
             if (!anyInDepth)
-                return null;
+                return 0;
 
-            return ClipConvexPolygonsNdc(ndc, FullNdcQuad);
+            var outCount = ClipConvexPolygonsInto(ws, ndc.AsSpan(0, nearCount), FullNdcQuad, out var clipped);
+            if (outCount < 3)
+                return 0;
+
+            Workspace.EnsureCapacity(ref ws.ProjBuf, outCount);
+            clipped.AsSpan(0, outCount).CopyTo(ws.ProjBuf);
+            output = ws.ProjBuf;
+            return outCount;
         }
 
         /// <summary>
@@ -574,30 +736,58 @@ namespace Mag_ACClient.Assets
             if (subject == null || clip == null || subject.Count < 3 || clip.Count < 3)
                 return null;
 
-            var clipArea = SignedPolygonArea(clip);
-            if (MathF.Abs(clipArea) <= MinClipPolyArea)
+            var ws = GetWorkspace();
+            Workspace.EnsureCapacity(ref ws.NdcBuf, subject.Count);
+            for (var i = 0; i < subject.Count; i++)
+                ws.NdcBuf[i] = subject[i];
+
+            Span<Vector2> clipSpan = clip.Count <= 32 ? stackalloc Vector2[clip.Count] : new Vector2[clip.Count];
+            for (var i = 0; i < clip.Count; i++)
+                clipSpan[i] = clip[i];
+
+            var count = ClipConvexPolygonsInto(ws, ws.NdcBuf.AsSpan(0, subject.Count), clipSpan, out var buf);
+            if (count < 3)
                 return null;
 
-            var windingSign = clipArea > 0f ? 1f : -1f;
-            var current = new List<Vector2>(subject.Count + clip.Count);
-            for (var i = 0; i < subject.Count; i++)
-                current.Add(subject[i]);
-            var next = new List<Vector2>(current.Capacity);
+            var result = new Vector2[count];
+            buf.AsSpan(0, count).CopyTo(result);
+            return result;
+        }
 
-            for (var e = 0; e < clip.Count; e++)
+        private static int ClipConvexPolygonsInto(Workspace ws, ReadOnlySpan<Vector2> subject, ReadOnlySpan<Vector2> clip, out Vector2[] output)
+        {
+            output = null;
+            if (subject.Length < 3 || clip.Length < 3)
+                return 0;
+
+            var clipArea = SignedPolygonArea(clip);
+            if (MathF.Abs(clipArea) <= MinClipPolyArea)
+                return 0;
+
+            var windingSign = clipArea > 0f ? 1f : -1f;
+            var maxVerts = subject.Length + clip.Length + 4;
+            Workspace.EnsureCapacity(ref ws.WorkA, maxVerts);
+            Workspace.EnsureCapacity(ref ws.WorkB, maxVerts);
+
+            var current = ws.WorkA;
+            var next = ws.WorkB;
+            subject.CopyTo(current);
+            var curCount = subject.Length;
+
+            for (var e = 0; e < clip.Length; e++)
             {
                 var c0 = clip[e];
-                var c1 = clip[(e + 1) % clip.Count];
+                var c1 = clip[(e + 1) % clip.Length];
                 var edge = c1 - c0;
                 if (edge.LengthSquared() <= 1e-12f)
                     continue;
 
-                next.Clear();
-                var prev = current[current.Count - 1];
+                var nextCount = 0;
+                var prev = current[curCount - 1];
                 var prevDist = ((edge.X * (prev.Y - c0.Y)) - (edge.Y * (prev.X - c0.X))) * windingSign;
                 var prevInside = prevDist >= -1e-6f;
 
-                for (var i = 0; i < current.Count; i++)
+                for (var i = 0; i < curCount; i++)
                 {
                     var curr = current[i];
                     var currDist = ((edge.X * (curr.Y - c0.Y)) - (edge.Y * (curr.X - c0.X))) * windingSign;
@@ -609,15 +799,21 @@ namespace Mag_ACClient.Assets
                         {
                             var denom = prevDist - currDist;
                             var t = MathF.Abs(denom) > 1e-9f ? Math.Clamp(prevDist / denom, 0f, 1f) : 0f;
-                            next.Add(Vector2.Lerp(prev, curr, t));
+                            if (nextCount >= next.Length)
+                                Array.Resize(ref next, next.Length * 2);
+                            next[nextCount++] = Vector2.Lerp(prev, curr, t);
                         }
-                        next.Add(curr);
+                        if (nextCount >= next.Length)
+                            Array.Resize(ref next, next.Length * 2);
+                        next[nextCount++] = curr;
                     }
                     else if (prevInside)
                     {
                         var denom = prevDist - currDist;
                         var t = MathF.Abs(denom) > 1e-9f ? Math.Clamp(prevDist / denom, 0f, 1f) : 0f;
-                        next.Add(Vector2.Lerp(prev, curr, t));
+                        if (nextCount >= next.Length)
+                            Array.Resize(ref next, next.Length * 2);
+                        next[nextCount++] = Vector2.Lerp(prev, curr, t);
                     }
 
                     prev = curr;
@@ -625,16 +821,18 @@ namespace Mag_ACClient.Assets
                     prevInside = currInside;
                 }
 
-                if (next.Count < 3)
-                    return null;
+                if (nextCount < 3)
+                    return 0;
 
                 (current, next) = (next, current);
+                curCount = nextCount;
             }
 
-            if (MathF.Abs(SignedPolygonArea(current)) <= MinClipPolyArea)
-                return null;
+            if (MathF.Abs(SignedPolygonArea(current.AsSpan(0, curCount))) <= MinClipPolyArea)
+                return 0;
 
-            return current.ToArray();
+            output = current;
+            return curCount;
         }
 
         public static ScreenRect BoundsOfPolygon(IReadOnlyList<Vector2> poly)
@@ -664,21 +862,40 @@ namespace Mag_ACClient.Assets
                 : ScreenRect.Empty;
         }
 
-        private static Vector2[] RectToPolygon(in ScreenRect rect) =>
-        [
-            new Vector2(rect.MinX, rect.MinY),
-            new Vector2(rect.MaxX, rect.MinY),
-            new Vector2(rect.MaxX, rect.MaxY),
-            new Vector2(rect.MinX, rect.MaxY)
-        ];
+        public static ScreenRect BoundsOfPolygon(ReadOnlySpan<Vector2> poly)
+        {
+            if (poly.Length < 3)
+                return ScreenRect.Empty;
 
-        private static float SignedPolygonArea(IReadOnlyList<Vector2> poly)
+            var minX = float.PositiveInfinity;
+            var minY = float.PositiveInfinity;
+            var maxX = float.NegativeInfinity;
+            var maxY = float.NegativeInfinity;
+            for (var i = 0; i < poly.Length; i++)
+            {
+                var p = poly[i];
+                if (p.X < minX) minX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y > maxY) maxY = p.Y;
+            }
+
+            minX = Math.Clamp(minX, -1f, 1f);
+            minY = Math.Clamp(minY, -1f, 1f);
+            maxX = Math.Clamp(maxX, -1f, 1f);
+            maxY = Math.Clamp(maxY, -1f, 1f);
+            return minX < maxX && minY < maxY
+                ? new ScreenRect { MinX = minX, MinY = minY, MaxX = maxX, MaxY = maxY }
+                : ScreenRect.Empty;
+        }
+
+        private static float SignedPolygonArea(ReadOnlySpan<Vector2> poly)
         {
             var area2 = 0f;
-            for (var i = 0; i < poly.Count; i++)
+            for (var i = 0; i < poly.Length; i++)
             {
                 var a = poly[i];
-                var b = poly[(i + 1) % poly.Count];
+                var b = poly[(i + 1) % poly.Length];
                 area2 += a.X * b.Y - b.X * a.Y;
             }
             return area2 * 0.5f;

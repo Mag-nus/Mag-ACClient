@@ -16,6 +16,8 @@ namespace Mag_ACClient.Render
         double TotalRenderP95Ms,
         double TotalRenderMaxMs,
         double AllocKbPerFrame,
+        double UpdateAllocKbPerFrame,
+        double RenderAllocKbPerFrame,
         int LastTerrainDraws,
         int LastObjectDraws,
         int LastUiBatches,

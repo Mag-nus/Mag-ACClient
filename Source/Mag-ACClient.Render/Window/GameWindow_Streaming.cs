@@ -226,6 +226,7 @@ namespace Mag_ACClient.Render
                 if (streamedBlockX != int.MinValue && (Math.Abs(centerX - streamedBlockX) > radius + 2 || Math.Abs(centerY - streamedBlockY) > radius + 2))
                     worldStreamer.Reset();
 
+                worldCollision?.EvictOutsideRadius(centerX, centerY, Math.Max(radius + 1, 4));
                 streamedBlockX = centerX;
                 streamedBlockY = centerY;
                 options.BlockX = centerX;

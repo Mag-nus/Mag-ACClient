@@ -120,7 +120,7 @@ namespace Mag_ACClient.Assets
         private readonly Dictionary<uint, int> colorLayers = new Dictionary<uint, int>();
         private readonly List<(byte[] rgba, int width, int height, float tiling)> colors = new List<(byte[], int, int, float)>();
         private readonly Dictionary<uint, int> alphaLayers = new Dictionary<uint, int>();
-        private readonly List<(byte[] rgba, int width, int height)> alphas = new List<(byte[], int, int)>();
+        private readonly List<(byte[] alpha, int width, int height)> alphas = new List<(byte[], int, int)>();
         private readonly List<CellSurface> fullSurfaces = new List<CellSurface>();
         private readonly List<CellSurface> coarseSurfaces = new List<CellSurface>();
         private readonly Dictionary<uint, CellSurface> surfaces = new Dictionary<uint, CellSurface>();
@@ -327,12 +327,12 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Blends the overlay into the merged texture through the rotated alpha map (alpha 255 leaves base, 0 shows overlay).
         /// </summary>
-        internal static void MergeOverlay(byte[] merged, int size, (byte[] rgba, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay, bool rescale2005 = false)
+        internal static void MergeOverlay(byte[] merged, int size, (byte[] alpha, int width, int height) alpha, int rotation, (byte[] rgba, int width, int height, float tiling) overlay, bool rescale = false)
         {
             var tiling = Math.Max((int)overlay.tiling, 1);
-            var stepX = rescale2005 ? Math.Max(1, tiling * overlay.width / size) : 1;
-            var stepY = rescale2005 ? Math.Max(1, tiling * overlay.height / size) : 1;
-            var alphaRgba = alpha.rgba;
+            var stepX = rescale ? Math.Max(1, tiling * overlay.width / size) : 1;
+            var stepY = rescale ? Math.Max(1, tiling * overlay.height / size) : 1;
+            var alphaBytes = alpha.alpha;
             var alphaW = alpha.width;
             var alphaH = alpha.height;
             var overlayRgba = overlay.rgba;
@@ -370,7 +370,7 @@ namespace Mag_ACClient.Assets
 
                     for (var ax = 0; ax < alphaW; ax++, alphaIdx += colStride)
                     {
-                        var a = alphaRgba[alphaIdx * 4 + 3];
+                        var a = alphaBytes[alphaIdx];
                         if (a == 255)
                             continue;
 
@@ -419,7 +419,7 @@ namespace Mag_ACClient.Assets
                 var dstRow = y * size;
                 for (var x = 0; x < size; x++)
                 {
-                    var a = alphaRgba[(rowBase + (x * alphaW / size) * colStride) * 4 + 3];
+                    var a = alphaBytes[rowBase + (x * alphaW / size) * colStride];
                     if (a == 255)
                         continue;
 
@@ -935,13 +935,17 @@ namespace Mag_ACClient.Assets
 
             var texture = ReadTexture(textureId);
             var rgba = TextureDecoder.ToRgba(texture);
+            var pixelCount = texture.Width * texture.Height;
+            var alphaBytes = new byte[pixelCount];
+            for (var i = 0; i < pixelCount; i++)
+                alphaBytes[i] = rgba[i * 4 + 3];
             lock (cacheLock)
             {
                 if (alphaLayers.TryGetValue(textureId, out var existing))
                     return existing;
 
                 var layer = alphas.Count;
-                alphas.Add((rgba, texture.Width, texture.Height));
+                alphas.Add((alphaBytes, texture.Width, texture.Height));
                 alphaLayers[textureId] = layer;
                 return layer;
             }

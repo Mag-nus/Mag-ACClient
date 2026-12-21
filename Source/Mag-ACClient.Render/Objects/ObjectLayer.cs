@@ -181,6 +181,8 @@ void main()
             public readonly Dictionary<uint, UploadedIndoorCell> Cells = new Dictionary<uint, UploadedIndoorCell>();
             public readonly Dictionary<int, HashSet<uint>> BuildingCells = new Dictionary<int, HashSet<uint>>();
             public readonly List<(OutdoorBuildingPortal Portal, uint Vao, uint Vbo, int Count)> Portals = new List<(OutdoorBuildingPortal, uint, uint, int)>();
+            public Vector3 Min = new Vector3(float.PositiveInfinity);
+            public Vector3 Max = new Vector3(float.NegativeInfinity);
         }
 
         private const float ViewerLightFalloff = 10f;
@@ -258,6 +260,18 @@ void main()
         private readonly Dictionary<uint, (float BoundRadius, bool HasOpaque, bool HasTranslucent)> sharedGfxMeta = new Dictionary<uint, (float, bool, bool)>();
         private readonly Dictionary<int, BuildingPortalGroup> visibleBuildingsScratch = new Dictionary<int, BuildingPortalGroup>();
         private readonly Stack<BuildingPortalGroup> buildingGroupPool = new Stack<BuildingPortalGroup>();
+        private readonly Dictionary<uint, ScreenRect> cellRectsScratch = new Dictionary<uint, ScreenRect>();
+        private readonly PortalVisibilityResult buildingPortalVisScratch = new PortalVisibilityResult();
+        private readonly Func<uint, bool> cachedPvsCellFilter;
+        private readonly Func<uint, bool> cachedBuildingCellFilter;
+        private readonly Func<ParticleEmitter, bool> cachedIndoorParticleFilter;
+        private readonly Func<AnimatedObject, bool> cachedPortalAnimFilter;
+        private readonly Func<ParticleEmitter, bool> cachedBuildingParticleFilter;
+        private HashSet<uint> activeBuildingPvs;
+        private Dictionary<uint, ScreenRect> activeBuildingCellRects;
+        private BlockBuildingScene activeBuildingScene;
+        private Vector3 activeBuildingOffset;
+        private PortalVisibilityResult activeIndoorVis;
 
         private bool stateBlendValid;
         private bool stateBlend;
@@ -464,6 +478,15 @@ void main()
                 uLightIntensityLoc[i] = gl.GetUniformLocation(program, $"uLightIntensity[{i}]");
                 uLightFalloffLoc[i] = gl.GetUniformLocation(program, $"uLightFalloff[{i}]");
             }
+
+            cachedPvsCellFilter = cellId => cellId == 0 || uploadedIndoorCells.ContainsKey(cellId);
+            cachedBuildingCellFilter = cellId =>
+                cellId != 0 && (activeBuildingPvs != null ? activeBuildingPvs.Contains(cellId) : activeBuildingCellRects != null && activeBuildingCellRects.ContainsKey(cellId));
+            cachedIndoorParticleFilter = e => e.Indoor && (e.CellId == 0 || (activeIndoorVis != null && activeIndoorVis.ContainsCell(e.CellId)));
+            cachedPortalAnimFilter = obj =>
+                obj.Indoor && obj.CellId != 0 && activeBuildingScene != null && activeBuildingCellRects != null
+                && TryResolveIndoorObjectRect(obj, ResolveAnimatedOrigin(obj), activeBuildingScene.Cells, activeBuildingScene.BlockPrefix, activeBuildingOffset, activeBuildingCellRects, out _);
+            cachedBuildingParticleFilter = e => e.Indoor && e.CellId != 0 && activeBuildingCellRects != null && activeBuildingCellRects.ContainsKey(e.CellId);
         }
 
         public void SetDetailTexture(int width, int height, byte[] rgba, float tiling)

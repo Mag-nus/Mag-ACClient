@@ -495,5 +495,54 @@ namespace Mag_ACClient.Physics
             landblocks[id] = lb;
             return lb;
         }
+
+        /// <summary>
+        /// Evicts cached collision landblocks outside <paramref name="keepRadius"/> of the player's current block so multi-zone sessions stay bounded.
+        /// </summary>
+        public void EvictOutsideRadius(int centerBlockX, int centerBlockY, int keepRadius = 4)
+        {
+            if (landblocks.Count == 0 && physicsLandblocks.Count == 0)
+                return;
+
+            List<uint> stale = null;
+            foreach (var id in landblocks.Keys)
+            {
+                var bx = (int)(id >> 24);
+                var by = (int)((id >> 16) & 0xFF);
+                if (Math.Abs(bx - centerBlockX) > keepRadius || Math.Abs(by - centerBlockY) > keepRadius)
+                    (stale ??= new List<uint>()).Add(id);
+            }
+            if (stale != null)
+                for (var i = 0; i < stale.Count; i++)
+                    landblocks.Remove(stale[i]);
+
+            stale?.Clear();
+            foreach (var id in physicsLandblocks.Keys)
+            {
+                var bx = (int)(id >> 24);
+                var by = (int)((id >> 16) & 0xFF);
+                if (Math.Abs(bx - centerBlockX) > keepRadius || Math.Abs(by - centerBlockY) > keepRadius)
+                    (stale ??= new List<uint>()).Add(id);
+            }
+            if (stale != null && stale.Count > 0)
+            {
+                for (var i = 0; i < stale.Count; i++)
+                    physicsLandblocks.Remove(stale[i]);
+                viewerProbe = null;
+                rayProbe = null;
+            }
+        }
+
+        /// <summary>
+        /// Releases all cached collision landblocks and physics probes (called on world teardown).
+        /// </summary>
+        public void ClearCaches()
+        {
+            landblocks.Clear();
+            physicsLandblocks.Clear();
+            viewerProbe = null;
+            rayProbe = null;
+            physicsWorld = null;
+        }
     }
 }

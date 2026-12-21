@@ -670,10 +670,10 @@ namespace Mag_ACClient
 
             Console.WriteLine(string.Format(
                 CultureInfo.InvariantCulture,
-                "[PROFILE:{0}] frames={1} | render avg={2:F2}ms p95={3:F2}ms max={4:F2}ms | upd={5:F2} stream={6:F2} sky={7:F2} ter={8:F2} static={9:F2} bld={10:F2} anim={11:F2} trans={12:F2} ind={13:F2} ui={14:F2} | alloc={15:F1}KB/f | draws T={16} Obj={17} UiB={18}({19}q)",
+                "[PROFILE:{0}] frames={1} | render avg={2:F2}ms p95={3:F2}ms max={4:F2}ms | upd={5:F2} stream={6:F2} sky={7:F2} ter={8:F2} static={9:F2} bld={10:F2} anim={11:F2} trans={12:F2} ind={13:F2} ui={14:F2} | alloc={15:F1}KB/f(u={16:F1},r={17:F1}) | draws T={18} Obj={19} UiB={20}({21}q)",
                 label, p.SampleCount, p.TotalRenderAvgMs, p.TotalRenderP95Ms, p.TotalRenderMaxMs,
                 p.UpdateAvgMs, p.StreamAvgMs, p.SkyAvgMs, p.TerrainAvgMs, p.OutdoorStaticAvgMs, p.BuildingsAvgMs,
-                p.AnimatedAvgMs, p.TranslucentAvgMs, p.IndoorAvgMs, p.UiAvgMs, p.AllocKbPerFrame,
+                p.AnimatedAvgMs, p.TranslucentAvgMs, p.IndoorAvgMs, p.UiAvgMs, p.AllocKbPerFrame, p.UpdateAllocKbPerFrame, p.RenderAllocKbPerFrame,
                 p.LastTerrainDraws, p.LastObjectDraws, p.LastUiBatches, p.LastUiQuads));
             Console.WriteLine(string.Format(
                 CultureInfo.InvariantCulture,

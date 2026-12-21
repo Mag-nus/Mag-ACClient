@@ -109,6 +109,10 @@ namespace Mag_ACClient
         private double lastSelectionRangeCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
         private readonly List<RadarBlip> radarBlipsScratch = new List<RadarBlip>();
+        private readonly List<AnimatedObject> rootObjectsScratch = new List<AnimatedObject>();
+        private long lastVitalsCharVersion = -1;
+        private HudVitals cachedVitals = new HudVitals(0, 1, 0, 1, 0, 1);
+        private int lastSyncedObjectCount = -1;
         private readonly List<double> portalFrameTimesMs = new List<double>();
         private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
         private bool inPortalSpace;
@@ -136,7 +140,6 @@ namespace Mag_ACClient
         private double lastMapSyncTime = -10.0;
         private MotionStance lastPushedStance = MotionStance.NonCombat;
         private int lastPushedStamina = -1;
-        private double lastInventorySyncTime = -10.0;
         private double lastEnchantSyncTime = -10.0;
         private double lastServerPacketTime;
         private double lastSkySyncSeconds = -10.0;
@@ -747,6 +750,8 @@ namespace Mag_ACClient
             while (pendingFeedback.TryDequeue(out _))
                 ;
             lastCharacterVersion = -1;
+            lastVitalsCharVersion = -1;
+            lastSyncedObjectCount = -1;
             lastSocialVersion = -1;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
@@ -887,6 +892,8 @@ namespace Mag_ACClient
                 ;
             openedCorpses.Clear();
             lastCharacterVersion = -1;
+            lastVitalsCharVersion = -1;
+            lastSyncedObjectCount = -1;
             lastSocialVersion = -1;
             lastSocialCharacterVersion = -1;
             lastSocialTargetId = 0;
@@ -1216,7 +1223,7 @@ namespace Mag_ACClient
                 ctx.SetPlayer(playerBody, playerVisual);
             }
 
-            ctx.SyncAnimatedObjects(bridge.RootObjects);
+            ctx.SyncAnimatedObjects(bridge.CopyRootObjects(rootObjectsScratch));
             SyncLiveSky(ctx, force: false);
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
             UpdateTargetIndicator(ctx);

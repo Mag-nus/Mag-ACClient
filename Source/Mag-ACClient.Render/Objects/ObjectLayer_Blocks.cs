@@ -151,7 +151,15 @@ namespace Mag_ACClient.Render
 
                 var mesh = UploadPortalPolygon(portal.WorldVertices);
                 if (mesh.Count > 0)
+                {
                     uploaded.Portals.Add((portal, mesh.Vao, mesh.Vbo, mesh.Count));
+                    for (var vi = 0; vi < portal.WorldVertices.Length; vi++)
+                    {
+                        var v = portal.WorldVertices[vi];
+                        uploaded.Min = Vector3.Min(uploaded.Min, v);
+                        uploaded.Max = Vector3.Max(uploaded.Max, v);
+                    }
+                }
             }
 
             if (old != null)

@@ -47,8 +47,7 @@ namespace Mag_ACClient.Render
                 pvsLightScratch.AddRange(cell.Lights);
 
             var viewerLightPos = playerRelPos.HasValue ? playerRelPos.Value + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero;
-            Func<uint, bool> pvsCellFilter = cellId => cellId == 0 || uploadedIndoorCells.ContainsKey(cellId);
-            Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLightScratch, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: pvsCellFilter);
+            Begin(viewProjection, Vector3.Zero, indoorSky, false, indoorOnly, pvsLightScratch, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: cachedPvsCellFilter);
             var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(viewerIndoorBlockX, viewerIndoorBlockY));
 
             // Retail PView::DrawCells: stamp visible non-dummy outside-exit portals into depth only so walls behind doorways cannot overwrite outdoor scenery.
@@ -77,7 +76,8 @@ namespace Mag_ACClient.Render
                 gl.ColorMask(true, true, true, true);
             }
 
-            var cellRects = new Dictionary<uint, ScreenRect>(visibility.VisibleCells.Count);
+            var cellRects = cellRectsScratch;
+            cellRects.Clear();
             foreach (var (cellId, rect) in visibility.VisibleCells)
                 cellRects[cellId] = rect;
 
@@ -133,7 +133,10 @@ namespace Mag_ACClient.Render
             gl.Disable(EnableCap.CullFace);
 
             if (indoorEmitters != null)
-                RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, indoorOnly, e => e.Indoor && (e.CellId == 0 || visibility.ContainsCell(e.CellId)), pvsLightScratch, cameraOrigin, viewerLightPos, pvsCellFilter);
+            {
+                activeIndoorVis = visibility;
+                RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, indoorOnly, cachedIndoorParticleFilter, pvsLightScratch, cameraOrigin, viewerLightPos, cachedPvsCellFilter);
+            }
         }
 
         /// <summary>
@@ -149,7 +152,8 @@ namespace Mag_ACClient.Render
             int viewportH,
             IReadOnlySet<uint> skipCells = null,
             IEnumerable<ParticleEmitter> indoorEmitters = null,
-            Vector3? playerRelPos = null)
+            Vector3? playerRelPos = null,
+            Vector4[] frustumPlanes = null)
         {
             if (uploadedBlockBuildings.Count == 0 || viewportW <= 0 || viewportH <= 0)
                 return false;
@@ -178,8 +182,12 @@ namespace Mag_ACClient.Render
 
             foreach (var ((bx, by), block) in uploadedBlockBuildings)
             {
+                var blockOffset = cameraOrigin.BlockOffset(bx, by);
+                if (frustumPlanes != null && !BoxInFrustum(frustumPlanes, block.Min + blockOffset, block.Max + blockOffset))
+                    continue;
+
                 var viewerInBlock = new Vector3((cameraOrigin.BlockX - bx) * RenderOrigin.BlockLength + cameraOrigin.Local.X, (cameraOrigin.BlockY - by) * RenderOrigin.BlockLength + cameraOrigin.Local.Y, cameraOrigin.Local.Z);
-                var blockModel = Matrix4x4.CreateTranslation(cameraOrigin.BlockOffset(bx, by));
+                var blockModel = Matrix4x4.CreateTranslation(blockOffset);
                 var blockViewProj = blockModel * viewProjection;
 
                 foreach (var pooled in visibleBuildings.Values)
@@ -188,8 +196,9 @@ namespace Mag_ACClient.Render
                     buildingGroupPool.Push(pooled);
                 }
                 visibleBuildings.Clear();
-                foreach (var (portal, vao, _, count) in block.Portals)
+                for (var pi = 0; pi < block.Portals.Count; pi++)
                 {
+                    var (portal, vao, _, count) = block.Portals[pi];
                     if (skipCells != null && skipCells.Contains(portal.OtherCellId))
                         continue;
 
@@ -197,22 +206,16 @@ namespace Mag_ACClient.Render
                     if (portal.OutgoingFromPositiveSide ? dist <= PlaneBand : dist >= -PlaneBand)
                         continue;
 
-                    var clippedPoly = PortalVisibility.ProjectPolygonVerticesNdc(portal.WorldVertices, in blockViewProj);
-                    var clipped = clippedPoly != null ? PortalVisibility.BoundsOfPolygon(clippedPoly) : ScreenRect.Empty;
-                    if (clipped.IsEmpty)
-                        continue;
-
-                    var vis = PortalVisibility.ComputeFromEntry(
+                    if (!PortalVisibility.ComputeFromOutdoorPortal(
                         block.Scene.Cells,
                         block.Scene.BlockPrefix,
-                        portal.OtherCellId,
-                        portal.OtherPortalIndex,
-                        portal.StabCells,
-                        clipped,
+                        portal,
                         viewerInBlock,
                         in blockViewProj,
-                        clippedPoly);
-                    if (vis.VisibleCells.Count == 0)
+                        viewportW,
+                        viewportH,
+                        buildingPortalVisScratch,
+                        out var clipped))
                         continue;
 
                     if (!visibleBuildings.TryGetValue(portal.BuildingIndex, out var group))
@@ -223,8 +226,10 @@ namespace Mag_ACClient.Render
 
                     group.Portals.Add((vao, count, clipped));
                     group.UnionClip = group.UnionClip.Union(clipped);
-                    foreach (var (cellId, rect) in vis.VisibleCells)
+                    var visCells = buildingPortalVisScratch.VisibleCells;
+                    for (var ci = 0; ci < visCells.Count; ci++)
                     {
+                        var (cellId, rect) = visCells[ci];
                         if (group.CellRects.TryGetValue(cellId, out var existing))
                             group.CellRects[cellId] = existing.Union(rect);
                         else
@@ -262,10 +267,9 @@ namespace Mag_ACClient.Render
                                 pvsLights.AddRange(c.Lights);
                     }
 
-                    Func<uint, bool> buildingCellFilter = buildingPvs != null
-                        ? cellId => cellId != 0 && buildingPvs.Contains(cellId)
-                        : cellId => cellId != 0 && group.CellRects.ContainsKey(cellId);
-                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: buildingCellFilter);
+                    activeBuildingPvs = buildingPvs;
+                    activeBuildingCellRects = group.CellRects;
+                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: cachedBuildingCellFilter);
                     gl.Enable(EnableCap.StencilTest);
                     gl.Enable(EnableCap.ScissorTest);
 
@@ -326,12 +330,10 @@ namespace Mag_ACClient.Render
                     }
 
                     ApplyScissor(group.UnionClip, viewportW, viewportH);
-                    var bldgOffset = cameraOrigin.BlockOffset(bx, by);
-                    Func<AnimatedObject, bool> portalAnimFilter = obj =>
-                        obj.Indoor && obj.CellId != 0
-                        && TryResolveIndoorObjectRect(obj, ResolveAnimatedOrigin(obj), block.Scene.Cells, block.Scene.BlockPrefix, bldgOffset, group.CellRects, out _);
-                    DrawAnimatedList(staticAnimatedObjects, false, portalAnimFilter);
-                    DrawAnimatedList(animatedObjects, false, portalAnimFilter);
+                    activeBuildingScene = block.Scene;
+                    activeBuildingOffset = blockOffset;
+                    DrawAnimatedList(staticAnimatedObjects, false, cachedPortalAnimFilter);
+                    DrawAnimatedList(animatedObjects, false, cachedPortalAnimFilter);
 
                     gl.Enable(EnableCap.Blend);
                     gl.DepthMask(false);
@@ -352,14 +354,14 @@ namespace Mag_ACClient.Render
                     }
 
                     ApplyScissor(group.UnionClip, viewportW, viewportH);
-                    DrawAnimatedList(staticAnimatedObjects, true, portalAnimFilter);
-                    DrawAnimatedList(animatedObjects, true, portalAnimFilter);
+                    DrawAnimatedList(staticAnimatedObjects, true, cachedPortalAnimFilter);
+                    DrawAnimatedList(animatedObjects, true, cachedPortalAnimFilter);
                     gl.DepthMask(true);
                     gl.Disable(EnableCap.Blend);
                     gl.Disable(EnableCap.CullFace);
 
                     if (indoorEmitters != null)
-                        RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, e => e.Indoor && e.CellId != 0 && group.CellRects.ContainsKey(e.CellId), pvsLights, cameraOrigin, viewerLightPos, buildingCellFilter);
+                        RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, cachedBuildingParticleFilter, pvsLights, cameraOrigin, viewerLightPos, cachedBuildingCellFilter);
                 }
             }
 

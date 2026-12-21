@@ -616,7 +616,13 @@ namespace Mag_ACClient
 
         private void SyncHudState(GameWindowContext ctx, KnownObject[] allObjects, KnownObject player, double now)
         {
-            var vitals = ComputeVitals(client.Character);
+            var charVer = client.Character.Version;
+            if (charVer != lastVitalsCharVersion)
+            {
+                lastVitalsCharVersion = charVer;
+                cachedVitals = ComputeVitals(client.Character);
+            }
+            var vitals = cachedVitals;
             hud.Vitals = vitals;
             var playerOrigin = playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero);
             hud.CoordinatesText = FormatCoordinatesCached(playerOrigin);
@@ -678,7 +684,6 @@ namespace Mag_ACClient
             }
             hud.SetRadarBlips(radarBlipsScratch);
 
-            var charVer = client.Character.Version;
             var stance = player?.Motion?.State.CurrentStyle is MotionStance ms && ms != MotionStance.Invalid
                 ? ms
                 : player?.Motion?.CurrentStyle is MotionStance outerMs && outerMs != MotionStance.Invalid
@@ -778,47 +783,50 @@ namespace Mag_ACClient
             }
 
             var characterChanged = charVer != lastCharacterVersion;
-            if (inventorySyncDirty || characterChanged || now - lastInventorySyncTime >= 0.5)
+            var objectCountChanged = allObjects.Length != lastSyncedObjectCount;
+            if (inventorySyncDirty || characterChanged || objectCountChanged)
             {
                 inventorySyncDirty = false;
                 lastCharacterVersion = charVer;
-                lastInventorySyncTime = now;
+                lastSyncedObjectCount = allObjects.Length;
 
                 var name = client.Character.GetString(PropertyString.Name) ?? player?.Name;
                 if (!string.IsNullOrEmpty(name))
                     hud.CharacterName = name;
 
-                var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
-                var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
-                var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-                var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
-                var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
-                hud.BurdenPercent = burdenPct;
-                // Retail CPlayerSystem::OnLoadChanged emits encumbrance warnings when crossing 100% / 200% thresholds.
-                var encTier = burdenPct >= 200 ? 2 : burdenPct >= 100 ? 1 : 0;
-                if (lastEncumbranceTier >= 0 && encTier > lastEncumbranceTier)
-                {
-                    var encMsg = encTier >= 2 ? "You are severely encumbered!" : "You are encumbered!";
-                    hud.AddChatMessage(encMsg, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
-                }
-                lastEncumbranceTier = encTier;
-                hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
-
                 if (characterChanged)
+                {
+                    var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
+                    var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
+                    var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
+                    var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
+                    var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
+                    hud.BurdenPercent = burdenPct;
+                    // Retail CPlayerSystem::OnLoadChanged emits encumbrance warnings when crossing 100% / 200% thresholds.
+                    var encTier = burdenPct >= 200 ? 2 : burdenPct >= 100 ? 1 : 0;
+                    if (lastEncumbranceTier >= 0 && encTier > lastEncumbranceTier)
+                    {
+                        var encMsg = encTier >= 2 ? "You are severely encumbered!" : "You are encumbered!";
+                        hud.AddChatMessage(encMsg, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    }
+                    lastEncumbranceTier = encTier;
+                    hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
                     hud.ClearAwaitingStatRaise();
 
-                var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
-                var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;
-                var charLvl = client.Character.GetInt(PropertyInt.Level) ?? 1;
-                var vitaePool = client.Character.GetInt(PropertyInt.VitaeCpPool) ?? 0;
-                hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool);
+                    var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
+                    var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;
+                    var charLvl = client.Character.GetInt(PropertyInt.Level) ?? 1;
+                    var vitaePool = client.Character.GetInt(PropertyInt.VitaeCpPool) ?? 0;
+                    hud.UpdateVitae(vitaeMult, deathLvl, charLvl, vitaePool);
+
+                    SyncCharacterSheet();
+                    SyncEnchantments();
+                    lastEnchantSyncTime = now;
+                }
 
                 SyncInventoryAndSpells();
-                SyncCharacterSheet();
-                SyncEnchantments();
-                lastEnchantSyncTime = now;
             }
-            else if (now - lastEnchantSyncTime >= 0.25)
+            else if ((hud.BeneficialEnchantments.Count > 0 || hud.HarmfulEnchantments.Count > 0) && now - lastEnchantSyncTime >= 0.25)
             {
                 SyncEnchantments();
                 lastEnchantSyncTime = now;
@@ -845,7 +853,7 @@ namespace Mag_ACClient
                 ctx.StopAmbientAudio();
             else
                 ctx.UpdateAmbientAudio(playerCellId, playerOrigin, lastFrameDt);
-            if (charVer != lastContractCharacterVersion || now - lastContractSyncTime >= 0.5)
+            if (charVer != lastContractCharacterVersion || (hud.Contracts.Contracts.Count > 0 && hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Journal && now - lastContractSyncTime >= 0.5))
             {
                 lastContractCharacterVersion = charVer;
                 lastContractSyncTime = now;

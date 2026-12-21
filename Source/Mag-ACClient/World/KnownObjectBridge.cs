@@ -54,6 +54,15 @@ namespace Mag_ACClient
             }
         }
 
+        public IReadOnlyList<AnimatedObject> CopyRootObjects(List<AnimatedObject> target)
+        {
+            target.Clear();
+            foreach (var entry in tracked.Values)
+                if (entry.ParentId == 0 && !entry.LostCellHidden)
+                    target.Add(entry.Visual);
+            return target;
+        }
+
         public IEnumerable<(uint ObjectId, AnimatedObject Visual)> TrackedRootObjects
         {
             get

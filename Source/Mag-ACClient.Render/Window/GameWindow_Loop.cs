@@ -405,7 +405,8 @@ namespace Mag_ACClient.Render
                         var sceneBY = (int)(viewerIndoorScene.BlockPrefix >> 16 & 0xFFu);
                         var viewerInScene = new Vector3((renderOrigin.BlockX - sceneBX) * RenderOrigin.BlockLength + renderOrigin.Local.X, (renderOrigin.BlockY - sceneBY) * RenderOrigin.BlockLength + renderOrigin.Local.Y, renderOrigin.Local.Z);
                         var sceneViewProj = Matrix4x4.CreateTranslation(renderOrigin.BlockOffset(sceneBX, sceneBY)) * viewProjection;
-                        indoorVis = PortalVisibility.Compute(viewerIndoorScene, viewerInScene, sceneViewProj);
+                        PortalVisibility.Compute(viewerIndoorScene, viewerInScene, sceneViewProj, viewerIndoorVisScratch);
+                        indoorVis = viewerIndoorVisScratch;
                     }
                     lastIndoorVisibility = indoorVis;
 
@@ -506,7 +507,7 @@ namespace Mag_ACClient.Render
                         tOutStatic = (System.Diagnostics.Stopwatch.GetTimestamp() - pSt0) * freqMs;
 
                         var pBld0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos);
+                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos, frustumPlanes);
                         tBuildings = (System.Diagnostics.Stopwatch.GetTimestamp() - pBld0) * freqMs;
 
                         var pAnim0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -560,10 +561,12 @@ namespace Mag_ACClient.Render
                 var pUi0 = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != size.Y)
                     ActiveScreen.Layout(size.X, size.Y);
-                ActiveScreen.BuildDrawList(uiDrawList, uiLayer.GetTextureSize, null, uiLayer.ResolveItemIconTexture);
+                ActiveScreen.BuildDrawList(uiDrawList, cachedUiGetTextureSize, null, cachedUiResolveIcon);
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());
-                uiLayer.Render(uiDrawList, size.X, size.Y, slot => RenderInlineUiViewport(slot, size.X, size.Y));
+                inlineViewportW = size.X;
+                inlineViewportH = size.Y;
+                uiLayer.Render(uiDrawList, size.X, size.Y, cachedRenderInlineViewport);
                 tUi = (System.Diagnostics.Stopwatch.GetTimestamp() - pUi0) * freqMs;
             }
 
@@ -583,6 +586,8 @@ namespace Mag_ACClient.Render
                 profUiMs[profCursor] = tUi;
                 profTotalRenderMs[profCursor] = totalMs;
                 profAllocKb[profCursor] = (lastUpdateAllocBytes + renderAlloc) / 1024.0;
+                profUpdateAllocKb[profCursor] = lastUpdateAllocBytes / 1024.0;
+                profRenderAllocKb[profCursor] = renderAlloc / 1024.0;
                 profCursor = (profCursor + 1) % ProfileWindowSize;
                 if (profCount < ProfileWindowSize)
                     profCount++;

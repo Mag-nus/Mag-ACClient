@@ -179,6 +179,18 @@ void main()
         private readonly List<uint> staleIndoorCellScratch = new List<uint>();
         private readonly Func<AnimatedObject, bool> outdoorAnimFilter;
         private readonly Func<ParticleEmitter, bool> outdoorParticleFilter;
+        private readonly PortalVisibilityResult viewerIndoorVisScratch = new PortalVisibilityResult();
+        private readonly Func<int, (Vector3 Origin, Quaternion Orientation)?> cachedStaticPartPoseResolver;
+        private readonly Func<int, (Vector3 Origin, Quaternion Orientation)?> cachedWeatherPartPoseResolver;
+        private readonly Action<UiViewportSlot> cachedRenderInlineViewport;
+        private Func<uint, (int Width, int Height)> cachedUiGetTextureSize;
+        private Func<ItemIconSpec, uint> cachedUiResolveIcon;
+        private (Vector3 Origin, Quaternion Orientation)[] activeStaticPartPoses;
+        private (Vector3 Origin, Quaternion Orientation)[] activeWeatherPartPoses;
+        private Vector3 activeWeatherAnchor;
+        private Quaternion activeWeatherRotation;
+        private int inlineViewportW;
+        private int inlineViewportH;
 
         private sealed class DrawBlock
         {
@@ -252,6 +264,8 @@ void main()
         private readonly double[] profUiMs = new double[ProfileWindowSize];
         private readonly double[] profTotalRenderMs = new double[ProfileWindowSize];
         private readonly double[] profAllocKb = new double[ProfileWindowSize];
+        private readonly double[] profUpdateAllocKb = new double[ProfileWindowSize];
+        private readonly double[] profRenderAllocKb = new double[ProfileWindowSize];
         private int profCursor;
         private int profCount;
         private double lastUpdateMs;
@@ -376,6 +390,16 @@ void main()
                 !(e.Indoor && (
                     (viewerIndoorScene != null && (e.CellId == 0 || viewerIndoorScene.Cells.ContainsKey(e.CellId)))
                     || (objectLayer != null && objectLayer.ContainsOutdoorBuildingCell(e.CellId))));
+            cachedStaticPartPoseResolver = partIndex =>
+                activeStaticPartPoses != null && partIndex >= 0 && partIndex < activeStaticPartPoses.Length ? activeStaticPartPoses[partIndex] : null;
+            cachedWeatherPartPoseResolver = partIndex =>
+            {
+                if (activeWeatherPartPoses == null || partIndex < 0 || partIndex >= activeWeatherPartPoses.Length)
+                    return null;
+                var local = activeWeatherPartPoses[partIndex];
+                return (Vector3.Transform(local.Origin, activeWeatherRotation) + activeWeatherAnchor, Quaternion.Concatenate(local.Orientation, activeWeatherRotation));
+            };
+            cachedRenderInlineViewport = slot => RenderInlineUiViewport(slot, inlineViewportW, inlineViewportH);
         }
 
         public void Run()
@@ -688,7 +712,12 @@ void main()
 
         private void EnsureUiLayerBound(IUiScreen screen)
         {
-            uiLayer ??= new UiLayer(gl);
+            if (uiLayer == null)
+            {
+                uiLayer = new UiLayer(gl);
+                cachedUiGetTextureSize = uiLayer.GetTextureSize;
+                cachedUiResolveIcon = uiLayer.ResolveItemIconTexture;
+            }
             if (audioTriggers != null && screen != null)
                 screen.UiSoundTriggered = (tableOrWave, st) => audioTriggers.PlayUiMediaSound(tableOrWave, st);
         }
@@ -935,6 +964,7 @@ void main()
                 objectLayer?.SetStaticAnimatedObjects(null);
                 objectLayer?.ResetWorldResources();
                 objectBuilder?.ClearTransientCaches();
+                worldCollision?.ClearCaches();
                 ACE.DatLoader.DatManager.CellDat?.TrimFileCache(0);
                 UpdateClearColor();
             }
@@ -964,7 +994,7 @@ void main()
             var n = profCount;
             if (n == 0)
                 return new FrameProfileSnapshot(
-                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                     lastTerrainDrawCalls, objectLayer?.LastFrameDrawCalls ?? 0, uiLayer?.LastFrameBatches ?? 0, uiLayer?.LastFrameQuads ?? 0,
                     fullCache?.Capacity ?? 0, fullCache?.Size ?? 0, coarseCache?.Capacity ?? 0, coarseCache?.Size ?? 0,
                     builder?.FullSurfaceCount ?? 0, builder?.CoarseSurfaceCount ?? 0);
@@ -999,6 +1029,8 @@ void main()
                 TotalRenderP95Ms: p95,
                 TotalRenderMaxMs: max,
                 AllocKbPerFrame: Avg(profAllocKb),
+                UpdateAllocKbPerFrame: Avg(profUpdateAllocKb),
+                RenderAllocKbPerFrame: Avg(profRenderAllocKb),
                 LastTerrainDraws: lastTerrainDrawCalls,
                 LastObjectDraws: objectLayer?.LastFrameDrawCalls ?? 0,
                 LastUiBatches: uiLayer?.LastFrameBatches ?? 0,
@@ -1215,29 +1247,26 @@ void main()
             objectLayer?.SyncAnimatedObjects(options.AnimatedObjects);
         }
 
-        private static Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveStaticPartPose(StaticScriptPlacement placement)
+        private Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveStaticPartPose(StaticScriptPlacement placement)
         {
             var poses = placement.PartPoses;
             if (poses == null || poses.Length == 0)
                 return null;
 
-            return partIndex => partIndex >= 0 && partIndex < poses.Length ? poses[partIndex] : null;
+            activeStaticPartPoses = poses;
+            return cachedStaticPartPoseResolver;
         }
 
-        private static Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveWeatherPartPose(Vector3 anchorOrigin, SkyPiece piece)
+        private Func<int, (Vector3 Origin, Quaternion Orientation)?> ResolveWeatherPartPose(Vector3 anchorOrigin, SkyPiece piece)
         {
             var poses = piece.LocalPartPoses;
             if (poses == null || poses.Length == 0)
                 return null;
 
-            var rot = piece.Rotation;
-            return partIndex =>
-            {
-                if (partIndex < 0 || partIndex >= poses.Length)
-                    return null;
-                var local = poses[partIndex];
-                return (Vector3.Transform(local.Origin, rot) + anchorOrigin, Quaternion.Concatenate(local.Orientation, rot));
-            };
+            activeWeatherPartPoses = poses;
+            activeWeatherAnchor = anchorOrigin;
+            activeWeatherRotation = piece.Rotation;
+            return cachedWeatherPartPoseResolver;
         }
 
         internal void ApplyPreferences(ClientPreferencesStore prefs)

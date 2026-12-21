@@ -36,6 +36,8 @@ namespace Mag_ACClient.Assets
         private readonly SetupModel setup;
         private readonly uint bareGfxId;
         private readonly List<ResolvedPart> resolvedParts = new List<ResolvedPart>();
+        private readonly Func<int, (Vector3 Origin, Quaternion Orientation)?> cachedGetPartWorldPose;
+        private readonly LightInfo[] setupLightsArray;
         private uint[] compositePalette;
         private PhysicsScriptRunner scriptRunner;
         private uint defaultScriptTableId;
@@ -80,7 +82,7 @@ namespace Mag_ACClient.Assets
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
         public uint[] CompositePalette => compositePalette;
-        public IReadOnlyCollection<LightInfo> SetupLights => setup != null && setup.Lights.Count > 0 ? setup.Lights.Values : null;
+        public LightInfo[] SetupLights => setupLightsArray;
 
         public AnimatedObject(
             uint setupId,
@@ -99,12 +101,20 @@ namespace Mag_ACClient.Assets
                 setup = DatManager.PortalDat.ReadFromDat<SetupModel>(setupId);
 
             // Retail CPhysicsObj::set_description (0x518330): store PhysicsDesc default script for DefaultScriptHook (0x513DB0) without playing on spawn.
+            cachedGetPartWorldPose = GetPartWorldPose;
             defaultScriptTableId = scriptTableId;
             this.defaultPlayScript = defaultPlayScript ?? PlayScript.Invalid;
             this.defaultScriptIntensity = defaultScriptIntensity;
 
             if (setup != null)
             {
+                if (setup.Lights.Count > 0)
+                {
+                    setupLightsArray = new LightInfo[setup.Lights.Count];
+                    var li = 0;
+                    foreach (var l in setup.Lights.Values)
+                        setupLightsArray[li++] = l;
+                }
                 SoundTableId = setup.DefaultSoundTable;
                 if (defaultScriptTableId == 0)
                     defaultScriptTableId = setup.DefaultScriptTable;
@@ -233,7 +243,7 @@ namespace Mag_ACClient.Assets
         public void Update(double dt)
         {
             Sequencer.Update(dt);
-            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, GetPartWorldPose);
+            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose);
             foreach (var child in Children)
             {
                 var (childOrigin, childRot) = GetChildWorldTransform(child.Location, WorldOrigin, WorldOrientation, Scale);

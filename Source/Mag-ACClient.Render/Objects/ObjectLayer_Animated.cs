@@ -270,8 +270,11 @@ namespace Mag_ACClient.Render
                 return;
 
             if (!obj.EffectiveNoDraw && obj.EffectiveLightsEnabled && obj.SetupLights != null)
-                foreach (var info in obj.SetupLights)
+            {
+                var lights = obj.SetupLights;
+                for (var li = 0; li < lights.Length; li++)
                 {
+                    var info = lights[li];
                     if (info.Falloff <= 0f || info.Intensity <= 0f)
                         continue;
 
@@ -290,6 +293,7 @@ namespace Mag_ACClient.Render
                         }, distSq));
                     }
                 }
+            }
 
             foreach (var attached in obj.Children)
             {
