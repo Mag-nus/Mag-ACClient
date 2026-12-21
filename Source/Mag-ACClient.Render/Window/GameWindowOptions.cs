@@ -168,9 +168,9 @@ namespace Mag_ACClient.Render
         public bool SkipWorldRender;
 
         /// <summary>
-        /// Named feature flags controlling retail vs CustomDM client patches (retail End-of-Retail by default).
+        /// Renders the in-world window without a Win32 title bar or frame when true.
         /// </summary>
-        public ClientFeatureFlags Features = ClientFeatureFlags.CreateRetail();
+        public bool BorderlessWindow;
 
         /// <summary>
         /// Optional audio backend; interactive sessions create an <see cref="OpenAlAudioEngine"/> automatically if unset.

@@ -216,13 +216,6 @@ namespace Mag_ACClient
                     case "--ui":
                         uiMode = value == "on";
                         break;
-                    case "--preset":
-                        options.Features = value.Equals("customdm", StringComparison.OrdinalIgnoreCase)
-                            ? ClientFeatureFlags.CreateCustomDm()
-                            : ClientFeatureFlags.CreateRetail();
-                        if (options.Features.LandscapeDetailTextures)
-                            options.LandscapeDetail = true;
-                        break;
                     case "--screen":
                         screenMode = value.ToLowerInvariant();
                         break;
@@ -348,7 +341,6 @@ namespace Mag_ACClient
                     CharacterName = characterName,
                     CharacterIndex = characterIndex,
                     DatsFolder = dats,
-                    Features = options.Features,
                     ScreenshotAfterSeconds = screenshotAfterSec,
                     ScreenshotAfterPath = screenshotAfterPath,
                     BurstAfterSeconds = burstAfterSec,
@@ -480,9 +472,9 @@ namespace Mag_ACClient
                     "disconnected" => PregameScreenMode.Disconnected,
                     _ => PregameScreenMode.Login
                 };
-                var pregame = new PregameController(mode, loadRetailLayouts: true, flags: options.Features)
+                var pregame = new PregameController(mode, loadRetailLayouts: true)
                 {
-                    WorldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth",
+                    WorldName = "Dereth",
                     StatusMessage = "Entering Dereth..."
                 };
                 if (mode == PregameScreenMode.CharacterSelect)
@@ -501,12 +493,11 @@ namespace Mag_ACClient
             }
             else if (uiMode || screenMode == "hud")
             {
-                var isCustomDm = options.Features.ShowHungerTicks;
-                var hud = new HudController(loadRetailLayouts: true, flags: options.Features)
+                var hud = new HudController(loadRetailLayouts: true)
                 {
                     CharacterName = "Asheron",
                     BurdenPercent = 28,
-                    Vitals = new HudVitals(245, 280, 310, 340, 190, 220, isCustomDm ? 650f : 0f, isCustomDm ? 420f : 0f, isCustomDm ? 850f : 0f),
+                    Vitals = new HudVitals(245, 280, 310, 340, 190, 220),
                     TargetName = "Holtburg Guard",
                     TargetHealthFraction = 0.82f,
                     ShowPanelsDock = screenMode == "hud",

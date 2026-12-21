@@ -35,7 +35,6 @@ namespace Mag_ACClient.UI
         public const uint LayoutSlumlord = 0x2100000Eu;
         public const uint LayoutHouse = 0x21000025u;
         public const uint LayoutBarber = 0x21000068u;
-        public const uint LayoutTreasureMapPage = 0x21000077u;
         public const uint DefaultFontId = 0x40000001u;
         public const uint BarberViewportElementId = 0x1000059Bu;
 
@@ -46,13 +45,12 @@ namespace Mag_ACClient.UI
         private const uint ManaMeterId = 0x100000EEu;
         private const uint MeterFillId = 0x2u;
         private const uint MeterDepletedId = 0x100000E7u;
-        private const uint HungerTickElementId = 0x10000700u;
         private const uint HpTextId = 0x100000EBu;
         private const uint StamTextId = 0x100000EDu;
         private const uint ManaTextId = 0x100000EFu;
         private const uint VitalsOrnamentId = 0x100004A9u;
 
-        // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), SecureTrade (0x1000005F / 0x2100000D), and CustomDM TreasureMap ElementIds.
+        // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
         private const uint ExamineRootId = 0x100005F2u;
         private const uint ExamineTitleId = 0x1000012Du;
         private const uint ExamineCloseBtnId = 0x100005F3u;
@@ -144,12 +142,6 @@ namespace Mag_ACClient.UI
         private const uint TradeClearAllId = 0x1000008Au;
         private const uint TradeCloseId = 0x1000008Bu;
         private const uint MapWindowRootId = 0x100001F2u;
-        private const uint TreasureTabPageId = 0x1000070Cu;
-        private const uint TreasureParchmentId = 0x100001E9u;
-        private const uint TreasureCaptionId = 0x10000702u;
-        private const uint TreasureEmptyTextId = 0x10000703u;
-        private const uint TreasureFirstTileId = 0x10000706u;
-        private const uint TreasureMarkId = 0x1000070Au;
         private const uint SelectionBorderTextureId = 0x06000F7Eu;
 
         private const uint RadarRootId = 0x100006D3u;
@@ -1193,7 +1185,6 @@ namespace Mag_ACClient.UI
         public int ViewportWidth => viewportWidth;
         public int ViewportHeight => viewportHeight;
 
-        public ClientFeatureFlags Flags { get; }
         public bool RetailLayoutsLoaded { get; }
         public bool LockUi { get; set; } = true;
         public bool ShiftHeld { get; set; }
@@ -1268,7 +1259,6 @@ namespace Mag_ACClient.UI
         public Action ChatOptionsApplied { get; set; }
         public Action ConfigOptionsApplied { get; set; }
         public Action KeyboardBindingsSaved { get; set; }
-        public TreasureMapState TreasureMap { get; private set; } = TreasureMapState.Empty;
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
         public SpellBookFilterOptions SpellbookFilterMask { get; set; } = (SpellBookFilterOptions)0x3FFFu;
         public uint SelectedSpellbookSpellId { get; set; }
@@ -1406,9 +1396,8 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<HudEnchantmentEntry> BeneficialEnchantments => beneficialEnchantments;
         public IReadOnlyList<HudEnchantmentEntry> HarmfulEnchantments => harmfulEnchantments;
 
-        public HudController(bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
+        public HudController(bool loadRetailLayouts = true)
         {
-            Flags = flags ?? ClientFeatureFlags.CreateRetail();
             cachedResolveFontDelegate = ResolveFontCached;
             root = new UiElement
             {
@@ -1458,12 +1447,6 @@ namespace Mag_ACClient.UI
                 hpFill = BindMeter(vitals, HpMeterId);
                 stamFill = BindMeter(vitals, StamMeterId);
                 manaFill = BindMeter(vitals, ManaMeterId);
-                if (hpMeter != null)
-                    hpMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.HealthFoodPool, list, clip);
-                if (stamMeter != null)
-                    stamMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.StaminaFoodPool, list, clip);
-                if (manaMeter != null)
-                    manaMeter.CustomDraw = (el, list, clip) => DrawFallbackHungerTick(el, Vitals.ManaFoodPool, list, clip);
                 hpText = vitals.FindById(HpTextId);
                 stamText = vitals.FindById(StamTextId);
                 manaText = vitals.FindById(ManaTextId);
@@ -3184,10 +3167,6 @@ namespace Mag_ACClient.UI
             if (manaFill != null)
                 manaFill.SetMeterTarget(Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f);
 
-            SyncHungerTickElement(hpMeter, Vitals.HealthFoodPool);
-            SyncHungerTickElement(stamMeter, Vitals.StaminaFoodPool);
-            SyncHungerTickElement(manaMeter, Vitals.ManaFoodPool);
-
             if (hpText != null)
             {
                 if (Vitals.Health != lastHp || Vitals.MaxHealth != lastMaxHp)
@@ -3303,13 +3282,8 @@ namespace Mag_ACClient.UI
                         SyncBookElements();
                 }
             }
-            if (mapPanel != null)
-            {
-                if (panelsBody == null)
-                    mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
-                if (ShowPanelsDock && ActiveTab == HudPanelTab.Map)
-                    SyncTreasureMapElements();
-            }
+            if (mapPanel != null && panelsBody == null)
+                mapPanel.Visible = ShowPanelsDock && ActiveTab == HudPanelTab.Map;
 
             SyncExamineElements();
             SyncTradeElements();

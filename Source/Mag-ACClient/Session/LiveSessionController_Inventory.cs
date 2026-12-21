@@ -462,9 +462,7 @@ namespace Mag_ACClient
                 case RetailUseAction.WieldLeft:
                     WatchEquipTask(client.Inventory.AutoEquipAsync(
                         objectId,
-                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft,
-                        allowShieldWithAnyWeapon: options.Features.AllowShieldWithAnyWeapon,
-                        allowTrinketSwitching: options.Features.AllowTrinketSwitching));
+                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft));
                     break;
 
                 case RetailUseAction.UseWithTarget:
@@ -716,8 +714,6 @@ namespace Mag_ACClient
                 payload.Item.ObjectId,
                 targetSlot: requested,
                 preferLeftHand: targetMask == EquipMask.Shield,
-                allowShieldWithAnyWeapon: options.Features.AllowShieldWithAnyWeapon,
-                allowTrinketSwitching: options.Features.AllowTrinketSwitching,
                 splitAmount: payload.SplitAmount));
         }
 

@@ -85,17 +85,12 @@ namespace Mag_ACClient.Physics
         private Quaternion lastSentOrientation = Quaternion.Identity;
         private Vector3 lastSentContactNormal = Vector3.UnitZ;
         private bool hasSentInitial;
-        private float lastRunRate = -1f;
 
         public MotionStance Stance { get; set; } = MotionStance.NonCombat;
         public uint RunSkill { get; set; } = 200;
         public uint JumpSkill { get; set; } = 200;
         public int CurrentStamina { get; set; } = 100;
         public float BurdenLoad { get; set; }
-        public float RunRateDivisor { get; set; } = 1.0f;
-        public float JumpHeightDivisor { get; set; } = 1.0f;
-        public bool ImmediateHoldRunMoveToState { get; set; } = true;
-        public bool LiveRunRateReissue { get; set; }
 
         /// <summary>
         /// Resets movement state after a teleport (clears jump charge, input history, and sync baseline).
@@ -108,7 +103,6 @@ namespace Mag_ACClient.Physics
             jumpCharge = 0f;
             hasSentInitial = false;
             lastSentTime = -10.0;
-            lastRunRate = -1f;
             if (body != null)
                 SyncPosition(body);
         }
@@ -147,7 +141,7 @@ namespace Mag_ACClient.Physics
                 effectiveTurn = input.MouseTurnSpeed > 0f ? 1 : -1;
 
             var effectiveRunSkill = CurrentStamina > 0 ? RunSkill : 0u;
-            var runRate = MovementRules.GetRunRate(BurdenLoad, effectiveRunSkill, body.Scale, RunRateDivisor);
+            var runRate = MovementRules.GetRunRate(BurdenLoad, effectiveRunSkill, body.Scale);
             var (fwdSpeed, strafeSpeed, yawOmega) = MovementRules.ComputeLocalSpeeds(effectiveFwd, effectiveStrafe, effectiveTurn, input.Run, runRate);
             if (input.Turn == 0 && MathF.Abs(input.MouseTurnSpeed) >= 0.02f)
                 yawOmega = -input.MouseTurnSpeed * PhysicsConstants.TurnBaseOmega;
@@ -180,7 +174,7 @@ namespace Mag_ACClient.Physics
                     jumpOrientation = body.Orientation;
                     jumpExtent = Math.Clamp(jumpCharge, 0.001f, 1f);
                     var effectiveJumpSkill = CurrentStamina > 0 ? JumpSkill : 0u;
-                    var jumpZ = MovementRules.GetJumpVelocity(BurdenLoad, effectiveJumpSkill, jumpExtent, body.Scale, JumpHeightDivisor);
+                    var jumpZ = MovementRules.GetJumpVelocity(BurdenLoad, effectiveJumpSkill, jumpExtent, body.Scale);
                     body.ApplyJump(jumpZ);
                     jumpLocalVel = new Vector3(strafeSpeed, fwdSpeed, jumpZ);
                     sendJump = true;
@@ -229,8 +223,7 @@ namespace Mag_ACClient.Physics
                 || Stance != lastStance
                 || isLongJump != wasLongJump;
             // Retail (0x6B45D0) always emits MoveToState when toggling Run/Walk while moving.
-            var holdRunChanged = ImmediateHoldRunMoveToState && moving && input.Run != lastInput.Run;
-            var rateChanged = LiveRunRateReissue && input.Run && effectiveFwd > 0 && lastRunRate >= 0f && MathF.Abs(runRate - lastRunRate) > 1e-5f;
+            var holdRunChanged = moving && input.Run != lastInput.Run;
 
             lastInput = new MovementInput
             {
@@ -243,9 +236,8 @@ namespace Mag_ACClient.Physics
             };
             lastStance = Stance;
             wasLongJump = isLongJump;
-            lastRunRate = runRate;
 
-            var sendMoveToState = !hasSentInitial || directionOrStanceChanged || holdRunChanged || rateChanged;
+            var sendMoveToState = !hasSentInitial || directionOrStanceChanged || holdRunChanged;
             if (sendMoveToState)
             {
                 if (!hasSentInitial)

@@ -67,7 +67,7 @@ namespace Mag_ACClient
             hud.ShowExaminePanel = true;
         }
 
-        public static HudVitals ComputeVitals(CharacterState character, bool includeFoodPools)
+        public static HudVitals ComputeVitals(CharacterState character)
         {
             if (character == null)
                 return new HudVitals(0, 1, 0, 1, 0, 1);
@@ -94,11 +94,7 @@ namespace Mag_ACClient
             var curStam = stam.HasValue ? (int)stam.Value.Current : maxStam;
             var curMana = mana.HasValue ? (int)mana.Value.Current : maxMana;
 
-            var hpFood = includeFoodPools ? (float)(character.GetFloat(ExtraHealthRegenPool) ?? 0.0) : 0f;
-            var stamFood = includeFoodPools ? (float)(character.GetFloat(ExtraStaminaRegenPool) ?? 0.0) : 0f;
-            var manaFood = includeFoodPools ? (float)(character.GetFloat(ExtraManaRegenPool) ?? 0.0) : 0f;
-
-            return new HudVitals(curHp, Math.Max(1, maxHp), curStam, Math.Max(1, maxStam), curMana, Math.Max(1, maxMana), hpFood, stamFood, manaFood);
+            return new HudVitals(curHp, Math.Max(1, maxHp), curStam, Math.Max(1, maxStam), curMana, Math.Max(1, maxMana));
         }
 
         private static int ApplyVitalModifiers(CharacterState character, PropertyAttribute2nd vital, int baseMax)
@@ -284,7 +280,7 @@ namespace Mag_ACClient
                     baseVal, effVal, effVal, ranks, xpSpent, cost1, cost10, attrMaxRanks, tone, string.Empty));
             }
 
-            var vitals = ComputeVitals(ch, options.Features.ShowHungerTicks);
+            var vitals = ComputeVitals(ch);
             var endRaw = GetRawAttribute(ch, PropertyAttribute.Endurance, 10);
             var selfRaw = GetRawAttribute(ch, PropertyAttribute.Self, 10);
             var vitalTable = xpTable?.VitalXpList;
@@ -392,7 +388,7 @@ namespace Mag_ACClient
             var initSelf = (int)(ch.GetAttribute(PropertyAttribute.Self)?.Initial ?? 10u);
             var encVal = ch.GetInt(PropertyInt.EncumbranceVal) ?? 0;
             var encAugs = (uint)Math.Max(0, ch.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-            var encCap = MovementRules.GetBurdenCapacity((uint)Math.Max(0, effStr), encAugs, options.Features.EncumbranceStrengthBonus);
+            var encCap = MovementRules.GetBurdenCapacity((uint)Math.Max(0, effStr), encAugs);
             var loadRatio = encCap > 0f ? encVal / encCap : 0f;
             sheet.InfoSummaryText = HudCharacterSheetState.BuildCharacterInfoSummary(
                 ch.GetInt,

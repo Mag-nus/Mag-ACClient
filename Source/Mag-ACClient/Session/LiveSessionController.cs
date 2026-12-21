@@ -34,15 +34,11 @@ using Mag_ACClient.UI;
 namespace Mag_ACClient
 {
     /// <summary>
-    /// Orchestrates a live graphical session against an Asheron's Call server (EoR or CustomDM):
+    /// Orchestrates a live graphical session against an Asheron's Call server:
     /// Login -> Character Select -> Enter World -> live 3D streaming, physics/movement sync, entity interpolation, HUD, audio, and clean logoff.
     /// </summary>
     public sealed partial class LiveSessionController
     {
-        // CustomDM hunger-ticks food pool PropertyFloat IDs (ClassicACE PropertyFloat.Extra*RegenPool).
-        private const PropertyFloat ExtraHealthRegenPool = (PropertyFloat)10010;
-        private const PropertyFloat ExtraStaminaRegenPool = (PropertyFloat)10011;
-        private const PropertyFloat ExtraManaRegenPool = (PropertyFloat)10012;
         private const uint PortalSpaceWaveId = 0x0A000316u;
         private const float PortalSpaceWaveVolume = 0.3f;
 
@@ -223,9 +219,9 @@ namespace Mag_ACClient
             lastHoveredWorldObjectId = 0;
             ctx.SetCursor(0u, 0, 0);
 
-            pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true, flags: options.Features)
+            pregame = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true)
             {
-                WorldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth",
+                WorldName = "Dereth",
                 ExitRequested = ctx.Close
             };
             pregame.SetConnectProgress(0.25f);
@@ -246,7 +242,7 @@ namespace Mag_ACClient
                         Port = options.Port,
                         Account = options.Account,
                         Password = options.Password,
-                        ClientVersion = options.Features.ClientVersionString
+                        ClientVersion = options.ClientVersion
                     },
                     Dats = dats,
                     LoginCompleteDelay = TimeSpan.FromSeconds(1.5)
@@ -257,7 +253,7 @@ namespace Mag_ACClient
             };
 
             if (options.Verbose)
-                Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.Features.ClientVersionString}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
+                Console.WriteLine($"Connecting to {options.Host}:{options.Port} as '{options.Account}' (version={options.ClientVersion}, dats=P:{dats.Portal}/C:{dats.Cell}/L:{dats.Language})...");
 
             client = new GameClient(clientOptions);
             client.Motion.AutoRunChanged += on => hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", ChatManager.GetChannelColor(0));
@@ -375,9 +371,9 @@ namespace Mag_ACClient
             phase = Phase.CharacterSelect;
             var worldName = client.Session.Server?.Name;
             if (string.IsNullOrWhiteSpace(worldName))
-                worldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth";
+                worldName = "Dereth";
 
-            pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true, flags: options.Features)
+            pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true)
             {
                 WorldName = worldName,
                 WorldAnnouncement = latestAnnouncement,
@@ -436,7 +432,7 @@ namespace Mag_ACClient
             if (ctx == null || phase != Phase.CharacterSelect || client == null)
                 return;
 
-            var model = CharGenModel.FromDats(options.Features);
+            var model = CharGenModel.FromDats();
             if (model == null)
             {
                 pregame?.ShowDialog("Character Creation Unavailable", "Character generation tables (0x0E000002 / 0x0E000004) were not found in the portal DAT.");
@@ -1347,7 +1343,7 @@ namespace Mag_ACClient
             if (options.Verbose)
                 Console.WriteLine(message);
 
-            pregame = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: true, flags: options.Features)
+            pregame = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: true)
             {
                 StatusMessage = string.IsNullOrWhiteSpace(message)
                     ? PregameController.GetRetailString(PregameController.StrConnectionLost, "The connection to the server has been lost!")

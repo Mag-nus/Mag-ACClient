@@ -93,7 +93,6 @@ namespace Mag_ACClient.UI
         private readonly SkillTable skillTable;
         private readonly Func<uint, ClothingTable> loadClothing;
         private readonly Func<uint, PaletteSet> loadPaletteSet;
-        private readonly ClientFeatureFlags flags;
 
         private readonly int[] attributeValues = { AttrMin, AttrMin, AttrMin, AttrMin, AttrMin, AttrMin };
         private readonly bool[] attributeLocks = new bool[7];
@@ -168,14 +167,12 @@ namespace Mag_ACClient.UI
             CharGen charGen,
             SkillTable skillTable,
             Func<uint, ClothingTable> loadClothing = null,
-            Func<uint, PaletteSet> loadPaletteSet = null,
-            ClientFeatureFlags flags = null)
+            Func<uint, PaletteSet> loadPaletteSet = null)
         {
             this.charGen = charGen ?? throw new ArgumentNullException(nameof(charGen));
             this.skillTable = skillTable ?? throw new ArgumentNullException(nameof(skillTable));
             this.loadClothing = loadClothing ?? DefaultLoadClothing;
             this.loadPaletteSet = loadPaletteSet ?? DefaultLoadPaletteSet;
-            this.flags = flags ?? ClientFeatureFlags.CreateRetail();
 
             // Retail CharGenState::CharGenState computes totalNumSkills = max(SkillTable key) + 1.
             var maxSkillId = 0u;
@@ -195,7 +192,7 @@ namespace Mag_ACClient.UI
                 SetHeritage(AvailableHeritages[0]);
         }
 
-        public static CharGenModel FromDats(ClientFeatureFlags flags = null)
+        public static CharGenModel FromDats()
         {
             var portal = DatManager.PortalDat;
             if (portal == null || !portal.AllFiles.ContainsKey(CharGen.FILE_ID) || !portal.AllFiles.ContainsKey(SkillTable.FILE_ID))
@@ -203,7 +200,7 @@ namespace Mag_ACClient.UI
 
             var cg = portal.ReadFromDat<CharGen>(CharGen.FILE_ID);
             var skills = portal.ReadFromDat<SkillTable>(SkillTable.FILE_ID);
-            return new CharGenModel(cg, skills, DefaultLoadClothing, DefaultLoadPaletteSet, flags);
+            return new CharGenModel(cg, skills, DefaultLoadClothing, DefaultLoadPaletteSet);
         }
 
         private static ClothingTable DefaultLoadClothing(uint id)
@@ -976,10 +973,7 @@ namespace Mag_ACClient.UI
         {
             if (index < 0 || index >= charGen.StarterAreas.Count)
                 return $"Town {index}";
-            var raw = charGen.StarterAreas[index].Name;
-            if (!string.IsNullOrEmpty(flags.StarterTownSanamarLabel) && string.Equals(raw, "Sanamar", StringComparison.Ordinal))
-                return flags.StarterTownSanamarLabel;
-            return raw;
+            return charGen.StarterAreas[index].Name;
         }
 
         public void SetStartArea(uint index)
@@ -1114,9 +1108,8 @@ namespace Mag_ACClient.UI
         public void RandomizeHeritageGroup(Random rng)
         {
             rng ??= Random.Shared;
-            // Retail CharGenState::RandomizeHeritageGroup rolls 1..4 (with ToD) or 1..3 (pre-ToD) without changing gender.
-            var maxId = flags.LimitRandomHeritageToOriginalThree ? 3u : 4u;
-            var pool = AvailableHeritages.Where(h => h <= maxId).ToList();
+            // Retail CharGenState::RandomizeHeritageGroup rolls 1..4 without changing gender.
+            var pool = AvailableHeritages.Where(h => h <= 4u).ToList();
             if (pool.Count == 0)
                 pool = AvailableHeritages.ToList();
             if (pool.Count == 0)

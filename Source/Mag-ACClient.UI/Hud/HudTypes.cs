@@ -36,10 +36,7 @@ namespace Mag_ACClient.UI
         int Stamina,
         int MaxStamina,
         int Mana,
-        int MaxMana,
-        float HealthFoodPool = 0f,
-        float StaminaFoodPool = 0f,
-        float ManaFoodPool = 0f);
+        int MaxMana);
 
     public enum RadarBlipShape
     {

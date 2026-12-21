@@ -740,7 +740,7 @@ namespace Mag_ACClient
                 return true;
 
             var end = GetEffectiveAttribute(client.Character, PropertyAttribute.Endurance, 10);
-            var vitals = ComputeVitals(client.Character, options.Features.ShowHungerTicks);
+            var vitals = ComputeVitals(client.Character);
             controller.AddChatMessage(
                 $"Endurance: {end} | Health: {vitals.Health}/{vitals.MaxHealth} | Stamina: {vitals.Stamina}/{vitals.MaxStamina}",
                 ChatManager.GetChannelColor(ChatMessageType.Broadcast),

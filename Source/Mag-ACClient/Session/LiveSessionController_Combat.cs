@@ -515,7 +515,7 @@ namespace Mag_ACClient
             var compTable = DatManager.PortalDat?.SpellComponentsTable;
             var formula = HasFocusOrInfusedMagic(sb.School)
                 ? SpellFormulaResolver.ResolveScarabOnly(sb.Formula)
-                : SpellFormulaResolver.Resolve(spellTable, spellId & 0xFFFFu, options.Account ?? string.Empty, options.Features.EnableSpellFormulaV4);
+                : SpellFormulaResolver.Resolve(spellTable, spellId & 0xFFFFu, options.Account ?? string.Empty);
             var words = compTable != null
                 ? ACE.DatLoader.FileTypes.SpellComponentsTable.GetSpellWords(compTable, formula)
                 : string.Empty;

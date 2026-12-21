@@ -160,11 +160,10 @@ namespace Mag_ACClient.UI
     }
 
     /// <summary>
-    /// Formats retail End-of-Retail examine/appraisal text and applies CustomDM client text/property patches when enabled via <see cref="ClientFeatureFlags"/>.
+    /// Formats retail End-of-Retail examine/appraisal text and property lines.
     /// </summary>
     public static class ItemAppraisalFormatter
     {
-        public const int AnyMagicSkillId = 43;
         public const int VoidMagicSkillId = 43;
         public const DamageType AllPhysicalAndElementalDamage =
             DamageType.Slash | DamageType.Pierce | DamageType.Bludgeon | DamageType.Cold | DamageType.Fire | DamageType.Acid | DamageType.Electric;
@@ -177,56 +176,30 @@ namespace Mag_ACClient.UI
             _ => UiColor.White
         };
 
-        public static string FormatSkillName(int skillId, string datName, ClientFeatureFlags flags = null)
+        public static string FormatSkillName(int skillId, string datName)
         {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            if (skillId == AnyMagicSkillId && string.IsNullOrEmpty(datName))
-                return flags.AnyMagicSkillName ? "any Magic" : "Void Magic";
-
-            if (flags.VoidMagicToAny && string.Equals(datName, "Void Magic", StringComparison.Ordinal))
-                return "Any";
+            if (skillId == VoidMagicSkillId && string.IsNullOrEmpty(datName))
+                return "Void Magic";
 
             return datName ?? string.Empty;
         }
 
-        public static string FormatHousePurchaseConfirmation(ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            return flags.RemoveHouseRepurchaseWarning
-                ? "Are you sure you want to buy this house?"
-                : "Are you sure you want to buy this house? You will not be able to purchase another house for 30 days.";
-        }
+        public static string FormatHousePurchaseConfirmation() =>
+            "Are you sure you want to buy this house? You will not be able to purchase another house for 30 days.";
 
-        public static string FormatPklPortalMessage(bool interaction, ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            if (flags.PklToHardcoreKillerText)
-                return interaction
-                    ? "Hardcore Killers may not interact with that portal!"
-                    : "Hardcore Killers may not use this portal.";
-
-            return interaction
+        public static string FormatPklPortalMessage(bool interaction) =>
+            interaction
                 ? "Lite Player Killers may not interact with that portal!"
                 : "Lite Player Killers may not use this portal.";
-        }
 
-        public static string FormatPklCommandMessage(ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            return flags.PklToHardcoreKillerText
-                ? "Only Hardcore Killer characters may use this command!"
-                : "Only Player Killer Lite characters may use this command!";
-        }
+        public static string FormatPklCommandMessage() =>
+            "Only Player Killer Lite characters may use this command!";
 
-        public static string FormatSkillFormula(string defaultFormula, ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            return flags.HideClientSkillFormula ? string.Empty : (defaultFormula ?? string.Empty);
-        }
+        public static string FormatSkillFormula(string defaultFormula) =>
+            defaultFormula ?? string.Empty;
 
-        public static List<AppraisalLine> Format(AppraisalData data, ClientFeatureFlags flags = null)
+        public static List<AppraisalLine> Format(AppraisalData data)
         {
-            flags ??= ClientFeatureFlags.CreateRetail();
             var lines = new List<AppraisalLine>();
             if (data == null)
                 return lines;
@@ -237,7 +210,7 @@ namespace Mag_ACClient.UI
             if (data.Burden.HasValue)
                 lines.Add(new AppraisalLine($"Burden: {data.Burden.Value.ToString("N0", CultureInfo.InvariantCulture)}"));
             else if (!data.IsCreature && data.EffectiveKind == AppraisalKind.Item)
-                lines.Add(new AppraisalLine(flags.UnknownBurdenQuestionMarks ? "Burden: ???" : "Burden: Unknown"));
+                lines.Add(new AppraisalLine("Burden: Unknown"));
 
             if (!string.IsNullOrEmpty(data.MaterialName) || data.Workmanship.HasValue || (data.TinkerCount ?? 0) > 0)
             {
@@ -262,10 +235,7 @@ namespace Mag_ACClient.UI
                 if (data.ArmorLevel.HasValue)
                     lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}", data.ArmorLevelTone));
 
-                if (flags.ShieldLevelCoversFront)
-                    lines.Add(new AppraisalLine("Covers Front"));
-                else if (!flags.HideBaseShieldLevel)
-                    lines.Add(new AppraisalLine(data.ShieldLevel.HasValue ? $"Shield Level: {data.ShieldLevel.Value}" : "Shield Level: Unknown"));
+                lines.Add(new AppraisalLine(data.ShieldLevel.HasValue ? $"Shield Level: {data.ShieldLevel.Value}" : "Shield Level: Unknown"));
             }
             else if (data.ArmorLevel.HasValue)
                 lines.Add(new AppraisalLine($"Armor Level: {data.ArmorLevel.Value}", data.ArmorLevelTone));
@@ -277,12 +247,8 @@ namespace Mag_ACClient.UI
             {
                 var max = (double)data.MaxDamage.Value;
                 var min = max * (1.0 - Math.Clamp(data.DamageVariance ?? 0.0, 0.0, 1.0));
-                var minStr = flags.WholeIntegerWeaponDamage
-                    ? Math.Round(min, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)
-                    : min.ToString("G4", CultureInfo.InvariantCulture);
-                var maxStr = flags.WholeIntegerWeaponDamage
-                    ? Math.Round(max, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)
-                    : max.ToString("G4", CultureInfo.InvariantCulture);
+                var minStr = min.ToString("G4", CultureInfo.InvariantCulture);
+                var maxStr = max.ToString("G4", CultureInfo.InvariantCulture);
                 var dmgType = data.DamageType != DamageType.Undef ? $" ({FormatDamageTypes(data.DamageType)})" : string.Empty;
                 lines.Add(new AppraisalLine($"Damage: {minStr} - {maxStr}{dmgType}", data.DamageTone));
             }
@@ -325,7 +291,7 @@ namespace Mag_ACClient.UI
             foreach (var prot in data.ArmorProtections)
                 lines.Add(new AppraisalLine($"{prot.Label}: {prot.Value}", prot.Tone));
 
-            var props = BuildSpecialProperties(data, flags);
+            var props = BuildSpecialProperties(data);
             if (props.Count > 0)
                 lines.Add(new AppraisalLine("Properties: " + string.Join(", ", props)));
 
@@ -342,7 +308,7 @@ namespace Mag_ACClient.UI
 
             if (data.RequiredSkillId.HasValue && data.RequiredSkillLevel.HasValue)
             {
-                var skillName = FormatSkillName(data.RequiredSkillId.Value, data.RequiredSkillName, flags);
+                var skillName = FormatSkillName(data.RequiredSkillId.Value, data.RequiredSkillName);
                 lines.Add(new AppraisalLine($"Requires {skillName} {data.RequiredSkillLevel.Value}"));
             }
 
@@ -393,7 +359,7 @@ namespace Mag_ACClient.UI
                 lines.Add(new AppraisalLine($"Rare #{data.RareId.Value}"));
 
             if (data.IsPlayerKillerLite)
-                lines.Add(new AppraisalLine(flags.PklToHardcoreKillerText ? "Player Killer" : "Player Killer Lite"));
+                lines.Add(new AppraisalLine("Player Killer Lite"));
 
             if (data.Spells.Count > 0)
                 lines.Add(new AppraisalLine("Spells: " + string.Join(", ", data.Spells)));
@@ -431,7 +397,7 @@ namespace Mag_ACClient.UI
             if (!string.IsNullOrEmpty(data.PortalDestination))
                 lines.Add(new AppraisalLine($"Destination: {data.PortalDestination}"));
 
-            if (data.IsCreature && data.ShowUnenchantableLegend && !flags.HideUnenchantableLegend)
+            if (data.IsCreature && data.ShowUnenchantableLegend)
                 lines.Add(new AppraisalLine("* = Unenchantable"));
 
             return lines;
@@ -444,7 +410,7 @@ namespace Mag_ACClient.UI
                 : time <= 65 ? "Slow"
                 : "Very Slow";
 
-        private static List<string> BuildSpecialProperties(AppraisalData data, ClientFeatureFlags flags)
+        private static List<string> BuildSpecialProperties(AppraisalData data)
         {
             var props = new List<string>();
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.CriticalStrike))
@@ -468,13 +434,13 @@ namespace Mag_ACClient.UI
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.FireRending))
                 props.Add("Fire Rending");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.MagicDefense))
-                props.Add(flags.StripDefenseImbuePlusOne ? "Magic Defense" : "+1 Magic Defense");
+                props.Add("+1 Magic Defense");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.MissileDefense))
-                props.Add(flags.StripDefenseImbuePlusOne ? "Missile Defense" : "+1 Missile Defense");
+                props.Add("+1 Missile Defense");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.MeleeDefense))
-                props.Add(flags.StripDefenseImbuePlusOne ? "Melee Defense" : "+1 Melee Defense");
+                props.Add("+1 Melee Defense");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.NetherRending))
-                props.Add(flags.NetherToResistanceRending ? "Resistance Rending" : "Nether Rending");
+                props.Add("Nether Rending");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.IgnoreSomeMagicProjectileDamage))
                 props.Add("Magic Absorbing");
             if (data.ImbuedEffect.HasFlag(ImbuedEffectType.AlwaysCritical))
@@ -486,8 +452,6 @@ namespace Mag_ACClient.UI
                 props.Add("Biting Strike");
             if (data.HasArmorCleaving)
                 props.Add("Armor Cleaving");
-            if (data.HasIgnoreShield && flags.ShowShieldCleavingProperty)
-                props.Add("Shield Cleaving");
             if (data.HasMultiStrike)
                 props.Add("Multi-Strike");
             if (data.HasCleave)
@@ -496,12 +460,7 @@ namespace Mag_ACClient.UI
                 props.Add($"Cast on Strike: {data.CastOnStrikeSpellName}");
 
             if (data.ResistanceCleaving != DamageType.Undef)
-            {
-                if (flags.ShortAllResistanceCleaving && (data.ResistanceCleaving & AllPhysicalAndElementalDamage) == AllPhysicalAndElementalDamage)
-                    props.Add("Resistance Cleaving");
-                else
-                    props.Add("Resistance Cleaving: " + FormatDamageTypes(data.ResistanceCleaving));
-            }
+                props.Add("Resistance Cleaving: " + FormatDamageTypes(data.ResistanceCleaving));
 
             if (!string.IsNullOrEmpty(data.SlayerCreatureName))
                 props.Add(data.SlayerBonus.HasValue

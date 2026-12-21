@@ -305,8 +305,7 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Drops queued non-cyclic link animations and jumps straight to the cyclic node if present (retail CPhysicsObj::RemoveLinkAnimations,
-        /// used by CustomDM AnimationBreak 0x400 and chase-arrival patches).
+        /// Drops queued non-cyclic link animations and jumps straight to the cyclic node if present (retail CPhysicsObj::RemoveLinkAnimations).
         /// </summary>
         public void RemoveLinkAnimations()
         {

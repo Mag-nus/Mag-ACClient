@@ -33,14 +33,10 @@ namespace Mag_ACClient.Assets
     {
         public const int DefaultPlacement = (int)Placement.Default;
 
-        private const double CrossfadeDurationSeconds = 10.0 / 30.0;
-
         private readonly SetupModel setup;
         private readonly uint bareGfxId;
         private readonly List<ResolvedPart> resolvedParts = new List<ResolvedPart>();
         private uint[] compositePalette;
-        private (Vector3 Origin, Quaternion Orientation)[] crossfadeOldPose;
-        private double crossfadeRemainingSeconds;
         private PhysicsScriptRunner scriptRunner;
         private uint defaultScriptTableId;
         private PlayScript defaultPlayScript;
@@ -78,7 +74,6 @@ namespace Mag_ACClient.Assets
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         public Action<uint, float, Vector3> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
-        public bool IsCrossfading => crossfadeRemainingSeconds > 0.0;
         public float EffectiveScale => Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : scale;
         public bool EffectiveNoDraw => Hidden || (Sequencer.Hooks.NoDrawOverride ?? NoDraw);
         public bool EffectiveLightsEnabled => Sequencer.Hooks.LightsEnabledOverride ?? LightsEnabled;
@@ -235,30 +230,9 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        /// <summary>
-        /// Snapshots the current part pose to blend over 10 updates (CustomDM part_crossfade patch: old pose weight 0.70 down to 0.07).
-        /// </summary>
-        public void BeginPartCrossfade()
-        {
-            var frames = Sequencer.GetCurrentFrames();
-            if (frames == null || frames.Count == 0)
-                return;
-
-            crossfadeOldPose = new (Vector3, Quaternion)[frames.Count];
-            for (var i = 0; i < frames.Count; i++)
-                crossfadeOldPose[i] = (frames[i].Origin, frames[i].Orientation);
-            crossfadeRemainingSeconds = CrossfadeDurationSeconds;
-        }
-
         public void Update(double dt)
         {
             Sequencer.Update(dt);
-            if (crossfadeRemainingSeconds > 0.0)
-            {
-                crossfadeRemainingSeconds = Math.Max(0.0, crossfadeRemainingSeconds - Math.Max(0.0, dt));
-                if (crossfadeRemainingSeconds <= 0.0)
-                    crossfadeOldPose = null;
-            }
             scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, GetPartWorldPose);
             foreach (var child in Children)
             {
@@ -343,14 +317,6 @@ namespace Mag_ACClient.Assets
             var effectiveScale = Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : rootScale;
             var rawOrigin = partFrame != null ? partFrame.Origin : Vector3.Zero;
             var localOrientation = partFrame != null ? partFrame.Orientation : Quaternion.Identity;
-
-            if (crossfadeRemainingSeconds > 0.0 && crossfadeOldPose != null && partIndex < crossfadeOldPose.Length)
-            {
-                var oldWeight = Math.Clamp((float)(0.70 * (crossfadeRemainingSeconds / CrossfadeDurationSeconds)), 0f, 0.70f);
-                var (oldOrigin, oldRot) = crossfadeOldPose[partIndex];
-                rawOrigin = Vector3.Lerp(rawOrigin, oldOrigin, oldWeight);
-                localOrientation = Quaternion.Lerp(localOrientation, oldRot, oldWeight);
-            }
 
             var worldPos = Vector3.Transform(rawOrigin * effectiveScale, rootOrientation) + rootOrigin;
             var worldRot = Quaternion.Concatenate(localOrientation, rootOrientation);

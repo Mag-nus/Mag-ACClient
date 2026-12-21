@@ -15,7 +15,7 @@ namespace Mag_ACClient
         public string CharacterName { get; init; }
         public int? CharacterIndex { get; init; }
         public string DatsFolder { get; init; } = "Dats";
-        public ClientFeatureFlags Features { get; init; } = ClientFeatureFlags.CreateRetail();
+        public string ClientVersion { get; set; } = "1802";
         public double? ScreenshotAfterSeconds { get; init; }
         public string ScreenshotAfterPath { get; init; }
         public double? BurstAfterSeconds { get; init; }

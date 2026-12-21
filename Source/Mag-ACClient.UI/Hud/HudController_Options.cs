@@ -363,7 +363,6 @@ namespace Mag_ACClient.UI
             "InterfaceSound" => p.InterfaceSoundEnabled,
             "PlaySoundOnlyWhenActive" => p.PlaySoundOnlyWhenActive,
             "AlignCameraToSlope" => p.AlignCameraToSlope,
-            "LandscapeDetailTextures" => p.LandscapeDetailTextures,
             "BuildingDetailTextures" => p.BuildingDetailTextures,
             "BorderlessWindow" => p.BorderlessWindow,
             "TurnWithTheMouse" => p.TurnWithTheMouse,
@@ -382,7 +381,6 @@ namespace Mag_ACClient.UI
                 case "InterfaceSound": p.InterfaceSoundEnabled = val; break;
                 case "PlaySoundOnlyWhenActive": p.PlaySoundOnlyWhenActive = val; break;
                 case "AlignCameraToSlope": p.AlignCameraToSlope = val; break;
-                case "LandscapeDetailTextures": p.LandscapeDetailTextures = val; break;
                 case "BuildingDetailTextures": p.BuildingDetailTextures = val; break;
                 case "BorderlessWindow": p.BorderlessWindow = val; break;
                 case "TurnWithTheMouse": p.TurnWithTheMouse = val; break;

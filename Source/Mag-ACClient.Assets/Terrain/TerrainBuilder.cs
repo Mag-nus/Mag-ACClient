@@ -265,7 +265,7 @@ namespace Mag_ACClient.Assets
             }
 
             // Coarse LOD surfaces (MergeSize / 4) always rescale their tiling step so distant blocks match full-detail tiling instead of 4x cropping.
-            var rescale = Use2005TextureRescaling || coarse;
+            var rescale = coarse;
             Tile(destination, size, baseTex.rgba, baseTex.width, baseTex.height, (int)baseTex.tiling, rescale);
 
             if (overlayTex != null)
@@ -289,18 +289,13 @@ namespace Mag_ACClient.Assets
         /// </summary>
         public int TextureDetail;
 
-        /// <summary>
-        /// When true (CustomDM 2005 TileCSI/MergeTexture patch), lower landscape detail rescales base and overlay textures across the tile instead of stock EoR's top-left crop.
-        /// </summary>
-        public bool Use2005TextureRescaling;
-
         private static readonly int[] TextureShifts = { 0, 1, 2, 4, 8 };
 
-        internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling, bool rescale2005 = false)
+        internal static void Tile(byte[] merged, int size, byte[] rgba, int width, int height, int tiling, bool rescale = false)
         {
             tiling = Math.Max(tiling, 1);
-            var stepX = rescale2005 ? Math.Max(1, tiling * width / size) : 1;
-            var stepY = rescale2005 ? Math.Max(1, tiling * height / size) : 1;
+            var stepX = rescale ? Math.Max(1, tiling * width / size) : 1;
+            var stepY = rescale ? Math.Max(1, tiling * height / size) : 1;
             var srcPixels = MemoryMarshal.Cast<byte, uint>(rgba.AsSpan());
             var dstPixels = MemoryMarshal.Cast<byte, uint>(merged.AsSpan(0, size * size * 4));
             if (stepX == 1)

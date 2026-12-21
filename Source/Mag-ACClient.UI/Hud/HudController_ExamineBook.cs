@@ -404,7 +404,7 @@ namespace Mag_ACClient.UI
                 y += h + 2;
             }
 
-            foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine, Flags))
+            foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine))
             {
                 var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
                 if (y >= el.Bounds.Bottom)

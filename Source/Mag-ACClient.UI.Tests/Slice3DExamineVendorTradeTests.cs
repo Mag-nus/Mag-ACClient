@@ -79,7 +79,7 @@ namespace Mag_ACClient.UI.Tests
             data.Spells.Add("Blood Drinker VII");
             data.ActivationRequirements.Add("Activation requires Arcane Lore: 150");
 
-            var lines = ItemAppraisalFormatter.Format(data, ClientFeatureFlags.CreateRetail());
+            var lines = ItemAppraisalFormatter.Format(data);
             var joined = string.Join("\n", lines.Select(l => l.Text));
 
             StringAssert.Contains(joined, "Value: 12,500");

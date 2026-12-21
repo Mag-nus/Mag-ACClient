@@ -145,7 +145,6 @@ namespace Mag_ACClient.UI
             new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 50f, 120f),
             new(HudConfigOptionKind.Choice, "LandscapeDrawDistance", "Landscape Draw Distance", Choices: DrawDistanceChoices),
             new(HudConfigOptionKind.Choice, "TextureFiltering", "Texture Filtering", Choices: TextureFilterChoices),
-            new(HudConfigOptionKind.Bool, "LandscapeDetailTextures", "Landscape Detail Textures"),
             new(HudConfigOptionKind.Bool, "BuildingDetailTextures", "Building Detail Textures"),
             new(HudConfigOptionKind.Bool, "BorderlessWindow", "Borderless Window"),
 

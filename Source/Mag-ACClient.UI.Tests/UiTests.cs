@@ -111,7 +111,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void ItemAppraisalFormatter_MatchesRetailDefaultAndCustomDmFlags()
+        public void ItemAppraisalFormatter_MatchesRetailFormatting()
         {
             var data = new AppraisalData
             {
@@ -133,49 +133,14 @@ namespace Mag_ACClient.UI.Tests
                 IsCreature = false
             };
 
-            var retailLines = ItemAppraisalFormatter.Format(data, ClientFeatureFlags.CreateRetail()).Select(l => l.Text).ToList();
+            var retailLines = ItemAppraisalFormatter.Format(data).Select(l => l.Text).ToList();
             Assert.IsTrue(retailLines.Contains("Burden: Unknown"));
             Assert.IsTrue(retailLines.Contains("Shield Level: Unknown"));
             Assert.IsTrue(retailLines.Contains("Damage: 12.5 - 25 (Slashing)"));
             Assert.IsTrue(retailLines.Any(l => l.Contains("+1 Melee Defense") && l.Contains("Nether Rending") && !l.Contains("Shield Cleaving")));
             Assert.IsTrue(retailLines.Any(l => l.Contains("Resistance Cleaving: Slashing/Piercing")));
+            Assert.IsTrue(retailLines.Contains("Requires Void Magic 250"));
             Assert.IsTrue(retailLines.Contains("Player Killer Lite"));
-
-            var customLines = ItemAppraisalFormatter.Format(data, ClientFeatureFlags.CreateCustomDm()).Select(l => l.Text).ToList();
-            Assert.IsTrue(customLines.Contains("Burden: ???"));
-            Assert.IsTrue(customLines.Contains("Covers Front"));
-            Assert.IsTrue(customLines.Contains("Damage: 13 - 25 (Slashing)"));
-            Assert.IsTrue(customLines.Any(l => l.Contains("Melee Defense") && !l.Contains("+1 Melee Defense") && l.Contains("Resistance Rending") && l.Contains("Shield Cleaving")));
-            Assert.IsTrue(customLines.Any(l => l.EndsWith(", Resistance Cleaving")));
-            Assert.IsTrue(customLines.Contains("Requires any Magic 250"));
-            Assert.IsTrue(customLines.Contains("Player Killer"));
-        }
-
-        [TestMethod]
-        public void TreasureMapState_ParsesGameEvent0x400PayloadAndEmptyReset()
-        {
-            using var ms = new MemoryStream();
-            using (var w = new BinaryWriter(ms, Encoding.Unicode, leaveOpen: true))
-            {
-                w.Write(1);
-                w.Write(0x06021001u); w.Write(0x06021002u); w.Write(0x06021011u); w.Write(0x06021012u);
-                w.Write(-40); w.Write(-60);
-                w.Write(108); w.Write(112);
-                w.Write(Encoding.Unicode.GetBytes("Holtburg Cache\0"));
-            }
-
-            var parsed = TreasureMapState.ParseGameEventPayload(ms.ToArray());
-            Assert.IsTrue(parsed.HasMap);
-            Assert.AreEqual(0x06021001u, parsed.TileTextureIds[0]);
-            Assert.AreEqual(0x06021012u, parsed.TileTextureIds[3]);
-            Assert.AreEqual(-40, parsed.TilesX);
-            Assert.AreEqual(-60, parsed.TilesY);
-            Assert.AreEqual(108, parsed.MarkX);
-            Assert.AreEqual(112, parsed.MarkY);
-            Assert.AreEqual("Holtburg Cache", parsed.Name);
-
-            var cleared = TreasureMapState.ParseGameEventPayload(new byte[] { 0, 0, 0, 0 });
-            Assert.IsFalse(cleared.HasMap);
         }
 
         [TestMethod]
@@ -200,9 +165,9 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void PregameController_SortsCharactersComputesRowHeightAndCustomDmChargenRules()
+        public void PregameController_SortsCharactersAndComputesRowHeight()
         {
-            var retail = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false, ClientFeatureFlags.CreateRetail());
+            var retail = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false);
             retail.SetCharacters(new[]
             {
                 new CharacterSlotInfo(2, "Zed", 0),
@@ -216,12 +181,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Sanamar", retail.FormatStarterTownName("Sanamar"));
             Assert.IsTrue(retail.ShouldShowChargenSkillBonusText);
             Assert.AreEqual(10, retail.PickRandomHeritage(13, _ => 9));
-
-            var custom = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: false, ClientFeatureFlags.CreateCustomDm());
-            Assert.AreEqual("Other", custom.FormatStarterTownName("Sanamar"));
-            Assert.IsFalse(custom.ShouldShowChargenSkillBonusText);
-            // CustomDM limits random heritage to Aluvian(1), Gharu(2), Sho(3).
-            Assert.AreEqual(3, custom.PickRandomHeritage(13, max => max - 1));
         }
 
         [TestMethod]
@@ -337,8 +296,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ItemAppraisalFormatter_DefaultsSkill43ToVoidMagicInRetail()
         {
-            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null, ClientFeatureFlags.CreateRetail()));
-            Assert.AreEqual("any Magic", ItemAppraisalFormatter.FormatSkillName(43, null, ClientFeatureFlags.CreateCustomDm()));
+            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null));
         }
 
         [TestMethod]

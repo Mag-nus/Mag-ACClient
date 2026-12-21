@@ -384,7 +384,7 @@ void main()
             var pregame = options.SkipWorldRender && options.ScreenshotPath == null;
             var initialWidth = pregame ? 800 : options.Width;
             var initialHeight = pregame ? 600 : options.Height;
-            var borderless = options.Features != null && options.Features.BorderlessWorldWindow && !options.SkipWorldRender && !UseOffscreenBuffer;
+            var borderless = options.BorderlessWindow && !options.SkipWorldRender && !UseOffscreenBuffer;
             var windowOptions = WindowOptions.Default with
             {
                 Size = new Vector2D<int>(initialWidth, initialHeight),
@@ -443,7 +443,6 @@ void main()
                 EnsureOffscreenBuffer(initW, initH);
             }
 
-            var features = options.Features ?? ClientFeatureFlags.CreateRetail();
             if (options.Audio != null)
                 audioBackend = options.Audio;
             else if (!UseOffscreenBuffer)
@@ -654,7 +653,6 @@ void main()
                 return;
 
             worldInitialized = true;
-            var features = options.Features ?? ClientFeatureFlags.CreateRetail();
             program = CreateProgram();
             viewProjLocation = gl.GetUniformLocation(program, "uViewProj");
             blockOffsetLocation = gl.GetUniformLocation(program, "uBlockOffset");
@@ -665,7 +663,7 @@ void main()
             fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
             fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
 
-            builder = new TerrainBuilder { TextureDetail = options.TextureDetail, Use2005TextureRescaling = features.Use2005TextureDetailMenu };
+            builder = new TerrainBuilder { TextureDetail = options.TextureDetail };
             objectBuilder = new ObjectBuilder(builder);
             var textures = builder.GetTextures();
             UploadTextures(textures, reserveCapacity: true);
@@ -1104,7 +1102,7 @@ void main()
                 EnsureOffscreenBuffer(renderWorld ? worldWidth : 800, renderWorld ? worldHeight : 600);
             else if (window != null && options.ScreenshotPath == null)
             {
-                var borderless = renderWorld && options.Features != null && options.Features.BorderlessWorldWindow;
+                var borderless = renderWorld && options.BorderlessWindow;
                 var targetBorder = renderWorld
                     ? (borderless ? WindowBorder.Hidden : WindowBorder.Resizable)
                     : WindowBorder.Fixed;
@@ -1140,7 +1138,6 @@ void main()
                 return;
             }
 
-            var features = options.Features ?? ClientFeatureFlags.CreateRetail();
             if (options.OnHostPlayerInput == null)
             {
                 body.UseFixed30HzGate = true;
@@ -1149,12 +1146,7 @@ void main()
                     body.SetupModelId = visual.SetupId;
             }
             worldCollision ??= new DatWorldCollision();
-            playerController ??= new PlayerMovementController
-            {
-                RunRateDivisor = features.RunRateDivisor,
-                JumpHeightDivisor = features.JumpHeightDivisor,
-                LiveRunRateReissue = features.LiveRunRateReissue
-            };
+            playerController ??= new PlayerMovementController();
             followCamera ??= new FollowCamera();
             followCamera.Stiffness = cameraStiffness;
             followCamera.AdjustmentSpeed = cameraAdjustmentSpeed;
@@ -1268,7 +1260,7 @@ void main()
             }
 
             options.GameFovDegrees = prefs.FieldOfView;
-            options.LandscapeDetail = prefs.LandscapeDetailTextures && (options.Features?.LandscapeDetailTextures ?? false);
+            options.BorderlessWindow = prefs.BorderlessWindow;
             hasDetail = options.LandscapeDetail && detailTexture != 0;
             options.BuildingDetail = prefs.BuildingDetailTextures;
             if (objectLayer != null)
@@ -1440,7 +1432,7 @@ void main()
             gl.Uniform1(gl.GetUniformLocation(program, "uDetail"), 1);
             gl.Uniform1(gl.GetUniformLocation(program, "uSlotMap"), 2);
 
-            hasDetail = (options.LandscapeDetail || (options.Features != null && options.Features.LandscapeDetailTextures)) && textures.Detail != null;
+            hasDetail = options.LandscapeDetail && textures.Detail != null;
             detailEnabledLocation = gl.GetUniformLocation(program, "uDetailEnabled");
             gl.Uniform1(detailEnabledLocation, hasDetail ? 1 : 0);
             gl.Uniform1(gl.GetUniformLocation(program, "uDetailTiling"), textures.DetailTiling);

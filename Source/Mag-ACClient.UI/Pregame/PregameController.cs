@@ -168,7 +168,6 @@ namespace Mag_ACClient.UI
 
         private string statusMessage;
 
-        public ClientFeatureFlags Flags { get; }
         public PregameScreenMode Mode { get; }
         public bool RetailLayoutsLoaded { get; }
         public string WorldName { get; set; } = "Dereth";
@@ -204,10 +203,9 @@ namespace Mag_ACClient.UI
         public Action ReconnectRequested { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
 
-        public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true, ClientFeatureFlags flags = null)
+        public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true)
         {
             Mode = mode;
-            Flags = flags ?? ClientFeatureFlags.CreateRetail();
             dialog = new RetailDialogHost(loadRetailLayouts);
             dialog.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
@@ -783,24 +781,15 @@ namespace Mag_ACClient.UI
             return Math.Max(listHeight / divisor, floor);
         }
 
-        /// <summary>
-        /// CustomDM / retail character-generation starter town label for the Sanamar slot (retail "Sanamar", CustomDM "Other").
-        /// </summary>
-        public string FormatStarterTownName(string datName) =>
-            !string.IsNullOrEmpty(Flags.StarterTownSanamarLabel) && string.Equals(datName, "Sanamar", StringComparison.Ordinal)
-                ? Flags.StarterTownSanamarLabel
-                : datName;
+        public string FormatStarterTownName(string datName) => datName;
 
-        /// <summary>
-        /// Retail vs CustomDM random heritage pool: CustomDM restricts randomization to Aluvian (1), Gharu'ndim (2), and Sho (3).
-        /// </summary>
         public int PickRandomHeritage(int totalHeritages, Func<int, int> nextInt)
         {
-            var count = Flags.LimitRandomHeritageToOriginalThree ? Math.Min(3, totalHeritages) : Math.Max(1, totalHeritages);
+            var count = Math.Max(1, totalHeritages);
             return 1 + Math.Clamp(nextInt(count), 0, count - 1);
         }
 
-        public bool ShouldShowChargenSkillBonusText => !Flags.HideChargenSkillBonusText;
+        public bool ShouldShowChargenSkillBonusText => true;
 
         public void Layout(int width, int height)
         {

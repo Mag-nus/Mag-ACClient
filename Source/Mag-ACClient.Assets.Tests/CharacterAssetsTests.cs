@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Numerics;
+using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader.Entity;
@@ -15,6 +16,10 @@ namespace Mag_ACClient.Assets.Tests
     [TestClass]
     public class CharacterAssetsTests
     {
+        [AssemblyInitialize]
+        public static void AssemblyInitialize(TestContext context) =>
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
         [TestMethod]
         public void ExpandPalette_Replicates256EntryPaletteEightTimes()
         {
@@ -177,50 +182,6 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void ClientFeatureFlags_RetailDefaultsOffAndCustomDmPresetEnabled()
-        {
-            var retail = ClientFeatureFlags.CreateRetail();
-            Assert.AreEqual("1802", retail.ClientVersionString);
-            Assert.IsFalse(retail.LandscapeDetailTextures);
-            Assert.IsFalse(retail.Use2005TextureDetailMenu);
-            Assert.IsFalse(retail.EnableSpellFormulaV4);
-            Assert.IsFalse(retail.ShowHungerTicks);
-            Assert.IsFalse(retail.EnableTreasureMapTab);
-            Assert.AreEqual(0, retail.EncumbranceStrengthBonus);
-            Assert.AreEqual(1.0f, retail.RunRateDivisor, 1e-5f);
-
-            var custom = ClientFeatureFlags.CreateCustomDm();
-            Assert.AreEqual("c119", custom.ClientVersionString);
-            Assert.IsTrue(custom.LandscapeDetailTextures);
-            Assert.IsTrue(custom.Use2005TextureDetailMenu);
-            Assert.IsTrue(custom.EnableSpellFormulaV4);
-            Assert.IsTrue(custom.ShowHungerTicks);
-            Assert.IsTrue(custom.EnableTreasureMapTab);
-            Assert.AreEqual(40, custom.EncumbranceStrengthBonus);
-            Assert.AreEqual(1.5f, custom.RunRateDivisor, 1e-5f);
-            Assert.AreEqual(1.5f, custom.JumpHeightDivisor, 1e-5f);
-            Assert.AreEqual("Other", custom.StarterTownSanamarLabel);
-        }
-
-        [TestMethod]
-        public void SpellFormulaResolver_Version4RandomizesTaperSlotsPerAccount()
-        {
-            var baseFormula = new uint[] { 1u, 63u, 63u, 15u, 25u, 63u, 45u };
-            var v4 = SpellFormulaResolver.RandomizeVersion4(baseFormula, "TestAccount");
-            Assert.AreEqual(7, v4.Count);
-            // Non-taper slots (scarab 0, herb 3, powder 4, talisman 6) stay untouched.
-            Assert.AreEqual(1u, v4[0]);
-            Assert.AreEqual(15u, v4[3]);
-            Assert.AreEqual(25u, v4[4]);
-            Assert.AreEqual(45u, v4[6]);
-            // Taper slots 1, 2, 5 match exact ClassicACE RandomizeVersion4 math.
-            var key = SpellTable.ComputeHash("TestAccount");
-            Assert.AreEqual((key % 0x13D573u + 15u + 50u + 45u + 1u) % 12u + 63u, v4[1]);
-            Assert.AreEqual((key % 0x4AEFDu + 30u + 25u + 45u) % 12u + 63u, v4[2]);
-            Assert.AreEqual((key % 0x96A7Fu + 15u * 25u + 2u + 45u) % 12u + 63u, v4[5]);
-        }
-
-        [TestMethod]
         public void SpellFormulaResolver_ScarabOnlyAndTargetCompatibility_MatchRetail()
         {
             // Level 1 scarab -> 1 prismatic taper (0xBC); level 4 -> 3; level 7 (0x70 = power 8) -> 4.
@@ -316,7 +277,7 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(0x0A000099u, firedSound);
             Assert.AreEqual(2, seq.QueueCount);
 
-            // CustomDM RemoveLinkAnimations drops non-cyclic node 0 and lands on the cyclic node.
+            // RemoveLinkAnimations drops non-cyclic node 0 and lands on the cyclic node.
             seq.RemoveLinkAnimations();
             Assert.AreEqual(1, seq.QueueCount);
             Assert.AreEqual(0, seq.CurrentFrameIndex);

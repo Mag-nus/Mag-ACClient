@@ -367,7 +367,7 @@ namespace Mag_ACClient
                 hud.TargetHealthFraction = 0f;
                 var wantsMana = (known.Weenie.UiEffects?.HasFlag(UiEffects.Magical) ?? false)
                     || (known.Weenie.Type & ItemType.ManaStone) != 0;
-                if (wantsMana && (IsObjectOwnedByPlayer(objectId) || options.Features.QueryItemManaOnOverworldSelect))
+                if (wantsMana && IsObjectOwnedByPlayer(objectId))
                     client.Session.SendAction(new GameActionQueryItemMana(objectId));
             }
         }

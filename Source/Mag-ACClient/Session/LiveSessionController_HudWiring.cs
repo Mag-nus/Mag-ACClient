@@ -37,7 +37,7 @@ namespace Mag_ACClient
     {
         private HudController CreateHudController(string characterName)
         {
-            var controller = new HudController(loadRetailLayouts: true, flags: options.Features)
+            var controller = new HudController(loadRetailLayouts: true)
             {
                 CharacterName = characterName,
                 LocalEchoSubmittedChat = false,
@@ -627,7 +627,7 @@ namespace Mag_ACClient
 
         private void SyncHudState(GameWindowContext ctx, KnownObject[] allObjects, KnownObject player, double now)
         {
-            var vitals = ComputeVitals(client.Character, options.Features.ShowHungerTicks);
+            var vitals = ComputeVitals(client.Character);
             hud.Vitals = vitals;
             var playerOrigin = playerBodyInitialized ? playerBody.WorldOrigin : (player != null && player.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(player.Position) : Vector3.Zero);
             hud.CoordinatesText = FormatCoordinatesCached(playerOrigin);
@@ -802,7 +802,7 @@ namespace Mag_ACClient
                 var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
                 var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
                 var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-                var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs, options.Features.EncumbranceStrengthBonus);
+                var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
                 var burdenPct = capacity > 0f ? Math.Clamp((int)MathF.Floor(encumbrance * 100f / capacity), 0, 300) : 0;
                 hud.BurdenPercent = burdenPct;
                 // Retail CPlayerSystem::OnLoadChanged emits encumbrance warnings when crossing 100% / 200% thresholds.
@@ -936,7 +936,7 @@ namespace Mag_ACClient
             var strength = GetEffectiveAttribute(client.Character, PropertyAttribute.Strength, 100);
             var encumbrance = client.Character.GetInt(PropertyInt.EncumbranceVal) ?? 0;
             var encumberAugs = (uint)Math.Max(0, client.Character.GetInt(PropertyInt.AugmentationIncreasedCarryingCapacity) ?? 0);
-            var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs, options.Features.EncumbranceStrengthBonus);
+            var capacity = MovementRules.GetBurdenCapacity((uint)Math.Max(0, strength), encumberAugs);
             var burdenLoad = capacity > 0f ? encumbrance / capacity : 0f;
             var runByDefault = client.Character.HasOption(CharacterOptions1.ToggleRun);
             ctx.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
@@ -989,7 +989,7 @@ namespace Mag_ACClient
         {
             var worldName = client?.Session.Server?.Name;
             if (string.IsNullOrWhiteSpace(worldName))
-                worldName = options.Features.ClientVersionString == "c119" ? "CustomDM" : "Dereth";
+                worldName = "Dereth";
             var safeWorld = SanitizeFilenameToken(worldName);
             var safeChar = SanitizeFilenameToken(string.IsNullOrWhiteSpace(characterName) ? "Character" : characterName);
             var dir = Path.GetDirectoryName(options.PreferencesPath);

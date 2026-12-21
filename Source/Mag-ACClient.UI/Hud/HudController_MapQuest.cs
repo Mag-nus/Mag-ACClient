@@ -18,67 +18,6 @@ namespace Mag_ACClient.UI
             radarBlips.AddRange(blips);
         }
 
-        /// <summary>
-        /// Applies a CustomDM GameEvent 0x400 treasure map update when <see cref="ClientFeatureFlags.EnableTreasureMapTab"/> is set.
-        /// </summary>
-        public bool ApplyTreasureMapEvent(ReadOnlySpan<byte> payload)
-        {
-            if (!Flags.EnableTreasureMapTab)
-                return false;
-
-            TreasureMap = TreasureMapState.ParseGameEventPayload(payload);
-            SyncTreasureMapElements();
-            return true;
-        }
-
-        // CustomDM treasure-map-tab patch (0x80AD80): populates parchment, 4 map tiles, X mark, and caption from GameEvent 0x400.
-        private void SyncTreasureMapElements()
-        {
-            if (mapPanel == null)
-                return;
-
-            var page = mapPanel.FindById(TreasureTabPageId);
-            if (page == null)
-                return;
-            var parchment = page.FindById(TreasureParchmentId);
-            var emptyText = page.FindById(TreasureEmptyTextId);
-            if (!Flags.EnableTreasureMapTab || !TreasureMap.HasMap)
-            {
-                if (parchment != null)
-                    parchment.Visible = false;
-                if (emptyText != null)
-                    emptyText.Visible = true;
-                return;
-            }
-
-            if (parchment != null)
-                parchment.Visible = true;
-            if (emptyText != null)
-                emptyText.Visible = false;
-
-            for (var i = 0; i < 4; i++)
-            {
-                var tileEl = page.FindById(TreasureFirstTileId + (uint)i);
-                if (tileEl == null || i >= TreasureMap.TileTextureIds.Length)
-                    continue;
-
-                tileEl.ImageTextureId = TreasureMap.TileTextureIds[i];
-                tileEl.AuthoredX = (i & 1) * TreasureMapState.TileSize + TreasureMap.TilesX;
-                tileEl.AuthoredY = (i >> 1) * TreasureMapState.TileSize + TreasureMap.TilesY;
-            }
-
-            var mark = page.FindById(TreasureMarkId);
-            if (mark != null)
-            {
-                mark.AuthoredX = TreasureMap.MarkX;
-                mark.AuthoredY = TreasureMap.MarkY;
-            }
-
-            var caption = page.FindById(TreasureCaptionId);
-            if (caption != null)
-                caption.Text = TreasureMap.Name;
-        }
-
         private bool TryFindRadarBlipAt(int x, int y, out uint objectId, out string name)
         {
             objectId = 0;

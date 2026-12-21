@@ -418,11 +418,7 @@ namespace Mag_ACClient
                                 if (data.Length >= 16)
                                 {
                                     var customEventId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12));
-                                    var payload = data.Slice(16);
-                                    if (!ModManager.DispatchCustomGameEvent(customEventId, payload, hud, client)
-                                        && data.Length > 16
-                                        && customEventId == TreasureMapState.GameEventId)
-                                        hud?.ApplyTreasureMapEvent(payload);
+                                    ModManager.DispatchCustomGameEvent(customEventId, data.Slice(16), hud, client);
                                 }
                                 break;
                         }

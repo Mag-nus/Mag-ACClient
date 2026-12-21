@@ -96,29 +96,22 @@ namespace Mag_ACClient.UI
 
 
     /// <summary>
-    /// Equipment-slot validation helpers enforcing retail blocks vs CustomDM interface flags.
+    /// Equipment-slot validation helpers enforcing retail rules.
     /// </summary>
     public static class PaperdollRules
     {
-        public static bool CanEquipShield(bool wieldingTwoHandedOrMissile, ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            return !wieldingTwoHandedOrMissile || flags.AllowShieldWithAnyWeapon;
-        }
+        public static bool CanEquipShield(bool wieldingTwoHandedOrMissile) =>
+            !wieldingTwoHandedOrMissile;
 
-        public static bool CanAutoWieldTrinket(bool trinketAlreadyEquipped, ClientFeatureFlags flags = null)
-        {
-            flags ??= ClientFeatureFlags.CreateRetail();
-            return !trinketAlreadyEquipped || flags.AllowTrinketSwitching;
-        }
+        public static bool CanAutoWieldTrinket(bool trinketAlreadyEquipped) =>
+            !trinketAlreadyEquipped;
 
-        public static List<uint> ResolveSpellComponents(uint spellId, string accountName, ClientFeatureFlags flags = null)
+        public static List<uint> ResolveSpellComponents(uint spellId, string accountName)
         {
-            flags ??= ClientFeatureFlags.CreateRetail();
             if (DatManager.PortalDat?.SpellTable == null)
                 return new List<uint>();
 
-            return SpellFormulaResolver.Resolve(DatManager.PortalDat.SpellTable, spellId, accountName, flags.EnableSpellFormulaV4);
+            return SpellFormulaResolver.Resolve(DatManager.PortalDat.SpellTable, spellId, accountName);
         }
     }
 }

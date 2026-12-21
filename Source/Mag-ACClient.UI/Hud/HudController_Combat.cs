@@ -187,39 +187,6 @@ namespace Mag_ACClient.UI
             }
         }
 
-        // CustomDM hunger-ticks patch (0x80AC80): moves element 0x10000700 along each vital meter to clamp(pool/1000) * (meterW - tickW).
-        private void SyncHungerTickElement(UiElement meter, float foodPool)
-        {
-            if (meter == null)
-                return;
-
-            var tick = meter.FindById(HungerTickElementId);
-            if (tick == null)
-                return;
-
-            if (!Flags.ShowHungerTicks || foodPool <= 0f)
-            {
-                tick.Visible = false;
-                return;
-            }
-
-            var frac = Math.Clamp(foodPool / 1000f, 0f, 1f);
-            var span = Math.Max(0, meter.AuthoredWidth - tick.AuthoredWidth);
-            tick.AuthoredX = (int)MathF.Floor(span * frac);
-            tick.AuthoredY = 0;
-            tick.Visible = true;
-        }
-
-        private void DrawFallbackHungerTick(UiElement meter, float foodPool, UiDrawList list, UiRect clip)
-        {
-            if (!Flags.ShowHungerTicks || foodPool <= 0f || meter.FindById(HungerTickElementId) != null)
-                return;
-
-            var frac = Math.Clamp(foodPool / 1000f, 0f, 1f);
-            var x = meter.Bounds.X + (int)MathF.Floor(Math.Max(0, meter.Bounds.Width - 2) * frac);
-            list.AddSolid(new UiRect(x, meter.Bounds.Y, 2, meter.Bounds.Height), new UiColor(255, 225, 110, 235), clip);
-        }
-
         private void UpdateDesiredPowerFromSliderX(int x)
         {
             if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)
