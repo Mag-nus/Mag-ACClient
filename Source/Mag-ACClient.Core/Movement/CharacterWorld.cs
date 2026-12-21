@@ -5,7 +5,6 @@ using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
-using ACE.DatLoader.FileTypes;
 using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages;
@@ -39,7 +38,7 @@ namespace Mag_ACClient.Core.Movement
         private const int LandblocksInView = 2;
 
         // How many landblocks are kept before those out of view are dropped.
-        // Scenery at the edge of a landblock reaches into the next, and is lost there when that one is dropped and read again, so they aren't dropped eagerly.
+        // A character that turns back would have them read again, so they aren't dropped eagerly.
         private const int MostLandblocks = 49;
 
         private readonly IActionQueue session;
@@ -111,6 +110,18 @@ namespace Mag_ACClient.Core.Movement
             }
         }
 
+        /// <summary>
+        /// How many landblocks the world holds.
+        /// </summary>
+        public int LandblockCount
+        {
+            get
+            {
+                lock (gate)
+                    return landblocks.Count;
+            }
+        }
+
         private double Now => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
 
         public void EnterWorld(uint newCharacterId)
@@ -120,7 +131,12 @@ namespace Mag_ACClient.Core.Movement
                 Clear();
 
                 characterId = newCharacterId;
-                world = new PhysicsWorld(physics.Data, PhysicsRole.Client) { CurrentTime = Now, LandblockSource = GetLandblock };
+                world = new PhysicsWorld(physics.Data, PhysicsRole.Client)
+                {
+                    CurrentTime = Now,
+                    LandblockSource = GetLandblock,
+                    HeldLandblockSource = FindLandblock,
+                };
                 abilities = new CharacterAbilities(character, physics.Skills);
                 commands = new CharacterCommands(world, session, character, Combat);
             }
@@ -245,7 +261,7 @@ namespace Mag_ACClient.Core.Movement
                     return null;
 
                 // Only the ground is wanted, so this one is made without its buildings and objects, and isn't kept.
-                return TerrainPatch.From(new Landblock(world, physics.Data.CellDat.ReadFromDat<CellLandblock>(landblockId)));
+                return TerrainPatch.From(world.CreateLandblock(landblockId));
             }
         }
 
@@ -297,6 +313,7 @@ namespace Mag_ACClient.Core.Movement
                     commands.SetHoldRun(commands.HoldRun);
                 }
 
+                // retail: SmartBox::UseTime gives the interpreter its turn in every frame, whether or not the objects moved on in it.
                 commands.UseTime();
                 ReportPlace();
 
@@ -512,8 +529,9 @@ namespace Mag_ACClient.Core.Movement
             if (description.SetupId is not uint setupId || setupId == 0)
                 return null;
 
+            // Null for a model the dat doesn't have, which a server with content of its own can name.
             var body = PhysicsObj.MakeObject(world, setupId, created.ObjectId, dynamic: true);
-            if (body.PartArray == null)
+            if (body == null)
                 return null;
 
             var weenie = created.ObjectId == characterId
@@ -877,13 +895,28 @@ namespace Mag_ACClient.Core.Movement
             if (gone == null)
                 return;
 
+            // retail: CLandBlock::release_all
+            // The objects around a landblock that reach into its cells let go of them first, and its own objects of the cells around it.
+            // Otherwise the two sides would stay in each other's cells, and the objects of a landblock that is read again would be there twice.
             foreach (var landblockId in gone)
+            {
+                landblocks[landblockId].ReleaseShadowObjs();
                 landblocks.Remove(landblockId);
+            }
         }
 
         private bool HasLand(uint cell)
         {
             return landblocks.ContainsKey(cell | 0xFFFF);
+        }
+
+        /// <summary>
+        /// A landblock that the world holds already, or null. Nothing is read.
+        /// The physics asks this for the landblocks around one, so that what stands at an edge is in the cells on both sides of it.
+        /// </summary>
+        private Landblock FindLandblock(uint landblockId)
+        {
+            return landblocks.GetValueOrDefault(landblockId);
         }
 
         /// <summary>

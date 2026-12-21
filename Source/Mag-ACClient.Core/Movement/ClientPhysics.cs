@@ -99,6 +99,10 @@ namespace Mag_ACClient.Core.Movement
             // The dat files' text is in Windows' western code page, which .NET has only once it is asked for.
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
+            // Opened one by one and not with DatManager.Initialize: nothing the clients read goes through DatManager.PortalDat, and the library's
+            // README lists what does.
+            // Initialize adds the retired weapon skills to the skill table, which character creation would then offer.
+            // It also opens the language and high-resolution files, and logs a missing file where this throws.
             var portal = new PortalDatDatabase(Path.Combine(folder, PortalFileName), keepOpen: true);
             var cell = new CellDatDatabase(Path.Combine(folder, CellFileName), keepOpen: true);
 

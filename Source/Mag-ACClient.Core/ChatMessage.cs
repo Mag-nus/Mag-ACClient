@@ -142,6 +142,21 @@ namespace Mag_ACClient.Core
 
                     break;
 
+                // The last retail client (11.6096) takes these two as messages of their own as well as game events.
+                // Each has the one string of the kind without "EoR", and is shown as that kind is.
+                // retail: UIQueueManager::ProcessNetBlobData
+                case GameMessageOpcode.CommunicationTransientStringEoR:
+                    if (message.TryReadFieldsAs(out GameEventCommunicationTransientString laterTransient))
+                        chat = new ChatMessage { Kind = ChatKind.Transient, Text = laterTransient.Text };
+
+                    break;
+
+                case GameMessageOpcode.PopupStringEoR:
+                    if (message.TryReadFieldsAs(out GameEventPopupString laterPopup))
+                        chat = new ChatMessage { Kind = ChatKind.Popup, Text = laterPopup.Text };
+
+                    break;
+
                 case GameMessageOpcode.GameEvent:
                     chat = ReadEvent(message);
                     break;
@@ -182,6 +197,15 @@ namespace Mag_ACClient.Core
 
                 case GameEventType.PopupString:
                     return message.TryReadEvent(out GameEventPopupString popup) ? new ChatMessage { Kind = ChatKind.Popup, Text = popup.Text } : null;
+
+                case GameEventType.CommunicationTransientStringEoR:
+                    if (!message.TryReadEventFieldsAs(out GameEventCommunicationTransientString laterTransient))
+                        return null;
+
+                    return new ChatMessage { Kind = ChatKind.Transient, Text = laterTransient.Text };
+
+                case GameEventType.PopupStringEoR:
+                    return message.TryReadEventFieldsAs(out GameEventPopupString laterPopup) ? new ChatMessage { Kind = ChatKind.Popup, Text = laterPopup.Text } : null;
 
                 case GameEventType.WeenieError:
                     return message.TryReadEvent(out GameEventWeenieError error) ? FromError(new ErrorNotice(error.Error, 0, null)) : null;

@@ -88,6 +88,30 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual("Black Spear of Mukkir Strength", error.Text);
         }
 
+        /// <summary>
+        /// The retail messages of the two older kinds, with the numbers of the two that the last retail client added. No capture has one.
+        /// </summary>
+        [TestMethod]
+        public void TheTwoKindsOfTheLastRetailClient_ReadAsTheKindsBeforeThem()
+        {
+            const string Busy = "0500427573792E00";
+            const string Welcome = "1A0057656C636F6D6520746F2041736865726F6E92732043616C6C21";
+
+            foreach (var header in new[] { "B0F70000" + "06D51850" + "6A000000", "" })
+            {
+                var transient = Read(GameMessageGroup.UIQueue, header + "17030000" + Busy);
+                Assert.AreEqual(ChatKind.Transient, transient.Kind);
+                Assert.AreEqual("Busy.", transient.Text);
+
+                var popup = Read(GameMessageGroup.UIQueue, header + "18030000" + Welcome);
+                Assert.AreEqual(ChatKind.Popup, popup.Kind);
+                Assert.AreEqual("Welcome to Asheron\u2019s Call!", popup.Text);
+
+                // Cut short, it is no text at all.
+                Assert.IsFalse(ChatMessage.TryRead(new InboundMessage(GameMessageGroup.UIQueue, Convert.FromHexString(header + "17030000" + "0500")), out _));
+            }
+        }
+
         [TestMethod]
         public void OtherMessages_ArentChat()
         {

@@ -39,6 +39,7 @@ So shared code can't use Windows-only APIs such as `System.Drawing` (see [Platfo
 | `scripts/loadtest.lua` | The load test's script: sets a character up, sends it to the hunting ground and fights what comes near. It loads `scripts/macros/AutoRecharge.lua`. |
 | `Source/ACE.Common/` | From ACE: ISAAC and Hash32 for packet checksums, logging, shared helpers |
 | `Source/ACE.DatLoader/` | From ACE: reads `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat` |
+| `Source/ACE.DatLoader.Tests/` | From ACE: tests for it. It is in none of the solutions. |
 | `Source/ACE.Entity/` | From ACE: game enums, positions, object appearance (`ObjDesc`) and other shared types |
 | `Source/ACE.Networking/` | From ACE: the network protocol, for a client and a server, with a definition for each message |
 | `Source/ACE.Networking.Tests/` | From ACE: tests for it, including runs over retail packet captures |

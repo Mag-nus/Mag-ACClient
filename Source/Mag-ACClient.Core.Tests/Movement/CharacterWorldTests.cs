@@ -307,6 +307,41 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void AnObjectWhoseModelTheDatLacks_IsLeftOut()
+        {
+            const uint NoSuchModel = 0x0200FFFF;
+            Assert.IsFalse(DatFiles.Physics.Data.PortalDat.AllFiles.ContainsKey(NoSuchModel));
+
+            Create(Other, start with { Frame = new WorldFrame(new Vector3(90, 7, 94.005f), Quaternion.Identity) }, setup: NoSuchModel);
+
+            Assert.AreEqual(1, world.ObjectCount);
+            Assert.IsNull(world.PositionOf(Other));
+        }
+
+        [TestMethod]
+        public void TheLandTheCharacterLeavesBehind_IsDropped_AndReadAgainWhenItComesBack()
+        {
+            // A row of landblocks to the west of Holtburg, one after the other, so that each stands at the edge of the one before.
+            const int First = 0x70;
+            const int Count = 55;
+
+            for (var i = 0; i < Count; i++)
+                TeleportTo((uint)(First + i) << 8 | 0xB4, (ushort)(i + 2));
+
+            Assert.IsTrue(world.LandblockCount > Count, $"{world.LandblockCount} landblocks are held.");
+
+            // The next sweep finds more than the world keeps, and drops all but the ones around the character.
+            clock.Advance(6);
+            Assert.IsTrue(world.LandblockCount <= 5, $"{world.LandblockCount} landblocks are held.");
+
+            var held = world.LandblockCount;
+            TeleportTo(First << 8 | 0xB4, Count + 2);
+
+            Assert.AreEqual(held + 1, world.LandblockCount);
+            Assert.AreEqual((uint)First << 8 | 0xB4, motion.Position.Value.Landblock);
+        }
+
+        [TestMethod]
         public void ACreatureThatTurnsAndSidestepsAtOnce_DoesntEndTheProcess()
         {
             // In these tables each of the two motions starts the other again, without end.
@@ -358,7 +393,20 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => standing.Start(MotionCommand.Dead));
         }
 
-        private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions)
+        /// <summary>
+        /// Has the server put the character in the middle of a landblock, just above its ground.
+        /// </summary>
+        /// <param name="landblock">The landblock's number, with its place from the west in the high byte.</param>
+        private void TeleportTo(uint landblock, ushort sequence)
+        {
+            // The square that is fifth from the west and from the south, which is cell 0x25.
+            var place = new WorldPosition(landblock << 16 | 0x25, new Vector3(108, 108, DatFiles.HighestGroundIn(landblock, 4, 4) + 0.005f), Quaternion.Identity);
+
+            Assert.IsTrue(Send(new GameMessageUpdatePosition(Character, place, null, null, true, 1, sequence, sequence, ForcePositionSequence: 1)));
+            clock.Advance(0.05);
+        }
+
+        private void Create(uint id, WorldPosition? place, ushort position = 1, ushort instance = 1, uint holder = 0, uint motions = HumanMotions, uint setup = Human)
         {
             Send(new GameMessageObjectCreate
             {
@@ -366,7 +414,7 @@ namespace Mag_ACClient.Core.Tests.Movement
                 Physics = new PhysicsDescription
                 {
                     State = Solid,
-                    SetupId = Human,
+                    SetupId = setup,
                     MotionTableId = motions,
                     Position = place,
                     Movement = new MovementData { CurrentStyle = MotionStance.NonCombat },
