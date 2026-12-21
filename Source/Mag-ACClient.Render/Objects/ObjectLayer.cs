@@ -151,7 +151,24 @@ void main()
             public int Version;
             public bool IsLocalPlayer;
             public AnimatedPartEntry[] Parts;
+            public int NextPrewarmPart;
+            public bool Prewarmed;
+            public bool BandsPrewarmed;
         }
+
+        private static readonly IComparer<Draw> OpaqueDrawStateComparer = Comparer<Draw>.Create((a, b) =>
+        {
+            var cmp = a.Texture.CompareTo(b.Texture);
+            if (cmp != 0)
+                return cmp;
+            cmp = a.BaseAlphaTest.CompareTo(b.BaseAlphaTest);
+            if (cmp != 0)
+                return cmp;
+            cmp = a.UseDetail.CompareTo(b.UseDetail);
+            if (cmp != 0)
+                return cmp;
+            return a.Tiled.CompareTo(b.Tiled);
+        });
 
         private sealed class BlockBucket
         {
@@ -297,6 +314,8 @@ void main()
         private readonly Dictionary<(int X, int Y), BlockBucket> blockBuckets = new Dictionary<(int X, int Y), BlockBucket>();
         private readonly List<AnimatedObject> animatedObjects = new List<AnimatedObject>();
         private readonly List<AnimatedObject> staticAnimatedObjects = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> indoorStaticAnimScratch = new List<AnimatedObject>();
+        private readonly List<AnimatedObject> indoorLiveAnimScratch = new List<AnimatedObject>();
         private AnimatedObject portalTunnelObject;
         private AnimatedObject previewCharacterObject;
         private AnimatedObject previewBackgroundObject;
@@ -336,24 +355,72 @@ void main()
         private int viewerIndoorBlockY;
         private readonly List<uint> shadowCellScratch = new List<uint>();
 
-        /// <summary>
-        /// True while any currently tracked animated object lacks an up-to-date GPU mesh/texture entry.
-        /// </summary>
-        public bool HasPendingAnimatedPrewarm
-        {
-            get
-            {
-                if (animatedBuilder == null || animatedObjects.Count == 0)
-                    return false;
+        private const float PrewarmBandRadiusSq = 64f * 64f;
 
-                for (var i = 0; i < animatedObjects.Count; i++)
-                {
-                    var obj = animatedObjects[i];
-                    if (!animatedCache.TryGetValue(obj, out var entry) || entry.Version != obj.AppearanceVersion || entry.IsLocalPlayer != obj.IsLocalPlayer)
-                        return true;
-                }
+        public bool HasPendingAnimatedPrewarm(int centerBlockX, int centerBlockY, Vector3 viewerWorldOrigin, bool indoorOnly)
+        {
+            if (animatedBuilder == null)
                 return false;
+
+            for (var i = 0; i < animatedObjects.Count; i++)
+            {
+                var obj = animatedObjects[i];
+                if (IsPrewarmCandidate(obj, centerBlockX, centerBlockY, viewerWorldOrigin, indoorOnly, out var prewarmBands) && HasPendingAnimatedTreePrewarm(obj, prewarmBands))
+                    return true;
             }
+            for (var i = 0; i < staticAnimatedObjects.Count; i++)
+            {
+                var obj = staticAnimatedObjects[i];
+                if (IsPrewarmCandidate(obj, centerBlockX, centerBlockY, viewerWorldOrigin, indoorOnly, out var prewarmBands) && HasPendingAnimatedTreePrewarm(obj, prewarmBands))
+                    return true;
+            }
+            return false;
+        }
+
+        private bool HasPendingAnimatedTreePrewarm(AnimatedObject obj, bool requirePrimaryBands)
+        {
+            if (obj == null)
+                return false;
+
+            if (!animatedCache.TryGetValue(obj, out var entry) || !entry.Prewarmed || (requirePrimaryBands && !entry.BandsPrewarmed) || entry.Version != obj.AppearanceVersion || entry.IsLocalPlayer != obj.IsLocalPlayer)
+                return true;
+
+            for (var i = 0; i < obj.Children.Count; i++)
+                if (HasPendingAnimatedTreePrewarm(obj.Children[i].Child, requirePrimaryBands))
+                    return true;
+            return false;
+        }
+
+        private bool IsPrewarmCandidate(AnimatedObject obj, int centerBlockX, int centerBlockY, Vector3 viewerWorldOrigin, bool indoorOnly, out bool prewarmPrimaryBands)
+        {
+            prewarmPrimaryBands = false;
+            if (obj == null || obj.Hidden)
+                return false;
+            if (obj.IsLocalPlayer)
+            {
+                prewarmPrimaryBands = true;
+                return true;
+            }
+
+            if (indoorOnly)
+            {
+                var inScene = obj.Indoor && (obj.CellId == 0 || (activeViewerIndoorScene != null && activeViewerIndoorScene.Cells.ContainsKey(obj.CellId)));
+                prewarmPrimaryBands = inScene;
+                return inScene;
+            }
+
+            if (centerBlockX == int.MinValue)
+                return true;
+
+            var dx = obj.WorldOrigin.X - viewerWorldOrigin.X;
+            var dy = obj.WorldOrigin.Y - viewerWorldOrigin.Y;
+            if (dx * dx + dy * dy <= PrewarmBandRadiusSq)
+            {
+                prewarmPrimaryBands = true;
+                return true;
+            }
+
+            return false;
         }
 
         private (uint Vao, uint Vbo, int Count) UploadPortalPolygon(Vector3[] vertices)
@@ -804,77 +871,81 @@ void main()
 
             // Retail outdoors uses sun + ambient only (zero outdoor point lights); indoors shares an 8-light D3DLIGHT_POINT budget (dynamic lights first, then nearest static PVS lights for unbaked meshes).
             if (!skyPass && (indoorOnly || includeViewerLight || overrideLights != null))
+                UploadPointLights(shaderEye, indoorOnly, overrideLights, includeViewerLight, viewerLightOrigin, visibleCellFilter);
+            this.eye = shaderEye;
+        }
+
+        private void UploadPointLights(Vector3 shaderEye, bool indoorOnly, IReadOnlyList<PointLight> overrideLights, bool includeViewerLight, Vector3? viewerLightOrigin, Func<uint, bool> visibleCellFilter, List<AnimatedObject> indoorAnimSource = null)
+        {
+            activeLightBuffer.Clear();
+            if (indoorOnly || includeViewerLight)
             {
-                activeLightBuffer.Clear();
-                if (indoorOnly || includeViewerLight)
+                activeLightBuffer.Add(new PointLight
                 {
-                    activeLightBuffer.Add(new PointLight
-                    {
-                        Position = viewerLightOrigin ?? shaderEye,
-                        Color = Vector3.One,
-                        Intensity = ViewerLightIntensity,
-                        Falloff = ViewerLightFalloff
-                    });
+                    Position = viewerLightOrigin ?? shaderEye,
+                    Color = Vector3.One,
+                    Intensity = ViewerLightIntensity,
+                    Falloff = ViewerLightFalloff
+                });
 
-                    // Collect hardware dynamic point lights from live indoor animated objects and their held children (e.g. torches, glowing creatures/items).
-                    if (animatedObjects.Count > 0)
-                    {
-                        lightScratch.Clear();
-                        for (var i = 0; i < animatedObjects.Count; i++)
-                        {
-                            var obj = animatedObjects[i];
-                            if (!obj.Indoor || obj.Hidden)
-                                continue;
-                            if (visibleCellFilter != null && !visibleCellFilter(obj.CellId))
-                                continue;
-
-                            var rootRel = ResolveAnimatedOrigin(obj);
-                            CollectAnimatedDynamicLights(obj, rootRel, obj.WorldOrientation, shaderEye);
-                        }
-                        if (lightScratch.Count > 0)
-                        {
-                            lightScratch.Sort(LightDistAscComparer);
-                            var dynTake = Math.Min(MaxDynamicLights - activeLightBuffer.Count, lightScratch.Count);
-                            for (var i = 0; i < dynTake; i++)
-                                activeLightBuffer.Add(lightScratch[i].Light);
-                        }
-                    }
-                }
-
-                activeDynamicLightCount = activeLightBuffer.Count;
-
-                // Append nearest in-range static PVS lights into remaining hardware slots (up to 8 total) for unbaked indoor meshes.
-                var sourceLights = overrideLights ?? (indoorOnly ? pointLights : null);
-                var remaining = MaxShaderLights - activeDynamicLightCount;
-                if (remaining > 0 && sourceLights != null && sourceLights.Count > 0)
+                // Collect hardware dynamic point lights from live indoor animated objects and their held children (e.g. torches, glowing creatures/items).
+                var animList = indoorAnimSource ?? animatedObjects;
+                if (animList.Count > 0)
                 {
                     lightScratch.Clear();
-                    for (var i = 0; i < sourceLights.Count; i++)
+                    for (var i = 0; i < animList.Count; i++)
                     {
-                        var l = sourceLights[i];
-                        var relPos = cameraRelative ? renderOrigin.ToRelativeWorld(l.Position) : l.Position;
-                        var distSq = Vector3.DistanceSquared(relPos, shaderEye);
-                        var maxRange = l.Falloff * 1.5f + 32f;
-                        if (distSq <= maxRange * maxRange)
-                            lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
-                    }
-                    lightScratch.Sort(LightDistAscComparer);
-                    var take = Math.Min(remaining, lightScratch.Count);
-                    for (var i = 0; i < take; i++)
-                        activeLightBuffer.Add(lightScratch[i].Light);
-                }
+                        var obj = animList[i];
+                        if (!obj.Indoor || obj.Hidden)
+                            continue;
+                        if (visibleCellFilter != null && !visibleCellFilter(obj.CellId))
+                            continue;
 
-                activeTotalLightCount = activeLightBuffer.Count;
-                for (var i = 0; i < activeTotalLightCount; i++)
-                {
-                    var light = activeLightBuffer[i];
-                    gl.Uniform3(uLightPosLoc[i], light.Position.X, light.Position.Y, light.Position.Z);
-                    gl.Uniform3(uLightColorLoc[i], light.Color.X, light.Color.Y, light.Color.Z);
-                    gl.Uniform1(uLightIntensityLoc[i], light.Intensity);
-                    gl.Uniform1(uLightFalloffLoc[i], light.Falloff);
+                        var rootRel = ResolveAnimatedOrigin(obj);
+                        CollectAnimatedDynamicLights(obj, rootRel, obj.WorldOrientation, shaderEye);
+                    }
+                    if (lightScratch.Count > 0)
+                    {
+                        lightScratch.Sort(LightDistAscComparer);
+                        var dynTake = Math.Min(MaxDynamicLights - activeLightBuffer.Count, lightScratch.Count);
+                        for (var i = 0; i < dynTake; i++)
+                            activeLightBuffer.Add(lightScratch[i].Light);
+                    }
                 }
             }
-            this.eye = shaderEye;
+
+            activeDynamicLightCount = activeLightBuffer.Count;
+
+            // Append nearest in-range static PVS lights into remaining hardware slots (up to 8 total) for unbaked indoor meshes.
+            var sourceLights = overrideLights ?? (indoorOnly ? pointLights : null);
+            var remaining = MaxShaderLights - activeDynamicLightCount;
+            if (remaining > 0 && sourceLights != null && sourceLights.Count > 0)
+            {
+                lightScratch.Clear();
+                for (var i = 0; i < sourceLights.Count; i++)
+                {
+                    var l = sourceLights[i];
+                    var relPos = cameraRelative ? renderOrigin.ToRelativeWorld(l.Position) : l.Position;
+                    var distSq = Vector3.DistanceSquared(relPos, shaderEye);
+                    var maxRange = l.Falloff * 1.5f + 32f;
+                    if (distSq <= maxRange * maxRange)
+                        lightScratch.Add((new PointLight { Position = relPos, Color = l.Color, Intensity = l.Intensity, Falloff = l.Falloff }, distSq));
+                }
+                lightScratch.Sort(LightDistAscComparer);
+                var take = Math.Min(remaining, lightScratch.Count);
+                for (var i = 0; i < take; i++)
+                    activeLightBuffer.Add(lightScratch[i].Light);
+            }
+
+            activeTotalLightCount = activeLightBuffer.Count;
+            for (var i = 0; i < activeTotalLightCount; i++)
+            {
+                var light = activeLightBuffer[i];
+                gl.Uniform3(uLightPosLoc[i], light.Position.X, light.Position.Y, light.Position.Z);
+                gl.Uniform3(uLightColorLoc[i], light.Color.X, light.Color.Y, light.Color.Z);
+                gl.Uniform1(uLightIntensityLoc[i], light.Intensity);
+                gl.Uniform1(uLightFalloffLoc[i], light.Falloff);
+            }
         }
 
         private bool skyMode;
@@ -1120,6 +1191,7 @@ void main()
 
         public void Dispose()
         {
+            CancelPendingBlockUpload();
             CommitBlockChanges();
             ClearUploadedIndoorCells();
             foreach (var block in uploadedBlockBuildings.Values)

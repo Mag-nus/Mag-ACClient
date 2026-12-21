@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 
 using Mag_ACClient.Assets;
@@ -8,6 +9,284 @@ namespace Mag_ACClient.Render
 {
     public sealed unsafe partial class ObjectLayer
     {
+        private sealed class PendingBlockUpload
+        {
+            public BuiltObjectBlock Payload;
+            public Func<uint, List<ObjectDraw>> BuildGfx;
+            public readonly BlockBucket Bucket = new BlockBucket();
+            public Vector3 Min = new Vector3(float.MaxValue);
+            public Vector3 Max = new Vector3(float.MinValue);
+            public bool HasVerts;
+            public int Stage;
+            public int DrawIndex;
+            public int DynIndex;
+            public int DynBandIndex;
+            public UploadedBlockBuildings Buildings;
+            public List<(uint CellId, IndoorCellData Cell)> CellEntries;
+            public int CellIndex;
+            public UploadedIndoorCell InProgressCell;
+            public int CellDrawIndex;
+        }
+
+        private PendingBlockUpload pendingBlockUpload;
+
+        public bool HasPendingBlockUpload => pendingBlockUpload != null;
+        public (int X, int Y)? PendingBlockUploadKey => pendingBlockUpload != null ? (pendingBlockUpload.Payload.BlockX, pendingBlockUpload.Payload.BlockY) : null;
+
+        /// <summary>
+        /// Starts an incremental, time-budgeted GPU upload for one landblock's static objects and building interiors.
+        /// </summary>
+        public void BeginBlockUpload(BuiltObjectBlock payload, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            CancelPendingBlockUpload();
+            if (payload == null)
+                return;
+
+            var pending = new PendingBlockUpload
+            {
+                Payload = payload,
+                BuildGfx = buildGfx
+            };
+            if (payload.Buildings != null && payload.Buildings.Portals.Count > 0 && payload.Buildings.Cells.Count > 0)
+            {
+                pending.Buildings = new UploadedBlockBuildings { Scene = payload.Buildings };
+                pending.CellEntries = new List<(uint, IndoorCellData)>(payload.Buildings.Cells.Count);
+                foreach (var (cellId, cell) in payload.Buildings.Cells)
+                    pending.CellEntries.Add((cellId, cell));
+            }
+            pendingBlockUpload = pending;
+        }
+
+        /// <summary>
+        /// Cancels any in-progress incremental block upload and frees its partially uploaded GPU buffers.
+        /// </summary>
+        public void CancelPendingBlockUpload()
+        {
+            var pending = pendingBlockUpload;
+            if (pending == null)
+                return;
+
+            pendingBlockUpload = null;
+            DeleteDraws(pending.Bucket.Draws);
+            if (pending.InProgressCell != null)
+                DeleteDraws(pending.InProgressCell.Draws);
+            if (pending.Buildings != null)
+                DeleteBlockBuildings(pending.Buildings);
+        }
+
+        /// <summary>
+        /// Advances the active incremental block upload within <paramref name="budgetMs"/>, publishing the block atomically when complete.
+        /// </summary>
+        public bool StepBlockUpload(Stopwatch sw, double budgetMs, out BuiltObjectBlock completed)
+        {
+            completed = null;
+            var pending = pendingBlockUpload;
+            if (pending == null)
+                return false;
+
+            var payload = pending.Payload;
+
+            // Stage 0: static outdoor draws.
+            if (pending.Stage == 0)
+            {
+                var drawsList = payload.Draws;
+                if (drawsList != null)
+                {
+                    while (pending.DrawIndex < drawsList.Count)
+                    {
+                        var d = drawsList[pending.DrawIndex++];
+                        var created = CreateDraw(d, null);
+                        if (created != null)
+                        {
+                            pending.Bucket.Draws.Add(created);
+                            (created.BaseDepthWrite ? pending.Bucket.OpaqueDraws : pending.Bucket.TranslucentDraws).Add(created);
+                            for (var i = 0; i < d.Vertices.Length; i += ObjectDraw.FloatsPerVertex)
+                            {
+                                var v = new Vector3(d.Vertices[i], d.Vertices[i + 1], d.Vertices[i + 2]);
+                                pending.Min = Vector3.Min(pending.Min, v);
+                                pending.Max = Vector3.Max(pending.Max, v);
+                                pending.HasVerts = true;
+                            }
+                        }
+
+                        if (sw.Elapsed.TotalMilliseconds >= budgetMs)
+                            return false;
+                    }
+                }
+
+                if (pending.HasVerts)
+                {
+                    pending.Bucket.Min = pending.Min;
+                    pending.Bucket.Max = pending.Max;
+                }
+                pending.Bucket.OpaqueDraws.Sort(OpaqueDrawStateComparer);
+                if (payload.Lights != null)
+                    pending.Bucket.Lights.AddRange(payload.Lights);
+                pending.Stage = 1;
+            }
+
+            // Stage 1: dynamic objects and shared GfxObj meshes.
+            if (pending.Stage == 1)
+            {
+                var dynList = payload.DynamicObjects;
+                if (dynList != null)
+                {
+                    while (pending.DynIndex < dynList.Count)
+                    {
+                        var obj = dynList[pending.DynIndex];
+                        if (pending.DynBandIndex == 0)
+                            pending.Bucket.DynamicObjects.Add(obj);
+
+                        while (pending.DynBandIndex < obj.Bands.Length)
+                        {
+                            var gfxId = obj.Bands[pending.DynBandIndex++].GfxId;
+                            if (gfxId != 0 && !sharedGfxDraws.ContainsKey(gfxId))
+                            {
+                                RegisterSharedGfxBand(gfxId, pending.BuildGfx);
+                                if (sw.Elapsed.TotalMilliseconds >= budgetMs)
+                                    return false;
+                            }
+                        }
+
+                        pending.DynIndex++;
+                        pending.DynBandIndex = 0;
+                    }
+                }
+                pending.Stage = 2;
+            }
+
+            // Stage 2: outdoor building interior cells (reusing already-resident GPU cells instantly).
+            if (pending.Stage == 2)
+            {
+                if (pending.CellEntries != null)
+                {
+                    while (pending.CellIndex < pending.CellEntries.Count)
+                    {
+                        var (cellId, cellData) = pending.CellEntries[pending.CellIndex];
+                        if (pending.InProgressCell == null && indoorCellCache.TryGetValue(cellId, out var cached))
+                        {
+                            cached.RefCount++;
+                            pending.Buildings.Cells[cellId] = cached;
+                            pending.CellIndex++;
+                            continue;
+                        }
+
+                        var uploadedCell = pending.InProgressCell ??= new UploadedIndoorCell { RefCount = 1 };
+                        while (pending.CellDrawIndex < cellData.Draws.Count)
+                        {
+                            var created = CreateDraw(cellData.Draws[pending.CellDrawIndex++], null);
+                            if (created != null)
+                            {
+                                uploadedCell.Draws.Add(created);
+                                (created.BaseDepthWrite ? uploadedCell.OpaqueDraws : uploadedCell.TranslucentDraws).Add(created);
+                            }
+
+                            if (sw.Elapsed.TotalMilliseconds >= budgetMs)
+                                return false;
+                        }
+
+                        uploadedCell.OpaqueDraws.Sort(OpaqueDrawStateComparer);
+                        foreach (var dynObj in cellData.DynamicObjects)
+                        {
+                            uploadedCell.DynamicObjects.Add(dynObj);
+                            RegisterSharedGfx(dynObj, pending.BuildGfx);
+                        }
+                        uploadedCell.Lights.AddRange(cellData.Lights);
+                        indoorCellCache[cellId] = uploadedCell;
+                        pending.Buildings.Cells[cellId] = uploadedCell;
+                        pending.InProgressCell = null;
+                        pending.CellDrawIndex = 0;
+                        pending.CellIndex++;
+
+                        if (sw.Elapsed.TotalMilliseconds >= budgetMs)
+                            return false;
+                    }
+                }
+                pending.Stage = 3;
+            }
+
+            // Stage 3: doorway portals and atomic commit into active scene dictionaries.
+            var key = (payload.BlockX, payload.BlockY);
+            if (blockBuckets.Remove(key, out var oldBucket))
+                DeleteDraws(oldBucket.Draws);
+            blockBuckets[key] = pending.Bucket;
+            blockListsDirty = true;
+
+            uploadedBlockBuildings.Remove(key, out var oldBuildings);
+            if (pending.Buildings != null)
+            {
+                BuildOutdoorBuildingPortals(pending.Buildings);
+                if (oldBuildings != null)
+                    DeleteBlockBuildings(oldBuildings);
+
+                if (pending.Buildings.Portals.Count > 0)
+                    uploadedBlockBuildings[key] = pending.Buildings;
+                else
+                    DeleteBlockBuildings(pending.Buildings);
+                RebuildOutdoorBuildingCellIds();
+            }
+            else if (oldBuildings != null)
+            {
+                DeleteBlockBuildings(oldBuildings);
+                RebuildOutdoorBuildingCellIds();
+            }
+
+            pendingBlockUpload = null;
+            completed = payload;
+            return true;
+        }
+
+        private void BuildOutdoorBuildingPortals(UploadedBlockBuildings uploaded)
+        {
+            var scene = uploaded.Scene;
+            var buildingQueue = new Queue<uint>();
+            foreach (var portal in scene.Portals)
+            {
+                if (!uploaded.BuildingCells.TryGetValue(portal.BuildingIndex, out var cellSet))
+                {
+                    cellSet = new HashSet<uint>();
+                    uploaded.BuildingCells[portal.BuildingIndex] = cellSet;
+                }
+                if (uploaded.Cells.ContainsKey(portal.OtherCellId) && cellSet.Add(portal.OtherCellId))
+                    buildingQueue.Enqueue(portal.OtherCellId);
+                if (portal.StabCells != null)
+                    foreach (var stabId in portal.StabCells)
+                        if (uploaded.Cells.ContainsKey(stabId) && cellSet.Add(stabId))
+                            buildingQueue.Enqueue(stabId);
+
+                while (buildingQueue.Count > 0)
+                {
+                    var cid = buildingQueue.Dequeue();
+                    if (!scene.Cells.TryGetValue(cid, out var cellData))
+                        continue;
+
+                    foreach (var cp in cellData.Portals)
+                    {
+                        if (cp.IsOutdoorExit)
+                            continue;
+
+                        var nextId = scene.BlockPrefix | cp.OtherCellIndex;
+                        if (uploaded.Cells.ContainsKey(nextId) && cellSet.Add(nextId))
+                            buildingQueue.Enqueue(nextId);
+                    }
+                }
+
+                if (portal.WorldVertices == null || portal.WorldVertices.Length < 3)
+                    continue;
+
+                var mesh = UploadPortalPolygon(portal.WorldVertices);
+                if (mesh.Count > 0)
+                {
+                    uploaded.Portals.Add((portal, mesh.Vao, mesh.Vbo, mesh.Count));
+                    for (var vi = 0; vi < portal.WorldVertices.Length; vi++)
+                    {
+                        var v = portal.WorldVertices[vi];
+                        uploaded.Min = Vector3.Min(uploaded.Min, v);
+                        uploaded.Max = Vector3.Max(uploaded.Max, v);
+                    }
+                }
+            }
+        }
         public void SetPointLights(IEnumerable<PointLight> lights)
         {
             staticPointLights.Clear();
@@ -50,6 +329,7 @@ namespace Mag_ACClient.Render
                 bucket.Min = min;
                 bucket.Max = max;
             }
+            bucket.OpaqueDraws.Sort(OpaqueDrawStateComparer);
 
             if (dynObjs != null)
                 foreach (var obj in dynObjs)
@@ -114,53 +394,7 @@ namespace Mag_ACClient.Render
                 outdoorBuildingCellIds.Add(cellId);
             }
 
-            var buildingQueue = new Queue<uint>();
-            foreach (var portal in scene.Portals)
-            {
-                if (!uploaded.BuildingCells.TryGetValue(portal.BuildingIndex, out var cellSet))
-                {
-                    cellSet = new HashSet<uint>();
-                    uploaded.BuildingCells[portal.BuildingIndex] = cellSet;
-                }
-                if (uploaded.Cells.ContainsKey(portal.OtherCellId) && cellSet.Add(portal.OtherCellId))
-                    buildingQueue.Enqueue(portal.OtherCellId);
-                if (portal.StabCells != null)
-                    foreach (var stabId in portal.StabCells)
-                        if (uploaded.Cells.ContainsKey(stabId) && cellSet.Add(stabId))
-                            buildingQueue.Enqueue(stabId);
-
-                while (buildingQueue.Count > 0)
-                {
-                    var cid = buildingQueue.Dequeue();
-                    if (!scene.Cells.TryGetValue(cid, out var cellData))
-                        continue;
-
-                    foreach (var cp in cellData.Portals)
-                    {
-                        if (cp.IsOutdoorExit)
-                            continue;
-
-                        var nextId = scene.BlockPrefix | cp.OtherCellIndex;
-                        if (uploaded.Cells.ContainsKey(nextId) && cellSet.Add(nextId))
-                            buildingQueue.Enqueue(nextId);
-                    }
-                }
-
-                if (portal.WorldVertices == null || portal.WorldVertices.Length < 3)
-                    continue;
-
-                var mesh = UploadPortalPolygon(portal.WorldVertices);
-                if (mesh.Count > 0)
-                {
-                    uploaded.Portals.Add((portal, mesh.Vao, mesh.Vbo, mesh.Count));
-                    for (var vi = 0; vi < portal.WorldVertices.Length; vi++)
-                    {
-                        var v = portal.WorldVertices[vi];
-                        uploaded.Min = Vector3.Min(uploaded.Min, v);
-                        uploaded.Max = Vector3.Max(uploaded.Max, v);
-                    }
-                }
-            }
+            BuildOutdoorBuildingPortals(uploaded);
 
             if (old != null)
                 DeleteBlockBuildings(old);
@@ -273,6 +507,7 @@ namespace Mag_ACClient.Render
                     (created.BaseDepthWrite ? uploaded.OpaqueDraws : uploaded.TranslucentDraws).Add(created);
                 }
             }
+            uploaded.OpaqueDraws.Sort(OpaqueDrawStateComparer);
 
             foreach (var obj in cell.DynamicObjects)
             {
@@ -437,6 +672,7 @@ namespace Mag_ACClient.Render
         /// </summary>
         public void ResetWorldResources()
         {
+            CancelPendingBlockUpload();
             ClearSky(resetScroll: true);
             particleBands.Clear();
             PruneUnusedSharedGfx();
@@ -534,30 +770,31 @@ namespace Mag_ACClient.Render
         private void RegisterSharedGfx(DynamicObject obj, Func<uint, List<ObjectDraw>> buildGfx)
         {
             foreach (var band in obj.Bands)
-            {
-                if (band.GfxId == 0 || sharedGfxDraws.ContainsKey(band.GfxId))
-                    continue;
+                if (band.GfxId != 0 && !sharedGfxDraws.ContainsKey(band.GfxId))
+                    RegisterSharedGfxBand(band.GfxId, buildGfx);
+        }
 
-                var list = new List<Draw>();
-                var maxRadius = 1f;
-                var hasOpaque = false;
-                var hasTranslucent = false;
-                foreach (var d in buildGfx(band.GfxId))
+        private void RegisterSharedGfxBand(uint gfxId, Func<uint, List<ObjectDraw>> buildGfx)
+        {
+            var list = new List<Draw>();
+            var maxRadius = 1f;
+            var hasOpaque = false;
+            var hasTranslucent = false;
+            foreach (var d in buildGfx(gfxId))
+            {
+                var created = CreateDraw(d, null);
+                if (created != null)
                 {
-                    var created = CreateDraw(d, null);
-                    if (created != null)
-                    {
-                        list.Add(created);
-                        maxRadius = MathF.Max(maxRadius, ComputeMaxVertexRadius(d.Vertices));
-                        if (created.BaseDepthWrite)
-                            hasOpaque = true;
-                        else
-                            hasTranslucent = true;
-                    }
+                    list.Add(created);
+                    maxRadius = MathF.Max(maxRadius, ComputeMaxVertexRadius(d.Vertices));
+                    if (created.BaseDepthWrite)
+                        hasOpaque = true;
+                    else
+                        hasTranslucent = true;
                 }
-                sharedGfxDraws[band.GfxId] = list;
-                sharedGfxMeta[band.GfxId] = (maxRadius, hasOpaque, hasTranslucent);
             }
+            sharedGfxDraws[gfxId] = list;
+            sharedGfxMeta[gfxId] = (maxRadius, hasOpaque, hasTranslucent);
         }
 
         public void SetObjectBuilder(ObjectBuilder builder)

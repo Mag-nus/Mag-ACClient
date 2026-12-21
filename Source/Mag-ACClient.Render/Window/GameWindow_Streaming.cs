@@ -182,19 +182,23 @@ namespace Mag_ACClient.Render
                 blocks.Clear();
             }
 
-            if (objectLayer != null && objectBlocks.Count > 0)
+            if (objectLayer != null)
             {
-                foreach (var key in objectBlocks.Keys)
+                objectLayer.CancelPendingBlockUpload();
+                if (objectBlocks.Count > 0)
                 {
-                    objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
-                    objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                    foreach (var key in objectBlocks.Keys)
+                    {
+                        objectLayer.RemoveBlockObjects(key.X, key.Y, deferRebuild: true);
+                        objectLayer.RemoveBlockBuildings(key.X, key.Y);
+                    }
+                    objectLayer.CommitBlockChanges();
+                    objectBlocks.Clear();
+                    blockBuildingScenes.Clear();
+                    blockAnimated.Clear();
+                    blockScripts.Clear();
+                    SyncStaticAnimatedObjects();
                 }
-                objectLayer.CommitBlockChanges();
-                objectBlocks.Clear();
-                blockBuildingScenes.Clear();
-                blockAnimated.Clear();
-                blockScripts.Clear();
-                SyncStaticAnimatedObjects();
             }
 
             streamedBlockX = int.MinValue;
@@ -361,10 +365,14 @@ namespace Mag_ACClient.Render
 
         private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)
         {
-            var key = (payload.BlockX, payload.BlockY);
             objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, payload.Lights, objectBuilder.BuildGfxDraws, deferRebuild);
             objectLayer.SetBlockBuildings(payload.BlockX, payload.BlockY, payload.Buildings, objectBuilder.BuildGfxDraws);
+            FinalizeBuiltObjectBlock(payload, ref staticAnimChanged);
+        }
 
+        private void FinalizeBuiltObjectBlock(BuiltObjectBlock payload, ref bool staticAnimChanged)
+        {
+            var key = (payload.BlockX, payload.BlockY);
             var blockAnims = payload.StaticAnimatedObjects;
             var blockStaticScripts = payload.StaticScripts;
             var transferredRunners = (List<(PhysicsScriptRunner, StaticScriptPlacement)>)null;
@@ -453,7 +461,8 @@ namespace Mag_ACClient.Render
                 if (inPortalSpace && objectLayer != null)
                 {
                     var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
-                    objectLayer.PrewarmAnimatedObjects(remaining);
+                    var viewerWorld = options.PlayerBody != null ? options.PlayerBody.WorldOrigin : position;
+                    objectLayer.PrewarmAnimatedObjects(remaining, streamedBlockX, streamedBlockY, viewerWorld, indoorOnly: true);
                 }
                 return;
             }
@@ -499,8 +508,10 @@ namespace Mag_ACClient.Render
             if (fullCache != null || coarseCache != null)
             {
                 gl.ActiveTexture(TextureUnit.Texture0);
-                // Reserve part of the frame budget for completed object/building blocks so surfaces never starve building uploads.
-                var surfaceBudgetMs = worldStreamer.HasCompletedObjects ? budgetMs * 0.65 : budgetMs;
+                // Reserve part of the frame budget for object/building uploads; in-world cap full 1024px surface uploads to 1 per frame to avoid frame spikes.
+                var hasObjWork = worldStreamer.HasCompletedObjects || (objectLayer != null && objectLayer.HasPendingBlockUpload);
+                var surfaceBudgetMs = hasObjWork ? budgetMs * 0.55 : budgetMs;
+                var fullSurfacesThisFrame = 0;
                 while (sw.Elapsed.TotalMilliseconds < surfaceBudgetMs && worldStreamer.TryDequeueSurface(out var prepared))
                 {
                     var cache = prepared.Coarse ? coarseCache : fullCache;
@@ -511,9 +522,16 @@ namespace Mag_ACClient.Render
                     }
 
                     if (cache.UploadPrepared(prepared))
+                    {
                         surfaceUploaded = true;
+                        if (!prepared.Coarse)
+                            fullSurfacesThisFrame++;
+                    }
                     else if (!prepared.Coarse && inPortalSpace)
                         prewarmStalled = true;
+
+                    if (!inPortalSpace && fullSurfacesThisFrame >= 1)
+                        break;
                 }
 
                 if (surfaceUploaded)
@@ -525,16 +543,39 @@ namespace Mag_ACClient.Render
 
             if (options.Objects && objectLayer != null)
             {
-                var uploadedObjects = 0;
-                while ((uploadedObjects == 0 || sw.Elapsed.TotalMilliseconds < budgetMs) && worldStreamer.TryDequeueObjectBlock(out var payload))
+                // Always allow at least a small step when object work is queued so surface uploads never starve block completion, while sharing the total frame budget.
+                var objDeadlineMs = Math.Max(budgetMs, sw.Elapsed.TotalMilliseconds + (inPortalSpace ? 2.5 : 1.0));
+                while (sw.Elapsed.TotalMilliseconds < objDeadlineMs)
                 {
-                    var key = (payload.BlockX, payload.BlockY);
-                    if (!desiredObjectTargets.Contains(key))
-                        continue;
+                    if (!objectLayer.HasPendingBlockUpload)
+                    {
+                        BuiltObjectBlock nextPayload = null;
+                        while (worldStreamer.TryDequeueObjectBlock(out var candidate))
+                        {
+                            if (desiredObjectTargets.Contains((candidate.BlockX, candidate.BlockY)))
+                            {
+                                nextPayload = candidate;
+                                break;
+                            }
+                        }
+                        if (nextPayload == null)
+                            break;
 
-                    ApplyBuiltObjectBlock(payload, deferRebuild: true, ref staticAnimChanged);
-                    objectChanged = true;
-                    uploadedObjects++;
+                        objectLayer.BeginBlockUpload(nextPayload, objectBuilder.BuildGfxDraws);
+                    }
+                    else if (objectLayer.PendingBlockUploadKey is (int, int) pendingKey && !desiredObjectTargets.Contains(pendingKey))
+                    {
+                        objectLayer.CancelPendingBlockUpload();
+                        continue;
+                    }
+
+                    if (objectLayer.StepBlockUpload(sw, objDeadlineMs, out var completedPayload))
+                    {
+                        FinalizeBuiltObjectBlock(completedPayload, ref staticAnimChanged);
+                        objectChanged = true;
+                    }
+                    else
+                        break;
                 }
             }
 
@@ -591,10 +632,19 @@ namespace Mag_ACClient.Render
             if (staticAnimChanged)
                 SyncStaticAnimatedObjects();
 
-            if (inPortalSpace && objectLayer != null)
+            if (objectLayer != null && sw.Elapsed.TotalMilliseconds < budgetMs)
             {
-                var remaining = Math.Max(0.5, budgetMs - sw.Elapsed.TotalMilliseconds);
-                objectLayer.PrewarmAnimatedObjects(remaining);
+                var remaining = budgetMs - sw.Elapsed.TotalMilliseconds;
+                if (remaining > 0.25)
+                {
+                    var viewerWorld = options.PlayerBody != null ? options.PlayerBody.WorldOrigin : position;
+                    objectLayer.PrewarmAnimatedObjects(remaining, streamedBlockX, streamedBlockY, viewerWorld, indoorOnly: false);
+                }
+            }
+            else if (inPortalSpace && objectLayer != null && !surfaceUploaded && !objectChanged && !objectLayer.HasPendingBlockUpload)
+            {
+                var viewerWorld = options.PlayerBody != null ? options.PlayerBody.WorldOrigin : position;
+                objectLayer.PrewarmAnimatedObjects(2.0, streamedBlockX, streamedBlockY, viewerWorld, indoorOnly: false);
             }
         }
 

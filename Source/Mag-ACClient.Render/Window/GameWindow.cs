@@ -346,8 +346,9 @@ void main()
                 if (worldStreamer == null)
                     return HasPendingTerrainMerges;
 
+                var viewerWorld = options.PlayerBody != null ? options.PlayerBody.WorldOrigin : position;
                 if (indoorOnly)
-                    return objectLayer != null && objectLayer.HasPendingAnimatedPrewarm;
+                    return objectLayer != null && objectLayer.HasPendingAnimatedPrewarm(streamedBlockX, streamedBlockY, viewerWorld, indoorOnly: true);
 
                 if (desiredTerrainTargets.Count == 0)
                     return false;
@@ -369,7 +370,7 @@ void main()
                         if (Math.Abs(key.X - streamedBlockX) <= 1 && Math.Abs(key.Y - streamedBlockY) <= 1 && !objectBlocks.ContainsKey(key))
                             return true;
 
-                if (objectLayer != null && objectLayer.HasPendingAnimatedPrewarm)
+                if (objectLayer != null && objectLayer.HasPendingAnimatedPrewarm(streamedBlockX, streamedBlockY, viewerWorld, indoorOnly: false))
                     return true;
 
                 return false;

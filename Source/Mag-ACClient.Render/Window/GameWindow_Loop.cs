@@ -488,7 +488,6 @@ namespace Mag_ACClient.Render
                         if (options.Verbose && !reported)
                         {
                             reported = true;
-                            gl.Finish();
                             Console.WriteLine($"first frame: {visibleBlocks.Count} blocks drawn, {culled} outside the view, {waiting} waiting for textures; {fullCache.Merges} full and {coarseCache.Merges} coarse surfaces merged and uploaded in {clock?.ElapsedMilliseconds ?? 0} ms, {(fullCache.Merges * (long)builder.MergeSize * builder.MergeSize + coarseCache.Merges * (long)Math.Max(8, builder.MergeSize / 4) * Math.Max(8, builder.MergeSize / 4)) * 4 / 1048576} MB resident");
                         }
 

@@ -77,24 +77,61 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Pre-uploads GPU meshes/textures for live animated objects within a wall-clock budget (used during portal space so the first world frame does not hitch).
+        /// Incrementally pre-uploads GPU meshes/textures (one part at a time, including level-0 degrade bands, attached children, and static animated scenery)
+        /// for objects near the viewer within a strict wall-clock budget so neither portal space nor the first world frame hitches.
         /// </summary>
-        public bool PrewarmAnimatedObjects(double maxMilliseconds)
+        public bool PrewarmAnimatedObjects(double maxMilliseconds, int centerBlockX = int.MinValue, int centerBlockY = int.MinValue, Vector3 viewerWorldOrigin = default, bool indoorOnly = false)
         {
-            if (animatedBuilder == null || animatedObjects.Count == 0)
+            if (animatedBuilder == null || (animatedObjects.Count == 0 && staticAnimatedObjects.Count == 0))
                 return true;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             for (var i = 0; i < animatedObjects.Count; i++)
             {
                 var obj = animatedObjects[i];
-                if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion && entry.IsLocalPlayer == obj.IsLocalPlayer)
-                    continue;
-
-                EnsureAnimatedEntry(obj);
-                if (sw.Elapsed.TotalMilliseconds >= maxMilliseconds)
+                if (IsPrewarmCandidate(obj, centerBlockX, centerBlockY, viewerWorldOrigin, indoorOnly, out var prewarmBands) && !PrewarmAnimatedTree(obj, prewarmBands, sw, maxMilliseconds))
                     return false;
             }
+            for (var i = 0; i < staticAnimatedObjects.Count; i++)
+            {
+                var obj = staticAnimatedObjects[i];
+                if (IsPrewarmCandidate(obj, centerBlockX, centerBlockY, viewerWorldOrigin, indoorOnly, out var prewarmBands) && !PrewarmAnimatedTree(obj, prewarmBands, sw, maxMilliseconds))
+                    return false;
+            }
+            return true;
+        }
+
+        private bool PrewarmAnimatedTree(AnimatedObject obj, bool prewarmPrimaryBands, System.Diagnostics.Stopwatch sw, double maxMilliseconds)
+        {
+            if (obj == null)
+                return true;
+
+            var entry = GetOrCreateEntryShell(obj);
+            if (entry.Prewarmed && (!prewarmPrimaryBands || entry.BandsPrewarmed))
+            {
+                for (var i = 0; i < obj.Children.Count; i++)
+                    if (!PrewarmAnimatedTree(obj.Children[i].Child, prewarmPrimaryBands, sw, maxMilliseconds))
+                        return false;
+                return true;
+            }
+
+            if (entry.Prewarmed && prewarmPrimaryBands && !entry.BandsPrewarmed)
+                entry.NextPrewarmPart = 0;
+
+            while (entry.NextPrewarmPart < entry.Parts.Length)
+            {
+                var partIdx = entry.NextPrewarmPart++;
+                var partEntry = EnsureAnimatedPart(obj, entry, partIdx, prewarmPrimaryBands);
+                if (partEntry != null && sw.Elapsed.TotalMilliseconds >= maxMilliseconds)
+                    return false;
+            }
+            entry.Prewarmed = true;
+            if (prewarmPrimaryBands)
+                entry.BandsPrewarmed = true;
+
+            for (var i = 0; i < obj.Children.Count; i++)
+                if (!PrewarmAnimatedTree(obj.Children[i].Child, prewarmPrimaryBands, sw, maxMilliseconds))
+                    return false;
             return true;
         }
 
@@ -458,7 +495,7 @@ namespace Mag_ACClient.Render
             return list;
         }
 
-        private AnimatedEntry EnsureAnimatedEntry(AnimatedObject obj)
+        private AnimatedEntry GetOrCreateEntryShell(AnimatedObject obj)
         {
             if (animatedCache.TryGetValue(obj, out var entry) && entry.Version == obj.AppearanceVersion && entry.IsLocalPlayer == obj.IsLocalPlayer)
                 return entry;
@@ -466,32 +503,62 @@ namespace Mag_ACClient.Render
             if (entry != null)
                 DeleteAnimatedEntry(entry);
 
-            var parts = new AnimatedPartEntry[obj.Parts.Count];
-            for (var i = 0; i < obj.Parts.Count; i++)
+            entry = new AnimatedEntry
             {
-                var part = obj.Parts[i];
-                if (part.GfxId == 0)
-                    continue;
+                Version = obj.AppearanceVersion,
+                IsLocalPlayer = obj.IsLocalPlayer,
+                Parts = new AnimatedPartEntry[obj.Parts.Count]
+            };
+            animatedCache[obj] = entry;
+            return entry;
+        }
 
-                var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
-                if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
-                {
-                    parts[i] = new AnimatedPartEntry { Bands = bands };
-                    continue;
-                }
-
-                var list = new List<Draw>();
-                foreach (var d in animatedBuilder.BuildGfxDraws(part.GfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
-                {
-                    var created = CreateDraw(d, null);
-                    if (created != null)
-                        list.Add(created);
-                }
-                parts[i] = new AnimatedPartEntry { DefaultDraws = list };
+        private AnimatedPartEntry EnsureAnimatedPart(AnimatedObject obj, AnimatedEntry entry, int partIndex, bool prewarmPrimaryBand)
+        {
+            var existing = entry.Parts[partIndex];
+            if (existing != null)
+            {
+                if (prewarmPrimaryBand && existing.Bands != null && existing.Bands[0].GfxId != 0)
+                    GetOrCreateAnimatedBandDraws(obj, obj.Parts[partIndex], existing, existing.Bands[0].GfxId);
+                return existing;
             }
 
-            entry = new AnimatedEntry { Version = obj.AppearanceVersion, IsLocalPlayer = obj.IsLocalPlayer, Parts = parts };
-            animatedCache[obj] = entry;
+            var part = obj.Parts[partIndex];
+            if (part.GfxId == 0)
+                return null;
+
+            var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
+            if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
+            {
+                var partEntry = new AnimatedPartEntry { Bands = bands };
+                entry.Parts[partIndex] = partEntry;
+                if (prewarmPrimaryBand && bands[0].GfxId != 0)
+                    GetOrCreateAnimatedBandDraws(obj, part, partEntry, bands[0].GfxId);
+                return partEntry;
+            }
+
+            var list = new List<Draw>();
+            foreach (var d in animatedBuilder.BuildGfxDraws(part.GfxId, part.TextureMap, obj.Appearance.PaletteId, obj.CompositePalette))
+            {
+                var created = CreateDraw(d, null);
+                if (created != null)
+                    list.Add(created);
+            }
+            var defaultEntry = new AnimatedPartEntry { DefaultDraws = list };
+            entry.Parts[partIndex] = defaultEntry;
+            return defaultEntry;
+        }
+
+        private AnimatedEntry EnsureAnimatedEntry(AnimatedObject obj)
+        {
+            var entry = GetOrCreateEntryShell(obj);
+            if (entry.Prewarmed)
+                return entry;
+
+            for (var i = entry.NextPrewarmPart; i < entry.Parts.Length; i++)
+                EnsureAnimatedPart(obj, entry, i, prewarmPrimaryBand: false);
+            entry.NextPrewarmPart = entry.Parts.Length;
+            entry.Prewarmed = true;
             return entry;
         }
 

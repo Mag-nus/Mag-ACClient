@@ -175,8 +175,29 @@ namespace Mag_ACClient.Render
 
             var viewerLightPos = playerRelPos.HasValue ? playerRelPos.Value + new Vector3(0f, 0f, ViewerLightHeight) : Vector3.Zero;
 
+            // Pre-filter indoor animated objects and indoor emitters once per frame so per-building passes never scan outdoor crowds.
+            indoorStaticAnimScratch.Clear();
+            for (var i = 0; i < staticAnimatedObjects.Count; i++)
+                if (staticAnimatedObjects[i].Indoor)
+                    indoorStaticAnimScratch.Add(staticAnimatedObjects[i]);
+
+            indoorLiveAnimScratch.Clear();
+            for (var i = 0; i < animatedObjects.Count; i++)
+                if (animatedObjects[i].Indoor)
+                    indoorLiveAnimScratch.Add(animatedObjects[i]);
+
+            var hasIndoorEmitters = false;
+            if (indoorEmitters != null)
+                for (var i = 0; i < indoorEmitters.Count; i++)
+                    if (indoorEmitters[i].Indoor && indoorEmitters[i].CellId != 0 && !indoorEmitters[i].DegradedOut && indoorEmitters[i].Particles.Count > 0)
+                    {
+                        hasIndoorEmitters = true;
+                        break;
+                    }
+
             var stencilRef = 0;
             var usedStencil = false;
+            var buildingPassBegun = false;
             var pvsLights = pvsLightScratch;
             var visibleBuildings = visibleBuildingsScratch;
 
@@ -269,7 +290,12 @@ namespace Mag_ACClient.Render
 
                     activeBuildingPvs = buildingPvs;
                     activeBuildingCellRects = group.CellRects;
-                    Begin(viewProjection, Vector3.Zero, indoorSky, false, false, pvsLights, includeViewerLight: true, cameraOrigin: cameraOrigin, viewerLightOrigin: viewerLightPos, visibleCellFilter: cachedBuildingCellFilter);
+                    if (!buildingPassBegun)
+                    {
+                        Begin(viewProjection, Vector3.Zero, indoorSky, false, false, overrideLights: null, includeViewerLight: false, cameraOrigin: cameraOrigin);
+                        buildingPassBegun = true;
+                    }
+                    UploadPointLights(Vector3.Zero, indoorOnly: false, overrideLights: pvsLights, includeViewerLight: true, viewerLightOrigin: viewerLightPos, visibleCellFilter: cachedBuildingCellFilter, indoorAnimSource: indoorLiveAnimScratch);
                     gl.Enable(EnableCap.StencilTest);
                     gl.Enable(EnableCap.ScissorTest);
 
@@ -326,14 +352,17 @@ namespace Mag_ACClient.Render
                             gl.UniformMatrix4(uModelLoc, 1, false, (float*)&blockModel);
                             DrawList(cell.OpaqueDraws, false, null);
                         }
-                        DrawDynamic(cell.DynamicObjects, false);
+                        if (cell.DynamicObjects.Count > 0)
+                            DrawDynamic(cell.DynamicObjects, false);
                     }
 
                     ApplyScissor(group.UnionClip, viewportW, viewportH);
                     activeBuildingScene = block.Scene;
                     activeBuildingOffset = blockOffset;
-                    DrawAnimatedList(staticAnimatedObjects, false, cachedPortalAnimFilter);
-                    DrawAnimatedList(animatedObjects, false, cachedPortalAnimFilter);
+                    if (indoorStaticAnimScratch.Count > 0)
+                        DrawAnimatedList(indoorStaticAnimScratch, false, cachedPortalAnimFilter);
+                    if (indoorLiveAnimScratch.Count > 0)
+                        DrawAnimatedList(indoorLiveAnimScratch, false, cachedPortalAnimFilter);
 
                     gl.Enable(EnableCap.Blend);
                     gl.DepthMask(false);
@@ -350,18 +379,24 @@ namespace Mag_ACClient.Render
                             gl.UniformMatrix4(uModelLoc, 1, false, (float*)&blockModel);
                             DrawList(cell.TranslucentDraws, true, null);
                         }
-                        DrawDynamic(cell.DynamicObjects, true);
+                        if (cell.DynamicObjects.Count > 0)
+                            DrawDynamic(cell.DynamicObjects, true);
                     }
 
                     ApplyScissor(group.UnionClip, viewportW, viewportH);
-                    DrawAnimatedList(staticAnimatedObjects, true, cachedPortalAnimFilter);
-                    DrawAnimatedList(animatedObjects, true, cachedPortalAnimFilter);
+                    if (indoorStaticAnimScratch.Count > 0)
+                        DrawAnimatedList(indoorStaticAnimScratch, true, cachedPortalAnimFilter);
+                    if (indoorLiveAnimScratch.Count > 0)
+                        DrawAnimatedList(indoorLiveAnimScratch, true, cachedPortalAnimFilter);
                     gl.DepthMask(true);
                     gl.Disable(EnableCap.Blend);
                     gl.Disable(EnableCap.CullFace);
 
-                    if (indoorEmitters != null)
+                    if (hasIndoorEmitters)
+                    {
                         RenderParticles(indoorEmitters, viewProjection, Vector3.Zero, indoorSky, false, cachedBuildingParticleFilter, pvsLights, cameraOrigin, viewerLightPos, cachedBuildingCellFilter);
+                        buildingPassBegun = false;
+                    }
                 }
             }
 
