@@ -828,7 +828,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(formatted.Exists(l => l.Text == "Ratings: Dam 3, Overpower% 5, PK Dam 2."));
             Assert.IsTrue(formatted.Exists(l => l.Text == "This item adds 10 Vitality."));
             Assert.IsTrue(formatted.Exists(l => l.Text.Contains("Critical Strike") && l.Text.Contains("Fire Rending") && l.Text.Contains("Magic Absorbing") && l.Text.Contains("Crushing Blow")));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Elemental Damage Bonus (Fire): +15%"));
+            Assert.IsTrue(formatted.Exists(l => l.Text == "Damage bonus for Fire spells:"));
+            Assert.IsTrue(formatted.Exists(l => l.Text == " vs. Monsters: +15%."));
+            Assert.IsTrue(formatted.Exists(l => l.Text == " vs. Players: +7.5%."));
             Assert.IsTrue(formatted.Exists(l => l.Text == "Spells: Flame Bolt VII"));
             Assert.IsTrue(formatted.Exists(l => l.Text == "Enchantments: Spirit Drinker VII"));
             Assert.IsTrue(formatted.Exists(l => l.Text == "Stored Mana: 12,345"));

@@ -855,6 +855,9 @@ namespace Mag_ACClient.UI
             if (item == null)
                 return;
 
+            if (clicked.Source == HudItemDragSource.VendorSell || clicked.Source == HudItemDragSource.Salvage)
+                return;
+
             if (clicked.Source == HudItemDragSource.ToolbarShortcut)
             {
                 // Retail toolbar shortcuts select on single-click and activate on double-click (spells still cast on double-click or hotkey).
@@ -904,6 +907,30 @@ namespace Mag_ACClient.UI
 
         private void ResolveItemDrop(HudItemDragPayload payload, int x, int y)
         {
+            if (payload.Source == HudItemDragSource.VendorSell)
+            {
+                if (payload.Item != null && (vendorPage == null || !vendorPage.Visible || !vendorPage.Bounds.Contains(x, y)))
+                {
+                    var idx = Vendor.SellBasket.FindIndex(s => s.ObjectId == payload.Item.ObjectId);
+                    if (idx >= 0)
+                    {
+                        var removed = Vendor.SellBasket[idx];
+                        Vendor.SellBasket.RemoveAt(idx);
+                        if (Vendor.SelectedSellIndex >= Vendor.SellBasket.Count)
+                            Vendor.SelectedSellIndex = Vendor.SellBasket.Count - 1;
+                        AddChatMessage($"Removing {removed.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    }
+                }
+                return;
+            }
+
+            if (payload.Source == HudItemDragSource.Salvage)
+            {
+                if (payload.Item != null && (salvagePage == null || !salvagePage.Visible || !salvagePage.Bounds.Contains(x, y)))
+                    Salvage.RemoveItem(payload.Item.ObjectId);
+                return;
+            }
+
             var isMainPackDrag = payload.Item != null && MainPackId != 0 && payload.Item.ObjectId == MainPackId;
             if (TryFindItemSlotAt(x, y, out var target))
             {

@@ -375,6 +375,13 @@ namespace Mag_ACClient
                 return;
             }
 
+            var stack = Math.Max(1, (int)obj.StackSize);
+            if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
+            {
+                RequestSplitAndStage(obj, payload.SplitAmount, PendingSplitTarget.Slumlord);
+                return;
+            }
+
             if (!hud.Slumlord.TryStageItem(ToHudItemEntry(obj, selected: false)))
                 EnqueueFeedback($"The {obj.Name} is not required for this payment.");
         }

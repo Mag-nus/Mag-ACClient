@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using ACE.Entity.Enum;
+
 namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
@@ -100,8 +102,19 @@ namespace Mag_ACClient.UI
 
             if (next >= Book.Pages.Count)
             {
-                if (delta > 0 && Book.CanAddPage)
-                    BookPageAddRequested?.Invoke(Book.BookId);
+                if (delta > 0)
+                {
+                    if (Book.CanAddPage)
+                        BookPageAddRequested?.Invoke(Book.BookId);
+                    else if (Book.MaxPages > 0 && Book.Pages.Count < Book.MaxPages
+                        && Book.CurrentPage != null
+                        && Book.CurrentPage.AuthorId == Book.PlayerId
+                        && string.IsNullOrWhiteSpace(Book.EditText))
+                    {
+                        var title = string.IsNullOrWhiteSpace(Book.Title) ? "book" : Book.Title;
+                        AddChatMessage($"The {title} is already open to a blank page", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                    }
+                }
                 return;
             }
 
@@ -342,7 +355,8 @@ namespace Mag_ACClient.UI
             }
             if (bookNextBtn != null && !ReferenceEquals(pressedElement, bookNextBtn))
             {
-                var canAdvance = Book.IsOpen && (Book.CurrentPageIndex + 1 < Book.Pages.Count || Book.CanAddPage);
+                var canAdvance = Book.IsOpen && (Book.CurrentPageIndex + 1 < Book.Pages.Count || Book.CanAddPage
+                    || (Book.MaxPages > 0 && Book.Pages.Count < Book.MaxPages && Book.CurrentPage != null && Book.CurrentPage.AuthorId == Book.PlayerId));
                 var state = canAdvance ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (bookNextBtn.HasState(state))
                     bookNextBtn.SetState(state);

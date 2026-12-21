@@ -141,6 +141,95 @@ namespace Mag_ACClient
             hud.SetSpellBars(client.Character.GetSpellBars());
             SyncSpellComponentsAndEndowment(playerId, spellTable);
             hud.Vendor.PlayerPyreals = CountCarriedPyreals(playerId);
+            ProcessPendingSplitStagings(playerId);
+        }
+
+        private void RequestSplitAndStage(KnownObject known, int splitAmount, PendingSplitTarget target, uint tradeSlot = 0)
+        {
+            if (client == null || known == null || splitAmount < 1)
+                return;
+            var playerId = client.Objects.PlayerId;
+            if (playerId == 0)
+                return;
+
+            var existingIds = new HashSet<uint>();
+            foreach (var item in client.Objects.GetContainerItems(playerId))
+                existingIds.Add(item.Id);
+            foreach (var pack in client.Objects.GetSubContainers(playerId))
+                foreach (var item in client.Objects.GetContainerItems(pack.Id))
+                    existingIds.Add(item.Id);
+
+            pendingSplitStagings.Add(new PendingSplitStaging(
+                target,
+                known.Id,
+                known.Weenie.ClassId,
+                splitAmount,
+                tradeSlot,
+                existingIds,
+                inWorldSeconds));
+
+            _ = client.Inventory.SplitToContainerAsync(known.Id, playerId, 0, splitAmount).ContinueWith(t =>
+            {
+                inventorySyncDirty = true;
+                if (t.IsCompletedSuccessfully && t.Result.Outcome != InventoryOutcome.Moved)
+                    EnqueueFeedback($"Could not split {known.Name}.");
+            }, TaskScheduler.Default);
+        }
+
+        private void ProcessPendingSplitStagings(uint playerId)
+        {
+            if (pendingSplitStagings.Count == 0 || client == null || hud == null)
+                return;
+
+            for (var i = pendingSplitStagings.Count - 1; i >= 0; i--)
+            {
+                var pending = pendingSplitStagings[i];
+                if (inWorldSeconds - pending.CreatedTime > 5.0)
+                {
+                    pendingSplitStagings.RemoveAt(i);
+                    continue;
+                }
+
+                KnownObject match = null;
+                void Scan(IReadOnlyList<KnownObject> list)
+                {
+                    if (match != null)
+                        return;
+                    foreach (var obj in list)
+                        if (obj.Id != pending.SourceObjectId
+                            && !pending.ExistingIds.Contains(obj.Id)
+                            && (pending.WeenieClassId == 0 || obj.Weenie.ClassId == pending.WeenieClassId)
+                            && Math.Max(1, (int)obj.StackSize) == pending.SplitAmount)
+                        {
+                            match = obj;
+                            return;
+                        }
+                }
+                Scan(client.Objects.GetContainerItems(playerId));
+                if (match == null)
+                    foreach (var pack in client.Objects.GetSubContainers(playerId))
+                        Scan(client.Objects.GetContainerItems(pack.Id));
+
+                if (match == null)
+                    continue;
+
+                pendingSplitStagings.RemoveAt(i);
+                switch (pending.Target)
+                {
+                    case PendingSplitTarget.VendorSell:
+                        if (hud.Vendor.IsOpen)
+                            TryAddItemToVendorSellBasket(match, feedbackOnReject: true);
+                        break;
+                    case PendingSplitTarget.SecureTrade:
+                        if (client.Trade.IsOpen)
+                            client.Trade.AddItem(match.Id, pending.TradeSlot);
+                        break;
+                    case PendingSplitTarget.Slumlord:
+                        if (hud.Slumlord.IsOpen && !hud.Slumlord.TryStageItem(ToHudItemEntry(match, selected: false)))
+                            EnqueueFeedback($"The {match.Name} is not required for this payment.");
+                        break;
+                }
+            }
         }
 
         private int CountCarriedPyreals(uint playerId)
@@ -181,7 +270,7 @@ namespace Mag_ACClient
             var stack = Math.Max(1, (int)known.StackSize);
             if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
             {
-                EnqueueFeedback("Split the stack in your backpack before selling a partial stack.");
+                RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.VendorSell);
                 return;
             }
 

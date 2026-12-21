@@ -71,7 +71,9 @@ namespace Mag_ACClient.UI
         GroundContainer = 3,
         GroundSubPack = 4,
         ToolbarShortcut = 5,
-        World = 6
+        World = 6,
+        VendorSell = 7,
+        Salvage = 8
     }
 
     public readonly record struct HudItemDragPayload(

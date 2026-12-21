@@ -97,10 +97,27 @@ namespace Mag_ACClient
         private uint activeGroundContainerId;
         private long lastTradeVersion = -1;
         private long lastTradeAcceptanceClearedVersion;
+        private enum PendingSplitTarget
+        {
+            VendorSell,
+            SecureTrade,
+            Slumlord
+        }
+
+        private readonly record struct PendingSplitStaging(
+            PendingSplitTarget Target,
+            uint SourceObjectId,
+            uint WeenieClassId,
+            int SplitAmount,
+            uint TradeSlot,
+            HashSet<uint> ExistingIds,
+            double CreatedTime);
+
         private uint pendingTradeAddItemId;
         private uint pendingTradePartnerId;
         private uint pendingVendorSellVendorId;
         private uint pendingVendorSellItemId;
+        private readonly List<PendingSplitStaging> pendingSplitStagings = new List<PendingSplitStaging>();
         private bool inventorySyncDirty;
         private string lastAttackerName;
         private uint lastAttackerId;
@@ -762,6 +779,7 @@ namespace Mag_ACClient
             pendingTradePartnerId = 0;
             pendingVendorSellVendorId = 0;
             pendingVendorSellItemId = 0;
+            pendingSplitStagings.Clear();
             inventorySyncDirty = false;
             lastAttackerName = null;
             lastAttackerId = 0;
@@ -912,6 +930,7 @@ namespace Mag_ACClient
             pendingTradePartnerId = 0;
             pendingVendorSellVendorId = 0;
             pendingVendorSellItemId = 0;
+            pendingSplitStagings.Clear();
             inventorySyncDirty = false;
             lastAttackerName = null;
             lastAttackerId = 0;

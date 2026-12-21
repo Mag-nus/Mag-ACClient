@@ -39,7 +39,7 @@ namespace Mag_ACClient
                 return;
 
             client.Objects.TryGet(targetId, out var known);
-            var examData = ToAppraisalData(task.Result, known);
+            var examData = ToAppraisalData(task.Result, known, client?.Character);
             examData.CanEditInscription = examData.IsInscribable
                 && IsObjectOwnedByPlayer(targetId)
                 && (string.IsNullOrEmpty(examData.ScribeName)
@@ -617,7 +617,7 @@ namespace Mag_ACClient
 
         private static int RoundHalfUp(double value) => (int)Math.Floor(value + 0.5);
 
-        public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known)
+        public static AppraisalData ToAppraisalData(GameEventIdentifyObjectResponse appraisal, KnownObject known, CharacterState viewer = null)
         {
             var ints = new Dictionary<PropertyInt, int>();
             if (appraisal.Ints != null)
@@ -661,11 +661,44 @@ namespace Mag_ACClient
                 | (ints.TryGetValue(PropertyInt.ImbuedEffect4, out var im4) ? (ImbuedEffectType)im4 : ImbuedEffectType.Undef)
                 | (ints.TryGetValue(PropertyInt.ImbuedEffect5, out var im5) ? (ImbuedEffectType)im5 : ImbuedEffectType.Undef);
             var isManaStone = hasWeenie && (weenie.Type & ItemType.ManaStone) != 0;
+            var hasAllowedWielderOrActivator = (bools.TryGetValue(PropertyBool.AppraisalHasAllowedWielder, out var aw) && aw)
+                || (bools.TryGetValue(PropertyBool.AppraisalHasAllowedActivator, out var aa) && aa);
+            var baseName = (hasWeenie ? weenie.Name : null) ?? strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}";
+            var allegRank = ints.TryGetValue(PropertyInt.AllegianceRank, out var arVal) ? arVal : 0;
+            var targetHeritage = ints.TryGetValue(PropertyInt.HeritageGroup, out var hgVal) && hgVal > 0 ? (HeritageGroup)hgVal : HeritageGroup.Invalid;
+            var targetGender = ints.TryGetValue(PropertyInt.Gender, out var genVal) && genVal > 0 ? (Gender)genVal : Gender.Male;
+            var displayName = baseName;
+            if (isPlayer && allegRank > 0)
+            {
+                var rankTitle = HudSocialState.ResolveAllegianceRankTitle(targetHeritage, targetGender, (ushort)allegRank);
+                if (!string.IsNullOrWhiteSpace(rankTitle))
+                    displayName = $"{rankTitle} {baseName}";
+            }
+
+            int? effectiveShieldLevel = null;
+            if (validLocs.HasFlag(EquipMask.Shield) && ints.TryGetValue(PropertyInt.ArmorLevel, out var shieldAl))
+            {
+                if (viewer != null)
+                {
+                    var shSkill = viewer.GetSkill(Skill.Shield);
+                    var adv = shSkill?.Advancement ?? SkillAdvancementClass.Untrained;
+                    var effSkill = (int)ComputeEffectiveSkill(viewer, Skill.Shield, fallback: 0u);
+                    if (adv < SkillAdvancementClass.Trained)
+                        effSkill /= 2;
+                    effectiveShieldLevel = Math.Min(effSkill, shieldAl);
+                }
+                else
+                    effectiveShieldLevel = 0;
+            }
+
+            var resolvedCharTitle = ints.TryGetValue(PropertyInt.CharacterTitleId, out var charTitleId) && charTitleId > 0
+                ? HudCharacterSheetState.ResolveTitleName((uint)charTitleId)
+                : null;
             var data = new AppraisalData
             {
                 ObjectId = appraisal.ObjectId,
                 Kind = isCreature ? AppraisalKind.Creature : AppraisalKind.Item,
-                Name = (hasWeenie ? weenie.Name : null) ?? strings.GetValueOrDefault(PropertyString.Name) ?? $"Object 0x{appraisal.ObjectId:X8}",
+                Name = displayName,
                 StackSize = hasWeenie ? Math.Max(1, (int)known.StackSize) : 1,
                 AppraisalFailed = !appraisal.Success,
                 Value = ints.TryGetValue(PropertyInt.Value, out var val) ? val : (hasWeenie && weenie.Value is uint wVal && wVal > 0 ? (int)wVal : null),
@@ -673,14 +706,24 @@ namespace Mag_ACClient
                 Workmanship = ints.TryGetValue(PropertyInt.ItemWorkmanship, out var itemWm) && itemWm > 0
                     ? (ints.TryGetValue(PropertyInt.NumItemsInMaterial, out var numMat) && numMat > 1 ? (double)itemWm / numMat : (double)itemWm)
                     : (hasWeenie ? weenie.Workmanship : null),
+                SalvagedFromCount = ints.TryGetValue(PropertyInt.NumItemsInMaterial, out var salvCount) && salvCount > 0 ? salvCount : null,
                 MaterialName = ints.TryGetValue(PropertyInt.MaterialType, out var mat) && mat > 0 ? ((MaterialType)mat).ToString() : null,
                 TinkerCount = ints.TryGetValue(PropertyInt.NumTimesTinkered, out var tinks) && tinks > 0 ? tinks : null,
+                TinkerName = strings.GetValueOrDefault(PropertyString.TinkerName),
+                ImbuerName = strings.GetValueOrDefault(PropertyString.ImbuerName),
                 EquipmentSetName = ints.TryGetValue(PropertyInt.EquipmentSetId, out var setId) && setId > 0 ? ((EquipmentSet)setId).ToString() : null,
                 ArmorLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var al) ? al : null,
                 ArmorLevelTone = ResolveHighlightTone(appraisal.ArmorEnchantments is ArmorHighlight armorLevelHi && armorLevelHi.Highlights.HasFlag(ArmorMask.ArmorLevel), appraisal.ArmorEnchantments?.Colors.HasFlag(ArmorMask.ArmorLevel) ?? false),
                 CoverageText = FormatArmorCoverage(validLocs),
                 IsShield = validLocs.HasFlag(EquipMask.Shield),
                 ShieldLevel = ints.TryGetValue(PropertyInt.ArmorLevel, out var sl) && validLocs.HasFlag(EquipMask.Shield) ? sl : null,
+                EffectiveShieldLevel = effectiveShieldLevel,
+                IsMissileLauncher = validLocs.HasFlag(EquipMask.MissileWeapon),
+                IsMissileAmmo = validLocs.HasFlag(EquipMask.MissileAmmo),
+                AmmoType = hasWeenie && weenie.AmmoType is AmmoType wAmmo && wAmmo != AmmoType.None
+                    ? (int)wAmmo
+                    : (ints.TryGetValue(PropertyInt.AmmoType, out var iAmmo) && iAmmo != 0 ? iAmmo : null),
+                WeaponSubtypeName = ints.TryGetValue(PropertyInt.WeaponType, out var wType) ? FormatWeaponSubtype(wType) : null,
                 ImbuedEffect = combinedImbue,
                 ResistanceCleaving = ints.TryGetValue(PropertyInt.ResistanceModifierType, out var rc) ? (DamageType)rc : DamageType.Undef,
                 HasCrushingBlow = floats.TryGetValue(PropertyFloat.CriticalMultiplier, out var cbF) && cbF > 0,
@@ -709,9 +752,11 @@ namespace Mag_ACClient
                 IsUnenchantable = ints.TryGetValue(PropertyInt.ResistMagic, out var resMagic) && resMagic >= 9999,
                 CannotBeSold = bools.TryGetValue(PropertyBool.IsSellable, out var sellable) && !sellable,
                 RareId = ints.TryGetValue(PropertyInt.RareId, out var rareId) && rareId > 0 ? rareId : null,
+                HasRareTimer = bools.TryGetValue(PropertyBool.RareUsesTimer, out var rareTimer) && rareTimer,
                 ManaCurrent = !isManaStone && ints.TryGetValue(PropertyInt.ItemCurMana, out var mCur) ? mCur : null,
                 ManaMax = !isManaStone && ints.TryGetValue(PropertyInt.ItemMaxMana, out var mMax) ? mMax : null,
                 ManaRate = floats.TryGetValue(PropertyFloat.ManaRate, out var mRate) ? mRate : null,
+                ItemManaCost = ints.TryGetValue(PropertyInt.ItemManaCost, out var iManaCost) ? iManaCost : null,
                 Spellcraft = ints.TryGetValue(PropertyInt.ItemSpellcraft, out var sc) ? sc : null,
                 HealKitSkillBonus = hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Healer) && ints.TryGetValue(PropertyInt.BoostValue, out var healBoost) ? healBoost : null,
                 BoostText = hasWeenie && !weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Healer) && ints.TryGetValue(PropertyInt.BoosterEnum, out var boostEnum) && ints.TryGetValue(PropertyInt.BoostValue, out var boostVal) && boostVal != 0
@@ -722,7 +767,7 @@ namespace Mag_ACClient
                 LockpickDifficulty = ints.TryGetValue(PropertyInt.ResistLockpick, out var lockDiff) && lockDiff > 0 ? lockDiff : null,
                 ItemsCapacity = hasWeenie && (weenie.ItemsCapacity ?? 0) > 0 ? weenie.ItemsCapacity : null,
                 ContainersCapacity = hasWeenie && (weenie.ContainersCapacity ?? 0) > 0 ? weenie.ContainersCapacity : null,
-                CraftsmanName = strings.GetValueOrDefault(PropertyString.CraftsmanName),
+                CraftsmanName = hasAllowedWielderOrActivator ? null : strings.GetValueOrDefault(PropertyString.CraftsmanName),
                 LifespanRemaining = ints.TryGetValue(PropertyInt.RemainingLifespan, out var remLife) ? remLife : (ints.TryGetValue(PropertyInt.Lifespan, out var life) ? life : null),
                 PortalDestination = strings.GetValueOrDefault(PropertyString.AppraisalPortalDestination),
                 ShortDescription = strings.GetValueOrDefault(PropertyString.ShortDesc),
@@ -734,9 +779,9 @@ namespace Mag_ACClient
                 IsPlayer = isPlayer,
                 Level = ints.TryGetValue(PropertyInt.Level, out var lvl) ? lvl : null,
                 Species = ints.TryGetValue(PropertyInt.CreatureType, out var ct) && ct > 0 ? ((CreatureType)ct).ToString() : null,
-                Heritage = ints.TryGetValue(PropertyInt.HeritageGroup, out var hg) && hg > 0 ? ((HeritageGroup)hg).ToString() : null,
-                Profession = strings.GetValueOrDefault(PropertyString.Template),
-                AllegianceName = strings.GetValueOrDefault(PropertyString.AllegianceName),
+                Heritage = targetHeritage != HeritageGroup.Invalid ? targetHeritage.ToString() : null,
+                Profession = !string.IsNullOrEmpty(resolvedCharTitle) ? resolvedCharTitle : strings.GetValueOrDefault(PropertyString.Template),
+                AllegianceName = allegRank > 0 ? strings.GetValueOrDefault(PropertyString.AllegianceName) : null,
                 IsPlayerKillerLite = hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.PkLiteStatus),
                 PkStatusText = hasWeenie && weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.PlayerKiller)
                     ? "Player Killer"
@@ -814,6 +859,12 @@ namespace Mag_ACClient
                 data.WeaponTime = (int)w.Time;
                 data.AttackBonus = w.Offense;
                 data.WeaponDamageMod = w.DamageModifier;
+                if (data.IsMissileLauncher && w.MaxVelocity > 0.0)
+                {
+                    var yds = Math.Min(85.0, w.MaxVelocity * w.MaxVelocity * 0.1020408163265306 * 1.094);
+                    data.MissileRangeYards = yds >= 10.0 ? (int)yds - ((int)yds % 5) : (int)Math.Ceiling(yds);
+                    data.MissileRangeEstimated = w.MaxVelocityEstimated != 0;
+                }
                 var dmgHi = wh is WeaponHighlight h && (h.Highlights.HasFlag(WeaponMask.Damage) || h.Highlights.HasFlag(WeaponMask.DamageVariance));
                 var dmgGood = wh is WeaponHighlight hGood && (hGood.Colors.HasFlag(WeaponMask.Damage) || hGood.Colors.HasFlag(WeaponMask.DamageVariance));
                 data.DamageTone = ResolveHighlightTone(dmgHi, dmgGood);
@@ -888,17 +939,56 @@ namespace Mag_ACClient
                     data.CreatureExtraLines.Add(new AppraisalLine($"Enlightenment: {enlight}"));
                 if (isPlayer)
                 {
+                    if (ints.TryGetValue(PropertyInt.Faction1Bits, out var factionBits) && factionBits != 0)
+                    {
+                        var myFactionBits = viewer?.GetInt(PropertyInt.Faction1Bits) ?? 0;
+                        var societyLine = FormatSocietyExamineLine(factionBits, ints, myFactionBits, out var socTone);
+                        if (!string.IsNullOrEmpty(societyLine))
+                            data.CreatureExtraLines.Add(new AppraisalLine($"Society: {societyLine}", socTone));
+                    }
                     if (ints.TryGetValue(PropertyInt.Gender, out var gen) && gen > 0)
                         data.CreatureExtraLines.Add(new AppraisalLine($"Gender: {(Gender)gen}"));
-                    if ((strings.TryGetValue(PropertyString.MonarchsTitle, out var mon) && !string.IsNullOrEmpty(mon)) ||
-                        (strings.TryGetValue(PropertyString.MonarchsName, out mon) && !string.IsNullOrEmpty(mon)))
-                        data.CreatureExtraLines.Add(new AppraisalLine($"Monarch: {mon}"));
-                    if (strings.TryGetValue(PropertyString.PatronsTitle, out var pat) && !string.IsNullOrEmpty(pat))
-                        data.CreatureExtraLines.Add(new AppraisalLine($"Patron: {pat}"));
+                    if (allegRank > 0)
+                    {
+                        var mon = strings.GetValueOrDefault(PropertyString.MonarchsTitle);
+                        if (string.IsNullOrEmpty(mon))
+                            mon = strings.GetValueOrDefault(PropertyString.MonarchsName);
+                        var pat = strings.GetValueOrDefault(PropertyString.PatronsTitle);
+                        if (!string.IsNullOrEmpty(mon))
+                        {
+                            if (!string.IsNullOrEmpty(pat))
+                            {
+                                if (string.Equals(mon, pat, StringComparison.Ordinal))
+                                    data.CreatureExtraLines.Add(new AppraisalLine($"Monarch/Patron: {mon}"));
+                                else
+                                {
+                                    data.CreatureExtraLines.Add(new AppraisalLine($"Monarch: {mon}"));
+                                    data.CreatureExtraLines.Add(new AppraisalLine($"Patron: {pat}"));
+                                }
+                            }
+                            else
+                                data.CreatureExtraLines.Add(new AppraisalLine($"Monarch: {mon}"));
+                        }
+                        else
+                        {
+                            var followers = ints.TryGetValue(PropertyInt.AllegianceFollowers, out var fol) && fol > 0 ? fol : 0;
+                            data.CreatureExtraLines.Add(new AppraisalLine(followers == 1 ? "Alleg. Monarch: 1 Follower" : $"Alleg. Monarch: {followers} Followers"));
+                        }
+                    }
                     if (strings.TryGetValue(PropertyString.Fellowship, out var fel) && !string.IsNullOrEmpty(fel))
                         data.CreatureExtraLines.Add(new AppraisalLine($"Fellowship: {fel}"));
-                    if (ints.TryGetValue(PropertyInt.NumDeaths, out var deaths) && deaths > 0)
-                        data.CreatureExtraLines.Add(new AppraisalLine($"Deaths: {deaths}"));
+                    if (strings.TryGetValue(PropertyString.DateOfBirth, out var dob) && !string.IsNullOrEmpty(dob))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Arrived in Dereth: {dob}"));
+                    if (ints.TryGetValue(PropertyInt.Age, out var ageSecs) && ageSecs >= 0)
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Time in Dereth: {SpellFormulaResolver.FormatEnchantmentDuration(ageSecs)}"));
+                    if (ints.TryGetValue(PropertyInt.ChessRank, out var chessRank))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Chess Rank: {chessRank}"));
+                    if (ints.TryGetValue(PropertyInt.FakeFishingSkill, out var fishSkill))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Fishing Skill: {fishSkill}"));
+                    if (ints.TryGetValue(PropertyInt.NumDeaths, out var deaths))
+                        data.CreatureExtraLines.Add(new AppraisalLine(deaths <= 0 ? "Deaths: Has never died" : $"Deaths: {deaths}"));
+                    if (ints.TryGetValue(PropertyInt.NumCharacterTitles, out var numTitles))
+                        data.CreatureExtraLines.Add(new AppraisalLine($"Titles Earned: {numTitles}"));
                 }
                 if (!string.IsNullOrEmpty(data.Description))
                     data.CreatureExtraLines.Add(new AppraisalLine(data.Description));
@@ -915,14 +1005,73 @@ namespace Mag_ACClient
                     if (DatManager.PortalDat.SpellTable.Spells.TryGetValue(spellId, out var sb) && !string.IsNullOrEmpty(sb.Name))
                     {
                         if (isEnchantment)
+                        {
                             data.Enchantments.Add(sb.Name);
+                            data.EnchantmentDescriptions.Add((sb.Name, sb.Desc ?? string.Empty));
+                        }
                         else
+                        {
                             data.Spells.Add(sb.Name);
+                            data.SpellDescriptions.Add((sb.Name, sb.Desc ?? string.Empty));
+                        }
                     }
                 }
             }
 
             return data;
+        }
+
+        private static string FormatWeaponSubtype(int weaponType) => weaponType switch
+        {
+            1 => "Unarmed Weapon",
+            2 => "Sword",
+            3 => "Axe",
+            4 => "Mace",
+            5 => "Spear",
+            6 => "Dagger",
+            7 => "Staff",
+            8 => "Bow",
+            9 => "Crossbow",
+            10 => "Thrown",
+            _ => null
+        };
+
+        private static string FormatSocietyExamineLine(int factionBits, Dictionary<PropertyInt, int> ints, int myFactionBits, out AppraisalTone tone)
+        {
+            tone = AppraisalTone.Normal;
+            string name;
+            int rankVal = 0;
+            if ((factionBits & 1) != 0)
+            {
+                ints.TryGetValue(PropertyInt.SocietyRankCelhan, out rankVal);
+                name = "Celestial Hand";
+                tone = (myFactionBits & 1) != 0 ? AppraisalTone.ModHigh : (myFactionBits & 6) != 0 ? AppraisalTone.ModLow : AppraisalTone.Normal;
+            }
+            else if ((factionBits & 2) != 0)
+            {
+                ints.TryGetValue(PropertyInt.SocietyRankEldweb, out rankVal);
+                name = "Eldrytch Web";
+                tone = (myFactionBits & 2) != 0 ? AppraisalTone.ModHigh : (myFactionBits & 5) != 0 ? AppraisalTone.ModLow : AppraisalTone.Normal;
+            }
+            else if ((factionBits & 4) != 0)
+            {
+                ints.TryGetValue(PropertyInt.SocietyRankRadblo, out rankVal);
+                name = "Radiant Blood";
+                tone = (myFactionBits & 4) != 0 ? AppraisalTone.ModHigh : (myFactionBits & 3) != 0 ? AppraisalTone.ModLow : AppraisalTone.Normal;
+            }
+            else
+                name = "???";
+
+            var rank = rankVal switch
+            {
+                >= 1 and <= 100 => "Initiate",
+                >= 101 and <= 300 => "Adept",
+                >= 301 and <= 600 => "Knight",
+                >= 601 and <= 1000 => "Lord",
+                >= 1001 and <= 1500 => "Master",
+                _ => null
+            };
+            return rank != null ? $"{name} ~ {rank}" : name;
         }
 
         private static AppraisalTone ResolveHighlightTone(bool highlighted, bool beneficial) =>

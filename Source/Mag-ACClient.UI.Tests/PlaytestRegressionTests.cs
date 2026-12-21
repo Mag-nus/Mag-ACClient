@@ -1003,5 +1003,102 @@ namespace Mag_ACClient.UI.Tests
                 hud.Chat.InsertChar(c);
             Assert.AreEqual("@tell Sir Boreas, ", hud.Chat.InputText);
         }
+
+        [TestMethod]
+        public void ServicesBatch5A_BarberSkinAndOption1_ChessCastle_ExamineDetails_AndBookBlankNotice()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // S6-04: Barber Skin/Nose/Mouth categories expose 1 color spot when SkinPalSet is populated.
+            hud.Barber.Open(default, heritageGroup: 1u, gender: 1u);
+            hud.Barber.ActiveCategory = HudBarberState.CategorySkin;
+            Assert.AreEqual(1, hud.Barber.ActiveColorCount, "Skin category must enable the skin color spot.");
+            hud.Barber.ActiveCategory = HudBarberState.CategoryNose;
+            Assert.AreEqual(1, hud.Barber.ActiveColorCount, "Nose category must enable the skin color spot.");
+            hud.Barber.ActiveCategory = HudBarberState.CategoryMouth;
+            Assert.AreEqual(1, hud.Barber.ActiveColorCount, "Mouth category must enable the skin color spot.");
+
+            // S6-03: Barber Apply/Cancel shift to y=298 when Option1 is supported, y=274 otherwise.
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var applyBtn = hud.FindElement(0x100005A6u);
+            var cancelBtn = hud.FindElement(0x100005A7u);
+            Assert.IsNotNull(applyBtn);
+            Assert.IsNotNull(cancelBtn);
+            var expectedY = hud.Barber.SupportsOption1 ? 298 : 274;
+            Assert.AreEqual(expectedY, applyBtn.AuthoredY);
+            Assert.AreEqual(expectedY, cancelBtn.AuthoredY);
+            hud.CloseBarberModal();
+
+            // S6-05: Chess castling triggers by clicking 2 squares horizontally from King, while clicking friendly Rook switches selection.
+            var chess = new HudChessState();
+            chess.BeginJoin(42u);
+            chess.HandleJoinResponse(42u, ChessColor.White);
+            chess.HandleStartGame(42u, ChessColor.White);
+            // Clear g1 (knight) so King can move to g1 (6, 0).
+            Assert.IsNull(chess.ClickSquare(6, 0));
+            Assert.IsNotNull(chess.ClickSquare(5, 2));
+            chess.HandleMoveResponse(42u, ChessMoveResult.OKMoveToEmptySquare);
+            chess.HandleOpponentTurn(42u, ChessColor.Black, new ACE.Networking.Common.Messages.Structures.GameMoveData(ChessMoveType.Pass, (uint)ChessColor.Black, 0, 0, 0, 0, 0));
+            Assert.IsNull(chess.ClickSquare(4, 0)); // select King
+            Assert.IsNull(chess.ClickSquare(7, 0)); // clicking friendly Rook switches selection, never transmits (4,0)->(7,0)
+            Assert.AreEqual((7, 0), chess.SelectedSquare);
+            Assert.IsNull(chess.ClickSquare(4, 0)); // re-select King
+            var castleMove = chess.ClickSquare(6, 0); // click g1 (2 files right)
+            Assert.IsNotNull(castleMove);
+            Assert.AreEqual((4, 0, 6, 0), castleMove.Value);
+            Assert.AreEqual(HudChessPieceKind.King, chess.GetPiece(6, 0).Kind);
+            Assert.AreEqual(HudChessPieceKind.Rook, chess.GetPiece(5, 0).Kind);
+
+            // S6-06: Item examine formats Effective Shield Level, Weapon subtype, Range, Ammo, Tinker/Imbuer, Salvaged count, Rare timer, ItemManaCost, SpellDescriptions.
+            var examine = new AppraisalData
+            {
+                Name = "Test Bow",
+                IsShield = true,
+                ShieldLevel = 220,
+                EffectiveShieldLevel = 180,
+                WeaponSkillName = "Missile Weapons",
+                WeaponSubtypeName = "Bow",
+                IsMissileLauncher = true,
+                AmmoType = 1,
+                MissileRangeYards = 75,
+                MissileRangeEstimated = true,
+                WeaponDamageMod = 1.5,
+                TinkerName = "Tinkerer",
+                ImbuerName = "Imbuer",
+                SalvagedFromCount = 12,
+                HasRareTimer = true,
+                ItemManaCost = 25
+            };
+            examine.SpellDescriptions.Add(("Blood Drinker VI", "Increases weapon damage."));
+            var lines = ItemAppraisalFormatter.Format(examine);
+            Assert.IsTrue(lines.Exists(l => l.Text == "Skill: Missile Weapons (Bow)"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Base Shield Level: 220"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Effective Shield Level : 180 (with Shield skill)"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Range: 75 yds. (based on STRENGTH 100)"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Uses arrows as ammunition."));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Last tinkered by Tinkerer."));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Imbued by Imbuer."));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Salvaged from 12 items."));
+            Assert.IsTrue(lines.Exists(l => l.Text.Contains("timer restriction of 3 minutes")));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Mana Cost: 25. (Can be reduced by the Mana Conversion skill)"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "Spell Descriptions:"));
+            Assert.IsTrue(lines.Exists(l => l.Text == "~ Blood Drinker VI: Increases weapon damage."));
+
+            // S6-09: Book Next on a blank self-authored last page emits retail blank-page notice.
+            hud.OpenBook(99u, "My Journal", maxPages: 10, maxCharsPerPage: 1000, playerId: 1u, pages: new[]
+            {
+                new BookPageEntry { AuthorId = 1u, AuthorName = "Me", IgnoreAuthor = false, Loaded = true, Text = "" }
+            });
+            hud.Book.CurrentPageIndex = 0;
+            hud.Book.EditText = "";
+            var bookNext = hud.FindElement(0x10000115u);
+            Assert.IsNotNull(bookNext);
+            bookNext.Clicked?.Invoke(bookNext);
+            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[^1].Text == "The My Journal is already open to a blank page");
+        }
     }
 }

@@ -1104,6 +1104,8 @@ namespace Mag_ACClient.UI
         private UiElement barberColorWheelEl;
         private UiElement barberShadeScrollEl;
         private UiElement barberOption1Btn;
+        private UiElement barberApplyBtn;
+        private UiElement barberCancelBtn;
         private UiElement barberRotateCwBtn;
         private UiElement barberRotateCcwBtn;
         private readonly UiElement[] barberSpinners = new UiElement[5];

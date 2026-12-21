@@ -466,7 +466,7 @@ namespace Mag_ACClient
                     var stack = Math.Max(1, (int)known.StackSize);
                     if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
                     {
-                        EnqueueFeedback("You must split the stack before trading it.");
+                        RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.SecureTrade, (uint)Math.Max(0, slot));
                         return;
                     }
                     if (ObjectTable.IsContainerObject(known))

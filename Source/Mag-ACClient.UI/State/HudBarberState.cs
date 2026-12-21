@@ -166,6 +166,7 @@ namespace Mag_ACClient.UI
         {
             CategoryHair => Math.Min(9, sexData?.HairColorList.Count ?? 0),
             CategoryEyes => Math.Min(9, sexData?.EyeColorList.Count ?? 0),
+            CategorySkin or CategoryNose or CategoryMouth => (sexData?.SkinPalSet ?? 0u) != 0 ? 1 : 0,
             _ => 0
         };
 
@@ -173,6 +174,7 @@ namespace Mag_ACClient.UI
         {
             CategoryHair => HairColorIndex,
             CategoryEyes => EyeColorIndex,
+            CategorySkin or CategoryNose or CategoryMouth => (sexData?.SkinPalSet ?? 0u) != 0 ? 0 : -1,
             _ => -1
         };
 
@@ -190,6 +192,8 @@ namespace Mag_ACClient.UI
                 paletteId = sexData.HairColorList[spotIndex];
             else if (ActiveCategory == CategoryEyes && spotIndex < sexData.EyeColorList.Count)
                 paletteId = sexData.EyeColorList[spotIndex];
+            else if ((ActiveCategory == CategorySkin || ActiveCategory == CategoryNose || ActiveCategory == CategoryMouth) && spotIndex == 0)
+                paletteId = sexData.SkinPalSet;
 
             if (paletteId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
                 return UiColor.Transparent;
@@ -199,7 +203,10 @@ namespace Mag_ACClient.UI
                 var set = loadPaletteSet(paletteId);
                 if (set?.PaletteList == null || set.PaletteList.Count == 0)
                     return UiColor.Transparent;
-                paletteId = set.PaletteList[set.PaletteList.Count / 2];
+                var palIdx = ActiveCategory is CategorySkin or CategoryNose or CategoryMouth
+                    ? Math.Clamp((int)Math.Round(SkinShade * (set.PaletteList.Count - 1)), 0, set.PaletteList.Count - 1)
+                    : set.PaletteList.Count / 2;
+                paletteId = set.PaletteList[palIdx];
             }
 
             if ((paletteId >> 24) != 0x04u || !DatManager.PortalDat.AllFiles.ContainsKey(paletteId))
@@ -209,10 +216,12 @@ namespace Mag_ACClient.UI
             if (pal?.Colors == null || pal.Colors.Count == 0)
                 return UiColor.Transparent;
 
-            // Hair subpalettes occupy 0xC0..0xFF and eye subpalettes occupy 0x100..0x13F (iris at 0x108) inside 2048-entry palettes.
+            // Hair subpalettes occupy 0xC0..0xFF, eye subpalettes 0x100..0x13F (iris 0x108), skin 0x00..0x3F.
             var sampleIdx = ActiveCategory == CategoryHair
                 ? (pal.Colors.Count > 0xE0 ? 0xE0 : pal.Colors.Count / 2)
-                : (pal.Colors.Count > 0x108 ? 0x108 : pal.Colors.Count / 2);
+                : ActiveCategory == CategoryEyes
+                    ? (pal.Colors.Count > 0x108 ? 0x108 : pal.Colors.Count / 2)
+                    : (pal.Colors.Count > 0x18 ? 0x18 : pal.Colors.Count / 2);
             var sample = pal.Colors[sampleIdx];
             return new UiColor((byte)(sample >> 16), (byte)(sample >> 8), (byte)sample, 255);
         }

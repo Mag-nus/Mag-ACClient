@@ -173,18 +173,12 @@ namespace Mag_ACClient.UI
                     return null;
                 }
 
-                // Clicking another friendly piece switches selection unless castling onto own rook is not intended;
-                // retail submits the move to the server, which validates all rules (gmMiniGameUI.c:2633).
+                // Retail gmMiniGameUI always switches selection when clicking any friendly piece; castling moves the King 2 files.
                 var target = board[boardX, boardY];
                 if (target.Kind != HudChessPieceKind.None && target.Team == Team)
                 {
-                    var selected = board[sx, sy];
-                    var isCastlingClick = selected.Kind == HudChessPieceKind.King && target.Kind == HudChessPieceKind.Rook && !selected.HasMoved && !target.HasMoved;
-                    if (!isCastlingClick)
-                    {
-                        SelectedSquare = (boardX, boardY);
-                        return null;
-                    }
+                    SelectedSquare = (boardX, boardY);
+                    return null;
                 }
 
                 SnapshotBoard();
@@ -376,8 +370,8 @@ namespace Mag_ACClient.UI
             if (moving.Kind == HudChessPieceKind.None)
                 return;
 
-            // Castling: King moves 2+ squares horizontally on its back rank.
-            if (moving.Kind == HudChessPieceKind.King && fromY == toY && Math.Abs(toX - fromX) >= 2)
+            // Castling: King moves exactly 2 squares horizontally on its back rank.
+            if (moving.Kind == HudChessPieceKind.King && fromY == toY && Math.Abs(toX - fromX) == 2)
             {
                 var dir = toX > fromX ? 1 : -1;
                 var rookX = dir > 0 ? 7 : 0;

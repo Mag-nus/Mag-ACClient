@@ -237,7 +237,12 @@ namespace Mag_ACClient.UI
                     "Purchasing this house starts a 30-day cooldown before you can purchase another landscape dwelling. Continue?",
                     accepted =>
                     {
-                        if (!accepted || !Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
+                        if (!accepted)
+                        {
+                            CloseSlumlordPanel();
+                            return;
+                        }
+                        if (!Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
                             return;
                         Slumlord.BuyStagedItems.Clear();
                         SlumlordBuyRequested?.Invoke(slumlordId, ids);
@@ -267,7 +272,12 @@ namespace Mag_ACClient.UI
                     $"You are about to pay maintenance for {owner}'s house. Continue?",
                     accepted =>
                     {
-                        if (!accepted || !Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
+                        if (!accepted)
+                        {
+                            CloseSlumlordPanel();
+                            return;
+                        }
+                        if (!Slumlord.IsOpen || Slumlord.SlumlordId != slumlordId)
                             return;
                         Slumlord.RentStagedItems.Clear();
                         SlumlordRentRequested?.Invoke(slumlordId, ids);
@@ -419,9 +429,9 @@ namespace Mag_ACClient.UI
             if (opt3 != null)
                 opt3.Visible = false;
 
-            var applyBtn = modal.FindById(BarberApplyBtnId);
-            if (applyBtn != null)
-                applyBtn.Clicked = _ =>
+            barberApplyBtn = modal.FindById(BarberApplyBtnId);
+            if (barberApplyBtn != null)
+                barberApplyBtn.Clicked = _ =>
                 {
                     if (!Barber.IsOpen)
                         return;
@@ -430,9 +440,9 @@ namespace Mag_ACClient.UI
                     BarberApplied?.Invoke(finish);
                 };
 
-            var cancelBtn = modal.FindById(BarberCancelBtnId);
-            if (cancelBtn != null)
-                cancelBtn.Clicked = _ => CloseBarberModal(notifyCancelled: true);
+            barberCancelBtn = modal.FindById(BarberCancelBtnId);
+            if (barberCancelBtn != null)
+                barberCancelBtn.Clicked = _ => CloseBarberModal(notifyCancelled: true);
         }
 
         private void UpdateBarberShadeFromY(int y)
@@ -514,6 +524,13 @@ namespace Mag_ACClient.UI
                     SyncButtonSelected(barberOption1Btn, Barber.Option1);
                 }
             }
+
+            // Retail gmBarberUI::InitializePage shifts Apply/Cancel down to y=298 when Option1 is shown so they don't overlap 0x100005C9.
+            var actionY = Barber.SupportsOption1 ? 298 : 274;
+            if (barberApplyBtn != null && barberApplyBtn.AuthoredY != actionY)
+                barberApplyBtn.AuthoredY = actionY;
+            if (barberCancelBtn != null && barberCancelBtn.AuthoredY != actionY)
+                barberCancelBtn.AuthoredY = actionY;
         }
 
         public bool BeginChessGame(uint boardId)

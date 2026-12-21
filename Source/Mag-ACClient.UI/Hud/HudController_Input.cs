@@ -218,6 +218,28 @@ namespace Mag_ACClient.UI
                 }
             }
 
+            // Salvage item list drag-out removal (<ENVP> -> 0x10000496).
+            if (Salvage.IsOpen && salvageItemsListEl != null && salvageItemsListEl.Visible && salvageItemsListEl.Bounds.Contains(x, y))
+            {
+                for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
+                {
+                    var slot = salvageItemsListEl.Children[i];
+                    if (!slot.Bounds.Contains(x, y))
+                        continue;
+                    var itemIdx = Salvage.ScrollOffset + i;
+                    if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
+                    {
+                        BlurTextInputs();
+                        var entry = Salvage.Items[itemIdx];
+                        pendingItemDrag = new PendingItemDrag(
+                            new HudItemDragPayload(entry, HudItemDragSource.Salvage, 0, itemIdx, EquipMask.None, 0),
+                            x,
+                            y);
+                        return true;
+                    }
+                }
+            }
+
             // Vendor stock / buy / sell list clicks & retail double-click buy/remove inside <ENVP> -> 0x10000062.
             if (envPanel != null && envPanel.Visible && vendorPage != null && vendorPage.Visible && envPanel.Bounds.Contains(x, y))
             {
@@ -277,6 +299,14 @@ namespace Mag_ACClient.UI
                                 {
                                     ClearSelectedSellBasketItem();
                                     AddChatMessage($"Removing {entry.Name} from shopping list", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+                                }
+                                else
+                                {
+                                    var dragItem = new HudItemEntry { ObjectId = entry.ObjectId, Name = entry.Name, Icon = entry.Icon, StackCount = entry.Count };
+                                    pendingItemDrag = new PendingItemDrag(
+                                        new HudItemDragPayload(dragItem, HudItemDragSource.VendorSell, 0, idx, EquipMask.None, 0),
+                                        x,
+                                        y);
                                 }
                             }
                             return true;
