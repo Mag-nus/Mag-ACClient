@@ -5,6 +5,7 @@ using System.Numerics;
 using Silk.NET.Input;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Mods;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
@@ -24,13 +25,15 @@ namespace Mag_ACClient.Render
             heldEditKeyNextRepeat = 0.45;
         }
 
+        private bool IsModTextInputFocused => options.IsModTextInputFocused != null && options.IsModTextInputFocused();
+
         private void StepTextKeyRepeat(double deltaTime, IKeyboard keyboard)
         {
             if (!heldEditKey.HasValue)
                 return;
 
             var key = heldEditKey.Value;
-            var inTextMode = options.SkipWorldRender || (options.Hud != null && options.Hud.AnyTextInputFocused);
+            var inTextMode = IsModTextInputFocused || options.SkipWorldRender || (options.Hud != null && options.Hud.AnyTextInputFocused);
             if (!windowFocused || !inTextMode || keyboard == null || !keyboard.IsKeyPressed(key))
             {
                 heldEditKey = null;
@@ -49,6 +52,12 @@ namespace Mag_ACClient.Render
 
         private void DispatchTextEditKey(Key key)
         {
+            if (IsModTextInputFocused && options.OnModKeyDown != null)
+            {
+                options.OnModKeyDown(FormatBindKeyName(key), GetCurrentKeyModifiers());
+                return;
+            }
+
             if (options.SkipWorldRender)
             {
                 if (key == Key.Enter)
@@ -118,6 +127,18 @@ namespace Mag_ACClient.Render
 
         private void OnKeyDown(Key key)
         {
+            if (IsModTextInputFocused)
+            {
+                BeginEditKeyRepeat(key);
+                options.OnModKeyDown?.Invoke(FormatBindKeyName(key), GetCurrentKeyModifiers());
+                return;
+            }
+
+            if (options.OnModKeyDown != null
+                && (options.Hud == null || (!options.Hud.AnyTextInputFocused && !options.Hud.IsAwaitingKeybind && !options.Hud.HasActiveConfirmation))
+                && options.OnModKeyDown(FormatBindKeyName(key), GetCurrentKeyModifiers()))
+                return;
+
             if (options.SkipWorldRender)
             {
                 BeginEditKeyRepeat(key);
@@ -462,7 +483,7 @@ namespace Mag_ACClient.Render
             if (heldEditKey == key)
                 heldEditKey = null;
 
-            if (options.SkipWorldRender || inPortalSpace || (options.Hud != null && options.Hud.AnyTextInputFocused))
+            if (options.SkipWorldRender || inPortalSpace || IsModTextInputFocused || (options.Hud != null && options.Hud.AnyTextInputFocused))
                 return;
 
             if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
@@ -675,7 +696,7 @@ namespace Mag_ACClient.Render
                     ToggleDockTab(HudPanelTab.Options);
                     return true;
                 case "Screenshot":
-                    var screenshotDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mag-ACClient", "Screenshots");
+                    var screenshotDir = ClientPaths.ScreenshotsDirectory;
                     Directory.CreateDirectory(screenshotDir);
                     RequestScreenshot(Path.Combine(screenshotDir, $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png"));
                     return true;
@@ -843,10 +864,16 @@ namespace Mag_ACClient.Render
         private void OnMouseMove(IMouse mouse, Vector2 point)
         {
             var (mx, my) = ToFramebufferPoint(point);
+            var mods = GetCurrentKeyModifiers();
             if (options.Hud != null)
             {
-                var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                options.Hud.ShiftHeld = kb != null && (kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight));
+                options.Hud.ShiftHeld = (mods & ModKeyModifiers.Shift) != 0;
+                options.Hud.CurrentKeyModifiers = mods;
+            }
+            if (options.OnModMouseMove != null && options.OnModMouseMove(mx, my, mods))
+            {
+                lastMouse = point;
+                return;
             }
             ActiveScreen?.HandleMouseMove(mx, my);
 

@@ -18,11 +18,12 @@ layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;
 layout(location = 2) in vec4 aColor;
 uniform vec2 uViewport;
+uniform float uFlipY;
 out vec2 vUv;
 out vec4 vColor;
 void main()
 {
-    vec2 ndc = vec2(aPos.x / uViewport.x * 2.0 - 1.0, 1.0 - aPos.y / uViewport.y * 2.0);
+    vec2 ndc = vec2(aPos.x / uViewport.x * 2.0 - 1.0, (1.0 - aPos.y / uViewport.y * 2.0) * uFlipY);
     vUv = aUv;
     vColor = aColor;
     gl_Position = vec4(ndc, 0.0, 1.0);
@@ -44,8 +45,10 @@ void main()
         private readonly uint vbo;
         private readonly uint whiteTexture;
         private readonly int viewportLocation;
+        private readonly int flipYLocation;
         private readonly int textureLocation;
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
+        private readonly Dictionary<uint, (uint Fbo, int Width, int Height)> renderTargets = new Dictionary<uint, (uint, int, int)>();
         private readonly Dictionary<(uint TextureId, uint Argb), uint> replaceBlackTextures = new Dictionary<(uint, uint), uint>();
         private readonly Dictionary<ItemIconSpec, uint> compositeIcons = new Dictionary<ItemIconSpec, uint>();
         private uint nextDynamicTextureId = 0x80000001u;
@@ -74,6 +77,7 @@ void main()
             gl.DeleteShader(fs);
 
             viewportLocation = gl.GetUniformLocation(program, "uViewport");
+            flipYLocation = gl.GetUniformLocation(program, "uFlipY");
             textureLocation = gl.GetUniformLocation(program, "uTexture");
 
             vao = gl.GenVertexArray();
@@ -152,21 +156,84 @@ void main()
             return id;
         }
 
+        public uint CreateRenderTarget(int width, int height)
+        {
+            if (width <= 0 || height <= 0)
+                return 0;
+
+            var tex = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, tex);
+            gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, null);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+
+            var fbo = gl.GenFramebuffer();
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
+            gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, tex, 0);
+            var status = gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer);
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            if (status != GLEnum.FramebufferComplete)
+            {
+                gl.DeleteFramebuffer(fbo);
+                gl.DeleteTexture(tex);
+                return 0;
+            }
+
+            var id = nextDynamicTextureId++;
+            textures[id] = (tex, width, height);
+            renderTargets[id] = (fbo, width, height);
+            return id;
+        }
+
+        public void RenderToTarget(uint targetTextureId, UiDrawList drawList, UiColor? clearColor = null, int restoreViewportW = 0, int restoreViewportH = 0, uint restoreFramebuffer = 0)
+        {
+            if (targetTextureId == 0 || !renderTargets.TryGetValue(targetTextureId, out var rt))
+                return;
+
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, rt.Fbo);
+            gl.Viewport(0, 0, (uint)rt.Width, (uint)rt.Height);
+            if (clearColor.HasValue)
+            {
+                var cc = clearColor.Value.ToVector4();
+                gl.Disable(EnableCap.ScissorTest);
+                gl.ClearColor(cc.X, cc.Y, cc.Z, cc.W);
+                gl.Clear(ClearBufferMask.ColorBufferBit);
+            }
+
+            if (drawList != null && drawList.Quads.Count > 0)
+                RenderInternal(drawList, rt.Width, rt.Height, onViewport: null, flipY: -1f);
+
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, restoreFramebuffer);
+            if (restoreViewportW > 0 && restoreViewportH > 0)
+                gl.Viewport(0, 0, (uint)restoreViewportW, (uint)restoreViewportH);
+        }
+
         public void ReleaseDynamicTexture(uint textureId)
         {
-            if (textureId == 0 || !textures.Remove(textureId, out var entry))
+            if (textureId == 0)
+                return;
+
+            if (renderTargets.Remove(textureId, out var rt) && rt.Fbo != 0)
+                gl.DeleteFramebuffer(rt.Fbo);
+
+            if (!textures.Remove(textureId, out var entry))
                 return;
 
             if (entry.Handle != 0)
                 gl.DeleteTexture(entry.Handle);
         }
 
-        public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight, Action<UiViewportSlot> onViewport = null)
+        public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight, Action<UiViewportSlot> onViewport = null) =>
+            RenderInternal(drawList, viewportWidth, viewportHeight, onViewport, flipY: 1f);
+
+        private void RenderInternal(UiDrawList drawList, int viewportWidth, int viewportHeight, Action<UiViewportSlot> onViewport, float flipY)
         {
             if (drawList == null || (drawList.Quads.Count == 0 && drawList.Viewports.Count == 0) || viewportWidth <= 0 || viewportHeight <= 0)
                 return;
 
-            BeginUiPass(viewportWidth, viewportHeight);
+            BeginUiPass(viewportWidth, viewportHeight, flipY);
 
             var viewportRect = new UiRect(0, 0, viewportWidth, viewportHeight);
             var viewports = drawList.Viewports;
@@ -224,15 +291,27 @@ void main()
                     Array.Resize(ref batchVerts, Math.Max(batchVerts.Length * 2, neededFloats));
 
                 var c = q.BlitMode == 0 ? new Vector4(q.Color.R / 255f, q.Color.G / 255f, q.Color.B / 255f, 1f) : q.Color.ToVector4();
-                float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
                 float u0 = q.Uv.X, v0 = q.Uv.Y, u1 = q.Uv.Z, v1 = q.Uv.W;
 
-                WriteVert(vertCount, x0, y0, u0, v0, c);
-                WriteVert(vertCount + 1, x0, y1, u0, v1, c);
-                WriteVert(vertCount + 2, x1, y1, u1, v1, c);
-                WriteVert(vertCount + 3, x0, y0, u0, v0, c);
-                WriteVert(vertCount + 4, x1, y1, u1, v1, c);
-                WriteVert(vertCount + 5, x1, y0, u1, v0, c);
+                if (q.HasCustomCorners)
+                {
+                    WriteVert(vertCount, q.P0.X, q.P0.Y, u0, v0, c);
+                    WriteVert(vertCount + 1, q.P1.X, q.P1.Y, u0, v1, c);
+                    WriteVert(vertCount + 2, q.P2.X, q.P2.Y, u1, v1, c);
+                    WriteVert(vertCount + 3, q.P0.X, q.P0.Y, u0, v0, c);
+                    WriteVert(vertCount + 4, q.P2.X, q.P2.Y, u1, v1, c);
+                    WriteVert(vertCount + 5, q.P3.X, q.P3.Y, u1, v0, c);
+                }
+                else
+                {
+                    float x0 = q.Dest.X, y0 = q.Dest.Y, x1 = q.Dest.Right, y1 = q.Dest.Bottom;
+                    WriteVert(vertCount, x0, y0, u0, v0, c);
+                    WriteVert(vertCount + 1, x0, y1, u0, v1, c);
+                    WriteVert(vertCount + 2, x1, y1, u1, v1, c);
+                    WriteVert(vertCount + 3, x0, y0, u0, v0, c);
+                    WriteVert(vertCount + 4, x1, y1, u1, v1, c);
+                    WriteVert(vertCount + 5, x1, y0, u1, v0, c);
+                }
                 vertCount += 6;
                 batchVertCount += 6;
             }
@@ -268,7 +347,7 @@ void main()
                     {
                         onViewport(viewports[vpIndex]);
                         gl.Viewport(0, 0, (uint)viewportWidth, (uint)viewportHeight);
-                        BeginUiPass(viewportWidth, viewportHeight);
+                        BeginUiPass(viewportWidth, viewportHeight, flipY);
                         boundTex = 0;
                         hasScissor = false;
                         boundBlitMode = 2;
@@ -283,7 +362,8 @@ void main()
                 }
                 if (!hasScissor || scissor != boundScissor)
                 {
-                    gl.Scissor(scissor.X, viewportHeight - scissor.Bottom, (uint)scissor.Width, (uint)scissor.Height);
+                    var scissorY = flipY < 0f ? scissor.Y : viewportHeight - scissor.Bottom;
+                    gl.Scissor(scissor.X, scissorY, (uint)scissor.Width, (uint)scissor.Height);
                     boundScissor = scissor;
                     hasScissor = true;
                 }
@@ -317,7 +397,7 @@ void main()
                 gl.BlendFuncSeparate(BlendingFactor.SrcAlpha, BlendingFactor.OneMinusSrcAlpha, BlendingFactor.One, BlendingFactor.OneMinusSrcAlpha);
         }
 
-        private void BeginUiPass(int viewportWidth, int viewportHeight)
+        private void BeginUiPass(int viewportWidth, int viewportHeight, float flipY = 1f)
         {
             gl.Disable(EnableCap.DepthTest);
             gl.Disable(EnableCap.CullFace);
@@ -327,6 +407,7 @@ void main()
 
             gl.UseProgram(program);
             gl.Uniform2(viewportLocation, (float)viewportWidth, (float)viewportHeight);
+            gl.Uniform1(flipYLocation, flipY);
             gl.Uniform1(textureLocation, 0);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindVertexArray(vao);
@@ -439,6 +520,10 @@ void main()
             gl.DeleteVertexArray(vao);
             gl.DeleteBuffer(vbo);
             gl.DeleteTexture(whiteTexture);
+            foreach (var rt in renderTargets.Values)
+                if (rt.Fbo != 0)
+                    gl.DeleteFramebuffer(rt.Fbo);
+            renderTargets.Clear();
             foreach (var entry in textures.Values)
                 if (entry.Handle != 0)
                     gl.DeleteTexture(entry.Handle);

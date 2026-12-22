@@ -10,6 +10,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\Mag-ACClient.Mods.Abstractions\Mag-ACClient.Mods.Abstractions.csproj">
+      <Private>false</Private>
+    </ProjectReference>
     <ProjectReference Include="..\..\Mag-ACClient\Mag-ACClient.csproj">
       <Private>false</Private>
     </ProjectReference>

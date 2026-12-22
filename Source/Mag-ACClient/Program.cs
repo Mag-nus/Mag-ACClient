@@ -67,6 +67,7 @@ namespace Mag_ACClient
             string uiOutDir = null;
             int liveBridgePort = 0;
             bool? headlessWindow = null;
+            string dataDir = null;
             string modsDir = null;
             var modsDisabled = false;
             var showIntro = false;
@@ -76,8 +77,8 @@ namespace Mag_ACClient
 
             if (args.Length > 0 && args[0] == "--help")
             {
-                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--size WxH] [--radius 8] [--mods on|off] [--mods-dir folder] [--enable-mod name] [--disable-mod name] [--ui-script path] [--ui-out dir] [--headless on|off]");
-                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--mods on|off] [--mods-dir folder] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (live): Mag-ACClient --host 127.0.0.1 [--port 9000] --account name (--password pw | --password-file path) [--character name | --character-index 1] [--dats folder] [--data-dir folder] [--size WxH] [--radius 8] [--mods on|off] [--mods-dir folder] [--enable-mod name] [--disable-mod name] [--ui-script path] [--ui-out dir] [--headless on|off]");
+                Console.WriteLine("Usage (offline): Mag-ACClient [--dats folder] [--data-dir folder] [--block A9B4] [--radius 1] [--pos x,y,z] [--yaw r] [--pitch r] [--size WxH] [--fov degrees] [--detail on] [--tex-detail 0..3] [--filter bilinear|trilinear] [--lod on|off] [--verbose on] [--sky-group n --sky-time 0..1 | --light-from camera.json] [--screenshot file.png] [--cell A9B4001F --origin x,y,z --quat w,x,y,z] [--mods on|off] [--mods-dir folder] [--ui-script path] [--ui-out dir] [--headless on|off]");
                 return 0;
             }
 
@@ -281,6 +282,9 @@ namespace Mag_ACClient
                     case "--headless":
                         headlessWindow = value == "on";
                         break;
+                    case "--data-dir":
+                        dataDir = value;
+                        break;
                     case "--mods":
                         modsDisabled = value.Equals("off", StringComparison.OrdinalIgnoreCase);
                         break;
@@ -312,13 +316,18 @@ namespace Mag_ACClient
                     options.CameraPosition = new Vector3(options.BlockX * 192f + origin.Value.X, options.BlockY * 192f + origin.Value.Y, origin.Value.Z);
             }
 
+            ClientPaths.Initialize(dataDir);
+            if (ClientPaths.UsedReadOnlyFallback)
+                Console.Error.WriteLine($"[ClientPaths] App directory '{ClientPaths.AppDirectory}' is not writable; using fallback user data directory '{ClientPaths.UserDataDirectory}'.");
+
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
             DatManager.CellDat?.ReleaseDirectoryTree();
             DatManager.PortalDat?.ReleaseDirectoryTree();
             DatManager.HighResDat?.ReleaseDirectoryTree();
             DatManager.LanguageDat?.ReleaseDirectoryTree();
-            ModManager.Initialize(modsDir, modsDisabled, enableMods, disableMods);
+            var isInteractiveRun = string.IsNullOrEmpty(options.ScreenshotPath) && dumpTexture == null && heightAt == null;
+            ModManager.Initialize(modsDir, modsDisabled, enableMods, disableMods, useStartupSentinel: isInteractiveRun);
 
             if (!string.IsNullOrEmpty(host) || !string.IsNullOrEmpty(account))
             {
@@ -565,15 +574,17 @@ namespace Mag_ACClient
                 offlineBridge = new LiveBridgeServer(liveBridgePort, () => screenMode ?? "Offline");
                 offlineBridge.Start();
             }
-            if (offlineRunner != null || offlineBridge != null)
+            ModManager.AttachWindowHooks(options);
+            var prevOfflineHostUpdate = options.OnHostUpdate;
+            options.OnHostUpdate = (dt, ctx) =>
             {
-                options.OnHostUpdate = (_, ctx) =>
-                {
-                    offlineRunner?.Update(ctx);
-                    offlineBridge?.Update(ctx);
-                };
-            }
-            else if (headlessWindow == true)
+                ModManager.MarkFirstFrameRendered();
+                ModManager.DispatchFrameUpdate(dt, ClientPhase.Pregame, ctx, null, null);
+                prevOfflineHostUpdate?.Invoke(dt, ctx);
+                offlineRunner?.Update(ctx);
+                offlineBridge?.Update(ctx);
+            };
+            if (offlineRunner == null && offlineBridge == null && headlessWindow == true)
                 options.HeadlessWindow = true;
 
             try
@@ -616,9 +627,11 @@ namespace Mag_ACClient
                 Console.Error.Write(entry);
                 Console.Error.Flush();
                 Console.Out.Flush();
-                var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Mag-ACClient");
-                Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "crash.log"), entry, Encoding.UTF8);
+                var crashPath = ClientPaths.CrashLogPath;
+                var dir = Path.GetDirectoryName(crashPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                File.AppendAllText(crashPath, entry, Encoding.UTF8);
             }
             catch
             {

@@ -13,6 +13,7 @@ using Silk.NET.Windowing;
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
 using Mag_ACClient.Audio;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
@@ -88,6 +89,7 @@ void main()
         private TerrainBuilder builder;
         private ObjectBuilder objectBuilder;
         private ObjectLayer objectLayer;
+        private WorldOverlayLayer worldOverlayLayer;
         private UiLayer uiLayer;
         private IAudioBackend audioBackend;
         private bool ownsAudioBackend;
@@ -256,6 +258,14 @@ void main()
         private Vector2 lastLeftClickPos;
         private double lastLeftClickTime = -10.0;
         private bool windowFocused = true;
+        internal bool IsWindowFocused => windowFocused;
+        internal (int X, int Y) MousePosition => ((int)lastMouse.X, (int)lastMouse.Y);
+        internal ModKeyModifiers HeldModifiers => GetCurrentKeyModifiers();
+        internal void SetWindowTitle(string title)
+        {
+            if (window != null)
+                window.Title = title ?? string.Empty;
+        }
         private Key? heldEditKey;
         private double heldEditKeyElapsed;
         private double heldEditKeyNextRepeat;
@@ -619,6 +629,12 @@ void main()
                     {
                         lastMouse = m.Position;
                         var (mx, my) = ToFramebufferPoint(m.Position);
+                        var mods = GetCurrentKeyModifiers();
+                        if (options.Hud != null)
+                            options.Hud.CurrentKeyModifiers = mods;
+                        if (TryMapMouseButton(button, out var modBtn) && options.OnModMouseDown != null && options.OnModMouseDown(mx, my, modBtn, mods))
+                            return;
+
                         if (button == MouseButton.Left)
                         {
                             if (ActiveScreen != null && (ActiveScreen.HandleMouseDown(mx, my) || ActiveScreen.ContainsPoint(mx, my)))
@@ -668,11 +684,18 @@ void main()
                     };
                     mouse.MouseUp += (m, button) =>
                     {
+                        var (mx, my) = ToFramebufferPoint(m.Position);
+                        var mods = GetCurrentKeyModifiers();
+                        if (options.Hud != null)
+                            options.Hud.CurrentKeyModifiers = mods;
+                        var modHandled = TryMapMouseButton(button, out var modBtn) && options.OnModMouseUp != null && options.OnModMouseUp(mx, my, modBtn, mods);
+
                         if (button == MouseButton.Left)
                         {
                             leftMouseDown = false;
                             leftWorldDragPending = false;
-                            ActiveScreen?.HandleMouseUp();
+                            if (!modHandled)
+                                ActiveScreen?.HandleMouseUp();
                         }
                         else if (button == MouseButton.Right)
                         {
@@ -681,9 +704,8 @@ void main()
                             rightDragActive = false;
                             if (!middleMouseDown)
                                 EndMouseLook();
-                            if (wasClick && !options.SkipWorldRender && options.OnWorldClick != null)
+                            if (!modHandled && wasClick && !options.SkipWorldRender && options.OnWorldClick != null)
                             {
-                                var (mx, my) = ToFramebufferPoint(m.Position);
                                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
                                 options.OnWorldClick(rayOrigin, rayDir, WorldClickKind.RightExamine);
                             }
@@ -699,14 +721,23 @@ void main()
                     mouse.Scroll += (m, scroll) =>
                     {
                         var (mx, my) = ToFramebufferPoint(m.Position);
-                        if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, (int)MathF.Sign(scroll.Y)) || ActiveScreen.ContainsPoint(mx, my)))
+                        var mods = GetCurrentKeyModifiers();
+                        var delta = (int)MathF.Sign(scroll.Y);
+                        if (options.OnModScroll != null && options.OnModScroll(mx, my, delta, mods))
+                            return;
+                        if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, delta) || ActiveScreen.ContainsPoint(mx, my)))
                             return;
                         followCamera?.ZoomStep(-scroll.Y);
                     };
                 }
                 foreach (var kb in input.Keyboards)
                 {
-                    kb.KeyChar += (_, c) => ActiveScreen?.HandleChar(c);
+                    kb.KeyChar += (_, c) =>
+                    {
+                        if (options.OnModChar != null && options.OnModChar(c))
+                            return;
+                        ActiveScreen?.HandleChar(c);
+                    };
                     kb.KeyDown += (_, key, _) => OnKeyDown(key);
                     kb.KeyUp += (_, key, _) => OnKeyUp(key);
                 }
@@ -1340,6 +1371,95 @@ void main()
             return TargetIndicator.Project(lastRenderOrigin.ToRelativeWorld(worldCenter), worldRadius, in lastView, in lastProjection, lastViewportW, lastViewportH, tint);
         }
 
+        internal Matrix4x4 LastViewMatrix => lastView;
+        internal Matrix4x4 LastProjectionMatrix => lastProjection;
+
+        internal bool TryProjectWorldToScreen(Vector3 worldPos, out Vector2 screenPos, out float ndcDepth)
+        {
+            if (inPortalSpace || options.SkipWorldRender || lastViewportW <= 0 || lastViewportH <= 0)
+            {
+                screenPos = default;
+                ndcDepth = 0f;
+                return false;
+            }
+
+            var vp = lastView * lastProjection;
+            return WorldOverlayLayer.TryProjectWorldToScreen(lastRenderOrigin.ToRelativeWorld(worldPos), in vp, lastViewportW, lastViewportH, out screenPos, out ndcDepth);
+        }
+
+        internal uint UploadDynamicTexture(uint existingId, int width, int height, byte[] rgba) =>
+            uiLayer != null ? uiLayer.UploadDynamicTexture(existingId, width, height, rgba) : 0u;
+
+        internal void ReleaseDynamicTexture(uint textureId) =>
+            uiLayer?.ReleaseDynamicTexture(textureId);
+
+        internal uint CreateRenderTarget(int width, int height) =>
+            uiLayer != null ? uiLayer.CreateRenderTarget(width, height) : 0u;
+
+        internal void RenderToTarget(uint targetTextureId, UiDrawList drawList, UiColor? clearColor = null)
+        {
+            if (uiLayer == null)
+                return;
+
+            var restoreFbo = UseOffscreenBuffer ? screenshotBuffer : 0u;
+            var (vw, vh) = ViewportSize;
+            uiLayer.RenderToTarget(targetTextureId, drawList, clearColor, vw, vh, restoreFbo);
+        }
+
+        internal string GetClipboardText()
+        {
+            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            return kb?.ClipboardText ?? string.Empty;
+        }
+
+        internal void SetClipboardText(string text)
+        {
+            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            if (kb != null)
+                kb.ClipboardText = text ?? string.Empty;
+        }
+
+        private ModKeyModifiers GetCurrentKeyModifiers()
+        {
+            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
+            if (kb == null)
+                return ModKeyModifiers.None;
+
+            var mods = ModKeyModifiers.None;
+            if (kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight))
+                mods |= ModKeyModifiers.Shift;
+            if (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight))
+                mods |= ModKeyModifiers.Control;
+            if (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight))
+                mods |= ModKeyModifiers.Alt;
+            return mods;
+        }
+
+        private static bool TryMapMouseButton(MouseButton button, out ModMouseButton mapped)
+        {
+            switch (button)
+            {
+                case MouseButton.Left:
+                    mapped = ModMouseButton.Left;
+                    return true;
+                case MouseButton.Right:
+                    mapped = ModMouseButton.Right;
+                    return true;
+                case MouseButton.Middle:
+                    mapped = ModMouseButton.Middle;
+                    return true;
+                case MouseButton.Button4:
+                    mapped = ModMouseButton.XButton1;
+                    return true;
+                case MouseButton.Button5:
+                    mapped = ModMouseButton.XButton2;
+                    return true;
+                default:
+                    mapped = default;
+                    return false;
+            }
+        }
+
         internal void SetActiveScreen(IUiScreen screen, bool renderWorld, HudController activeHud)
         {
             if (options.Screen != screen && options.Screen is IMoviePlaybackScreen prevMovie)
@@ -1707,6 +1827,7 @@ void main()
             pendingTerrainBlocks.Clear();
             blocks.Clear();
             objectLayer?.Dispose();
+            worldOverlayLayer?.Dispose();
             uiLayer?.Dispose();
             if (ownsAudioBackend)
                 audioBackend?.Dispose();

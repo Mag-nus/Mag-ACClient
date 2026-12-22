@@ -239,6 +239,27 @@ namespace Mag_ACClient.UI
         public int RemainingIntroFrames => introStates.Count;
         public bool IntroDone { get; private set; }
         public bool IsPlayingMovie => activeMovie != null;
+        public uint ModsButtonFontId => creditsBtnEl != null && creditsBtnEl.FontId != 0 ? creditsBtnEl.FontId : DefaultFontId;
+        public UiColor ModsButtonTextColor => creditsBtnEl != null ? creditsBtnEl.TextColor : new UiColor(255, 178, 25, 255);
+
+        /// <summary>
+        /// Returns screen-space bounds immediately to the left of the retail Character Select Credits button
+        /// (matching its exact size and button pitch), or null when not on Character Select or a modal/credits overlay is active.
+        /// </summary>
+        public UiRect? GetModsButtonBounds()
+        {
+            if (Mode != PregameScreenMode.CharacterSelect || showingCredits || creditsBtnEl == null)
+                return null;
+
+            var cb = creditsBtnEl.Bounds;
+            if (cb.Width <= 0 || cb.Height <= 0)
+                return null;
+
+            var pitch = exitBtnEl != null && exitBtnEl.Bounds.X > cb.X
+                ? exitBtnEl.Bounds.X - cb.X
+                : (int)MathF.Round(cb.Width * (150f / 170f));
+            return new UiRect(cb.X - pitch, cb.Y, cb.Width, cb.Height);
+        }
 
         public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true, string mediaDirectory = null)
         {

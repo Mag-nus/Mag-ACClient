@@ -139,6 +139,15 @@ namespace Mag_ACClient.UI
         /// When A &gt; 0, replaces exact opaque black (0xFF000000) pixels in the texture with this color (retail SurfaceWindow::ReplaceColor).
         /// </summary>
         public UiColor ReplaceBlackColor { get; init; }
+        /// <summary>
+        /// When true, <see cref="P0"/>..<see cref="P3"/> specify arbitrary screen-space quad corners (top-left, bottom-left, bottom-right, top-right)
+        /// for rotated sprites, affine-transformed tiles, lines, and vector shapes.
+        /// </summary>
+        public bool HasCustomCorners { get; init; }
+        public Vector2 P0 { get; init; }
+        public Vector2 P1 { get; init; }
+        public Vector2 P2 { get; init; }
+        public Vector2 P3 { get; init; }
     }
 
     /// <summary>
@@ -180,6 +189,77 @@ namespace Mag_ACClient.UI
                 return;
 
             Quads.Add(new UiQuad { TextureId = textureId, Dest = dest, Uv = uv, Color = color, Clip = clip, BlitMode = blitMode, ReplaceBlackColor = replaceBlackColor });
+        }
+
+        public void AddTransformedQuad(uint textureId, Vector2 topLeft, Vector2 bottomLeft, Vector2 bottomRight, Vector2 topRight, Vector4 uv, UiColor color, UiRect clip, byte blitMode = 2)
+        {
+            if (color.A == 0 || clip.IsEmpty)
+                return;
+
+            Quads.Add(new UiQuad
+            {
+                TextureId = textureId,
+                Uv = uv,
+                Color = color,
+                Clip = clip,
+                BlitMode = blitMode,
+                HasCustomCorners = true,
+                P0 = topLeft,
+                P1 = bottomLeft,
+                P2 = bottomRight,
+                P3 = topRight
+            });
+        }
+
+        public void AddLine(Vector2 a, Vector2 b, float thickness, UiColor color, UiRect clip, byte blitMode = 2)
+        {
+            if (thickness <= 0f || color.A == 0 || clip.IsEmpty)
+                return;
+
+            var delta = b - a;
+            var len = delta.Length();
+            if (len < 1e-4f)
+                return;
+
+            var perp = new Vector2(-delta.Y, delta.X) * (thickness * 0.5f / len);
+            AddTransformedQuad(0, a - perp, a + perp, b + perp, b - perp, new Vector4(0f, 0f, 1f, 1f), color, clip, blitMode);
+        }
+
+        public void AddRectOutline(UiRect rect, float thickness, UiColor color, UiRect clip, byte blitMode = 2)
+        {
+            if (rect.IsEmpty || thickness <= 0f || color.A == 0 || clip.IsEmpty)
+                return;
+
+            var t = Math.Max(1, (int)MathF.Round(thickness));
+            AddSolid(new UiRect(rect.X, rect.Y, rect.Width, Math.Min(t, rect.Height)), color, clip, blitMode);
+            AddSolid(new UiRect(rect.X, Math.Max(rect.Y, rect.Bottom - t), rect.Width, Math.Min(t, rect.Height)), color, clip, blitMode);
+            var innerH = Math.Max(0, rect.Height - 2 * t);
+            if (innerH > 0)
+            {
+                AddSolid(new UiRect(rect.X, rect.Y + t, Math.Min(t, rect.Width), innerH), color, clip, blitMode);
+                AddSolid(new UiRect(Math.Max(rect.X, rect.Right - t), rect.Y + t, Math.Min(t, rect.Width), innerH), color, clip, blitMode);
+            }
+        }
+
+        public void AddCircle(Vector2 center, float radius, UiColor color, UiRect clip, bool filled = true, float thickness = 1.5f, int segments = 24, byte blitMode = 2)
+        {
+            if (radius <= 0f || color.A == 0 || clip.IsEmpty)
+                return;
+
+            var segs = Math.Clamp(segments, 8, 64);
+            var step = MathF.Tau / segs;
+            var uv = new Vector4(0f, 0f, 1f, 1f);
+            for (var i = 0; i < segs; i++)
+            {
+                var a0 = i * step;
+                var a1 = (i + 1) * step;
+                var p0 = new Vector2(center.X + MathF.Cos(a0) * radius, center.Y + MathF.Sin(a0) * radius);
+                var p1 = new Vector2(center.X + MathF.Cos(a1) * radius, center.Y + MathF.Sin(a1) * radius);
+                if (filled)
+                    AddTransformedQuad(0, center, p0, p1, center, uv, color, clip, blitMode);
+                else
+                    AddLine(p0, p1, thickness, color, clip, blitMode);
+            }
         }
 
         /// <summary>

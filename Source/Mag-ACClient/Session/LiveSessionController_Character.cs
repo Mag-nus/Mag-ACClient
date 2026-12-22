@@ -97,7 +97,7 @@ namespace Mag_ACClient
             return state.HasValue ? (int)(state.Value.Initial + state.Value.Ranks) : fallback;
         }
 
-        private static int GetEffectiveAttribute(CharacterState character, PropertyAttribute attr, int fallback)
+        internal static int GetEffectiveAttribute(CharacterState character, PropertyAttribute attr, int fallback)
         {
             var state = character.GetAttribute(attr);
             if (!state.HasValue)

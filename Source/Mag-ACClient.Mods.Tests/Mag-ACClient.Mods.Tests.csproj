@@ -24,9 +24,13 @@
   <Target Name="CopySampleClientMod" AfterTargets="Build">
     <PropertyGroup>
       <FixtureOutDir>$(MSBuildThisFileDirectory)Fixture\bin\$(Configuration)\$(TargetFramework)\</FixtureOutDir>
+      <BundledMgrOutDir>$(MSBuildThisFileDirectory)..\Mods\Mag-ACClient.ModManager\bin\$(Configuration)\$(TargetFramework)\</BundledMgrOutDir>
+      <BundledMgrOutDir Condition="!Exists('$(BundledMgrOutDir)Mag-ACClient.ModManager.dll')">$(MSBuildThisFileDirectory)..\Mods\Mag-ACClient.ModManager\bin\$(Platform)\$(Configuration)\$(TargetFramework)\</BundledMgrOutDir>
     </PropertyGroup>
     <MakeDir Directories="$(OutDir)FixtureMods\SampleClientMod" />
     <Copy SourceFiles="$(FixtureOutDir)SampleClientMod.dll" DestinationFolder="$(OutDir)FixtureMods\SampleClientMod" SkipUnchangedFiles="true" />
+    <MakeDir Directories="$(OutDir)Mods\Mag-ACClient.ModManager" />
+    <Copy SourceFiles="$(BundledMgrOutDir)Mag-ACClient.ModManager.dll;$(BundledMgrOutDir)Meta.json" DestinationFolder="$(OutDir)Mods\Mag-ACClient.ModManager" SkipUnchangedFiles="true" />
   </Target>
 
 </Project>

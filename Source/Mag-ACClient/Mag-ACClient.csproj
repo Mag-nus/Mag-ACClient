@@ -21,7 +21,25 @@
     <ProjectReference Include="..\ACE.DatLoader\ACE.DatLoader.csproj" />
     <ProjectReference Include="..\ACE.Entity\ACE.Entity.csproj" />
     <ProjectReference Include="..\Mag-ACClient.Core\Mag-ACClient.Core.csproj" />
+    <ProjectReference Include="..\Mag-ACClient.Mods.Abstractions\Mag-ACClient.Mods.Abstractions.csproj" />
     <ProjectReference Include="..\Mag-ACClient.Render\Mag-ACClient.Render.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mods\Mag-ACClient.ModManager\Mag-ACClient.ModManager.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <Target Name="CopyBundledModManager" AfterTargets="Build">
+    <PropertyGroup>
+      <BundledModManagerOutDir>$(MSBuildThisFileDirectory)..\Mods\Mag-ACClient.ModManager\bin\$(Configuration)\$(TargetFramework)\</BundledModManagerOutDir>
+      <BundledModManagerOutDir Condition="!Exists('$(BundledModManagerOutDir)Mag-ACClient.ModManager.dll')">$(MSBuildThisFileDirectory)..\Mods\Mag-ACClient.ModManager\bin\$(Platform)\$(Configuration)\$(TargetFramework)\</BundledModManagerOutDir>
+    </PropertyGroup>
+    <MakeDir Directories="$(OutDir)Mods\Mag-ACClient.ModManager" />
+    <Copy SourceFiles="$(BundledModManagerOutDir)Mag-ACClient.ModManager.dll;$(BundledModManagerOutDir)Meta.json;$(BundledModManagerOutDir)icon.png" DestinationFolder="$(OutDir)Mods\Mag-ACClient.ModManager" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mag-ACClient.Mods.Tests" />
   </ItemGroup>
 
 </Project>

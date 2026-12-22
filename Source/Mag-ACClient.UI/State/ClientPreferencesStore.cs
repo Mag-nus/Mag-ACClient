@@ -646,10 +646,7 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(path))
                 return;
 
-            var dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            File.WriteAllText(path, Serialize(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            ClientPaths.WriteAllTextAtomic(path, Serialize());
         }
     }
 }

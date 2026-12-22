@@ -13,6 +13,7 @@
     <ProjectReference Include="..\ACE.Entity\ACE.Entity.csproj" />
     <ProjectReference Include="..\Mag-ACClient.Assets\Mag-ACClient.Assets.csproj" />
     <ProjectReference Include="..\Mag-ACClient.Core\Mag-ACClient.Core.csproj" />
+    <ProjectReference Include="..\Mag-ACClient.Mods.Abstractions\Mag-ACClient.Mods.Abstractions.csproj" />
   </ItemGroup>
 
 </Project>

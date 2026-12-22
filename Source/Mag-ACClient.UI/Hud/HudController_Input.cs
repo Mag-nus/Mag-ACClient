@@ -896,10 +896,12 @@ namespace Mag_ACClient.UI
                 // Retail UIElement_Text fires <Tell:> clicks on mouse-up only on the tagged name span; skip if the user dragged a selection.
                 if (allowTell && !HasChatLogSelection)
                 {
-                    foreach (var (linkRect, tellTarget) in visibleTellLinks)
+                    foreach (var (linkRect, linkId, tellTarget) in visibleTellLinks)
                         if (linkRect.Contains(lastMouseX, lastMouseY))
                         {
                             ClearChatLogSelection();
+                            if (ChatLinkClicked != null && ChatLinkClicked(linkId, tellTarget, CurrentKeyModifiers))
+                                break;
                             Chat.BeginTell(tellTarget);
                             ChatFocused = true;
                             break;

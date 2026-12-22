@@ -10,7 +10,7 @@ namespace Mag_ACClient.Mods
 {
     public sealed class ModContainer : IDisposable
     {
-        private static readonly ILogger log = LogManager.GetLogger(typeof(ModContainer));
+        private static readonly ILogger Log = LogManager.GetLogger(typeof(ModContainer));
         private static readonly TimeSpan ReloadDebounce = TimeSpan.FromSeconds(2);
 
         private readonly object syncLock = new object();
@@ -18,25 +18,34 @@ namespace Mag_ACClient.Mods
         private DateTime lastReloadUtc = DateTime.MinValue;
         private bool disposed;
 
-        public ModMetadata Meta { get; init; }
+        public ModManifest Manifest { get; init; }
         public string FolderPath { get; init; }
         public ModStatus Status { get; private set; } = ModStatus.Unloaded;
+        public string StatusDetail { get; private set; } = string.Empty;
         public Assembly ModAssembly { get; private set; }
         public Type ModType { get; private set; }
-        public IHarmonyMod Instance { get; private set; }
+        public IMod Instance { get; private set; }
+        internal ModContext Context { get; private set; }
         internal ModLoadContext LoadContext { get; private set; }
+        internal ModFaultGuard FaultGuard { get; } = new ModFaultGuard();
 
         public string FolderName => new DirectoryInfo(FolderPath).Name;
-        public string DllPath => Path.Combine(FolderPath, FolderName + ".dll");
-        public string MetadataPath => Path.Combine(FolderPath, ModMetadata.FileName);
+        public string AssemblyPath => string.IsNullOrWhiteSpace(Manifest?.Assembly) ? string.Empty : Path.Combine(FolderPath, Manifest.Assembly.Trim());
+        public string MetadataPath => Path.Combine(FolderPath, ModManifest.FileName);
+        public bool IsProtected => Manifest != null && Manifest.Protected && Manifest.Category == ModCategory.CoreUI;
 
-        public void Initialize()
+        public void InitializeWatcher()
         {
-            if (Meta == null || !Meta.HotReload || !Directory.Exists(FolderPath))
+            if (Manifest == null || !Manifest.HotReload || Manifest.RequiresRestart || string.IsNullOrWhiteSpace(Manifest.Assembly) || !Directory.Exists(FolderPath))
+                return;
+
+            var asmFile = Path.GetFileName(Manifest.Assembly.Trim());
+            var asmDir = Path.GetDirectoryName(AssemblyPath);
+            if (string.IsNullOrWhiteSpace(asmFile) || string.IsNullOrWhiteSpace(asmDir) || !Directory.Exists(asmDir))
                 return;
 
             watcher?.Dispose();
-            watcher = new FileSystemWatcher(FolderPath, FolderName + ".dll")
+            watcher = new FileSystemWatcher(asmDir, asmFile)
             {
                 NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName,
                 EnableRaisingEvents = true
@@ -46,30 +55,35 @@ namespace Mag_ACClient.Mods
             watcher.Renamed += OnDllChanged;
         }
 
-        public bool Enable()
+        internal bool Enable(ModContext context)
         {
             lock (syncLock)
             {
                 if (Status == ModStatus.Active)
                     return true;
-                if (Status == ModStatus.NameConflict)
+                if (Status == ModStatus.NameConflict || Status == ModStatus.MissingDependency || Status == ModStatus.VersionMismatch || Status == ModStatus.Conflict)
                     return false;
+
+                FaultGuard.ResetConsecutiveHotFaults();
 
                 if (!TryLoadAssemblyAndCreateInstance())
                     return false;
 
                 try
                 {
-                    Instance.Initialize();
+                    Context = context;
+                    Instance.Initialize(context);
                     Status = ModStatus.Active;
-                    log.LogInformation("Enabled mod '{Name}' v{Version}.", Meta.Name, Meta.Version);
+                    StatusDetail = string.Empty;
+                    Log.LogInformation("Enabled mod '{Name}' ({Id}) v{Version}.", Manifest.DisplayName, Manifest.EffectiveId, Manifest.Version);
                     return true;
                 }
                 catch (Exception ex)
                 {
-                    log.LogError(ex, "Error initializing mod '{Name}'.", Meta.Name);
+                    FaultGuard.RecordFault(this, "Initialize", ex, isHotCallback: false);
                     CleanupInstanceAndContext();
                     Status = ModStatus.LoadFailure;
+                    StatusDetail = ex.Message;
                     return false;
                 }
             }
@@ -79,25 +93,70 @@ namespace Mag_ACClient.Mods
         {
             lock (syncLock)
             {
-                if (Status != ModStatus.Active && Instance == null && LoadContext == null)
+                if (Status != ModStatus.Active && Instance == null && LoadContext == null && Context == null)
                     return;
 
                 CleanupInstanceAndContext();
                 Status = ModStatus.Inactive;
-                log.LogInformation("Disabled mod '{Name}'.", Meta?.Name ?? FolderName);
+                StatusDetail = string.Empty;
+                Log.LogInformation("Disabled mod '{Name}'.", Manifest?.DisplayName ?? FolderName);
             }
         }
 
-        public void Restart()
-        {
-            Disable();
-            Enable();
-        }
-
-        internal void MarkNameConflict()
+        internal void SuspendFaulted(string reason)
         {
             lock (syncLock)
-                Status = ModStatus.NameConflict;
+            {
+                if (Status != ModStatus.Active && Instance == null && LoadContext == null && Context == null)
+                    return;
+
+                CleanupInstanceAndContext();
+                Status = ModStatus.Faulted;
+                StatusDetail = reason ?? "Repeated runtime faults.";
+            }
+        }
+
+        internal void MarkDiagnostic(ModStatus status, string detail)
+        {
+            lock (syncLock)
+            {
+                Status = status;
+                StatusDetail = detail ?? string.Empty;
+            }
+        }
+
+        internal void MarkRestartRequired(string detail)
+        {
+            lock (syncLock)
+            {
+                Status = ModStatus.RestartRequired;
+                StatusDetail = detail ?? "Restart client to apply change.";
+            }
+        }
+
+        public ModInfo ToModInfo(bool isEnabledInProfile)
+        {
+            lock (syncLock)
+            {
+                var patchCount = 0;
+                if (Status == ModStatus.Active && Instance is HarmonyClientMod harmonyMod)
+                    patchCount = harmonyMod.CountAppliedPatches();
+
+                return new ModInfo
+                {
+                    Manifest = Manifest,
+                    FolderPath = FolderPath,
+                    FolderName = FolderName,
+                    AssemblyPath = AssemblyPath,
+                    Status = Status,
+                    StatusDetail = StatusDetail,
+                    IsEnabledInProfile = isEnabledInProfile,
+                    IsProtected = IsProtected,
+                    FaultCount = FaultGuard.TotalFaultCount,
+                    HarmonyPatchCount = patchCount,
+                    RecentFaults = FaultGuard.SnapshotFaults()
+                };
+            }
         }
 
         public void Dispose()
@@ -113,59 +172,75 @@ namespace Mag_ACClient.Mods
 
         private bool TryLoadAssemblyAndCreateInstance()
         {
-            if (!File.Exists(DllPath))
+            if (string.IsNullOrWhiteSpace(AssemblyPath) || !File.Exists(AssemblyPath))
             {
-                log.LogError("Mod assembly not found: {DllPath}", DllPath);
+                var msg = string.IsNullOrWhiteSpace(AssemblyPath)
+                    ? "Meta.json must specify \"Assembly\"."
+                    : $"Mod assembly not found: {AssemblyPath}";
+                Log.LogError("{Message}", msg);
                 Status = ModStatus.LoadFailure;
+                StatusDetail = msg;
                 return false;
             }
 
             try
             {
-                LoadContext = new ModLoadContext(FolderName, DllPath);
-                ModAssembly = LoadContext.LoadAssemblyFromMemory(DllPath);
+                LoadContext = new ModLoadContext(Manifest.EffectiveId, AssemblyPath);
+                ModAssembly = LoadContext.LoadAssemblyFromMemory(AssemblyPath);
 
-                var preferredTypeName = $"{ModAssembly.GetName().Name}.{ModMetadata.TypeName}";
-                ModType = ModAssembly.GetType(preferredTypeName, throwOnError: false, ignoreCase: false);
-                if (ModType == null || !typeof(IHarmonyMod).IsAssignableFrom(ModType) || ModType.IsAbstract)
-                {
-                    ModType = null;
-                    foreach (var t in ModAssembly.GetTypes())
-                        if (!t.IsAbstract && !t.IsInterface && typeof(IHarmonyMod).IsAssignableFrom(t))
-                        {
-                            ModType = t;
-                            break;
-                        }
-                }
-
+                ModType = ResolveEntryType(ModAssembly);
                 if (ModType == null)
                 {
-                    log.LogError("No IHarmonyMod implementation found in {DllPath}.", DllPath);
+                    var msg = $"No IMod implementation found in {AssemblyPath}.";
+                    Log.LogError("{Message}", msg);
                     CleanupInstanceAndContext();
                     Status = ModStatus.LoadFailure;
+                    StatusDetail = msg;
                     return false;
                 }
 
-                Instance = (IHarmonyMod)Activator.CreateInstance(ModType);
-                if (Instance is BasicMod basic)
-                    basic.ModFolder = FolderPath;
-
+                Instance = (IMod)Activator.CreateInstance(ModType);
                 Status = ModStatus.Inactive;
                 return true;
             }
             catch (Exception ex)
             {
-                log.LogError(ex, "Failed to load mod assembly {DllPath}.", DllPath);
+                FaultGuard.RecordFault(this, "LoadAssembly", ex, isHotCallback: false);
                 CleanupInstanceAndContext();
                 Status = ModStatus.LoadFailure;
+                StatusDetail = ex.Message;
                 return false;
             }
+        }
+
+        private Type ResolveEntryType(Assembly asm)
+        {
+            if (!string.IsNullOrWhiteSpace(Manifest.EntryType))
+            {
+                var explicitType = asm.GetType(Manifest.EntryType.Trim(), throwOnError: false, ignoreCase: false);
+                if (explicitType != null && !explicitType.IsAbstract && !explicitType.IsInterface && typeof(IMod).IsAssignableFrom(explicitType))
+                    return explicitType;
+            }
+
+            var preferredTypeName = $"{asm.GetName().Name}.Mod";
+            var preferred = asm.GetType(preferredTypeName, throwOnError: false, ignoreCase: false);
+            if (preferred != null && !preferred.IsAbstract && !preferred.IsInterface && typeof(IMod).IsAssignableFrom(preferred))
+                return preferred;
+
+            foreach (var t in asm.GetTypes())
+                if (!t.IsAbstract && !t.IsInterface && typeof(IMod).IsAssignableFrom(t))
+                    return t;
+
+            return null;
         }
 
         private void CleanupInstanceAndContext()
         {
             var inst = Instance;
+            var ctx = Context;
             Instance = null;
+            Context = null;
+
             if (inst != null)
             {
                 try
@@ -174,28 +249,27 @@ namespace Mag_ACClient.Mods
                 }
                 catch (Exception ex)
                 {
-                    log.LogError(ex, "Error disposing mod '{Name}'.", Meta?.Name ?? FolderName);
-                }
-                finally
-                {
-                    ModManager.UnregisterAll(inst);
+                    FaultGuard.RecordFault(this, "Dispose", ex, isHotCallback: false);
                 }
             }
+
+            ctx?.DisposeAllTracked();
+            ModManager.UnregisterAll(this);
 
             ModType = null;
             ModAssembly = null;
 
-            var ctx = LoadContext;
+            var alc = LoadContext;
             LoadContext = null;
-            if (ctx != null)
+            if (alc != null)
             {
                 try
                 {
-                    ctx.Unload();
+                    alc.Unload();
                 }
                 catch (Exception ex)
                 {
-                    log.LogWarning(ex, "Error unloading load context for '{Name}'.", Meta?.Name ?? FolderName);
+                    Log.LogWarning(ex, "Error unloading load context for '{Name}'.", Manifest?.DisplayName ?? FolderName);
                 }
             }
         }
@@ -207,11 +281,11 @@ namespace Mag_ACClient.Mods
                 return;
 
             lastReloadUtc = now;
-            if (Status != ModStatus.Active)
+            if (Status != ModStatus.Active || Manifest.RequiresRestart)
                 return;
 
-            log.LogInformation("Hot-reloading mod '{Name}' after assembly update.", Meta?.Name ?? FolderName);
-            ModManager.QueueMainThreadAction(Restart);
+            Log.LogInformation("Hot-reloading mod '{Name}' after assembly update.", Manifest?.DisplayName ?? FolderName);
+            ModManager.QueueMainThreadAction(() => ModManager.ReloadMod(Manifest.EffectiveId));
         }
     }
 }

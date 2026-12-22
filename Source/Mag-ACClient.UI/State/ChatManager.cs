@@ -26,7 +26,7 @@ namespace Mag_ACClient.UI
         SelectAll
     }
 
-    public readonly record struct ChatTellSpan(int Start, int Length, string Target);
+    public readonly record struct ChatTellSpan(int Start, int Length, string Target, uint LinkId = 0);
 
     public readonly record struct ChatEntry(
         string Text,
@@ -149,6 +149,11 @@ namespace Mag_ACClient.UI
         public IReadOnlyList<string> History => history;
         public bool IsLoggingToFile => logWriter != null;
         public string LogFilePath => logFilePath;
+        /// <summary>
+        /// Optional mod hook invoked before a chat message is parsed and added. Returning <c>Eat = true</c> suppresses the line;
+        /// non-null <c>Text</c> or <c>Color</c> replaces the raw text (including custom &lt;Tell:IIDString:...&gt; links) or channel color.
+        /// </summary>
+        public Func<string, ChatMessageType, (bool Eat, string Text, UiColor? Color)> MessageInterceptor { get; set; }
 
         public ChatManager()
         {
@@ -208,6 +213,7 @@ namespace Mag_ACClient.UI
             var sb = new StringBuilder(raw.Length);
             List<ChatTellSpan> spans = null;
             string activeTarget = null;
+            var activeLinkId = 0u;
             var activeStart = -1;
             var i = 0;
             while (i < raw.Length)
@@ -220,12 +226,9 @@ namespace Mag_ACClient.UI
                         var tag = raw.Substring(i + 1, close - i - 1);
                         if (tag.StartsWith("Tell:", StringComparison.OrdinalIgnoreCase))
                         {
-                            var lastColon = tag.LastIndexOf(':');
-                            if (lastColon >= 0 && lastColon + 1 < tag.Length)
-                            {
-                                activeTarget = tag.Substring(lastColon + 1).Trim();
+                            ParseTellTag(tag, out activeLinkId, out activeTarget);
+                            if (!string.IsNullOrEmpty(activeTarget))
                                 activeStart = sb.Length;
-                            }
                             i = close + 1;
                             continue;
                         }
@@ -236,9 +239,10 @@ namespace Mag_ACClient.UI
                             {
                                 var len = sb.Length - activeStart;
                                 if (len > 0)
-                                    (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, len, activeTarget));
+                                    (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, len, activeTarget, activeLinkId));
                             }
                             activeTarget = null;
+                            activeLinkId = 0u;
                             activeStart = -1;
                             i = close + 1;
                             continue;
@@ -256,14 +260,50 @@ namespace Mag_ACClient.UI
                 i++;
             }
             if (!string.IsNullOrEmpty(activeTarget) && activeStart >= 0 && sb.Length > activeStart)
-                (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, sb.Length - activeStart, activeTarget));
+                (spans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(activeStart, sb.Length - activeStart, activeTarget, activeLinkId));
             return (sb.ToString(), spans);
+        }
+
+        private static void ParseTellTag(string tag, out uint linkId, out string payload)
+        {
+            linkId = 0u;
+            payload = null;
+            // Format: Tell:IIDString:<id>:<payload> (payload itself may contain colons) or Tell:<name>.
+            if (tag.StartsWith("Tell:IIDString:", StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = tag.Substring("Tell:IIDString:".Length);
+                var sep = rest.IndexOf(':');
+                if (sep > 0 && sep + 1 < rest.Length)
+                {
+                    var idText = rest.Substring(0, sep).Trim();
+                    if (!uint.TryParse(idText, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out linkId))
+                        uint.TryParse(idText.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? idText.Substring(2) : idText, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out linkId);
+                    payload = rest.Substring(sep + 1).Trim();
+                    return;
+                }
+            }
+
+            var lastColon = tag.LastIndexOf(':');
+            if (lastColon >= 0 && lastColon + 1 < tag.Length)
+                payload = tag.Substring(lastColon + 1).Trim();
         }
 
         public void AddMessage(string rawText, ChatMessageType type = ChatMessageType.Broadcast, UiColor? colorOverride = null, string senderName = null, DateTime? timestamp = null)
         {
             if (string.IsNullOrEmpty(rawText))
                 return;
+
+            var interceptor = MessageInterceptor;
+            if (interceptor != null)
+            {
+                var (eat, replacedText, replacedColor) = interceptor(rawText, type);
+                if (eat)
+                    return;
+                if (replacedText != null)
+                    rawText = replacedText;
+                if (replacedColor.HasValue)
+                    colorOverride = replacedColor;
+            }
 
             var color = colorOverride ?? GetChannelColor(type);
             var (clean, parsedSpans) = ParseMarkupWithSpans(rawText);
@@ -295,7 +335,7 @@ namespace Mag_ACClient.UI
                         var segStart = Math.Max(sp.Start, lineStart);
                         var segEnd = Math.Min(sp.Start + sp.Length, lineEnd);
                         if (segEnd > segStart)
-                            (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(prefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target));
+                            (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(prefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target, sp.LinkId));
                     }
                 }
                 else if (!string.IsNullOrWhiteSpace(tellTarget))

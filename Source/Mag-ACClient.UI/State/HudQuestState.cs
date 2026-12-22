@@ -273,10 +273,6 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(FilePath))
                 return;
 
-            var dir = Path.GetDirectoryName(FilePath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-
             var lines = new List<string>(Pages.Count * 13);
             for (var i = 0; i < Pages.Count; i++)
             {
@@ -296,7 +292,7 @@ namespace Mag_ACClient.UI
                 lines.Add(p.TimerRunning ? "<TIM?> TRUE" : "<TIM?> FALSE");
                 lines.Add(string.Create(CultureInfo.InvariantCulture, $"<TIME> {p.TimerEndUnixSeconds:F6}"));
             }
-            File.WriteAllLines(FilePath, lines);
+            ClientPaths.WriteAllTextAtomic(FilePath, string.Join(Environment.NewLine, lines) + Environment.NewLine);
             Dirty = false;
         }
     }

@@ -178,6 +178,9 @@ namespace Mag_ACClient.Render
         internal int PlayUiWaveHandle(uint waveId, float volume) =>
             audioBackend?.PlayWaveWithHandle(waveId, volume, null, AudioCategory.Interface) ?? -1;
 
+        internal int PlayRawAudio(byte[] pcmData, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume) =>
+            audioBackend?.PlayRawAudio(pcmData, formatTag, channels, sampleRate, bitsPerSample, Math.Clamp(volume, 0f, 1f), AudioCategory.Interface) ?? -1;
+
         internal void StopAudioVoice(int voiceHandle)
         {
             if (voiceHandle >= 0)

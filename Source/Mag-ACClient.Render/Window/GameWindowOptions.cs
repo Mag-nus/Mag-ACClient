@@ -6,6 +6,7 @@ using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Audio;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
@@ -213,5 +214,18 @@ namespace Mag_ACClient.Render
         public Action<string> OnBoundEmote;
         public Action<AttackHeight, bool> OnAttackKey;
         public Action OnLogoffRequested;
+
+        /// <summary>
+        /// Dormant-when-null hooks for the mod UI host, mod hotkeys, and 3D world-space overlays.
+        /// </summary>
+        public Func<int, int, ModMouseButton, ModKeyModifiers, bool> OnModMouseDown;
+        public Func<int, int, ModMouseButton, ModKeyModifiers, bool> OnModMouseUp;
+        public Func<int, int, ModKeyModifiers, bool> OnModMouseMove;
+        public Func<int, int, int, ModKeyModifiers, bool> OnModScroll;
+        public Func<char, bool> OnModChar;
+        public Func<string, ModKeyModifiers, bool> OnModKeyDown;
+        public Func<bool> IsModTextInputFocused;
+        public Action<UiDrawList, Func<uint, (int Width, int Height)>, Func<uint, UiFont>, int, int> OnModUiBuild;
+        public Action<WorldOverlayLayer, RenderOrigin> OnWorldOverlayRender;
     }
 }

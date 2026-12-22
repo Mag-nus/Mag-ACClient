@@ -5,6 +5,7 @@ using System.Numerics;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Mods;
 using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
@@ -38,6 +39,10 @@ namespace Mag_ACClient.Render
         public double ElapsedSeconds => viewer.ElapsedSeconds;
         public bool IsFirstPerson => viewer.IsFirstPerson;
         public bool InPortalSpace => viewer.InPortalSpace;
+        public bool IsWindowFocused => viewer.IsWindowFocused;
+        public (int X, int Y) MousePosition => viewer.MousePosition;
+        public ModKeyModifiers HeldModifiers => viewer.HeldModifiers;
+        public void SetWindowTitle(string title) => viewer.SetWindowTitle(title);
         public float GameViewDistance => viewer.GetGameViewDistance();
         public uint PortalAnimFrame => viewer.PortalAnimFrame;
         public bool HasPendingTerrainMerges => viewer.HasPendingTerrainMerges;
@@ -49,6 +54,27 @@ namespace Mag_ACClient.Render
 
         public (int Width, int Height) GetUiTextureSize(uint textureId) =>
             viewer.GetUiTextureSize(textureId);
+
+        public uint UploadDynamicTexture(uint existingId, int width, int height, byte[] rgba) =>
+            viewer.UploadDynamicTexture(existingId, width, height, rgba);
+
+        public void ReleaseDynamicTexture(uint textureId) =>
+            viewer.ReleaseDynamicTexture(textureId);
+
+        public uint CreateRenderTarget(int width, int height) =>
+            viewer.CreateRenderTarget(width, height);
+
+        public void RenderToTarget(uint targetTextureId, UiDrawList drawList, UiColor? clearColor = null) =>
+            viewer.RenderToTarget(targetTextureId, drawList, clearColor);
+
+        public string GetClipboardText() => viewer.GetClipboardText();
+        public void SetClipboardText(string text) => viewer.SetClipboardText(text);
+
+        public Matrix4x4 ViewMatrix => viewer.LastViewMatrix;
+        public Matrix4x4 ProjectionMatrix => viewer.LastProjectionMatrix;
+
+        public bool TryProjectWorldToScreen(Vector3 worldPos, out Vector2 screenPos, out float ndcDepth) =>
+            viewer.TryProjectWorldToScreen(worldPos, out screenPos, out ndcDepth);
 
         public bool DispatchRightClick(int x, int y) =>
             viewer.DispatchRightClick(x, y);
@@ -130,6 +156,9 @@ namespace Mag_ACClient.Render
 
         public int PlayUiWaveHandle(uint waveId, float volume = 1f) =>
             viewer.PlayUiWaveHandle(waveId, volume);
+
+        public int PlayRawAudio(byte[] pcmData, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume = 1f) =>
+            viewer.PlayRawAudio(pcmData, formatTag, channels, sampleRate, bitsPerSample, volume);
 
         public void StopAudioVoice(int voiceHandle) =>
             viewer.StopAudioVoice(voiceHandle);

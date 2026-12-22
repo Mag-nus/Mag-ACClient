@@ -574,6 +574,8 @@ namespace Mag_ACClient
             };
             controller.ChatSubmitted = line =>
             {
+                if (ModRuntimeBridge.InterceptCommandSending(line))
+                    return;
                 var trimmed = line?.Trim();
                 if (TryHandleLocalSlashCommand(controller, trimmed))
                     return;
@@ -602,6 +604,8 @@ namespace Mag_ACClient
                 controller.LockUiChanged = SaveCurrentPreferences;
                 controller.LayoutChanged = SaveCharacterScreenLayout;
             }
+            controller.Chat.MessageInterceptor = ModRuntimeBridge.InterceptChatMessage;
+            controller.ChatLinkClicked = ModRuntimeBridge.DispatchChatLinkClick;
             controller.CustomSync = ModManager.DispatchHudSync;
             controller.CustomOverlayDraw = ModManager.DispatchHudOverlay;
             return controller;
@@ -661,10 +665,7 @@ namespace Mag_ACClient
             try
             {
                 var path = GetAutoScreenLayoutPath(currentContext, hud.CharacterName);
-                var dir = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(dir))
-                    Directory.CreateDirectory(dir);
-                File.WriteAllText(path, hud.FormatScreenLayout());
+                ClientPaths.WriteAllTextAtomic(path, hud.FormatScreenLayout());
             }
             catch (IOException)
             {

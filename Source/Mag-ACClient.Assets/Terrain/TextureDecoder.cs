@@ -16,6 +16,30 @@ namespace Mag_ACClient.Assets
         public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false) =>
             ToRgba(texture, out _, out _, paletteId, null, clipMap);
 
+        public static bool TryDecodeImageRgba(byte[] imageBytes, out int width, out int height, out byte[] rgba)
+        {
+            width = 0;
+            height = 0;
+            rgba = null;
+            if (imageBytes == null || imageBytes.Length == 0)
+                return false;
+
+            try
+            {
+                var decoded = ImageResult.FromMemory(imageBytes, ColorComponents.RedGreenBlueAlpha);
+                if (decoded == null || decoded.Width <= 0 || decoded.Height <= 0 || decoded.Data == null)
+                    return false;
+                width = decoded.Width;
+                height = decoded.Height;
+                rgba = decoded.Data;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static byte[] ToRgba(Texture texture, uint? paletteId, IReadOnlyList<uint> paletteOverride, bool clipMap = false) =>
             ToRgba(texture, out _, out _, paletteId, paletteOverride, clipMap);
 

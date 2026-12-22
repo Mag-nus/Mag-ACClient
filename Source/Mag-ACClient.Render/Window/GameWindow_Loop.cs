@@ -115,7 +115,7 @@ namespace Mag_ACClient.Render
             elapsedSeconds += deltaTime;
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
             StepTextKeyRepeat(deltaTime, keyboard);
-            var chatFocused = options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation);
+            var chatFocused = IsModTextInputFocused || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {
@@ -586,6 +586,15 @@ namespace Mag_ACClient.Render
                         objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
                         tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                     }
+
+                    if (options.OnWorldOverlayRender != null)
+                    {
+                        worldOverlayLayer ??= new WorldOverlayLayer(gl);
+                        worldOverlayLayer.Clear();
+                        options.OnWorldOverlayRender(worldOverlayLayer, renderOrigin);
+                        if (worldOverlayLayer.HasGeometry)
+                            worldOverlayLayer.Render(in viewProjection);
+                    }
                 }
             }
 
@@ -600,6 +609,7 @@ namespace Mag_ACClient.Render
                 ActiveScreen.BuildDrawList(uiDrawList, cachedUiGetTextureSize, null, cachedUiResolveIcon);
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());
+                options.OnModUiBuild?.Invoke(uiDrawList, cachedUiGetTextureSize, null, size.X, uiLayoutH);
                 inlineViewportW = size.X;
                 inlineViewportH = size.Y;
                 uiLayer.Render(uiDrawList, size.X, size.Y, cachedRenderInlineViewport);

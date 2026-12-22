@@ -1,0 +1,15 @@
+{
+  "Id": "magac.modmanager",
+  "Name": "Mod Manager",
+  "Author": "Mag-ACClient",
+  "Description": "Built-in AC-styled mod manager for toggling mods, managing Global/Server/Character profiles, configuring mod settings, inspecting faults, and customizing the VVS mod bar.",
+  "Version": "1.0.0",
+  "ApiVersion": "1.0",
+  "Assembly": "Mag-ACClient.ModManager.dll",
+  "Category": "CoreUI",
+  "Priority": 1000,
+  "DefaultEnabled": true,
+  "HotReload": false,
+  "RequiresRestart": false,
+  "Protected": true
+}

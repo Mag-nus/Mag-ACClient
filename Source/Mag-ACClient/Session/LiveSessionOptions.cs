@@ -25,9 +25,6 @@ namespace Mag_ACClient
         public bool Verbose { get; init; }
         public UiAutomationRunner Automation { get; init; }
         public LiveBridgeServer LiveBridge { get; init; }
-        public string PreferencesPath { get; init; } = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Mag-ACClient",
-            ClientPreferencesStore.FileName);
+        public string PreferencesPath { get; init; } = ClientPaths.PreferencesPath;
     }
 }

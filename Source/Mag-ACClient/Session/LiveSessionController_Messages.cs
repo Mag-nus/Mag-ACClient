@@ -68,8 +68,42 @@ namespace Mag_ACClient
                 }
 
                 var data = msg.Data.Span;
-                switch ((GameMessageOpcode)msg.Opcode)
+                var msgOpcode = (GameMessageOpcode)msg.Opcode;
+                var evId = msgOpcode == GameMessageOpcode.GameEvent && data.Length >= 16
+                    ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(12))
+                    : 0u;
+                ModRuntimeBridge.NotifyInboundMessage(msg.Opcode, evId, data);
+
+                if (msgOpcode == GameMessageOpcode.GameEvent && TradeUpdate.TryRead(arrived, out var tradeUpd))
                 {
+                    switch (tradeUpd.Kind)
+                    {
+                        case TradeUpdateKind.Registered:
+                            ModRuntimeBridge.NotifyTradeOpened(tradeUpd.PartnerId);
+                            break;
+                        case TradeUpdateKind.Closed:
+                            ModRuntimeBridge.NotifyTradeClosed(tradeUpd.PartnerId);
+                            break;
+                        case TradeUpdateKind.ItemAdded:
+                            ModRuntimeBridge.NotifyTradeItemAdded(tradeUpd.ItemId, tradeUpd.Side == TradeSide.Self);
+                            break;
+                        case TradeUpdateKind.Accepted:
+                            if (tradeUpd.SourceId != 0)
+                                ModRuntimeBridge.NotifyTradeAccepted(tradeUpd.SourceId);
+                            break;
+                    }
+                }
+
+                switch (msgOpcode)
+                {
+                    case GameMessageOpcode.ObjectCreate:
+                        if (data.Length >= 8)
+                        {
+                            var createdId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            if (client.Objects.TryGet(createdId, out var createdObj))
+                                ModRuntimeBridge.NotifyObjectCreated(createdObj);
+                        }
+                        break;
                     case GameMessageOpcode.DDD_DataMessage:
                         if (msg.TryRead(out GameMessageDDDDataMessage inWorldDdd))
                             datPatchApplier.StageData(inWorldDdd.FileType, inWorldDdd.FileId, inWorldDdd.DataId, inWorldDdd.Iteration, inWorldDdd.IsCompressed, inWorldDdd.Data.Span);
@@ -169,6 +203,7 @@ namespace Mag_ACClient
                     case GameMessageOpcode.ObjectDelete:
                         if (msg.TryRead(out GameMessageObjectDelete deletedObj))
                         {
+                            ModRuntimeBridge.NotifyObjectDeleted(deletedObj.ObjectId);
                             openedCorpses.Remove(deletedObj.ObjectId);
                             if (deletedObj.ObjectId == lastAttackTargetId)
                             {
@@ -180,21 +215,51 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.InventoryRemoveObject:
+                        inventorySyncDirty = true;
+                        if (data.Length >= 8 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)), out var removedInvObj))
+                            ModRuntimeBridge.NotifyObjectChanged(removedInvObj);
+                        break;
+
                     case GameMessageOpcode.SetStackSize:
                         inventorySyncDirty = true;
+                        if (data.Length >= 9 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(5)), out var stackChangedObj))
+                            ModRuntimeBridge.NotifyObjectChanged(stackChangedObj);
+                        break;
+
+                    case GameMessageOpcode.UpdatePosition:
+                        if (data.Length >= 8 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)), out var movedPosObj))
+                            ModRuntimeBridge.NotifyObjectChanged(movedPosObj);
+                        break;
+
+                    case GameMessageOpcode.PublicUpdatePosition:
+                    case GameMessageOpcode.PublicUpdatePropertyInt:
+                    case GameMessageOpcode.PublicUpdatePropertyInt64:
+                    case GameMessageOpcode.PublicUpdatePropertyString:
+                    case GameMessageOpcode.PublicUpdatePropertyBool:
+                    case GameMessageOpcode.PublicUpdatePropertyFloat:
+                    case GameMessageOpcode.PublicUpdatePropertyDataID:
+                        // Sequence byte sits at offset 4; ObjectId is at offset 5.
+                        if (data.Length >= 9 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(5)), out var updObj))
+                            ModRuntimeBridge.NotifyObjectChanged(updObj);
                         break;
 
                     case GameMessageOpcode.PlayerKilled:
-                        if (msg.TryRead(out GameMessagePlayerKilled pk)
-                            && pk.VictimId != client.Objects.PlayerId
-                            && pk.KillerId != client.Objects.PlayerId
-                            && !string.IsNullOrWhiteSpace(pk.Text))
-                            hud?.AddChatMessage(pk.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                        if (msg.TryRead(out GameMessagePlayerKilled pk))
+                        {
+                            if (pk.VictimId == client.Objects.PlayerId)
+                                ModRuntimeBridge.NotifyPlayerDeath(pk.Text);
+                            else if (pk.KillerId != client.Objects.PlayerId && !string.IsNullOrWhiteSpace(pk.Text))
+                                hud?.AddChatMessage(pk.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                        }
                         break;
 
                     case GameMessageOpcode.GameEvent:
                         switch (msg.EventType())
                         {
+                            case GameEventType.IdentifyObjectResponse:
+                                if (msg.TryReadEvent(out GameEventIdentifyObjectResponse identified))
+                                    ModRuntimeBridge.NotifyObjectIdentified(identified);
+                                break;
                             case GameEventType.UpdateHealth:
                                 if (msg.TryReadEvent(out GameEventUpdateHealth hp) && hud != null)
                                 {
@@ -222,17 +287,20 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.AttackerNotification:
                                 lastAttackActivityTime = inWorldSeconds;
-                                if (msg.TryReadEvent(out GameEventAttackerNotification atk)
-                                    && !IsMessageTypeGloballySquelched((ChatMessageType)22)
-                                    && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                if (msg.TryReadEvent(out GameEventAttackerNotification atk))
                                 {
-                                    var line = CombatMessageFormatter.FormatAttackerNotification(atk.DefenderName, atk.DamageType, atk.Percent, atk.Damage, atk.CriticalHit, atk.AttackConditions);
-                                    hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                    ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, atk.DefenderName ?? string.Empty, (uint)atk.DamageType, atk.Damage, (float)atk.Percent, atk.CriticalHit, false));
+                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)22) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                    {
+                                        var line = CombatMessageFormatter.FormatAttackerNotification(atk.DefenderName, atk.DamageType, atk.Percent, atk.Damage, atk.CriticalHit, atk.AttackConditions);
+                                        hud?.AddChatMessage(line, ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                    }
                                 }
                                 break;
                             case GameEventType.DefenderNotification:
                                 if (msg.TryReadEvent(out GameEventDefenderNotification def))
                                 {
+                                    ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(false, def.AttackerName ?? string.Empty, (uint)def.DamageType, def.Damage, (float)def.Percent, def.CriticalHit, false));
                                     if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                     {
                                         var line = CombatMessageFormatter.FormatDefenderNotification(def.AttackerName, def.DamageType, def.Percent, def.Damage, (uint)def.Location, def.CriticalHit, def.AttackConditions);
@@ -243,14 +311,17 @@ namespace Mag_ACClient
                                 break;
                             case GameEventType.EvasionAttackerNotification:
                                 lastAttackActivityTime = inWorldSeconds;
-                                if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk)
-                                    && !IsMessageTypeGloballySquelched((ChatMessageType)22)
-                                    && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
-                                    hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionAttacker(evAtk.DefenderName), ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk))
+                                {
+                                    ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, evAtk.DefenderName ?? string.Empty, 0, 0, 0f, false, true));
+                                    if (!IsMessageTypeGloballySquelched((ChatMessageType)22) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
+                                        hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionAttacker(evAtk.DefenderName), ChatManager.GetChannelColor((ChatMessageType)22), (ChatMessageType)22);
+                                }
                                 break;
                             case GameEventType.EvasionDefenderNotification:
                                 if (msg.TryReadEvent(out GameEventEvasionDefenderNotification evDef))
                                 {
+                                    ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(false, evDef.AttackerName ?? string.Empty, 0, 0, 0f, false, true));
                                     if (!IsMessageTypeGloballySquelched((ChatMessageType)21) && !IsMessageTypeGloballySquelched(ChatMessageType.Combat))
                                         hud?.AddChatMessage(CombatMessageFormatter.FormatEvasionDefender(evDef.AttackerName), ChatManager.GetChannelColor((ChatMessageType)21), (ChatMessageType)21);
                                     RecordAttackerAndAutoTarget(evDef.AttackerName);
@@ -304,6 +375,7 @@ namespace Mag_ACClient
                             case GameEventType.AttackDone:
                                 lastAttackActivityTime = inWorldSeconds;
                                 attackCancelTime = -1.0;
+                                ModRuntimeBridge.NotifyAttackDone();
                                 if (msg.TryReadEvent(out GameEventAttackDone atkDone))
                                 {
                                     if (atkDone.Error != WeenieError.None)
@@ -364,6 +436,8 @@ namespace Mag_ACClient
                                         openGroundContainerId = viewed.ContainerId;
                                     }
                                     activeGroundContainerId = viewed.ContainerId;
+                                    ModRuntimeBridge.SetOpenGroundContainer(openGroundContainerId);
+                                    ModRuntimeBridge.NotifyContainerOpened(viewed.ContainerId);
                                     openedCorpses.Add(viewed.ContainerId);
                                     inventorySyncDirty = true;
                                 }
@@ -372,14 +446,21 @@ namespace Mag_ACClient
                                 if (msg.TryReadEvent(out GameEventCloseGroundContainer closed)
                                     && (closed.ContainerId == openGroundContainerId || closed.ContainerId == 0))
                                 {
+                                    var closedId = closed.ContainerId != 0 ? closed.ContainerId : openGroundContainerId;
                                     openGroundContainerId = 0;
                                     activeGroundContainerId = 0;
+                                    ModRuntimeBridge.SetOpenGroundContainer(0);
+                                    ModRuntimeBridge.NotifyContainerClosed(closedId);
                                     hud?.CloseGroundContainer(notify: false);
                                 }
                                 break;
                             case GameEventType.InventoryPutObjInContainer:
                             case GameEventType.WieldObject:
                             case GameEventType.InventoryPutObjectIn3D:
+                                inventorySyncDirty = true;
+                                if (data.Length >= 20 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16)), out var movedItem))
+                                    ModRuntimeBridge.NotifyItemMoved(movedItem);
+                                break;
                             case GameEventType.InventoryServerSaveFailed:
                                 inventorySyncDirty = true;
                                 break;

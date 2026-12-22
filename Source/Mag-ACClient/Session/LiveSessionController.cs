@@ -231,13 +231,42 @@ namespace Mag_ACClient
             viewerOptions.OnBoundEmote = PerformBoundEmote;
             viewerOptions.OnAttackKey = OnAttackKey;
             viewerOptions.OnLogoffRequested = () => BeginLogoff(currentContext);
+            ModManager.AttachWindowHooks(viewerOptions);
         }
 
         private void OnLoad(GameWindowContext ctx)
         {
             currentContext = ctx;
+            ModRuntimeBridge.BindWindowContext(ctx);
+            ModRuntimeBridge.BindSessionLifecycleActions(
+                logoff: () => BeginLogoff(currentContext),
+                enterWorld: charId =>
+                {
+                    if (phase != Phase.CharacterSelect || pregame == null)
+                        return;
+                    var chars = pregame.SortedCharacters;
+                    for (var i = 0; i < chars.Count; i++)
+                        if (chars[i].CharacterId == charId)
+                        {
+                            BeginEnterWorld(currentContext, chars[i]);
+                            return;
+                        }
+                },
+                closeContainer: containerId =>
+                {
+                    if (containerId != 0 && containerId == openGroundContainerId)
+                    {
+                        openGroundContainerId = 0;
+                        activeGroundContainerId = 0;
+                        hud?.CloseGroundContainer(notify: true);
+                        ModRuntimeBridge.SetOpenGroundContainer(0);
+                    }
+                    else if (containerId != 0)
+                        client?.Inventory.CloseGroundContainer(containerId);
+                });
             preferences = ClientPreferencesStore.LoadOrDefault(options.PreferencesPath);
             ctx.ApplyPreferences(preferences);
+            ModManager.SetSessionIdentity($"{options.Host}:{options.Port}", options.Account, null);
             StartConnection(ctx);
         }
 
@@ -374,9 +403,37 @@ namespace Mag_ACClient
                     break;
             }
 
+            var modPhase = GetModClientPhase();
+            ModManager.UiHost.UiLocked = hud?.LockUi ?? false;
+            if ((phase == Phase.CharacterSelect || (phase == Phase.EnteringWorld && !enterSwitchedToPortal)) && pregame != null)
+            {
+                var anchor = pregame.GetModsButtonBounds();
+                ModManager.UiHost.ShowPregameModsButton = anchor.HasValue;
+                ModManager.UiHost.PregameModsButtonRect = anchor;
+                ModManager.UiHost.PregameModsButtonInteractive = !pregame.HasActiveModal;
+                ModManager.UiHost.PregameButtonFontId = pregame.ModsButtonFontId;
+                ModManager.UiHost.PregameButtonTextColor = pregame.ModsButtonTextColor;
+            }
+            else
+            {
+                ModManager.UiHost.ShowPregameModsButton = false;
+                ModManager.UiHost.PregameModsButtonRect = null;
+            }
+
+            ModManager.MarkFirstFrameRendered();
+            ModManager.DispatchFrameUpdate(dt, modPhase, ctx, hud, client);
+
             options.Automation?.Update(ctx);
             options.LiveBridge?.Update(ctx);
         }
+
+        private ClientPhase GetModClientPhase() => phase switch
+        {
+            Phase.EnteringWorld => enterSwitchedToPortal ? ClientPhase.EnteringWorld : ClientPhase.Pregame,
+            Phase.InWorld => ClientPhase.InWorld,
+            Phase.LoggingOff => ClientPhase.LoggingOut,
+            _ => ClientPhase.Pregame
+        };
 
         private void UpdateConnecting(double dt, GameWindowContext ctx)
         {
@@ -459,11 +516,15 @@ namespace Mag_ACClient
             };
 
             var slots = new List<CharacterSlotInfo>(list.Characters.Count);
+            var modChars = new List<ModPregameCharacterSnapshot>(list.Characters.Count);
             for (var i = 0; i < list.Characters.Count; i++)
             {
                 var c = list.Characters[i];
                 slots.Add(new CharacterSlotInfo(c.Id, c.Name, i, c.SecondsGreyedOut));
+                modChars.Add(new ModPregameCharacterSnapshot(c.Id, c.Name ?? string.Empty, c.SecondsGreyedOut));
             }
+            ModRuntimeBridge.SetServerName(worldName);
+            ModRuntimeBridge.SetPregameCharacters(modChars);
             pregame.SetCharacters(slots, (int)Math.Max(1, list.SlotCount));
             if (lastSelectedCharacterId != 0)
                 pregame.SelectCharacterById(lastSelectedCharacterId);
@@ -895,6 +956,8 @@ namespace Mag_ACClient
             localDayOverride = null;
             if (hud != null)
             {
+                ModRuntimeBridge.NotifyLogoff();
+                ModRuntimeBridge.BindSession(null, null, null, null, null, null);
                 SaveCurrentPreferences();
                 if (hud.Journal.Dirty)
                     hud.Journal.SaveToFile();
@@ -1141,7 +1204,10 @@ namespace Mag_ACClient
             var wasPortalVisible = inPortalSpace;
             inPortalSpace = teleportAnim.PortalSpaceVisible;
             if (inPortalSpace != wasPortalVisible)
+            {
                 client?.Motion.SetDisabled(inPortalSpace);
+                ModRuntimeBridge.NotifyPortalModeChanged(inPortalSpace);
+            }
             if (options.Verbose)
             {
                 if (inPortalSpace && dt > 0.0)
@@ -1288,6 +1354,15 @@ namespace Mag_ACClient
             }
             else
                 hud.CharacterName = charName;
+            ModManager.SetSessionIdentity($"{options.Host}:{options.Port}", options.Account, charName);
+            ModRuntimeBridge.BindSession(
+                client,
+                hud,
+                client?.Session.Server?.Name,
+                text => hud?.ChatSubmitted?.Invoke(text),
+                id => SelectTarget(id, client != null && client.Objects.TryGet(id, out var ko) ? ko : null),
+                enabled => client?.Motion.Start(enabled ? MotionCommand.AutoRun : MotionCommand.Ready));
+            ModRuntimeBridge.NotifyLoginComplete();
 
             hud.Journal.LoadFromFile(BuildJournalFilePath(charName));
             if (preferences != null)
@@ -1470,7 +1545,6 @@ namespace Mag_ACClient
             SyncHudState(ctx, allObjects, player, ctx.ElapsedSeconds);
             UpdateTargetIndicator(ctx);
             UpdateLiveCursor(ctx);
-            ModManager.DispatchFrameUpdate(dt, ctx, hud, client);
 
             if (!screenshotRequested && options.ScreenshotAfterSeconds is double waitSec && !string.IsNullOrEmpty(options.ScreenshotAfterPath) && inWorldSeconds >= waitSec)
             {

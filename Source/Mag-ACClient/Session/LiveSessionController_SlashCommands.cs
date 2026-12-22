@@ -325,10 +325,7 @@ namespace Mag_ACClient
             {
                 try
                 {
-                    var dir = Path.GetDirectoryName(path);
-                    if (!string.IsNullOrEmpty(dir))
-                        Directory.CreateDirectory(dir);
-                    File.WriteAllText(path, controller.FormatScreenLayout());
+                    ClientPaths.WriteAllTextAtomic(path, controller.FormatScreenLayout());
                     controller.AddChatMessage($"UI layout saved to {Path.GetFileName(path)}.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                 }
                 catch (Exception ex)
@@ -837,16 +834,26 @@ namespace Mag_ACClient
                         controller.AddChatMessage($"No mods loaded from {ModManager.ModPath}.", sysColor, ChatMessageType.System);
                     else
                     {
-                        controller.AddChatMessage($"Loaded mods ({ModManager.Mods.Count}):", sysColor, ChatMessageType.System);
+                        var safeBanner = ModManager.SafeModeActive ? " [SAFE MODE]" : string.Empty;
+                        controller.AddChatMessage($"Loaded mods ({ModManager.Mods.Count}){safeBanner}:", sysColor, ChatMessageType.System);
                         for (var i = 0; i < ModManager.Mods.Count; i++)
                         {
                             var m = ModManager.Mods[i];
-                            controller.AddChatMessage($"  {m.Meta.Name} v{m.Meta.Version} [{m.Status}] (prio={m.Meta.Priority})", sysColor, ChatMessageType.System);
+                            var detail = string.IsNullOrWhiteSpace(m.StatusDetail) ? string.Empty : $" - {m.StatusDetail}";
+                            var faults = m.FaultGuard.TotalFaultCount > 0 ? $" faults={m.FaultGuard.TotalFaultCount}" : string.Empty;
+                            controller.AddChatMessage($"  {m.Manifest.DisplayName} ({m.Manifest.EffectiveId}) v{m.Manifest.Version} [{m.Manifest.Category}/{m.Status}]{faults}{detail}", sysColor, ChatMessageType.System);
                         }
                     }
                     return true;
 
                 case "reload":
+                    if (parts.Length >= 3)
+                    {
+                        var name = string.Join(' ', parts, 2, parts.Length - 2);
+                        var ok = ModManager.ReloadMod(name);
+                        controller.AddChatMessage(ok ? $"Reloaded mod '{name}'." : $"Failed to reload mod '{name}'.", sysColor, ChatMessageType.System);
+                        return true;
+                    }
                     ModManager.ReloadAll();
                     controller.AddChatMessage($"Reloaded mods ({ModManager.Mods.Count} discovered).", sysColor, ChatMessageType.System);
                     return true;
@@ -866,13 +873,30 @@ namespace Mag_ACClient
                     {
                         var name = string.Join(' ', parts, 2, parts.Length - 2);
                         var ok = ModManager.DisableMod(name);
-                        controller.AddChatMessage(ok ? $"Disabled mod '{name}'." : $"Mod '{name}' not found.", sysColor, ChatMessageType.System);
+                        controller.AddChatMessage(ok ? $"Disabled mod '{name}'." : $"Failed to disable mod '{name}'.", sysColor, ChatMessageType.System);
+                        return true;
+                    }
+                    break;
+
+                case "faults":
+                    if (parts.Length >= 3)
+                    {
+                        var name = string.Join(' ', parts, 2, parts.Length - 2);
+                        var faults = ModManager.Host.GetFaults(name);
+                        if (faults.Count == 0)
+                            controller.AddChatMessage($"No faults recorded for '{name}'.", sysColor, ChatMessageType.System);
+                        else
+                        {
+                            controller.AddChatMessage($"Faults for '{name}' ({faults.Count}):", sysColor, ChatMessageType.System);
+                            for (var i = 0; i < faults.Count; i++)
+                                controller.AddChatMessage($"  [{faults[i].TimestampUtc:HH:mm:ss}] {faults[i].Source}: {faults[i].Message}", sysColor, ChatMessageType.System);
+                        }
                         return true;
                     }
                     break;
             }
 
-            controller.AddChatMessage("Usage: @mods [list | reload | enable <name> | disable <name>]", sysColor, ChatMessageType.System);
+            controller.AddChatMessage("Usage: @mods [list | reload [name] | enable <name> | disable <name> | faults <name>]", sysColor, ChatMessageType.System);
             return true;
         }
 

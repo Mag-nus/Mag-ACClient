@@ -8,6 +8,7 @@ using System.Text;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using Mag_ACClient.Assets;
+using Mag_ACClient.Mods;
 
 namespace Mag_ACClient.UI
 {
@@ -667,7 +668,7 @@ namespace Mag_ACClient.UI
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<(string Text, UiColor Color)> chatLinesCompat = new List<(string, UiColor)>();
-        private readonly List<(UiRect Rect, string TellTarget)> visibleTellLinks = new List<(UiRect, string)>();
+        private readonly List<(UiRect Rect, uint LinkId, string TellTarget)> visibleTellLinks = new List<(UiRect, uint, string)>();
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
         private readonly List<HudItemEntry> inventoryItems = new List<HudItemEntry>();
@@ -1259,6 +1260,8 @@ namespace Mag_ACClient.UI
         public bool RetailLayoutsLoaded { get; }
         public bool LockUi { get; set; } = true;
         public bool ShiftHeld { get; set; }
+        public ModKeyModifiers CurrentKeyModifiers { get; set; }
+        public Func<uint, string, ModKeyModifiers, bool> ChatLinkClicked { get; set; }
         public bool ShowTooltips { get; set; } = true;
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }

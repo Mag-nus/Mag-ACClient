@@ -432,6 +432,15 @@ namespace Mag_ACClient.Core.Networking
         }
 
         /// <summary>
+        /// Optional zero-overhead observer invoked whenever a <c>GameAction</c> (0xF7B1) is queued for transmission.
+        /// </summary>
+        public Action<uint, ReadOnlySpan<byte>> OutboundActionObserver
+        {
+            get => outbox.OutboundActionObserver;
+            set => outbox.OutboundActionObserver = value;
+        }
+
+        /// <summary>
         /// Sends a game action, numbered as the next one in this world session.
         /// retail: Proto_UI::SendToWeenie
         /// </summary>

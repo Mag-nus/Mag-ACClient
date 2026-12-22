@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsAotCompatible>true</IsAotCompatible>
+    <RootNamespace>Mag_ACClient.Mods</RootNamespace>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mag-ACClient" />
+    <InternalsVisibleTo Include="Mag-ACClient.UI" />
+    <InternalsVisibleTo Include="Mag-ACClient.UI.Tests" />
+  </ItemGroup>
+
+</Project>

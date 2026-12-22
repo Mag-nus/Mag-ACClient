@@ -844,17 +844,17 @@ namespace Mag_ACClient.UI
                         for (var s = 0; s < entry.TellSpans.Count; s++)
                         {
                             var sp = entry.TellSpans[s];
-                            RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, sp.Start, sp.Length, sp.Target);
+                            RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, sp.Start, sp.Length, sp.LinkId, sp.Target);
                         }
                     }
                     else if (!string.IsNullOrEmpty(entry.TellTarget) && entry.TellStart >= 0 && entry.TellLength > 0)
-                        RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, entry.TellStart, entry.TellLength, entry.TellTarget);
+                        RecordTellLinkRects(font, entry.Text, el.Bounds.X + 4, y, maxW, lineH, logClip, entry.TellStart, entry.TellLength, 0u, entry.TellTarget);
                 }
                 y += h;
             }
         }
 
-        private void RecordTellLinkRects(UiFont font, string text, int textX, int textY, int maxWidth, int lineH, UiRect logClip, int tellStart, int tellLength, string tellTarget)
+        private void RecordTellLinkRects(UiFont font, string text, int textX, int textY, int maxWidth, int lineH, UiRect logClip, int tellStart, int tellLength, uint linkId, string tellTarget)
         {
             if (string.IsNullOrEmpty(text) || tellStart < 0 || tellLength <= 0 || tellStart >= text.Length)
                 return;
@@ -878,7 +878,7 @@ namespace Mag_ACClient.UI
 
                 var linkRect = new UiRect(textX + preW, textY + r * lineH, segW, lineH).Intersect(logClip);
                 if (!linkRect.IsEmpty)
-                    visibleTellLinks.Add((linkRect, tellTarget));
+                    visibleTellLinks.Add((linkRect, linkId, tellTarget));
             }
         }
     }
