@@ -417,8 +417,9 @@ namespace Mag_ACClient.Core.Movement
         /// <param name="within">How near it is to come, in meters.</param>
         /// <param name="follows">Whether it stays after the object once it is there.</param>
         /// <param name="timeout">The seconds it may take, or null for no limit.</param>
+        /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="begun">What it does from now on, when the answer is <see cref="PursuitOutcome.Done"/>.</param>
-        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, out Pursuit begun)
+        public PursuitOutcome Pursue(uint objectId, float within, bool follows, double? timeout, PathFinding finding, out Pursuit begun)
         {
             begun = null;
 
@@ -441,7 +442,7 @@ namespace Mag_ACClient.Core.Movement
                     if (!commands.IsStandingStill())
                         commands.StopCompletely();
 
-                    pursuit = begun = new Pursuit(objectId, within, follows, world.CurrentTime + timeout);
+                    pursuit = begun = new Pursuit(objectId, within, follows, world.CurrentTime + timeout, finding);
                 }
             }
 

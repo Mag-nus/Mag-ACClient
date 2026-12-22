@@ -789,6 +789,7 @@ namespace Mag_ACClient.Core.Scripting
             var id = ObjectId(context, 0, "movement.go_to");
             var options = Options(context, 1, "movement.go_to");
             var within = Within(context, options, "movement.go_to", DefaultGoToDistance);
+            var finding = Finding(context, options, "movement.go_to");
             var timeout = DefaultGoToTimeout;
 
             if (options != null && options["timeout"].Type != LuaValueType.Nil && (!options["timeout"].TryRead(out timeout) || !(timeout > 0 && timeout <= 86400)))
@@ -796,7 +797,7 @@ namespace Mag_ACClient.Core.Scripting
 
             await script.PaceAsync().ConfigureAwait(false);
 
-            return Return(context, await script.WaitOutOfTurnAsync(token => client.Motion.GoToAsync(id, within, TimeSpan.FromSeconds(timeout), token))
+            return Return(context, await script.WaitOutOfTurnAsync(token => client.Motion.GoToAsync(id, within, TimeSpan.FromSeconds(timeout), finding, token))
                 .ConfigureAwait(false));
         }
 
@@ -806,10 +807,12 @@ namespace Mag_ACClient.Core.Scripting
         private async ValueTask<int> MovementFollow(LuaFunctionExecutionContext context, CancellationToken cancellationToken)
         {
             var id = ObjectId(context, 0, "movement.follow");
-            var within = Within(context, Options(context, 1, "movement.follow"), "movement.follow", DefaultFollowDistance);
+            var options = Options(context, 1, "movement.follow");
+            var within = Within(context, options, "movement.follow", DefaultFollowDistance);
+            var finding = Finding(context, options, "movement.follow");
 
             await script.PaceAsync().ConfigureAwait(false);
-            return Return(context, client.Motion.Follow(id, within));
+            return Return(context, client.Motion.Follow(id, within, finding));
         }
 
         /// <summary>
@@ -823,6 +826,32 @@ namespace Mag_ACClient.Core.Scripting
                 throw Bad(context, 1, function, "within as a number of meters");
 
             return (float)within;
+        }
+
+        /// <summary>
+        /// The "path" of a table of options: how a way around what is in between is looked for.
+        /// </summary>
+        private static PathFinding Finding(LuaFunctionExecutionContext context, LuaTable options, string function)
+        {
+            if (options == null || options["path"].Type == LuaValueType.Nil)
+                return PathFinding.Walk;
+
+            if (options["path"].TryRead<string>(out var name))
+            {
+                switch (name)
+                {
+                    case "walk":
+                        return PathFinding.Walk;
+
+                    case "sweep":
+                        return PathFinding.Sweep;
+
+                    case "straight":
+                        return PathFinding.Straight;
+                }
+            }
+
+            throw Bad(context, 1, function, "path as \"walk\", \"sweep\" or \"straight\"");
         }
 
         private int Return(LuaFunctionExecutionContext context, PursuitOutcome outcome)
@@ -839,7 +868,7 @@ namespace Mag_ACClient.Core.Scripting
                     return context.Return(false, "the object isn't in the world around the character");
 
                 case PursuitOutcome.Blocked:
-                    return context.Return(false, "the character came no nearer: something is in the way");
+                    return context.Return(false, "something is in the way");
 
                 case PursuitOutcome.TimedOut:
                     return context.Return(false, "timed out");

@@ -24,6 +24,8 @@ namespace Mag_ACClient.Core.Tests.Movement
     public class MovementScriptTests
     {
         private const uint Crier = 0x80000040;
+        private const uint Herald = 0x80000041;
+        private const uint Guard = 0x80000042;
 
         private static readonly Vector3 start = new Vector3(84, 7.1f, 94.005f);
 
@@ -130,6 +132,58 @@ namespace Mag_ACClient.Core.Tests.Movement
                 StringAssert.Contains(printed[9], "within as a number of meters expected");
                 StringAssert.Contains(printed[10], "timeout as a number of seconds expected");
                 StringAssert.Contains(printed[11], "an object, or an object's ID expected");
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
+        public async Task AScript_ChoosesHowAWayIsLookedFor()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server, DatFiles.Physics);
+                await TestWorld.EnterAsync(server, client);
+                await StandOnTheLandAsync(server, client);
+
+                // Somebody 12 m to the east, somebody 2 m to the west, and somebody between the two who is in the way.
+                await server.SendAsync(RecordingSender.Write(Describe(Crier, "Town Crier", start + new Vector3(12, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(Describe(Herald, "Herald", start + new Vector3(-2, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(RecordingSender.Write(Describe(Guard, "Guard", start + new Vector3(5, 0, 0), ObjectDescriptionFlag.None, instance: 1)),
+                    GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Crier) && client.Objects.Contains(Herald) && client.Objects.Contains(Guard),
+                    "the others to arrive");
+
+                var (script, log) = Start(client, @"
+                    command_delay(0)
+                    local crier = world.find('Town Crier')
+                    local herald = world.find('Herald')
+                    print(movement.go_to(crier, { within = 3, timeout = 20, path = 'straight' }))
+                    print(world.get(crier.id).distance > 6)
+                    print(movement.go_to(crier, { within = 3, timeout = 20 }))
+                    print(world.get(crier.id).distance <= 3)
+                    print(movement.go_to(herald, { within = 3, timeout = 20, path = 'sweep' }))
+                    print(world.get(herald.id).distance <= 3)
+                    print(movement.follow(crier, { path = 'walk' }), movement.stop())
+                    print(pcall(movement.go_to, crier, { path = 'fast' }))
+                    print(pcall(movement.follow, crier, { path = 1 }))");
+
+                await script.Completion.WaitAsync(TimeSpan.FromSeconds(60));
+
+                Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
+
+                var printed = log.Entries.Skip(1).Select(entry => entry.Replace("[script] Information: ", string.Empty)).ToList();
+                Assert.AreEqual("false\tsomething is in the way", printed[0]);
+                Assert.AreEqual("true", printed[1]);
+                Assert.AreEqual("true", printed[2]);
+                Assert.AreEqual("true", printed[3]);
+                Assert.AreEqual("true", printed[4]);
+                Assert.AreEqual("true", printed[5]);
+                Assert.AreEqual("true\ttrue", printed[6]);
+                StringAssert.Contains(printed[7], "path as \"walk\", \"sweep\" or \"straight\" expected");
+                StringAssert.Contains(printed[8], "path as \"walk\", \"sweep\" or \"straight\" expected");
 
                 await client.DisposeAsync();
             }

@@ -180,7 +180,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Takes the character to an object, straight at it, with the keys a player would hold.
+        /// Takes the character to an object with the keys a player would hold, around what is in between.
         /// The task ends when the character is there, or can't get there.
         /// </summary>
         /// <param name="within">
@@ -188,8 +188,10 @@ namespace Mag_ACClient.Core
         /// Once the two touch it is there, whatever this says.
         /// </param>
         /// <param name="timeout">How long it may take.</param>
+        /// <param name="finding">How it looks for a way around what is in between.</param>
         /// <param name="cancellationToken">Stops the character, and the task then ends with <see cref="PursuitOutcome.Stopped"/>.</param>
-        public async Task<PursuitOutcome> GoToAsync(uint objectId, float within, TimeSpan timeout, CancellationToken cancellationToken = default)
+        public async Task<PursuitOutcome> GoToAsync(uint objectId, float within, TimeSpan timeout, PathFinding finding = PathFinding.Walk,
+            CancellationToken cancellationToken = default)
         {
             CheckIsDistance(within);
 
@@ -199,7 +201,7 @@ namespace Mag_ACClient.Core
             if (world == null)
                 return PursuitOutcome.NoCharacter;
 
-            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, out var pursuit);
+            var outcome = world.Pursue(objectId, within, follows: false, timeout.TotalSeconds, finding, out var pursuit);
             if (outcome != PursuitOutcome.Done)
                 return outcome;
 
@@ -213,11 +215,12 @@ namespace Mag_ACClient.Core
         /// It follows until it is told to do something else, the object goes away, or the server moves the character.
         /// </summary>
         /// <param name="within">How near it keeps, in meters from the character's middle to the object's.</param>
-        public PursuitOutcome Follow(uint objectId, float within)
+        /// <param name="finding">How it looks for a way around what is in between.</param>
+        public PursuitOutcome Follow(uint objectId, float within, PathFinding finding = PathFinding.Walk)
         {
             CheckIsDistance(within);
 
-            return world == null ? PursuitOutcome.NoCharacter : world.Pursue(objectId, within, follows: true, timeout: null, out _);
+            return world == null ? PursuitOutcome.NoCharacter : world.Pursue(objectId, within, follows: true, timeout: null, finding, out _);
         }
 
         /// <summary>

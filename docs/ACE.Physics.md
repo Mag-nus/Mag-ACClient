@@ -20,10 +20,18 @@ In `Source/Mag-ACClient.Core/Movement/`, with `Motion` (`GameClient.Motion`) as 
   - A turn to a heading can't be made on the run: the physics stops the character when the turn is over (`MoveToManager::CleanUpAndCallWeenie`), and the server isn't told.
   - A turn key turns 3.8 degrees in a frame on the run, and twice that in a frame of two steps, which is why the key is let go at 4 degrees and not at 0.
   - After the forward key is let go a running character goes on for 0.7 m.
+  - **A way around** what is between the two is looked for when the walk straight to the object can't be made (`PathFinding`). The character stands meanwhile, and then goes by the places of the way.
+    - `PathSearch` goes over the ground in squares of a meter, the nearest to the object first, and has a probe try the walk from each to the next. The way found is made straight: a place the character can walk past in a line is left out. It tries 300 m of walks in a frame, which held the world's lock for 6 ms in a debug build, and 25,000 m in all, which on open ground is some 65 m to every side.
+    - `WalkProbe` tries a walk as the body would make it: strides of 0.4 m, each a transition as a frame makes one (`CPhysicsObj::UpdateObjectInternal`), from the ground the last one ended on. A stride that gains less than 0.3 of its length, or leaves the ground, ends the walk, and so does 0.3 m of being pushed aside by what the body touches. So a body that would slide along a wall to get there is not let: straight at a house in Holtburg the character slides around its corner, and a way keeps it clear.
+    - `SweepProbe` is the cheap test, as Holtburger's planner has one: the body's spheres, the lowest raised by a step's height, are swept in a straight line, and the land's height and slope are looked up. Indoors a sphere is let down to find the floor, which has never run.
+    - `PathFinding.Walk` searches with the walk. `PathFinding.Sweep` searches with the sweep, has the walk check the way, and searches with the walk from then on once it couldn't follow one.
+    - The two against each other, on 240 pairs of places up to 85 m apart around Holtburg, in a debug build: the walk straight there was free for 188, and both found a way for the other 52. A search took 11 ms with the walk (32 ms at most), and 7 ms with the sweep, the walk's check and the walk's own search where it was needed. The ways were as long. The walk couldn't follow 3 of the sweep's ways: one of them, followed, took the character against the corner of a house. The sweep refused 29 of the walk's. A search that finds nothing took 0.5 s with the walk and 0.12 s with the sweep.
+    - The character counts as held up when it holds the forward key for 1.5 s and hasn't moved 0.25 m, and then looks again: 5 searches at most for `GoToAsync`. Whether it came nearer isn't asked, since an object that runs ahead holds nothing up.
+    - When the object moves more than 3 m, the way is kept while the walk from its end to the object can be made. A follower that finds no way looks again after 5 s, and twice as long each time up to a minute while the object stays within 3 m.
 - **`CharacterAbilities`** works out the run and jump skills as `CACQualities::InqRunRate` and `InqJumpVelocity` do: attributes, ranks, augmentations, enchantments, vitae, burden and stamina.
 - **The object table** takes the character's own place from here, and everything else's from the server.
 
-**Not done:** going to a place that isn't an object, and around what is in the way; the poses; a moving object's place in the object table, which stays what the server last said.
+**Not done:** going to a place that isn't an object; ways indoors, which are untried, and through doors and portals; the poses; a moving object's place in the object table, which stays what the server last said.
 
 ## How well it matches
 
