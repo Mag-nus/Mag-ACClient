@@ -146,7 +146,9 @@ namespace Mag_ACClient
         private readonly List<double> portalFrameTimesMs = new List<double>();
         private readonly TeleportAnim teleportAnim = new TeleportAnim(1);
         private bool inPortalSpace;
-        private bool logoffFadePending;
+        private bool entryPortalCompleted;
+        private bool logoffFadeStarted;
+        private double logoffFadeStartAt;
         private double portalAudioTimer;
         private int portalHumVoiceHandle = -1;
         private double portalWorldWaitSeconds;
@@ -761,7 +763,11 @@ namespace Mag_ACClient
             }
 
             phase = Phase.LoggingOff;
-            logoffFadePending = true;
+            client.Motion.StopAll();
+            logoffFadeStarted = false;
+            var isPk = client.Character.GetInt(PropertyInt.PlayerKillerStatus) == (int)PlayerKillerStatus.PK;
+            // Retail CPlayerSystem::RequestLogOff waits 3 s (+20 s if PK) so the server's logout animation plays before WorldFadeOut.
+            logoffFadeStartAt = ctx.ElapsedSeconds + 3.0 + (isPk ? 20.0 : 0.0);
             hud?.Chat.StopLogging();
             hud?.AddChatMessage("Logging off...", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             logoffTask = client.LeaveWorldAsync(shutdownCts.Token);
@@ -769,7 +775,25 @@ namespace Mag_ACClient
 
         private void UpdateLoggingOff(double dt, GameWindowContext ctx)
         {
-            StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: true, logOffDue: logoffFadePending);
+            if (client != null)
+            {
+                hud?.Update(dt);
+                DrainInboundMessages(ctx);
+                if (phase != Phase.LoggingOff)
+                    return;
+
+                client.Motion.Tick();
+                var interpAlpha = client.Motion.CopySnapshots(physicsSnapshots);
+                var allObjects = client.Objects.ToArray();
+                if (allObjects.Length > 0)
+                {
+                    bridge.Sync(allObjects, client.Motion.IsAvailable ? physicsSnapshots : null, interpAlpha);
+                    ctx.SyncAnimatedObjects(bridge.CopyRootObjects(rootObjectsScratch));
+                }
+            }
+
+            var logoffDue = !logoffFadeStarted && ctx.ElapsedSeconds >= logoffFadeStartAt;
+            StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: logoffFadeStarted || logoffDue, logOffDue: logoffDue);
             if (logoffTask == null || !logoffTask.IsCompleted)
                 return;
 
@@ -795,7 +819,9 @@ namespace Mag_ACClient
             client?.Motion.HandleLogOff();
             teleportAnim.Reset();
             latestAnnouncement = string.Empty;
-            logoffFadePending = false;
+            entryPortalCompleted = false;
+            logoffFadeStarted = false;
+            logoffFadeStartAt = 0.0;
             inPortalSpace = false;
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
@@ -1040,7 +1066,9 @@ namespace Mag_ACClient
             ownedComponentWcids.Clear();
             teleportAnim.Reset();
             latestAnnouncement = string.Empty;
-            logoffFadePending = false;
+            entryPortalCompleted = false;
+            logoffFadeStarted = false;
+            logoffFadeStartAt = 0.0;
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
             earlyStreamStarted = false;
@@ -1100,9 +1128,11 @@ namespace Mag_ACClient
                         ctx.PlayPortalExit();
                         break;
                     case TeleportEffect.SetLogOffStarted:
-                        logoffFadePending = false;
+                        logoffFadeStarted = true;
                         break;
                     case TeleportEffect.SendLoginComplete:
+                        if (phase == Phase.EnteringWorld)
+                            entryPortalCompleted = true;
                         client?.Session.NotifyPortalAnimationComplete();
                         break;
                 }
@@ -1201,9 +1231,10 @@ namespace Mag_ACClient
                         SyncLiveSky(ctx, force: true);
                     }
                 }
-                var entryStillLoading = !(client?.Session.IsReadyForLoginComplete ?? false)
-                    || !playerBodyInitialized
-                    || (earlyStreamStarted && ctx.HasPendingWorldLoad);
+                var entryStillLoading = !entryPortalCompleted
+                    && (!(client?.Session.IsReadyForLoginComplete ?? false)
+                        || !playerBodyInitialized
+                        || (earlyStreamStarted && ctx.HasPendingWorldLoad));
                 StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: entryStillLoading);
             }
             else

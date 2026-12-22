@@ -499,6 +499,8 @@ namespace Mag_ACClient.UI
                 Make(1, "CameraRight", "Rotate Camera Right", "Num6"),
                 Make(1, "CameraFirstPerson", "First-Person View", "V", "NumDecimal"),
                 Make(1, "CameraCenter", "Reset Camera", "Num0"),
+                Make(1, "CameraLookDown", "Look Down", "Num5"),
+                Make(1, "CameraMapMode", "Overhead View", "NumEnter", "NumMultiply"),
                 // 2: Combat
                 Make(2, "ToggleCombat", "Toggle Combat Mode", "`"),
                 Make(2, "AttackHigh", "High Attack", "PageDown"),

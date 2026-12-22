@@ -728,7 +728,10 @@ namespace Mag_ACClient.UI
                 return;
 
             var filtered = GetFilteredSpellbookEntries();
-            const int RowH = 36;
+            // Retail 0x21000037:0x10000343 spellbook row template: 280x32 using 0x06001396 (normal) / 0x06001397 (selected), 32x32 icon at (0,0), text at X=42.
+            const uint SpellbookRowNormalTexId = 0x06001396u;
+            const uint SpellbookRowSelectedTexId = 0x06001397u;
+            const int RowH = 32;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
             var maxScroll = Math.Max(0, filtered.Count - visibleRows);
             spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, maxScroll);
@@ -738,34 +741,25 @@ namespace Mag_ACClient.UI
                 UiElement.SyncVerticalScrollbarThumb(spellbookScrollEl, spellbookScrollOffset, maxScroll, visibleRows);
             }
             var start = spellbookScrollOffset;
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y;
             var listClip = el.Bounds.Intersect(clip);
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            var rowDividerColor = new UiColor(64, 58, 42, 180);
-            var iconFrameColor = new UiColor(140, 120, 74, 235);
             for (var i = start; i < filtered.Count; i++)
             {
                 if (y + RowH > el.Bounds.Bottom)
                     break;
 
                 var spell = filtered[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
+                var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width), RowH);
                 var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
-                if (selected)
-                    list.AddSolid(rowRect, new UiColor(76, 66, 36, 210), listClip);
+                list.AddImage(selected ? SpellbookRowSelectedTexId : SpellbookRowNormalTexId, rowRect, fullUv, UiColor.White, listClip);
 
-                var iconRect = new UiRect(rowRect.X + 2, y + 2, 32, 32);
                 if (spell.IconId != 0)
-                    list.AddImage(spell.IconId, iconRect, fullUv, UiColor.White, listClip);
-                list.AddSolid(new UiRect(iconRect.X, iconRect.Y, iconRect.Width, 1), iconFrameColor, listClip);
-                list.AddSolid(new UiRect(iconRect.X, iconRect.Bottom - 1, iconRect.Width, 1), iconFrameColor, listClip);
-                list.AddSolid(new UiRect(iconRect.X, iconRect.Y, 1, iconRect.Height), iconFrameColor, listClip);
-                list.AddSolid(new UiRect(iconRect.Right - 1, iconRect.Y, 1, iconRect.Height), iconFrameColor, listClip);
-                list.AddSolid(new UiRect(rowRect.X, rowRect.Bottom - 1, rowRect.Width, 1), rowDividerColor, listClip);
+                    list.AddImage(spell.IconId, new UiRect(rowRect.X, y, 32, 32), fullUv, UiColor.White, listClip);
 
                 var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
                 var textY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
-                font.EmitText(list, spell.Name, rowRect.X + 40, textY, Math.Max(0, rowRect.Width - 44), textColor, UiColor.Black, listClip, oneLine: true);
+                font.EmitText(list, spell.Name, rowRect.X + 42, textY, Math.Max(0, rowRect.Width - 46), textColor, UiColor.Black, listClip, oneLine: true);
 
                 var clipped = rowRect.Intersect(listClip);
                 if (!clipped.IsEmpty)

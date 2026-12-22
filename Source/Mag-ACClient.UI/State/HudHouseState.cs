@@ -66,12 +66,13 @@ namespace Mag_ACClient.UI
             if (!HasHouse)
             {
                 lines.Add("You do not currently own a house.");
+                var before = lines.Count;
                 AppendCooldownLine(lines, nowUnixSeconds);
-                lines.Add(string.Empty);
-                lines.Add("Housing commands:");
-                lines.Add("  /house recall  - Recall to your house");
-                lines.Add("  /house mansion - Recall to allegiance mansion");
-                lines.Add("  /house available <cottage|villa|mansion|apartment>");
+                if (lines.Count == before)
+                {
+                    lines.Add(string.Empty);
+                    lines.Add("You may buy another house immediately.");
+                }
                 return lines;
             }
 

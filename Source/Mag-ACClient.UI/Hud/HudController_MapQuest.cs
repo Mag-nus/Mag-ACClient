@@ -241,6 +241,14 @@ namespace Mag_ACClient.UI
                 BindJournalFocus(journalDaysEntryEl, 5);
                 BindJournalFocus(journalHoursEntryEl, 6);
                 BindJournalFocus(journalMinutesEntryEl, 7);
+                foreach (var timerEl in new[] { journalDaysEntryEl, journalHoursEntryEl, journalMinutesEntryEl })
+                    if (timerEl != null)
+                    {
+                        // DAT 20x18 timer boxes with 3px side margins clip the second digit; tighten side margins so 2-digit values fit.
+                        timerEl.MarginLeft = 1;
+                        timerEl.MarginRight = 1;
+                        timerEl.HorizontalJustification = 1u;
+                    }
 
                 if (recordBtn != null)
                     recordBtn.Clicked = _ =>
@@ -575,11 +583,23 @@ namespace Mag_ACClient.UI
             if (journalPageNumEl != null)
                 journalPageNumEl.Text = $"~ {page.PageNumber} ~";
             if (journalLabelEntryEl != null)
-                journalLabelEntryEl.Text = journalFocusedInput == 1 ? page.Label + "_" : page.Label;
+            {
+                journalLabelEntryEl.Text = page.Label;
+                journalLabelEntryEl.CaretVisible = journalFocusedInput == 1;
+                journalLabelEntryEl.CaretIndex = page.Label.Length;
+            }
             if (journalTitleEntryEl != null)
-                journalTitleEntryEl.Text = journalFocusedInput == 2 ? page.Title + "_" : page.Title;
+            {
+                journalTitleEntryEl.Text = page.Title;
+                journalTitleEntryEl.CaretVisible = journalFocusedInput == 2;
+                journalTitleEntryEl.CaretIndex = page.Title.Length;
+            }
             if (journalNotesEntryEl != null)
-                journalNotesEntryEl.Text = journalFocusedInput == 3 ? page.Notes + "_" : page.Notes;
+            {
+                journalNotesEntryEl.Text = page.Notes;
+                journalNotesEntryEl.CaretVisible = journalFocusedInput == 3;
+                journalNotesEntryEl.CaretIndex = page.Notes.Length;
+            }
             if (journalNotesScrollEl != null)
                 journalNotesScrollEl.Visible = false;
             if (journalLocationEntryEl != null)
@@ -591,21 +611,30 @@ namespace Mag_ACClient.UI
             if (journalDaysEntryEl != null)
             {
                 journalDaysEntryEl.Visible = !running;
-                journalDaysEntryEl.Text = journalFocusedInput == 5 ? $"{page.Days}_" : page.Days.ToString(CultureInfo.InvariantCulture);
+                var daysText = page.Days.ToString(CultureInfo.InvariantCulture);
+                journalDaysEntryEl.Text = daysText;
+                journalDaysEntryEl.CaretVisible = !running && journalFocusedInput == 5;
+                journalDaysEntryEl.CaretIndex = daysText.Length;
             }
             if (journalDaysLabelEl != null)
                 journalDaysLabelEl.Visible = !running;
             if (journalHoursEntryEl != null)
             {
                 journalHoursEntryEl.Visible = !running;
-                journalHoursEntryEl.Text = journalFocusedInput == 6 ? $"{page.Hours}_" : page.Hours.ToString(CultureInfo.InvariantCulture);
+                var hoursText = page.Hours.ToString(CultureInfo.InvariantCulture);
+                journalHoursEntryEl.Text = hoursText;
+                journalHoursEntryEl.CaretVisible = !running && journalFocusedInput == 6;
+                journalHoursEntryEl.CaretIndex = hoursText.Length;
             }
             if (journalHoursLabelEl != null)
                 journalHoursLabelEl.Visible = !running;
             if (journalMinutesEntryEl != null)
             {
                 journalMinutesEntryEl.Visible = !running;
-                journalMinutesEntryEl.Text = journalFocusedInput == 7 ? $"{page.Minutes}_" : page.Minutes.ToString(CultureInfo.InvariantCulture);
+                var minsText = page.Minutes.ToString(CultureInfo.InvariantCulture);
+                journalMinutesEntryEl.Text = minsText;
+                journalMinutesEntryEl.CaretVisible = !running && journalFocusedInput == 7;
+                journalMinutesEntryEl.CaretIndex = minsText.Length;
             }
             if (journalMinutesLabelEl != null)
                 journalMinutesLabelEl.Visible = !running;
@@ -633,7 +662,11 @@ namespace Mag_ACClient.UI
         private void SyncPageListPage()
         {
             if (pageListSearchEntryEl != null)
-                pageListSearchEntryEl.Text = journalFocusedInput == 8 ? Journal.SearchQuery + "_" : Journal.SearchQuery;
+            {
+                pageListSearchEntryEl.Text = Journal.SearchQuery;
+                pageListSearchEntryEl.CaretVisible = journalFocusedInput == 8;
+                pageListSearchEntryEl.CaretIndex = Journal.SearchQuery.Length;
+            }
             // Retail keeps Page List Delete text link in StateNormal (#00FF7F); click handler guards on selection.
             if (pageListDeleteBtnEl != null && pageListDeleteBtnEl.HasState(UiElement.StateNormal))
                 pageListDeleteBtnEl.SetState(UiElement.StateNormal);

@@ -590,8 +590,11 @@ namespace Mag_ACClient.Render
             if (!uiHidden && ActiveScreen != null && uiLayer != null)
             {
                 var pUi0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                if (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != size.Y)
-                    ActiveScreen.Layout(size.X, size.Y);
+                var uiLayoutH = !UseOffscreenBuffer && !options.SkipWorldRender && options.FullScreen && window != null
+                    ? Math.Min(size.Y, GetDesktopBounds().Size.Y)
+                    : size.Y;
+                if (ActiveScreen is not HudController hudScreen || hudScreen.ViewportWidth != size.X || hudScreen.ViewportHeight != uiLayoutH)
+                    ActiveScreen.Layout(size.X, uiLayoutH);
                 ActiveScreen.BuildDrawList(uiDrawList, cachedUiGetTextureSize, null, cachedUiResolveIcon);
                 if (ActiveScreen is CharGenController cg)
                     SetCharacterPreview(cg.GetPreviewState());

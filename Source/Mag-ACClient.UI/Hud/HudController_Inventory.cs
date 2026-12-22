@@ -473,6 +473,7 @@ namespace Mag_ACClient.UI
                     tooltip: "Main Backpack");
             }
 
+            var magicAltNumeral = CurrentCombatMode == CombatMode.Magic;
             if (invSidePacksEl != null && invSidePacksEl.Children.Count > 0)
             {
                 for (var i = 0; i < invSidePacksEl.Children.Count; i++)
@@ -490,8 +491,10 @@ namespace Mag_ACClient.UI
                             openContainer: isOpen,
                             capacityFraction: pack.CapacityFraction,
                             ghosted: pack.ObjectId == draggedId || IsItemStagedInVendorOrTrade(pack.ObjectId),
+                            shortcutNumeral: FindShortcutNumeralForItem(pack.ObjectId),
                             dragAcceptState: dragAccept,
-                            tooltip: pack.Name);
+                            tooltip: pack.Name,
+                            useAltNumeral: magicAltNumeral);
                     }
                     else
                     {
@@ -532,8 +535,10 @@ namespace Mag_ACClient.UI
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
                             ghosted: item.ObjectId == draggedId || IsItemStagedInVendorOrTrade(item.ObjectId),
+                            shortcutNumeral: FindShortcutNumeralForItem(item.ObjectId),
                             dragAcceptState: dragAccept,
-                            tooltip: FormatItemTooltip(item));
+                            tooltip: FormatItemTooltip(item),
+                            useAltNumeral: magicAltNumeral);
                     }
                     else
                     {
@@ -561,8 +566,10 @@ namespace Mag_ACClient.UI
                         stackCount: worn.StackCount,
                         structureFraction: worn.StructureFraction,
                         ghosted: worn.ObjectId == draggedId || IsItemStagedInVendorOrTrade(worn.ObjectId),
+                        shortcutNumeral: FindShortcutNumeralForItem(worn.ObjectId),
                         dragAcceptState: dragAccept,
-                        tooltip: FormatItemTooltip(worn));
+                        tooltip: FormatItemTooltip(worn),
+                        useAltNumeral: magicAltNumeral);
                 }
                 else
                 {
@@ -757,6 +764,16 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private int FindShortcutNumeralForItem(uint objectId)
+        {
+            if (objectId == 0)
+                return 0;
+            for (var i = 0; i < toolbarShortcuts.Length; i++)
+                if (toolbarShortcuts[i] != null && toolbarShortcuts[i].ObjectId == objectId)
+                    return i + 1;
+            return 0;
+        }
+
         private void SyncToolbarShortcuts()
         {
             var draggedId = activeItemDrag?.Item.ObjectId ?? 0u;
@@ -878,11 +895,8 @@ namespace Mag_ACClient.UI
             if (clicked.Source == HudItemDragSource.SidePack)
             {
                 SelectInventoryContainer(item.ObjectId);
-                if (clicked.SourceSlotIndex >= 0)
-                {
-                    SelectHudItem(item);
-                    InventoryItemClicked?.Invoke(item);
-                }
+                SelectHudItem(item);
+                InventoryItemClicked?.Invoke(item);
                 return;
             }
 

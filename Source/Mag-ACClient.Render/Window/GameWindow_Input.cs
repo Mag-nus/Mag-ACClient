@@ -440,6 +440,7 @@ namespace Mag_ACClient.Render
                                 case Key.Keypad5:
                                     followCamera.ToggleLookDown();
                                     break;
+                                case Key.KeypadEnter:
                                 case Key.KeypadMultiply:
                                     followCamera.ToggleMapMode();
                                     break;
@@ -701,6 +702,9 @@ namespace Mag_ACClient.Render
                 "NUMADD" => Key.KeypadAdd,
                 "NUMSUBTRACT" => Key.KeypadSubtract,
                 "NUMDECIMAL" => Key.KeypadDecimal,
+                "NUMENTER" => Key.KeypadEnter,
+                "NUMMULTIPLY" => Key.KeypadMultiply,
+                "NUMDIVIDE" => Key.KeypadDivide,
                 "0" => Key.Number0,
                 "1" => Key.Number1,
                 "2" => Key.Number2,

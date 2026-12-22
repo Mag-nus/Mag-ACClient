@@ -973,18 +973,22 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.SetFloatingChatWindowTitle(1, "Whispers"));
             Assert.AreEqual("Whispers", hud.Chat.Tabs[1].Name);
 
-            // Chat Active/Inactive opacity modulates main chat panel alpha when focused vs blurred.
+            // Retail gmMainChatUI stays opaque (1.0f); Active/Inactive opacity modulates secondary floating chat panels.
             hud.Options.SavedChatInactiveOpacity = 0.25f;
             hud.Options.SavedChatActiveOpacity = 0.90f;
-            hud.ChatFocused = true;
-            hud.Update(1.0);
             var chatPanel = hud.FindElement(0x10000600u);
+            var floatyPanel1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(chatPanel);
-            Assert.AreEqual(0.90f, chatPanel.Alpha, 1e-3f);
+            Assert.IsNotNull(floatyPanel1);
+            hud.HandleMouseMove(floatyPanel1.Bounds.X + 8, floatyPanel1.Bounds.Y + 8);
+            hud.Update(2.0);
+            Assert.AreEqual(1f, chatPanel.Alpha, 1e-3f);
+            Assert.AreEqual(0.90f, floatyPanel1.Alpha, 1e-3f);
             hud.ChatFocused = false;
             hud.HandleMouseMove(0, 0);
-            hud.Update(1.0);
-            Assert.AreEqual(0.25f, chatPanel.Alpha, 1e-3f);
+            hud.Update(2.0);
+            Assert.AreEqual(1f, chatPanel.Alpha, 1e-3f);
+            Assert.AreEqual(0.25f, floatyPanel1.Alpha, 1e-3f);
 
             // Live spacebar expansion expands /r, /mr, /pr inline into @tell <name>, .
             hud.Chat.AddMessage("Alice tells you, \"hello\"", ChatMessageType.Tell, senderName: "Alice");
@@ -1402,6 +1406,92 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0f, cg.ZoomFactor, 1e-4f);
             cg.GoToPage(CharGenPage.Appearance);
             Assert.AreEqual(1f, cg.ZoomFactor, 1e-4f, "Entering Appearance on Face tab must start zoomed into the face.");
+        }
+
+        [TestMethod]
+        public void Playtest3Fixes_ChatChannelOpacitySpellbookJournalHouseInventoryAndMapMode()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+
+            // 1. Main chat stays opaque (alpha 1.0) while secondary floating chat fades toward inactive opacity.
+            hud.ToggleFloatingChatWindow(1);
+            hud.Update(2.0);
+            var mainChat = hud.FindElement(0x10000600u);
+            var floatyChat1 = hud.FindElement(0x10000505u);
+            Assert.IsNotNull(mainChat);
+            Assert.IsNotNull(floatyChat1);
+            Assert.AreEqual(1f, mainChat.Alpha, 1e-3f, "Main chat window must stay opaque when inactive.");
+            Assert.IsTrue(floatyChat1.Alpha < 0.9f, "Secondary floating chat window should fade when inactive.");
+
+            // 2. Switching talk focus updates only one text element (never duplicating text on both parent and child).
+            hud.SetTalkFocus(HudChatTalkFocus.Lfg);
+            var talkBtn = mainChat.FindById(0x10000014u);
+            Assert.IsNotNull(talkBtn);
+            var nonEmptyTextCount = string.IsNullOrEmpty(talkBtn.Text) ? 0 : 1;
+            for (var i = 0; i < talkBtn.Children.Count; i++)
+                if (!string.IsNullOrEmpty(talkBtn.Children[i].Text))
+                    nonEmptyTextCount++;
+            Assert.AreEqual(1, nonEmptyTextCount, "Chat channel button must render its label once, not duplicated on parent and child.");
+
+            // 3. Spellbook renders rows using retail 0x06001396 / 0x06001397 row art.
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Spellbook);
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1u, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1, IconId = 0x060013D0u },
+                new SpellbookEntry { SpellId = 2u, Name = "Strength Other I", School = MagicSchool.CreatureEnchantment, Level = 1, IconId = 0x060013D1u }
+            });
+            var sbDraw = new UiDrawList();
+            hud.BuildDrawList(sbDraw, MockTexSize, null, _ => 1u);
+            Assert.IsTrue(sbDraw.Quads.Exists(q => q.TextureId == 0x06001396u || q.TextureId == 0x06001397u), "Spellbook rows must use retail 0x06001396/0x06001397 templates.");
+
+            // 4. Journal timer inputs use tightened 1px side margins, centered text, and no literal '_' suffix.
+            var daysEl = hud.FindElement(0x10000576u);
+            Assert.IsNotNull(daysEl);
+            Assert.AreEqual(1, daysEl.MarginLeft);
+            Assert.AreEqual(1, daysEl.MarginRight);
+            Assert.AreEqual(1u, daysEl.HorizontalJustification);
+            hud.Journal.CurrentPage.Days = 25;
+            hud.SelectTab(HudPanelTab.Journal);
+            var journalTab = hud.FindElement(0x10000560u);
+            journalTab?.Clicked?.Invoke(journalTab);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual("25", daysEl.Text);
+
+            // 5. House UI has no extra custom slash-command help when unowned.
+            var houseLines = hud.House.BuildSummaryLines(1_700_000_000L);
+            Assert.IsFalse(houseLines.Exists(l => l.Contains("/house recall", StringComparison.OrdinalIgnoreCase)));
+
+            // 6. Hotbarred items carry their shortcut numeral overlay inside inventory, and clicking Main Pack clears side-pack selection.
+            var shield = new HudItemEntry { ObjectId = 0x50000055u, Name = "Round Shield", Icon = new ItemIconSpec(0x06001100u) };
+            var sidePack = new HudItemEntry { ObjectId = 0x50000099u, Name = "Pack", IsContainer = true, Selected = true, Icon = new ItemIconSpec(0x06001101u) };
+            hud.SetInventoryContents(0x50000001u, new[] { shield }, new[] { sidePack }, new Dictionary<uint, IReadOnlyList<HudItemEntry>> { [sidePack.ObjectId] = Array.Empty<HudItemEntry>() });
+            hud.SetToolbarShortcuts(new[] { new HudShortcutEntry { SlotIndex = 2, ObjectId = shield.ObjectId, Name = shield.Name, Icon = shield.Icon } });
+            hud.SelectInventoryContainer(sidePack.ObjectId);
+            hud.SelectTab(HudPanelTab.Inventory);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+
+            var mainPackList = hud.FindElement(0x100001C9u);
+            var mainPackSlot = mainPackList != null && mainPackList.Children.Count > 0 ? mainPackList.Children[0] : null;
+            Assert.IsNotNull(mainPackSlot);
+            hud.HandleMouseDown(mainPackSlot.Bounds.X + 4, mainPackSlot.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsFalse(sidePack.Selected, "Clicking Main Pack must clear the previously selected side pack's selection highlight.");
+
+            var itemGrid = hud.FindElement(0x100001C6u);
+            var firstGridSlot = itemGrid != null && itemGrid.Children.Count > 0 ? itemGrid.Children[0] : null;
+            var numeralChild = firstGridSlot?.FindById(UiElement.ItemSlotNumeralId);
+            Assert.IsNotNull(numeralChild);
+            Assert.IsTrue(numeralChild.Visible && numeralChild.ImageTextureId != 0, "Hotbarred item in Main Pack must display its shortcut numeral overlay.");
+
+            // 7. Numpad Enter resolves to CameraMapMode (Overhead View).
+            Assert.IsTrue(hud.Keyboard.TryResolveAction("NumEnter", false, false, false, out var mapAction));
+            Assert.AreEqual("CameraMapMode", mapAction);
         }
     }
 }

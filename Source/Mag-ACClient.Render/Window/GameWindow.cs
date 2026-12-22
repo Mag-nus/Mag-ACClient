@@ -741,6 +741,9 @@ void main()
             Key.KeypadAdd => "NumAdd",
             Key.KeypadSubtract => "NumSubtract",
             Key.KeypadDecimal => "NumDecimal",
+            Key.KeypadEnter => "NumEnter",
+            Key.KeypadMultiply => "NumMultiply",
+            Key.KeypadDivide => "NumDivide",
             Key.Number0 => "0",
             Key.Number1 => "1",
             Key.Number2 => "2",
@@ -1400,10 +1403,13 @@ void main()
                 window.WindowBorder = targetBorder;
 
             Vector2D<int> targetSize;
+            Vector2D<int> hudSize;
             if (borderlessFullscreen)
             {
                 var desktop = GetDesktopBounds();
-                targetSize = desktop.Size;
+                // Extend 1 px past the bottom edge so Windows OpenGL drivers keep DWM borderless composition instead of promoting to exclusive fullscreen (which blacks out on Alt+Tab).
+                targetSize = new Vector2D<int>(desktop.Size.X, desktop.Size.Y + 1);
+                hudSize = desktop.Size;
                 if (window.Size != targetSize || window.FramebufferSize != targetSize)
                     window.Size = targetSize;
                 if (window.Position != desktop.Origin)
@@ -1412,6 +1418,7 @@ void main()
             else
             {
                 targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
+                hudSize = targetSize;
                 if (window.Size != targetSize || window.FramebufferSize != targetSize)
                     window.Size = targetSize;
                 if (wasBorderless)
@@ -1427,7 +1434,7 @@ void main()
             pendingResizeRetries = 0;
 
             if (renderWorld)
-                activeHud?.Layout(targetSize.X, targetSize.Y);
+                activeHud?.Layout(hudSize.X, hudSize.Y);
         }
 
         internal void SetPlayer(PhysicsBody body, AnimatedObject visual)

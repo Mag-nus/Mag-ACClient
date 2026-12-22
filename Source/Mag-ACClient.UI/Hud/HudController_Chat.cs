@@ -31,13 +31,15 @@ namespace Mag_ACClient.UI
                     HudChatTalkFocus.Olthoi => "Olthoi",
                     _ => "Chat"
                 };
-                chatTargetMenuBtn.Text = label;
+                var updatedChild = false;
                 foreach (var child in chatTargetMenuBtn.Children)
-                    if (!string.IsNullOrEmpty(child.Text))
+                    if (child.Type == 12u || !string.IsNullOrEmpty(child.Text))
                     {
                         child.Text = label;
+                        updatedChild = true;
                         break;
                     }
+                chatTargetMenuBtn.Text = updatedChild ? string.Empty : label;
             }
         }
 
@@ -528,7 +530,9 @@ namespace Mag_ACClient.UI
                 ApplyChatPanelAlpha(panel, cur);
             }
 
-            StepWindow(0, chatPanel, ChatFocused || (chatPanel != null && chatPanel.Visible && chatPanel.Bounds.Contains(lastMouseX, lastMouseY)));
+            // Retail gmMainChatUI keeps default opacity 1.0f; only secondary floating chat windows fade when inactive.
+            chatWindowOpacities[0] = 1f;
+            ApplyChatPanelAlpha(chatPanel, 1f);
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
                 var p = floatingChatPanels[i];
@@ -541,7 +545,7 @@ namespace Mag_ACClient.UI
             if (el == null)
                 return;
             el.Alpha = alpha;
-            if (el.ImageTextureId != 0 && el.ImageDrawMode == 1u)
+            if (alpha < 0.999f && el.ImageTextureId != 0 && el.ImageDrawMode == 1u)
                 el.ImageDrawMode = 3u;
             for (var i = 0; i < el.Children.Count; i++)
             {
