@@ -1296,6 +1296,8 @@ namespace Mag_ACClient.UI
         public HudPanelTab ActiveTab { get; private set; } = HudPanelTab.Inventory;
         public bool ShowPanelsDock { get; set; }
         public bool ShowExaminePanel { get; set; }
+        public string PreferencesDirectory { get; set; }
+        public string ChatFontFace { get; set; } = "PalatinoLinotype";
         public int ChatFontSize { get; set; } = 1;
         public bool ShowFramerateDisplay { get; set; }
         public float CurrentFps { get; private set; }
@@ -2876,7 +2878,7 @@ namespace Mag_ACClient.UI
             panelRows.AddRange(rows);
         }
 
-        public void SetLockUi(bool locked)
+        public void SetLockUi(bool locked, bool notify = true)
         {
             RestoreHoverState();
             LockUi = locked;
@@ -2886,7 +2888,8 @@ namespace Mag_ACClient.UI
             var drag = radarPanel?.FindById(RadarDragId);
             if (drag != null)
                 drag.Visible = !LockUi;
-            LockUiChanged?.Invoke();
+            if (notify)
+                LockUiChanged?.Invoke();
         }
 
         public void AddScreenNotice(string text, UiColor? color = null, double durationSeconds = 5.0)
@@ -3108,11 +3111,11 @@ namespace Mag_ACClient.UI
 
             ShowTooltips = prefs.ShowTooltips;
             DefaultTooltipDelay = prefs.TooltipDelay;
-            Chat.ShowTimestamps = prefs.ShowChatTimestamps;
+            ChatFontFace = prefs.ChatFontFace;
             ChatFontSize = prefs.ChatFontSize;
             Options.LoadPreferences(prefs);
+            LoadKeyboardBindings(prefs);
             SyncChatOptionsToManager();
-            SetLockUi(prefs.LockUi);
         }
 
         public void SavePreferences(ClientPreferencesStore prefs)
@@ -3120,10 +3123,9 @@ namespace Mag_ACClient.UI
             if (prefs == null)
                 return;
 
-            prefs.LockUi = LockUi;
             prefs.ShowTooltips = ShowTooltips;
             prefs.TooltipDelay = DefaultTooltipDelay;
-            prefs.ShowChatTimestamps = Chat.ShowTimestamps;
+            prefs.ChatFontFace = ChatFontFace;
             prefs.ChatFontSize = ChatFontSize;
         }
 

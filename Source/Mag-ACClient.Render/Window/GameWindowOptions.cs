@@ -82,6 +82,11 @@ namespace Mag_ACClient.Render
         public int TextureDetail;
 
         /// <summary>
+        /// True when <see cref="TextureDetail"/> was explicitly forced on the command line (takes precedence over UserPreferences.ini).
+        /// </summary>
+        public bool HasExplicitTextureDetail;
+
+        /// <summary>
         /// Prints how long loading the blocks and merging the textures took.
         /// </summary>
         public bool Verbose;

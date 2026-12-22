@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
 
 using ACE.Entity.Enum;
 
@@ -546,6 +548,87 @@ namespace Mag_ACClient.UI
                 Make(5, "EmotePoint", "Point", "K"),
                 Make(5, "EmoteSalute", "Salute", "")
             };
+        }
+
+        public string ResolveKeymapPath(string preferencesDirectory)
+        {
+            var fileName = Path.GetFileName(string.IsNullOrWhiteSpace(KeymapFile) ? "ac.keymap" : KeymapFile.Trim());
+            if (string.IsNullOrWhiteSpace(fileName))
+                fileName = "ac.keymap";
+            var dir = !string.IsNullOrWhiteSpace(preferencesDirectory) ? preferencesDirectory : ClientPaths.UserDataDirectory;
+            return Path.Combine(dir, fileName);
+        }
+
+        public void LoadFromKeymapFile(string path, ClientPreferencesStore fallbackPrefs = null)
+        {
+            if (fallbackPrefs != null)
+                KeymapFile = fallbackPrefs.KeymapFile;
+
+            if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+            {
+                try
+                {
+                    var map = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var raw in File.ReadLines(path))
+                    {
+                        var line = raw.Trim();
+                        if (line.Length == 0 || line[0] == ';' || line[0] == '#')
+                            continue;
+                        var eq = line.IndexOf('=');
+                        if (eq <= 0)
+                            continue;
+                        var actionKey = line.Substring(0, eq).Trim();
+                        var slots = line.Substring(eq + 1).Split('|');
+                        map[actionKey] = slots;
+                    }
+
+                    for (var i = 0; i < Entries.Count; i++)
+                    {
+                        var e = Entries[i];
+                        if (map.TryGetValue(e.ActionKey, out var slots))
+                        {
+                            e.SavedBinds[0] = e.Binds[0] = slots.Length > 0 ? slots[0].Trim() : string.Empty;
+                            e.SavedBinds[1] = e.Binds[1] = slots.Length > 1 ? slots[1].Trim() : string.Empty;
+                            e.SavedBinds[2] = e.Binds[2] = slots.Length > 2 ? slots[2].Trim() : string.Empty;
+                        }
+                        else
+                        {
+                            e.SavedBinds[0] = e.Binds[0] = e.DefaultBind1;
+                            e.SavedBinds[1] = e.Binds[1] = e.DefaultBind2;
+                            e.SavedBinds[2] = e.Binds[2] = e.DefaultBind3;
+                        }
+                    }
+
+                    AwaitingEntry = null;
+                    AwaitingSlot = -1;
+                    return;
+                }
+                catch (IOException)
+                {
+                }
+            }
+
+            if (fallbackPrefs != null)
+                LoadFromPreferences(fallbackPrefs);
+        }
+
+        public void SaveToKeymapFile(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                return;
+
+            var sb = new StringBuilder();
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var e = Entries[i];
+                for (var s = 0; s < 3; s++)
+                    e.SavedBinds[s] = e.Binds[s];
+                sb.Append(e.ActionKey).Append('=').Append(e.Binds[0]).Append('|').Append(e.Binds[1]).Append('|').AppendLine(e.Binds[2]);
+            }
+
+            ClientPaths.WriteAllTextAtomic(path, sb.ToString());
+            AwaitingEntry = null;
+            AwaitingSlot = -1;
         }
 
         public void LoadFromPreferences(ClientPreferencesStore prefs)

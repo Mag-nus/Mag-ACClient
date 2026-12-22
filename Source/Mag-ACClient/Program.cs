@@ -147,6 +147,7 @@ namespace Mag_ACClient
                         break;
                     case "--tex-detail":
                         options.TextureDetail = int.Parse(value);
+                        options.HasExplicitTextureDetail = true;
                         break;
                     case "--sky-only":
                 options.SkyOnly = new System.Collections.Generic.HashSet<int>(Array.ConvertAll(value.Split(','), int.Parse));

@@ -33,10 +33,12 @@ void main()
 in vec2 vUv;
 in vec4 vColor;
 uniform sampler2D uTexture;
+uniform float uBrightnessScale;
 out vec4 oColor;
 void main()
 {
-    oColor = texture(uTexture, vUv) * vColor;
+    vec4 c = texture(uTexture, vUv) * vColor;
+    oColor = vec4(clamp(c.rgb * uBrightnessScale, 0.0, 1.0), c.a);
 }";
 
         private readonly GL gl;
@@ -47,6 +49,9 @@ void main()
         private readonly int viewportLocation;
         private readonly int flipYLocation;
         private readonly int textureLocation;
+        private readonly int brightnessScaleLocation;
+
+        public float BrightnessScale { get; set; } = 1f;
         private readonly Dictionary<uint, (uint Handle, int Width, int Height)> textures = new Dictionary<uint, (uint, int, int)>();
         private readonly Dictionary<uint, (uint Fbo, int Width, int Height)> renderTargets = new Dictionary<uint, (uint, int, int)>();
         private readonly Dictionary<(uint TextureId, uint Argb), uint> replaceBlackTextures = new Dictionary<(uint, uint), uint>();
@@ -79,6 +84,7 @@ void main()
             viewportLocation = gl.GetUniformLocation(program, "uViewport");
             flipYLocation = gl.GetUniformLocation(program, "uFlipY");
             textureLocation = gl.GetUniformLocation(program, "uTexture");
+            brightnessScaleLocation = gl.GetUniformLocation(program, "uBrightnessScale");
 
             vao = gl.GenVertexArray();
             vbo = gl.GenBuffer();
@@ -409,6 +415,7 @@ void main()
             gl.Uniform2(viewportLocation, (float)viewportWidth, (float)viewportHeight);
             gl.Uniform1(flipYLocation, flipY);
             gl.Uniform1(textureLocation, 0);
+            gl.Uniform1(brightnessScaleLocation, flipY < 0f ? 1f : BrightnessScale);
             gl.ActiveTexture(TextureUnit.Texture0);
             gl.BindVertexArray(vao);
             gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);

@@ -202,6 +202,7 @@ namespace Mag_ACClient.UI
                         if (!Options.ConfigDirty)
                             return;
                         Options.ApplyConfigToPreferences();
+                        ChatFontFace = Options.SavedPreferences.ChatFontFace;
                         ChatFontSize = Options.SavedPreferences.ChatFontSize;
                         ConfigOptionsApplied?.Invoke();
                     };
@@ -248,13 +249,13 @@ namespace Mag_ACClient.UI
 
             var loadBtn = kb.FindById(KeyboardLoadBtnId);
             if (loadBtn != null)
-                loadBtn.Clicked = _ => Keyboard.LoadFromPreferences(Options.SavedPreferences);
+                loadBtn.Clicked = _ => LoadKeyboardBindings(Options.SavedPreferences);
 
             var saveBtn = kb.FindById(KeyboardSaveAsBtnId);
             if (saveBtn != null)
                 saveBtn.Clicked = _ =>
                 {
-                    Keyboard.SaveToPreferences(Options.SavedPreferences);
+                    SaveKeyboardBindings();
                     KeyboardBindingsSaved?.Invoke();
                 };
 
@@ -270,7 +271,7 @@ namespace Mag_ACClient.UI
             if (okBtn != null)
                 okBtn.Clicked = _ =>
                 {
-                    Keyboard.SaveToPreferences(Options.SavedPreferences);
+                    SaveKeyboardBindings();
                     KeyboardBindingsSaved?.Invoke();
                     SetKeyboardModalOpen(false);
                 };
@@ -282,6 +283,25 @@ namespace Mag_ACClient.UI
                     Keyboard.Revert();
                     SetKeyboardModalOpen(false);
                 };
+        }
+
+        private void LoadKeyboardBindings(ClientPreferencesStore prefs)
+        {
+            if (prefs != null)
+                Keyboard.KeymapFile = prefs.KeymapFile;
+            if (!string.IsNullOrWhiteSpace(PreferencesDirectory))
+                Keyboard.LoadFromKeymapFile(Keyboard.ResolveKeymapPath(PreferencesDirectory), prefs);
+            else
+                Keyboard.LoadFromPreferences(prefs);
+        }
+
+        private void SaveKeyboardBindings()
+        {
+            Options.SavedPreferences.KeymapFile = Keyboard.KeymapFile;
+            if (!string.IsNullOrWhiteSpace(PreferencesDirectory))
+                Keyboard.SaveToKeymapFile(Keyboard.ResolveKeymapPath(PreferencesDirectory));
+            else
+                Keyboard.SaveToPreferences(Options.SavedPreferences);
         }
 
         private void SelectKeyboardCategory(int catIndex)
@@ -487,11 +507,11 @@ namespace Mag_ACClient.UI
         {
             "SoundFeatures" => p.StereoSound ? "Stereo" : "Mono",
             "Resolution" => p.Resolution,
-            "LandscapeTextureDetail" => p.LandscapeTextureDetail,
-            "EnvironmentTextureDetail" => p.EnvironmentTextureDetail,
+            "LandscapeTextureDetail" => p.LandscapeTextureDetailLabel,
+            "EnvironmentTextureDetail" => p.EnvironmentTextureDetailLabel,
             "TextureFiltering" => p.TextureFiltering,
             "LandscapeDrawDistance" => p.LandscapeDrawDistanceLabel,
-            "ChatFontFace" => p.ChatFontFace,
+            "ChatFontFace" => p.ChatFontFaceLabel,
             "ChatFontSize" => p.ChatFontSizeLabel,
             _ => string.Empty
         };

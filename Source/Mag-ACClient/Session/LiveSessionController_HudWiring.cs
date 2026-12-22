@@ -310,6 +310,7 @@ namespace Mag_ACClient
                 QuitGameRequested = () => currentContext?.Close(),
                 CharacterOptionsApplied = (opt1, opt2) =>
                 {
+                    localDayOverride = null;
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.SaveCharacterOptions(opt1, opt2);
                 },
@@ -599,16 +600,25 @@ namespace Mag_ACClient
                         controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
                 }
             };
+            controller.LockUiChanged = () => SaveCharacterOption2(CharacterOptions2.LockUI, controller.LockUi);
             if (preferences != null)
-            {
-                controller.LockUiChanged = SaveCurrentPreferences;
                 controller.LayoutChanged = SaveCharacterScreenLayout;
-            }
             controller.Chat.MessageInterceptor = ModRuntimeBridge.InterceptChatMessage;
             controller.ChatLinkClicked = ModRuntimeBridge.DispatchChatLinkClick;
             controller.CustomSync = ModManager.DispatchHudSync;
             controller.CustomOverlayDraw = ModManager.DispatchHudOverlay;
             return controller;
+        }
+
+        private void SaveCharacterOption2(CharacterOptions2 flag, bool enabled)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var opt1 = client.Character.Options1;
+            var opt2 = enabled ? (client.Character.Options2 | flag) : (client.Character.Options2 & ~flag);
+            client.SaveCharacterOptions(opt1, opt2);
+            hud?.Options.SyncSavedCharacterOptions(opt1, opt2);
         }
 
         private void SaveCurrentPreferences()
@@ -831,6 +841,9 @@ namespace Mag_ACClient
             hud.StayInChatMode = client.Character.HasOption(CharacterOptions1.StayInChatMode);
             hud.SideBySideVitals = client.Character.HasOption(CharacterOptions1.SideBySideVitals);
             hud.Chat.ShowTimestamps = client.Character.HasOption(CharacterOptions2.TimeStamp);
+            var serverLocked = client.Character.HasOption(CharacterOptions2.LockUI);
+            if (hud.LockUi != serverLocked)
+                hud.SetLockUi(serverLocked, notify: false);
             var allegRefreshVer = client.Character.AllegianceRefreshVersion;
             if (allegRefreshVer != lastAllegianceRefreshVersion)
             {

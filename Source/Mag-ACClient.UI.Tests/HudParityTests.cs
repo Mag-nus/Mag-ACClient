@@ -132,39 +132,46 @@ namespace Mag_ACClient.UI.Tests
                 "[Net]",
                 "UserSpecifiedPort=9005",
                 "ComputeUniquePort=False",
+                "BindInterface=10.1.0.0/16",
                 "",
                 "[Misc]",
                 "TooltipEnable=False",
-                "TooltipDelay=0.5",
+                "TooltipDelay=0.50",
                 "",
                 "[Input]",
                 "InvertMouseLookYAxis=True",
                 "UseMouseTurning=True",
                 "",
                 "[UI]",
-                "LockUI=False",
-                "VitalsPos=320,10"
+                "ChatFontFace=PalatinoLinotype",
+                "ChatFontSize=Small",
+                "CustomUnknownKey=KeepMe"
             };
 
             var prefs = ClientPreferencesStore.Parse(ini);
-            Assert.AreEqual("9005", prefs.GetString("Net", "UserSpecifiedPort"));
-            Assert.IsFalse(prefs.LockUi);
+            Assert.AreEqual(9005, prefs.UserSpecifiedPort);
+            Assert.IsFalse(prefs.ComputeUniquePort);
+            Assert.AreEqual("10.1.0.0/16", prefs.BindInterface);
             Assert.IsFalse(prefs.ShowTooltips);
             Assert.AreEqual(0.5f, prefs.TooltipDelay, 0.001f);
             Assert.IsTrue(prefs.InvertMouseY);
             Assert.IsTrue(prefs.TurnWithTheMouse);
-            Assert.AreEqual((320, 10), prefs.GetPanelPosition("Vitals"));
+            Assert.AreEqual("PalatinoLinotype", prefs.ChatFontFace);
+            Assert.AreEqual("Palatino Linotype", prefs.ChatFontFaceLabel);
+            Assert.AreEqual(1, prefs.ChatFontSize);
 
             prefs.FieldOfView = 105f;
-            prefs.ShowChatTimestamps = true;
-            prefs.SetPanelPosition("Radar", 1120, 0);
+            prefs.ChatFontFace = "Times New Roman";
+            prefs.ChatFontSize = 4;
 
             var reparsed = ClientPreferencesStore.Parse(prefs.Serialize().Split('\n'));
-            Assert.AreEqual("9005", reparsed.GetString("Net", "UserSpecifiedPort"));
+            Assert.AreEqual(9005, reparsed.UserSpecifiedPort);
+            Assert.AreEqual("10.1.0.0/16", reparsed.BindInterface);
             Assert.AreEqual(105f, reparsed.FieldOfView, 0.01f);
-            Assert.IsTrue(reparsed.ShowChatTimestamps);
-            Assert.AreEqual((1120, 0), reparsed.GetPanelPosition("Radar"));
-            Assert.IsFalse(reparsed.LockUi);
+            Assert.AreEqual("TimesNewRoman", reparsed.GetString("UI", "ChatFontFace"));
+            Assert.AreEqual("XL", reparsed.GetString("UI", "ChatFontSize"));
+            Assert.IsNull(reparsed.GetString("Chat", "FontSize", null));
+            Assert.AreEqual("KeepMe", reparsed.GetString("UI", "CustomUnknownKey"));
             Assert.IsFalse(reparsed.ShowTooltips);
             Assert.IsTrue(reparsed.InvertMouseY);
         }

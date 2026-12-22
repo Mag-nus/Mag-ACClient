@@ -557,12 +557,68 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private uint ResolveChatFontId(uint elementFontId) => ChatFontSize switch
+        private static volatile Tuple<object, Dictionary<string, uint>> cachedChatFontMap;
+
+        /// <summary>
+        /// Resolves a chat font DID via retail ChatInterface::RecvNotice_FontSettingsChanged (DBObj::GetByEnum(0x10000001, 2, 0x26) -> "Chat_{Face}_{Size}").
+        /// </summary>
+        public static uint ResolveChatFontDid(string faceToken, int sizeIndex)
         {
-            0 => SmallFontId,
-            >= 3 => LargeFontId,
-            _ => elementFontId != 0 ? elementFontId : DefaultFontId
-        };
+            var portal = ACE.DatLoader.DatManager.PortalDat;
+            if (portal == null)
+                return 0u;
+
+            var cached = cachedChatFontMap;
+            if (cached == null || !ReferenceEquals(cached.Item1, portal))
+            {
+                var map = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                if (portal.AllFiles.ContainsKey(0x25000000u))
+                {
+                    var master = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(0x25000000u);
+                    if (master != null
+                        && master.ClientEnumToID.TryGetValue(2u, out var uniqueDbId)
+                        && portal.AllFiles.ContainsKey(uniqueDbId))
+                    {
+                        var uniqueDb = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(uniqueDbId);
+                        if (uniqueDb != null
+                            && uniqueDb.ClientEnumToID.TryGetValue(0x10000001u, out var fontMapId)
+                            && portal.AllFiles.ContainsKey(fontMapId))
+                        {
+                            var fontMap = portal.ReadFromDat<ACE.DatLoader.FileTypes.DidMapper>(fontMapId);
+                            if (fontMap != null)
+                                foreach (var kvp in fontMap.ClientEnumToName)
+                                    if (!string.IsNullOrEmpty(kvp.Value) && fontMap.ClientEnumToID.TryGetValue(kvp.Key, out var fontDid))
+                                        map[kvp.Value] = fontDid;
+                        }
+                    }
+                }
+                cached = Tuple.Create<object, Dictionary<string, uint>>(portal, map);
+                cachedChatFontMap = cached;
+            }
+
+            if (cached.Item2.Count > 0)
+            {
+                var face = string.IsNullOrWhiteSpace(faceToken) ? "PalatinoLinotype" : faceToken.Replace(" ", string.Empty);
+                var key = $"Chat_{face}_{ClientPreferencesStore.ChatFontSizeToToken(sizeIndex)}";
+                if (cached.Item2.TryGetValue(key, out var did) && did != 0u)
+                    return did;
+            }
+            return 0u;
+        }
+
+        private uint ResolveChatFontId(uint elementFontId)
+        {
+            var datDid = ResolveChatFontDid(ChatFontFace, ChatFontSize);
+            if (datDid != 0u)
+                return datDid;
+
+            return ChatFontSize switch
+            {
+                0 => SmallFontId,
+                >= 3 => LargeFontId,
+                _ => elementFontId != 0 ? elementFontId : DefaultFontId
+            };
+        }
 
         private void DrawChatLog(UiElement el, UiDrawList list, UiRect clip)
         {

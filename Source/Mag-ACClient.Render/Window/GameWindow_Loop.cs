@@ -113,6 +113,19 @@ namespace Mag_ACClient.Render
             }
 
             elapsedSeconds += deltaTime;
+            if (automaticDegrades && objectLayer != null && !options.SkipWorldRender && deltaTime > 0.0)
+            {
+                degradeFpsAccumSeconds += deltaTime;
+                degradeFpsAccumFrames++;
+                if (degradeFpsAccumSeconds >= 0.5)
+                {
+                    var measuredFps = (float)(degradeFpsAccumFrames / degradeFpsAccumSeconds);
+                    autoDegradeBias = StepAutomaticDegradeBias(autoDegradeBias, measuredFps);
+                    objectLayer.DegradeBias = autoDegradeBias;
+                    degradeFpsAccumSeconds = 0.0;
+                    degradeFpsAccumFrames = 0;
+                }
+            }
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
             StepTextKeyRepeat(deltaTime, keyboard);
             var chatFocused = IsModTextInputFocused || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
@@ -460,6 +473,7 @@ namespace Mag_ACClient.Render
                         gl.UniformMatrix4(viewProjLocation, 1, false, (float*)&viewProjection);
                         var forward = Forward;
                         gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
+                        gl.Uniform1(brightnessScaleLocation, brightnessScale);
                         SetSkyUniforms();
                         gl.ActiveTexture(TextureUnit.Texture0);
 

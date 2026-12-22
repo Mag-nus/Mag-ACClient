@@ -3,6 +3,8 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -301,6 +303,7 @@ namespace Mag_ACClient
             var clientPhysics = DatManager.PortalDat != null && DatManager.CellDat != null
                 ? ClientPhysics.FromDatabases(options.DatsFolder, DatManager.PortalDat, DatManager.CellDat)
                 : null;
+            var (localAddress, localPort) = ResolveNetworkBinding(preferences);
             var clientOptions = new GameClientOptions
             {
                 Session = new ClientSessionOptions
@@ -311,7 +314,9 @@ namespace Mag_ACClient
                         Port = options.Port,
                         Account = options.Account,
                         Password = options.Password,
-                        ClientVersion = options.ClientVersion
+                        ClientVersion = options.ClientVersion,
+                        LocalAddress = localAddress,
+                        LocalPort = localPort
                     },
                     Dats = dats,
                     LoginCompleteDelay = TimeSpan.FromSeconds(1.5),
@@ -1110,9 +1115,7 @@ namespace Mag_ACClient
             lastDistanceFogDisabled = false;
             teleportOccurredPending = false;
             wasSessionTeleporting = false;
-            localDayOverride = preferences != null && preferences.GetString("Render", "PersistentAtDay", null) != null
-                ? preferences.PersistentAtDay
-                : null;
+            localDayOverride = null;
 
             enteringCharacterName = slot.Name;
             enterSwitchedToPortal = false;
@@ -1247,6 +1250,9 @@ namespace Mag_ACClient
             {
                 enterSwitchedToPortal = true;
                 hud = CreateHudController(enteringCharacterName ?? "Character");
+                hud.PreferencesDirectory = !string.IsNullOrWhiteSpace(options.PreferencesPath)
+                    ? System.IO.Path.GetDirectoryName(options.PreferencesPath)
+                    : null;
                 ctx.SetScreen(hud, renderWorld: true, activeHud: hud);
                 if (preferences != null)
                     hud.ApplyPreferences(preferences);
@@ -1860,6 +1866,54 @@ namespace Mag_ACClient
                             return st.StringTableData[i].Strings[0];
             }
             return null;
+        }
+
+        /// <summary>
+        /// Resolves retail [Net] preferences (BindInterface, ComputeUniquePort, UserSpecifiedPort) into socket bind parameters.
+        /// retail: Client.c:1679-1697, ClientNet.c:3470-3494
+        /// </summary>
+        public static (IPAddress Address, int Port) ResolveNetworkBinding(ClientPreferencesStore prefs, IEnumerable<IPAddress> availableAddresses = null)
+        {
+            if (prefs == null)
+                return (null, 0);
+
+            var needAddresses = !string.IsNullOrWhiteSpace(prefs.BindInterface) || prefs.ComputeUniquePort;
+            var addresses = needAddresses ? (availableAddresses ?? LocalInterface.GetAddresses()) : null;
+
+            IPAddress localAddress = null;
+            if (!string.IsNullOrWhiteSpace(prefs.BindInterface))
+                localAddress = LocalInterface.Find(prefs.BindInterface, addresses);
+
+            if (prefs.ComputeUniquePort)
+            {
+                var seedIp = localAddress
+                    ?? addresses.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a))
+                    ?? IPAddress.Loopback;
+                return (localAddress, ComputeRetailUniquePort(seedIp));
+            }
+
+            return (localAddress, prefs.UserSpecifiedPort);
+        }
+
+        public static int ComputeRetailUniquePort(IPAddress ipv4)
+        {
+            Span<byte> bytes = stackalloc byte[4];
+            if (ipv4 == null || ipv4.AddressFamily != AddressFamily.InterNetwork || !ipv4.TryWriteBytes(bytes, out _))
+                return 0;
+
+            // Retail ClientNet::InitAddresses (ClientNet.c:3472-3486): host-order IPv4 % 0xFA07, adding +256 before each candidate check until >= 0x400.
+            var ipHostOrder = BinaryPrimitives.ReadUInt32BigEndian(bytes);
+            var start = (ushort)(ipHostOrder % 0xFA07u);
+            var port = start;
+            do
+            {
+                port = unchecked((ushort)(port + 256));
+                if (port >= 0x400)
+                    return port;
+            }
+            while (port != start);
+
+            return 0;
         }
 
         private static string FormatTaskError(string prefix, AggregateException ex)

@@ -7,20 +7,13 @@ using System.Text;
 namespace Mag_ACClient.UI
 {
     /// <summary>
-    /// Reads and writes retail-compatible <c>UserPreferences.ini</c> settings ([UI], [Render], [Input], [Chat])
-    /// while preserving any unknown sections (such as [Net]) untouched.
+    /// Reads and writes retail-compatible <c>UserPreferences.ini</c> settings while preserving any unknown sections or keys untouched.
     /// </summary>
     public sealed class ClientPreferencesStore
     {
         public const string FileName = "UserPreferences.ini";
 
         private readonly Dictionary<string, Dictionary<string, string>> sections = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
-
-        public bool LockUi
-        {
-            get => GetBool("UI", "LockUI", true);
-            set => SetBool("UI", "LockUI", value);
-        }
 
         public bool ShowTooltips
         {
@@ -133,26 +126,36 @@ namespace Mag_ACClient.UI
 
         public string LandscapeTextureDetail
         {
-            get => NormalizeTextureDetail(GetString("Render", "LandscapeTextureDetail", "Medium"), "Medium");
-            set => SetString("Render", "LandscapeTextureDetail", NormalizeTextureDetail(value, "Medium"));
+            get => NormalizeTextureDetailToken(GetString("Render", "LandscapeTextureDetail", "Medium"), "Medium");
+            set => SetString("Render", "LandscapeTextureDetail", NormalizeTextureDetailToken(value, "Medium"));
         }
+
+        public string LandscapeTextureDetailLabel
+        {
+            get => TextureDetailTokenToLabel(LandscapeTextureDetail);
+            set => LandscapeTextureDetail = value;
+        }
+
+        public int LandscapeTextureDetailShift => TextureDetailTokenToMipShift(LandscapeTextureDetail);
 
         public string EnvironmentTextureDetail
         {
-            get => NormalizeTextureDetail(GetString("Render", "EnvironmentTextureDetail", "High"), "High");
-            set => SetString("Render", "EnvironmentTextureDetail", NormalizeTextureDetail(value, "High"));
+            get => NormalizeTextureDetailToken(GetString("Render", "EnvironmentTextureDetail", "High"), "High");
+            set => SetString("Render", "EnvironmentTextureDetail", NormalizeTextureDetailToken(value, "High"));
         }
+
+        public string EnvironmentTextureDetailLabel
+        {
+            get => TextureDetailTokenToLabel(EnvironmentTextureDetail);
+            set => EnvironmentTextureDetail = value;
+        }
+
+        public int EnvironmentTextureDetailShift => TextureDetailTokenToMipShift(EnvironmentTextureDetail);
 
         public bool MultiPassAlpha
         {
             get => GetBool("Render", "MultiPassAlpha", false);
             set => SetBool("Render", "MultiPassAlpha", value);
-        }
-
-        public bool PersistentAtDay
-        {
-            get => GetBool("Render", "PersistentAtDay", false);
-            set => SetBool("Render", "PersistentAtDay", value);
         }
 
         public bool TurnWithTheMouse
@@ -167,16 +170,16 @@ namespace Mag_ACClient.UI
             set => SetBool("Input", "InvertMouseLookYAxis", value);
         }
 
-        public bool RunByDefault
+        public float MouseLookSensitivity
         {
-            get => GetBool("Input", "RunByDefault", true);
-            set => SetBool("Input", "RunByDefault", value);
+            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.01f, 1f);
+            set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.01f, 1f));
         }
 
-        public bool ShowChatTimestamps
+        public string KeymapFile
         {
-            get => GetBool("Chat", "ShowTimestamps", false);
-            set => SetBool("Chat", "ShowTimestamps", value);
+            get => GetString("Input", "KeymapFile", "ac.keymap");
+            set => SetString("Input", "KeymapFile", string.IsNullOrWhiteSpace(value) ? "ac.keymap" : value.Trim());
         }
 
         public bool StereoSound
@@ -185,7 +188,7 @@ namespace Mag_ACClient.UI
             set => SetString("Sound", "SoundFeatures", value ? "Stereo" : "Mono");
         }
 
-        // Retail UserPreferences.ini binds SoundDisabled/AmbientSoundDisabled/InterfaceSoundDisabled to enabled=True.
+        // Retail SoundManager::InitPrefs binds SoundDisabled/AmbientSoundDisabled/InterfaceSoundDisabled directly to *_enabled (True = enabled).
         public bool EffectSoundEnabled
         {
             get => GetBool("Sound", "SoundDisabled", true);
@@ -246,18 +249,6 @@ namespace Mag_ACClient.UI
             set => SetBool("Camera", "AlignToSlope", value);
         }
 
-        public float MouseLookSensitivity
-        {
-            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.01f, 1f);
-            set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.01f, 1f));
-        }
-
-        public string KeymapFile
-        {
-            get => GetString("Input", "KeymapFile", "ac.keymap");
-            set => SetString("Input", "KeymapFile", string.IsNullOrWhiteSpace(value) ? "ac.keymap" : value);
-        }
-
         public int LandscapeDrawDistance
         {
             get
@@ -278,7 +269,22 @@ namespace Mag_ACClient.UI
                     _ => 8
                 };
             }
-            set => SetString("Render", "LandscapeDrawDistance", Math.Clamp(value, 2, 25).ToString(CultureInfo.InvariantCulture));
+            set
+            {
+                var clamped = Math.Clamp(value, 2, 25);
+                // Retail GlobalRegistry writes the choice token for preset values and falls back to the integer for custom /render radius values.
+                var serialized = clamped switch
+                {
+                    3 => "VeryLow",
+                    5 => "Low",
+                    8 => "Medium",
+                    11 => "High",
+                    15 => "VeryHigh",
+                    25 => "Extreme",
+                    _ => clamped.ToString(CultureInfo.InvariantCulture)
+                };
+                SetString("Render", "LandscapeDrawDistance", serialized);
+            }
         }
 
         public string LandscapeDrawDistanceLabel
@@ -323,14 +329,27 @@ namespace Mag_ACClient.UI
 
         public string TextureFiltering
         {
-            get => GetString("Render", "TextureFiltering", "Trilinear");
-            set => SetString("Render", "TextureFiltering", string.IsNullOrWhiteSpace(value) ? "Trilinear" : value);
+            get => NormalizeTextureFiltering(GetString("Render", "TextureFiltering", "Trilinear"));
+            set => SetString("Render", "TextureFiltering", NormalizeTextureFiltering(value));
         }
 
         public string ChatFontFace
         {
-            get => GetString("UI", "ChatFontFace", "Palatino Linotype");
-            set => SetString("UI", "ChatFontFace", string.IsNullOrWhiteSpace(value) ? "Palatino Linotype" : value);
+            get => NormalizeChatFontFaceToken(GetString("UI", "ChatFontFace", "PalatinoLinotype"));
+            set => SetString("UI", "ChatFontFace", NormalizeChatFontFaceToken(value));
+        }
+
+        public string ChatFontFaceLabel
+        {
+            get => ChatFontFace switch
+            {
+                "Arial" => "Arial",
+                "CourierNew" => "Courier New",
+                "Tahoma" => "Tahoma",
+                "TimesNewRoman" => "Times New Roman",
+                _ => "Palatino Linotype"
+            };
+            set => ChatFontFace = value;
         }
 
         public bool SkipIntro
@@ -373,8 +392,8 @@ namespace Mag_ACClient.UI
             set
             {
                 var clamped = Math.Clamp(value, 0, 4);
-                SetString("UI", "ChatFontSize", clamped.ToString(CultureInfo.InvariantCulture));
-                SetString("Chat", "FontSize", clamped.ToString(CultureInfo.InvariantCulture));
+                SetString("UI", "ChatFontSize", ChatFontSizeToToken(clamped));
+                RemoveKey("Chat", "FontSize");
             }
         }
 
@@ -404,26 +423,99 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static string NormalizeTextureDetail(string raw, string fallback)
+        public string BindInterface
+        {
+            get => GetString("Net", "BindInterface", string.Empty);
+            set => SetString("Net", "BindInterface", value?.Trim() ?? string.Empty);
+        }
+
+        public bool ComputeUniquePort
+        {
+            get => GetBool("Net", "ComputeUniquePort", false);
+            set => SetBool("Net", "ComputeUniquePort", value);
+        }
+
+        public int UserSpecifiedPort
+        {
+            get
+            {
+                var port = GetInt("Net", "UserSpecifiedPort", 0);
+                return port >= 0 && port <= 65535 ? port : 0;
+            }
+            set => SetInt("Net", "UserSpecifiedPort", Math.Clamp(value, 0, 65535));
+        }
+
+        public static string ChatFontSizeToToken(int sizeIndex) => Math.Clamp(sizeIndex, 0, 4) switch
+        {
+            0 => "Tiny",
+            1 => "Small",
+            2 => "Medium",
+            3 => "Large",
+            _ => "XL"
+        };
+
+        private static string NormalizeTextureDetailToken(string raw, string fallback)
         {
             if (string.IsNullOrWhiteSpace(raw))
                 return fallback;
             return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
             {
-                "4" or "verylow" => "Very Low",
+                "4" or "verylow" => "VeryLow",
                 "3" or "low" => "Low",
                 "2" or "medium" => "Medium",
                 "1" or "high" => "High",
-                "0" or "veryhigh" => "Very High",
+                "0" or "veryhigh" => "VeryHigh",
                 _ => fallback
             };
         }
 
-        public bool GetFloatingChatVisible(int windowNumber) =>
-            GetBool("Chat", $"FloatWindow{windowNumber}Visible", false);
+        private static string TextureDetailTokenToLabel(string token) => token switch
+        {
+            "VeryLow" => "Very Low",
+            "Low" => "Low",
+            "Medium" => "Medium",
+            "High" => "High",
+            "VeryHigh" => "Very High",
+            _ => "Medium"
+        };
 
-        public void SetFloatingChatVisible(int windowNumber, bool visible) =>
-            SetBool("Chat", $"FloatWindow{windowNumber}Visible", visible);
+        // Retail Render::UpdateFromPreferences maps values {VeryLow=4, Low=3, Medium=2, High=1, VeryHigh=0} via (val != 0 ? val - 1 : 0).
+        private static int TextureDetailTokenToMipShift(string token) => token switch
+        {
+            "VeryLow" => 3,
+            "Low" => 2,
+            "Medium" => 1,
+            _ => 0
+        };
+
+        private static string NormalizeTextureFiltering(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "Trilinear";
+            return raw.Trim().ToLowerInvariant() switch
+            {
+                "0" or "bilinear" => "Bilinear",
+                "1" or "trilinear" => "Trilinear",
+                "2" or "sharp" => "Sharp",
+                "3" or "anisotropic" => "Anisotropic",
+                _ => "Trilinear"
+            };
+        }
+
+        private static string NormalizeChatFontFaceToken(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return "PalatinoLinotype";
+            return raw.Trim().Replace(" ", string.Empty).ToLowerInvariant() switch
+            {
+                "0" or "arial" => "Arial",
+                "1" or "couriernew" => "CourierNew",
+                "2" or "palatinolinotype" => "PalatinoLinotype",
+                "3" or "tahoma" => "Tahoma",
+                "4" or "timesnewroman" => "TimesNewRoman",
+                _ => "PalatinoLinotype"
+            };
+        }
 
         public ulong GetChatWindowFilter(int windowIndex, ulong defaultMask)
         {
@@ -485,47 +577,11 @@ namespace Mag_ACClient.UI
             MouseLookSensitivity = 0.55f;
             InvertMouseY = false;
             TurnWithTheMouse = false;
-            RunByDefault = true;
             ShowTooltips = true;
             TooltipDelay = 0.25f;
-            ChatFontFace = "Palatino Linotype";
+            ChatFontFace = "PalatinoLinotype";
             ChatFontSize = 1;
         }
-
-        public (int X, int Y)? GetPanelPosition(string panelKey)
-        {
-            var raw = GetString("UI", panelKey + "Pos", null);
-            if (string.IsNullOrWhiteSpace(raw))
-                return null;
-
-            var parts = raw.Split(',');
-            if (parts.Length == 2
-                && int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var x)
-                && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var y))
-                return (x, y);
-            return null;
-        }
-
-        public void SetPanelPosition(string panelKey, int x, int y) =>
-            SetString("UI", panelKey + "Pos", $"{x.ToString(CultureInfo.InvariantCulture)},{y.ToString(CultureInfo.InvariantCulture)}");
-
-        public (int W, int H)? GetPanelSize(string panelKey)
-        {
-            var raw = GetString("UI", panelKey + "Size", null);
-            if (string.IsNullOrWhiteSpace(raw))
-                return null;
-
-            var parts = raw.Split(',');
-            if (parts.Length == 2
-                && int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var w)
-                && int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var h)
-                && w > 0 && h > 0)
-                return (w, h);
-            return null;
-        }
-
-        public void SetPanelSize(string panelKey, int width, int height) =>
-            SetString("UI", panelKey + "Size", $"{width.ToString(CultureInfo.InvariantCulture)},{height.ToString(CultureInfo.InvariantCulture)}");
 
         public string GetString(string section, string key, string defaultValue = null)
         {
@@ -544,6 +600,9 @@ namespace Mag_ACClient.UI
             map[key] = value ?? string.Empty;
         }
 
+        public bool RemoveKey(string section, string key) =>
+            sections.TryGetValue(section, out var map) && map.Remove(key);
+
         public bool GetBool(string section, string key, bool defaultValue)
         {
             var raw = GetString(section, key, null);
@@ -559,6 +618,17 @@ namespace Mag_ACClient.UI
         public void SetBool(string section, string key, bool value) =>
             SetString(section, key, value ? "True" : "False");
 
+        public int GetInt(string section, string key, int defaultValue)
+        {
+            var raw = GetString(section, key, null);
+            if (raw != null && int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v))
+                return v;
+            return defaultValue;
+        }
+
+        public void SetInt(string section, string key, int value) =>
+            SetString(section, key, value.ToString(CultureInfo.InvariantCulture));
+
         public float GetFloat(string section, string key, float defaultValue)
         {
             var raw = GetString(section, key, null);
@@ -568,7 +638,7 @@ namespace Mag_ACClient.UI
         }
 
         public void SetFloat(string section, string key, float value) =>
-            SetString(section, key, value.ToString("0.###", CultureInfo.InvariantCulture));
+            SetString(section, key, value.ToString("0.00", CultureInfo.InvariantCulture));
 
         public static ClientPreferencesStore Parse(IEnumerable<string> lines)
         {

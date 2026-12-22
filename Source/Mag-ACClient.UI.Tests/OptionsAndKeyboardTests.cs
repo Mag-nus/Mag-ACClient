@@ -239,5 +239,110 @@ namespace Mag_ACClient.UI.Tests
             hud.SetTalkFocus(HudChatTalkFocus.TellSelected);
             Assert.AreEqual(HudChatTalkFocus.TellSelected, hud.ActiveTalkFocus);
         }
+
+        [TestMethod]
+        public void ClientPreferencesStore_WritesRetailTokensAndTwoDecimalFloats()
+        {
+            var store = ClientPreferencesStore.Parse(new[] { "[Chat]", "FontSize=3" });
+            Assert.AreEqual(3, store.ChatFontSize, "Legacy [Chat] FontSize must still load as fallback.");
+
+            store.LandscapeDrawDistance = 15;
+            store.LandscapeTextureDetail = "Very Low";
+            store.EnvironmentTextureDetail = "Very High";
+            store.ChatFontFace = "Palatino Linotype";
+            store.ChatFontSize = 4;
+            store.CameraAdjustmentSpeed = 40f;
+            store.AmbientSoundEnabled = true;
+            store.EffectSoundEnabled = false;
+
+            Assert.AreEqual("VeryHigh", store.GetString("Render", "LandscapeDrawDistance"));
+            Assert.AreEqual("VeryLow", store.GetString("Render", "LandscapeTextureDetail"));
+            Assert.AreEqual("VeryHigh", store.GetString("Render", "EnvironmentTextureDetail"));
+            Assert.AreEqual(3, store.LandscapeTextureDetailShift);
+            Assert.AreEqual(0, store.EnvironmentTextureDetailShift);
+            Assert.AreEqual("Very Low", store.LandscapeTextureDetailLabel);
+            Assert.AreEqual("Very High", store.EnvironmentTextureDetailLabel);
+            Assert.AreEqual("PalatinoLinotype", store.GetString("UI", "ChatFontFace"));
+            Assert.AreEqual("Palatino Linotype", store.ChatFontFaceLabel);
+            Assert.AreEqual("XL", store.GetString("UI", "ChatFontSize"));
+            Assert.IsNull(store.GetString("Chat", "FontSize", null), "Setting ChatFontSize must remove legacy [Chat] FontSize duplicate.");
+            Assert.AreEqual("40.00", store.GetString("Camera", "AdjustmentSpeed"));
+            Assert.AreEqual("True", store.GetString("Sound", "AmbientSoundDisabled"));
+            Assert.AreEqual("False", store.GetString("Sound", "SoundDisabled"));
+
+            store.LandscapeDrawDistance = 12;
+            Assert.AreEqual("12", store.GetString("Render", "LandscapeDrawDistance"), "Non-preset draw distance must serialize as integer.");
+            Assert.AreEqual(12, store.LandscapeDrawDistance);
+        }
+
+        [TestMethod]
+        public void HudKeyboardState_RoundTripsKeymapFileAndFallsBackToLegacyPreferences()
+        {
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "magac-keymap-" + System.Guid.NewGuid().ToString("N"));
+            try
+            {
+                System.IO.Directory.CreateDirectory(tempDir);
+                var legacyPrefs = new ClientPreferencesStore { KeymapFile = "custom.keymap" };
+                legacyPrefs.SetKeyBinding("MoveForward", 0, "I");
+
+                var kb = new HudKeyboardState();
+                var keymapPath = kb.ResolveKeymapPath(tempDir);
+                kb.LoadFromKeymapFile(keymapPath, legacyPrefs);
+                Assert.AreEqual("I", kb.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+
+                kb.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0] = "E";
+                kb.SaveToKeymapFile(kb.ResolveKeymapPath(tempDir));
+                Assert.IsTrue(System.IO.File.Exists(kb.ResolveKeymapPath(tempDir)));
+
+                var reloaded = new HudKeyboardState { KeymapFile = "custom.keymap" };
+                reloaded.LoadFromKeymapFile(reloaded.ResolveKeymapPath(tempDir), new ClientPreferencesStore());
+                Assert.AreEqual("E", reloaded.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+
+                // Fresh HudController must resolve custom.keymap from prefs.KeymapFile rather than stale default ac.keymap.
+                var freshHud = new HudController(loadRetailLayouts: false) { PreferencesDirectory = tempDir };
+                freshHud.ApplyPreferences(new ClientPreferencesStore { KeymapFile = "custom.keymap" });
+                Assert.AreEqual("custom.keymap", freshHud.Keyboard.KeymapFile);
+                Assert.AreEqual("E", freshHud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward").Binds[0]);
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                    System.IO.Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void HudController_ResolveChatFontDid_ResolvesAll25RetailCombinationsOnEoRDats()
+        {
+            string datsDir = null;
+            var dir = AppContext.BaseDirectory;
+            for (var i = 0; i < 8 && dir != null; i++)
+            {
+                var candidate = System.IO.Path.Combine(dir, "Dats");
+                if (System.IO.File.Exists(System.IO.Path.Combine(candidate, "client_portal.dat")))
+                {
+                    datsDir = candidate;
+                    break;
+                }
+                dir = System.IO.Directory.GetParent(dir)?.FullName;
+            }
+            if (datsDir == null)
+                Assert.Inconclusive("EoR Dats folder not found.");
+
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            ACE.DatLoader.DatManager.Initialize(datsDir, loadCell: false);
+
+            string[] faces = { "Arial", "CourierNew", "PalatinoLinotype", "Tahoma", "TimesNewRoman" };
+            var distinct = new System.Collections.Generic.HashSet<uint>();
+            foreach (var face in faces)
+                for (var size = 0; size <= 4; size++)
+                {
+                    var did = HudController.ResolveChatFontDid(face, size);
+                    Assert.AreNotEqual(0u, did, $"Missing retail font DID for Chat_{face}_{ClientPreferencesStore.ChatFontSizeToToken(size)}.");
+                    Assert.AreEqual(0x40000000u, did & 0xFF000000u, $"Expected Font DID 0x40xxxxxx for {face}/{size}, got 0x{did:X8}.");
+                    distinct.Add(did);
+                }
+            Assert.IsTrue(distinct.Count >= 15, $"Expected distinct font DIDs across 5 faces x 5 sizes, got {distinct.Count}.");
+        }
     }
 }

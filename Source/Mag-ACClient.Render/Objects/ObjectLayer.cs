@@ -86,14 +86,17 @@ uniform float uDetailTiling;
 uniform bool uDetailEnabled;
 uniform vec3 uFogColor;
 uniform float uAlpha;
-uniform bool uClip;
+uniform int uClip;
 uniform float uAlphaTestRef;
 uniform bool uFogEnabled;
+uniform float uBrightnessScale;
 out vec4 oColor;
 void main()
 {
     vec4 texel = texture(uTexture, vUv);
-    if (uClip && texel.a < uAlphaTestRef)
+    if (uClip == 1 && texel.a < uAlphaTestRef)
+        discard;
+    if (uClip == 2 && (texel.a >= uAlphaTestRef || texel.a <= 0.0))
         discard;
     vec3 color = texel.rgb * vLight;
     if (uFogEnabled)
@@ -106,7 +109,7 @@ void main()
         vec3 detailSrc = uFogEnabled ? mix(uFogColor, detailLit, vFog) : detailLit;
         color = clamp(color * (detailSrc + vec3(1.0 - detail.a)), 0.0, 1.0);
     }
-    oColor = vec4(color, uAlpha * texel.a);
+    oColor = vec4(clamp(color * uBrightnessScale, 0.0, 1.0), uAlpha * texel.a);
 }";
 
         private sealed class Draw
@@ -124,6 +127,7 @@ void main()
             public BlendingFactor BaseDst;
             public bool BaseAlphaTest;
             public bool BaseDepthWrite;
+            public bool IsClipMap;
             public bool HasAdditive;
             public bool HasBakedLights;
             public bool UseDetail;
@@ -239,6 +243,7 @@ void main()
         private readonly int uFogEnabledLoc;
         private readonly int uEmissiveLoc;
         private readonly int uDiffuseLoc;
+        private readonly int uBrightnessScaleLoc;
         private readonly int[] uLightPosLoc = new int[MaxShaderLights];
         private readonly int[] uLightColorLoc = new int[MaxShaderLights];
         private readonly int[] uLightIntensityLoc = new int[MaxShaderLights];
@@ -251,10 +256,13 @@ void main()
         private float boundDetailTiling;
 
         public bool BuildingDetailEnabled { get; set; } = true;
+        public bool MultiPassAlpha { get; set; }
+        public float BrightnessScale { get; set; } = 1f;
         public bool UserFogDisabled { get; set; }
         public bool SuppressFog { get; set; }
         public bool SuppressDegrades { get; set; }
         private bool anisotropicFiltering = true;
+        private int envTextureMipSkip;
         private bool skyFogOverrideActive;
         private readonly List<Draw> staticDraws = new List<Draw>();
         private readonly List<Draw> draws = new List<Draw>();
@@ -336,7 +344,7 @@ void main()
         private readonly Dictionary<AnimatedObject, AnimatedEntry> animatedCache = new Dictionary<AnimatedObject, AnimatedEntry>();
         private readonly Dictionary<uint, DegradeBand[]> particleBands = new Dictionary<uint, DegradeBand[]>();
         private ObjectBuilder animatedBuilder;
-        private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount, long UnusedSinceFrame)> textures = new Dictionary<ObjectSurface, (uint, int, long)>();
+        private readonly Dictionary<ObjectSurface, (uint Handle, int RefCount, long UnusedSinceFrame, int MaxMipLevel)> textures = new Dictionary<ObjectSurface, (uint, int, long, int)>();
         private readonly Dictionary<uint, bool> textureWrap = new Dictionary<uint, bool>();
         private readonly List<ObjectSurface> unusedTextureScratch = new List<ObjectSurface>();
         private readonly Dictionary<uint, Vector2> texTotals = new Dictionary<uint, Vector2>();
@@ -493,6 +501,8 @@ void main()
                             hasOpaque = true;
                         else
                             hasTranslucent = true;
+                        if (created.IsClipMap)
+                            hasTranslucent = true;
                     }
                 }
                 sharedGfxDraws[band.GfxId] = list;
@@ -570,6 +580,7 @@ void main()
             uFogEnabledLoc = gl.GetUniformLocation(program, "uFogEnabled");
             uEmissiveLoc = gl.GetUniformLocation(program, "uEmissive");
             uDiffuseLoc = gl.GetUniformLocation(program, "uDiffuse");
+            uBrightnessScaleLoc = gl.GetUniformLocation(program, "uBrightnessScale");
             for (var i = 0; i < MaxShaderLights; i++)
             {
                 uLightPosLoc[i] = gl.GetUniformLocation(program, $"uLightPos[{i}]");
@@ -726,12 +737,12 @@ void main()
             if (textures.TryGetValue(draw.Surface, out var texEntry))
             {
                 texture = texEntry.Handle;
-                textures[draw.Surface] = (texture, texEntry.RefCount + 1, 0);
+                textures[draw.Surface] = (texture, texEntry.RefCount + 1, 0, texEntry.MaxMipLevel);
             }
             else
             {
-                texture = Upload(draw.Surface);
-                textures[draw.Surface] = (texture, 1, 0);
+                texture = Upload(draw.Surface, out var maxMip);
+                textures[draw.Surface] = (texture, 1, 0, maxMip);
             }
 
             var surface = draw.Surface;
@@ -800,6 +811,7 @@ void main()
                 BaseDst = dst,
                 BaseAlphaTest = alphaTest,
                 BaseDepthWrite = alphaTest || !blend,
+                IsClipMap = flags.HasFlag(SurfaceType.Base1ClipMap) && !flags.HasFlag(SurfaceType.Translucent) && !hasAdditive,
                 HasAdditive = hasAdditive,
                 HasBakedLights = hasBaked,
                 UseDetail = (draw.IsBuilding || draw.IsEnvCell) && !blend,
@@ -824,6 +836,20 @@ void main()
                 gl.BindTexture(TextureTarget.Texture2D, detailTexture);
                 gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, minFilter);
                 SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, anisotropicFiltering);
+            }
+        }
+
+        public void SetEnvironmentTextureDetail(int mipSkip)
+        {
+            var clamped = Math.Clamp(mipSkip, 0, 3);
+            if (clamped == envTextureMipSkip)
+                return;
+
+            envTextureMipSkip = clamped;
+            foreach (var entry in textures.Values)
+            {
+                gl.BindTexture(TextureTarget.Texture2D, entry.Handle);
+                gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, Math.Min(envTextureMipSkip, entry.MaxMipLevel));
             }
         }
 
@@ -897,6 +923,7 @@ void main()
             gl.Uniform1(uDetailLoc, 1);
             gl.Uniform1(uDetailTilingLoc, detailTiling);
             gl.Uniform1(uDetailEnabledLoc, 0);
+            gl.Uniform1(uBrightnessScaleLoc, BrightnessScale);
             boundDetailTexture = detailTexture;
             boundDetailTiling = detailTiling;
             if (detailTexture != 0)
@@ -1145,6 +1172,16 @@ void main()
             }
 
             var depthWrite = alphaTest || !blend;
+            var clip = alphaTest ? 1 : 0;
+            // Retail D3DPolyRender (byte_81EF96 MultiPassAlpha): clip-mapped meshes draw a depth-writing alpha-tested core in pass 1 (a >= ref) and soft alpha-blended fringe in pass 2 (0 < a < ref).
+            if (MultiPassAlpha && draw.IsClipMap && translucent == true && !alphaOverride.HasValue && (piece == null || piece.Transparent < 0f))
+            {
+                clip = 2;
+                blend = true;
+                src = BlendingFactor.SrcAlpha;
+                dst = BlendingFactor.OneMinusSrcAlpha;
+                depthWrite = false;
+            }
             if (translucent != null && depthWrite == translucent.Value)
                 return;
 
@@ -1218,7 +1255,6 @@ void main()
             var totalLights = skyMode ? 0 : activeTotalLightCount;
             var useStaticLights = !skyMode && draw.Indoor && !draw.HasBakedLights ? 1 : 0;
             var detailEnabled = wantDetail && targetDetailTex != 0 ? 1 : 0;
-            var clip = alphaTest ? 1 : 0;
             var alphaTestRef = draw.AlphaTestRef;
             var fogEnabled = (!skyMode || skyFogOverrideActive) && !draw.HasAdditive && !UserFogDisabled && !SuppressFog ? 1 : 0;
 
@@ -1285,14 +1321,17 @@ void main()
             currentFrameDrawCalls++;
         }
 
-        private uint Upload(ObjectSurface surface)
+        private uint Upload(ObjectSurface surface, out int maxMipLevel)
         {
             var id = gl.GenTexture();
             gl.BindTexture(TextureTarget.Texture2D, id);
             fixed (byte* p = surface.Rgba)
                 gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)surface.Width, (uint)surface.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
 
+            var maxDim = Math.Max(1, Math.Max(surface.Width, surface.Height));
+            maxMipLevel = BitOperations.Log2((uint)maxDim);
             gl.GenerateMipmap(TextureTarget.Texture2D);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureBaseLevel, Math.Min(envTextureMipSkip, maxMipLevel));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)(trilinear ? TextureMinFilter.LinearMipmapLinear : TextureMinFilter.LinearMipmapNearest));
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);

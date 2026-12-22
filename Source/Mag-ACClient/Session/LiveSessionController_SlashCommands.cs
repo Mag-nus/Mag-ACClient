@@ -122,9 +122,7 @@ namespace Mag_ACClient
 
                 case "day":
                     localDayOverride = !(localDayOverride ?? lastPersistentAtDay);
-                    if (preferences != null)
-                        preferences.PersistentAtDay = localDayOverride.Value;
-                    SaveCurrentPreferences();
+                    SaveCharacterOption2(CharacterOptions2.PersistentAtDay, localDayOverride.Value);
                     if (currentContext != null)
                         SyncLiveSky(currentContext, force: true);
                     controller.AddScreenNotice(localDayOverride.Value ? "Persistent Daytime Lighting: ON" : "Persistent Daytime Lighting: OFF");
@@ -132,7 +130,7 @@ namespace Mag_ACClient
 
                 case "timestamps":
                     controller.Chat.ShowTimestamps = !controller.Chat.ShowTimestamps;
-                    SaveCurrentPreferences();
+                    SaveCharacterOption2(CharacterOptions2.TimeStamp, controller.Chat.ShowTimestamps);
                     controller.AddChatMessage(
                         $"Chat timestamps {(controller.Chat.ShowTimestamps ? "enabled" : "disabled")}.",
                         ChatManager.GetChannelColor(ChatMessageType.System),

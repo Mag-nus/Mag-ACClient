@@ -100,6 +100,8 @@ namespace Mag_ACClient.Render
                         {
                             pending.Bucket.Draws.Add(created);
                             (created.BaseDepthWrite ? pending.Bucket.OpaqueDraws : pending.Bucket.TranslucentDraws).Add(created);
+                            if (created.IsClipMap)
+                                pending.Bucket.TranslucentDraws.Add(created);
                             for (var i = 0; i < d.Vertices.Length; i += ObjectDraw.FloatsPerVertex)
                             {
                                 var v = new Vector3(d.Vertices[i], d.Vertices[i + 1], d.Vertices[i + 2]);
@@ -179,6 +181,8 @@ namespace Mag_ACClient.Render
                             {
                                 uploadedCell.Draws.Add(created);
                                 (created.BaseDepthWrite ? uploadedCell.OpaqueDraws : uploadedCell.TranslucentDraws).Add(created);
+                                if (created.IsClipMap)
+                                    uploadedCell.TranslucentDraws.Add(created);
                             }
 
                             if (sw.Elapsed.TotalMilliseconds >= budgetMs)
@@ -316,6 +320,8 @@ namespace Mag_ACClient.Render
                     {
                         bucket.Draws.Add(created);
                         (created.BaseDepthWrite ? bucket.OpaqueDraws : bucket.TranslucentDraws).Add(created);
+                        if (created.IsClipMap)
+                            bucket.TranslucentDraws.Add(created);
                         for (var i = 0; i < d.Vertices.Length; i += ObjectDraw.FloatsPerVertex)
                         {
                             var v = new Vector3(d.Vertices[i], d.Vertices[i + 1], d.Vertices[i + 2]);
@@ -507,6 +513,8 @@ namespace Mag_ACClient.Render
                 {
                     uploaded.Draws.Add(created);
                     (created.BaseDepthWrite ? uploaded.OpaqueDraws : uploaded.TranslucentDraws).Add(created);
+                    if (created.IsClipMap)
+                        uploaded.TranslucentDraws.Add(created);
                 }
             }
             uploaded.OpaqueDraws.Sort(OpaqueDrawStateComparer);
@@ -664,7 +672,7 @@ namespace Mag_ACClient.Render
                 if (draw.Surface != null && textures.TryGetValue(draw.Surface, out var texEntry))
                 {
                     var nextRef = Math.Max(0, texEntry.RefCount - 1);
-                    textures[draw.Surface] = (texEntry.Handle, nextRef, nextRef == 0 ? frameCounter : 0);
+                    textures[draw.Surface] = (texEntry.Handle, nextRef, nextRef == 0 ? frameCounter : 0, texEntry.MaxMipLevel);
                 }
             }
         }
@@ -804,6 +812,8 @@ namespace Mag_ACClient.Render
                     if (created.BaseDepthWrite)
                         hasOpaque = true;
                     else
+                        hasTranslucent = true;
+                    if (created.IsClipMap)
                         hasTranslucent = true;
                 }
             }

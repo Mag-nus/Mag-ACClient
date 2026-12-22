@@ -65,6 +65,7 @@ uniform sampler2D uDetail;
 uniform float uDetailTiling;
 uniform bool uDetailEnabled;
 uniform vec3 uFogColor;
+uniform float uBrightnessScale;
 out vec4 oColor;
 
 void main()
@@ -78,7 +79,7 @@ void main()
         lit = mix(lit, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0) * 0.85);
     }
 
-    oColor = vec4(mix(uFogColor, lit, vFog), 1.0);
+    oColor = vec4(clamp(mix(uFogColor, lit, vFog) * uBrightnessScale, 0.0, 1.0), 1.0);
 }";
         private readonly GameWindowOptions options;
 
@@ -115,6 +116,7 @@ void main()
         private int ambientLocation;
         private int fogRangeLocation;
         private int fogColorLocation;
+        private int brightnessScaleLocation;
         private bool hasDetail;
         private bool indoorOnly;
         private double indoorOnlyEnteredAt = -1.0;
@@ -277,7 +279,16 @@ void main()
         private bool invertMouseY;
         private bool turnWithTheMouse;
         private bool userFogDisabled;
+        private bool preferencesApplied;
         private float degradeDistance = 50f;
+        private bool automaticDegrades;
+        private float graphicsPerformance;
+        private float autoDegradeBias;
+        private double degradeFpsAccumSeconds;
+        private int degradeFpsAccumFrames;
+        private bool multiPassAlpha;
+        private int envTextureMipSkip;
+        private float brightnessScale = 1f;
         private bool anisotropicFiltering = true;
         private bool autoRun;
         private bool offlineWasGrounded = true;
@@ -804,9 +815,13 @@ void main()
                 {
                     BuildingDetailEnabled = options.BuildingDetail,
                     DegradeDistance = degradeDistance,
+                    DegradeBias = preferencesApplied ? (automaticDegrades ? autoDegradeBias : graphicsPerformance) : 1f,
+                    MultiPassAlpha = multiPassAlpha,
+                    BrightnessScale = brightnessScale,
                     UserFogDisabled = userFogDisabled
                 };
                 objectLayer.SetTextureFiltering(options.Trilinear, anisotropicFiltering);
+                objectLayer.SetEnvironmentTextureDetail(envTextureMipSkip);
                 objectLayer.SetObjectBuilder(objectBuilder);
                 if (textures.BuildingDetail != null)
                     objectLayer.SetDetailTexture(textures.BuildingDetailWidth, textures.BuildingDetailHeight, textures.BuildingDetail, textures.BuildingDetailTiling);
@@ -831,6 +846,7 @@ void main()
             ambientLocation = gl.GetUniformLocation(program, "uAmbient");
             fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
             fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
+            brightnessScaleLocation = gl.GetUniformLocation(program, "uBrightnessScale");
 
             var textures = builder.GetTextures();
             UploadTextures(textures, reserveCapacity: true);
@@ -849,6 +865,7 @@ void main()
                 cachedUiGetTextureSize = uiLayer.GetTextureSize;
                 cachedUiResolveIcon = uiLayer.ResolveItemIconTexture;
             }
+            uiLayer.BrightnessScale = brightnessScale;
             if (audioTriggers != null && screen != null)
                 screen.UiSoundTriggered = (tableOrWave, st) => audioTriggers.PlayUiMediaSound(tableOrWave, st);
             if (screen is IMoviePlaybackScreen movieScreen)
@@ -1671,11 +1688,78 @@ void main()
             return cachedWeatherPartPoseResolver;
         }
 
+        /// <summary>
+        /// Retail RenderDeviceD3D::SetGamma (ACRenderDevice.c:1666): clamps brightness to [-0.2, 1.0] and scales RGB linearly by 1 + 2 * brightness.
+        /// </summary>
+        public static float ComputeBrightnessScale(float brightness) =>
+            1f + 2f * Math.Clamp(brightness, -0.2f, 1.0f);
+
+        /// <summary>
+        /// Retail Render::UpdateDegradeLevel fuzzy-logic FPS controller (Render.c:1588-1667).
+        /// </summary>
+        public static float StepAutomaticDegradeBias(float currentBias, float fps, float minFps = 15f, float idealFps = 25f, float maxFps = 35f)
+        {
+            var lowLow = minFps * 0.75f;
+            var medLowHigh = minFps * 0.25f + idealFps * 0.75f;
+            var platLow = minFps * 0.5f + idealFps * 0.5f;
+            var platHigh = idealFps * 0.5f + maxFps * 0.5f;
+            var medHighLow = maxFps * 0.25f + idealFps * 0.75f;
+            var highLow = platHigh;
+            var highHigh = maxFps * 1.25f;
+
+            var wVeryLow = fps < lowLow
+                ? 1f
+                : MathF.Max(0f, 1f - MathF.Abs(fps - lowLow) / (platLow - lowLow));
+            var twoFps = fps + fps;
+            var wMedLow = MathF.Max(0f, 1f - MathF.Abs(twoFps - (medLowHigh + minFps)) / (medLowHigh - minFps));
+            var wPlat = MathF.Max(0f, 1f - MathF.Abs(twoFps - (platHigh + platLow)) / (platHigh - platLow));
+            var wMedHigh = MathF.Max(0f, 1f - MathF.Abs(twoFps - (maxFps + medHighLow)) / (maxFps - medHighLow));
+            var wHigh = fps > highHigh
+                ? 1f
+                : MathF.Max(0f, 1f - MathF.Abs(fps - highHigh) / (highHigh - highLow));
+
+            var weightSum = wVeryLow + wMedLow + wPlat + wMedHigh + wHigh;
+            if (weightSum <= 1e-6f)
+                return Math.Clamp(currentBias, -1f, 1f);
+
+            var delta = (-0.15f * wVeryLow - 0.02f * wMedLow + 0.01f * wMedHigh + 0.10f * wHigh) / weightSum;
+            return Math.Clamp(currentBias + delta, -1f, 1f);
+        }
+
+        private void RebuildLandscapeTextureDetail()
+        {
+            if (!worldInitialized || builder == null)
+                return;
+
+            worldStreamer?.Dispose();
+            worldStreamer = null;
+            fullCache?.Dispose();
+            fullCache = null;
+            coarseCache?.Dispose();
+            coarseCache = null;
+            if (detailTexture != 0)
+            {
+                gl.DeleteTexture(detailTexture);
+                detailTexture = 0;
+            }
+
+            builder.TextureDetail = options.TextureDetail;
+            var textures = builder.GetTextures();
+            UploadTextures(textures, reserveCapacity: true);
+            fullCache?.SetFiltering(options.Trilinear, anisotropicFiltering);
+            coarseCache?.SetFiltering(options.Trilinear, anisotropicFiltering);
+            if (options.ScreenshotPath == null)
+                worldStreamer = new WorldStreamer(builder, objectBuilder);
+            streamedBlockX = int.MinValue;
+            streamedBlockY = int.MinValue;
+        }
+
         internal void ApplyPreferences(ClientPreferencesStore prefs)
         {
             if (prefs == null)
                 return;
 
+            preferencesApplied = true;
             if (audioBackend != null)
             {
                 audioBackend.StereoEnabled = prefs.StereoSound;
@@ -1691,6 +1775,10 @@ void main()
 
             options.GameFovDegrees = prefs.FieldOfView;
             options.FullScreen = prefs.FullScreen;
+            brightnessScale = ComputeBrightnessScale(prefs.ScreenBrightness);
+            if (uiLayer != null)
+                uiLayer.BrightnessScale = brightnessScale;
+
             var newRadius = Math.Clamp(prefs.LandscapeDrawDistance, 2, 25);
             if (newRadius != options.Radius)
             {
@@ -1714,14 +1802,37 @@ void main()
                     SurfaceCache.ApplyAnisotropicFiltering(gl, TextureTarget.Texture2D, aniso);
                 }
             }
+
+            if (!options.HasExplicitTextureDetail)
+            {
+                var desiredLandDetail = prefs.LandscapeTextureDetailShift;
+                if (desiredLandDetail != options.TextureDetail)
+                {
+                    options.TextureDetail = desiredLandDetail;
+                    if (worldInitialized)
+                        RebuildLandscapeTextureDetail();
+                    else if (builder != null)
+                        builder.TextureDetail = desiredLandDetail;
+                }
+            }
+
+            envTextureMipSkip = prefs.EnvironmentTextureDetailShift;
             degradeDistance = prefs.DegradeDistance;
-            options.LandscapeDetail = prefs.LandscapeDetailTextures;
-            hasDetail = options.LandscapeDetail && detailTexture != 0;
+            if (!automaticDegrades && prefs.AutomaticDegrades)
+                autoDegradeBias = prefs.GraphicsPerformance;
+            automaticDegrades = prefs.AutomaticDegrades;
+            graphicsPerformance = prefs.GraphicsPerformance;
+            multiPassAlpha = prefs.MultiPassAlpha;
+            // Retail EoR Render::UpdateFromPreferences (Render.c:2351) always passes 0 for landscape detail texturing; only CLI --detail enables it.
             options.BuildingDetail = prefs.BuildingDetailTextures;
             if (objectLayer != null)
             {
                 objectLayer.BuildingDetailEnabled = options.BuildingDetail;
                 objectLayer.DegradeDistance = degradeDistance;
+                objectLayer.DegradeBias = automaticDegrades ? autoDegradeBias : graphicsPerformance;
+                objectLayer.MultiPassAlpha = multiPassAlpha;
+                objectLayer.BrightnessScale = brightnessScale;
+                objectLayer.SetEnvironmentTextureDetail(envTextureMipSkip);
             }
             if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
             {
@@ -1746,11 +1857,11 @@ void main()
                 followCamera.AdjustmentSpeed = cameraAdjustmentSpeed;
                 followCamera.AlignToSlope = alignCameraToSlope;
             }
-            runByDefault = prefs.RunByDefault;
             if (options.Hud != null)
             {
                 options.Hud.ShowTooltips = prefs.ShowTooltips;
                 options.Hud.DefaultTooltipDelay = prefs.TooltipDelay;
+                options.Hud.ChatFontFace = prefs.ChatFontFace;
                 options.Hud.ChatFontSize = prefs.ChatFontSize;
             }
         }
