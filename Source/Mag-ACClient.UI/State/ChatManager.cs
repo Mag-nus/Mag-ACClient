@@ -162,10 +162,10 @@ namespace Mag_ACClient.UI
             tabs = new[]
             {
                 new ChatTab(0, "Main", MainMask),
-                new ChatTab(1, "Chat Window 1", Floaty1Mask),
-                new ChatTab(2, "Chat Window 2", Floaty2Mask),
-                new ChatTab(3, "Chat Window 3", Floaty3Mask),
-                new ChatTab(4, "Chat Window 4", Floaty4Mask)
+                new ChatTab(1, "Chat Window 1: Speech", Floaty1Mask),
+                new ChatTab(2, "Chat Window 2: Allegiance", Floaty2Mask),
+                new ChatTab(3, "Chat Window 3: Fellowship", Floaty3Mask),
+                new ChatTab(4, "Chat Window 4: Channels", Floaty4Mask)
             };
         }
 
@@ -275,7 +275,7 @@ namespace Mag_ACClient.UI
             if (type == ChatMessageType.Tell && !string.IsNullOrWhiteSpace(tellTarget))
                 LastTellSender = tellTarget;
 
-            var prefix = ShowTimestamps ? $"[{(timestamp ?? DateTime.Now):HH:mm:ss}] " : string.Empty;
+            var prefix = ShowTimestamps ? $"{(timestamp ?? DateTime.Now):HH:mm:ss} " : string.Empty;
             var split = clean.Replace("\r", string.Empty).Split('\n');
             var cleanOffset = 0;
             foreach (var rawLine in split)

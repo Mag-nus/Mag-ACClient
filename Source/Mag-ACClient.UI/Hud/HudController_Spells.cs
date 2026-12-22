@@ -201,6 +201,20 @@ namespace Mag_ACClient.UI
             SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
         }
 
+        private void BindIndicatorPanelCloseButton(UiElement page)
+        {
+            var closeBtn = page?.FindById(0x100000FCu);
+            if (closeBtn == null)
+                return;
+            if (closeBtn.ImageTextureId == 0)
+            {
+                closeBtn.ImageTextureId = 0x06001283u;
+                closeBtn.StateImages[UiElement.StateNormal] = 0x06001283u;
+                closeBtn.StateImages[UiElement.StatePressed] = 0x06001282u;
+            }
+            closeBtn.Clicked = _ => CloseDockOrRestorePrevious();
+        }
+
         private void ToggleIndicatorPanel(HudPanelTab tab)
         {
             if (ShowPanelsDock && ActiveTab == tab)
@@ -224,17 +238,9 @@ namespace Mag_ACClient.UI
 
         private static string FormatLinkStatusTemplate(uint tableId, uint stringId, string value, string fallback)
         {
-            var lang = ACE.DatLoader.DatManager.LanguageDat;
-            if (lang != null && lang.AllFiles.ContainsKey(tableId))
-            {
-                var st = lang.ReadFromDat<ACE.DatLoader.FileTypes.StringTable>(tableId);
-                if (st?.StringTableData != null)
-                {
-                    foreach (var entry in st.StringTableData)
-                        if (entry.Id == stringId && entry.Strings != null && entry.Strings.Count > 0)
-                            return string.Join(value, entry.Strings);
-                }
-            }
+            var parts = UiElement.ResolveStringTableParts(tableId, stringId);
+            if (parts != null && parts.Count > 0)
+                return string.Join(value, parts);
             return fallback;
         }
 
@@ -722,7 +728,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var filtered = GetFilteredSpellbookEntries();
-            const int RowH = 22;
+            const int RowH = 36;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
             var maxScroll = Math.Max(0, filtered.Count - visibleRows);
             spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, maxScroll);
@@ -733,6 +739,10 @@ namespace Mag_ACClient.UI
             }
             var start = spellbookScrollOffset;
             var y = el.Bounds.Y + 2;
+            var listClip = el.Bounds.Intersect(clip);
+            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
+            var rowDividerColor = new UiColor(64, 58, 42, 180);
+            var iconFrameColor = new UiColor(140, 120, 74, 235);
             for (var i = start; i < filtered.Count; i++)
             {
                 if (y + RowH > el.Bounds.Bottom)
@@ -742,14 +752,22 @@ namespace Mag_ACClient.UI
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
                 var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
                 if (selected)
-                    list.AddSolid(rowRect, new UiColor(76, 66, 36, 210), clip);
+                    list.AddSolid(rowRect, new UiColor(76, 66, 36, 210), listClip);
 
+                var iconRect = new UiRect(rowRect.X + 2, y + 2, 32, 32);
                 if (spell.IconId != 0)
-                    list.AddImage(spell.IconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                font.EmitText(list, spell.Name, rowRect.X + 26, y + 3, Math.Max(0, rowRect.Width - 30), textColor, UiColor.Black, clip, oneLine: true);
+                    list.AddImage(spell.IconId, iconRect, fullUv, UiColor.White, listClip);
+                list.AddSolid(new UiRect(iconRect.X, iconRect.Y, iconRect.Width, 1), iconFrameColor, listClip);
+                list.AddSolid(new UiRect(iconRect.X, iconRect.Bottom - 1, iconRect.Width, 1), iconFrameColor, listClip);
+                list.AddSolid(new UiRect(iconRect.X, iconRect.Y, 1, iconRect.Height), iconFrameColor, listClip);
+                list.AddSolid(new UiRect(iconRect.Right - 1, iconRect.Y, 1, iconRect.Height), iconFrameColor, listClip);
+                list.AddSolid(new UiRect(rowRect.X, rowRect.Bottom - 1, rowRect.Width, 1), rowDividerColor, listClip);
 
-                var clipped = rowRect.Intersect(clip);
+                var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
+                var textY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
+                font.EmitText(list, spell.Name, rowRect.X + 40, textY, Math.Max(0, rowRect.Width - 44), textColor, UiColor.Black, listClip, oneLine: true);
+
+                var clipped = rowRect.Intersect(listClip);
                 if (!clipped.IsEmpty)
                     visibleSpellbookRows.Add((clipped, spell.SpellId));
                 y += RowH;
@@ -780,7 +798,6 @@ namespace Mag_ACClient.UI
             {
                 if (spellComponentScrollEl != null)
                     spellComponentScrollEl.Visible = false;
-                font.EmitText(list, "No spell components carried.", el.Bounds.X + 6, el.Bounds.Y + 6, Math.Max(0, el.Bounds.Width - 12), new UiColor(195, 195, 195, 230), UiColor.Black, clip, oneLine: true);
                 return;
             }
 
@@ -837,8 +854,14 @@ namespace Mag_ACClient.UI
                     list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), borderColor, clip);
                     list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
                     list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
-                    var desiredText = editingThis ? componentKeepEditText + "|" : comp.DesiredCount.ToString();
-                    font.EmitText(list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true);
+                    var desiredText = editingThis ? componentKeepEditText : comp.DesiredCount.ToString();
+                    var desiredColor = new UiColor(240, 225, 165, 255);
+                    font.EmitText(list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, desiredColor, UiColor.Black, clip, oneLine: true);
+                    if (editingThis)
+                    {
+                        var caretW = font.Measure(desiredText, desiredRect.Width - 6, oneLine: true).Width;
+                        list.AddSolid(new UiRect(desiredRect.X + 3 + Math.Min(desiredRect.Width - 6, caretW), y + 3, 1, font.LineHeight), desiredColor, clip);
+                    }
 
                     var clippedRow = rowRect.Intersect(clip);
                     if (!clippedRow.IsEmpty)

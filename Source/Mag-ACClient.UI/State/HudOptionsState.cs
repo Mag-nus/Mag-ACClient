@@ -22,7 +22,9 @@ namespace Mag_ACClient.UI
         string Label,
         float Min = 0f,
         float Max = 1f,
-        string[] Choices = null);
+        string[] Choices = null,
+        string MinLabel = null,
+        string MaxLabel = null);
 
     public enum HudChatTalkFocus
     {
@@ -139,19 +141,19 @@ namespace Mag_ACClient.UI
             new(HudConfigOptionKind.Bool, "PlaySoundOnlyWhenActive", "Play Sound Only When Active"),
 
             new(HudConfigOptionKind.Header, "", "Camera Options"),
-            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0.2857f, 1f),
-            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjustment Speed", 5f, 80f),
-            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 10f, 160f),
+            new(HudConfigOptionKind.FloatSlider, "CameraStiffness", "Camera Stiffness", 0.2857f, 1f, MinLabel: "Soft", MaxLabel: "Hard"),
+            new(HudConfigOptionKind.FloatSlider, "CameraAdjustmentSpeed", "Camera Adjustment Speed", 5f, 80f, MinLabel: "Slow", MaxLabel: "Fast"),
+            new(HudConfigOptionKind.FloatSlider, "FieldOfView", "Field of View", 10f, 160f, MinLabel: "Narrow", MaxLabel: "Wide"),
             new(HudConfigOptionKind.Bool, "AlignCameraToSlope", "Align Camera to Slope"),
 
             new(HudConfigOptionKind.Header, "", "Graphics Options"),
             new(HudConfigOptionKind.Choice, "Resolution", "Resolution", Choices: ResolutionChoices),
             new(HudConfigOptionKind.Bool, "FullScreen", "Full Screen"),
             new(HudConfigOptionKind.Bool, "SyncToRefresh", "Sync to Refresh"),
-            new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", "Screen Brightness", -1f, 1f),
+            new(HudConfigOptionKind.FloatSlider, "ScreenBrightness", "Screen Brightness", -1f, 1f, MinLabel: "Dark", MaxLabel: "Bright"),
             new(HudConfigOptionKind.Bool, "AutomaticDegrades", "Automatic Degrades"),
-            new(HudConfigOptionKind.FloatSlider, "GraphicsPerformance", "Graphics Performance", -1f, 1f),
-            new(HudConfigOptionKind.FloatSlider, "DegradeDistance", "Degrade Distance", 0f, 100f),
+            new(HudConfigOptionKind.FloatSlider, "GraphicsPerformance", "Graphics Performance", -1f, 1f, MinLabel: "Speed", MaxLabel: "Detail"),
+            new(HudConfigOptionKind.FloatSlider, "DegradeDistance", "Degrade Distance", 0f, 100f, MinLabel: "Close", MaxLabel: "Far"),
 
             new(HudConfigOptionKind.Header, "", "Texture Options"),
             new(HudConfigOptionKind.Choice, "LandscapeTextureDetail", "Landscape Texture Detail", Choices: TextureDetailChoices),

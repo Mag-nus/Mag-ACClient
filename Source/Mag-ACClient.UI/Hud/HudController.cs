@@ -1856,7 +1856,7 @@ namespace Mag_ACClient.UI
                         if (charInfoTextEl != null)
                         {
                             charInfoTextEl.ClipChildren = true;
-                            charInfoTextEl.HorizontalJustification = 0u;
+                            charInfoTextEl.HorizontalJustification = 1u;
                             charInfoTextEl.VerticalJustification = 0u;
                             charInfoTextEl.Scrolled = (_, delta) => charInfoTextEl.ScrollText(-delta * 48);
                         }
@@ -1900,6 +1900,7 @@ namespace Mag_ACClient.UI
 
                     if (panelPages.TryGetValue(HudPanelTab.Buffs, out var buffsPage))
                     {
+                        BindIndicatorPanelCloseButton(buffsPage);
                         buffsListEl = buffsPage.FindById(EffectsListBoxId);
                         buffsInfoEl = buffsPage.FindById(EffectsInfoTextId);
                         if (buffsListEl != null)
@@ -1911,6 +1912,7 @@ namespace Mag_ACClient.UI
                     }
                     if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
                     {
+                        BindIndicatorPanelCloseButton(debuffsPage);
                         debuffsListEl = debuffsPage.FindById(EffectsListBoxId);
                         debuffsInfoEl = debuffsPage.FindById(EffectsInfoTextId);
                         if (debuffsListEl != null)
@@ -3375,13 +3377,13 @@ namespace Mag_ACClient.UI
 
             currentFontResolver = cachedResolveFontDelegate;
             var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
+            var overlayFont = ResolveFontCached(DefaultFontId);
+            DrawFramerateOverlay(list, overlayFont, fullClip);
             UI.TargetIndicator.Emit(list, TargetIndicator, viewportWidth, viewportHeight);
             root.EmitDraws(list, getTextureSize, cachedResolveFontDelegate, fullClip);
 
-            var overlayFont = ResolveFontCached(DefaultFontId);
             CustomOverlayDraw?.Invoke(list, overlayFont, fullClip);
             DrawScreenNotices(list, overlayFont, fullClip);
-            DrawFramerateOverlay(list, overlayFont, fullClip);
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
             else if (activeItemDrag.HasValue)
@@ -3562,11 +3564,17 @@ namespace Mag_ACClient.UI
             if (!ShowFramerateDisplay || font == null)
                 return;
 
-            var text = string.Create(CultureInfo.InvariantCulture, $"FPS: {CurrentFps:F2}  Degrade: 1.00");
-            var fpsY = indicatorsPanel != null && indicatorsPanel.Visible && indicatorsPanel.Bounds.X < 200 && indicatorsPanel.Bounds.Y < 40
-                ? indicatorsPanel.Bounds.Bottom + 4
-                : 8;
-            font.EmitText(list, text, 8, fpsY, Math.Max(160, viewportWidth - 16), new UiColor(255, 255, 0, 255), UiColor.Black, fullClip, oneLine: true);
+            // Retail SceneTool renders FPS at viewport (1, 1) before the UI layer, even if covered by default top-left Indicators.
+            var fpsInt = Math.Max(0, (int)CurrentFps);
+            var fpsColor = fpsInt >= 30
+                ? new UiColor(217, 217, 242, 255)
+                : fpsInt >= 20
+                    ? new UiColor(230, 230, 51, 255)
+                    : fpsInt >= 10
+                        ? new UiColor(230, 128, 51, 255)
+                        : new UiColor(255, 51, 51, 255);
+            font.EmitText(list, "FPS:", 1, 1, 40, new UiColor(170, 204, 224, 255), UiColor.Black, fullClip, oneLine: true);
+            font.EmitText(list, fpsInt.ToString(CultureInfo.InvariantCulture), 35, 1, 80, fpsColor, UiColor.Black, fullClip, oneLine: true);
         }
 
         private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip) =>

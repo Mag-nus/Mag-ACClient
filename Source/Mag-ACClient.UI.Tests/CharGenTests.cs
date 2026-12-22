@@ -308,7 +308,8 @@ namespace Mag_ACClient.UI.Tests
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(1, drawList.Viewports.Count);
             Assert.AreEqual(CharGenController.SummaryViewportElementId, drawList.Viewports[0].ElementId);
-            Assert.AreEqual("Kai Ren_", ctrl.FindElement(0x10000402u).Text);
+            Assert.AreEqual("Kai Ren", ctrl.FindElement(0x10000402u).Text);
+            Assert.IsTrue(ctrl.FindElement(0x10000402u).CaretVisible);
             for (var i = 0; i < 7; i++)
                 ctrl.HandleChar('\b');
             Assert.AreEqual(string.Empty, model.Name);
@@ -439,7 +440,8 @@ namespace Mag_ACClient.UI.Tests
             ctrl.HandleMouseDown(nameEl.Bounds.X + 8, nameEl.Bounds.Y + 8);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
-            Assert.AreEqual("_", nameEl.Text);
+            Assert.AreEqual(string.Empty, nameEl.Text);
+            Assert.IsTrue(nameEl.CaretVisible);
             ctrl.HandleMouseDown(4, 4);
             ctrl.HandleMouseUp();
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
@@ -604,7 +606,8 @@ namespace Mag_ACClient.UI.Tests
             ctrl.GoToPage(CharGenPage.Appearance);
             ctrl.BuildDrawList(drawList, _ => (32, 32), _ => null);
             var skinRow = ctrl.FindElement(0x100003AEu).FindById(0x100003B3u);
-            Assert.IsFalse(skinRow.FindById(0x1000030Au).Visible, "Skin spinner left arrow must be hidden.");
+            var skinLeft = skinRow.FindById(0x1000030Au);
+            Assert.IsTrue(skinLeft.Visible && !skinLeft.Enabled, "Skin spinner left arrow must stay visible in its disabled state.");
             Assert.IsTrue(ctrl.FindElement(0x10000325u).Enabled && ctrl.FindElement(0x10000326u).Enabled, "Zoom buttons stay enabled (Selected vs Normal).");
 
             var clothesTab = ctrl.FindElement(0x100003AAu);

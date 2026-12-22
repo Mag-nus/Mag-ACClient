@@ -186,8 +186,6 @@ namespace Mag_ACClient.UI
             if (!IsOpen)
                 return;
 
-            list.AddSolid(fullClip, new UiColor(0, 0, 0, 140), fullClip);
-
             if (activeRoot != null && frameEl != null)
             {
                 LayoutRetailDialog(viewportWidth, viewportHeight, resolveFont);
@@ -202,29 +200,35 @@ namespace Mag_ACClient.UI
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
         {
             const int DialogWidth = 400;
-            var textInsetX = Kind == RetailDialogKind.Wait ? 15 : 18;
-            var textInsetTop = Kind == RetailDialogKind.Wait ? 15 : 18;
-            var textWidth = DialogWidth - textInsetX * 2;
+            const int TextInsetX = 15;
+            const int TextInsetTop = 15;
+            var textWidth = DialogWidth - TextInsetX * 2;
 
             var textFont = bodyTextEl != null ? resolveFont(bodyTextEl.FontId) : resolveFont(PregameController.DefaultFontId);
             var measuredH = textFont != null ? textFont.Measure(message, textWidth, oneLine: false).Height : 36;
-            var bodyH = Math.Max(28, measuredH + 8);
+            var bodyH = Math.Max(24, measuredH + 4);
 
-            var frameH = textInsetTop + bodyH + textInsetTop;
+            var frameH = TextInsetTop + bodyH + TextInsetTop;
             if (Kind == RetailDialogKind.TextInputConfirm)
-                frameH += 24 + 14 + 32 + 16;
+                frameH += 24 + 10 + 32 + 12;
             else if (Kind != RetailDialogKind.Wait)
-                frameH += 32 + 16;
-            frameH = Math.Clamp(frameH, 84, Math.Max(120, viewportHeight - 40));
+                frameH += 32 + 12;
+            var minFrameH = Kind switch
+            {
+                RetailDialogKind.Wait => 84,
+                RetailDialogKind.TextInputConfirm => 125,
+                _ => 95
+            };
+            frameH = Math.Clamp(frameH, minFrameH, Math.Max(125, viewportHeight - 40));
 
             if (bodyTextEl != null)
             {
                 bodyTextEl.Text = message;
-                bodyTextEl.AuthoredX = textInsetX;
-                bodyTextEl.AuthoredY = textInsetTop;
+                bodyTextEl.AuthoredX = TextInsetX;
+                bodyTextEl.AuthoredY = TextInsetTop;
                 bodyTextEl.AuthoredWidth = textWidth;
                 // Wait dialog (0x2100003C:0x31) spans full interior height (54px inside 84px frame) so VerticalJustification=1 centers text.
-                bodyTextEl.AuthoredHeight = Kind == RetailDialogKind.Wait ? Math.Max(bodyH, frameH - textInsetTop * 2) : bodyH;
+                bodyTextEl.AuthoredHeight = Kind == RetailDialogKind.Wait ? Math.Max(bodyH, frameH - TextInsetTop * 2) : bodyH;
                 if (Kind == RetailDialogKind.Wait)
                 {
                     bodyTextEl.HorizontalJustification = 1u;
@@ -235,17 +239,19 @@ namespace Mag_ACClient.UI
             if (inputBoxEl != null)
             {
                 inputBoxEl.AuthoredX = (DialogWidth - inputBoxEl.AuthoredWidth) / 2;
-                inputBoxEl.AuthoredY = textInsetTop + bodyH + 10;
+                inputBoxEl.AuthoredY = TextInsetTop + bodyH + 8;
             }
 
             if (inputFieldEl != null)
             {
-                inputFieldEl.Text = inputText + "_";
+                inputFieldEl.Text = inputText;
                 inputFieldEl.TextOneLine = true;
+                inputFieldEl.CaretVisible = true;
+                inputFieldEl.CaretIndex = inputText.Length;
             }
 
             if (buttonStripEl != null)
-                buttonStripEl.AuthoredY = frameH - buttonStripEl.AuthoredHeight - 16;
+                buttonStripEl.AuthoredY = frameH - buttonStripEl.AuthoredHeight - 14;
 
             frameEl.AuthoredWidth = DialogWidth;
             frameEl.AuthoredHeight = frameH;

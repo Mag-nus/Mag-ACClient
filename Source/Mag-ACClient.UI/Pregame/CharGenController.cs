@@ -423,9 +423,12 @@ namespace Mag_ACClient.UI
                 return;
 
             CommitFocusedAttrInput();
+            var prevPage = CurrentPage;
             CurrentPage = page;
             if (page != CharGenPage.Appearance)
                 rotateDirection = 0;
+            else if (prevPage != CharGenPage.Appearance)
+                zoomFactor = zoomedIn ? 1f : 0f;
 
             if (page == CharGenPage.Profession || page == CharGenPage.Summary)
                 Model.FitTemplateToCharacter();

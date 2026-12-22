@@ -105,10 +105,10 @@ namespace Mag_ACClient.UI
         private const uint RowSelectedBottomId = 0x06005EABu;
         private const int MinRowDivisor = 0x14;
 
-        private const uint CreditsTextFieldId = 0x10000390u;
-        private const uint CreditsAltTextFieldId = 0x10000392u;
-        private const uint CreditsPictureFieldId = 0x10000393u;
-        private const uint CreditsAltPictureFieldId = 0x10000394u;
+        private const uint CreditsTextFieldId = 0x10000410u;
+        private const uint CreditsAltTextFieldId = 0x10000412u;
+        private const uint CreditsPictureFieldId = 0x10000413u;
+        private const uint CreditsAltPictureFieldId = 0x10000414u;
         private const uint CreditsTextElemPropId = 0x10000002u;
         private const uint CreditsTableDidPropId = 0x10000003u;
         private const uint CreditsSpeedPropId = 0x10000004u;
@@ -1287,7 +1287,7 @@ namespace Mag_ACClient.UI
 
         private void DrawCreditsOverlay(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> resolveFont, UiRect fullClip)
         {
-            list.AddSolid(fullClip, new UiColor(0, 0, 0, 245), fullClip);
+            list.AddSolid(fullClip, UiColor.Black, fullClip);
 
             var lines = EnsureCreditsLoaded(creditsLoadedAlternate);
             var font = resolveFont(creditsFontId) ?? resolveFont(DefaultFontId);

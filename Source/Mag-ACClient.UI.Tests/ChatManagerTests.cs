@@ -118,7 +118,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0, hud.Chat.Tabs[0].Lines.Count);
 
             hud.Chat.AddMessage("Hello Dereth", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 3));
-            Assert.AreEqual("[09:05:03] Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+            Assert.AreEqual("09:05:03 Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
         }
 
         [TestMethod]

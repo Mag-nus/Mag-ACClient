@@ -843,7 +843,7 @@ namespace Mag_ACClient.UI
         }
 
         // Retail StringInfo::InqString order: PSUtils::TrimExcessSpaces (strip leading whitespace + collapse space/tab runs unless {{keepspaces}}) before StringTableMetaLanguage::UnescapeString (\n/\r/\t/\q).
-        public static string NormalizeRetailStringTableText(string raw)
+        public static string NormalizeRetailStringTableText(string raw, bool trimLeadingWhitespace = true)
         {
             if (string.IsNullOrEmpty(raw))
                 return raw;
@@ -858,8 +858,9 @@ namespace Mag_ACClient.UI
             else
             {
                 var start = 0;
-                while (start < source.Length && (source[start] == ' ' || source[start] == '\t' || source[start] == '\n' || source[start] == '\r' || source[start] == '\f'))
-                    start++;
+                if (trimLeadingWhitespace)
+                    while (start < source.Length && (source[start] == ' ' || source[start] == '\t' || source[start] == '\n' || source[start] == '\r' || source[start] == '\f'))
+                        start++;
 
                 var trimSb = new System.Text.StringBuilder(source.Length - start);
                 var prevSpace = false;
@@ -958,7 +959,7 @@ namespace Mag_ACClient.UI
                             {
                                 var arr = new string[entry.Strings.Count];
                                 for (var i = 0; i < arr.Length; i++)
-                                    arr[i] = NormalizeRetailStringTableText(entry.Strings[i] ?? string.Empty);
+                                    arr[i] = NormalizeRetailStringTableText(entry.Strings[i] ?? string.Empty, trimLeadingWhitespace: i == 0);
                                 map[entry.Id] = arr;
                             }
                 }

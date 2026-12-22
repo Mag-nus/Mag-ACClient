@@ -284,9 +284,10 @@ namespace Mag_ACClient.UI
                     examineInscriptionEl.Visible = showBox;
                     if (showBox)
                     {
-                        var text = InscriptionFocused ? inscriptionEditText + "|" : inscriptionEditText;
                         var isEmptyPlaceholder = !InscriptionFocused && string.IsNullOrEmpty(inscriptionEditText) && CurrentExamine.CanEditInscription;
-                        examineInscriptionEl.Text = isEmptyPlaceholder ? "<Inscribe here>" : text;
+                        examineInscriptionEl.Text = isEmptyPlaceholder ? "<Inscribe here>" : inscriptionEditText;
+                        examineInscriptionEl.CaretVisible = InscriptionFocused;
+                        examineInscriptionEl.CaretIndex = inscriptionEditText.Length;
                         var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
                             ? ExamineInscriptionPlaceholderState
                             : UiElement.StateNormal;
@@ -376,17 +377,23 @@ namespace Mag_ACClient.UI
                 ? string.Empty
                 : !page.Loaded
                     ? "Loading page..."
-                    : BookEditFocused ? Book.EditText + "|" : (Book.EditText ?? string.Empty);
+                    : (Book.EditText ?? string.Empty);
 
             var lineH = Math.Max(12, font.LineHeight);
             var maxW = Math.Max(0, el.Bounds.Width - 10);
             var y = el.Bounds.Y + 4 - bookTextScroll * lineH;
             var lines = text.Split('\n');
+            var textColor = new UiColor(30, 22, 14, 255);
             for (var i = 0; i < lines.Length; i++)
             {
-                var h = Math.Max(lineH, font.Measure(lines[i], maxW).Height);
+                var (w, measuredH) = font.Measure(lines[i], maxW);
+                var h = Math.Max(lineH, measuredH);
                 if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
-                    font.EmitText(list, lines[i], el.Bounds.X + 5, y, maxW, new UiColor(30, 22, 14, 255), null, clip);
+                {
+                    font.EmitText(list, lines[i], el.Bounds.X + 5, y, maxW, textColor, null, clip);
+                    if (BookEditFocused && i == lines.Length - 1)
+                        list.AddSolid(new UiRect(el.Bounds.X + 5 + Math.Min(maxW, w), y, 1, font.LineHeight), textColor, clip);
+                }
                 y += h;
             }
         }
@@ -438,9 +445,9 @@ namespace Mag_ACClient.UI
             {
                 if (y + rowH > el.Bounds.Bottom)
                     break;
-                var valW = Math.Max(42, font.Measure(stat.Value, 120, oneLine: true).Width + 4);
+                var valW = Math.Max(42, font.Measure(stat.Value, maxW, oneLine: true).Width + 4);
                 font.EmitText(list, stat.Label, el.Bounds.X + 4, y, Math.Max(16, maxW - valW), UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, stat.Value, el.Bounds.Right - valW - 2, y, valW, ItemAppraisalFormatter.ToneColor(stat.Tone), UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, stat.Value, el.Bounds.Right - valW - 2, y, valW, ItemAppraisalFormatter.ToneColor(stat.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
                 y += rowH;
             }
         }
@@ -463,7 +470,20 @@ namespace Mag_ACClient.UI
                 if (y >= el.Bounds.Bottom)
                     break;
                 if (y + h >= el.Bounds.Y)
-                    font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), UiColor.Black, clip);
+                {
+                    var color = ItemAppraisalFormatter.ToneColor(line.Tone);
+                    var alIdx = line.Text.IndexOf("  AL:", StringComparison.Ordinal);
+                    if (alIdx > 0)
+                    {
+                        var leftText = line.Text.Substring(0, alIdx);
+                        var rightText = line.Text.Substring(alIdx + 2);
+                        var rightW = Math.Max(42, font.Measure(rightText, maxW, oneLine: true).Width + 4);
+                        font.EmitText(list, leftText, el.Bounds.X + 4, y, Math.Max(16, maxW - rightW), color, UiColor.Black, clip, oneLine: true);
+                        font.EmitText(list, rightText, el.Bounds.Right - rightW - 2, y, rightW, color, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                    }
+                    else
+                        font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, color, UiColor.Black, clip);
+                }
                 y += h;
             }
         }

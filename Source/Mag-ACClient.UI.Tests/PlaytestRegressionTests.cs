@@ -1320,5 +1320,88 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(frameEl.Bounds.Height - 30, bodyEl.Bounds.Height, "Wait body text height must span full interior so VerticalJustification=1 centers text.");
             Assert.AreEqual(frameEl.Bounds.Y + 15, bodyEl.Bounds.Y);
         }
+
+        [TestMethod]
+        public void UiFidelityAuditRemediation_MatchesRetailLayoutAndStyling()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            // 1. Credits resolves retail 0x10000410 / 0x10000413 fields with 7 concept-art pictures and opaque black backdrop (UI-G1-01).
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            pregame.Layout(800, 600);
+            pregame.ShowCredits();
+            var creditsDraw = new UiDrawList();
+            pregame.BuildDrawList(creditsDraw, MockTexSize, null);
+            var picsField = typeof(PregameController).GetField("creditsPictures", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var pics = (uint[])picsField.GetValue(pregame);
+            Assert.IsNotNull(pics);
+            Assert.AreEqual(7, pics.Length, "Retail Credits (0x21000003:0x10000413) must load 7 pictures.");
+            pregame.HideCredits();
+
+            // 2. Delete warning preserves leading space after name, omits scrim, and uses CaretVisible instead of literal '_' (UI-G1-02/03/04).
+            pregame.BeginDeleteConfirmation(new CharacterSlotInfo(1u, "+Axeeor", 0));
+            var dlgDraw = new UiDrawList();
+            pregame.BuildDrawList(dlgDraw, MockTexSize, null);
+            var host = (RetailDialogHost)typeof(PregameController).GetField("dialog", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(pregame);
+            Assert.IsTrue(host.Message.Contains("+Axeeor will", StringComparison.Ordinal), $"Missing space after name: '{host.Message}'");
+            var inputEl = (UiElement)typeof(RetailDialogHost).GetField("inputFieldEl", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(host);
+            Assert.IsNotNull(inputEl);
+            Assert.AreEqual(string.Empty, inputEl.Text);
+            Assert.IsTrue(inputEl.CaretVisible);
+
+            // 4. Link Status unescapes literal \n tokens from StringTable (UI-G4-01).
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.LinkStatus);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var linkText = hud.FindElement(0x10000169u)?.Text ?? string.Empty;
+            Assert.IsFalse(linkText.Contains("\\n", StringComparison.Ordinal), $"LinkStatus must not contain literal \\n escapes: {linkText}");
+
+            // 5. Max-level XP meter is 0% (empty), Buffs close button has icon, CharacterInfo is centered (UI-G4-03/04/08).
+            hud.CharacterSheet.Level = 999;
+            hud.CharacterSheet.IsMaxLevel = true;
+            hud.SelectTab(HudPanelTab.Paperdoll);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var attrXpMeter = hud.FindElement(0x1000022Bu)?.FindById(0x10000236u);
+            Assert.IsNotNull(attrXpMeter);
+            Assert.AreEqual(0f, attrXpMeter.FillFraction, 1e-4f, "Max-level XP bar must be 0% empty.");
+            var buffsClose = hud.FindElement(0x10000184u)?.FindById(0x100000FCu);
+            Assert.IsNotNull(buffsClose);
+            Assert.AreNotEqual(0u, buffsClose.ImageTextureId, "Buffs close button must have a close icon texture.");
+            var charInfoText = hud.FindElement(0x1000018Eu);
+            var charInfoLabel = hud.FindElement(0x10000535u);
+            Assert.IsNotNull(charInfoLabel);
+            Assert.AreEqual(1u, charInfoLabel.HorizontalJustification);
+
+            // 6. Floating Chat default titles match retail 0x23000001 (UI-G3-02).
+            Assert.AreEqual("Chat Window 1: Speech", hud.Chat.Tabs[1].Name);
+            Assert.AreEqual("Chat Window 2: Allegiance", hud.Chat.Tabs[2].Name);
+            Assert.AreEqual("Chat Window 3: Fellowship", hud.Chat.Tabs[3].Name);
+            Assert.AreEqual("Chat Window 4: Channels", hud.Chat.Tabs[4].Name);
+
+            // 7. Social action buttons stay enabled crimson (UI-G5-03).
+            hud.SelectTab(HudPanelTab.Social);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000263u)?.StateId);
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000264u)?.StateId);
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000265u)?.StateId);
+            var friendsPage = hud.FindElement(0x10000513u);
+            Assert.IsNotNull(friendsPage);
+            friendsPage.Visible = true;
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(UiElement.StateNormal, hud.FindElement(0x10000514u)?.StateId);
+
+            // 8. CharGen entering Appearance from Skills snaps zoomed in on Face (UI-G2-01).
+            var model = CharGenModel.FromDats();
+            Assert.IsNotNull(model);
+            var cg = new CharGenController(model, targetSlot: 0, rng: new Random(123), loadRetailLayouts: true);
+            cg.GoToPage(CharGenPage.Skills);
+            cg.Update(1.0);
+            Assert.AreEqual(0f, cg.ZoomFactor, 1e-4f);
+            cg.GoToPage(CharGenPage.Appearance);
+            Assert.AreEqual(1f, cg.ZoomFactor, 1e-4f, "Entering Appearance on Face tab must start zoomed into the face.");
+        }
     }
 }

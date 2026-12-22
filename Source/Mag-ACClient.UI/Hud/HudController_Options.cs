@@ -233,7 +233,11 @@ namespace Mag_ACClient.UI
                 keyboardTabBtns[i] = tabEl;
                 keyboardTabPages[i] = pageEl;
                 if (tabEl != null)
+                {
                     tabEl.Clicked = _ => SelectKeyboardCategory(catIdx);
+                    if (tabId == 0x1000020Eu)
+                        tabEl.FontId = SmallFontId;
+                }
                 if (pageEl != null)
                 {
                     var listEl = pageEl.FindById(KeyboardListId);
@@ -585,9 +589,13 @@ namespace Mag_ACClient.UI
 
         private static void DrawOptionsHeader(UiDrawList list, UiFont font, UiRect rowRect, string label, bool drawDividerAbove, UiRect clip)
         {
+            var textY = rowRect.Y + 2;
             if (drawDividerAbove)
-                list.AddImage(OptionsDividerTexId, new UiRect(rowRect.X, rowRect.Y - 1, rowRect.Width, 6), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-            font.EmitText(list, label, rowRect.X + 2, rowRect.Y + (drawDividerAbove ? 4 : 2), rowRect.Width - 4, new UiColor(255, 239, 0, 255), UiColor.Black, clip, oneLine: true);
+            {
+                list.AddImage(OptionsDividerTexId, new UiRect(rowRect.X, rowRect.Y, rowRect.Width, 8), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                textY = rowRect.Y + 9;
+            }
+            font.EmitText(list, label, rowRect.X + 4, textY, rowRect.Width - 8, new UiColor(255, 239, 0, 255), UiColor.Black, clip, oneLine: true);
         }
 
         private void DrawCharOptionsList(UiElement el, UiDrawList list, UiRect clip)
@@ -596,6 +604,7 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
+            var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.CharacterOptionRows;
             const int RowH = 20;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
@@ -610,22 +619,26 @@ namespace Mag_ACClient.UI
 
             var y = el.Bounds.Y + 2;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = optionsCharScrollOffset; i < rows.Length && y + RowH <= el.Bounds.Bottom; i++)
+            for (var i = optionsCharScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
+                var drawDivider = row.IsHeader && i > optionsCharScrollOffset;
+                var h = row.IsHeader ? (drawDivider ? 28 : 20) : RowH;
+                if (y + h > el.Bounds.Bottom)
+                    break;
+                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsCharScrollOffset, clip);
+                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
                 else
                 {
                     var checkedVal = Options.GetPendingCharacterOption(row.Option);
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 3, 13, 13), checkedVal, clip);
-                    font.EmitText(list, row.Label, rowRect.X + 20, y + 2, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
-                    var clipped = rowRect.Intersect(clip);
+                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
+                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleCharOptionRows.Add((clipped, row.Option));
                 }
-                y += RowH;
+                y += h;
             }
         }
 
@@ -635,6 +648,7 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
+            var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.ChatOptionRows;
             const int RowH = 20;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
@@ -649,35 +663,46 @@ namespace Mag_ACClient.UI
 
             var y = el.Bounds.Y + 2;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = optionsChatScrollOffset; i < rows.Length && y + RowH <= el.Bounds.Bottom; i++)
+            for (var i = optionsChatScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
+                var drawDivider = row.IsHeader && i > optionsChatScrollOffset;
+                var h = row.IsHeader ? (drawDivider ? 28 : 20) : RowH;
+                if (y + h > el.Bounds.Bottom)
+                    break;
+                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsChatScrollOffset, clip);
+                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
                 else if (row.IsSlider)
                 {
                     var val = row.ChannelBit == 0 ? Options.PendingChatInactiveOpacity : Options.PendingChatActiveOpacity;
-                    var sliderW = Math.Clamp(rowW - 140, 60, 120);
+                    var sliderW = Math.Clamp(rowW - 148, 80, 120);
                     var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 4, sliderW, 12);
-                    font.EmitText(list, row.Label, rowRect.X + 4, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 10), UiColor.White, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-                    DrawSliderBar(list, sliderRect, val, enabled: true, clip);
-                    var clipped = rowRect.Intersect(clip);
+                    font.EmitText(list, row.Label, rowRect.X + 4, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 10), UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    DrawSliderBar(list, sliderRect, val, enabled: true, listClip);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleChatOptionRows.Add((clipped, sliderRect, i));
                 }
                 else
                 {
                     var checkedVal = row.ChannelMask != 0 && (Options.PendingChatFilters[row.WindowIndex] & row.ChannelMask) == row.ChannelMask;
-                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 3, y + 3, 13, 13), checkedVal, clip);
-                    font.EmitText(list, row.Label, rowRect.X + 20, y + 2, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
-                    var clipped = rowRect.Intersect(clip);
+                    DrawCheckboxGlyph(list, new UiRect(rowRect.X + 4, y + 3, 13, 13), checkedVal, listClip);
+                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleChatOptionRows.Add((clipped, default, i));
                 }
-                y += RowH;
+                y += h;
             }
         }
+
+        private static int GetConfigRowHeight(HudConfigOptionRow row, bool drawDivider) => row.Kind switch
+        {
+            HudConfigOptionKind.Header => drawDivider ? 28 : 20,
+            HudConfigOptionKind.FloatSlider when !string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel) => 34,
+            _ => 20
+        };
 
         private void DrawConfigOptionsList(UiElement el, UiDrawList list, UiRect clip)
         {
@@ -685,33 +710,52 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
+            var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.ConfigOptionRows;
-            const int RowH = 22;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, rows.Length - visibleRows);
-            optionsConfigScrollOffset = Math.Clamp(optionsConfigScrollOffset, 0, maxScroll);
+            var maxScroll = rows.Length - 1;
+            var tailHeight = 0;
+            for (var idx = rows.Length - 1; idx >= 0; idx--)
+            {
+                tailHeight += GetConfigRowHeight(rows[idx], rows[idx].Kind == HudConfigOptionKind.Header && idx > 0);
+                if (tailHeight > el.Bounds.Height - 4)
+                {
+                    maxScroll = Math.Min(rows.Length - 1, idx + 1);
+                    break;
+                }
+                maxScroll = idx;
+            }
+            optionsConfigScrollOffset = Math.Clamp(optionsConfigScrollOffset, 0, Math.Max(0, maxScroll));
             if (optionsConfigScrollEl != null)
             {
                 optionsConfigScrollEl.Visible = maxScroll > 0;
                 if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsConfigScrollEl, optionsConfigScrollOffset, maxScroll, visibleRows);
+                    UiElement.SyncVerticalScrollbarThumb(optionsConfigScrollEl, optionsConfigScrollOffset, maxScroll, Math.Max(1, rows.Length - maxScroll));
             }
 
             var p = Options.PendingPreferences;
             var y = el.Bounds.Y + 2;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = optionsConfigScrollOffset; i < rows.Length && y + RowH <= el.Bounds.Bottom; i++)
+            var controlX = el.Bounds.X + Math.Max(136, rowW - 124);
+            var controlW = Math.Max(80, Math.Min(120, el.Bounds.Right - 6 - controlX));
+            var labelW = Math.Max(20, controlX - (el.Bounds.X + 8));
+            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
+            for (var i = optionsConfigScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, RowH);
+                var drawDivider = row.Kind == HudConfigOptionKind.Header && i > optionsConfigScrollOffset;
+                var h = GetConfigRowHeight(row, drawDivider);
+                if (y + h > el.Bounds.Bottom)
+                    break;
+
+                var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.Kind == HudConfigOptionKind.Header)
-                    DrawOptionsHeader(list, font, rowRect, row.Label, i > optionsConfigScrollOffset, clip);
+                    DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
                 else if (row.Kind == HudConfigOptionKind.Bool)
                 {
-                    var box = new UiRect(rowRect.X + 3, y + 4, 13, 13);
-                    DrawCheckboxGlyph(list, box, GetConfigBool(p, row.Key), clip);
-                    font.EmitText(list, row.Label, rowRect.X + 20, y + 3, Math.Max(0, rowRect.Width - 24), UiColor.White, UiColor.Black, clip, oneLine: true);
-                    var clipped = rowRect.Intersect(clip);
+                    var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
+                    DrawCheckboxGlyph(list, box, GetConfigBool(p, row.Key), listClip);
+                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(0, rowRect.Width - 25), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleConfigOptionRows.Add((clipped, box, default, i));
                 }
@@ -719,14 +763,18 @@ namespace Mag_ACClient.UI
                 {
                     var val = GetConfigFloat(p, row.Key);
                     var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
-                    var sliderW = Math.Clamp(rowW / 3, 72, 110);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 5, sliderW, 12);
-                    var display = row.Max > 2f
-                        ? string.Create(CultureInfo.InvariantCulture, $"{row.Label}: {val:0.#}")
-                        : string.Create(CultureInfo.InvariantCulture, $"{row.Label}: {(int)MathF.Round(frac * 100f)}%");
-                    font.EmitText(list, display, rowRect.X + 4, y + 3, Math.Max(20, sliderRect.X - rowRect.X - 8), UiColor.White, UiColor.Black, clip, oneLine: true);
-                    DrawSliderBar(list, sliderRect, frac, enabled: true, clip);
-                    var clipped = rowRect.Intersect(clip);
+                    var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
+                    font.EmitText(list, row.Label, el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    DrawSliderBar(list, sliderRect, frac, enabled: true, listClip);
+                    if (!string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel))
+                    {
+                        var halfW = controlW / 2;
+                        if (!string.IsNullOrEmpty(row.MinLabel))
+                            font.EmitText(list, row.MinLabel, controlX, y + 17, halfW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 2u, oneLine: true);
+                        if (!string.IsNullOrEmpty(row.MaxLabel))
+                            font.EmitText(list, row.MaxLabel, controlX + halfW, y + 17, controlW - halfW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    }
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleConfigOptionRows.Add((clipped, default, sliderRect, i));
                 }
@@ -735,29 +783,34 @@ namespace Mag_ACClient.UI
                     var enabled = GetConfigBool(p, row.Key);
                     var val = GetConfigFloat(p, row.Key);
                     var frac = row.Max > row.Min ? (val - row.Min) / (row.Max - row.Min) : 0f;
-                    var box = new UiRect(rowRect.X + 3, y + 4, 13, 13);
-                    var sliderW = Math.Clamp(rowW / 3, 72, 110);
-                    var sliderRect = new UiRect(rowRect.Right - sliderW - 4, y + 5, sliderW, 12);
-                    DrawCheckboxGlyph(list, box, enabled, clip);
-                    font.EmitText(list, row.Label, rowRect.X + 20, y + 3, Math.Max(20, sliderRect.X - rowRect.X - 24), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, clip, oneLine: true);
-                    DrawSliderBar(list, sliderRect, frac, enabled, clip);
-                    var clipped = rowRect.Intersect(clip);
+                    var box = new UiRect(rowRect.X + 4, y + 3, 13, 13);
+                    var sliderRect = new UiRect(controlX, y + 4, controlW, 12);
+                    DrawCheckboxGlyph(list, box, enabled, listClip);
+                    font.EmitText(list, row.Label, rowRect.X + 21, y + 2, Math.Max(20, sliderRect.X - rowRect.X - 25), enabled ? UiColor.White : new UiColor(150, 150, 155, 255), UiColor.Black, listClip, oneLine: true);
+                    DrawSliderBar(list, sliderRect, frac, enabled, listClip);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleConfigOptionRows.Add((clipped, box, sliderRect, i));
                 }
                 else if (row.Kind == HudConfigOptionKind.Choice)
                 {
                     var cur = GetConfigChoice(p, row.Key);
-                    var pillW = 104;
-                    var pillRect = new UiRect(rowRect.Right - pillW - 4, y + 2, pillW, RowH - 4);
-                    list.AddSolid(pillRect, new UiColor(36, 44, 34, 230), clip);
-                    font.EmitText(list, row.Label, rowRect.X + 4, y + 3, Math.Max(20, pillRect.X - rowRect.X - 8), UiColor.White, UiColor.Black, clip, oneLine: true);
-                    font.EmitText(list, cur, pillRect.X + 4, y + 3, pillRect.Width - 8, new UiColor(245, 228, 165, 255), UiColor.Black, clip, horizontalJustification: 1u, oneLine: true);
-                    var clipped = rowRect.Intersect(clip);
+                    const int ArrowW = 17;
+                    var boxW = Math.Max(40, controlW - ArrowW);
+                    var dropRect = new UiRect(controlX, y + 1, controlW, 18);
+                    var textBoxRect = new UiRect(controlX, y + 1, boxW, 18);
+                    var arrowRect = new UiRect(controlX + boxW, y, ArrowW, 19);
+                    var isOpen = activeDropdown != null && activeDropdown.AnchorRect.HasValue && activeDropdown.AnchorRect.Value.Equals(dropRect);
+                    // Retail dropdown template 0x21000043:0x10000353: 0x060012B3 field box + 0x060012B1/0x060012B2 arrow button.
+                    list.AddImage(0x060012B3u, textBoxRect, fullUv, UiColor.White, listClip);
+                    list.AddImage(isOpen ? 0x060012B2u : 0x060012B1u, arrowRect, fullUv, UiColor.White, listClip);
+                    font.EmitText(list, row.Label, el.Bounds.X + 4, y + 2, labelW, UiColor.White, UiColor.Black, listClip, horizontalJustification: 3u, oneLine: true);
+                    font.EmitText(list, cur, textBoxRect.X + 4, y + 2, Math.Max(0, textBoxRect.Width - 6), UiColor.White, UiColor.Black, listClip, oneLine: true);
+                    var clipped = rowRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
-                        visibleConfigOptionRows.Add((clipped, pillRect, default, i));
+                        visibleConfigOptionRows.Add((clipped, dropRect, default, i));
                 }
-                y += RowH;
+                y += h;
             }
         }
 
@@ -767,9 +820,13 @@ namespace Mag_ACClient.UI
             if (font == null)
                 return;
 
+            var listClip = el.Bounds.Intersect(clip);
+            if (listClip.IsEmpty)
+                return;
+
             var titleFont = currentFontResolver?.Invoke(0x4000000Cu) ?? font;
             var entries = Keyboard.GetCategoryEntries(catIndex);
-            // Retail Keyboard Config uses 40px rows: one gold category header row followed by command rows with three 100x32 3-slice red keycap buttons.
+            // Retail Keyboard Config uses 40px rows with three 100x32 3-slice red keycap buttons aligned at x=270/370/470.
             const int RowH = 40;
             var totalRows = entries.Count + 1;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
@@ -785,8 +842,8 @@ namespace Mag_ACClient.UI
 
             var y = el.Bounds.Y;
             var bindColW = 100;
-            var labelW = Math.Max(80, Math.Min(266, el.Bounds.Width - bindColW * 3 - 4));
-            var startX = el.Bounds.X + el.Bounds.Width - bindColW * 3;
+            var startX = el.Bounds.X + Math.Max(0, el.Bounds.Width - bindColW * 3);
+            var labelW = Math.Max(80, startX - el.Bounds.X - 8);
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
             for (var r = keyboardScrollOffsets[catIndex]; r < totalRows && y < el.Bounds.Bottom; r++)
             {
@@ -794,33 +851,33 @@ namespace Mag_ACClient.UI
                 {
                     var catTitle = catIndex >= 0 && catIndex < KeyboardCategoryTitles.Length ? KeyboardCategoryTitles[catIndex] : string.Empty;
                     var titleY = y + Math.Max(0, (RowH - titleFont.LineHeight) / 2);
-                    titleFont.EmitText(list, catTitle, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, clip, oneLine: true);
+                    titleFont.EmitText(list, catTitle, el.Bounds.X + 4, titleY, Math.Max(60, el.Bounds.Width - 8), new UiColor(218, 167, 85, 255), UiColor.Black, listClip, oneLine: true);
                     y += RowH;
                     continue;
                 }
 
                 var entry = entries[r - 1];
                 var labelY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
-                font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, listClip, oneLine: true);
                 for (var s = 0; s < 3; s++)
                 {
                     var cellRect = new UiRect(startX + s * bindColW, y + 4, bindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
                     var hasBind = !string.IsNullOrEmpty(entry.Binds[s]);
+                    var capW = Math.Min(32, cellRect.Width / 2);
+                    var midW = Math.Max(0, cellRect.Width - capW * 2);
+                    var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
+                    list.AddImage(0x06004C96u, new UiRect(cellRect.X, cellRect.Y, capW, 32), fullUv, tint, listClip);
+                    if (midW > 0)
+                        list.AddImage(0x06004C99u, new UiRect(cellRect.X + capW, cellRect.Y, midW, 32), fullUv, tint, listClip);
+                    list.AddImage(0x06004C9Cu, new UiRect(cellRect.Right - capW, cellRect.Y, capW, 32), fullUv, tint, listClip);
                     if (awaiting || hasBind)
                     {
-                        var capW = Math.Min(32, cellRect.Width / 2);
-                        var midW = Math.Max(0, cellRect.Width - capW * 2);
-                        var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
-                        list.AddImage(0x06004C96u, new UiRect(cellRect.X, cellRect.Y, capW, 32), fullUv, tint, clip);
-                        if (midW > 0)
-                            list.AddImage(0x06004C99u, new UiRect(cellRect.X + capW, cellRect.Y, midW, 32), fullUv, tint, clip);
-                        list.AddImage(0x06004C9Cu, new UiRect(cellRect.Right - capW, cellRect.Y, capW, 32), fullUv, tint, clip);
                         var text = awaiting ? "[Press Key]" : entry.Binds[s];
                         var textY = cellRect.Y + Math.Max(0, (32 - font.LineHeight) / 2);
-                        font.EmitText(list, text, cellRect.X + 4, textY, cellRect.Width - 8, UiColor.White, UiColor.Black, clip, horizontalJustification: 1u, oneLine: true);
+                        font.EmitText(list, text, cellRect.X + 4, textY, cellRect.Width - 8, UiColor.White, UiColor.Black, listClip, horizontalJustification: 1u, oneLine: true);
                     }
-                    var clipped = cellRect.Intersect(clip);
+                    var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));
                 }

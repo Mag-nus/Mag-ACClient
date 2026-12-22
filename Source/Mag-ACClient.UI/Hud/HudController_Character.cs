@@ -167,7 +167,7 @@ namespace Mag_ACClient.UI
             var xpMeter = pageEl.FindById(CharHeaderXpMeterId);
             if (xpMeter != null)
             {
-                var frac = sheet.IsMaxLevel ? 1f : Math.Clamp(sheet.LevelProgressFraction, 0f, 1f);
+                var frac = sheet.IsMaxLevel ? 0f : Math.Clamp(sheet.LevelProgressFraction, 0f, 1f);
                 xpMeter.FillFraction = frac;
                 xpMeter.UpdateMeterFrame();
             }
@@ -512,7 +512,7 @@ namespace Mag_ACClient.UI
 
         private static UiColor StatToneColor(HudStatTone tone) => tone switch
         {
-            HudStatTone.Buffed => new UiColor(135, 206, 255, 255),
+            HudStatTone.Buffed => new UiColor(0, 255, 0, 255),
             HudStatTone.Debuffed => new UiColor(255, 110, 110, 255),
             HudStatTone.Vitae => new UiColor(215, 140, 255, 255),
             _ => UiColor.White
@@ -525,7 +525,7 @@ namespace Mag_ACClient.UI
             if (font == null || attrs.Count == 0)
                 return;
 
-            const int RowH = 20;
+            const int RowH = 18;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
             var maxScroll = Math.Max(0, attrs.Count - visibleRows);
             charAttrScrollOffset = Math.Clamp(charAttrScrollOffset, 0, maxScroll);
@@ -549,15 +549,15 @@ namespace Mag_ACClient.UI
                 var textX = rowRect.X + 4;
                 if (entry.IconId != 0)
                 {
-                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 25;
+                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 23;
                 }
 
                 var valText = entry.IsVital ? $"{entry.CurrentValue}/{entry.EffectiveValue}" : entry.EffectiveValue.ToString();
                 var valW = Math.Max(48, font.Measure(valText, 100, oneLine: true).Width + 4);
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                font.EmitText(list, entry.Name, textX, y + 2, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 2, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                font.EmitText(list, entry.Name, textX, y + 1, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)
@@ -600,7 +600,7 @@ namespace Mag_ACClient.UI
             if (font == null || rows.Count == 0)
                 return;
 
-            const int RowH = 20;
+            const int RowH = 18;
             var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
             var maxScroll = Math.Max(0, rows.Count - visibleRows);
             charSkillScrollOffset = Math.Clamp(charSkillScrollOffset, 0, maxScroll);
@@ -620,7 +620,7 @@ namespace Mag_ACClient.UI
                 if (isHeader)
                 {
                     list.AddImage(SkillGroupHeaderTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    font.EmitText(list, headerTitle, rowRect.X + 4, y + 2, rowRect.Width - 8, UiColor.White, UiColor.Black, clip, oneLine: true);
+                    font.EmitText(list, headerTitle, rowRect.X + 4, y + 1, rowRect.Width - 8, UiColor.White, UiColor.Black, clip, oneLine: true);
                     y += RowH;
                     continue;
                 }
@@ -632,8 +632,8 @@ namespace Mag_ACClient.UI
                 var textX = rowRect.X + 4;
                 if (sk.IconId != 0)
                 {
-                    list.AddImage(sk.IconId, new UiRect(rowRect.X + 2, y + 1, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 24;
+                    list.AddImage(sk.IconId, new UiRect(rowRect.X + 2, y + 1, 16, 16), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 22;
                 }
 
                 var valText = sk.Advancement == SkillAdvancementClass.Inactive ? "-" : sk.EffectiveValue.ToString();
@@ -642,8 +642,8 @@ namespace Mag_ACClient.UI
                 var nameColor = selected
                     ? new UiColor(255, 240, 175, 255)
                     : sk.Advancement == SkillAdvancementClass.Inactive ? new UiColor(150, 150, 155, 255) : UiColor.White;
-                font.EmitText(list, sk.Name, textX, y + 2, nameW, nameColor, UiColor.Black, clip, oneLine: true);
-                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 2, valW, StatToneColor(sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
+                font.EmitText(list, sk.Name, textX, y + 1, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
                 if (!clipped.IsEmpty)

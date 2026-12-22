@@ -180,18 +180,10 @@ namespace Mag_ACClient.UI
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B0u, AppearanceCategory.Eyes, () => Model.SetEyesStrip(Model.EyesStrip - 1), () => Model.SetEyesStrip(Model.EyesStrip + 1));
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B1u, AppearanceCategory.Nose, () => Model.SetNoseStrip(Model.NoseStrip - 1), () => Model.SetNoseStrip(Model.NoseStrip + 1));
                 BindAppearanceSpinner(appFacePanelEl, 0x100003B2u, AppearanceCategory.Mouth, () => Model.SetMouthStrip(Model.MouthStrip - 1), () => Model.SetMouthStrip(Model.MouthStrip + 1));
-                // Retail gmCGAppearancePage::InitializePage permanently hides Skin row spinner arrows (0x1000030A/0x1000030B).
+                // Retail gmCGAppearancePage keeps Skin spinner arrows visible in their dimmed disabled state (0x1000030A/0x1000030B).
                 var skinRowEl = appFacePanelEl?.FindById(0x100003B3u);
                 if (skinRowEl != null)
-                {
                     RegisterRetailButton(skinRowEl, () => activeAppearanceCategory = AppearanceCategory.Skin);
-                    var skinLeft = skinRowEl.FindById(AppSpinnerLeftId);
-                    var skinRight = skinRowEl.FindById(AppSpinnerRightId);
-                    if (skinLeft != null)
-                        skinLeft.Visible = false;
-                    if (skinRight != null)
-                        skinRight.Visible = false;
-                }
 
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B5u, AppearanceCategory.Headgear, () => Model.SetHeadgearStyle(Model.HeadgearStyle - 1), () => Model.SetHeadgearStyle(Model.HeadgearStyle + 1));
                 BindAppearanceSpinner(appClothesPanelEl, 0x100003B6u, AppearanceCategory.Shirt, () => Model.SetShirtStyle(Model.ShirtStyle - 1), () => Model.SetShirtStyle(Model.ShirtStyle + 1));
@@ -719,8 +711,24 @@ namespace Mag_ACClient.UI
 
             var leftBtn = row.FindById(AppSpinnerLeftId);
             var rightBtn = row.FindById(AppSpinnerRightId);
-            leftBtn?.SyncButtonState(hasSpinner, hasSpinner && hoveredBtnEl == leftBtn, hasSpinner && pressedBtnEl == leftBtn);
-            rightBtn?.SyncButtonState(hasSpinner, hasSpinner && hoveredBtnEl == rightBtn, hasSpinner && pressedBtnEl == rightBtn);
+            SyncSpinnerArrow(leftBtn, hasSpinner);
+            SyncSpinnerArrow(rightBtn, hasSpinner);
+        }
+
+        private void SyncSpinnerArrow(UiElement arrowBtn, bool enabled)
+        {
+            if (arrowBtn == null)
+                return;
+            arrowBtn.SyncButtonState(enabled, enabled && hoveredBtnEl == arrowBtn, enabled && pressedBtnEl == arrowBtn);
+            if (!enabled && arrowBtn.ImageTextureId == 0 && arrowBtn.HasState(UiElement.StateNormal))
+            {
+                // Keep dimmed arrow visible when StateDisabled omits an image (e.g., Skin row).
+                arrowBtn.SetState(UiElement.StateNormal);
+                arrowBtn.Enabled = false;
+                arrowBtn.Alpha = 0.35f;
+            }
+            else if (enabled)
+                arrowBtn.Alpha = 1f;
         }
 
         private void SyncRetailTownPage()
@@ -765,9 +773,9 @@ namespace Mag_ACClient.UI
             {
                 var placeholder = string.IsNullOrEmpty(Model.Name) && (summaryNamePromptPending || !summaryNameFocused);
                 var prompt = PregameController.GetRetailString(ComputeRetailStringHash("ID_CharGen_NamePrompt"), "[ Name ]");
-                summaryNameEl.Text = placeholder
-                    ? prompt
-                    : Model.Name + (summaryNameFocused ? "_" : string.Empty);
+                summaryNameEl.Text = placeholder ? prompt : Model.Name;
+                summaryNameEl.CaretVisible = summaryNameFocused && !placeholder;
+                summaryNameEl.CaretIndex = Model.Name.Length;
                 // Retail selects ID_CharGen_NamePrompt via UIElement_Text selection highlight (inverts RGB over glyph advance span).
                 summaryNameEl.TextColor = UiColor.White;
                 summaryNameEl.SelectionStart = placeholder ? 0 : -1;
@@ -779,6 +787,8 @@ namespace Mag_ACClient.UI
             {
                 lastSummaryHowToKey = howToKey;
                 summaryHowToEl.TextScrollOffsetPx = 0;
+                if (summaryHowToEl.MarginTop < 8)
+                    summaryHowToEl.MarginTop = 8;
                 var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo, "Review your character summary and enter your character's name above, then click FINISH.");
                 var namesKey = GetRetailNamingConventionStringKey(Model.HeritageGroup, Model.Gender);
                 var namesText = namesKey != null

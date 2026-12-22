@@ -485,11 +485,20 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private static string GetDefaultFloatingChatTitle(int windowNumber) => windowNumber switch
+        {
+            1 => "Chat Window 1: Speech",
+            2 => "Chat Window 2: Allegiance",
+            3 => "Chat Window 3: Fellowship",
+            4 => "Chat Window 4: Channels",
+            _ => $"Chat Window {windowNumber}"
+        };
+
         public bool SetFloatingChatWindowTitle(int windowNumber, string title)
         {
             if (windowNumber < 1 || windowNumber > floatingChatPanels.Length)
                 return false;
-            var clean = string.IsNullOrWhiteSpace(title) ? $"Chat Window {windowNumber}" : title.Trim();
+            var clean = string.IsNullOrWhiteSpace(title) ? GetDefaultFloatingChatTitle(windowNumber) : title.Trim();
             if (windowNumber < Chat.Tabs.Count)
                 Chat.Tabs[windowNumber].Name = clean;
             var panel = floatingChatPanels[windowNumber - 1];
@@ -516,7 +525,7 @@ namespace Mag_ACClient.UI
                 else if (cur > target)
                     cur = Math.Max(target, cur - step);
                 chatWindowOpacities[idx] = cur;
-                panel.Alpha = cur;
+                ApplyChatPanelAlpha(panel, cur);
             }
 
             StepWindow(0, chatPanel, ChatFocused || (chatPanel != null && chatPanel.Visible && chatPanel.Bounds.Contains(lastMouseX, lastMouseY)));
@@ -524,6 +533,23 @@ namespace Mag_ACClient.UI
             {
                 var p = floatingChatPanels[i];
                 StepWindow(i + 1, p, p != null && p.Visible && p.Bounds.Contains(lastMouseX, lastMouseY));
+            }
+        }
+
+        private void ApplyChatPanelAlpha(UiElement el, float alpha)
+        {
+            if (el == null)
+                return;
+            el.Alpha = alpha;
+            if (el.ImageTextureId != 0 && el.ImageDrawMode == 1u)
+                el.ImageDrawMode = 3u;
+            for (var i = 0; i < el.Children.Count; i++)
+            {
+                var child = el.Children[i];
+                // Modulate translucent backdrop containers and scrollbars without fading text entry widgets.
+                if (ReferenceEquals(child, chatInputBox))
+                    continue;
+                ApplyChatPanelAlpha(child, alpha);
             }
         }
 

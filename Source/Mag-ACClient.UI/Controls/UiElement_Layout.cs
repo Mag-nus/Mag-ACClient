@@ -465,27 +465,23 @@ namespace Mag_ACClient.UI
                     if (!TextOneLine && Type == 12u)
                     {
                         var sb = FindTextScrollbar();
-                        if (sb != null)
+                        if (th > availH && availH > 0)
                         {
-                            if (th > availH && availH > 0)
+                            MaxTextScrollPx = Math.Max(0, th - availH);
+                            TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
+                            scrollY = TextScrollOffsetPx;
+                            if (sb != null)
                             {
-                                MaxTextScrollPx = Math.Max(0, th - availH);
-                                TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
-                                scrollY = TextScrollOffsetPx;
                                 sb.Visible = true;
                                 SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx, availH);
-                            }
-                            else
-                            {
-                                MaxTextScrollPx = 0;
-                                TextScrollOffsetPx = 0;
-                                sb.Visible = false;
                             }
                         }
                         else
                         {
                             MaxTextScrollPx = 0;
                             TextScrollOffsetPx = 0;
+                            if (sb != null)
+                                sb.Visible = false;
                         }
                     }
 

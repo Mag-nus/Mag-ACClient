@@ -67,11 +67,15 @@ namespace Mag_ACClient.UI
                 fellowDismissBtn = socialFellowshipPageEl.FindById(FellowDismissBtnId);
                 fellowDisbandBtn = socialFellowshipPageEl.FindById(FellowDisbandBtnId);
                 if (fellowNameEntryEl != null)
+                {
+                    if (fellowNameEntryEl.ImageTextureId == 0 && fellowNameEntryEl.BorderColor.A == 0)
+                        fellowNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
                     fellowNameEntryEl.Clicked = _ =>
                     {
                         BlurTextInputs(keepSocial: true);
                         socialFocusedInput = 1;
                     };
+                }
                 if (fellowOptIgnoreEl != null)
                 {
                     if (string.IsNullOrWhiteSpace(fellowOptIgnoreEl.Text))
@@ -175,11 +179,15 @@ namespace Mag_ACClient.UI
                             RemoveFriendRequested?.Invoke(Social.SelectedFriendId);
                     };
                 if (friendsNameEntryEl != null)
+                {
+                    if (friendsNameEntryEl.ImageTextureId == 0 && friendsNameEntryEl.BorderColor.A == 0)
+                        friendsNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
                     friendsNameEntryEl.Clicked = _ =>
                     {
                         BlurTextInputs(keepSocial: true);
                         socialFocusedInput = 2;
                     };
+                }
                 if (friendsAddBtn != null)
                     friendsAddBtn.Clicked = _ => TriggerAddFriend();
             }
@@ -203,11 +211,15 @@ namespace Mag_ACClient.UI
                 if (squelchRemoveBtn != null)
                     squelchRemoveBtn.Clicked = _ => TriggerRemoveSquelch();
                 if (squelchNameEntryEl != null)
+                {
+                    if (squelchNameEntryEl.ImageTextureId == 0 && squelchNameEntryEl.BorderColor.A == 0)
+                        squelchNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
                     squelchNameEntryEl.Clicked = _ =>
                     {
                         BlurTextInputs(keepSocial: true);
                         socialFocusedInput = 3;
                     };
+                }
                 if (squelchCharBtn != null)
                     squelchCharBtn.Clicked = _ => TriggerAddSquelch(account: false);
                 if (squelchAccountBtn != null)
@@ -389,12 +401,10 @@ namespace Mag_ACClient.UI
 
             SyncButtonSelected(allegIgnoreOptEl, s.IgnoreAllegianceRequests);
 
-            var canSwear = !s.Patron.HasValue && s.IsWorldTargetPlayer && s.WorldTargetId != 0 && s.WorldTargetId != s.SelfId && !s.WorldTargetInAllegiance;
-            var canBreak = s.Patron.HasValue;
-            var canKick = s.SelectedVassalId != 0;
-            allegSwearBtn?.SyncButtonState(canSwear, ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
-            allegBreakBtn?.SyncButtonState(canBreak, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
-            allegKickBtn?.SyncButtonState(canKick, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
+            // Retail keeps Allegiance Swear/Break/Kick buttons in normal crimson state even without a target or patron.
+            allegSwearBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegSwearBtn), ReferenceEquals(pressedElement, allegSwearBtn));
+            allegBreakBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegBreakBtn), ReferenceEquals(pressedElement, allegBreakBtn));
+            allegKickBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, allegKickBtn), ReferenceEquals(pressedElement, allegKickBtn));
         }
 
         private void SyncFellowshipPage()
@@ -408,13 +418,16 @@ namespace Mag_ACClient.UI
             if (!s.InFellowship)
             {
                 if (fellowNameEntryEl != null)
-                    fellowNameEntryEl.Text = socialFocusedInput == 1 ? s.FellowshipNameInput + "_" : s.FellowshipNameInput;
+                {
+                    fellowNameEntryEl.Text = s.FellowshipNameInput;
+                    fellowNameEntryEl.CaretVisible = socialFocusedInput == 1;
+                    fellowNameEntryEl.CaretIndex = s.FellowshipNameInput.Length;
+                }
                 SyncButtonSelected(fellowOptIgnoreEl, s.IgnoreFellowshipRequests);
                 SyncButtonSelected(fellowOptAutoAcceptEl, s.AutoAcceptFellowship);
                 SyncButtonSelected(fellowOptShareXpEl, s.ShareFellowshipXpOption);
                 SyncButtonSelected(fellowOptShareLootEl, s.ShareFellowshipLootOption);
-                var canCreate = !string.IsNullOrWhiteSpace(s.FellowshipNameInput);
-                fellowCreateBtn?.SyncButtonState(canCreate, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
+                fellowCreateBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, fellowCreateBtn), ReferenceEquals(pressedElement, fellowCreateBtn));
                 return;
             }
 
@@ -452,16 +465,19 @@ namespace Mag_ACClient.UI
                 s.SelectedFriendId = 0;
 
             if (friendsNameEntryEl != null)
-                friendsNameEntryEl.Text = socialFocusedInput == 2 ? s.FriendNameInput + "_" : s.FriendNameInput;
+            {
+                friendsNameEntryEl.Text = s.FriendNameInput;
+                friendsNameEntryEl.CaretVisible = socialFocusedInput == 2;
+                friendsNameEntryEl.CaretIndex = s.FriendNameInput.Length;
+            }
             SyncButtonSelected(friendsAppearOfflineEl, s.AppearOffline);
 
             var selIdx = s.Friends.FindIndex(f => f.CharacterId == s.SelectedFriendId);
             var canTell = selIdx >= 0 && s.Friends[selIdx].IsOnline;
             var canRemove = selIdx >= 0;
-            var canAdd = !string.IsNullOrWhiteSpace(s.FriendNameInput) && s.Friends.Count < HudSocialState.MaxFriends;
             friendsTellBtn?.SyncButtonState(canTell, ReferenceEquals(hoveredElement, friendsTellBtn), ReferenceEquals(pressedElement, friendsTellBtn));
             friendsRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, friendsRemoveBtn), ReferenceEquals(pressedElement, friendsRemoveBtn));
-            friendsAddBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
+            friendsAddBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, friendsAddBtn), ReferenceEquals(pressedElement, friendsAddBtn));
         }
 
         private void SyncSquelchPage()
@@ -471,13 +487,16 @@ namespace Mag_ACClient.UI
                 s.SelectedSquelchIndex = -1;
 
             if (squelchNameEntryEl != null)
-                squelchNameEntryEl.Text = socialFocusedInput == 3 ? s.SquelchNameInput + "_" : s.SquelchNameInput;
+            {
+                squelchNameEntryEl.Text = s.SquelchNameInput;
+                squelchNameEntryEl.CaretVisible = socialFocusedInput == 3;
+                squelchNameEntryEl.CaretIndex = s.SquelchNameInput.Length;
+            }
 
             var canRemove = s.SelectedSquelchIndex >= 0;
-            var canAdd = !string.IsNullOrWhiteSpace(s.SquelchNameInput) && s.Squelches.Count < HudSocialState.MaxSquelches;
             squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
-            squelchCharBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
-            squelchAccountBtn?.SyncButtonState(canAdd, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
+            squelchCharBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, squelchCharBtn), ReferenceEquals(pressedElement, squelchCharBtn));
+            squelchAccountBtn?.SyncButtonState(true, ReferenceEquals(hoveredElement, squelchAccountBtn), ReferenceEquals(pressedElement, squelchAccountBtn));
         }
 
         private void TriggerSwearAllegiance()
