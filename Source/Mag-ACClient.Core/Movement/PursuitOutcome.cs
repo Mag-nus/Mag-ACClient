@@ -23,7 +23,9 @@ namespace Mag_ACClient.Core.Movement
         NoObject,
 
         /// <summary>
-        /// The character came no nearer for some seconds: something is in the way, or the object is the faster of the two.
+        /// Something is in the way: no way around it was found, or the character was held up on every way it tried.
+        /// A character that only goes straight ends so when it came no nearer for some seconds, as it also does when the object is the faster of
+        /// the two.
         /// </summary>
         Blocked,
 

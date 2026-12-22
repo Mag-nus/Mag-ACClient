@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Numerics;
 using System.Threading.Tasks;
 
 using ACE.Entity;
@@ -10,7 +12,8 @@ namespace Mag_ACClient.Core.Movement
     /// <summary>
     /// Takes the character to an object, or keeps it near one, with the keys a player would hold: forward, and left or right to keep the object
     /// ahead.
-    /// It goes straight at the object. Nothing finds a way around what is in between.<para />
+    /// It goes straight at the object while nothing is in between.
+    /// Otherwise it stands, has a <see cref="PathSearch"/> look for a way around, and goes by the places of that way.<para />
     /// The retail client has nothing of the kind: its player steers, and so does a plugin, with these keys and with the turn that the client has for
     /// plugins (CommandInterpreter::TurnToHeading).
     /// So the server is told what it is told of a player who runs there.<para />
@@ -33,11 +36,36 @@ namespace Mag_ACClient.Core.Movement
         // Otherwise it would start and stop at every step the object takes.
         private const float FollowSlack = 1f;
 
-        // A character that came no nearer by this much in this many seconds is held up.
+        // A character that goes straight and came no nearer by this much in this many seconds is held up, and gives up.
         private const float Progress = 0.25f;
         private const double HeldUpAfter = 3.0;
 
+        // One that can look for a way does so when it holds the key that long and has not moved by that much.
+        // Whether it came nearer says nothing here: an object that runs from it holds nothing up.
+        private const double LooksForAWayAfter = 1.5;
+
+        // On a way around something the character turns on the spot from fewer degrees, so that it turns a corner where the way has it.
+        private const float TurnAtACornerFrom = 30f;
+
+        // A place on the way is reached within this distance on the map, or once the character has gone past it.
+        private const float PlaceReached = 0.4f;
+
+        // How far the object may move before a way that led to it, or a line to it that was found free, counts for nothing.
+        private const float Stale = 3f;
+
+        // How many meters of walks a search may try in one frame, so that the world's lock is held no longer than a frame can spare.
+        private const float MetersAFrame = 300f;
+
+        // How often a way is looked for before the character gives up.
+        private const int MostSearches = 5;
+
+        // How long a follower that found no way stands before it looks again: twice as long each time, while the object stays where it is.
+        // A search that finds nothing is the longest there is, since it goes over all the ground it may.
+        private const double LooksAgainAfter = 5.0;
+        private const double LooksAgainAtLeastEvery = 60.0;
+
         private readonly float within;
+        private readonly PathFinding finding;
         private readonly double deadline;
         private readonly TaskCompletionSource<PursuitOutcome> completion =
             new TaskCompletionSource<PursuitOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,21 +76,60 @@ namespace Mag_ACClient.Core.Movement
         private bool isNear;
         private float nearest;
         private double nearestAt;
+        private WorldPosition movedFrom;
+        private double movedAt;
+
+        // The way around, the next place on it, where the leg to that place began, and where the object was when the way was found.
+        private List<Footing> way;
+        private int next;
+        private WorldPosition legFrom;
+        private WorldPosition ledTo;
+
+        // Where the object was when the line to it was last found free, and when it was last found not to be.
+        private WorldPosition? freeTo;
+        private WorldPosition? heldFrom;
+
+        // The search for a way, which begins once the character has come to a stand.
+        private bool isLooking;
+        private PathSearch search;
+        private bool searchSweeps;
+
+        // Whether a sweep searches first. Once the body's walk couldn't follow what one found, it doesn't.
+        private bool sweeps;
+        private WorldPosition stoodAt;
+        private int searches;
+
+        // Where the object was when a search last found no way to it, when that was, and how long the character waits while the object stays there.
+        private WorldPosition? noWayTo;
+        private double noWayAt;
+        private double looksAgainAfter = LooksAgainAfter;
+
+        private WalkProbe walk;
+        private SweepProbe sweep;
 
         /// <param name="within">How near the object the character is to come, in meters from the one's middle to the other's.</param>
         /// <param name="follows">Whether it goes on after the character has come near, for as long as the object is there.</param>
         /// <param name="deadline">The time of the world by which the character has to be there, or null for no limit.</param>
-        public Pursuit(uint targetId, float within, bool follows, double? deadline)
+        /// <param name="finding">How it looks for a way around what is in between.</param>
+        public Pursuit(uint targetId, float within, bool follows, double? deadline, PathFinding finding)
         {
             TargetId = targetId;
             Follows = follows;
             this.within = within;
             this.deadline = deadline ?? double.PositiveInfinity;
+            this.finding = finding;
+
+            sweeps = finding == PathFinding.Sweep;
         }
 
         public uint TargetId { get; }
 
         public bool Follows { get; }
+
+        /// <summary>
+        /// How many searches for a way it has made.
+        /// </summary>
+        public int Searches => searches;
 
         /// <summary>
         /// How it ended, once it has.
@@ -94,6 +161,13 @@ namespace Mag_ACClient.Core.Movement
                 LetGo(commands);
                 isNear = true;
 
+                way = null;
+                freeTo = null;
+                heldFrom = null;
+                noWayTo = null;
+                isLooking = false;
+                search = null;
+
                 return Follows ? null : PursuitOutcome.Done;
             }
 
@@ -105,6 +179,9 @@ namespace Mag_ACClient.Core.Movement
             if (now >= deadline)
                 return PursuitOutcome.TimedOut;
 
+            if (isLooking)
+                return Look(player, target, now);
+
             if (turnsOnTheSpot)
             {
                 if (player.IsMovingTo())
@@ -113,10 +190,16 @@ namespace Mag_ACClient.Core.Movement
                 turnsOnTheSpot = false;
             }
 
-            var heading = place.Heading(goal);
+            if (finding != PathFinding.Straight && !HasAWay(commands, player, target, now, out var ended))
+                return ended;
+
+            // It heads for the next place on the way around, or for the object itself.
+            var aim = way != null ? way[next].Position : goal;
+            var left = way != null ? OnTheMap(place, aim).Length() : distance;
+            var heading = place.Heading(aim);
             var aside = ToOneSide(heading - place.Frame.GetHeading());
 
-            if (Math.Abs(aside) > (goesForward ? TurnOnTheSpotFrom : SteerFrom))
+            if (Math.Abs(aside) > (!goesForward ? SteerFrom : way != null ? TurnAtACornerFrom : TurnOnTheSpotFrom))
             {
                 LetGo(commands);
                 commands.TurnToHeading(heading, run: true);
@@ -129,21 +212,247 @@ namespace Mag_ACClient.Core.Movement
             {
                 commands.HandleKeyboardCommand((uint)MotionCommand.WalkForward, true);
                 goesForward = true;
-                nearest = distance;
+                nearest = left;
                 nearestAt = now;
+                movedFrom = place;
+                movedAt = now;
             }
 
             Steer(commands, aside);
 
-            if (distance < nearest - Progress)
+            if (finding == PathFinding.Straight)
             {
-                nearest = distance;
-                nearestAt = now;
+                if (left < nearest - Progress)
+                {
+                    nearest = left;
+                    nearestAt = now;
+                }
+                else if (!Follows && now - nearestAt >= HeldUpAfter)
+                    return PursuitOutcome.Blocked;
             }
-            else if (!Follows && now - nearestAt >= HeldUpAfter)
-                return PursuitOutcome.Blocked;
+            else if (place.Distance(movedFrom) > Progress)
+            {
+                movedFrom = place;
+                movedAt = now;
+            }
+            else if (now - movedAt >= LooksForAWayAfter)
+                return BeginToLook(commands);
 
             return null;
+        }
+
+        /// <summary>
+        /// Sees to it that the character knows where to head: along a way it has found, or straight at the object when nothing is in between.
+        /// </summary>
+        /// <param name="ended">How the pursuit ended, when it has: no way is left to try.</param>
+        /// <returns>False when it has to stand: it looks for a way, has found none, or has given up.</returns>
+        private bool HasAWay(CharacterCommands commands, PhysicsObj player, PhysicsObj target, double now, out PursuitOutcome? ended)
+        {
+            ended = null;
+
+            var place = player.Position;
+            var goal = target.Position;
+
+            // The object has moved on. The way still serves while nothing is between its end and the object.
+            if (way != null && ledTo.Distance(goal) > Stale)
+            {
+                if (IsFree(way[way.Count - 1], player, target))
+                    ledTo = goal;
+                else
+                    way = null;
+            }
+
+            if (way != null)
+            {
+                while (next < way.Count && HasReached(place, way[next].Position))
+                {
+                    legFrom = way[next].Position;
+                    next++;
+                }
+
+                if (next < way.Count)
+                    return true;
+
+                // From the end of a way the line to the object was found free.
+                way = null;
+                freeTo = ledTo;
+            }
+
+            if (freeTo is WorldPosition free && free.Distance(goal) <= Stale)
+                return true;
+
+            // A follower that found no way stands for a while before it looks again, and for longer while the object stays where it was.
+            var waits = noWayTo is WorldPosition none && now < noWayAt + (none.Distance(goal) <= Stale ? looksAgainAfter : LooksAgainAfter);
+
+            if (waits && heldFrom is WorldPosition held && held.Distance(goal) <= Stale)
+            {
+                LetGo(commands);
+                return false;
+            }
+
+            // In the air nothing can be tried, and the character goes on as it was.
+            if (!Footing.TryStand(player, out var from))
+                return true;
+
+            walk ??= new WalkProbe(player);
+
+            if (IsFree(from, player, target))
+            {
+                freeTo = goal;
+                return true;
+            }
+
+
+            freeTo = null;
+            heldFrom = goal;
+
+            if (waits)
+            {
+                LetGo(commands);
+                return false;
+            }
+
+            ended = BeginToLook(commands);
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the body can walk from a place straight to the object, as near as it has to come.
+        /// </summary>
+        private bool IsFree(in Footing from, PhysicsObj player, PhysicsObj target)
+        {
+            var line = from.To(target.Position);
+            var length = line.Length();
+            var near = Near(player, target);
+
+            return length <= near || walk.TryWalk(from, line * ((length - near) / length), out _);
+        }
+
+        /// <summary>
+        /// Has the character stand and look for a way, unless it has looked often enough.
+        /// </summary>
+
+        private PursuitOutcome? BeginToLook(CharacterCommands commands)
+        {
+            way = null;
+            freeTo = null;
+
+            if (!Follows && searches >= MostSearches)
+                return PursuitOutcome.Blocked;
+
+            LetGo(commands);
+
+            isLooking = true;
+            search = null;
+            stoodAt = default;
+
+            return null;
+        }
+
+        /// <summary>
+        /// One frame of looking for a way, while the character stands.
+        /// </summary>
+        private PursuitOutcome? Look(PhysicsObj player, PhysicsObj target, double now)
+        {
+            if (search == null)
+            {
+                // A character goes on for a moment after its keys are let go. The search starts from where it comes to a stand.
+                if (player.Position != stoodAt)
+                {
+                    stoodAt = player.Position;
+                    return null;
+                }
+
+                if (!Footing.TryStand(player, out var from))
+                    return null;
+
+                walk ??= new WalkProbe(player);
+                searchSweeps = sweeps;
+                searches++;
+
+                if (searchSweeps)
+                    search = new PathSearch(sweep ??= new SweepProbe(player), from, target.Position, Near(player, target));
+                else
+                    search = new PathSearch(walk, from, target.Position, Near(player, target));
+            }
+
+            var found = search.Advance(MetersAFrame);
+            if (found == null)
+                return null;
+
+            var done = search;
+            search = null;
+
+            // The body's own walk has the last word on what a sweep found. When it can't follow that, it searches itself, from now on.
+            if (found == true && searchSweeps && !CanWalk(done))
+            {
+                sweeps = false;
+                searchSweeps = false;
+                searches++;
+                search = new PathSearch(walk, done.Start, done.Goal, done.Near);
+
+                return null;
+            }
+
+            isLooking = false;
+
+            if (found == true)
+            {
+                way = done.Way;
+                next = 0;
+                legFrom = done.Start.Position;
+                ledTo = done.Goal;
+                noWayTo = null;
+
+                return null;
+            }
+
+            if (!Follows)
+                return PursuitOutcome.Blocked;
+
+            looksAgainAfter = noWayTo is WorldPosition before && before.Distance(done.Goal) <= Stale
+                ? Math.Min(looksAgainAfter * 2, LooksAgainAtLeastEvery)
+                : LooksAgainAfter;
+            noWayTo = done.Goal;
+            noWayAt = now;
+            heldFrom = done.Goal;
+
+            return null;
+        }
+
+        private bool CanWalk(PathSearch found)
+        {
+            var at = found.Start;
+
+            foreach (var place in found.Way)
+            {
+                if (!PathSearch.TryLine(walk, at, place, out at))
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// How near the object a way has to lead, on the map, for the character to be there.
+        /// </summary>
+        private float Near(PhysicsObj player, PhysicsObj target)
+        {
+            return Math.Max(0, Math.Max(within, player.GetRadius() + target.GetRadius() + (float)Touching) - PlaceReached / 2);
+        }
+
+        private bool HasReached(in WorldPosition place, in WorldPosition reached)
+        {
+            var rest = OnTheMap(place, reached);
+
+            return rest.Length() <= PlaceReached || Vector2.Dot(rest, OnTheMap(legFrom, reached)) <= 0;
+        }
+
+        private static Vector2 OnTheMap(in WorldPosition from, in WorldPosition to)
+        {
+            var offset = from.GetOffset(to);
+
+            return new Vector2(offset.X, offset.Y);
         }
 
         /// <summary>

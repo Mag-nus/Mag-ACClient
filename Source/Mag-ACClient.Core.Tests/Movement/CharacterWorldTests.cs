@@ -50,12 +50,18 @@ namespace Mag_ACClient.Core.Tests.Movement
         [TestInitialize]
         public void EnterTheWorld()
         {
+            EnterTheWorldAt(start);
+        }
+
+        private void EnterTheWorldAt(WorldPosition place)
+        {
+            world?.Dispose();
             world = new CharacterWorld(queue, DatFiles.Physics, new CharacterState(), table, clock);
             motion = new Motion(world);
 
             table.Reset(Character);
             world.EnterWorld(Character);
-            Create(Character, start);
+            Create(Character, place);
             clock.Advance(1);
         }
 
@@ -406,7 +412,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             Create(Other, At(84, 12));
             Create(Third, At(84, 20));
 
-            var going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            var going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), PathFinding.Straight);
             clock.Advance(3);
             Assert.IsFalse(going.IsCompleted);
 
@@ -417,11 +423,214 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        [DataRow(PathFinding.Walk)]
+        [DataRow(PathFinding.Sweep)]
+        public void SomethingInTheWay_IsGoneAround(PathFinding finding)
+        {
+            Create(Other, At(84, 12));
+            Create(Third, At(84, 20));
+
+            var going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), finding);
+            var aside = 0f;
+
+            for (var i = 0; i < 150 && !going.IsCompleted; i++)
+            {
+                clock.Advance(0.1);
+                aside = Math.Max(aside, Math.Abs(motion.Position.Value.Frame.Origin.X - 84));
+            }
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Third) <= 2, $"{DistanceTo(Third)} m");
+
+            // The two bodies are 0.96 m across together, so that is how far to one side the character has to pass.
+            Assert.IsTrue(aside > 0.9f, $"{aside} m to one side");
+
+            // The server is told what it is told of a player who holds the keys.
+            Assert.IsTrue(queue.Sent.Skip(2).All(sent => sent is GameActionMoveToState || sent is GameActionAutonomousPosition));
+            Assert.IsFalse(queue.Sent.OfType<GameActionMoveToState>().Last().State.HasMovement);
+        }
+
+        [TestMethod]
+        public void AHouseInTheWay_IsGoneAround()
+        {
+            // A house stands 28 m north of the character, and the object behind it.
+            Create(Other, At(84, 45));
+
+            var going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(60));
+            var aside = AsideAt(28, () => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.IsTrue(DistanceTo(Other) <= 2, $"{DistanceTo(Other)} m");
+
+            // Straight at it, the character meets the house at y 34 and slides along its wall, which here takes it around too.
+            // On a way around it has left that line long before.
+            Assert.IsTrue(aside > 1, $"It passed y 28 {aside} m from the straight line.");
+
+            EnterTheWorldAt(start);
+            Create(Other, At(84, 45));
+
+            going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(60), PathFinding.Straight);
+            aside = AsideAt(28, () => going.IsCompleted, seconds: 30);
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(going));
+            Assert.AreEqual(0f, aside.Value, 0.01f);
+        }
+
+        [TestMethod]
+        [DataRow(PathFinding.Walk)]
+        [DataRow(PathFinding.Sweep)]
+        public void WithNoWayToAnObject_TheCharacterStaysWhereItIs(PathFinding finding)
+        {
+            Create(Third, At(84, 20));
+            Surround(84, 20);
+
+            var stood = motion.Position.Value;
+            var sent = queue.Sent.Count;
+            var going = motion.GoToAsync(Third, 0.5f, TimeSpan.FromSeconds(60), finding);
+            clock.Advance(6);
+
+            Assert.AreEqual(PursuitOutcome.Blocked, Outcome(going));
+            Assert.AreEqual(stood, motion.Position.Value);
+            Assert.AreEqual(sent, queue.Sent.Count, "It pressed no key.");
+        }
+
+        [TestMethod]
+        public void AFollowerWithNoWay_Stands_AndLooksAgainLaterAndLater()
+        {
+            Create(Other, At(84, 20));
+            Surround(84, 20);
+
+            var stood = motion.Position.Value;
+            var sent = queue.Sent.Count;
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 0.5f, follows: true, timeout: null, PathFinding.Walk, out var pursuit));
+
+            // A search that finds nothing takes 3 seconds here. The next begins 5 seconds after it, and the one after that 10 seconds later.
+            clock.Advance(7);
+            Assert.AreEqual(1, pursuit.Searches);
+
+            clock.Advance(3);
+            Assert.AreEqual(2, pursuit.Searches);
+
+            clock.Advance(9);
+            Assert.AreEqual(2, pursuit.Searches);
+
+            clock.Advance(4);
+            Assert.AreEqual(3, pursuit.Searches);
+
+            Assert.IsTrue(motion.IsFollowing);
+            Assert.AreEqual(stood, motion.Position.Value);
+            Assert.AreEqual(sent, queue.Sent.Count, "It pressed no key.");
+
+            // Once the object is out from among them, the character goes to it.
+            MoveOther(90, 20, sequence: 2);
+            clock.Advance(8);
+
+            Assert.IsTrue(DistanceTo(Other) < 1.6f, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(motion.IsFollowing);
+            Assert.IsFalse(motion.IsMoving);
+        }
+
+        [TestMethod]
+        public void AWayThatASweepFinds_IsCheckedByTheBodysOwnWalk()
+        {
+            // From here to there the sweep finds a way that the body can't walk. It is one of three such among 240 pairs of places around Holtburg.
+            EnterTheWorldAt(new WorldPosition(0xA9B40022, new Vector3(100.970566f, 24.070562f, 94.005005f), Quaternion.Identity));
+            Create(Other, new WorldPosition(0xA9B40022, new Vector3(50.93f, 75.19f, 80), Quaternion.Identity));
+            clock.Advance(3);
+
+            var swept = world.Read(body =>
+            {
+                Assert.IsTrue(Footing.TryStand(body, out var from));
+
+                var search = new PathSearch(new SweepProbe(body), from, world.PositionOf(Other).Value, 1.3f);
+                Assert.AreEqual(true, search.Advance(float.MaxValue));
+
+                var walk = new WalkProbe(body);
+                var at = from;
+
+                foreach (var place in search.Way)
+                {
+                    if (!PathSearch.TryLine(walk, at, place, out at))
+                        return false;
+                }
+
+                return true;
+            });
+
+            Assert.IsFalse(swept, "The walk can follow the sweep's way here, so this place no longer shows what it is to show.");
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 1.5f, follows: false, timeout: 60, PathFinding.Sweep, out var pursuit));
+
+            // Followed unchecked, the sweep's way takes the character against the corner of a house, where it stands until it looks again.
+            var setOff = false;
+            var stood = 0;
+
+            for (var i = 0; i < 400 && !pursuit.Completion.IsCompleted; i++)
+            {
+                var was = motion.Position.Value;
+                clock.Advance(0.1);
+                var moved = was.Distance(motion.Position.Value);
+
+                setOff |= moved > 0.2f;
+
+                if (setOff && moved < 0.05f)
+                    stood++;
+            }
+
+            Assert.AreEqual(PursuitOutcome.Done, Outcome(pursuit.Completion));
+            Assert.IsTrue(DistanceTo(Other) <= 1.5f, $"{DistanceTo(Other)} m");
+            Assert.AreEqual(2, pursuit.Searches, "The sweep's search, and the walk's after it.");
+            Assert.IsTrue(stood < 10, $"It stood for {stood / 10.0} s on the way.");
+        }
+
+        [TestMethod]
+        public void AnObjectThatGoesBehindAHouse_IsFollowedAroundIt()
+        {
+            Create(Other, At(84, 20));
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 3, follows: true, timeout: null, PathFinding.Walk, out var pursuit));
+            clock.Advance(5);
+
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.AreEqual(0, pursuit.Searches, "Nothing was in the way.");
+
+            MoveOther(84, 45, sequence: 2);
+            clock.Advance(20);
+
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.IsTrue(motion.IsFollowing);
+            Assert.IsFalse(motion.IsMoving);
+            Assert.AreEqual(1, pursuit.Searches);
+        }
+
+        [TestMethod]
+        public void AWay_IsKept_WhileItsEndHasTheObjectInAFreeLine()
+        {
+            // The object stands behind the house, and goes on north while the character is on its way around.
+            Create(Other, At(84, 45));
+
+            Assert.AreEqual(PursuitOutcome.Done, world.Pursue(Other, 3, follows: true, timeout: null, PathFinding.Walk, out var pursuit));
+            clock.Advance(3);
+
+            Assert.AreEqual(1, pursuit.Searches);
+            Assert.IsTrue(motion.IsMoving);
+            Assert.IsTrue(motion.Position.Value.Frame.Origin.Y < 30);
+
+            MoveOther(84, 50, sequence: 2);
+            clock.Advance(15);
+
+            Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
+            Assert.IsFalse(motion.IsMoving);
+            Assert.AreEqual(1, pursuit.Searches, "From where it was, the house is in the way: it would have had to stand and look again.");
+        }
+
+        [TestMethod]
         public void TheWayToAnObject_EndsWhenItCantGoOn()
         {
             // The object goes away.
             Create(Other, At(84, 60));
-            var going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30));
+            var going = motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30), PathFinding.Straight);
             clock.Advance(1);
             Assert.IsTrue(motion.IsMoving);
 
@@ -432,7 +641,7 @@ namespace Mag_ACClient.Core.Tests.Movement
 
             // Time runs out.
             Create(Third, At(84, 100));
-            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(2));
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(2), PathFinding.Straight);
             clock.Advance(1.5);
             Assert.IsFalse(going.IsCompleted);
             clock.Advance(1);
@@ -442,7 +651,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             // The caller stops waiting.
             using (var cancel = new CancellationTokenSource())
             {
-                going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), cancel.Token);
+                going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), PathFinding.Straight, cancel.Token);
                 clock.Advance(1);
                 cancel.Cancel();
 
@@ -452,7 +661,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             }
 
             // The character is told to do something else.
-            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), PathFinding.Straight);
             clock.Advance(1);
             motion.Start(MotionCommand.WalkBackwards);
             Assert.AreEqual(PursuitOutcome.Stopped, Outcome(going));
@@ -460,7 +669,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             motion.StopAll();
 
             // The server moves the character itself.
-            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30));
+            going = motion.GoToAsync(Third, 2, TimeSpan.FromSeconds(30), PathFinding.Straight);
             clock.Advance(1);
             queue.Sent.Clear();
 
@@ -472,7 +681,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.AreEqual(0, queue.Sent.OfType<GameActionMoveToState>().Count(), "The server has the character: a key let go says nothing.");
 
             // What isn't there can't be gone to.
-            Assert.AreEqual(PursuitOutcome.NoObject, Outcome(motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30))));
+            Assert.AreEqual(PursuitOutcome.NoObject, Outcome(motion.GoToAsync(Other, 2, TimeSpan.FromSeconds(30), PathFinding.Straight)));
         }
 
         [TestMethod]
@@ -480,7 +689,7 @@ namespace Mag_ACClient.Core.Tests.Movement
         {
             Create(Other, At(84, 20));
 
-            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3));
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3, PathFinding.Straight));
             clock.Advance(5);
 
             Assert.IsTrue(DistanceTo(Other) <= 3, $"{DistanceTo(Other)} m");
@@ -518,7 +727,7 @@ namespace Mag_ACClient.Core.Tests.Movement
             Assert.IsFalse(motion.IsMoving);
 
             // It follows until the object goes.
-            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3));
+            Assert.AreEqual(PursuitOutcome.Done, motion.Follow(Other, 3, PathFinding.Straight));
             clock.Advance(1);
             Send(new GameMessageObjectDelete(Other, 1));
             clock.Advance(0.5);
@@ -598,6 +807,34 @@ namespace Mag_ACClient.Core.Tests.Movement
         private static WorldPosition At(float x, float y)
         {
             return start with { Frame = new WorldFrame(new Vector3(x, y, 94.005f), Quaternion.Identity) };
+        }
+
+        /// <summary>
+        /// Eight others stand around a place shoulder to shoulder, so that no body gets to its middle.
+        /// </summary>
+        private void Surround(float x, float y)
+        {
+            for (var i = 0; i < 8; i++)
+                Create(0x80000100 + (uint)i, At(x + 1.3f * MathF.Sin(i * MathF.PI / 4), y + 1.3f * MathF.Cos(i * MathF.PI / 4)));
+        }
+
+        /// <summary>
+        /// Lets time pass, and says how far east or west of where it began the character was when it first got as far north as <paramref name="y"/>.
+        /// </summary>
+        private float? AsideAt(float y, Func<bool> isOver, double seconds)
+        {
+            float? aside = null;
+
+            for (var i = 0; i < seconds * 10 && !isOver(); i++)
+            {
+                clock.Advance(0.1);
+
+                var at = motion.Position.Value.Frame.Origin;
+                if (aside == null && at.Y >= y)
+                    aside = Math.Abs(at.X - start.Frame.Origin.X);
+            }
+
+            return aside;
         }
 
         private float DistanceTo(uint objectId)
