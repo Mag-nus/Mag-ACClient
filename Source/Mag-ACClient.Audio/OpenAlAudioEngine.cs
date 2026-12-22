@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 
 using Silk.NET.OpenAL;
@@ -14,6 +15,19 @@ namespace Mag_ACClient.Audio
         Ambient = 1,
         Interface = 2
     }
+
+    public enum ConcurrencyActionKind
+    {
+        AllocateNew,
+        CoalescePromote,
+        CoalesceSuppress,
+        StealSameWave,
+        Suppress
+    }
+
+    public readonly record struct ConcurrencyDecision(ConcurrencyActionKind Kind, int VoiceIndex = -1);
+
+    public readonly record struct ActiveVoiceInfo(bool Playing, bool Looping, uint WaveId, AudioCategory Category, double StartTimeSeconds, float BaseGain);
 
     public interface IAudioBackend : IDisposable
     {
@@ -50,13 +64,22 @@ namespace Mag_ACClient.Audio
     {
         public const int MaxVoices = 16;
 
+        // Intentional deviation from retail: coalesce same-wave bursts, cap per-wave overlap with equal-power scaling,
+        // and enable OpenAL Soft's output limiter so synchronized spawns/AoE triggers cannot stack +20 dB or clip.
+        public const double OnsetCoalesceWindowSeconds = 0.070;
+        public const int MaxConcurrentPerWave = 3;
+        private const int AlcOutputLimiterSoft = 0x199A;
+
         private struct VoiceSlot
         {
             public uint Source;
+            public uint WaveId;
             public AudioCategory Category;
             public float Priority;
             public float BaseVolume;
+            public float ConcurrencyScale;
             public Vector3? WorldPos;
+            public double StartTimeSeconds;
             public bool Looping;
             public uint OwnedBuffer;
         }
@@ -185,7 +208,13 @@ namespace Mag_ACClient.Audio
                 if (device == null)
                     return;
 
-                context = alc.CreateContext(device, null);
+                if (alc.IsExtensionPresent(device, "ALC_SOFT_output_limiter"))
+                {
+                    var attrs = stackalloc int[3] { AlcOutputLimiterSoft, 1, 0 };
+                    context = alc.CreateContext(device, attrs);
+                }
+                if (context == null)
+                    context = alc.CreateContext(device, null);
                 if (context == null || !alc.MakeContextCurrent(context))
                 {
                     if (context != null)
@@ -200,7 +229,7 @@ namespace Mag_ACClient.Audio
 
                 voices = new VoiceSlot[MaxVoices];
                 for (var i = 0; i < MaxVoices; i++)
-                    voices[i] = new VoiceSlot { Source = al.GenSource() };
+                    voices[i] = new VoiceSlot { Source = al.GenSource(), ConcurrencyScale = 1f };
 
                 // Disable OpenAL distance attenuation so retail SpatialAttenuation.ComputeGain is not double-applied.
                 al.DistanceModel(DistanceModel.None);
@@ -238,6 +267,89 @@ namespace Mag_ACClient.Audio
                 AudioCategory.Interface => interfaceEnabled ? interfaceVolume : 0f,
                 _ => effectEnabled ? effectVolume : 0f
             };
+        }
+
+        public static bool UsesConcurrencyControl(AudioCategory category) =>
+            category == AudioCategory.Effect || category == AudioCategory.Interface;
+
+        public static ConcurrencyDecision ResolveConcurrency(
+            int voiceCount,
+            uint waveId,
+            AudioCategory category,
+            float incomingGain,
+            double nowSeconds,
+            Func<int, ActiveVoiceInfo> inspect,
+            double coalesceWindowSeconds = OnsetCoalesceWindowSeconds,
+            int maxConcurrentPerWave = MaxConcurrentPerWave)
+        {
+            if (waveId == 0 || !UsesConcurrencyControl(category))
+                return new ConcurrencyDecision(ConcurrencyActionKind.AllocateNew);
+
+            var coalesceIdx = -1;
+            var coalesceStart = double.NegativeInfinity;
+            var coalesceGain = 0f;
+
+            var sameWaveCount = 0;
+            var victimIdx = -1;
+            var victimGain = float.MaxValue;
+            var victimStart = double.MaxValue;
+
+            for (var i = 0; i < voiceCount; i++)
+            {
+                var info = inspect(i);
+                if (!info.Playing || info.Looping || info.WaveId != waveId || info.Category != category)
+                    continue;
+
+                var age = nowSeconds - info.StartTimeSeconds;
+                if (age <= coalesceWindowSeconds && info.StartTimeSeconds >= coalesceStart)
+                {
+                    coalesceIdx = i;
+                    coalesceStart = info.StartTimeSeconds;
+                    coalesceGain = info.BaseGain;
+                }
+
+                sameWaveCount++;
+                if (victimIdx < 0 || info.BaseGain < victimGain || (info.BaseGain == victimGain && info.StartTimeSeconds < victimStart))
+                {
+                    victimIdx = i;
+                    victimGain = info.BaseGain;
+                    victimStart = info.StartTimeSeconds;
+                }
+            }
+
+            if (coalesceIdx >= 0)
+                return incomingGain > coalesceGain
+                    ? new ConcurrencyDecision(ConcurrencyActionKind.CoalescePromote, coalesceIdx)
+                    : new ConcurrencyDecision(ConcurrencyActionKind.CoalesceSuppress, coalesceIdx);
+
+            if (sameWaveCount >= maxConcurrentPerWave)
+                return incomingGain < victimGain
+                    ? new ConcurrencyDecision(ConcurrencyActionKind.Suppress)
+                    : new ConcurrencyDecision(ConcurrencyActionKind.StealSameWave, victimIdx);
+
+            return new ConcurrencyDecision(ConcurrencyActionKind.AllocateNew);
+        }
+
+        /// <summary>
+        /// Equal-power gain scale max(g) / sqrt(sum(g^2)) so overlapping instances preserve the loudest voice's RMS
+        /// without allowing distant quiet instances to attenuate a close loud one.
+        /// </summary>
+        public static float ComputeEqualPowerScale(ReadOnlySpan<float> gains)
+        {
+            var maxGain = 0f;
+            var sumSq = 0f;
+            for (var i = 0; i < gains.Length; i++)
+            {
+                var g = gains[i];
+                if (g <= 0f)
+                    continue;
+                if (g > maxGain)
+                    maxGain = g;
+                sumSq += g * g;
+            }
+            if (sumSq <= 0f || maxGain <= 0f)
+                return 1f;
+            return MathF.Min(1f, maxGain / MathF.Sqrt(sumSq));
         }
 
         public static int SelectVoiceIndex(int voiceCount, int startCursor, float incomingPriority, Func<int, (bool Playing, bool Looping, float Priority)> inspect)
@@ -298,15 +410,36 @@ namespace Mag_ACClient.Audio
             if (gain <= 0f)
                 return -1;
 
+            var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            var decision = ResolveConcurrency(MaxVoices, waveId, category, gain, nowSeconds, InspectActiveVoice);
+            if (decision.Kind == ConcurrencyActionKind.Suppress)
+                return -1;
+            if (decision.Kind == ConcurrencyActionKind.CoalesceSuppress)
+                return decision.VoiceIndex;
+            if (decision.Kind == ConcurrencyActionKind.CoalescePromote)
+            {
+                var existing = decision.VoiceIndex;
+                voices[existing].BaseVolume = volume;
+                voices[existing].WorldPos = worldPos;
+                voices[existing].Priority = MathF.Max(voices[existing].Priority, priority);
+                var scale = ApplySameWaveEqualPowerScale(existing, waveId, category, gain);
+                voices[existing].ConcurrencyScale = scale;
+                al.SetSourceProperty(voices[existing].Source, SourceFloat.Gain, gain * scale);
+                ApplySpatialPosition(voices[existing].Source, worldPos);
+                return existing;
+            }
+
             var buffer = EnsureBuffer(waveId, requireMono: worldPos.HasValue);
             if (buffer == 0)
                 return -1;
 
-            var idx = AllocateVoice(priority);
+            var idx = decision.Kind == ConcurrencyActionKind.StealSameWave
+                ? decision.VoiceIndex
+                : AllocateVoice(priority);
             if (idx < 0)
                 return -1;
 
-            StartVoice(idx, buffer, volume, gain, worldPos, category, priority, looping: false);
+            StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, priority, nowSeconds, looping: false);
             return idx;
         }
 
@@ -324,7 +457,8 @@ namespace Mag_ACClient.Audio
                 return -1;
 
             var gain = SpatialAttenuation.ComputeGain(0f, volume, GetEffectiveCategoryVolume(category));
-            StartVoice(idx, buffer, volume, gain, null, category, float.MaxValue, looping: true);
+            var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            StartVoice(idx, waveId, buffer, volume, gain, null, category, float.MaxValue, nowSeconds, looping: true);
             return idx;
         }
 
@@ -368,7 +502,8 @@ namespace Mag_ACClient.Audio
             fixed (byte* p = data)
                 al.BufferData(buf, format, p, data.Length, sampleRate);
 
-            StartVoice(idx, buf, volume, gain, null, category, float.MaxValue, looping: false, ownedBuffer: buf);
+            var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+            StartVoice(idx, 0u, buf, volume, gain, null, category, float.MaxValue, nowSeconds, looping: false, ownedBuffer: buf);
             return idx;
         }
 
@@ -380,8 +515,10 @@ namespace Mag_ACClient.Audio
             al.SourceStop(voices[voiceHandle].Source);
             al.SetSourceProperty(voices[voiceHandle].Source, SourceBoolean.Looping, false);
             ReleaseOwnedBuffer(voiceHandle);
+            voices[voiceHandle].WaveId = 0;
             voices[voiceHandle].Looping = false;
             voices[voiceHandle].BaseVolume = 0f;
+            voices[voiceHandle].ConcurrencyScale = 1f;
         }
 
         public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false)
@@ -421,21 +558,86 @@ namespace Mag_ACClient.Audio
             voices[idx].OwnedBuffer = 0;
         }
 
-        private void StartVoice(int idx, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, bool looping, uint ownedBuffer = 0)
+        private ActiveVoiceInfo InspectActiveVoice(int idx)
+        {
+            al.GetSourceProperty(voices[idx].Source, GetSourceInteger.SourceState, out var state);
+            var playing = state == (int)SourceState.Playing;
+            var baseGain = playing ? ComputeVoiceBaseGain(idx) : 0f;
+            return new ActiveVoiceInfo(playing, voices[idx].Looping, voices[idx].WaveId, voices[idx].Category, voices[idx].StartTimeSeconds, baseGain);
+        }
+
+        private float ComputeVoiceBaseGain(int idx)
+        {
+            var catVol = GetEffectiveCategoryVolume(voices[idx].Category);
+            var dist = voices[idx].WorldPos.HasValue ? Vector3.Distance(listenerPos, voices[idx].WorldPos.Value) : 0f;
+            return SpatialAttenuation.ComputeGain(dist, voices[idx].BaseVolume, catVol);
+        }
+
+        private float ApplySameWaveEqualPowerScale(int targetIdx, uint waveId, AudioCategory category, float targetGain)
+        {
+            if (waveId == 0 || !UsesConcurrencyControl(category))
+                return 1f;
+
+            Span<int> siblingIndices = stackalloc int[MaxVoices];
+            Span<float> siblingGains = stackalloc float[MaxVoices];
+            Span<float> allGains = stackalloc float[MaxVoices];
+            var siblingCount = 0;
+            var gainCount = 0;
+
+            allGains[gainCount++] = targetGain;
+            for (var i = 0; i < MaxVoices; i++)
+            {
+                if (i == targetIdx || voices[i].Looping || voices[i].WaveId != waveId || voices[i].Category != category)
+                    continue;
+
+                al.GetSourceProperty(voices[i].Source, GetSourceInteger.SourceState, out var state);
+                if (state != (int)SourceState.Playing)
+                    continue;
+
+                var g = ComputeVoiceBaseGain(i);
+                if (g <= 0f)
+                    continue;
+
+                siblingIndices[siblingCount] = i;
+                siblingGains[siblingCount] = g;
+                siblingCount++;
+                allGains[gainCount++] = g;
+            }
+
+            var scale = ComputeEqualPowerScale(allGains.Slice(0, gainCount));
+            for (var s = 0; s < siblingCount; s++)
+            {
+                var idx = siblingIndices[s];
+                var nextScale = MathF.Min(voices[idx].ConcurrencyScale, scale);
+                if (nextScale != voices[idx].ConcurrencyScale)
+                {
+                    voices[idx].ConcurrencyScale = nextScale;
+                    al.SetSourceProperty(voices[idx].Source, SourceFloat.Gain, siblingGains[s] * nextScale);
+                }
+            }
+            return scale;
+        }
+
+        private void StartVoice(int idx, uint waveId, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, double startTimeSeconds, bool looping, uint ownedBuffer = 0)
         {
             var src = voices[idx].Source;
             al.SourceStop(src);
             ReleaseOwnedBuffer(idx);
+            voices[idx].WaveId = waveId;
             voices[idx].Category = category;
             voices[idx].Priority = priority;
             voices[idx].BaseVolume = baseVolume;
             voices[idx].WorldPos = worldPos;
+            voices[idx].StartTimeSeconds = startTimeSeconds;
             voices[idx].Looping = looping;
             voices[idx].OwnedBuffer = ownedBuffer;
 
+            var scale = !looping ? ApplySameWaveEqualPowerScale(idx, waveId, category, gain) : 1f;
+            voices[idx].ConcurrencyScale = scale;
+
             al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
             al.SetSourceProperty(src, SourceBoolean.Looping, looping);
-            al.SetSourceProperty(src, SourceFloat.Gain, gain);
+            al.SetSourceProperty(src, SourceFloat.Gain, gain * scale);
             ApplySpatialPosition(src, worldPos);
             al.SourcePlay(src);
         }
@@ -465,10 +667,8 @@ namespace Mag_ACClient.Audio
                 if (state != (int)SourceState.Playing)
                     continue;
 
-                var catVol = GetEffectiveCategoryVolume(voices[i].Category);
-                var dist = voices[i].WorldPos.HasValue ? Vector3.Distance(listenerPos, voices[i].WorldPos.Value) : 0f;
-                var gain = SpatialAttenuation.ComputeGain(dist, voices[i].BaseVolume, catVol);
-                al.SetSourceProperty(src, SourceFloat.Gain, gain);
+                var gain = ComputeVoiceBaseGain(i);
+                al.SetSourceProperty(src, SourceFloat.Gain, gain * voices[i].ConcurrencyScale);
                 ApplySpatialPosition(src, voices[i].WorldPos);
             }
         }
@@ -544,7 +744,9 @@ namespace Mag_ACClient.Audio
                 al.SourceStop(voices[i].Source);
                 al.SetSourceProperty(voices[i].Source, SourceBoolean.Looping, false);
                 ReleaseOwnedBuffer(i);
+                voices[i].WaveId = 0;
                 voices[i].Looping = false;
+                voices[i].ConcurrencyScale = 1f;
             }
         }
 

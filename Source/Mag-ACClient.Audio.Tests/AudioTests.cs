@@ -206,6 +206,74 @@ namespace Mag_ACClient.Audio.Tests
         }
 
         [TestMethod]
+        public void OpenAlAudioEngine_ConcurrencyControl_CoalescesCapsAndScalesEqualPower()
+        {
+            const uint spawnWave = 0x0A000100u;
+            const uint otherWave = 0x0A000200u;
+
+            // Within onset window: quieter/equal duplicate suppresses, louder closer trigger promotes in-place.
+            var voices = new ActiveVoiceInfo[]
+            {
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.25f),
+                new ActiveVoiceInfo(true, false, otherWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 1.0f),
+                default,
+                default
+            };
+            var sup = OpenAlAudioEngine.ResolveConcurrency(4, spawnWave, AudioCategory.Effect, incomingGain: 0.25f, nowSeconds: 10.04, i => voices[i]);
+            Assert.AreEqual(ConcurrencyActionKind.CoalesceSuppress, sup.Kind);
+            Assert.AreEqual(0, sup.VoiceIndex);
+
+            var promo = OpenAlAudioEngine.ResolveConcurrency(4, spawnWave, AudioCategory.Effect, incomingGain: 1.0f, nowSeconds: 10.05, i => voices[i]);
+            Assert.AreEqual(ConcurrencyActionKind.CoalescePromote, promo.Kind);
+            Assert.AreEqual(0, promo.VoiceIndex);
+
+            // Different wave or Ambient category bypasses same-wave coalescing.
+            var diffWave = OpenAlAudioEngine.ResolveConcurrency(4, 0x0A000300u, AudioCategory.Effect, incomingGain: 0.5f, nowSeconds: 10.01, i => voices[i]);
+            Assert.AreEqual(ConcurrencyActionKind.AllocateNew, diffWave.Kind);
+
+            var ambientVoices = new ActiveVoiceInfo[]
+            {
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Ambient, StartTimeSeconds: 10.00, BaseGain: 1.0f)
+            };
+            var amb = OpenAlAudioEngine.ResolveConcurrency(1, spawnWave, AudioCategory.Ambient, incomingGain: 1.0f, nowSeconds: 10.01, i => ambientVoices[i]);
+            Assert.AreEqual(ConcurrencyActionKind.AllocateNew, amb.Kind);
+
+            // Interface category also coalesces within window.
+            var uiVoices = new ActiveVoiceInfo[]
+            {
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Interface, StartTimeSeconds: 10.00, BaseGain: 0.8f)
+            };
+            var uiSup = OpenAlAudioEngine.ResolveConcurrency(1, spawnWave, AudioCategory.Interface, incomingGain: 0.8f, nowSeconds: 10.02, i => uiVoices[i]);
+            Assert.AreEqual(ConcurrencyActionKind.CoalesceSuppress, uiSup.Kind);
+
+            // Past onset window and at MaxConcurrentPerWave (3): drop quieter incoming, else steal quietest (oldest on tie).
+            var staggered = new ActiveVoiceInfo[]
+            {
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.00, BaseGain: 0.8f),
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.5f),
+                new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.20, BaseGain: 0.8f)
+            };
+            var dropQuiet = OpenAlAudioEngine.ResolveConcurrency(3, spawnWave, AudioCategory.Effect, incomingGain: 0.2f, nowSeconds: 10.30, i => staggered[i]);
+            Assert.AreEqual(ConcurrencyActionKind.Suppress, dropQuiet.Kind);
+
+            var stealQuietest = OpenAlAudioEngine.ResolveConcurrency(3, spawnWave, AudioCategory.Effect, incomingGain: 0.9f, nowSeconds: 10.30, i => staggered[i]);
+            Assert.AreEqual(ConcurrencyActionKind.StealSameWave, stealQuietest.Kind);
+            Assert.AreEqual(1, stealQuietest.VoiceIndex);
+
+            staggered[1] = new ActiveVoiceInfo(true, false, spawnWave, AudioCategory.Effect, StartTimeSeconds: 10.10, BaseGain: 0.8f);
+            var stealOldestTie = OpenAlAudioEngine.ResolveConcurrency(3, spawnWave, AudioCategory.Effect, incomingGain: 0.8f, nowSeconds: 10.30, i => staggered[i]);
+            Assert.AreEqual(ConcurrencyActionKind.StealSameWave, stealOldestTie.Kind);
+            Assert.AreEqual(0, stealOldestTie.VoiceIndex);
+
+            // Equal-power scaling: equal voices -> 1/sqrt(N), distant whisper barely attenuates a close loud voice.
+            Assert.AreEqual(1f, OpenAlAudioEngine.ComputeEqualPowerScale(new float[] { 0.8f }), 1e-5f);
+            Assert.AreEqual(1f / MathF.Sqrt(2f), OpenAlAudioEngine.ComputeEqualPowerScale(new float[] { 1f, 1f }), 1e-5f);
+            Assert.AreEqual(1f / MathF.Sqrt(3f), OpenAlAudioEngine.ComputeEqualPowerScale(new float[] { 0.5f, 0.5f, 0.5f }), 1e-5f);
+            var loudPlusQuiet = OpenAlAudioEngine.ComputeEqualPowerScale(new float[] { 1.0f, 0.04f });
+            Assert.IsTrue(loudPlusQuiet > 0.998f && loudPlusQuiet <= 1.0f);
+        }
+
+        [TestMethod]
         public void AmbientSoundScheduler_MatchesRetailMinRateCadenceImmediateFireWeightingAndIndoors()
         {
             var fake = new FakeAudioBackend();
