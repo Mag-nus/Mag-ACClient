@@ -267,11 +267,13 @@ namespace Mag_ACClient.UI
                 return;
 
             var spellId = entry.SpellId;
-            ShowLocalConfirmation($"Are you sure you want to delete {entry.Name} from your spellbook?", accepted =>
-            {
-                if (accepted)
-                    SpellRemoveRequested?.Invoke(spellId);
-            });
+            ShowLocalConfirmation(
+                $"Are you sure you want to remove {entry.Name} from your spellbook? You will no longer be able to cast this spell unless you learn it again!",
+                accepted =>
+                {
+                    if (accepted)
+                        SpellRemoveRequested?.Invoke(spellId);
+                });
         }
 
         private void HandleEndowmentClick()

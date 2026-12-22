@@ -11,8 +11,8 @@ Code organization and broad cleanup are deliberately deferred to **Wave 6**, onc
 1. **EoR-only focus during Waves 1–5:** Every wave targets strict parity with the stock **End-of-Retail (11.6096 / Jan 2017)** client on EoR DATs.
 2. **CustomDM via Harmony Mod (deferred to post-Wave 6):** Rather than maintaining dozens of server-specific flags inside core, `Mag-ACClient` will introduce a lightweight `ModManager` + `IClientMod` + `Lib.Harmony` mod loader (mirroring ClassicACE's `ACE.Server.Mods`) once Wave 6 stabilizes the class and method layout, and extract CustomDM overrides into a separate `CustomDM.ClientMod`. Existing `ClientFeatureFlags` remain dormant during Waves 1–5 (no new CustomDM flags added).
 3. **Permanent core options vs. deferred options:**
-   - **Borderless Window** stays permanently in core as a standard windowing option.
-   - **Pre-ToD visual option** is deferred as a future decision (doing it faithfully requires multi-DAT asset support similar to Dereth).
+   - **Deliberate core deviations** from stock retail EoR (borderless fullscreen, `S`/`X` movement swap, default-skipped intro, credits header, cross-platform media stack, Harmony mod host) are tracked in [INTENDED-DEVIATIONS.md](INTENDED-DEVIATIONS.md).
+   - **Pre-ToD visual option** is deferred as a future decision (doing it faithfully requires multi-DAT asset support).
 4. **Independent upstream ACEmulator EoR server:** Live testing runs against a standalone upstream `ACEmulator/ACE` server (UDP ports **9010/9011**, `ace_auth`/`ace_shard`/`ace_world`, EoR DATs) completely independent of the ClassicACE CustomDM (UDP 9000/9001) development server.
 
 ---

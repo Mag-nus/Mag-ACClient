@@ -88,19 +88,11 @@ namespace Mag_ACClient.UI
             {
                 var leaveBtn = gameplayPage.FindById(OptionsLeaveWorldBtnId);
                 if (leaveBtn != null)
-                    leaveBtn.Clicked = _ => ShowLocalConfirmation("Exit to character selection?", accepted =>
-                    {
-                        if (accepted)
-                            LeaveWorldRequested?.Invoke();
-                    });
+                    leaveBtn.Clicked = _ => RequestLogoffWithConfirmation();
 
                 var quitBtn = gameplayPage.FindById(OptionsQuitBtnId);
                 if (quitBtn != null)
-                    quitBtn.Clicked = _ => ShowLocalConfirmation("Exit Asheron's Call?", accepted =>
-                    {
-                        if (accepted)
-                            QuitGameRequested?.Invoke();
-                    });
+                    quitBtn.Clicked = _ => RequestQuitWithConfirmation();
 
                 var kbBtn = gameplayPage.FindById(OptionsKeyboardBtnId);
                 if (kbBtn != null)

@@ -153,6 +153,7 @@ namespace Mag_ACClient.Render
                     HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true),
                     HoldSidestep = hasFocus && !(keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
                     ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
+                    StopMovementPressed = hasFocus && stopMovementPending,
                     JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
                     MouseLookActive = hasFocus && (rightDragActive || middleMouseDown),
@@ -160,6 +161,7 @@ namespace Mag_ACClient.Render
                     MouseTurnSpeed = hasFocus && (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
                 });
                 toggleAutoRunPending = false;
+                stopMovementPending = false;
                 cancelJumpPending = false;
             }
 

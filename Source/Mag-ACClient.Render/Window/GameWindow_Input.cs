@@ -165,36 +165,34 @@ namespace Mag_ACClient.Render
                 {
                     var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                     var ctrlText = kbText != null && (kbText.IsKeyPressed(Key.ControlLeft) || kbText.IsKeyPressed(Key.ControlRight));
-                    if (ctrlText)
+                    var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
+                    if (ctrlText && key == Key.A)
                     {
-                        if (key == Key.A)
-                        {
-                            options.Hud.HandleChatKey(ChatEditKey.SelectAll);
-                            return;
-                        }
-                        if (key == Key.C)
-                        {
-                            var copied = options.Hud.Chat.CopySelection();
-                            if (string.IsNullOrEmpty(copied))
-                                copied = options.Hud.CopyChatLogSelection();
-                            if (!string.IsNullOrEmpty(copied) && kbText != null)
-                                kbText.ClipboardText = copied;
-                            return;
-                        }
-                        if (key == Key.X)
-                        {
-                            var cut = options.Hud.Chat.CutSelection();
-                            if (!string.IsNullOrEmpty(cut) && kbText != null)
-                                kbText.ClipboardText = cut;
-                            return;
-                        }
-                        if (key == Key.V)
-                        {
-                            var clip = kbText?.ClipboardText;
-                            if (!string.IsNullOrEmpty(clip))
-                                options.Hud.Chat.InsertText(clip);
-                            return;
-                        }
+                        options.Hud.HandleChatKey(ChatEditKey.SelectAll);
+                        return;
+                    }
+                    if ((ctrlText && (key == Key.C || key == Key.Insert)))
+                    {
+                        var copied = options.Hud.Chat.CopySelection();
+                        if (string.IsNullOrEmpty(copied))
+                            copied = options.Hud.CopyChatLogSelection();
+                        if (!string.IsNullOrEmpty(copied) && kbText != null)
+                            kbText.ClipboardText = copied;
+                        return;
+                    }
+                    if ((ctrlText && key == Key.X) || (shiftText && key == Key.Delete))
+                    {
+                        var cut = options.Hud.Chat.CutSelection();
+                        if (!string.IsNullOrEmpty(cut) && kbText != null)
+                            kbText.ClipboardText = cut;
+                        return;
+                    }
+                    if ((ctrlText && key == Key.V) || (shiftText && key == Key.Insert))
+                    {
+                        var clip = kbText?.ClipboardText;
+                        if (!string.IsNullOrEmpty(clip))
+                            options.Hud.Chat.InsertText(clip);
+                        return;
                     }
                 }
 
@@ -208,9 +206,10 @@ namespace Mag_ACClient.Render
                 var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                 var altHeld = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
                 var ctrlHeld = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
-                if (altHeld && key >= Key.Number0 && key <= Key.Number4)
+                // Retail gmDefaultMap Map 0x10000009: Alt+1..4 toggles Floating Chat Windows 1..4.
+                if (altHeld && key >= Key.Number1 && key <= Key.Number4)
                 {
-                    options.Hud.Chat.SelectTab((int)(key - Key.Number0));
+                    options.Hud.ToggleFloatingChatWindow((int)(key - Key.Number0));
                     return;
                 }
                 if (!altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
@@ -327,10 +326,29 @@ namespace Mag_ACClient.Render
                     return;
                 }
                 var combatMode = options.Hud?.CurrentCombatMode ?? CombatMode.NonCombat;
+                if (ctrlHeldCombat && !inPortalSpace && combatMode == CombatMode.Magic)
+                {
+                    // Retail ID_InputMap_MagicCombat (0x10000005): Ctrl+Insert/PgUp/Delete/PgDn jump to First/Last spell tab or spell.
+                    switch (key)
+                    {
+                        case Key.Insert:
+                            options.Hud?.SelectFirstSpellBarTab();
+                            return;
+                        case Key.PageUp:
+                            options.Hud?.SelectLastSpellBarTab();
+                            return;
+                        case Key.Delete:
+                            options.Hud?.SelectFirstSpellBarSelection();
+                            return;
+                        case Key.PageDown:
+                            options.Hud?.SelectLastSpellBarSelection();
+                            return;
+                    }
+                }
                 var keyName = FormatBindKeyName(key);
                 if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
                 {
-                    if (DispatchKeyboardAction(boundAction, pressed: true, combatMode, shiftHeldCombat))
+                    if (DispatchKeyboardAction(boundAction, pressed: true, combatMode, ctrlHeldCombat))
                         return;
                 }
                 if (ctrlHeldCombat || altHeldCombat)
@@ -341,12 +359,7 @@ namespace Mag_ACClient.Render
                         if (!inPortalSpace)
                         {
                             if (combatMode == CombatMode.Magic)
-                            {
-                                if (shiftHeldCombat)
-                                    options.Hud?.SelectLastSpellBarTab();
-                                else
-                                    options.Hud?.StepSpellBarTab(1);
-                            }
+                                options.Hud?.StepSpellBarTab(1);
                             else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(1);
                         }
@@ -355,12 +368,7 @@ namespace Mag_ACClient.Render
                         if (!inPortalSpace)
                         {
                             if (combatMode == CombatMode.Magic)
-                            {
-                                if (shiftHeldCombat)
-                                    options.Hud?.SelectFirstSpellBarTab();
-                                else
-                                    options.Hud?.StepSpellBarTab(-1);
-                            }
+                                options.Hud?.StepSpellBarTab(-1);
                             else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
                                 options.Hud?.StepDesiredAttackPower(-1);
                         }
@@ -441,7 +449,6 @@ namespace Mag_ACClient.Render
                                     followCamera.ToggleLookDown();
                                     break;
                                 case Key.KeypadEnter:
-                                case Key.KeypadMultiply:
                                     followCamera.ToggleMapMode();
                                     break;
                             }
@@ -485,7 +492,7 @@ namespace Mag_ACClient.Render
             }
         }
 
-        private bool DispatchKeyboardAction(string actionKey, bool pressed, CombatMode combatMode, bool shiftHeld)
+        private bool DispatchKeyboardAction(string actionKey, bool pressed, CombatMode combatMode, bool ctrlHeld)
         {
             if (!pressed)
             {
@@ -516,7 +523,7 @@ namespace Mag_ACClient.Render
                     {
                         if (combatMode == CombatMode.Magic)
                         {
-                            if (shiftHeld)
+                            if (ctrlHeld)
                                 options.Hud?.SelectLastSpellBarSelection();
                             else
                                 options.Hud?.StepSpellBarSelection(1);
@@ -539,7 +546,7 @@ namespace Mag_ACClient.Render
                     {
                         if (combatMode == CombatMode.Magic)
                         {
-                            if (shiftHeld)
+                            if (ctrlHeld)
                                 options.Hud?.SelectFirstSpellBarSelection();
                             else
                                 options.Hud?.StepSpellBarSelection(-1);
@@ -553,6 +560,12 @@ namespace Mag_ACClient.Render
                         toggleAutoRunPending = true;
                     else
                         autoRun = !autoRun;
+                    return true;
+                case "MovementStop":
+                    if (options.OnHostPlayerInput != null)
+                        stopMovementPending = true;
+                    else
+                        autoRun = false;
                     return true;
                 case "CameraFirstPerson":
                     if (followCamera != null)
@@ -631,8 +644,17 @@ namespace Mag_ACClient.Render
                 case "ToggleCharacter":
                     ToggleDockTab(HudPanelTab.Paperdoll);
                     return true;
+                case "ToggleAttributes":
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Paperdoll, HudController.CharAttrPageId);
+                    return true;
+                case "ToggleSkills":
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Paperdoll, HudController.CharSkillPageId);
+                    return true;
                 case "ToggleSpellbook":
-                    ToggleDockTab(HudPanelTab.Spellbook);
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellbookPageContentId);
+                    return true;
+                case "ToggleComponents":
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellComponentsPageId);
                     return true;
                 case "ToggleMap":
                     ToggleDockTab(HudPanelTab.Map);
@@ -642,6 +664,12 @@ namespace Mag_ACClient.Render
                     return true;
                 case "ToggleSocial":
                     ToggleDockTab(HudPanelTab.Social);
+                    return true;
+                case "ToggleAllegiance":
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Social, HudController.SocialAllegiancePageId);
+                    return true;
+                case "ToggleFellowship":
+                    options.Hud?.TogglePanelSubPage(HudPanelTab.Social, HudController.SocialFellowshipPageId);
                     return true;
                 case "ToggleOptions":
                     ToggleDockTab(HudPanelTab.Options);
@@ -663,8 +691,23 @@ namespace Mag_ACClient.Render
                 case "EmoteLaugh":
                     options.OnBoundEmote?.Invoke("laugh");
                     return true;
+                case "EmoteCry":
+                    options.OnBoundEmote?.Invoke("cry");
+                    return true;
                 case "EmoteSit":
                     options.OnBoundEmote?.Invoke("sit");
+                    return true;
+                case "EmoteCrouch":
+                    options.OnBoundEmote?.Invoke("crouch");
+                    return true;
+                case "EmoteSleep":
+                    options.OnBoundEmote?.Invoke("sleep");
+                    return true;
+                case "EmoteReady":
+                    options.OnBoundEmote?.Invoke("ready");
+                    return true;
+                case "EmotePoint":
+                    options.OnBoundEmote?.Invoke("point");
                     return true;
                 case "EmoteSalute":
                     options.OnBoundEmote?.Invoke("salute");
@@ -901,9 +944,9 @@ namespace Mag_ACClient.Render
                 followCamera.AdjustPitch(-1.2f * camRate);
             if (IsActionHeld(keyboard, "CameraDown", Key.Keypad2))
                 followCamera.AdjustPitch(1.2f * camRate);
-            if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadSubtract))
+            if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadAdd))
                 followCamera.ZoomStep(6f * camRate);
-            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadAdd))
+            if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadSubtract))
                 followCamera.ZoomStep(-6f * camRate);
         }
 

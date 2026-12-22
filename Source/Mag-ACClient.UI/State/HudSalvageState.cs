@@ -73,10 +73,6 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        public string FormatHeaderText() => Items.Count == 0
-            ? "Drag items into the window to salvage."
-            : $"Ready to salvage {Items.Count} {(Items.Count == 1 ? "item" : "items")}. Right-click an item to remove it.";
-
         /// <summary>
         /// Formats retail chat lines for a GameEventSalvageOperationsResult (0x02B4).
         /// </summary>

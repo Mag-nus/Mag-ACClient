@@ -272,6 +272,7 @@ void main()
         private bool autoRun;
         private bool offlineWasGrounded = true;
         private bool toggleAutoRunPending;
+        private bool stopMovementPending;
         private bool cancelJumpPending;
         private bool wasJumpHeld;
         private double jumpChargeStartTime;
@@ -1120,6 +1121,7 @@ void main()
             objectLayer?.ClearCharacterPreview();
             autoRun = false;
             toggleAutoRunPending = false;
+            stopMovementPending = false;
             cancelJumpPending = false;
             mouseTurnSpeed = 0f;
             leftMouseDown = false;

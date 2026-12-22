@@ -333,7 +333,6 @@ namespace Mag_ACClient.UI
         private const uint SalvageItemsListId = 0x10000074u;
         private const uint SalvageScrollId = 0x10000075u;
         private const uint SalvageButtonId = 0x10000076u;
-        private const uint SalvageWarningTextId = 0x10000077u;
         private const uint SalvageCloseBtnId = 0x10000078u;
         private const uint SlumlordPageId = 0x10000060u;
         private const uint SlumlordRootId = 0x1000008Cu;
@@ -370,7 +369,12 @@ namespace Mag_ACClient.UI
         private const uint BarberOption3Id = 0x100005CBu;
         private const uint BarberSpinLeftId = 0x1000030Au;
         private const uint BarberSpinRightId = 0x1000030Bu;
+        private const uint BarberShadeDiscId = 0x1000030Eu;
         private const uint BarberShadeScrollId = 0x10000321u;
+        private const uint BarberShadeDiscImg = 0x06004D45u;
+        private const uint BarberGradPlugImg = 0x06005DA6u;
+        private const uint BarberSwatchOrbImg = 0x06004D46u;
+        private const uint BarberSwatchEmptyImg = 0x06005DA5u;
         private static readonly uint[] BarberColorSpotIds =
         {
             0x1000030Fu, 0x10000310u, 0x10000311u, 0x10000312u, 0x10000313u,
@@ -394,8 +398,8 @@ namespace Mag_ACClient.UI
         private const uint PanelsOptionsSlotId = 0x1000018Du;
         private const uint PanelsCharSlotId = 0x1000018Eu;
         private const uint PanelsCharInfoSlotId = 0x10000183u;
-        private const uint CharAttrPageId = 0x1000022Bu;
-        private const uint CharSkillPageId = 0x1000022Cu;
+        public const uint CharAttrPageId = 0x1000022Bu;
+        public const uint CharSkillPageId = 0x1000022Cu;
         private const uint CharTitlePageId = 0x10000539u;
         private const uint CharHeaderNameId = 0x10000231u;
         private const uint CharHeaderTitleId = 0x10000232u;
@@ -432,8 +436,8 @@ namespace Mag_ACClient.UI
         private const uint PanelsJournalSlotId = 0x10000559u;
         private const uint PanelsSocialSlotId = 0x1000018Fu;
         private const uint SocialCloseBtnId = 0x10000290u;
-        private const uint SocialAllegiancePageId = 0x10000291u;
-        private const uint SocialFellowshipPageId = 0x10000292u;
+        public const uint SocialAllegiancePageId = 0x10000291u;
+        public const uint SocialFellowshipPageId = 0x10000292u;
         private const uint SocialFriendsPageId = 0x10000513u;
         private const uint SocialSquelchPageId = 0x1000054Au;
         private const uint AllegPlayerNameId = 0x10000251u;
@@ -575,7 +579,8 @@ namespace Mag_ACClient.UI
             (0x100004A4u, 0x100004A5u)
         };
         private const uint PanelsMagicSlotId = 0x10000190u;
-        private const uint SpellbookPageContentId = 0x100002ACu;
+        public const uint SpellbookPageContentId = 0x100002ACu;
+        public const uint SpellComponentsPageId = 0x100002ADu;
         private const uint InventoryTitleId = 0x100001D3u;
         private const uint InventoryContentsTitleId = 0x100001C5u;
         private const uint InventoryItemGridId = 0x100001C6u;
@@ -1087,7 +1092,6 @@ namespace Mag_ACClient.UI
         private UiElement salvageItemsListEl;
         private UiElement salvageScrollEl;
         private UiElement salvageBtnEl;
-        private UiElement salvageWarningTextEl;
         private UiElement housePageEl;
         private UiElement houseTextListEl;
         private int houseScrollOffset;
@@ -1268,6 +1272,7 @@ namespace Mag_ACClient.UI
         public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || ComponentKeepFocused || SocialInputFocused || JournalInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public bool HasActiveConfirmation => confirmationQueue.Count > 0;
+        public string ActiveConfirmationText => confirmationQueue.Count > 0 ? confirmationQueue[0].Text : null;
         public float? LinkRoundTripMs { get; set; }
         public float LinkPacketLossPercent { get; set; }
         public long LinkDatagramsSent { get; set; }
@@ -2607,6 +2612,9 @@ namespace Mag_ACClient.UI
         private HudPanelTab? previouslyShownPanelTab;
         private int lastActiveEnvPanel;
 
+        private readonly Dictionary<uint, Action<uint>> panelSubTabSelectors = new Dictionary<uint, Action<uint>>();
+        private readonly Dictionary<uint, uint> activeSubPageByPanel = new Dictionary<uint, uint>();
+
         private void RequestLogoffWithConfirmation()
         {
             var prompt = UiElement.ResolveStringTableText(
@@ -2618,6 +2626,40 @@ namespace Mag_ACClient.UI
                 if (accepted)
                     LeaveWorldRequested?.Invoke();
             });
+        }
+
+        private void RequestQuitWithConfirmation()
+        {
+            var prompt = UiElement.ResolveStringTableText(
+                0x23000001u,
+                0x09CF778Du,
+                "This will exit your character from the game world and close the application.\n\nAre you sure?");
+            ShowLocalConfirmation(prompt, accepted =>
+            {
+                if (accepted)
+                    QuitGameRequested?.Invoke();
+            });
+        }
+
+        public void TogglePanelSubPage(HudPanelTab tab, uint subPageId)
+        {
+            var slotId = tab switch
+            {
+                HudPanelTab.Paperdoll => PanelsCharSlotId,
+                HudPanelTab.Social => PanelsSocialSlotId,
+                HudPanelTab.Spellbook => PanelsMagicSlotId,
+                HudPanelTab.Options => PanelsOptionsSlotId,
+                _ => 0u
+            };
+            if (ShowPanelsDock && ActiveTab == tab && (slotId == 0 || (activeSubPageByPanel.TryGetValue(slotId, out var cur) && cur == subPageId)))
+            {
+                ShowPanelsDock = false;
+                return;
+            }
+            ShowPanelsDock = true;
+            SelectTab(tab);
+            if (slotId != 0 && panelSubTabSelectors.TryGetValue(slotId, out var selector))
+                selector(subPageId);
         }
 
         private static bool IsTransientDockTab(HudPanelTab tab) =>
@@ -2797,17 +2839,24 @@ namespace Mag_ACClient.UI
                     pairs[i].Page.Visible = i == activeIdx;
                     SyncButtonSelected(pairs[i].Tab, i == activeIdx);
                 }
-                if (page.ElementId == PanelsOptionsSlotId && activeIdx >= 0 && activeIdx < pairs.Count)
-                    activeOptionsSubPageId = pairs[activeIdx].Page.ElementId;
+                if (activeIdx >= 0 && activeIdx < pairs.Count)
+                {
+                    var activeId = pairs[activeIdx].Page.ElementId;
+                    activeSubPageByPanel[page.ElementId] = activeId;
+                    if (page.ElementId == PanelsOptionsSlotId)
+                        activeOptionsSubPageId = activeId;
+                }
             }
 
+            Action<uint> selectSubPage = targetPageId =>
+            {
+                var idx = pairs.FindIndex(p => p.Page.ElementId == targetPageId);
+                if (idx >= 0)
+                    ShowSubTab(idx);
+            };
+            panelSubTabSelectors[page.ElementId] = selectSubPage;
             if (page.ElementId == PanelsOptionsSlotId)
-                optionsSubTabSelector = targetPageId =>
-                {
-                    var idx = pairs.FindIndex(p => p.Page.ElementId == targetPageId);
-                    if (idx >= 0)
-                        ShowSubTab(idx);
-                };
+                optionsSubTabSelector = selectSubPage;
 
             var initialIdx = pairs.FindIndex(p => p.DefaultOpen);
             ShowSubTab(initialIdx >= 0 ? initialIdx : 0);

@@ -480,9 +480,10 @@ namespace Mag_ACClient.UI
 
             return new List<HudKeyBindingEntry>
             {
-                // 0: Movement
+                // 0: Movement (deliberate deviation: S = MoveBackward and X = MovementStop; see docs/INTENDED-DEVIATIONS.md)
                 Make(0, "MoveForward", "Move Forward", "W", "Up"),
-                Make(0, "MoveBackward", "Move Backward", "S", "Down", "X"),
+                Make(0, "MoveBackward", "Move Backward", "S", "Down"),
+                Make(0, "MovementStop", "Stop Movement", "X"),
                 Make(0, "TurnLeft", "Turn Left", "A", "Left"),
                 Make(0, "TurnRight", "Turn Right", "D", "Right"),
                 Make(0, "SidestepLeft", "Sidestep Left", "Z"),
@@ -490,9 +491,9 @@ namespace Mag_ACClient.UI
                 Make(0, "Jump", "Jump", "Space"),
                 Make(0, "ToggleRun", "Walk / Run", "Shift"),
                 Make(0, "AutoRun", "Auto-Run", "Q", "NumLock"),
-                // 1: Camera
-                Make(1, "CameraZoomIn", "Zoom In", "NumAdd"),
-                Make(1, "CameraZoomOut", "Zoom Out", "NumSubtract"),
+                // 1: Camera (retail DefaultMap 0x14000002: NUMPADMINUS = CameraMoveToward, NUMPADPLUS = CameraMoveAway)
+                Make(1, "CameraZoomIn", "Zoom In", "NumSubtract"),
+                Make(1, "CameraZoomOut", "Zoom Out", "NumAdd"),
                 Make(1, "CameraUp", "Tilt Camera Up", "Num8"),
                 Make(1, "CameraDown", "Tilt Camera Down", "Num2"),
                 Make(1, "CameraLeft", "Rotate Camera Left", "Num4"),
@@ -500,7 +501,7 @@ namespace Mag_ACClient.UI
                 Make(1, "CameraFirstPerson", "First-Person View", "V", "NumDecimal"),
                 Make(1, "CameraCenter", "Reset Camera", "Num0"),
                 Make(1, "CameraLookDown", "Look Down", "Num5"),
-                Make(1, "CameraMapMode", "Overhead View", "NumEnter", "NumMultiply"),
+                Make(1, "CameraMapMode", "Overhead View", "NumEnter"),
                 // 2: Combat
                 Make(2, "ToggleCombat", "Toggle Combat Mode", "`"),
                 Make(2, "AttackHigh", "High Attack", "PageDown"),
@@ -510,29 +511,39 @@ namespace Mag_ACClient.UI
                 Make(2, "ClosestEnemy", "Select Closest Enemy", "Backspace"),
                 Make(2, "SelectLastAttacker", "Select Last Attacker", "Home"),
                 Make(2, "SelectClosestCorpse", "Select Closest Corpse", ""),
-                Make(2, "SelectNextFellow", "Select Next Fellow", ""),
-                Make(2, "SelectPrevFellow", "Select Previous Fellow", ""),
-                // 3: UI
-                Make(3, "ToggleInventory", "Inventory Panel", "F12"),
-                Make(3, "ToggleCharacter", "Character Panel", "F2"),
+                Make(2, "SelectNextFellow", "Select Next Fellow", "M"),
+                Make(2, "SelectPrevFellow", "Select Previous Fellow", "N"),
+                // 3: UI (retail gmDefaultMap 0x14000000 Map 0x10000009)
+                Make(3, "ToggleAllegiance", "Allegiance Panel", "F3"),
+                Make(3, "ToggleFellowship", "Fellowship Panel", "F4"),
                 Make(3, "ToggleSpellbook", "Spellbook Panel", "F5"),
-                Make(3, "ToggleMap", "World Map Panel", "F10"),
+                Make(3, "ToggleComponents", "Spell Components Panel", "F6"),
                 Make(3, "ToggleQuest", "Quest / Journal Panel", "F7"),
-                Make(3, "ToggleSocial", "Social Panel", "F6"),
+                Make(3, "ToggleAttributes", "Attributes Panel", "F8"),
+                Make(3, "ToggleSkills", "Skills Panel", "F9"),
+                Make(3, "ToggleMap", "World Map Panel", "F10"),
                 Make(3, "ToggleOptions", "Options Panel", "F11"),
+                Make(3, "ToggleInventory", "Inventory Panel", "F12"),
+                Make(3, "ToggleCharacter", "Character Panel", ""),
+                Make(3, "ToggleSocial", "Social Panel", ""),
                 Make(3, "Examine", "Examine Selection", "E"),
-                Make(3, "Screenshot", "Take Screenshot", "PrintScreen"),
+                Make(3, "Screenshot", "Take Screenshot", "NumMultiply", "PrintScreen"),
                 // 4: Character
-                Make(4, "UseSelection", "Use Selected Item", "R", "U"),
+                Make(4, "UseSelection", "Use Selected Item", "R"),
                 Make(4, "PickupSelection", "Put in Backpack", "F"),
                 Make(4, "CastSpell", "Cast Selected Spell", ""),
-                Make(4, "TargetSelf", "Select Self", "F1"),
-                // 5: Emotes
-                Make(5, "EmoteWave", "Wave", ""),
+                Make(4, "TargetSelf", "Select Self", ""),
+                // 5: Emotes & Postures (retail gmDefaultMap Map 0x00000004 & 0x10000006)
+                Make(5, "EmoteWave", "Wave", "J"),
                 Make(5, "EmoteBow", "Bow", ""),
-                Make(5, "EmoteCheer", "Cheer", ""),
-                Make(5, "EmoteLaugh", "Laugh", ""),
-                Make(5, "EmoteSit", "Sit", ""),
+                Make(5, "EmoteCheer", "Cheer", "O"),
+                Make(5, "EmoteLaugh", "Laugh", "I"),
+                Make(5, "EmoteCry", "Cry", "U"),
+                Make(5, "EmoteSit", "Sit", "G"),
+                Make(5, "EmoteCrouch", "Crouch", "H"),
+                Make(5, "EmoteSleep", "Sleep", "B"),
+                Make(5, "EmoteReady", "Ready", "Y"),
+                Make(5, "EmotePoint", "Point", "K"),
                 Make(5, "EmoteSalute", "Salute", "")
             };
         }

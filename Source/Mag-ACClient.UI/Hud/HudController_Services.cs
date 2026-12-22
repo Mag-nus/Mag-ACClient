@@ -59,7 +59,6 @@ namespace Mag_ACClient.UI
             salvageItemsListEl = page.FindById(SalvageItemsListId);
             salvageScrollEl = page.FindById(SalvageScrollId);
             salvageBtnEl = page.FindById(SalvageButtonId);
-            salvageWarningTextEl = page.FindById(SalvageWarningTextId);
             var closeBtn = page.FindById(SalvageCloseBtnId);
 
             if (salvageItemsListEl != null)
@@ -101,9 +100,6 @@ namespace Mag_ACClient.UI
 
         private void SyncSalvageElements()
         {
-            if (salvageWarningTextEl != null)
-                salvageWarningTextEl.Text = Salvage.FormatHeaderText();
-
             if (salvageBtnEl != null)
             {
                 salvageBtnEl.Enabled = Salvage.CanSalvage;
@@ -130,7 +126,7 @@ namespace Mag_ACClient.UI
                             tooltip: item.Name);
                     }
                     else
-                        UiElement.SetItemSlotContent(slot, 0);
+                        UiElement.ResetItemSlotEmpty(slot);
                 }
             }
         }
@@ -348,7 +344,7 @@ namespace Mag_ACClient.UI
                     UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), stackCount: item.StackCount, tooltip: item.Name);
                 }
                 else
-                    UiElement.SetItemSlotContent(slot, 0);
+                    UiElement.ResetItemSlotEmpty(slot);
             }
         }
 
@@ -376,10 +372,19 @@ namespace Mag_ACClient.UI
                 if (category == HudBarberState.CategorySkin)
                 {
                     barberSkinDefaultY = spinner.AuthoredY;
+                    // Retail gmBarberUI keeps Skin spinner arrows visible in their dimmed disabled state (0x1000030A/0x1000030B).
                     if (left != null)
-                        left.Visible = false;
+                    {
+                        left.Enabled = false;
+                        if (left.HasState(UiElement.StateDisabled))
+                            left.SetState(UiElement.StateDisabled);
+                    }
                     if (right != null)
-                        right.Visible = false;
+                    {
+                        right.Enabled = false;
+                        if (right.HasState(UiElement.StateDisabled))
+                            right.SetState(UiElement.StateDisabled);
+                    }
                 }
                 else
                 {
@@ -393,6 +398,25 @@ namespace Mag_ACClient.UI
             barberColorWheelEl = modal.FindById(BarberColorWheelId);
             if (barberColorWheelEl != null)
             {
+                var shadeDisc = barberColorWheelEl.FindById(BarberShadeDiscId);
+                if (shadeDisc != null)
+                {
+                    shadeDisc.ImageTextureId = 0;
+                    shadeDisc.CustomDraw = (el, list, clip) =>
+                    {
+                        // Retail gmBarberUI::DoGradDisk: Eyes uses unmodified GradientPlug (0x06005DA6); others tint ColorRing (0x06004D45).
+                        if (Barber.ActiveCategory == HudBarberState.CategoryEyes)
+                        {
+                            list.AddImage(BarberGradPlugImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                            return;
+                        }
+                        var activeIdx = Barber.ActiveColorIndex;
+                        var tint = activeIdx >= 0 ? Barber.GetSwatchColor(activeIdx) : UiColor.White;
+                        if (tint.A == 0)
+                            tint = UiColor.White;
+                        list.AddImage(BarberShadeDiscImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), tint, clip);
+                    };
+                }
                 for (var i = 0; i < BarberColorSpotIds.Length; i++)
                 {
                     var spotIdx = i;
@@ -400,18 +424,20 @@ namespace Mag_ACClient.UI
                     barberColorSpots[i] = spot;
                     if (spot != null)
                     {
+                        spot.ImageTextureId = 0;
                         spot.Clicked = _ => Barber.SelectColorSpot(spotIdx);
                         spot.CustomDraw = (el, list, clip) =>
                         {
                             if (el.Bounds.Width < 10 || el.Bounds.Height < 10)
                                 return;
-                            var color = Barber.GetSwatchColor(spotIdx);
+                            // Retail gmBarberUI::DoColorSpots: unused slots draw ColorEmpty (0x06005DA5); active slots draw ColorBullet (0x06004D46) replacing black with swatch color.
+                            var color = spotIdx < Barber.ActiveColorCount ? Barber.GetSwatchColor(spotIdx) : UiColor.Transparent;
                             if (color.A == 0)
+                            {
+                                list.AddImage(BarberSwatchEmptyImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                                 return;
-                            var size = Math.Max(6, Math.Min(el.Bounds.Width, el.Bounds.Height) - 16);
-                            var sx = el.Bounds.X + (el.Bounds.Width - size) / 2;
-                            var sy = el.Bounds.Y + (el.Bounds.Height - size) / 2;
-                            list.AddSolid(new UiRect(sx, sy, size, size), color, clip);
+                            }
+                            list.AddImage(BarberSwatchOrbImg, el.Bounds, new Vector4(0f, 0f, 1f, 1f), UiColor.White, clip, replaceBlackColor: color);
                         };
                     }
                     barberColorArrows[i] = barberColorWheelEl.FindById(BarberColorArrowIds[i]);
@@ -496,7 +522,7 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < barberColorSpots.Length; i++)
             {
                 if (barberColorSpots[i] != null)
-                    barberColorSpots[i].Visible = i < activeColorCount;
+                    barberColorSpots[i].Visible = true;
                 if (barberColorArrows[i] != null)
                     barberColorArrows[i].Visible = i < activeColorCount && i == activeColorIdx;
             }

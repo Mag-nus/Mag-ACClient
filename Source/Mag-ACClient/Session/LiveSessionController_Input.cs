@@ -104,6 +104,8 @@ namespace Mag_ACClient
 
             if (input.ToggleAutoRunPressed)
                 client.Motion.SetKey(MotionCommand.AutoRun, true);
+            if (input.StopMovementPressed)
+                client.Motion.SetKey(MotionCommand.Ready, true);
 
             var run = client.Character.HasOption(CharacterOptions1.ToggleRun) ^ input.HoldRun;
             var mouseTurnCmd = input.MouseLookActive && MathF.Abs(input.MouseTurnSpeed) >= 0.02f
