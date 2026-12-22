@@ -408,7 +408,7 @@ namespace Mag_ACClient.UI
         {
             var sheet = CharacterSheet;
             if (charCurrentTitleEl != null)
-                charCurrentTitleEl.Text = string.IsNullOrWhiteSpace(sheet.DisplayTitleName) ? "(None)" : sheet.DisplayTitleName;
+                charCurrentTitleEl.Text = string.IsNullOrWhiteSpace(sheet.DisplayTitleName) ? "Unknown" : sheet.DisplayTitleName;
 
             if (charSetTitleBtn != null)
             {

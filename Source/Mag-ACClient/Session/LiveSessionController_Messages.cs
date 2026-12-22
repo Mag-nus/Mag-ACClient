@@ -472,7 +472,7 @@ namespace Mag_ACClient
                                     && client.Social.TryGetAllegianceMemberName(allegLogin.PlayerId, out var memberName))
                                 {
                                     var statusLine = allegLogin.IsLoggedIn ? $"{memberName} is logged in." : $"{memberName} has logged out.";
-                                    hud?.AddChatMessage(statusLine, ChatManager.GetChannelColor(ChatMessageType.Allegiance), ChatMessageType.Allegiance);
+                                    hud?.AddChatMessage(statusLine, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 }
                                 break;
                             case GameEventType.AllegianceInfoResponse:
@@ -498,7 +498,7 @@ namespace Mag_ACClient
                             case GameEventType.FellowshipDisband:
                                 wasInFellowship = false;
                                 knownFellowNames.Clear();
-                                hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                                hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 break;
                             case GameEventType.PingResponse:
                                 if (lastPingRequestTime >= 0.0)
@@ -618,7 +618,7 @@ namespace Mag_ACClient
                 if (tableId == 0 && bridge.TryGetVisual(objectId, out var visual))
                     tableId = visual.SoundTableId;
                 if (objectId != client.Objects.PlayerId && obj.Position.IsInWorld)
-                    pos = KnownObjectBridge.ToWorldOrigin(obj.Position);
+                    pos = ResolveObjectOrigin(obj);
             }
             if (tableId == 0)
                 return;
@@ -939,7 +939,7 @@ namespace Mag_ACClient
                 var msg = full.LeaderId == selfId
                     ? $"You have created the fellowship of {full.Name}."
                     : $"You have joined the fellowship of {full.Name}.";
-                hud?.AddChatMessage(msg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                hud?.AddChatMessage(msg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             }
         }
 
@@ -952,7 +952,7 @@ namespace Mag_ACClient
                 knownFellowNames[id] = name;
 
             if (isNew && upd.UpdateType == FellowUpdateType.Full && id != (client?.Objects.PlayerId ?? 0u) && !string.IsNullOrEmpty(name))
-                hud?.AddChatMessage($"{name} has joined your fellowship.", ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                hud?.AddChatMessage($"{name} has joined your fellowship.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
         }
 
         private void HandleFellowshipLeaveChat(uint playerId, bool dismissed)
@@ -966,14 +966,14 @@ namespace Mag_ACClient
                 wasInFellowship = false;
                 knownFellowNames.Clear();
                 var selfMsg = dismissed ? "You have been dismissed from your fellowship." : "You have left your fellowship.";
-                hud?.AddChatMessage(selfMsg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                hud?.AddChatMessage(selfMsg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                 return;
             }
 
             if (!string.IsNullOrEmpty(name))
             {
                 var otherMsg = dismissed ? $"{name} has been dismissed from your fellowship." : $"{name} has left your fellowship.";
-                hud?.AddChatMessage(otherMsg, ChatManager.GetChannelColor(ChatMessageType.Fellowship), ChatMessageType.Fellowship);
+                hud?.AddChatMessage(otherMsg, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             }
         }
 

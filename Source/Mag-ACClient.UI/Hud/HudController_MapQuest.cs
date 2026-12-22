@@ -778,72 +778,73 @@ namespace Mag_ACClient.UI
             visibleRadarBlips.Clear();
             var cx = el.Bounds.X + el.Bounds.Width / 2;
             var cy = el.Bounds.Y + el.Bounds.Height / 2;
-            if (RadarBlank)
-                return;
-            var range = MathF.Max(1f, RadarRangeMeters);
-            var radius = MathF.Max(10f, Math.Min(el.Bounds.Width, el.Bounds.Height) * 0.5f - 10f);
-            var scale = radius / range;
-            var maxDistSq = (range - 1f) * (range - 1f);
-
-            for (var i = 0; i < radarBlips.Count; i++)
+            if (!RadarBlank)
             {
-                var blip = radarBlips[i];
-                var distSq = blip.DeltaX * blip.DeltaX + blip.DeltaY * blip.DeltaY;
-                if (distSq >= maxDistSq)
-                    continue;
+                var range = MathF.Max(1f, RadarRangeMeters);
+                var radius = MathF.Max(10f, Math.Min(el.Bounds.Width, el.Bounds.Height) * 0.5f - 10f);
+                var scale = radius / range;
+                var maxDistSq = (range - 1f) * (range - 1f);
 
-                var sx = cx + (int)MathF.Round(blip.DeltaX * scale);
-                var sy = cy - (int)MathF.Round(blip.DeltaY * scale);
-                var col = MathF.Abs(blip.DeltaZ) >= 5f
-                    ? new UiColor((byte)(blip.Color.R * 65 / 100), (byte)(blip.Color.G * 65 / 100), (byte)(blip.Color.B * 65 / 100), blip.Color.A)
-                    : blip.Color;
-
-                switch (blip.Shape)
+                for (var i = 0; i < radarBlips.Count; i++)
                 {
-                    case RadarBlipShape.Point:
-                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                        break;
-                    case RadarBlipShape.Hollow:
-                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 1, sy, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx + 1, sy, 1, 1), col, clip);
-                        break;
-                    case RadarBlipShape.X:
-                        list.AddSolid(new UiRect(sx - 1, sy - 1, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx + 1, sy - 1, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 1, sy + 1, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx + 1, sy + 1, 1, 1), col, clip);
-                        break;
-                    case RadarBlipShape.Triangle:
-                        list.AddSolid(new UiRect(sx, sy - 1, 1, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
-                        break;
-                    case RadarBlipShape.InvertedTriangle:
-                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
-                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                        break;
-                    default:
-                        list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
-                        list.AddSolid(new UiRect(sx, sy - 1, 1, 3), col, clip);
-                        break;
-                }
+                    var blip = radarBlips[i];
+                    var distSq = blip.DeltaX * blip.DeltaX + blip.DeltaY * blip.DeltaY;
+                    if (distSq >= maxDistSq)
+                        continue;
 
-                if (blip.Selected)
-                {
-                    // Retail gmRadarUI draws a 7x7 open square (5px edges at +/-3) in the blip's own color.
-                    list.AddSolid(new UiRect(sx - 2, sy - 3, 5, 1), col, clip);
-                    list.AddSolid(new UiRect(sx - 2, sy + 3, 5, 1), col, clip);
-                    list.AddSolid(new UiRect(sx - 3, sy - 2, 1, 5), col, clip);
-                    list.AddSolid(new UiRect(sx + 3, sy - 2, 1, 5), col, clip);
-                }
+                    var sx = cx + (int)MathF.Round(blip.DeltaX * scale);
+                    var sy = cy - (int)MathF.Round(blip.DeltaY * scale);
+                    var col = MathF.Abs(blip.DeltaZ) >= 5f
+                        ? new UiColor((byte)(blip.Color.R * 65 / 100), (byte)(blip.Color.G * 65 / 100), (byte)(blip.Color.B * 65 / 100), blip.Color.A)
+                        : blip.Color;
 
-                if (blip.ObjectId != 0)
-                    visibleRadarBlips.Add((sx, sy, blip.ObjectId, blip.Name ?? string.Empty));
+                    switch (blip.Shape)
+                    {
+                        case RadarBlipShape.Point:
+                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                            break;
+                        case RadarBlipShape.Hollow:
+                            list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                            list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
+                            list.AddSolid(new UiRect(sx - 1, sy, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx + 1, sy, 1, 1), col, clip);
+                            break;
+                        case RadarBlipShape.X:
+                            list.AddSolid(new UiRect(sx - 1, sy - 1, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx + 1, sy - 1, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx - 1, sy + 1, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx + 1, sy + 1, 1, 1), col, clip);
+                            break;
+                        case RadarBlipShape.Triangle:
+                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                            list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
+                            break;
+                        case RadarBlipShape.InvertedTriangle:
+                            list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                            break;
+                        default:
+                            list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
+                            list.AddSolid(new UiRect(sx, sy - 1, 1, 3), col, clip);
+                            break;
+                    }
+
+                    if (blip.Selected)
+                    {
+                        // Retail gmRadarUI draws a 7x7 open square (5px edges at +/-3) in the blip's own color.
+                        list.AddSolid(new UiRect(sx - 2, sy - 3, 5, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 2, sy + 3, 5, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 3, sy - 2, 1, 5), col, clip);
+                        list.AddSolid(new UiRect(sx + 3, sy - 2, 1, 5), col, clip);
+                    }
+
+                    if (blip.ObjectId != 0)
+                        visibleRadarBlips.Add((sx, sy, blip.ObjectId, blip.Name ?? string.Empty));
+                }
             }
 
-            // Retail gmRadarUI::Draw draws the player 5x5 bright-green '+' on top after all blips.
+            // Retail gmRadarUI::Draw always draws the player 5x5 bright-green '+' on top (even when RadarBlank is set).
             var playerGreen = new UiColor(0, 255, 0, 255);
             list.AddSolid(new UiRect(cx - 2, cy, 5, 1), playerGreen, clip);
             list.AddSolid(new UiRect(cx, cy - 2, 1, 5), playerGreen, clip);

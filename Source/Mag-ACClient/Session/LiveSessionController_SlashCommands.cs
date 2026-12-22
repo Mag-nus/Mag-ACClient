@@ -1567,10 +1567,17 @@ namespace Mag_ACClient
             if (client == null)
                 return true;
 
-            var end = GetEffectiveAttribute(client.Character, PropertyAttribute.Endurance, 10);
-            var vitals = ComputeVitals(client.Character);
+            const string EnduranceHelpText =
+                "The endurance attribute has a number of abilities tied to it.\n" +
+                "First, some combination of strength and endurance (with endurance being more important) now allows one to regenerate hit points at a faster rate the higher one's endurance is.  This bonus is in addition to any regeneration spells one may have placed upon themselves.  This endurance regeneration bonus caps at around 110%.\n" +
+                "Second, the higher a player's Endurance, the less stamina one uses while attacking.  This benefit is tied to Endurance only, and it caps out at around 50% less stamina used per attack.  The minimum stamina used per attack remains one.\n" +
+                "Third, the higher a player's Endurance, the more likely they are not to use a point of stamina to successfully evade a missile or melee attack.  A player is required to have Melee Defense for melee attacks or Missile Defense for missile attacks trained or specialized in order for this specific ability to work.  This benefit is tied to Endurance only, and it caps out at around a 75% chance to avoid losing a point of stamina per successful evasion.\n" +
+                "Fourth, some combination of strength and endurance (the two are roughly of equivalent importance) now allows one to partially resist drain and harm attacks, up to a maximum of roughly 50%.\n" +
+                "Fifth, some combination of strength and endurance (the two are roughly of equivalent importance) now allows one to have a level of \"natural resistances\" to the 7 damage types, the same as a certain level of life protections.  This caps out at a 50% resistance (the equivalent to level 5 life prots) to these damage types.  This resistance is not additive to life protections: higher level life protections will overwrite these natural resistances, although life vulns will take these natural resistances into account, if the player does not have a higher level life protection cast upon him.\n" +
+                "The natural resistances, drain resistances, and regeneration rate info are now visible on the Character Information Panel, in what was once the Burden panel.  This panel now displays the above three Endurance benefits, the burden info, as well as information about your age, birth date, and number of deaths.\n" +
+                "The 5 categories for the endurance benefits are, in order from lowest benefit to highest: Poor, Mediocre, Hardy, Resilient, and Indomitable, with each range of benefits divided up equally amongst the 5 (e.g. Poor describes having anywhere from 1-10% resistance against drain health attacks, etc.).";
             controller.AddChatMessage(
-                $"Endurance: {end} | Health: {vitals.Health}/{vitals.MaxHealth} | Stamina: {vitals.Stamina}/{vitals.MaxStamina}",
+                EnduranceHelpText,
                 ChatManager.GetChannelColor(ChatMessageType.Broadcast),
                 ChatMessageType.Broadcast);
             return true;
@@ -1581,18 +1588,29 @@ namespace Mag_ACClient
             if (client == null || client.Session.State != ClientSessionState.InWorld)
                 return true;
 
-            var sub = parts.Length >= 2 ? parts[1].ToLowerInvariant() : "query";
+            if (parts.Length < 2)
+            {
+                controller.AddChatMessage(
+                    "Please see @help House for more information on how to use this command",
+                    ChatManager.GetChannelColor((ChatMessageType)ChatManager.TransientNoticeChannel),
+                    (ChatMessageType)ChatManager.TransientNoticeChannel);
+                return true;
+            }
+
+            var sub = parts[1].ToLowerInvariant();
             switch (sub)
             {
                 case "query":
                     client.QueryHouse();
                     return true;
                 case "recall":
+                case "re":
                     client.TeleToHouse();
                     return true;
                 case "mansion":
                 case "mansion_recall":
                 case "alleg_recall":
+                case "ma":
                     client.TeleToMansion();
                     return true;
                 case "open":
@@ -1620,9 +1638,11 @@ namespace Mag_ACClient
                     });
                     return true;
                 case "boot_all":
+                case "remove_all":
                     client.BootAllHouseGuests();
                     return true;
                 case "boot":
+                case "remove":
                     if (parts.Length >= 3 && parts[2].Equals("-all", StringComparison.OrdinalIgnoreCase))
                         client.BootAllHouseGuests();
                     else if (parts.Length >= 3)

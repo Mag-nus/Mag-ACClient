@@ -606,6 +606,32 @@ namespace Mag_ACClient.Physics.Tests
             collision.ClearCaches();
         }
 
+        [TestMethod]
+        public void FollowCamera_ManualRotatePitchAndZoom_ExitLookDownAndMapMode()
+        {
+            var cam = new FollowCamera();
+
+            cam.ToggleLookDown();
+            Assert.AreEqual(CameraMode.LookDown, cam.Mode);
+            cam.AdjustYaw(0.1f);
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+
+            cam.ToggleMapMode();
+            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
+            cam.AdjustYaw(-0.1f);
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+
+            cam.ToggleMapMode();
+            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
+            cam.AdjustPitch(0.1f);
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+
+            cam.ToggleMapMode();
+            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
+            cam.ZoomStep(1f);
+            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+        }
+
         private static string FindDatsFolder()
         {
             for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)

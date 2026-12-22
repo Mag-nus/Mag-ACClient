@@ -509,10 +509,26 @@ namespace Mag_ACClient.UI
                 Make(2, "AttackHigh", "High Attack", "PageDown"),
                 Make(2, "AttackMedium", "Medium Attack", "End"),
                 Make(2, "AttackLow", "Low Attack", "Delete"),
-                Make(2, "NextEnemy", "Select Next Enemy", "Tab"),
-                Make(2, "ClosestEnemy", "Select Closest Enemy", "Backspace"),
+                Make(2, "StepPowerUp", "Increase Power / Next Spell Tab", "PageUp"),
+                Make(2, "StepPowerDown", "Decrease Power / Prev Spell Tab", "Insert"),
+                Make(2, "NextEnemy", "Select Next Enemy", "Tab", "Semicolon"),
+                Make(2, "PrevEnemy", "Select Previous Enemy", "L"),
+                Make(2, "ClosestMonster", "Select Closest Monster", "Apostrophe"),
+                Make(2, "ClosestEnemy", "Select Closest Compass Item", "Backspace"),
+                Make(2, "PrevCompassItem", "Select Previous Compass Item", "Minus"),
+                Make(2, "NextCompassItem", "Select Next Compass Item", "Equal"),
+                Make(2, "ClosestItem", "Select Closest Item", "BackSlash"),
+                Make(2, "PrevItem", "Select Previous Item", "LeftBracket"),
+                Make(2, "NextItem", "Select Next Item", "RightBracket"),
+                Make(2, "ClosestPlayer", "Select Closest Player", "Slash"),
+                Make(2, "PrevPlayer", "Select Previous Player", "Comma"),
+                Make(2, "NextPlayer", "Select Next Player", "Period"),
+                Make(2, "PreviousSelection", "Previous Selection", "P"),
                 Make(2, "SelectLastAttacker", "Select Last Attacker", "Home"),
                 Make(2, "SelectClosestCorpse", "Select Closest Corpse", ""),
+                Make(2, "SelectNextCorpse", "Select Next Corpse", ""),
+                Make(2, "UseClosestCorpse", "Use Closest Corpse", ""),
+                Make(2, "UseNextCorpse", "Use Next Corpse", ""),
                 Make(2, "SelectNextFellow", "Select Next Fellow", "M"),
                 Make(2, "SelectPrevFellow", "Select Previous Fellow", "N"),
                 // 3: UI (retail gmDefaultMap 0x14000000 Map 0x10000009)
@@ -528,13 +544,27 @@ namespace Mag_ACClient.UI
                 Make(3, "ToggleInventory", "Inventory Panel", "F12"),
                 Make(3, "ToggleCharacter", "Character Panel", ""),
                 Make(3, "ToggleSocial", "Social Panel", ""),
+                Make(3, "ToggleFloatChat1", "Floating Chat Window 1", "Alt+1"),
+                Make(3, "ToggleFloatChat2", "Floating Chat Window 2", "Alt+2"),
+                Make(3, "ToggleFloatChat3", "Floating Chat Window 3", "Alt+3"),
+                Make(3, "ToggleFloatChat4", "Floating Chat Window 4", "Alt+4"),
                 Make(3, "Examine", "Examine Selection", "E"),
                 Make(3, "Screenshot", "Take Screenshot", "NumMultiply", "PrintScreen"),
                 // 4: Character
                 Make(4, "UseSelection", "Use Selected Item", "R"),
                 Make(4, "PickupSelection", "Put in Backpack", "F"),
+                Make(4, "SplitStack", "Split Selected Stack", "T"),
                 Make(4, "CastSpell", "Cast Selected Spell", ""),
                 Make(4, "TargetSelf", "Select Self", ""),
+                Make(4, "Shortcut1", "Shortcut 1", "1"),
+                Make(4, "Shortcut2", "Shortcut 2", "2"),
+                Make(4, "Shortcut3", "Shortcut 3", "3"),
+                Make(4, "Shortcut4", "Shortcut 4", "4"),
+                Make(4, "Shortcut5", "Shortcut 5", "5"),
+                Make(4, "Shortcut6", "Shortcut 6", "6"),
+                Make(4, "Shortcut7", "Shortcut 7", "7"),
+                Make(4, "Shortcut8", "Shortcut 8", "8"),
+                Make(4, "Shortcut9", "Shortcut 9", "9"),
                 // 5: Emotes & Postures (retail gmDefaultMap Map 0x00000004 & 0x10000006)
                 Make(5, "EmoteWave", "Wave", "J"),
                 Make(5, "EmoteBow", "Bow", ""),
@@ -550,11 +580,21 @@ namespace Mag_ACClient.UI
             };
         }
 
+        public static string NormalizeKeymapFilename(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                return null;
+            var name = Path.GetFileName(raw.Trim());
+            if (string.IsNullOrWhiteSpace(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                return null;
+            if (!name.EndsWith(".keymap", StringComparison.OrdinalIgnoreCase))
+                name += ".keymap";
+            return name;
+        }
+
         public string ResolveKeymapPath(string preferencesDirectory)
         {
-            var fileName = Path.GetFileName(string.IsNullOrWhiteSpace(KeymapFile) ? "ac.keymap" : KeymapFile.Trim());
-            if (string.IsNullOrWhiteSpace(fileName))
-                fileName = "ac.keymap";
+            var fileName = NormalizeKeymapFilename(KeymapFile) ?? "ac.keymap";
             var dir = !string.IsNullOrWhiteSpace(preferencesDirectory) ? preferencesDirectory : ClientPaths.UserDataDirectory;
             return Path.Combine(dir, fileName);
         }
@@ -685,6 +725,53 @@ namespace Mag_ACClient.UI
             }
             AwaitingEntry = null;
             AwaitingSlot = -1;
+        }
+
+        public void ClearEntry(HudKeyBindingEntry entry)
+        {
+            if (entry == null)
+                return;
+            for (var s = 0; s < 3; s++)
+                entry.Binds[s] = string.Empty;
+            if (ReferenceEquals(AwaitingEntry, entry))
+            {
+                AwaitingEntry = null;
+                AwaitingSlot = -1;
+            }
+        }
+
+        public List<(HudKeyBindingEntry Entry, int Slot)> FindConflicts(string keyName, HudKeyBindingEntry excludeEntry, int excludeSlot)
+        {
+            var result = new List<(HudKeyBindingEntry, int)>();
+            if (string.IsNullOrWhiteSpace(keyName))
+                return result;
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                var e = Entries[i];
+                for (var s = 0; s < 3; s++)
+                {
+                    if (ReferenceEquals(e, excludeEntry) && s == excludeSlot)
+                        continue;
+                    if (string.Equals(e.Binds[s], keyName, StringComparison.OrdinalIgnoreCase))
+                        result.Add((e, s));
+                }
+            }
+            return result;
+        }
+
+        public bool SetSavedBind(string actionKey, int slot, string keyName)
+        {
+            if (string.IsNullOrEmpty(actionKey) || slot < 0 || slot >= 3)
+                return false;
+            for (var i = 0; i < Entries.Count; i++)
+            {
+                if (!string.Equals(Entries[i].ActionKey, actionKey, StringComparison.Ordinal))
+                    continue;
+                Entries[i].Binds[slot] = keyName ?? string.Empty;
+                Entries[i].SavedBinds[slot] = keyName ?? string.Empty;
+                return true;
+            }
+            return false;
         }
 
         public List<HudKeyBindingEntry> GetCategoryEntries(int category)

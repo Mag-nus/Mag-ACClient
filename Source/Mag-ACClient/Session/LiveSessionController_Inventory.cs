@@ -97,7 +97,7 @@ namespace Mag_ACClient
                         SlotIndex = (int)sc.Index,
                         SpellId = sc.SpellId,
                         Name = sb.Name ?? $"Spell {sc.SpellId}",
-                        Icon = new ItemIconSpec(sb.Icon)
+                        Icon = new ItemIconSpec(sb.Icon, SpellId: sc.SpellId)
                     });
                 }
             }

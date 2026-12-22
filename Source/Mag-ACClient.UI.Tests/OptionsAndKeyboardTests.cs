@@ -147,15 +147,15 @@ namespace Mag_ACClient.UI.Tests
             hud.KeyboardBindingsSaved = () => kbSaved++;
             hud.Keyboard.AwaitingEntry = hud.Keyboard.Entries[0];
             hud.Keyboard.AwaitingSlot = 2;
-            Assert.IsTrue(hud.HandleKeyboardBindInput("F9"));
-            Assert.AreEqual("F9", hud.Keyboard.Entries[0].Binds[2]);
+            Assert.IsTrue(hud.HandleKeyboardBindInput("F2"));
+            Assert.AreEqual("F2", hud.Keyboard.Entries[0].Binds[2]);
 
             var okBtn = hud.FindElement(0x1000002Cu);
             Assert.IsNotNull(okBtn);
             okBtn.Clicked?.Invoke(okBtn);
             Assert.IsFalse(hud.Keyboard.IsOpen);
             Assert.AreEqual(1, kbSaved);
-            Assert.AreEqual("F9", prefs.GetKeyBinding("MoveForward", 2, ""));
+            Assert.AreEqual("F2", prefs.GetKeyBinding("MoveForward", 2, ""));
 
             // Switch to Character Settings tab, toggle an option, Apply sends bitfields.
             var charTab = hud.FindElement(0x1000020Eu);
@@ -343,6 +343,148 @@ namespace Mag_ACClient.UI.Tests
                     distinct.Add(did);
                 }
             Assert.IsTrue(distinct.Count >= 15, $"Expected distinct font DIDs across 5 faces x 5 sizes, got {distinct.Count}.");
+        }
+
+        [TestMethod]
+        public void HudController_ConfigResolutionChange_Shows15SecondRevertConfirmation()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            var prefs = new ClientPreferencesStore { Resolution = "1280x720" };
+            hud.Options.LoadPreferences(prefs);
+            hud.SelectTab(HudPanelTab.Options);
+
+            var drawList = new UiDrawList();
+            void Sync()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            Sync();
+
+            var applied = 0;
+            hud.ConfigOptionsApplied = () => applied++;
+            var configTab = hud.FindElement(0x10000210u);
+            Assert.IsNotNull(configTab);
+            configTab.Clicked?.Invoke(configTab);
+            Sync();
+
+            hud.Options.PendingPreferences.Resolution = "1920x1080";
+            hud.Options.ConfigDirty = true;
+            var applyBtn = hud.FindElement(0x10000213u)?.FindById(0x100001FCu);
+            Assert.IsNotNull(applyBtn);
+            applyBtn.Clicked?.Invoke(applyBtn);
+
+            Assert.AreEqual(1, applied);
+            Assert.AreEqual("1920x1080", prefs.Resolution);
+            Assert.IsTrue(hud.HasActiveConfirmation, "Resolution change must prompt with a 15-second confirmation.");
+
+            // Letting 16 seconds elapse auto-cancels and reverts to previous resolution.
+            hud.Update(16.0);
+            Assert.IsFalse(hud.HasActiveConfirmation);
+            Assert.AreEqual("1280x720", prefs.Resolution);
+            Assert.AreEqual(2, applied);
+        }
+
+        [TestMethod]
+        public void HudController_KeyboardModal_ConflictPromptNonBindableAndClear()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            hud.SetKeyboardModalOpen(true);
+            var moveForward = hud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward");
+            var toggleSkills = hud.Keyboard.Entries.Find(e => e.ActionKey == "ToggleSkills");
+            Assert.IsNotNull(moveForward);
+            Assert.IsNotNull(toggleSkills);
+            Assert.AreEqual("F9", toggleSkills.Binds[0]);
+
+            // Binding a reserved non-bindable key shows a notice and leaves slot unchanged.
+            hud.Keyboard.AwaitingEntry = moveForward;
+            hud.Keyboard.AwaitingSlot = 2;
+            Assert.IsTrue(hud.HandleKeyboardBindInput("Enter"));
+            Assert.AreEqual(string.Empty, moveForward.Binds[2]);
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.HandleChar('\r');
+            Assert.IsFalse(hud.HasActiveConfirmation);
+
+            // Binding a key already used by ToggleSkills triggers conflict confirmation.
+            hud.Keyboard.AwaitingEntry = moveForward;
+            hud.Keyboard.AwaitingSlot = 2;
+            Assert.IsTrue(hud.HandleKeyboardBindInput("F9"));
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            Assert.AreEqual(string.Empty, moveForward.Binds[2], "Must wait for confirmation before overwriting.");
+
+            // Confirming clears ToggleSkills and assigns MoveForward.
+            hud.HandleChar('\r');
+            Assert.IsFalse(hud.HasActiveConfirmation);
+            Assert.AreEqual("F9", moveForward.Binds[2]);
+            Assert.AreEqual(string.Empty, toggleSkills.Binds[0]);
+
+            // ClearEntry erases all 3 slots of the action.
+            hud.Keyboard.ClearEntry(moveForward);
+            Assert.AreEqual(string.Empty, moveForward.Binds[0]);
+            Assert.AreEqual(string.Empty, moveForward.Binds[1]);
+            Assert.AreEqual(string.Empty, moveForward.Binds[2]);
+        }
+
+        [TestMethod]
+        public void HudController_KeyboardModal_SaveAsAndLoadKeymapTextPrompts_RoundTrip()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-keymap-prompt-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var hud = new HudController(loadRetailLayouts: true) { PreferencesDirectory = tempDir };
+                var prefs = new ClientPreferencesStore();
+                hud.Options.LoadPreferences(prefs);
+                hud.SetKeyboardModalOpen(true);
+
+                var moveForward = hud.Keyboard.Entries.Find(e => e.ActionKey == "MoveForward");
+                Assert.IsNotNull(moveForward);
+                moveForward.Binds[0] = "F2";
+
+                // Trigger Save As button, erase initial "ac.keymap" via Backspace, type a >16-char filename, and press Enter.
+                var saveAsBtn = hud.FindElement(0x10000029u);
+                Assert.IsNotNull(saveAsBtn);
+                saveAsBtn.Clicked?.Invoke(saveAsBtn);
+                Assert.IsTrue(hud.HasActiveConfirmation);
+                for (var i = 0; i < 12; i++)
+                    hud.HandleChar('\b');
+                foreach (var ch in "my_custom_long_profile")
+                    hud.HandleChar(ch);
+                hud.HandleChar('\r');
+
+                Assert.IsFalse(hud.HasActiveConfirmation);
+                Assert.AreEqual("my_custom_long_profile.keymap", hud.Keyboard.KeymapFile);
+                Assert.IsTrue(File.Exists(Path.Combine(tempDir, "my_custom_long_profile.keymap")));
+
+                // Modify binding, then Load the saved keymap back through the Load text prompt.
+                moveForward.Binds[0] = "W";
+                var loadBtn = hud.FindElement(0x10000027u);
+                Assert.IsNotNull(loadBtn);
+                loadBtn.Clicked?.Invoke(loadBtn);
+                Assert.IsTrue(hud.HasActiveConfirmation);
+                hud.HandleChar('\r');
+
+                Assert.IsFalse(hud.HasActiveConfirmation);
+                Assert.AreEqual("F2", moveForward.Binds[0]);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void CharGenModel_FormatName_TrimsBothLeadingAndTrailingBrackets()
+        {
+            Assert.AreEqual("Asheron", CharGenModel.FormatName(" [Asheron] "));
+            Assert.AreEqual("Viamontian", CharGenModel.FormatName("[[Viamontian]]"));
         }
     }
 }

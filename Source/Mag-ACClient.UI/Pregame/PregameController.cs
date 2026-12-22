@@ -1594,12 +1594,7 @@ namespace Mag_ACClient.UI
                 }
 
                 var pending = sortedCharacters[i].PendingDelete;
-                var label = pending
-                    ? (sortedCharacters[i].SecondsGreyedOut > 1
-                        ? $"{sortedCharacters[i].Name} ({FormatDeleteCountdown(sortedCharacters[i].SecondsGreyedOut)})"
-                        : $"{sortedCharacters[i].Name} (Deleted)")
-                    : sortedCharacters[i].Name;
-                font?.EmitText(list, label, el.Bounds.X + 6, y, Math.Max(0, el.Bounds.Width - 6), pending ? deletedColor : textColor, null, clip, oneLine: true);
+                font?.EmitText(list, sortedCharacters[i].Name, el.Bounds.X + 6, y, Math.Max(0, el.Bounds.Width - 6), pending ? deletedColor : textColor, null, clip, oneLine: true);
             }
         }
     }

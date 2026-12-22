@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 
 using ACE.Entity.Enum;
 
@@ -47,13 +49,29 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        private static bool IsNonBindableKey(string keyName)
+        {
+            if (string.IsNullOrWhiteSpace(keyName))
+                return true;
+            var main = keyName.Contains('+', StringComparison.Ordinal)
+                ? keyName[(keyName.LastIndexOf('+') + 1)..]
+                : keyName;
+            return main.Equals("Enter", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("Return", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("SuperLeft", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("SuperRight", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("CapsLock", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("Menu", StringComparison.OrdinalIgnoreCase)
+                || main.Equals("Pause", StringComparison.OrdinalIgnoreCase);
+        }
+
         public void SetKeyboardModalOpen(bool open)
         {
             Keyboard.IsOpen = open;
             Keyboard.AwaitingEntry = null;
             Keyboard.AwaitingSlot = -1;
             if (open)
-                Keyboard.LoadFromPreferences(Options.SavedPreferences);
+                LoadKeyboardBindings(Options.SavedPreferences);
             if (keyboardModalPanel != null)
                 keyboardModalPanel.Visible = open;
         }
@@ -63,21 +81,45 @@ namespace Mag_ACClient.UI
             if (!IsAwaitingKeybind || string.IsNullOrWhiteSpace(keyName))
                 return false;
 
+            var entry = Keyboard.AwaitingEntry;
+            var slot = Keyboard.AwaitingSlot;
+            Keyboard.AwaitingEntry = null;
+            Keyboard.AwaitingSlot = -1;
+
             if (string.Equals(keyName, "Escape", StringComparison.OrdinalIgnoreCase))
+                return true;
+
+            if (IsNonBindableKey(keyName))
             {
-                Keyboard.AwaitingEntry = null;
-                Keyboard.AwaitingSlot = -1;
+                ShowPopupNotice($"The key '{keyName}' cannot be bound.");
                 return true;
             }
 
-            if (string.Equals(keyName, "Delete", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(keyName, "Backspace", StringComparison.OrdinalIgnoreCase))
-                Keyboard.AwaitingEntry.Binds[Keyboard.AwaitingSlot] = string.Empty;
-            else
-                Keyboard.AwaitingEntry.Binds[Keyboard.AwaitingSlot] = keyName;
+            if (string.Equals(entry.Binds[slot], keyName, StringComparison.OrdinalIgnoreCase))
+                return true;
 
-            Keyboard.AwaitingEntry = null;
-            Keyboard.AwaitingSlot = -1;
+            var conflicts = Keyboard.FindConflicts(keyName, entry, slot);
+            if (conflicts.Count > 0)
+            {
+                var names = new List<string>(conflicts.Count);
+                for (var i = 0; i < conflicts.Count; i++)
+                    if (!names.Contains(conflicts[i].Entry.Label))
+                        names.Add(conflicts[i].Entry.Label);
+                var conflictList = string.Join(", ", names);
+                ShowLocalConfirmation(
+                    $"'{keyName}' is currently bound to {conflictList}. Overwrite and assign it to {entry.Label}?",
+                    accepted =>
+                    {
+                        if (!accepted)
+                            return;
+                        for (var i = 0; i < conflicts.Count; i++)
+                            conflicts[i].Entry.Binds[conflicts[i].Slot] = string.Empty;
+                        entry.Binds[slot] = keyName;
+                    });
+                return true;
+            }
+
+            entry.Binds[slot] = keyName;
             return true;
         }
 
@@ -100,13 +142,7 @@ namespace Mag_ACClient.UI
 
                 var mouseTurnBtn = gameplayPage.FindById(OptionsMouseTurningBtnId);
                 if (mouseTurnBtn != null)
-                    mouseTurnBtn.Clicked = _ =>
-                    {
-                        Options.PendingPreferences.ApplyMouseTurningDefaults();
-                        Options.ApplyConfigToPreferences();
-                        ConfigOptionsApplied?.Invoke();
-                        AddChatMessage("Mouse turning settings applied.", type: ChatMessageType.Broadcast);
-                    };
+                    mouseTurnBtn.Clicked = _ => ApplyMouseTurningPreset();
 
                 var helpBtn = gameplayPage.FindById(OptionsHelpBtnId);
                 if (helpBtn != null)
@@ -201,10 +237,36 @@ namespace Mag_ACClient.UI
                     {
                         if (!Options.ConfigDirty)
                             return;
+
+                        var prevRes = Options.SavedPreferences.Resolution;
+                        var prevLandDetail = Options.SavedPreferences.LandscapeTextureDetail;
+                        var prevEnvDetail = Options.SavedPreferences.EnvironmentTextureDetail;
                         Options.ApplyConfigToPreferences();
                         ChatFontFace = Options.SavedPreferences.ChatFontFace;
                         ChatFontSize = Options.SavedPreferences.ChatFontSize;
                         ConfigOptionsApplied?.Invoke();
+
+                        var newRes = Options.SavedPreferences.Resolution;
+                        if (!string.Equals(prevRes, newRes, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ShowLocalConfirmation(
+                                $"Do you want to keep the new display resolution ({newRes})?",
+                                accepted =>
+                                {
+                                    if (accepted)
+                                        return;
+                                    Options.SavedPreferences.Resolution = prevRes;
+                                    Options.PendingPreferences.Resolution = prevRes;
+                                    ConfigOptionsApplied?.Invoke();
+                                },
+                                autoCancelSeconds: 15.0);
+                        }
+
+                        var detailRaisedToVeryHigh =
+                            (!string.Equals(prevLandDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase) && string.Equals(Options.SavedPreferences.LandscapeTextureDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase))
+                            || (!string.Equals(prevEnvDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase) && string.Equals(Options.SavedPreferences.EnvironmentTextureDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase));
+                        if (detailRaisedToVeryHigh && ACE.DatLoader.DatManager.HighResDat == null)
+                            ShowPopupNotice("Very High textures require client_highres.dat. Changes have been saved and will use high-resolution textures when available.");
                     };
                 if (optionsConfigResetBtn != null)
                     optionsConfigResetBtn.Clicked = _ => Options.ResetConfigOptions();
@@ -249,15 +311,11 @@ namespace Mag_ACClient.UI
 
             var loadBtn = kb.FindById(KeyboardLoadBtnId);
             if (loadBtn != null)
-                loadBtn.Clicked = _ => LoadKeyboardBindings(Options.SavedPreferences);
+                loadBtn.Clicked = _ => PromptLoadKeymap();
 
             var saveBtn = kb.FindById(KeyboardSaveAsBtnId);
             if (saveBtn != null)
-                saveBtn.Clicked = _ =>
-                {
-                    SaveKeyboardBindings();
-                    KeyboardBindingsSaved?.Invoke();
-                };
+                saveBtn.Clicked = _ => PromptSaveKeymapAs();
 
             var defBtn = kb.FindById(KeyboardDefaultsBtnId);
             if (defBtn != null)
@@ -283,6 +341,118 @@ namespace Mag_ACClient.UI
                     Keyboard.Revert();
                     SetKeyboardModalOpen(false);
                 };
+        }
+
+        private void ApplyMouseTurningPreset()
+        {
+            var prev = Options.PendingPreferences;
+            var oldStiffness = prev.CameraStiffness;
+            var oldAdjust = prev.CameraAdjustmentSpeed;
+            var oldSensitivity = prev.MouseLookSensitivity;
+            var oldSlope = prev.AlignCameraToSlope;
+            var oldInvert = prev.InvertMouseY;
+            var oldMouseTurn = prev.TurnWithTheMouse;
+
+            prev.ApplyMouseTurningDefaults();
+            Options.ApplyConfigToPreferences();
+            ConfigOptionsApplied?.Invoke();
+
+            var magicColor = ChatManager.GetChannelColor(ChatMessageType.Magic);
+            if (MathF.Abs(oldStiffness - prev.CameraStiffness) > 1e-4f)
+                AddChatMessage(string.Create(CultureInfo.InvariantCulture, $"Camera Stiffness was changed from {oldStiffness:F6} to the mouse turning default of {prev.CameraStiffness:F6}."), magicColor, ChatMessageType.Magic);
+            if (MathF.Abs(oldAdjust - prev.CameraAdjustmentSpeed) > 1e-4f)
+                AddChatMessage(string.Create(CultureInfo.InvariantCulture, $"Camera Adjustment was changed from {oldAdjust:F6} to the mouse turning default of {prev.CameraAdjustmentSpeed:F6}."), magicColor, ChatMessageType.Magic);
+            if (MathF.Abs(oldSensitivity - prev.MouseLookSensitivity) > 1e-4f)
+                AddChatMessage(string.Create(CultureInfo.InvariantCulture, $"Mouse Sensitivity was changed from {oldSensitivity:F6} to the mouse turning default of {prev.MouseLookSensitivity:F6}."), magicColor, ChatMessageType.Magic);
+            if (oldSlope && !prev.AlignCameraToSlope)
+                AddChatMessage("Align To Slope was changed from TRUE to the mouse turning default of FALSE.", magicColor, ChatMessageType.Magic);
+            if (!oldInvert && prev.InvertMouseY)
+                AddChatMessage("Invert Mouselook Axes was changed from FALSE to the mouse turning default of TRUE.", magicColor, ChatMessageType.Magic);
+            if (!oldMouseTurn && prev.TurnWithTheMouse)
+                AddChatMessage("Turn to Face Camera was changed from FALSE to the mouse turning default of TRUE.", magicColor, ChatMessageType.Magic);
+
+            // Retail UIOption_ActionKeyMap::SetMouseTurningDefaults rebinds Camera Zoom In/Out to Mouse Wheel Up/Down.
+            Keyboard.SetSavedBind("CameraZoomIn", 0, "MouseWheelUp");
+            Keyboard.SetSavedBind("CameraZoomOut", 0, "MouseWheelDown");
+            SaveKeyboardBindings();
+            KeyboardBindingsSaved?.Invoke();
+            AddChatMessage("The key for Camera Zoom In has been changed to the mouse wheel up.", magicColor, ChatMessageType.Magic);
+            AddChatMessage("The key for Camera Zoom Out has been changed to the mouse wheel down.", magicColor, ChatMessageType.Magic);
+        }
+
+        private string GetKeymapDirectory() =>
+            !string.IsNullOrWhiteSpace(PreferencesDirectory) ? PreferencesDirectory : ClientPaths.UserDataDirectory;
+
+        private void PromptLoadKeymap()
+        {
+            var dir = GetKeymapDirectory();
+            var available = new List<string>();
+            if (Directory.Exists(dir))
+            {
+                foreach (var file in Directory.GetFiles(dir, "*.keymap"))
+                    available.Add(Path.GetFileName(file));
+                available.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            var body = available.Count > 0
+                ? $"Enter the keymap filename to load.\nAvailable: {string.Join(", ", available)}"
+                : "Enter the keymap filename to load:";
+            ShowLocalTextPrompt(body, Keyboard.KeymapFile, input =>
+            {
+                var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
+                if (fileName == null)
+                {
+                    ShowPopupNotice("Invalid keymap filename.");
+                    return;
+                }
+                var fullPath = Path.Combine(dir, fileName);
+                if (!File.Exists(fullPath))
+                {
+                    ShowPopupNotice($"Keymap file '{fileName}' was not found.");
+                    return;
+                }
+                Keyboard.KeymapFile = fileName;
+                Keyboard.LoadFromKeymapFile(fullPath, null);
+                Options.SavedPreferences.KeymapFile = fileName;
+                KeyboardBindingsSaved?.Invoke();
+            });
+        }
+
+        private void PromptSaveKeymapAs()
+        {
+            var dir = GetKeymapDirectory();
+            ShowLocalTextPrompt("Enter a filename for this keymap:", Keyboard.KeymapFile, input =>
+            {
+                var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
+                if (fileName == null)
+                {
+                    ShowPopupNotice("Invalid keymap filename.");
+                    return;
+                }
+                var fullPath = Path.Combine(dir, fileName);
+                if (File.Exists(fullPath))
+                {
+                    if ((File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
+                    {
+                        ShowPopupNotice($"Cannot overwrite read-only keymap '{fileName}'.");
+                        return;
+                    }
+                    ShowLocalConfirmation($"Keymap '{fileName}' already exists. Overwrite it?", accepted =>
+                    {
+                        if (accepted)
+                            CommitSaveKeymapAs(fileName, fullPath);
+                    });
+                    return;
+                }
+                CommitSaveKeymapAs(fileName, fullPath);
+            });
+        }
+
+        private void CommitSaveKeymapAs(string fileName, string fullPath)
+        {
+            Keyboard.KeymapFile = fileName;
+            Options.SavedPreferences.KeymapFile = fileName;
+            Keyboard.SaveToKeymapFile(fullPath);
+            KeyboardBindingsSaved?.Invoke();
         }
 
         private void LoadKeyboardBindings(ClientPreferencesStore prefs)
@@ -853,10 +1023,27 @@ namespace Mag_ACClient.UI
             }
 
             var y = el.Bounds.Y;
-            var bindColW = 100;
-            var startX = el.Bounds.X + Math.Max(0, el.Bounds.Width - bindColW * 3);
+            const int BindColW = 92;
+            const int ClearGap = 4;
+            const int ClearW = 44;
+            var startX = el.Bounds.X + Math.Max(0, el.Bounds.Width - (BindColW * 3 + ClearGap + ClearW));
             var labelW = Math.Max(80, startX - el.Bounds.X - 8);
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
+            void DrawKeycapButton(UiRect rect, UiColor tint, string label, int maxCapW, int padX)
+            {
+                var capW = Math.Min(maxCapW, rect.Width / 2);
+                var midW = Math.Max(0, rect.Width - capW * 2);
+                list.AddImage(0x06004C96u, new UiRect(rect.X, rect.Y, capW, 32), fullUv, tint, listClip);
+                if (midW > 0)
+                    list.AddImage(0x06004C99u, new UiRect(rect.X + capW, rect.Y, midW, 32), fullUv, tint, listClip);
+                list.AddImage(0x06004C9Cu, new UiRect(rect.Right - capW, rect.Y, capW, 32), fullUv, tint, listClip);
+                if (!string.IsNullOrEmpty(label))
+                {
+                    var textY = rect.Y + Math.Max(0, (32 - font.LineHeight) / 2);
+                    font.EmitText(list, label, rect.X + padX, textY, rect.Width - padX * 2, UiColor.White, UiColor.Black, listClip, horizontalJustification: 1u, oneLine: true);
+                }
+            }
+
             for (var r = keyboardScrollOffsets[catIndex]; r < totalRows && y < el.Bounds.Bottom; r++)
             {
                 if (r == 0)
@@ -873,26 +1060,19 @@ namespace Mag_ACClient.UI
                 font.EmitText(list, entry.Label, el.Bounds.X + 4, labelY, labelW, UiColor.White, UiColor.Black, listClip, oneLine: true);
                 for (var s = 0; s < 3; s++)
                 {
-                    var cellRect = new UiRect(startX + s * bindColW, y + 4, bindColW, 32);
+                    var cellRect = new UiRect(startX + s * BindColW, y + 4, BindColW, 32);
                     var awaiting = ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == s;
-                    var hasBind = !string.IsNullOrEmpty(entry.Binds[s]);
-                    var capW = Math.Min(32, cellRect.Width / 2);
-                    var midW = Math.Max(0, cellRect.Width - capW * 2);
                     var tint = awaiting ? new UiColor(255, 225, 130, 255) : UiColor.White;
-                    list.AddImage(0x06004C96u, new UiRect(cellRect.X, cellRect.Y, capW, 32), fullUv, tint, listClip);
-                    if (midW > 0)
-                        list.AddImage(0x06004C99u, new UiRect(cellRect.X + capW, cellRect.Y, midW, 32), fullUv, tint, listClip);
-                    list.AddImage(0x06004C9Cu, new UiRect(cellRect.Right - capW, cellRect.Y, capW, 32), fullUv, tint, listClip);
-                    if (awaiting || hasBind)
-                    {
-                        var text = awaiting ? "[Press Key]" : entry.Binds[s];
-                        var textY = cellRect.Y + Math.Max(0, (32 - font.LineHeight) / 2);
-                        font.EmitText(list, text, cellRect.X + 4, textY, cellRect.Width - 8, UiColor.White, UiColor.Black, listClip, horizontalJustification: 1u, oneLine: true);
-                    }
+                    DrawKeycapButton(cellRect, tint, awaiting ? "[Press Key]" : entry.Binds[s], maxCapW: 32, padX: 4);
                     var clipped = cellRect.Intersect(listClip);
                     if (!clipped.IsEmpty)
                         visibleKeybindCells.Add((clipped, entry, s));
                 }
+                var clearRect = new UiRect(startX + BindColW * 3 + ClearGap, y + 4, ClearW, 32);
+                DrawKeycapButton(clearRect, UiColor.White, "Clear", maxCapW: 20, padX: 2);
+                var clippedClear = clearRect.Intersect(listClip);
+                if (!clippedClear.IsEmpty)
+                    visibleKeybindClearButtons.Add((clippedClear, entry));
                 y += RowH;
             }
         }

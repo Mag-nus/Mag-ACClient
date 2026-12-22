@@ -52,7 +52,9 @@ namespace Mag_ACClient.UI
         private string message = string.Empty;
         private string requiredInput;
         private string inputText = string.Empty;
+        private int maxInputLength = 16;
         private Action onConfirm;
+        private Action<string> onConfirmText;
         private Action onCancel;
         private UiRect fallbackOkRect;
         private UiRect fallbackCancelRect;
@@ -82,6 +84,23 @@ namespace Mag_ACClient.UI
         public void ShowTextInputConfirm(string dialogTitle, string body, string requiredWord, Action onDone, Action onCancelAction = null)
         {
             Open(RetailDialogKind.TextInputConfirm, TextInputRootId, dialogTitle, body, requiredWord, onDone, onCancelAction);
+        }
+
+        public void ShowTextPrompt(string dialogTitle, string body, string initialText, Action<string> onDone, Action onCancelAction = null, int maxLength = 64)
+        {
+            Open(RetailDialogKind.TextInputConfirm, TextInputRootId, dialogTitle, body, null, null, onCancelAction);
+            onConfirmText = onDone;
+            maxInputLength = Math.Max(1, maxLength);
+            inputText = initialText ?? string.Empty;
+            if (inputText.Length > maxInputLength)
+                inputText = inputText.Substring(0, maxInputLength);
+        }
+
+        public void UpdateMessage(string body)
+        {
+            message = string.IsNullOrWhiteSpace(body) ? string.Empty : body;
+            if (bodyTextEl != null)
+                bodyTextEl.Text = message;
         }
 
         public void ShowWait(string body)
@@ -160,7 +179,9 @@ namespace Mag_ACClient.UI
             message = string.Empty;
             requiredInput = null;
             inputText = string.Empty;
+            maxInputLength = 16;
             onConfirm = null;
+            onConfirmText = null;
             onCancel = null;
             fallbackOkRect = default;
             fallbackCancelRect = default;
@@ -440,7 +461,7 @@ namespace Mag_ACClient.UI
                         inputText = inputText.Substring(0, inputText.Length - 1);
                     return true;
                 }
-                if (!char.IsControl(c) && inputText.Length < 16)
+                if (!char.IsControl(c) && inputText.Length < maxInputLength)
                     inputText += c;
                 return true;
             }
@@ -462,7 +483,10 @@ namespace Mag_ACClient.UI
         private void TriggerConfirm()
         {
             var cb = onConfirm;
+            var textCb = onConfirmText;
+            var text = inputText;
             ClearState();
+            textCb?.Invoke(text);
             cb?.Invoke();
         }
 

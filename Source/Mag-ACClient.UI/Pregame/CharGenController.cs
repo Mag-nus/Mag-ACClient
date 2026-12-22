@@ -854,8 +854,12 @@ namespace Mag_ACClient.UI
                     var thumb = slider.FindById(0x00000001u);
                     if (thumb == null)
                         continue;
-                    // Retail maps attribute slider range over 0..100 (thumb at 10% for attr=10, 100% for attr=100).
-                    var frac = Math.Clamp(Model.GetAttribute(attr) / (float)CharGenModel.AttrMax, 0f, 1f);
+                    // Retail maps attribute slider range over 0..100 (thumb at 10% for attr=10, 100% for attr=100)
+                    // and updates thumb position live while typing into the Profession attribute textbox (gmCGProfessionPage.c:668-680).
+                    var displayVal = Model.GetAttribute(attr);
+                    if (focusedAttrInput == attr && !Model.IsLocked(attr) && int.TryParse(attrInputDraft, out var typedVal))
+                        displayVal = Math.Clamp(typedVal, CharGenModel.AttrMin, CharGenModel.AttrMax);
+                    var frac = Math.Clamp(displayVal / (float)CharGenModel.AttrMax, 0f, 1f);
                     var travel = Math.Max(0, slider.AuthoredWidth - thumb.AuthoredWidth);
                     thumb.AuthoredX = (int)(travel * frac);
                     thumb.AuthoredY = 0;

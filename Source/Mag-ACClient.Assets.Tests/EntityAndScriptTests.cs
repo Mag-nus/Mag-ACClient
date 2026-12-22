@@ -254,7 +254,7 @@ namespace Mag_ACClient.Assets.Tests
             var s1 = MakeSoundScript((0.0, 0x0A000001u), (0.5, 0x0A000002u));
             var s2 = MakeSoundScript((0.0, 0x0A000003u));
             var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? s1 : s2);
-            runner.SoundTriggered = (id, _) => fired.Add(id);
+            runner.SoundTriggered = (id, _, _) => fired.Add(id);
 
             runner.QueueScript(1u, delay: 0.0);
             runner.QueueScript(2u, delay: 0.1); // Even with delay 0.1 < s1's 0.5 length, must tail-chain at 0.5.
@@ -496,6 +496,76 @@ namespace Mag_ACClient.Assets.Tests
             Assert.AreEqual(1, runner.Emitters.Count);
             Assert.AreEqual(dist, runner.Emitters[0].DegradeDistance, 1e-4f);
             Assert.IsTrue(runner.Emitters[0].DegradedOut, "Emitter beyond DegradeDistance must degrade out.");
+        }
+
+        [TestMethod]
+        public void ItemIconComposite_SpellIcons_CompositePowerBackdropReversalAndCornerOverlay()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("EoR DAT files not found.");
+
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            DatManager.Initialize(dats, loadCell: false);
+
+            var spells = DatManager.PortalDat?.SpellTable?.Spells;
+            Assert.IsNotNull(spells);
+
+            uint selfSpellId = 0;
+            uint fellowSpellId = 0;
+            uint reversalSpellId = 0;
+            foreach (var (id, sb) in spells)
+            {
+                if (sb.Icon == 0 || sb.Formula == null || sb.Formula.Count == 0)
+                    continue;
+                var bits = (uint)sb.Bitfield;
+                if (selfSpellId == 0 && (bits & 0x08u) != 0 && (bits & 0x2000u) == 0)
+                    selfSpellId = id;
+                if (fellowSpellId == 0 && (bits & 0x2000u) != 0)
+                    fellowSpellId = id;
+                if (reversalSpellId == 0 && (bits & 0x10u) != 0)
+                    reversalSpellId = id;
+                if (selfSpellId != 0 && fellowSpellId != 0 && reversalSpellId != 0)
+                    break;
+            }
+
+            Assert.AreNotEqual(0u, selfSpellId, "Expected a self-targeted spell in PortalDat.");
+            Assert.AreNotEqual(0u, fellowSpellId, "Expected a fellowship spell in PortalDat.");
+            Assert.AreNotEqual(0u, reversalSpellId, "Expected a reversal-flag spell in PortalDat.");
+
+            var selfLayers = ItemIconComposite.ResolveSpellLayerIds(selfSpellId);
+            Assert.AreNotEqual(0u, selfLayers.PowerBgId);
+            Assert.AreNotEqual(0u, selfLayers.BaseIconId);
+            Assert.AreNotEqual(0u, selfLayers.OverlayId);
+
+            var fellowLayers = ItemIconComposite.ResolveSpellLayerIds(fellowSpellId);
+            Assert.AreNotEqual(0u, fellowLayers.OverlayId);
+            Assert.AreNotEqual(selfLayers.OverlayId, fellowLayers.OverlayId);
+
+            var revLayers = ItemIconComposite.ResolveSpellLayerIds(reversalSpellId);
+            Assert.AreNotEqual(0u, revLayers.ReversalId);
+
+            var rendered = ItemIconComposite.RenderSpellFromDat(fellowSpellId);
+            Assert.IsNotNull(rendered);
+            Assert.AreEqual(32, rendered.Value.Width);
+            Assert.AreEqual(32, rendered.Value.Height);
+            Assert.AreEqual(32 * 32 * 4, rendered.Value.Data.Length);
+        }
+
+        [TestMethod]
+        public void SoundTweakedHook_ForwardsRetailPriorityField()
+        {
+            var hook = new SoundTweakedHook { SoundID = 0x0A000123u, Priority = 1f, Probability = 7.5f, Volume = 0.8f };
+            var script = new PhysicsScript
+            {
+                ScriptData = new List<PhysicsScriptData> { new PhysicsScriptData { StartTime = 0.0, Hook = hook } }
+            };
+            float? capturedPriority = null;
+            var runner = new PhysicsScriptRunner(loadScript: _ => script);
+            runner.SoundTriggered = (_, _, prio) => capturedPriority = prio;
+            runner.QueueScript(1u);
+            runner.Update(0.05, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(7.5f, capturedPriority);
         }
 
         private static string FindDatsFolder()

@@ -195,15 +195,29 @@ namespace Mag_ACClient.Physics
                 return;
             }
 
-            if (mode == CameraMode.LookDown)
+            if (mode == CameraMode.LookDown || mode == CameraMode.MapMode)
                 mode = CameraMode.Follow;
 
             var factor = MathF.Pow(1.15f, steps);
             Distance = Math.Clamp(Distance * factor, MinDistance, MaxDistance);
         }
 
+        public void AdjustYaw(float deltaRadians)
+        {
+            if (MathF.Abs(deltaRadians) < 1e-5f)
+                return;
+
+            if (mode == CameraMode.LookDown || mode == CameraMode.MapMode)
+                mode = CameraMode.Follow;
+
+            YawOffset += deltaRadians;
+        }
+
         public void AdjustPitch(float deltaRadians)
         {
+            if (MathF.Abs(deltaRadians) > 1e-5f && (mode == CameraMode.LookDown || mode == CameraMode.MapMode))
+                mode = CameraMode.Follow;
+
             var limit = mode == CameraMode.FirstPerson ? 0.927f : 1.35f; // ~asin(0.8) in first person
             PitchOffset = Math.Clamp(PitchOffset + deltaRadians, -limit, limit);
         }

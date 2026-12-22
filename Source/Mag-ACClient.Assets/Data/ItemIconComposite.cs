@@ -18,7 +18,8 @@ namespace Mag_ACClient.Assets
         UiEffects Effects = UiEffects.Undef,
         bool IsPlayer = false,
         bool BlackKey = false,
-        bool ForDrag = false);
+        bool ForDrag = false,
+        uint SpellId = 0);
 
     public readonly record struct RenderedItemIcons(IconRgba Icon, IconRgba DragIcon);
 
@@ -32,6 +33,8 @@ namespace Mag_ACClient.Assets
         public const uint MasterDidMapperId = 0x25000000u;
         public const uint BackgroundsMasterEnum = 0x10000004u;
         public const uint EffectsMasterEnum = 0x10000005u;
+        public const uint SpellPowerBackgroundsMasterEnum = 0x10000006u;
+        public const uint SpellOverlaysMasterEnum = 0x10000007u;
         public const uint UiAssetMasterEnum = 7u;
         public const uint PlayerIconAssetEnum = 0x10000004u;
         public const uint DefaultEnumKey = 0x21u;
@@ -77,9 +80,11 @@ namespace Mag_ACClient.Assets
 
         private static Dictionary<uint, uint> cachedBackgrounds;
         private static Dictionary<uint, uint> cachedEffects;
+        private static Dictionary<uint, uint> cachedSpellPowerBackgrounds;
+        private static Dictionary<uint, uint> cachedSpellOverlays;
         private static Dictionary<uint, uint> cachedUiAssets;
         private static uint cachedPlayerIcon;
-        private static bool mapsLoaded;
+        private static object cachedPortalDat;
 
         public static uint ResolveUiAssetId(uint enumKey)
         {
@@ -142,6 +147,63 @@ namespace Mag_ACClient.Assets
             var bg = LoadLayer(bgId, false);
             var fx = LoadLayer(fxId, false);
             return Render(icon, overlay, underlay, bg, fx);
+        }
+
+        /// <summary>
+        /// Retail ClientMagicSystem::CompositeSpellIcon (MagicSystem.c:401-470): resolves power backdrop (0x10000006),
+        /// base spell icon, reversal color (0x10000007 key 1/2), and Fellowship (4) or Self (3) overlay.
+        /// </summary>
+        public static (uint PowerBgId, uint BaseIconId, uint ReversalId, uint OverlayId) ResolveSpellLayerIds(uint spellId, uint fallbackIconId = 0)
+        {
+            EnsureMapsLoaded();
+            var spellTable = DatManager.PortalDat?.SpellTable;
+            if (spellTable == null || !spellTable.Spells.TryGetValue(spellId & 0xFFFFu, out var spellBase))
+                return (0u, fallbackIconId, 0u, 0u);
+
+            var powerLevel = spellBase.Formula != null && spellBase.Formula.Count > 0
+                ? SpellFormulaResolver.GetScarabPowerLevel(spellBase.Formula[0])
+                : 0u;
+            uint powerBgId = 0u;
+            if (cachedSpellPowerBackgrounds != null && powerLevel != 0u)
+                cachedSpellPowerBackgrounds.TryGetValue(powerLevel, out powerBgId);
+
+            var reversalKey = (spellBase.Bitfield & 0x10u) != 0 ? 1u : 2u;
+            uint reversalId = 0u;
+            if (cachedSpellOverlays != null)
+                cachedSpellOverlays.TryGetValue(reversalKey, out reversalId);
+
+            uint overlayKey = (spellBase.Bitfield & 0x2000u) != 0 ? 4u : ((spellBase.Bitfield & 0x08u) != 0 ? 3u : 0u);
+            uint overlayId = 0u;
+            if (overlayKey != 0u && cachedSpellOverlays != null)
+                cachedSpellOverlays.TryGetValue(overlayKey, out overlayId);
+
+            return (powerBgId, spellBase.Icon != 0u ? spellBase.Icon : fallbackIconId, reversalId, overlayId);
+        }
+
+        public static IconRgba RenderSpell(IconRgba? powerBg, IconRgba? baseIcon, IconRgba? reversal, IconRgba? overlay)
+        {
+            var dst = new IconRgba(IconSize, IconSize, new byte[IconSize * IconSize * 4]);
+            Blit(dst, powerBg, SrcCopy);
+            Blit(dst, baseIcon, FourChannelAlpha);
+            ReplaceWhite(dst, reversal);
+            Blit(dst, overlay, FourChannelAlpha);
+            return dst;
+        }
+
+        public static IconRgba? RenderSpellFromDat(uint spellId, uint fallbackIconId = 0)
+        {
+            var (powerBgId, baseIconId, reversalId, overlayId) = ResolveSpellLayerIds(spellId, fallbackIconId);
+            if (powerBgId == 0u && baseIconId == 0u)
+                return null;
+
+            var powerBg = LoadLayer(powerBgId, false);
+            var baseIcon = LoadLayer(baseIconId, false);
+            if (!powerBg.HasValue && !baseIcon.HasValue)
+                return null;
+
+            var reversal = LoadLayer(reversalId, false);
+            var overlay = LoadLayer(overlayId, false);
+            return RenderSpell(powerBg, baseIcon, reversal, overlay);
         }
 
         public static IconRgba KeyBlackTransparent(IconRgba img)
@@ -267,37 +329,53 @@ namespace Mag_ACClient.Assets
 
         private static void EnsureMapsLoaded()
         {
-            if (mapsLoaded)
+            var portal = DatManager.PortalDat;
+            if (cachedBackgrounds != null && ReferenceEquals(cachedPortalDat, portal))
                 return;
 
             cachedBackgrounds = new Dictionary<uint, uint>(FallbackBackgrounds);
             cachedEffects = new Dictionary<uint, uint>(FallbackEffects);
+            cachedSpellPowerBackgrounds = new Dictionary<uint, uint>();
+            cachedSpellOverlays = new Dictionary<uint, uint>();
             cachedUiAssets = new Dictionary<uint, uint>();
             cachedPlayerIcon = DefaultPlayerIconId;
+            cachedPortalDat = portal;
 
-            if (DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(MasterDidMapperId))
+            if (portal == null || !portal.AllFiles.ContainsKey(MasterDidMapperId))
                 return;
 
-            mapsLoaded = true;
-
-            var master = DatManager.PortalDat.ReadFromDat<DidMapper>(MasterDidMapperId);
-            if (master.ClientEnumToID.TryGetValue(BackgroundsMasterEnum, out var bgMapId) && DatManager.PortalDat.AllFiles.ContainsKey(bgMapId))
+            var master = portal.ReadFromDat<DidMapper>(MasterDidMapperId);
+            if (master.ClientEnumToID.TryGetValue(BackgroundsMasterEnum, out var bgMapId) && portal.AllFiles.ContainsKey(bgMapId))
             {
-                var bgMap = DatManager.PortalDat.ReadFromDat<DidMapper>(bgMapId);
+                var bgMap = portal.ReadFromDat<DidMapper>(bgMapId);
                 if (bgMap.ClientEnumToID.Count > 0)
                     cachedBackgrounds = new Dictionary<uint, uint>(bgMap.ClientEnumToID);
             }
 
-            if (master.ClientEnumToID.TryGetValue(EffectsMasterEnum, out var fxMapId) && DatManager.PortalDat.AllFiles.ContainsKey(fxMapId))
+            if (master.ClientEnumToID.TryGetValue(EffectsMasterEnum, out var fxMapId) && portal.AllFiles.ContainsKey(fxMapId))
             {
-                var fxMap = DatManager.PortalDat.ReadFromDat<DidMapper>(fxMapId);
+                var fxMap = portal.ReadFromDat<DidMapper>(fxMapId);
                 if (fxMap.ClientEnumToID.Count > 0)
                     cachedEffects = new Dictionary<uint, uint>(fxMap.ClientEnumToID);
             }
 
-            if (master.ClientEnumToID.TryGetValue(UiAssetMasterEnum, out var uiAssetId) && DatManager.PortalDat.AllFiles.ContainsKey(uiAssetId))
+            if (master.ClientEnumToID.TryGetValue(SpellPowerBackgroundsMasterEnum, out var spBgId) && portal.AllFiles.ContainsKey(spBgId))
             {
-                var uiAsset = DatManager.PortalDat.ReadFromDat<DidMapper>(uiAssetId);
+                var spBgMap = portal.ReadFromDat<DidMapper>(spBgId);
+                if (spBgMap.ClientEnumToID.Count > 0)
+                    cachedSpellPowerBackgrounds = new Dictionary<uint, uint>(spBgMap.ClientEnumToID);
+            }
+
+            if (master.ClientEnumToID.TryGetValue(SpellOverlaysMasterEnum, out var spOvId) && portal.AllFiles.ContainsKey(spOvId))
+            {
+                var spOvMap = portal.ReadFromDat<DidMapper>(spOvId);
+                if (spOvMap.ClientEnumToID.Count > 0)
+                    cachedSpellOverlays = new Dictionary<uint, uint>(spOvMap.ClientEnumToID);
+            }
+
+            if (master.ClientEnumToID.TryGetValue(UiAssetMasterEnum, out var uiAssetId) && portal.AllFiles.ContainsKey(uiAssetId))
+            {
+                var uiAsset = portal.ReadFromDat<DidMapper>(uiAssetId);
                 if (uiAsset.ClientEnumToID.Count > 0)
                     cachedUiAssets = new Dictionary<uint, uint>(uiAsset.ClientEnumToID);
                 if (uiAsset.ClientEnumToID.TryGetValue(PlayerIconAssetEnum, out var pIcon) && pIcon != 0)

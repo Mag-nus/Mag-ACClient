@@ -35,7 +35,7 @@ namespace Mag_ACClient.Assets
         public bool IsActive => scripts.Count > 0 || emitters.Count > 0;
 
         public void ClearEmitters() => emitters.Clear();
-        public Action<uint, float> SoundTriggered { get; set; }
+        public Action<uint, float, float> SoundTriggered { get; set; }
         public Action<Sound> SoundTableTriggered { get; set; }
 
         public PhysicsScriptRunner(Func<uint, PhysicsScript> loadScript = null, Func<uint, ParticleEmitterInfo> loadEmitterInfo = null, VisualHookState sharedHooks = null)
@@ -169,13 +169,13 @@ namespace Mag_ACClient.Assets
                                 e.Stop();
                     break;
                 case SoundHook s:
-                    SoundTriggered?.Invoke(s.Id, 1f);
+                    SoundTriggered?.Invoke(s.Id, 1f, 0f);
                     break;
                 case SoundTweakedHook st:
-                    // ACE.DatLoader unpacks retail Probability into Priority.
+                    // ACE.DatLoader unpacks retail Probability into Priority and retail Priority into Probability.
                     var prob = st.Priority;
                     if (prob > 0f && (prob >= 1f || Random.Shared.NextDouble() < prob))
-                        SoundTriggered?.Invoke(st.SoundID, st.Volume);
+                        SoundTriggered?.Invoke(st.SoundID, st.Volume, st.Probability);
                     break;
                 case SoundTableHook stb:
                     SoundTableTriggered?.Invoke((Sound)stb.SoundType);

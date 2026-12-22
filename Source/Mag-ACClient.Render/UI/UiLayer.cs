@@ -114,14 +114,26 @@ void main()
         /// </summary>
         public uint ResolveItemIconTexture(ItemIconSpec spec)
         {
-            if (spec.IconId == 0 && !spec.IsPlayer)
+            if (spec.IconId == 0 && !spec.IsPlayer && spec.SpellId == 0)
                 return 0;
 
             if (compositeIcons.TryGetValue(spec, out var existing))
                 return existing;
 
-            var rendered = ItemIconComposite.RenderFromDat(spec);
-            var img = spec.ForDrag ? rendered.DragIcon : rendered.Icon;
+            IconRgba img;
+            if (spec.SpellId != 0)
+            {
+                var spellImg = ItemIconComposite.RenderSpellFromDat(spec.SpellId, spec.IconId);
+                if (!spellImg.HasValue)
+                    return spec.IconId;
+                img = spellImg.Value;
+            }
+            else
+            {
+                var rendered = ItemIconComposite.RenderFromDat(spec);
+                img = spec.ForDrag ? rendered.DragIcon : rendered.Icon;
+            }
+
             var handle = UploadRgba(img.Width, img.Height, img.Data);
             var id = nextDynamicTextureId++;
             textures[id] = (handle, img.Width, img.Height);

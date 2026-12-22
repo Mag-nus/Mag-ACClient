@@ -80,8 +80,8 @@ namespace Mag_ACClient.UI
                         harmfulEnchantments.Add(entry);
                 }
 
-            beneficialEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-            harmfulEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+            beneficialEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
+            harmfulEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
 
             if (selectedBuffSpellId != 0 && !beneficialEnchantments.Exists(e => e.SpellId == selectedBuffSpellId))
                 selectedBuffSpellId = 0;
@@ -398,10 +398,10 @@ namespace Mag_ACClient.UI
                         var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
                         var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == ActiveSpellBarIndex && activeSpellDrag.Value.SourceSlotIndex == idx;
                         var isSelected = !EndowmentSelected && (SelectedSpellBarSpellId & 0xFFFFu) == (spellId & 0xFFFFu);
-                        var tip = entry == null ? null : entry.ManaCost > 0 ? $"{entry.Name} ({entry.ManaCost} Mana)" : entry.Name;
+                        var tip = entry == null ? null : $"{entry.Name}\nDouble-click to cast this spell";
                         UiElement.SetItemSlotContent(
                             slot,
-                            entry?.IconId ?? 0u,
+                            ResolveSpellIcon(spellId, entry?.IconId ?? 0u),
                             selected: isSelected,
                             ghosted: isDragged,
                             shortcutNumeral: idx < 9 ? idx + 1 : 0,
@@ -421,7 +421,7 @@ namespace Mag_ACClient.UI
                 {
                     var endow = CurrentEndowment.Value;
                     if (spellcastingEndowmentUnderlayEl != null)
-                        spellcastingEndowmentUnderlayEl.ImageTextureId = endow.SpellIconId;
+                        spellcastingEndowmentUnderlayEl.ImageTextureId = ResolveSpellIcon(endow.SpellId, endow.SpellIconId);
                     if (spellcastingEndowmentOverlayEl != null)
                         spellcastingEndowmentOverlayEl.ImageTextureId = ResolveIcon(endow.ItemIcon);
                     if (spellcastingEndowmentSelectedEl != null)
@@ -756,8 +756,9 @@ namespace Mag_ACClient.UI
                 var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
                 list.AddImage(selected ? SpellbookRowSelectedTexId : SpellbookRowNormalTexId, rowRect, fullUv, UiColor.White, listClip);
 
-                if (spell.IconId != 0)
-                    list.AddImage(spell.IconId, new UiRect(rowRect.X, y, 32, 32), fullUv, UiColor.White, listClip);
+                var spellIconId = ResolveSpellIcon(spell.SpellId, spell.IconId);
+                if (spellIconId != 0)
+                    list.AddImage(spellIconId, new UiRect(rowRect.X, y, 32, 32), fullUv, UiColor.White, listClip);
 
                 var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
                 var textY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
@@ -889,7 +890,7 @@ namespace Mag_ACClient.UI
                 var spellId = drawable[i];
                 var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
                 var dest = new UiRect(x, y, SlotSize, SlotSize);
-                var iconId = entry?.IconId ?? 0u;
+                var iconId = ResolveSpellIcon(spellId, entry?.IconId ?? 0u);
                 var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == tabIndex && activeSpellDrag.Value.SourceSlotIndex == i;
                 var tint = isDragged ? UiColor.White.WithAlpha(0.45f) : UiColor.White;
                 if (iconId != 0)
@@ -909,14 +910,27 @@ namespace Mag_ACClient.UI
 
         private void DrawEffectsList(List<HudEnchantmentEntry> entries, bool isBeneficial, UiElement el, UiDrawList list, UiRect clip)
         {
+            var scrollEl = isBeneficial ? buffsScrollEl : debuffsScrollEl;
+            const int RowH = 22;
+            var visibleRows = Math.Max(1, (el.Bounds.Height - 4) / RowH);
+            var maxScroll = Math.Max(0, entries.Count - visibleRows);
+            var start = Math.Clamp(isBeneficial ? buffsScrollOffset : debuffsScrollOffset, 0, maxScroll);
+            if (isBeneficial)
+                buffsScrollOffset = start;
+            else
+                debuffsScrollOffset = start;
+            if (scrollEl != null)
+            {
+                scrollEl.Visible = maxScroll > 0;
+                if (maxScroll > 0)
+                    UiElement.SyncVerticalScrollbarThumb(scrollEl, start, maxScroll, visibleRows);
+            }
+
             var font = currentFontResolver?.Invoke(DefaultFontId);
             if (font == null || entries.Count == 0)
                 return;
 
-            var scroll = isBeneficial ? buffsScrollOffset : debuffsScrollOffset;
             var selectedId = isBeneficial ? selectedBuffSpellId : selectedDebuffSpellId;
-            var start = Math.Clamp(scroll, 0, Math.Max(0, entries.Count - 1));
-            const int RowH = 22;
             var y = el.Bounds.Y + 2;
             for (var i = start; i < entries.Count; i++)
             {
@@ -929,8 +943,9 @@ namespace Mag_ACClient.UI
                 if (selected)
                     list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
 
-                if (eff.IconId != 0)
-                    list.AddImage(eff.IconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                var effIconId = ResolveSpellIcon(eff.SpellId, eff.IconId);
+                if (effIconId != 0)
+                    list.AddImage(effIconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var durText = SpellFormulaResolver.FormatEnchantmentDuration(eff.RemainingSeconds, ShowSpellDurations);
                 var durW = string.IsNullOrEmpty(durText) ? 0 : Math.Max(42, font.Measure(durText, 72, oneLine: true).Width + 4);

@@ -361,14 +361,14 @@ namespace Mag_ACClient.Audio
                     return idx;
             }
 
-            // All voices busy: steal the lowest-priority non-looping voice whose priority does not exceed incomingPriority.
+            // All voices busy: steal the lowest-priority non-looping voice strictly below incomingPriority (retail SoundManager.c:525-547).
             var victim = -1;
             var lowestPriority = float.MaxValue;
             for (var i = 0; i < voiceCount; i++)
             {
                 var idx = (startCursor + i) % voiceCount;
                 var info = inspect(idx);
-                if (info.Looping || info.Priority > incomingPriority)
+                if (info.Looping || info.Priority >= incomingPriority)
                     continue;
                 if (victim < 0 || info.Priority < lowestPriority)
                 {

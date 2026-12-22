@@ -200,6 +200,7 @@ namespace Mag_ACClient.Audio.Tests
             };
 
             Assert.AreEqual(2, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 4f, i => states[i]));
+            Assert.AreEqual(-1, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 2f, i => states[i]), "Equal priority must not steal an active voice.");
             Assert.AreEqual(-1, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 1f, i => states[i]));
             states[3] = (false, false, 0f);
             Assert.AreEqual(3, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 0f, i => states[i]));

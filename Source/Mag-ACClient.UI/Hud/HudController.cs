@@ -260,6 +260,7 @@ namespace Mag_ACClient.UI
         private const uint PanelsBuffsSlotId = 0x10000184u;
         private const uint PanelsDebuffsSlotId = 0x10000185u;
         private const uint EffectsListBoxId = 0x10000123u;
+        private const uint EffectsListScrollId = 0x10000124u;
         private const uint EffectsInfoTextId = 0x10000126u;
         private const uint PanelsVitaeSlotId = 0x1000018Au;
         private const uint VitaeMainTextId = 0x100001C3u;
@@ -703,6 +704,7 @@ namespace Mag_ACClient.UI
         private readonly List<(UiRect Rect, UiRect SliderRect, int RowIndex)> visibleChatOptionRows = new List<(UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, UiRect ToggleRect, UiRect SliderRect, int RowIndex)> visibleConfigOptionRows = new List<(UiRect, UiRect, UiRect, int)>();
         private readonly List<(UiRect Rect, HudKeyBindingEntry Entry, int Slot)> visibleKeybindCells = new List<(UiRect, HudKeyBindingEntry, int)>();
+        private readonly List<(UiRect Rect, HudKeyBindingEntry Entry)> visibleKeybindClearButtons = new List<(UiRect, HudKeyBindingEntry)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorStockSlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
@@ -823,8 +825,10 @@ namespace Mag_ACClient.UI
         private UiElement vitaeTextEl;
         private UiElement linkStatusTextEl;
         private UiElement buffsListEl;
+        private UiElement buffsScrollEl;
         private UiElement buffsInfoEl;
         private UiElement debuffsListEl;
+        private UiElement debuffsScrollEl;
         private UiElement debuffsInfoEl;
 
         private UiElement spellbookPanelEl;
@@ -1912,6 +1916,7 @@ namespace Mag_ACClient.UI
                     {
                         BindIndicatorPanelCloseButton(buffsPage);
                         buffsListEl = buffsPage.FindById(EffectsListBoxId);
+                        buffsScrollEl = buffsPage.FindById(EffectsListScrollId);
                         buffsInfoEl = buffsPage.FindById(EffectsInfoTextId);
                         if (buffsListEl != null)
                         {
@@ -1919,11 +1924,13 @@ namespace Mag_ACClient.UI
                             buffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(beneficialEnchantments, isBeneficial: true, el, list, clip);
                             buffsListEl.Scrolled = (_, delta) => buffsScrollOffset = Math.Max(0, buffsScrollOffset - delta);
                         }
+                        BindScrollbarArrows(buffsScrollEl, () => buffsScrollOffset = Math.Max(0, buffsScrollOffset - 1), () => buffsScrollOffset++);
                     }
                     if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
                     {
                         BindIndicatorPanelCloseButton(debuffsPage);
                         debuffsListEl = debuffsPage.FindById(EffectsListBoxId);
+                        debuffsScrollEl = debuffsPage.FindById(EffectsListScrollId);
                         debuffsInfoEl = debuffsPage.FindById(EffectsInfoTextId);
                         if (debuffsListEl != null)
                         {
@@ -1931,6 +1938,7 @@ namespace Mag_ACClient.UI
                             debuffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(harmfulEnchantments, isBeneficial: false, el, list, clip);
                             debuffsListEl.Scrolled = (_, delta) => debuffsScrollOffset = Math.Max(0, debuffsScrollOffset - delta);
                         }
+                        BindScrollbarArrows(debuffsScrollEl, () => debuffsScrollOffset = Math.Max(0, debuffsScrollOffset - 1), () => debuffsScrollOffset++);
                     }
 
                     dockContent = body.FindById(PanelsInventorySlotId) ?? body;
@@ -2924,6 +2932,9 @@ namespace Mag_ACClient.UI
                 screenNotices.RemoveAt(0);
         }
 
+        private double activeConfirmationRemainingSeconds;
+        private int activeConfirmationDisplaySeconds = -1;
+
         public void ShowPopupNotice(string text)
         {
             if (string.IsNullOrWhiteSpace(text))
@@ -2939,9 +2950,28 @@ namespace Mag_ACClient.UI
             SyncConfirmationDialog();
         }
 
-        public void ShowLocalConfirmation(string text, Action<bool> callback)
+        public void ShowLocalConfirmation(string text, Action<bool> callback, double? autoCancelSeconds = null)
         {
-            confirmationQueue.Add(new HudConfirmationRequest(ConfirmationType.Undefined, 0, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(), IsLocal: true, LocalCallback: callback));
+            confirmationQueue.Add(new HudConfirmationRequest(
+                ConfirmationType.Undefined,
+                0,
+                string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(),
+                IsLocal: true,
+                LocalCallback: callback,
+                AutoCancelSeconds: autoCancelSeconds));
+            SyncConfirmationDialog();
+        }
+
+        public void ShowLocalTextPrompt(string text, string initialInput, Action<string> onAccept)
+        {
+            confirmationQueue.Add(new HudConfirmationRequest(
+                ConfirmationType.Undefined,
+                0,
+                string.IsNullOrWhiteSpace(text) ? "Enter value:" : text.Trim(),
+                IsLocal: true,
+                IsTextPrompt: true,
+                InitialInput: initialInput ?? string.Empty,
+                TextPromptCallback: onAccept));
             SyncConfirmationDialog();
         }
 
@@ -2963,15 +2993,24 @@ namespace Mag_ACClient.UI
             }
         }
 
-        public void RespondToConfirmation(bool accepted)
+        public void RespondToConfirmation(bool accepted, string enteredText = null)
         {
             if (confirmationQueue.Count == 0)
                 return;
 
             var req = confirmationQueue[0];
+            var text = enteredText ?? confirmationDialog.InputText;
             confirmationQueue.RemoveAt(0);
+            activeConfirmationRemainingSeconds = 0.0;
+            activeConfirmationDisplaySeconds = -1;
             confirmationDialog.Dismiss(invokeCancel: false);
             SyncConfirmationDialog();
+            if (req.IsTextPrompt)
+            {
+                if (accepted)
+                    req.TextPromptCallback?.Invoke(text);
+                return;
+            }
             if (req.IsLocal)
             {
                 req.LocalCallback?.Invoke(accepted);
@@ -2985,21 +3024,46 @@ namespace Mag_ACClient.UI
         {
             if (confirmationQueue.Count == 0)
             {
+                activeConfirmationRemainingSeconds = 0.0;
+                activeConfirmationDisplaySeconds = -1;
                 if (confirmationDialog.IsOpen)
                     confirmationDialog.Dismiss(invokeCancel: false);
                 return;
             }
 
             var req = confirmationQueue[0];
-            var desiredKind = req.IsMessageOnly ? RetailDialogKind.Message : RetailDialogKind.Confirm;
-            if (confirmationDialog.IsOpen && confirmationDialog.Kind == desiredKind && string.Equals(confirmationDialog.Message, req.Text, StringComparison.Ordinal))
+            var desiredKind = req.IsTextPrompt
+                ? RetailDialogKind.TextInputConfirm
+                : req.IsMessageOnly ? RetailDialogKind.Message : RetailDialogKind.Confirm;
+            if (confirmationDialog.IsOpen && confirmationDialog.Kind == desiredKind
+                && (req.AutoCancelSeconds.HasValue || string.Equals(confirmationDialog.Message, req.Text, StringComparison.Ordinal)))
                 return;
 
+            if (req.IsTextPrompt)
+            {
+                confirmationDialog.ShowTextPrompt("Input", req.Text, req.InitialInput, text => RespondToConfirmation(true, text), () => RespondToConfirmation(false));
+                return;
+            }
+
             if (req.IsMessageOnly)
+            {
                 confirmationDialog.ShowMessage("Notice", req.Text, () => RespondToConfirmation(true));
-            else
-                confirmationDialog.ShowConfirm("Confirmation", req.Text, () => RespondToConfirmation(true), () => RespondToConfirmation(false));
+                return;
+            }
+
+            if (req.AutoCancelSeconds.HasValue)
+            {
+                activeConfirmationRemainingSeconds = Math.Max(1.0, req.AutoCancelSeconds.Value);
+                activeConfirmationDisplaySeconds = (int)Math.Ceiling(activeConfirmationRemainingSeconds);
+                confirmationDialog.ShowConfirm("Confirmation", FormatTimedConfirmation(req.Text, activeConfirmationDisplaySeconds), () => RespondToConfirmation(true), () => RespondToConfirmation(false));
+                return;
+            }
+
+            confirmationDialog.ShowConfirm("Confirmation", req.Text, () => RespondToConfirmation(true), () => RespondToConfirmation(false));
         }
+
+        private static string FormatTimedConfirmation(string baseText, int secondsRemaining) =>
+            $"{baseText}\n\nReverting in {Math.Max(0, secondsRemaining)} seconds...";
 
         /// <summary>
         /// Advances tooltip hover delay/expiry (delay..delay+10s) and screen-notice fade timers.
@@ -3010,6 +3074,21 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
+            if (confirmationQueue.Count > 0 && confirmationQueue[0].AutoCancelSeconds.HasValue)
+            {
+                activeConfirmationRemainingSeconds -= dt;
+                if (activeConfirmationRemainingSeconds <= 0.0)
+                    RespondToConfirmation(false);
+                else
+                {
+                    var nextSecs = (int)Math.Ceiling(activeConfirmationRemainingSeconds);
+                    if (nextSecs != activeConfirmationDisplaySeconds)
+                    {
+                        activeConfirmationDisplaySeconds = nextSecs;
+                        confirmationDialog.UpdateMessage(FormatTimedConfirmation(confirmationQueue[0].Text, nextSecs));
+                    }
+                }
+            }
             if (ChatFocused)
                 caretBlinkElapsed += dt;
             fpsAccumSeconds += dt;
@@ -3418,6 +3497,7 @@ namespace Mag_ACClient.UI
             visibleChatOptionRows.Clear();
             visibleConfigOptionRows.Clear();
             visibleKeybindCells.Clear();
+            visibleKeybindClearButtons.Clear();
             visibleVendorStockSlots.Clear();
             visibleVendorBuySlots.Clear();
             visibleVendorSellSlots.Clear();
@@ -3542,8 +3622,9 @@ namespace Mag_ACClient.UI
             var drag = activeSpellDrag.Value;
             var size = ItemIconComposite.IconSize;
             var dest = new UiRect(lastMouseX - size / 2, lastMouseY - size / 2, size, size);
-            if (drag.IconId != 0)
-                list.AddImage(drag.IconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White.WithAlpha(0.92f), fullClip);
+            var iconId = ResolveSpellIcon(drag.SpellId, drag.IconId);
+            if (iconId != 0)
+                list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White.WithAlpha(0.92f), fullClip);
             else
                 list.AddSolid(dest, new UiColor(58, 48, 96, 225), fullClip);
         }
@@ -3889,11 +3970,17 @@ namespace Mag_ACClient.UI
         private uint ResolveIcon(ItemIconSpec spec) =>
             currentIconResolver != null ? currentIconResolver(spec) : spec.IconId;
 
+        private uint ResolveSpellIcon(uint spellId, uint fallbackIconId)
+        {
+            var baseId = spellId & 0xFFFFu;
+            return baseId != 0 ? ResolveIcon(new ItemIconSpec(fallbackIconId, SpellId: baseId)) : fallbackIconId;
+        }
+
         private string ResolveDynamicTooltip(int x, int y)
         {
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
-                    return sb.ManaCost > 0 ? $"{sb.Name} ({sb.ManaCost} Mana)" : sb.Name;
+                    return $"{sb.Name}\nDouble-click to cast this spell";
 
             foreach (var (rect, spellId) in visibleSpellbookRows)
                 if (rect.Contains(x, y) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))

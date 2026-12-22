@@ -430,7 +430,7 @@ namespace Mag_ACClient
         private void NotifyEnchantmentExpired(uint rawSpellId)
         {
             var baseSpellId = (ushort)(rawSpellId & 0xFFFFu);
-            if (baseSpellId == 0 || baseSpellId >= 0x8000 || hud == null)
+            if (baseSpellId == 0 || baseSpellId >= 0x8000 || hud == null || IsMessageTypeGloballySquelched(ChatMessageType.Magic))
                 return;
 
             string text;
@@ -665,8 +665,9 @@ namespace Mag_ACClient
                 SpellSchoolName = FormatMagicSchoolName(sb.School),
                 SpellLevel = level,
                 SpellManaCost = sb.BaseMana,
-                SpellDurationText = sb.Duration > 0 ? SpellFormulaResolver.FormatEnchantmentDuration(sb.Duration) : "Instant",
-                SpellRangeText = rangeMeters > 0 ? $"{rangeMeters / 0.9144:0.#} yds" : "Self / Touch",
+                SpellManaMod = sb.ManaMod,
+                SpellDurationText = sb.Duration > 0 ? SpellFormulaResolver.FormatEnchantmentDuration(sb.Duration) : string.Empty,
+                SpellRangeText = rangeMeters > 0 ? $"{rangeMeters / 0.9144:0.#} yds" : string.Empty,
                 SpellWords = words,
                 Description = sb.Desc ?? string.Empty
             };
@@ -690,7 +691,7 @@ namespace Mag_ACClient
             }
 
             hud.CurrentExamine = data;
-            hud.CurrentExamineIcon = new ItemIconSpec(sb.Icon);
+            hud.CurrentExamineIcon = new ItemIconSpec(sb.Icon, SpellId: spellId);
             hud.ShowExaminePanel = true;
         }
 

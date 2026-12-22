@@ -66,7 +66,11 @@ namespace Mag_ACClient.UI
         string Text,
         bool IsLocal = false,
         Action<bool> LocalCallback = null,
-        bool IsMessageOnly = false);
+        bool IsMessageOnly = false,
+        double? AutoCancelSeconds = null,
+        bool IsTextPrompt = false,
+        string InitialInput = null,
+        Action<string> TextPromptCallback = null);
 
     public sealed class HudScreenNotice
     {

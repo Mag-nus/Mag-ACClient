@@ -675,6 +675,8 @@ void main()
                             }
                             if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
                                 return;
+                            if (inPortalSpace)
+                                return;
 
                             rightMouseDown = true;
                             rightDragActive = false;
@@ -686,6 +688,8 @@ void main()
                         if (button == MouseButton.Middle)
                         {
                             if (ActiveScreen != null && ActiveScreen.ContainsPoint(mx, my))
+                                return;
+                            if (inPortalSpace)
                                 return;
 
                             middleMouseDown = true;
@@ -736,8 +740,40 @@ void main()
                         var delta = (int)MathF.Sign(scroll.Y);
                         if (options.OnModScroll != null && options.OnModScroll(mx, my, delta, mods))
                             return;
+                        if (options.Hud != null && options.Hud.IsAwaitingKeybind && delta != 0)
+                        {
+                            options.Hud.HandleKeyboardBindInput(delta > 0 ? "MouseWheelUp" : "MouseWheelDown");
+                            return;
+                        }
                         if (ActiveScreen != null && (ActiveScreen.HandleScroll(mx, my, delta) || ActiveScreen.ContainsPoint(mx, my)))
                             return;
+                        if (inPortalSpace)
+                            return;
+                        if (options.Hud != null && delta != 0)
+                        {
+                            var wheelKey = delta > 0 ? "MouseWheelUp" : "MouseWheelDown";
+                            var shift = (mods & ModKeyModifiers.Shift) != 0;
+                            var ctrl = (mods & ModKeyModifiers.Control) != 0;
+                            var alt = (mods & ModKeyModifiers.Alt) != 0;
+                            if (options.Hud.Keyboard.TryResolveAction(wheelKey, shift, ctrl, alt, out var wheelAction))
+                            {
+                                if (wheelAction == "CameraZoomIn")
+                                {
+                                    followCamera?.ZoomStep(-MathF.Abs(scroll.Y));
+                                    return;
+                                }
+                                if (wheelAction == "CameraZoomOut")
+                                {
+                                    followCamera?.ZoomStep(MathF.Abs(scroll.Y));
+                                    return;
+                                }
+                                if (DispatchKeyboardAction(wheelAction, pressed: true, options.Hud.CurrentCombatMode, ctrl))
+                                {
+                                    DispatchKeyboardAction(wheelAction, pressed: false, options.Hud.CurrentCombatMode, ctrl);
+                                    return;
+                                }
+                            }
+                        }
                         followCamera?.ZoomStep(-scroll.Y);
                     };
                 }
@@ -888,17 +924,17 @@ void main()
 
             foreach (var anim in options.AnimatedObjects)
             {
-                anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
+                anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
                 anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
             }
             foreach (var (runner, getOrigin, _, _, _) in options.ScriptRunners)
             {
-                runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
+                runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin(), prio);
                 runner.SoundTableTriggered = null;
             }
             if (portalTunnel != null)
             {
-                portalTunnel.SoundTriggered = (waveId, vol, _) => audioBackend?.PlayWave(waveId, vol, null, AudioCategory.Interface);
+                portalTunnel.SoundTriggered = (waveId, vol, _, prio) => audioBackend?.PlayWave(waveId, vol, null, AudioCategory.Interface, prio);
                 portalTunnel.SoundTableTriggered = (tableId, st, _) =>
                 {
                     if (tableId != 0)
@@ -919,7 +955,7 @@ void main()
             if (audioTriggers == null || anim.SoundTriggered != null)
                 return;
 
-            anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
+            anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
             anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
         }
 
@@ -930,7 +966,7 @@ void main()
 
             var origin = placement.Origin;
             var tableId = placement.SoundTableId;
-            runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, origin);
+            runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, origin, prio);
             if (tableId != 0)
                 runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(tableId, st, origin);
         }
@@ -983,7 +1019,7 @@ void main()
                 portalTunnel = new AnimatedObject(PortalTunnelSetupId) { IsLocalPlayer = true };
                 if (audioBackend != null)
                 {
-                    portalTunnel.SoundTriggered = (waveId, vol, _) => audioBackend.PlayWave(waveId, vol, null, AudioCategory.Interface);
+                    portalTunnel.SoundTriggered = (waveId, vol, _, prio) => audioBackend.PlayWave(waveId, vol, null, AudioCategory.Interface, prio);
                     portalTunnel.SoundTableTriggered = (tableId, st, _) =>
                     {
                         if (tableId != 0)
@@ -1657,7 +1693,7 @@ void main()
                     options.AnimatedObjects.Add(anim);
                     if (audioTriggers != null && anim.SoundTriggered == null)
                     {
-                        anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayWaveAt(waveId, vol, pos);
+                        anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
                         anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
                     }
                 }

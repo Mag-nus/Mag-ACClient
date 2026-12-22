@@ -33,7 +33,7 @@ namespace Mag_ACClient.Render
                 return;
 
             var key = heldEditKey.Value;
-            var inTextMode = IsModTextInputFocused || options.SkipWorldRender || (options.Hud != null && options.Hud.AnyTextInputFocused);
+            var inTextMode = IsModTextInputFocused || options.SkipWorldRender || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
             if (!windowFocused || !inTextMode || keyboard == null || !keyboard.IsKeyPressed(key))
             {
                 heldEditKey = null;
@@ -70,6 +70,17 @@ namespace Mag_ACClient.Render
                     ActiveScreen?.HandleChar('\x1F');
                 else if (key == Key.Escape && (ActiveScreen == null || !ActiveScreen.HandleChar('\x1B')) && options.OnHostUpdate == null)
                     window.Close();
+                return;
+            }
+
+            if (options.Hud != null && options.Hud.HasActiveConfirmation)
+            {
+                if (key == Key.Enter)
+                    options.Hud.HandleChar('\r');
+                else if (key == Key.Escape)
+                    options.Hud.HandleChar('\x1B');
+                else if (key == Key.Backspace)
+                    options.Hud.HandleChar('\b');
                 return;
             }
 
@@ -148,10 +159,8 @@ namespace Mag_ACClient.Render
 
             if (options.Hud != null && options.Hud.HasActiveConfirmation)
             {
-                if (key == Key.Enter)
-                    options.Hud.HandleChar('\r');
-                else if (key == Key.Escape)
-                    options.Hud.HandleChar('\x1B');
+                BeginEditKeyRepeat(key);
+                DispatchTextEditKey(key);
                 return;
             }
 
@@ -227,20 +236,10 @@ namespace Mag_ACClient.Render
                 var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
                 var altHeld = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
                 var ctrlHeld = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
-                // Retail gmDefaultMap Map 0x10000009: Alt+1..4 toggles Floating Chat Windows 1..4.
-                if (altHeld && key >= Key.Number1 && key <= Key.Number4)
+                if (ctrlHeld && !altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
                 {
-                    options.Hud.ToggleFloatingChatWindow((int)(key - Key.Number0));
-                    return;
-                }
-                if (!altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
-                {
-                    var idx = (int)(key - Key.Number1);
-                    // Retail ID_InputMap_MagicCombat (0x10000005): bare 1..9 casts spellbar quickslots in Magic mode; Ctrl+1..9 still fires toolbar shortcuts.
-                    if (!ctrlHeld && options.Hud.CurrentCombatMode == CombatMode.Magic)
-                        options.Hud.CastSpellBarQuickSlot(idx);
-                    else
-                        options.Hud.ActivateShortcut(idx);
+                    // Ctrl+1..9 always fires toolbar shortcuts even in Magic mode.
+                    options.Hud.ActivateShortcut((int)(key - Key.Number1));
                     return;
                 }
                 if (!altHeld && !ctrlHeld && !inPortalSpace && options.Hud.CurrentCombatMode == CombatMode.Magic)
@@ -374,107 +373,32 @@ namespace Mag_ACClient.Render
                 }
                 if (ctrlHeldCombat || altHeldCombat)
                     return;
-                switch (key)
-                {
-                    case Key.PageUp:
-                        if (!inPortalSpace)
-                        {
-                            if (combatMode == CombatMode.Magic)
-                                options.Hud?.StepSpellBarTab(1);
-                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                                options.Hud?.StepDesiredAttackPower(1);
-                        }
-                        break;
-                    case Key.Insert:
-                        if (!inPortalSpace)
-                        {
-                            if (combatMode == CombatMode.Magic)
-                                options.Hud?.StepSpellBarTab(-1);
-                            else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                                options.Hud?.StepDesiredAttackPower(-1);
-                        }
-                        break;
-                    case Key.T:
-                        if (!inPortalSpace && options.Hud != null && options.Hud.SelectedItemStackCount >= 2)
-                            options.Hud.FocusStackSplitEntry();
-                        break;
-                    case Key.Minus:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousCompassItem);
-                        break;
-                    case Key.Equal:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextCompassItem);
-                        break;
-                    case Key.BackSlash:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestItem);
-                        break;
-                    case Key.LeftBracket:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousItem);
-                        break;
-                    case Key.RightBracket:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextItem);
-                        break;
-                    case Key.Apostrophe:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestMonster);
-                        break;
-                    case Key.L:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousMonster);
-                        break;
-                    case Key.Semicolon:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextMonster);
-                        break;
-                    case Key.Slash:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestPlayer);
-                        break;
-                    case Key.Comma:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousPlayer);
-                        break;
-                    case Key.Period:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.NextPlayer);
-                        break;
-                    case Key.P:
-                        if (!inPortalSpace)
-                            options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousSelection);
-                        break;
-                    default:
-                        // Offline viewer fallback when no HudController keymap is attached.
-                        if (options.Hud == null)
-                            switch (key)
-                            {
-                                case Key.Q:
-                                    autoRun = !autoRun;
-                                    break;
-                                case Key.Keypad0:
-                                    followCamera.ResetToDefault();
-                                    break;
-                                case Key.KeypadDecimal:
-                                    followCamera.EnterInHead();
-                                    break;
-                                case Key.V:
-                                    if (followCamera.FirstPerson)
-                                        followCamera.ResetToDefault();
-                                    else
-                                        followCamera.EnterInHead();
-                                    break;
-                                case Key.Keypad5:
-                                    followCamera.ToggleLookDown();
-                                    break;
-                                case Key.KeypadEnter:
-                                    followCamera.ToggleMapMode();
-                                    break;
-                            }
-                        break;
-                }
+                // Offline viewer fallback when no HudController keymap is attached.
+                if (options.Hud == null)
+                    switch (key)
+                    {
+                        case Key.Q:
+                            autoRun = !autoRun;
+                            break;
+                        case Key.Keypad0:
+                            followCamera.ResetToDefault();
+                            break;
+                        case Key.KeypadDecimal:
+                            followCamera.EnterInHead();
+                            break;
+                        case Key.V:
+                            if (followCamera.FirstPerson)
+                                followCamera.ResetToDefault();
+                            else
+                                followCamera.EnterInHead();
+                            break;
+                        case Key.Keypad5:
+                            followCamera.ToggleLookDown();
+                            break;
+                        case Key.KeypadEnter:
+                            followCamera.ToggleMapMode();
+                            break;
+                    }
             }
         }
 
@@ -576,6 +500,24 @@ namespace Mag_ACClient.Render
                             options.OnAttackKey?.Invoke(AttackHeight.Low, true);
                     }
                     return true;
+                case "StepPowerUp":
+                    if (!inPortalSpace)
+                    {
+                        if (combatMode == CombatMode.Magic)
+                            options.Hud?.StepSpellBarTab(1);
+                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
+                            options.Hud?.StepDesiredAttackPower(1);
+                    }
+                    return true;
+                case "StepPowerDown":
+                    if (!inPortalSpace)
+                    {
+                        if (combatMode == CombatMode.Magic)
+                            options.Hud?.StepSpellBarTab(-1);
+                        else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
+                            options.Hud?.StepDesiredAttackPower(-1);
+                    }
+                    return true;
                 case "AutoRun":
                     if (options.OnHostPlayerInput != null)
                         toggleAutoRunPending = true;
@@ -589,7 +531,7 @@ namespace Mag_ACClient.Render
                         autoRun = false;
                     return true;
                 case "CameraFirstPerson":
-                    if (followCamera != null)
+                    if (!inPortalSpace && followCamera != null)
                     {
                         if (followCamera.FirstPerson)
                             followCamera.ResetToDefault();
@@ -598,21 +540,68 @@ namespace Mag_ACClient.Render
                     }
                     return true;
                 case "CameraCenter":
-                    followCamera?.ResetToDefault();
+                    if (!inPortalSpace)
+                        followCamera?.ResetToDefault();
                     return true;
                 case "CameraLookDown":
-                    followCamera?.ToggleLookDown();
+                    if (!inPortalSpace)
+                        followCamera?.ToggleLookDown();
                     return true;
                 case "CameraMapMode":
-                    followCamera?.ToggleMapMode();
+                    if (!inPortalSpace)
+                        followCamera?.ToggleMapMode();
                     return true;
                 case "ClosestEnemy":
                     if (!inPortalSpace)
                         options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestCompassItem);
                     return true;
+                case "PrevCompassItem":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousCompassItem);
+                    return true;
+                case "NextCompassItem":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.NextCompassItem);
+                    return true;
+                case "ClosestItem":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestItem);
+                    return true;
+                case "PrevItem":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousItem);
+                    return true;
+                case "NextItem":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.NextItem);
+                    return true;
+                case "ClosestMonster":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestMonster);
+                    return true;
+                case "PrevEnemy":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousMonster);
+                    return true;
                 case "NextEnemy":
                     if (!inPortalSpace)
                         options.OnSelectionKey?.Invoke(SelectionKeyAction.NextMonster);
+                    return true;
+                case "ClosestPlayer":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.ClosestPlayer);
+                    return true;
+                case "PrevPlayer":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousPlayer);
+                    return true;
+                case "NextPlayer":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.NextPlayer);
+                    return true;
+                case "PreviousSelection":
+                    if (!inPortalSpace)
+                        options.OnSelectionKey?.Invoke(SelectionKeyAction.PreviousSelection);
                     return true;
                 case "SelectLastAttacker":
                     if (!inPortalSpace)
@@ -654,6 +643,34 @@ namespace Mag_ACClient.Render
                     return true;
                 case "PickupSelection":
                     options.OnPickupSelected?.Invoke();
+                    return true;
+                case "SplitStack":
+                    if (!inPortalSpace && options.Hud != null && options.Hud.SelectedItemStackCount >= 2)
+                        options.Hud.FocusStackSplitEntry();
+                    return true;
+                case "ToggleFloatChat1":
+                case "ToggleFloatChat2":
+                case "ToggleFloatChat3":
+                case "ToggleFloatChat4":
+                    options.Hud?.ToggleFloatingChatWindow(actionKey[^1] - '0');
+                    return true;
+                case "Shortcut1":
+                case "Shortcut2":
+                case "Shortcut3":
+                case "Shortcut4":
+                case "Shortcut5":
+                case "Shortcut6":
+                case "Shortcut7":
+                case "Shortcut8":
+                case "Shortcut9":
+                    if (!inPortalSpace && options.Hud != null)
+                    {
+                        var idx = actionKey[^1] - '1';
+                        if (!ctrlHeld && combatMode == CombatMode.Magic)
+                            options.Hud.CastSpellBarQuickSlot(idx);
+                        else
+                            options.Hud.ActivateShortcut(idx);
+                    }
                     return true;
                 case "CastSpell":
                     if (!inPortalSpace)
@@ -877,7 +894,7 @@ namespace Mag_ACClient.Render
             }
             ActiveScreen?.HandleMouseMove(mx, my);
 
-            if (rightMouseDown && !rightDragActive && Vector2.DistanceSquared(point, rightPressPos) >= 16f)
+            if (!inPortalSpace && rightMouseDown && !rightDragActive && Vector2.DistanceSquared(point, rightPressPos) >= 16f)
             {
                 rightDragActive = true;
                 SetCursorLocked(mouse, true);
@@ -885,7 +902,7 @@ namespace Mag_ACClient.Render
                 return;
             }
 
-            var isLooking = rightDragActive || middleMouseDown;
+            var isLooking = !inPortalSpace && (rightDragActive || middleMouseDown);
             if (isLooking)
             {
                 var rawDelta = point - lastMouse;
@@ -915,13 +932,13 @@ namespace Mag_ACClient.Render
                     }
                     else
                     {
-                        followCamera.YawOffset -= dx * 0.004f * sensScale;
+                        followCamera.AdjustYaw(-dx * 0.004f * sensScale);
                         mouseTurnSpeed = 0f;
                     }
                 }
                 else if (followCamera != null)
                 {
-                    followCamera.YawOffset -= dx * 0.004f * sensScale;
+                    followCamera.AdjustYaw(-dx * 0.004f * sensScale);
                     followCamera.AdjustPitch(pitchDelta);
                 }
                 else
@@ -954,7 +971,7 @@ namespace Mag_ACClient.Render
 
         private void ApplyCameraNumpadControls(IKeyboard keyboard, float dt)
         {
-            if (followCamera == null)
+            if (followCamera == null || inPortalSpace)
                 return;
 
             var camRate = (followCamera.AdjustmentSpeed / 40f) * dt;
@@ -963,9 +980,9 @@ namespace Mag_ACClient.Render
             else
             {
                 if (IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))
-                    followCamera.YawOffset += 1.6f * camRate;
+                    followCamera.AdjustYaw(1.6f * camRate);
                 if (IsActionHeld(keyboard, "CameraRight", Key.Keypad6))
-                    followCamera.YawOffset -= 1.6f * camRate;
+                    followCamera.AdjustYaw(-1.6f * camRate);
             }
             if (IsActionHeld(keyboard, "CameraUp", Key.Keypad8))
                 followCamera.AdjustPitch(-1.2f * camRate);

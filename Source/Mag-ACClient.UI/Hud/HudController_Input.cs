@@ -115,6 +115,12 @@ namespace Mag_ACClient.UI
                         Keyboard.AwaitingSlot = slot;
                         return true;
                     }
+                foreach (var (rect, entry) in visibleKeybindClearButtons)
+                    if (rect.Contains(x, y))
+                    {
+                        Keyboard.ClearEntry(entry);
+                        return true;
+                    }
 
                 var kbHit = keyboardModalPanel?.HitTest(x, y);
                 for (var cur = kbHit; cur != null; cur = cur.Parent)
@@ -684,6 +690,24 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
+            if (HasActiveConfirmation)
+                return true;
+            if (Keyboard.IsOpen)
+            {
+                // Retail UIOption_ActionKeyMap::ListenToElementMessage (msg 25): right-click erases a single binding slot.
+                foreach (var (rect, entry, slot) in visibleKeybindCells)
+                    if (rect.Contains(x, y))
+                    {
+                        entry.Binds[slot] = string.Empty;
+                        if (ReferenceEquals(Keyboard.AwaitingEntry, entry) && Keyboard.AwaitingSlot == slot)
+                        {
+                            Keyboard.AwaitingEntry = null;
+                            Keyboard.AwaitingSlot = -1;
+                        }
+                        return true;
+                    }
+                return true;
+            }
             if (activeDropdown != null)
             {
                 CloseDropdown();

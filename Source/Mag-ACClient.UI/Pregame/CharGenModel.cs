@@ -1011,7 +1011,7 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(input))
                 return string.Empty;
 
-            var trimmed = input.TrimStart('[', ']', ' ').TrimEnd(' ');
+            var trimmed = input.Trim('[', ']', ' ');
             if (trimmed.Length > NameMaxChars)
                 trimmed = trimmed.Substring(0, NameMaxChars);
 

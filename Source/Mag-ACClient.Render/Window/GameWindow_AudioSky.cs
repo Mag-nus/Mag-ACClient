@@ -241,7 +241,7 @@ namespace Mag_ACClient.Render
         {
             if (audioTriggers != null)
             {
-                runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin());
+                runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin(), prio);
                 if (soundTableId != 0)
                     runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(soundTableId, st, getOrigin());
             }

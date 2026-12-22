@@ -183,7 +183,14 @@ namespace Mag_ACClient.Render
                 activeCharGen.Update(deltaTime);
             audioBackend?.SetListener(position, Forward, Up);
             if (inPortalSpace)
+            {
+                if (rightDragActive || middleMouseDown)
+                    EndMouseLook();
+                rightMouseDown = false;
+                rightDragActive = false;
+                middleMouseDown = false;
                 portalTunnel?.Update(deltaTime);
+            }
             if (characterPreview.Visible)
             {
                 if (characterPreview.AnimationId == 0 || characterPreview.AnimationFps > 0f)
@@ -237,7 +244,7 @@ namespace Mag_ACClient.Render
             {
                 if (options.OnHostPlayerInput != null)
                 {
-                    if (!chatFocused && windowFocused)
+                    if (!chatFocused && windowFocused && !inPortalSpace)
                         ApplyCameraNumpadControls(keyboard, (float)deltaTime);
 
                     if (options.PlayerVisual != null)

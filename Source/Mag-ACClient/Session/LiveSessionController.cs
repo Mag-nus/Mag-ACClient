@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
@@ -78,8 +79,10 @@ namespace Mag_ACClient
         private long dddTotalBytes;
         private long dddReceivedBytes;
         private long dddStartTicks;
+        private long dddLastDiskCheckTicks;
         private readonly DatPatchApplier datPatchApplier = new DatPatchApplier();
         private bool dddEndSent;
+        private bool dddDiskSpaceFailed;
         private uint lastHoveredWorldObjectId;
         private string enteringCharacterName;
         private bool enterSwitchedToPortal;
@@ -699,11 +702,26 @@ namespace Mag_ACClient
                     case GameMessageOpcode.DDD_BeginDDD:
                         dddReceivedBytes = 0;
                         dddStartTicks = Environment.TickCount64;
+                        dddLastDiskCheckTicks = dddStartTicks;
                         dddEndSent = false;
+                        dddDiskSpaceFailed = false;
                         datPatchApplier.Reset();
-                        if (msg.TryRead(out GameMessageDDDBeginDDD beginDdd))
+                        var hasBeginDdd = msg.TryRead(out GameMessageDDDBeginDDD beginDdd);
+                        dddTotalBytes = hasBeginDdd
+                            ? beginDdd.DataExpected
+                            : (data.Length >= 8 ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) : 0);
+                        if (dddTotalBytes > 0 && !HasSufficientDddDiskSpace(dddTotalBytes))
                         {
-                            dddTotalBytes = beginDdd.DataExpected;
+                            dddDiskSpaceFailed = true;
+                            if (pregame != null)
+                            {
+                                pregame.SetConnectProgress(1f);
+                                pregame.SetPatchState(DataPatchPhase.Error, errorDetail: "Insufficient disk space for DAT update.");
+                            }
+                            break;
+                        }
+                        if (hasBeginDdd)
+                        {
                             var stagedMissing = new List<(int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)>(beginDdd.MissingIterations?.Count ?? 0);
                             if (beginDdd.MissingIterations != null)
                                 for (var i = 0; i < beginDdd.MissingIterations.Count; i++)
@@ -721,8 +739,6 @@ namespace Mag_ACClient
                                 client.Session.Send(new GameMessageDDDEndDDD());
                             }
                         }
-                        else
-                            dddTotalBytes = data.Length >= 8 ? BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)) : 0;
                         if (pregame != null)
                         {
                             pregame.SetConnectProgress(1f);
@@ -731,7 +747,26 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.DDD_DataMessage:
+                        if (dddDiskSpaceFailed)
+                            break;
                         dddReceivedBytes += Math.Max(0, data.Length - 4);
+                        var nowTicks = Environment.TickCount64;
+                        var remainingBytes = Math.Max(0L, dddTotalBytes - dddReceivedBytes);
+                        if (remainingBytes > 0 && nowTicks - dddLastDiskCheckTicks >= 60_000)
+                        {
+                            dddLastDiskCheckTicks = nowTicks;
+                            if (!HasSufficientDddDiskSpace(remainingBytes))
+                            {
+                                dddDiskSpaceFailed = true;
+                                datPatchApplier.Reset();
+                                if (pregame != null)
+                                {
+                                    pregame.SetConnectProgress(1f);
+                                    pregame.SetPatchState(DataPatchPhase.Error, errorDetail: "Insufficient disk space for DAT update.");
+                                }
+                                break;
+                            }
+                        }
                         if (msg.TryRead(out GameMessageDDDDataMessage dddData))
                         {
                             datPatchApplier.StageData(dddData.FileType, dddData.FileId, dddData.DataId, dddData.Iteration, dddData.IsCompressed, dddData.Data.Span);
@@ -744,7 +779,7 @@ namespace Mag_ACClient
                         }
                         if (pregame != null)
                         {
-                            var elapsedSec = dddStartTicks > 0 ? Math.Max(0.001, (Environment.TickCount64 - dddStartTicks) / 1000.0) : 0.0;
+                            var elapsedSec = dddStartTicks > 0 ? Math.Max(0.001, (nowTicks - dddStartTicks) / 1000.0) : 0.0;
                             var rateBps = elapsedSec > 0.0 ? dddReceivedBytes / elapsedSec : 0.0;
                             pregame.SetConnectProgress(1f);
                             pregame.SetPatchState(DataPatchPhase.Progress, dddReceivedBytes, Math.Max(dddTotalBytes, dddReceivedBytes), bytesPerSecond: rateBps);
@@ -752,6 +787,8 @@ namespace Mag_ACClient
                         break;
 
                     case GameMessageOpcode.DDD_EndDDD:
+                        if (dddDiskSpaceFailed)
+                            break;
                         if (datPatchApplier.HasPendingChanges)
                             ApplyPendingDddPatches();
                         if (pregame != null)
@@ -1625,6 +1662,25 @@ namespace Mag_ACClient
         private int lastCoordNsTenths = int.MinValue;
         private int lastCoordEwTenths = int.MinValue;
         private string cachedCoordText = string.Empty;
+
+        private bool HasSufficientDddDiskSpace(long requiredBytes)
+        {
+            if (requiredBytes <= 0)
+                return true;
+            try
+            {
+                var targetDir = !string.IsNullOrWhiteSpace(options.DatsFolder) ? options.DatsFolder : AppContext.BaseDirectory;
+                var root = Path.GetPathRoot(Path.GetFullPath(targetDir));
+                if (string.IsNullOrEmpty(root))
+                    return true;
+                var drive = new DriveInfo(root);
+                return !drive.IsReady || drive.AvailableFreeSpace >= requiredBytes;
+            }
+            catch
+            {
+                return true;
+            }
+        }
 
         private void ApplyPendingDddPatches()
         {

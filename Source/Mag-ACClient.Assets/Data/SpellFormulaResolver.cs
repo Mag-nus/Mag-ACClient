@@ -109,7 +109,7 @@ namespace Mag_ACClient.Assets
             return result;
         }
 
-        private static uint GetScarabPowerLevel(uint componentId) => componentId switch
+        public static uint GetScarabPowerLevel(uint componentId) => componentId switch
         {
             1u => 1u,
             2u => 2u,

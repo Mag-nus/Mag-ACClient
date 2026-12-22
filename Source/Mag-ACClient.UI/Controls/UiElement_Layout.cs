@@ -516,7 +516,8 @@ namespace Mag_ACClient.UI
                     var textClip = effectiveClip.Intersect(Bounds);
                     if (!textClip.IsEmpty)
                     {
-                        var scrollableH = th + mt + mb;
+                        var effectiveTh = truncLine >= 0 ? (truncLine + 1) * font.LineHeight : th;
+                        var scrollableH = effectiveTh + mt + mb;
                         var paperH = Math.Max(scrollableH, Bounds.Height);
                         var contentArg = Math.Max(scrollableH, font.LineHeight);
                         var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;

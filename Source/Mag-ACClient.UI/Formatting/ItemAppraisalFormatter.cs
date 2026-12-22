@@ -152,6 +152,7 @@ namespace Mag_ACClient.UI
         public string SpellSchoolName { get; set; }
         public uint SpellLevel { get; set; }
         public uint SpellManaCost { get; set; }
+        public uint SpellManaMod { get; set; }
         public string SpellDurationText { get; set; }
         public string SpellRangeText { get; set; }
         public string SpellWords { get; set; }

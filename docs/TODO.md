@@ -5,7 +5,7 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 ## Housekeeping
 
 - [x] Decide the project license: AGPL-3.0, matching the ACE code under `Source/ACE.*`.
-- [ ] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
+- [x] Add a `.gitattributes` to normalize line endings. The working tree on the Windows host is CRLF, the repo stores LF, and git on Linux shows every file as modified.
 - [ ] Decide whether to also ignore `*.dat` everywhere, not just in `Dats/`.
 - [ ] Work through [ACE-ISSUES.md](ACE-ISSUES.md).
 - [x] Load the `.dat` files from the program's own folder, `Dats/` inside it, or the folder `--dats` names (`ClientPhysics`).

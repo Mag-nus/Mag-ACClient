@@ -76,7 +76,7 @@ namespace Mag_ACClient.Assets
         public bool LightsEnabled { get; set; } = true;
         public bool IsLocalPlayer { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
-        public Action<uint, float, Vector3> SoundTriggered { get; set; }
+        public Action<uint, float, Vector3, float> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
         public float EffectiveScale => Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : scale;
         public bool EffectiveNoDraw => Hidden || (Sequencer.Hooks.NoDrawOverride ?? NoDraw);
@@ -162,7 +162,7 @@ namespace Mag_ACClient.Assets
             {
                 // Share Sequencer.Hooks so animation and script visual hooks (NoDraw, Translucency, Scale, Luminous, Diffuse, UV) overwrite one state as in retail CPhysicsObj.
                 scriptRunner = new PhysicsScriptRunner(sharedHooks: Sequencer.Hooks);
-                scriptRunner.SoundTriggered = (waveId, vol) => SoundTriggered?.Invoke(waveId, vol, WorldOrigin);
+                scriptRunner.SoundTriggered = (waveId, vol, priority) => SoundTriggered?.Invoke(waveId, vol, WorldOrigin, priority);
                 scriptRunner.SoundTableTriggered = st =>
                 {
                     if (SoundTableId != 0)
@@ -290,13 +290,13 @@ namespace Mag_ACClient.Assets
             switch (hook)
             {
                 case SoundHook s:
-                    SoundTriggered?.Invoke(s.Id, 1f, WorldOrigin);
+                    SoundTriggered?.Invoke(s.Id, 1f, WorldOrigin, 0f);
                     break;
                 case SoundTweakedHook st:
-                    // ACE.DatLoader unpacks retail Probability into Priority.
+                    // ACE.DatLoader unpacks retail Probability into Priority and retail Priority into Probability.
                     var prob = st.Priority;
                     if (prob > 0f && (prob >= 1f || Random.Shared.NextDouble() < prob))
-                        SoundTriggered?.Invoke(st.SoundID, st.Volume, WorldOrigin);
+                        SoundTriggered?.Invoke(st.SoundID, st.Volume, WorldOrigin, st.Probability);
                     break;
                 case SoundTableHook stb:
                     if (SoundTableId != 0)

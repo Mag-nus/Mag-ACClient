@@ -1173,9 +1173,6 @@ namespace Mag_ACClient
                 return trimmed.EndsWith("?", StringComparison.Ordinal) ? trimmed : trimmed + " Continue?";
             }
 
-            if (rawText.Contains(' '))
-                return rawText;
-
             return type switch
             {
                 ConfirmationType.SwearAllegiance => $"{rawText} would like to swear allegiance to you. Do you accept?",

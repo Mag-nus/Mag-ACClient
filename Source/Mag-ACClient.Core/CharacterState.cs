@@ -632,7 +632,7 @@ namespace Mag_ACClient.Core
                 if (winners.TryGetValue(ench.SpellCategory, out var prev))
                 {
                     if (ench.PowerLevel > prev.Ench.PowerLevel
-                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart > prev.RebasedStart))
+                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart >= prev.RebasedStart))
                         winners[ench.SpellCategory] = (ench, receivedAt, rebasedStart);
                 }
                 else

@@ -64,8 +64,8 @@ namespace Mag_ACClient.Audio
             backend.PlaySoundTable(table, (Sound)soundType, null, AudioCategory.Interface);
         }
 
-        public void PlayWaveAt(uint waveId, float volume, Vector3 worldPos) =>
-            backend.PlayWave(waveId, volume, worldPos);
+        public void PlayWaveAt(uint waveId, float volume, Vector3 worldPos, float priority = 0f) =>
+            backend.PlayWave(waveId, volume, worldPos, priority: priority);
 
         public void PlaySoundTableAt(uint soundTableId, Sound soundType, Vector3 worldPos) =>
             backend.PlaySoundTable(soundTableId, soundType, worldPos);
