@@ -36,6 +36,7 @@ namespace Mag_ACClient.Audio
         }
         void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false);
         int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient) => -1;
+        int PlayRawAudio(byte[] data, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume = 1f, AudioCategory category = AudioCategory.Interface) => -1;
         void StopVoice(int voiceHandle) { }
         void StopAll() { }
     }
@@ -57,6 +58,7 @@ namespace Mag_ACClient.Audio
             public float BaseVolume;
             public Vector3? WorldPos;
             public bool Looping;
+            public uint OwnedBuffer;
         }
 
         private readonly AL al;
@@ -326,6 +328,50 @@ namespace Mag_ACClient.Audio
             return idx;
         }
 
+        public int PlayRawAudio(byte[] data, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume = 1f, AudioCategory category = AudioCategory.Interface)
+        {
+            if (!initialized || data == null || data.Length == 0)
+                return -1;
+
+            if (formatTag == DecodedWave.FormatMp3)
+            {
+                if (!WaveDecoder.TryDecodeMp3(data, out channels, out sampleRate, out data))
+                    return -1;
+                formatTag = DecodedWave.FormatPcm;
+                bitsPerSample = 16;
+            }
+
+            if (formatTag != DecodedWave.FormatPcm || sampleRate <= 0)
+                return -1;
+
+            var format = (channels, bitsPerSample) switch
+            {
+                (1, 8) => BufferFormat.Mono8,
+                (1, 16) => BufferFormat.Mono16,
+                (2, 8) => BufferFormat.Stereo8,
+                (2, 16) => BufferFormat.Stereo16,
+                _ => (BufferFormat)0
+            };
+            if (format == 0)
+                return -1;
+
+            var catVol = GetEffectiveCategoryVolume(category);
+            var gain = SpatialAttenuation.ComputeGain(0f, volume, catVol);
+            if (gain <= 0f)
+                return -1;
+
+            var idx = AllocateVoice(float.MaxValue);
+            if (idx < 0)
+                return -1;
+
+            var buf = al.GenBuffer();
+            fixed (byte* p = data)
+                al.BufferData(buf, format, p, data.Length, sampleRate);
+
+            StartVoice(idx, buf, volume, gain, null, category, float.MaxValue, looping: false, ownedBuffer: buf);
+            return idx;
+        }
+
         public void StopVoice(int voiceHandle)
         {
             if (!initialized || voices == null || voiceHandle < 0 || voiceHandle >= MaxVoices)
@@ -333,6 +379,7 @@ namespace Mag_ACClient.Audio
 
             al.SourceStop(voices[voiceHandle].Source);
             al.SetSourceProperty(voices[voiceHandle].Source, SourceBoolean.Looping, false);
+            ReleaseOwnedBuffer(voiceHandle);
             voices[voiceHandle].Looping = false;
             voices[voiceHandle].BaseVolume = 0f;
         }
@@ -363,15 +410,28 @@ namespace Mag_ACClient.Audio
             return idx;
         }
 
-        private void StartVoice(int idx, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, bool looping)
+        private void ReleaseOwnedBuffer(int idx)
+        {
+            var owned = voices[idx].OwnedBuffer;
+            if (owned == 0)
+                return;
+
+            al.SetSourceProperty(voices[idx].Source, SourceInteger.Buffer, 0);
+            al.DeleteBuffer(owned);
+            voices[idx].OwnedBuffer = 0;
+        }
+
+        private void StartVoice(int idx, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, bool looping, uint ownedBuffer = 0)
         {
             var src = voices[idx].Source;
             al.SourceStop(src);
+            ReleaseOwnedBuffer(idx);
             voices[idx].Category = category;
             voices[idx].Priority = priority;
             voices[idx].BaseVolume = baseVolume;
             voices[idx].WorldPos = worldPos;
             voices[idx].Looping = looping;
+            voices[idx].OwnedBuffer = ownedBuffer;
 
             al.SetSourceProperty(src, SourceInteger.Buffer, (int)buffer);
             al.SetSourceProperty(src, SourceBoolean.Looping, looping);
@@ -483,6 +543,7 @@ namespace Mag_ACClient.Audio
             {
                 al.SourceStop(voices[i].Source);
                 al.SetSourceProperty(voices[i].Source, SourceBoolean.Looping, false);
+                ReleaseOwnedBuffer(i);
                 voices[i].Looping = false;
             }
         }
@@ -495,6 +556,7 @@ namespace Mag_ACClient.Audio
             for (var i = 0; i < MaxVoices; i++)
             {
                 al.SourceStop(voices[i].Source);
+                ReleaseOwnedBuffer(i);
                 al.DeleteSource(voices[i].Source);
             }
             foreach (var b in buffers.Values)

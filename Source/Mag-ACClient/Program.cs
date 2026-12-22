@@ -69,6 +69,7 @@ namespace Mag_ACClient
             bool? headlessWindow = null;
             string modsDir = null;
             var modsDisabled = false;
+            var showIntro = false;
             var enableMods = new List<string>();
             var disableMods = new List<string>();
             var options = new GameWindowOptions();
@@ -85,6 +86,12 @@ namespace Mag_ACClient
                 if (args[i] == "--no-mods")
                 {
                     modsDisabled = true;
+                    i++;
+                    continue;
+                }
+                if (args[i] == "--show-intro")
+                {
+                    showIntro = true;
                     i++;
                     continue;
                 }
@@ -348,6 +355,7 @@ namespace Mag_ACClient
                     BurstFrameCount = burstFrameCount,
                     BurstOutputDirectory = burstOutputDir,
                     ExitAfterScreenshot = exitAfterScreenshot,
+                    ShowIntro = showIntro,
                     Verbose = options.Verbose,
                     Automation = uiRunner,
                     LiveBridge = liveBridge

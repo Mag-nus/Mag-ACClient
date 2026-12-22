@@ -119,6 +119,48 @@ void main()
             return id;
         }
 
+        /// <summary>
+        /// Uploads or updates an RGBA streaming texture (e.g., intro movie frames) under a dynamic texture id.
+        /// </summary>
+        public uint UploadDynamicTexture(uint existingId, int width, int height, byte[] rgba)
+        {
+            if (width <= 0 || height <= 0 || rgba == null || rgba.Length < width * height * 4)
+                return existingId;
+
+            if (existingId != 0 && textures.TryGetValue(existingId, out var existing) && existing.Handle != 0 && existing.Width == width && existing.Height == height)
+            {
+                gl.BindTexture(TextureTarget.Texture2D, existing.Handle);
+                fixed (byte* p = rgba)
+                    gl.TexSubImage2D(TextureTarget.Texture2D, 0, 0, 0, (uint)width, (uint)height, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+                return existingId;
+            }
+
+            if (existingId != 0)
+                ReleaseDynamicTexture(existingId);
+
+            var handle = gl.GenTexture();
+            gl.BindTexture(TextureTarget.Texture2D, handle);
+            fixed (byte* p = rgba)
+                gl.TexImage2D(TextureTarget.Texture2D, 0, (int)InternalFormat.Rgba8, (uint)width, (uint)height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, p);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+
+            var id = nextDynamicTextureId++;
+            textures[id] = (handle, width, height);
+            return id;
+        }
+
+        public void ReleaseDynamicTexture(uint textureId)
+        {
+            if (textureId == 0 || !textures.Remove(textureId, out var entry))
+                return;
+
+            if (entry.Handle != 0)
+                gl.DeleteTexture(entry.Handle);
+        }
+
         public void Render(UiDrawList drawList, int viewportWidth, int viewportHeight, Action<UiViewportSlot> onViewport = null)
         {
             if (drawList == null || (drawList.Quads.Count == 0 && drawList.Viewports.Count == 0) || viewportWidth <= 0 || viewportHeight <= 0)

@@ -25,6 +25,18 @@ namespace Mag_ACClient.UI
         bool HandleChar(char c);
         bool ContainsPoint(int x, int y) => false;
     }
+
+    /// <summary>
+    /// Optional host hooks for screens that stream decoded video frames and raw audio (e.g., pregame intro movies).
+    /// </summary>
+    public interface IMoviePlaybackScreen
+    {
+        Func<uint, int, int, byte[], uint> DynamicTextureUploader { get; set; }
+        Action<uint> DynamicTextureReleaser { get; set; }
+        Func<byte[], ushort, ushort, int, ushort, int> MovieAudioStart { get; set; }
+        Action<int> MovieAudioStop { get; set; }
+        void StopMoviePlayback();
+    }
     public readonly record struct UiRect(int X, int Y, int Width, int Height)
     {
         public int Right => X + Width;

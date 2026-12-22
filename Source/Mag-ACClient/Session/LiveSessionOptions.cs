@@ -21,6 +21,7 @@ namespace Mag_ACClient
         public int BurstFrameCount { get; init; }
         public string BurstOutputDirectory { get; init; }
         public bool ExitAfterScreenshot { get; init; }
+        public bool ShowIntro { get; init; }
         public bool Verbose { get; init; }
         public UiAutomationRunner Automation { get; init; }
         public LiveBridgeServer LiveBridge { get; init; }

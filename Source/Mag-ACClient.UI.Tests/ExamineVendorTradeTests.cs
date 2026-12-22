@@ -855,7 +855,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual((CharacterOptions2)0x02948700u, HudOptionsState.DefaultCharacterOptions2);
             var toggles = HudOptionsState.CharacterOptionRows.Where(r => !r.IsHeader).ToList();
             Assert.AreEqual(50, toggles.Count);
-            Assert.IsTrue(toggles.Any(r => r.Label == "Stretch UI" && r.Option == CharacterOption.SideBySideVitals));
+            Assert.IsTrue(toggles.Any(r => r.Label == "Side By Side Vitals" && r.Option == CharacterOption.SideBySideVitals));
             Assert.IsTrue(toggles.Any(r => r.Label == "Hear PK Deaths" && r.Option == CharacterOption.ListenToPKDeathMessages));
 
             // 2. EoR 11.6096 Friend & Squelch list caps raised from 50 to 100.

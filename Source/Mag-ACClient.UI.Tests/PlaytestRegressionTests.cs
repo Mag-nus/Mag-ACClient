@@ -1170,5 +1170,109 @@ namespace Mag_ACClient.UI.Tests
             login.SetPatchState(DataPatchPhase.Error, errorDetail: "Resource 0x1 ID 0x06000001 (error 0x2)");
             Assert.IsTrue(login.PatchStatusMessage.Contains("0x06000001", StringComparison.Ordinal));
         }
+
+        [TestMethod]
+        public void SideBySideVitals_AndSkipIntroPreference_MatchRetailAndUserDecisions()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.Vitals = new HudVitals(75, 150, 40, 80, 90, 100);
+
+            var stacked = hud.FindElement(0x100005F9u);
+            var side = hud.FindElement(0x100006D4u);
+            Assert.IsNotNull(stacked);
+            Assert.IsNotNull(side, "Side-by-side vitals layout 0x21000075 (0x100006D4) must be mounted.");
+
+            hud.SideBySideVitals = false;
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsTrue(stacked.Visible);
+            Assert.IsFalse(side.Visible);
+
+            hud.SideBySideVitals = true;
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.IsFalse(stacked.Visible);
+            Assert.IsTrue(side.Visible);
+            var sideHpMeter = side.FindById(0x100000E6u);
+            Assert.IsNotNull(sideHpMeter);
+            Assert.AreEqual(0.5f, sideHpMeter.FillFraction, 1e-3f);
+
+            var layoutText = hud.FormatScreenLayout();
+            Assert.IsTrue(layoutText.Contains("<SVIT>", StringComparison.Ordinal));
+            Assert.IsTrue(layoutText.Contains("<SBOX>", StringComparison.Ordinal));
+            Assert.IsTrue(hud.ApplyScreenLayout("<SBOX> X:0 Y: 0 W: 1280 H: 720\n<SVIT> X:120 Y: 10 W: 460 H: 26\n") >= 2);
+            Assert.AreEqual(120, side.Bounds.X);
+            Assert.AreEqual(10, side.Bounds.Y);
+
+            var prefs = new ClientPreferencesStore();
+            Assert.IsTrue(prefs.SkipIntro, "SkipIntro must default to true.");
+            prefs.SkipIntro = false;
+            Assert.IsFalse(prefs.SkipIntro);
+
+            // Retail 0x21000001 Intro skips Movie-only AVI states, sequences splash Fade/Pause/Message, and auto-completes.
+            var intro = new PregameController(PregameScreenMode.Intro, loadRetailLayouts: true);
+            var completed = false;
+            intro.IntroCompleted = () => completed = true;
+            Assert.IsFalse(intro.IntroDone);
+            Assert.AreEqual(1, intro.RemainingIntroFrames, "Expected 2 splash frames total (1 active + 1 queued) after skipping Movie-only AVI states.");
+            var splash = intro.FindElement(0x10000434u);
+            Assert.IsNotNull(splash);
+            intro.Update(0.5); // 0.1s pause + 0.4s into 0.75s fade-in
+            Assert.AreEqual(0x0600610Fu, splash.ImageTextureId);
+            Assert.IsTrue(splash.Alpha > 0.3f && splash.Alpha < 0.8f, $"Expected mid fade-in alpha, got {splash.Alpha}.");
+            intro.Update(1.0); // In 2.75s full-alpha hold
+            Assert.AreEqual(1f, splash.Alpha, 1e-3f);
+            intro.Update(3.0); // Completes fade-out + Message -> advances to second splash frame
+            Assert.IsFalse(completed);
+            Assert.AreEqual(0, intro.RemainingIntroFrames);
+            intro.Update(0.5);
+            Assert.AreEqual(0x06006EBCu, splash.ImageTextureId);
+            intro.Update(4.5); // Finishes second splash frame -> IntroCompleted
+            Assert.IsTrue(intro.IntroDone);
+            Assert.IsTrue(completed);
+
+            // When turbine_logo_ac.avi is present in mediaDirectory, Intro plays it first, routes audio through MovieAudioStart, and stops immediately on Escape.
+            var aviDir = @"D:\Games\Asheron's Call";
+            if (File.Exists(Path.Combine(aviDir, "turbine_logo_ac.avi")))
+            {
+                var movieIntro = new PregameController(PregameScreenMode.Intro, loadRetailLayouts: true, mediaDirectory: aviDir);
+                var uploadedFrames = 0;
+                uint releasedTex = 0;
+                var audioStarted = 0;
+                var audioStopped = -1;
+                movieIntro.DynamicTextureUploader = (existing, w, h, rgba) =>
+                {
+                    uploadedFrames++;
+                    Assert.AreEqual(640, w);
+                    Assert.AreEqual(480, h);
+                    Assert.AreEqual(640 * 480 * 4, rgba.Length);
+                    return existing != 0 ? existing : 0x80000099u;
+                };
+                movieIntro.DynamicTextureReleaser = id => releasedTex = id;
+                movieIntro.MovieAudioStart = (data, fmt, ch, rate, bits) =>
+                {
+                    audioStarted++;
+                    Assert.AreEqual((ushort)1, fmt);
+                    Assert.AreEqual((ushort)2, ch);
+                    Assert.AreEqual(48000, rate);
+                    return 7;
+                };
+                movieIntro.MovieAudioStop = v => audioStopped = v;
+
+                Assert.AreEqual(2, movieIntro.RemainingIntroFrames, "Expected 3 playable frames total (turbine_logo_ac.avi + 2 splash images).");
+                movieIntro.Update(0.05);
+                Assert.IsTrue(movieIntro.IsPlayingMovie);
+                Assert.AreEqual(1, audioStarted);
+                Assert.AreEqual(1, uploadedFrames);
+
+                movieIntro.HandleChar('\x1B');
+                Assert.IsTrue(movieIntro.IntroDone);
+                Assert.IsFalse(movieIntro.IsPlayingMovie);
+                Assert.AreEqual(7, audioStopped);
+                Assert.AreEqual(0x80000099u, releasedTex);
+            }
+        }
     }
 }

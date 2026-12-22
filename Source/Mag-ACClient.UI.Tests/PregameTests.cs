@@ -190,18 +190,15 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void DisconnectedScreen_ReconnectHotkeyAndQuitWork()
+        public void DisconnectedScreen_QuitOnlyMatchesRetail()
         {
-            var reconnected = false;
             var exited = false;
             var disc = new PregameController(PregameScreenMode.Disconnected, loadRetailLayouts: false)
             {
-                ReconnectRequested = () => reconnected = true,
                 ExitRequested = () => exited = true
             };
 
-            Assert.IsTrue(disc.HandleChar('r'));
-            Assert.IsTrue(reconnected);
+            Assert.IsFalse(disc.HandleChar('r'));
             Assert.IsFalse(exited);
 
             Assert.IsTrue(disc.HandleChar('\x1B'));
@@ -333,13 +330,22 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(deleteBtn.Visible);
             Assert.IsTrue(restoreBtn.Visible && restoreBtn.Enabled);
 
-            // Clicking Credits opens Credits overlay with retail ID_Credits1..N lines (no custom intro header); retail 0x2100003C dialogs render cleanly.
+            // Clicking Credits opens Credits overlay with Mag-ACClient -> Turbine -> original DAT credits; retail 0x2100003C dialogs render cleanly.
             cs.HandleMouseDown(creditsBtn.Bounds.X + 10, creditsBtn.Bounds.Y + 10);
             cs.HandleMouseUp();
             Assert.IsTrue(cs.IsShowingCredits);
             var credits = cs.CreditsLines;
-            Assert.IsTrue(credits.Count > 25, $"Expected original retail DAT credits, got {credits.Count} lines.");
-            Assert.IsFalse(credits[0].Contains("Mag-ACClient", StringComparison.Ordinal), "Retail credits must not prepend a custom non-retail intro header.");
+            var magIdx = -1;
+            var turbineIdx = -1;
+            for (var i = 0; i < credits.Count; i++)
+            {
+                if (magIdx < 0 && credits[i].Contains("Mag-ACClient", StringComparison.Ordinal))
+                    magIdx = i;
+                if (turbineIdx < 0 && credits[i].Contains("Turbine Entertainment Software", StringComparison.Ordinal))
+                    turbineIdx = i;
+            }
+            Assert.IsTrue(magIdx >= 0 && turbineIdx > magIdx, "Credits must open with Mag-ACClient followed by Turbine text.");
+            Assert.IsTrue(credits.Count > 25, $"Expected original retail DAT credits appended after custom header, got {credits.Count} lines.");
             cs.HideCredits();
 
             cs.RequestExitConfirmation();

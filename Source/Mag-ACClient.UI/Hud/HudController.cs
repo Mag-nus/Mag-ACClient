@@ -19,6 +19,7 @@ namespace Mag_ACClient.UI
     {
         public const uint LayoutMainHud = 0x21000005u;
         public const uint LayoutVitals = 0x2100006Cu;
+        public const uint LayoutSideBySideVitals = 0x21000075u;
         public const uint LayoutEnvironment = 0x2100006Du;
         public const uint LayoutChat = 0x2100006Fu;
         public const uint LayoutFloatyChat = 0x2100005Bu;
@@ -44,6 +45,7 @@ namespace Mag_ACClient.UI
 
         // Retail child ElementIds inside the EoR floaty layouts.
         private const uint VitalsRootId = 0x100005F9u;
+        private const uint SideBySideVitalsRootId = 0x100006D4u;
         private const uint HpMeterId = 0x100000E6u;
         private const uint StamMeterId = 0x100000ECu;
         private const uint ManaMeterId = 0x100000EEu;
@@ -732,6 +734,13 @@ namespace Mag_ACClient.UI
         private UiElement hpText;
         private UiElement stamText;
         private UiElement manaText;
+        private UiElement sideVitalsPanel;
+        private UiElement sideHpFill;
+        private UiElement sideStamFill;
+        private UiElement sideManaFill;
+        private UiElement sideHpText;
+        private UiElement sideStamText;
+        private UiElement sideManaText;
 
         private UiElement radarPanel;
         private UiElement radarDiscEl;
@@ -1272,6 +1281,7 @@ namespace Mag_ACClient.UI
         public string CharacterName { get; set; } = "Character";
         public int BurdenPercent { get; set; }
         public HudVitals Vitals { get; set; } = new HudVitals(100, 100, 100, 100, 100, 100);
+        public bool SideBySideVitals { get; set; }
         public string TargetName { get; set; }
         public float TargetHealthFraction { get; set; } = 1f;
         public string CoordinatesText { get; set; } = "42.1N,33.6E";
@@ -1546,6 +1556,34 @@ namespace Mag_ACClient.UI
                 stamText = vitals.FindById(StamTextId);
                 manaText = vitals.FindById(ManaTextId);
                 root.AddChild(vitals);
+            }
+
+            // Side-by-Side Vitals 0x21000075 (460x26, top-center; retail gmFloatySideVitalsUI).
+            var sideVitals = UiElement.FromLayoutElement(LayoutSideBySideVitals, SideBySideVitalsRootId);
+            if (sideVitals != null)
+            {
+                sideVitalsPanel = sideVitals;
+                sideVitals.AuthoredX = 170;
+                sideVitals.AuthoredY = 0;
+                sideVitals.AuthoredWidth = 460;
+                sideVitals.AuthoredHeight = 26;
+                sideVitals.LeftEdge = 3;
+                sideVitals.TopEdge = 1;
+                sideVitals.RightEdge = 3;
+                sideVitals.BottomEdge = 0;
+                sideVitals.ZLevel = 10;
+                sideVitals.Draggable = true;
+                sideVitals.Visible = SideBySideVitals;
+                sideVitals.ApplyFloatyLockState(LockUi);
+
+                HideById(sideVitals, VitalsOrnamentId);
+                sideHpFill = BindMeter(sideVitals, HpMeterId);
+                sideStamFill = BindMeter(sideVitals, StamMeterId);
+                sideManaFill = BindMeter(sideVitals, ManaMeterId);
+                sideHpText = sideVitals.FindById(HpTextId);
+                sideStamText = sideVitals.FindById(StamTextId);
+                sideManaText = sideVitals.FindById(ManaTextId);
+                root.AddChild(sideVitals);
             }
 
             // Radar 0x21000074 (120x140, top-right).
@@ -3125,6 +3163,7 @@ namespace Mag_ACClient.UI
                 sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"{tag} X:{x} Y: {y} W: {w} H: {h}"));
             }
 
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"<SBOX> X:0 Y: 0 W: {viewportWidth} H: {viewportHeight}"));
             AppendTag("<CHAT>", chatPanel);
             AppendTag("<FCH1>", floatingChatPanels[0]);
             AppendTag("<FCH2>", floatingChatPanels[1]);
@@ -3132,6 +3171,7 @@ namespace Mag_ACClient.UI
             AppendTag("<FCH4>", floatingChatPanels[3]);
             AppendTag("<EXAM>", examinePanel);
             AppendTag("<VITS>", vitalsPanel);
+            AppendTag("<SVIT>", sideVitalsPanel);
             AppendTag("<ENVP>", envPanel);
             AppendTag("<PANS>", dockPanel);
             AppendTag("<TBAR>", toolbarPanel);
@@ -3158,6 +3198,12 @@ namespace Mag_ACClient.UI
                 if (!TryParseScreenLayoutLine(line, out var tag, out var x, out var y, out var w, out var h))
                     continue;
 
+                if (tag == "<SBOX>")
+                {
+                    applied++;
+                    continue;
+                }
+
                 var panel = tag switch
                 {
                     "<CHAT>" => chatPanel,
@@ -3167,6 +3213,7 @@ namespace Mag_ACClient.UI
                     "<FCH4>" => floatingChatPanels[3],
                     "<EXAM>" => examinePanel,
                     "<VITS>" => vitalsPanel,
+                    "<SVIT>" => sideVitalsPanel,
                     "<ENVP>" => envPanel,
                     "<PANS>" => dockPanel,
                     "<TBAR>" => toolbarPanel,
@@ -3557,24 +3604,51 @@ namespace Mag_ACClient.UI
 
         private void SyncLiveElements()
         {
-            // Retail gmVitalsUI::Update writes meter position (0x69) directly on each vital UIElement_Meter.
+            if (sideVitalsPanel != null)
+            {
+                sideVitalsPanel.Visible = SideBySideVitals;
+                if (vitalsPanel != null)
+                    vitalsPanel.Visible = !SideBySideVitals;
+            }
+            else if (vitalsPanel != null)
+                vitalsPanel.Visible = true;
+
+            // Retail gmVitalsUI::Update / gmFloatySideVitalsUI::Update writes meter position (0x69) directly on each vital UIElement_Meter.
+            var hpFrac = Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f;
+            var stamFrac = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
+            var manaFrac = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
             if (hpFill != null)
             {
-                hpFill.FillFraction = Vitals.MaxHealth > 0 ? Math.Clamp(Vitals.Health / (float)Vitals.MaxHealth, 0f, 1f) : 0f;
+                hpFill.FillFraction = hpFrac;
                 hpFill.UpdateMeterFrame();
+            }
+            if (sideHpFill != null)
+            {
+                sideHpFill.FillFraction = hpFrac;
+                sideHpFill.UpdateMeterFrame();
             }
             if (stamFill != null)
             {
-                stamFill.FillFraction = Vitals.MaxStamina > 0 ? Math.Clamp(Vitals.Stamina / (float)Vitals.MaxStamina, 0f, 1f) : 0f;
+                stamFill.FillFraction = stamFrac;
                 stamFill.UpdateMeterFrame();
+            }
+            if (sideStamFill != null)
+            {
+                sideStamFill.FillFraction = stamFrac;
+                sideStamFill.UpdateMeterFrame();
             }
             if (manaFill != null)
             {
-                manaFill.FillFraction = Vitals.MaxMana > 0 ? Math.Clamp(Vitals.Mana / (float)Vitals.MaxMana, 0f, 1f) : 0f;
+                manaFill.FillFraction = manaFrac;
                 manaFill.UpdateMeterFrame();
             }
+            if (sideManaFill != null)
+            {
+                sideManaFill.FillFraction = manaFrac;
+                sideManaFill.UpdateMeterFrame();
+            }
 
-            if (hpText != null)
+            if (hpText != null || sideHpText != null)
             {
                 if (Vitals.Health != lastHp || Vitals.MaxHealth != lastMaxHp)
                 {
@@ -3582,9 +3656,12 @@ namespace Mag_ACClient.UI
                     lastMaxHp = Vitals.MaxHealth;
                     cachedHpText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Health:N0}/{Vitals.MaxHealth:N0}");
                 }
-                hpText.Text = cachedHpText;
+                if (hpText != null)
+                    hpText.Text = cachedHpText;
+                if (sideHpText != null)
+                    sideHpText.Text = cachedHpText;
             }
-            if (stamText != null)
+            if (stamText != null || sideStamText != null)
             {
                 if (Vitals.Stamina != lastStam || Vitals.MaxStamina != lastMaxStam)
                 {
@@ -3592,9 +3669,12 @@ namespace Mag_ACClient.UI
                     lastMaxStam = Vitals.MaxStamina;
                     cachedStamText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Stamina:N0}/{Vitals.MaxStamina:N0}");
                 }
-                stamText.Text = cachedStamText;
+                if (stamText != null)
+                    stamText.Text = cachedStamText;
+                if (sideStamText != null)
+                    sideStamText.Text = cachedStamText;
             }
-            if (manaText != null)
+            if (manaText != null || sideManaText != null)
             {
                 if (Vitals.Mana != lastMana || Vitals.MaxMana != lastMaxMana)
                 {
@@ -3602,7 +3682,10 @@ namespace Mag_ACClient.UI
                     lastMaxMana = Vitals.MaxMana;
                     cachedManaText = string.Create(CultureInfo.InvariantCulture, $"{Vitals.Mana:N0}/{Vitals.MaxMana:N0}");
                 }
-                manaText.Text = cachedManaText;
+                if (manaText != null)
+                    manaText.Text = cachedManaText;
+                if (sideManaText != null)
+                    sideManaText.Text = cachedManaText;
             }
 
             if (radarCoords != null)

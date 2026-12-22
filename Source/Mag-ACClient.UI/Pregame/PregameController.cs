@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -42,7 +43,7 @@ namespace Mag_ACClient.UI
     /// Mounts and drives retail pre-game DAT layouts: Login/DataPatch (0x21000000), Character Select (0x21000004),
     /// Credits (0x21000003), Disconnected (0x21000002), and retail 0x2100003C modal dialogs.
     /// </summary>
-    public sealed class PregameController : IUiScreen
+    public sealed class PregameController : IUiScreen, IMoviePlaybackScreen
     {
         public const uint LayoutLogin = 0x21000000u;
         public const uint LayoutIntro = 0x21000001u;
@@ -113,10 +114,37 @@ namespace Mag_ACClient.UI
         private const uint CreditsSpeedPropId = 0x10000004u;
         private const uint CreditsPicturesPropId = 0x10000005u;
 
+        private static readonly string[] CreditsIntroHeader =
+        {
+            "Mag-ACClient",
+            "Open-source client for Asheron's Call",
+            "",
+            "",
+            "ASHERON'S CALL",
+            "",
+            "Originally created by Turbine Entertainment Software",
+            "1999 - 2017"
+        };
+
+        private readonly record struct IntroMediaStep(MediaType Type, uint File, uint SoundType, float Duration, float StartAlpha, float EndAlpha, string MovieFileName = null);
+        private readonly record struct IntroFrameTimeline(uint TargetElementId, IntroMediaStep[] Steps);
+
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
         private readonly List<CharacterSlotInfo> sortedCharacters = new List<CharacterSlotInfo>();
         private readonly List<UiElement> interactiveButtons = new List<UiElement>();
         private readonly Queue<uint> introStates = new Queue<uint>();
+        private readonly Dictionary<uint, IntroFrameTimeline> introTimelines = new Dictionary<uint, IntroFrameTimeline>();
+        private readonly string mediaDirectory;
+        private IntroFrameTimeline? activeIntroTimeline;
+        private int activeIntroStepIndex;
+        private double activeIntroStepElapsed;
+        private float activeIntroAlpha = 1f;
+        private AviCinepakMovie activeMovie;
+        private double activeMovieElapsed;
+        private int activeMovieLastFrame = -1;
+        private uint activeMovieTextureId;
+        private int activeMovieAudioVoice = -1;
+        private uint activeMovieTargetElementId;
         private readonly RetailDialogHost dialog;
         private UiElement root;
         private int designWidth = 800;
@@ -167,7 +195,6 @@ namespace Mag_ACClient.UI
         private UiElement exitBtnEl;
         private UiElement hoveredBtnEl;
         private UiElement pressedBtnEl;
-        private UiRect reconnectBtnRect;
 
         private string statusMessage;
 
@@ -203,15 +230,20 @@ namespace Mag_ACClient.UI
         public Action<CharacterSlotInfo> DeleteCharacterRequested { get; set; }
         public Action<CharacterSlotInfo> RestoreCharacterRequested { get; set; }
         public Action ExitRequested { get; set; }
-        public Action ReconnectRequested { get; set; }
         public Action IntroCompleted { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
+        public Func<uint, int, int, byte[], uint> DynamicTextureUploader { get; set; }
+        public Action<uint> DynamicTextureReleaser { get; set; }
+        public Func<byte[], ushort, ushort, int, ushort, int> MovieAudioStart { get; set; }
+        public Action<int> MovieAudioStop { get; set; }
         public int RemainingIntroFrames => introStates.Count;
         public bool IntroDone { get; private set; }
+        public bool IsPlayingMovie => activeMovie != null;
 
-        public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true)
+        public PregameController(PregameScreenMode mode, bool loadRetailLayouts = true, string mediaDirectory = null)
         {
             Mode = mode;
+            this.mediaDirectory = mediaDirectory;
             dialog = new RetailDialogHost(loadRetailLayouts);
             dialog.UiSoundTriggered = (tableOrWaveId, soundType) => UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
 
@@ -545,6 +577,9 @@ namespace Mag_ACClient.UI
 
             root?.UpdateAnimations(dt);
 
+            if (Mode == PregameScreenMode.Intro && !IntroDone)
+                StepIntroTimeline(dt);
+
             if (showingCredits)
                 creditsScrollOffset += dt * creditsPixelsPerSecond;
 
@@ -612,7 +647,7 @@ namespace Mag_ACClient.UI
             creditsLoadedAlternate = alternate;
             creditsSpeedProp = 1.0;
             creditsChunkCount = 1;
-            var lines = new List<string>();
+            var lines = new List<string>(CreditsIntroHeader);
             var pics = new List<uint>();
 
             // Retail gmCreditsUI::gmCreditsUI / Initialize (0x004E70A0 / 0x004E7310): resolve layout enum 0x10000004 via DidMapper 0x2500000E (fallback 0x21000003), then read text/picture fields & ID_Credits1..N.
@@ -667,7 +702,7 @@ namespace Mag_ACClient.UI
             }
 
             // Fallback: scan language StringTables for ID_Credits1 if the layout didn't resolve a table DID directly.
-            if (lines.Count == 0 && DatManager.LanguageDat != null)
+            if (lines.Count == CreditsIntroHeader.Length && DatManager.LanguageDat != null)
             {
                 var id1Hash = CharGenController.ComputeRetailStringHash("ID_Credits1");
                 foreach (var fileId in DatManager.LanguageDat.AllFiles.Keys)
@@ -699,6 +734,11 @@ namespace Mag_ACClient.UI
 
             if (sb.Length > 0)
             {
+                if (lines.Count > 0)
+                {
+                    lines.Add(string.Empty);
+                    lines.Add(string.Empty);
+                }
                 var normalized = sb.ToString().Replace("\r\n", "\n").Replace('\r', '\n');
                 foreach (var rawLine in normalized.Split('\n'))
                     lines.Add(rawLine);
@@ -761,16 +801,61 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        public void StopMoviePlayback()
+        {
+            if (activeMovieAudioVoice >= 0)
+            {
+                MovieAudioStop?.Invoke(activeMovieAudioVoice);
+                activeMovieAudioVoice = -1;
+            }
+            if (activeMovieTextureId != 0)
+            {
+                var target = activeMovieTargetElementId != 0 ? root?.FindById(activeMovieTargetElementId) : null;
+                if (target != null && target.ImageTextureId == activeMovieTextureId)
+                    target.ImageTextureId = 0;
+                DynamicTextureReleaser?.Invoke(activeMovieTextureId);
+                activeMovieTextureId = 0;
+            }
+            activeMovie = null;
+            activeMovieElapsed = 0.0;
+            activeMovieLastFrame = -1;
+            activeMovieTargetElementId = 0;
+        }
+
         public void AdvanceIntroFrame()
         {
             if (Mode != PregameScreenMode.Intro || IntroDone)
                 return;
+
+            StopMoviePlayback();
 
             if (introStates.Count > 0)
             {
                 var nextState = introStates.Dequeue();
                 if (root != null && root.HasState(nextState))
                     root.SetState(nextState);
+
+                if (introTimelines.TryGetValue(nextState, out var timeline))
+                {
+                    activeIntroTimeline = timeline;
+                    activeIntroStepIndex = 0;
+                    activeIntroStepElapsed = 0.0;
+                    activeIntroAlpha = timeline.Steps.Length > 0 && (timeline.Steps[0].Type == MediaType.Pause || timeline.Steps[0].Type == MediaType.Fade)
+                        ? 0f
+                        : 1f;
+                    var target = root?.FindById(timeline.TargetElementId);
+                    if (target != null)
+                    {
+                        target.Alpha = activeIntroAlpha;
+                        target.ImageDrawMode = 3u;
+                    }
+                }
+                else
+                {
+                    activeIntroTimeline = null;
+                    activeIntroStepIndex = 0;
+                    activeIntroStepElapsed = 0.0;
+                }
                 return;
             }
 
@@ -782,14 +867,195 @@ namespace Mag_ACClient.UI
             if (Mode != PregameScreenMode.Intro || IntroDone)
                 return;
 
+            StopMoviePlayback();
             introStates.Clear();
+            activeIntroTimeline = null;
             IntroDone = true;
             IntroCompleted?.Invoke();
+        }
+
+        private void StepIntroTimeline(double dt)
+        {
+            if (activeIntroTimeline is not IntroFrameTimeline timeline)
+                return;
+
+            var target = root?.FindById(timeline.TargetElementId);
+            var remaining = dt;
+            while (activeIntroStepIndex < timeline.Steps.Length)
+            {
+                var step = timeline.Steps[activeIntroStepIndex];
+                switch (step.Type)
+                {
+                    case MediaType.Image:
+                        if (target != null)
+                        {
+                            if (step.File != 0)
+                                target.ImageTextureId = step.File;
+                            target.ImageDrawMode = 3u;
+                            target.Visible = true;
+                            target.Alpha = activeIntroAlpha;
+                        }
+                        activeIntroStepIndex++;
+                        activeIntroStepElapsed = 0.0;
+                        continue;
+
+                    case MediaType.Movie:
+                    {
+                        if (activeMovie == null)
+                        {
+                            var moviePath = ResolveMoviePath(step.MovieFileName);
+                            var loaded = AviCinepakMovie.TryLoad(moviePath);
+                            if (loaded == null)
+                            {
+                                activeIntroStepIndex++;
+                                activeIntroStepElapsed = 0.0;
+                                continue;
+                            }
+                            activeMovie = loaded;
+                            activeMovieElapsed = 0.0;
+                            activeMovieLastFrame = -1;
+                            activeMovieTargetElementId = timeline.TargetElementId;
+                            if (loaded.HasAudio)
+                                activeMovieAudioVoice = MovieAudioStart?.Invoke(
+                                    loaded.AudioData,
+                                    loaded.AudioFormatTag,
+                                    loaded.AudioChannels,
+                                    loaded.AudioSampleRate,
+                                    loaded.AudioBitsPerSample) ?? -1;
+                        }
+
+                        var frameIndex = Math.Clamp((int)(activeMovieElapsed * activeMovie.Fps), 0, activeMovie.FrameCount - 1);
+                        if (frameIndex != activeMovieLastFrame)
+                        {
+                            var rgba = activeMovie.DecodeFrame(frameIndex);
+                            activeMovieLastFrame = frameIndex;
+                            if (DynamicTextureUploader != null)
+                                activeMovieTextureId = DynamicTextureUploader(activeMovieTextureId, activeMovie.Width, activeMovie.Height, rgba);
+                            if (target != null)
+                            {
+                                target.ImageTextureId = activeMovieTextureId;
+                                target.ImageDrawMode = 3u;
+                                target.Visible = true;
+                                target.Alpha = 1f;
+                            }
+                        }
+
+                        activeMovieElapsed += remaining;
+                        if (activeMovieElapsed >= activeMovie.DurationSeconds)
+                        {
+                            StopMoviePlayback();
+                            activeIntroStepIndex++;
+                            activeIntroStepElapsed = 0.0;
+                            remaining = 0.0;
+                            continue;
+                        }
+                        return;
+                    }
+
+                    case MediaType.Sound:
+                        // Route intro audio through UiSoundTriggered -> AudioCategory.Interface so user volume/mute settings apply.
+                        if (step.File != 0 || step.SoundType != 0)
+                            UiSoundTriggered?.Invoke(step.File, step.SoundType);
+                        activeIntroStepIndex++;
+                        activeIntroStepElapsed = 0.0;
+                        continue;
+
+                    case MediaType.Pause:
+                    {
+                        var dur = step.Duration;
+                        if (target != null)
+                            target.Alpha = activeIntroAlpha;
+                        if (dur <= 0f)
+                        {
+                            activeIntroStepIndex++;
+                            activeIntroStepElapsed = 0.0;
+                            continue;
+                        }
+                        var need = dur - activeIntroStepElapsed;
+                        if (remaining >= need)
+                        {
+                            remaining -= need;
+                            activeIntroStepIndex++;
+                            activeIntroStepElapsed = 0.0;
+                            continue;
+                        }
+                        activeIntroStepElapsed += remaining;
+                        return;
+                    }
+
+                    case MediaType.Fade:
+                    {
+                        var dur = step.Duration;
+                        if (dur <= 0f)
+                        {
+                            activeIntroAlpha = step.EndAlpha;
+                            if (target != null)
+                                target.Alpha = activeIntroAlpha;
+                            activeIntroStepIndex++;
+                            activeIntroStepElapsed = 0.0;
+                            continue;
+                        }
+                        var need = dur - activeIntroStepElapsed;
+                        if (remaining >= need)
+                        {
+                            remaining -= need;
+                            activeIntroAlpha = step.EndAlpha;
+                            if (target != null)
+                                target.Alpha = activeIntroAlpha;
+                            activeIntroStepIndex++;
+                            activeIntroStepElapsed = 0.0;
+                            continue;
+                        }
+                        activeIntroStepElapsed += remaining;
+                        var t = Math.Clamp((float)(activeIntroStepElapsed / dur), 0f, 1f);
+                        activeIntroAlpha = step.StartAlpha + (step.EndAlpha - step.StartAlpha) * t;
+                        if (target != null)
+                        {
+                            target.ImageDrawMode = 3u;
+                            target.Alpha = activeIntroAlpha;
+                        }
+                        return;
+                    }
+
+                    case MediaType.Message:
+                        AdvanceIntroFrame();
+                        return;
+
+                    default:
+                        activeIntroStepIndex++;
+                        activeIntroStepElapsed = 0.0;
+                        continue;
+                }
+            }
+
+            if (target != null)
+                target.Alpha = activeIntroAlpha;
+        }
+
+        private string ResolveMoviePath(string fileName)
+        {
+            if (string.IsNullOrWhiteSpace(fileName))
+                return null;
+
+            if (Path.IsPathRooted(fileName) && File.Exists(fileName))
+                return fileName;
+
+            if (!string.IsNullOrWhiteSpace(mediaDirectory))
+            {
+                var candidate = Path.Combine(mediaDirectory, fileName);
+                if (File.Exists(candidate))
+                    return candidate;
+            }
+
+            var baseCandidate = Path.Combine(AppContext.BaseDirectory, fileName);
+            return File.Exists(baseCandidate) ? baseCandidate : null;
         }
 
         private void LoadIntroStates()
         {
             introStates.Clear();
+            introTimelines.Clear();
+            activeIntroTimeline = null;
             if (DatManager.LanguageDat == null || !DatManager.LanguageDat.AllFiles.ContainsKey(LayoutIntro))
                 return;
 
@@ -797,19 +1063,78 @@ namespace Mag_ACClient.UI
             if (layout == null || !TryFindDesc(layout, IntroRootId, out var desc))
                 return;
 
+            var orderedStates = new List<uint>();
             if (TryFindProperty(desc, layout, IntroStatesPropId, out var prop)
                 && prop.PropertyType == BasePropertyType.Array && prop.ValueArray != null)
             {
                 foreach (var item in prop.ValueArray)
                     if (item.ValueEnum != 0)
-                        introStates.Enqueue(item.ValueEnum);
+                        orderedStates.Add(item.ValueEnum);
                     else if (item.ValueInt != 0)
-                        introStates.Enqueue((uint)item.ValueInt);
+                        orderedStates.Add((uint)item.ValueInt);
             }
-            if (introStates.Count == 0)
+            if (orderedStates.Count == 0)
                 foreach (var stId in desc.States.Keys)
                     if (stId != 0)
-                        introStates.Enqueue(stId);
+                        orderedStates.Add(stId);
+
+            foreach (var stateId in orderedStates)
+            {
+                if (TryBuildIntroTimeline(desc, stateId, out var timeline, out var unplayableMovieOnly))
+                {
+                    // Skip Movie-only states when the referenced .avi file is not present on disk.
+                    if (unplayableMovieOnly)
+                        continue;
+                    introTimelines[stateId] = timeline;
+                }
+                introStates.Enqueue(stateId);
+            }
+        }
+
+        private bool TryBuildIntroTimeline(ElementDesc rootDesc, uint stateId, out IntroFrameTimeline timeline, out bool unplayableMovieOnly)
+        {
+            foreach (var child in rootDesc.Children.Values)
+            {
+                if (!child.States.TryGetValue(stateId, out var st) || st.Media == null || st.Media.Count == 0)
+                    continue;
+
+                var steps = new List<IntroMediaStep>(st.Media.Count);
+                var hasMovie = false;
+                var hasPlayableMedia = false;
+                foreach (var m in st.Media)
+                {
+                    if (m.Type == MediaType.Movie)
+                    {
+                        hasMovie = true;
+                        var resolved = ResolveMoviePath(m.FileName);
+                        if (resolved != null)
+                        {
+                            hasPlayableMedia = true;
+                            steps.Add(new IntroMediaStep(MediaType.Movie, 0u, 0u, 0f, 1f, 1f, resolved));
+                        }
+                        continue;
+                    }
+                    if (m.Type == MediaType.Image || m.Type == MediaType.Sound || m.Type == MediaType.Animation)
+                        hasPlayableMedia = true;
+                    var dur = m.Type == MediaType.Pause
+                        ? (m.MinDuration > 0f ? m.MinDuration : Math.Max(0f, m.Duration))
+                        : Math.Max(0f, m.Duration);
+                    steps.Add(new IntroMediaStep(
+                        m.Type,
+                        m.File,
+                        m.SType,
+                        dur,
+                        Math.Clamp(m.StartAlpha, 0f, 1f),
+                        Math.Clamp(m.EndAlpha, 0f, 1f)));
+                }
+                unplayableMovieOnly = hasMovie && !hasPlayableMedia;
+                timeline = new IntroFrameTimeline(child.ElementId, steps.ToArray());
+                return true;
+            }
+
+            timeline = default;
+            unplayableMovieOnly = false;
+            return false;
         }
 
         public void RequestExitConfirmation()
@@ -917,10 +1242,6 @@ namespace Mag_ACClient.UI
             var fullClip = new UiRect(0, 0, viewportWidth, viewportHeight);
             root.EmitDraws(list, getTextureSize, ResolveFont, fullClip);
 
-            reconnectBtnRect = default;
-            if (Mode == PregameScreenMode.Disconnected && ReconnectRequested != null && !HasActiveModal)
-                DrawReconnectButton(list, ResolveFont(DefaultFontId), fullClip);
-
             if (showingCredits)
                 DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 
@@ -962,28 +1283,6 @@ namespace Mag_ACClient.UI
 
             if (exitBtnEl != null)
                 exitBtnEl.SyncButtonState(true, hoveredBtnEl == exitBtnEl, pressedBtnEl == exitBtnEl);
-        }
-
-        private void DrawReconnectButton(UiDrawList list, UiFont font, UiRect fullClip)
-        {
-            var btnW = 132;
-            var btnH = 30;
-            var panel = root?.FindById(0x10000333u);
-            var bx = panel != null && !panel.Bounds.IsEmpty
-                ? panel.Bounds.X + (panel.Bounds.Width - btnW) / 2
-                : (viewportWidth - btnW) / 2;
-            var by = panel != null && !panel.Bounds.IsEmpty
-                ? Math.Min(viewportHeight - btnH - 16, panel.Bounds.Bottom + 12)
-                : (viewportHeight / 2) + 80;
-            reconnectBtnRect = new UiRect(bx, by, btnW, btnH);
-            var hovered = reconnectBtnRect.Contains(lastMouseX, lastMouseY);
-            list.AddSolid(reconnectBtnRect, hovered ? new UiColor(64, 78, 108, 240) : new UiColor(36, 44, 62, 235), fullClip);
-            var border = new UiColor(168, 145, 92, 255);
-            list.AddSolid(new UiRect(bx, by, btnW, 1), border, fullClip);
-            list.AddSolid(new UiRect(bx, by + btnH - 1, btnW, 1), border, fullClip);
-            list.AddSolid(new UiRect(bx, by, 1, btnH), border, fullClip);
-            list.AddSolid(new UiRect(bx + btnW - 1, by, 1, btnH), border, fullClip);
-            font?.EmitText(list, "Reconnect (R)", bx + 8, by + 7, btnW - 16, UiColor.White, UiColor.Black, reconnectBtnRect, horizontalJustification: 1u, oneLine: true);
         }
 
         private void DrawCreditsOverlay(UiDrawList list, Func<uint, (int Width, int Height)> getTextureSize, Func<uint, UiFont> resolveFont, UiRect fullClip)
@@ -1035,6 +1334,7 @@ namespace Mag_ACClient.UI
             var lineH = Math.Max(20, font.LineHeight + 5);
             var yCursor = textClip.Bottom - (int)creditsScrollOffset;
             var startY = yCursor;
+            var gold = new UiColor(245, 220, 150, 255);
 
             for (var i = 0; i < lines.Length; i++)
             {
@@ -1048,7 +1348,10 @@ namespace Mag_ACClient.UI
                 var (_, measuredH) = font.Measure(line, textClip.Width, oneLine: false);
                 var rowH = Math.Max(lineH, measuredH + 4);
                 if (yCursor + rowH >= textClip.Y && yCursor < textClip.Bottom)
-                    font.EmitText(list, line, textClip.X, yCursor, textClip.Width, creditsTextColor, UiColor.Black, textClip, horizontalJustification: creditsHJust, oneLine: false);
+                {
+                    var color = i == 0 || i == 4 ? gold : creditsTextColor;
+                    font.EmitText(list, line, textClip.X, yCursor, textClip.Width, color, UiColor.Black, textClip, horizontalJustification: creditsHJust, oneLine: false);
+                }
                 yCursor += rowH;
             }
 
@@ -1062,7 +1365,7 @@ namespace Mag_ACClient.UI
                 HideCredits();
         }
 
-        public bool ContainsPoint(int x, int y) => HasActiveModal || showingCredits || reconnectBtnRect.Contains(x, y) || root?.HitTest(x, y) != null;
+        public bool ContainsPoint(int x, int y) => HasActiveModal || showingCredits || root?.HitTest(x, y) != null;
 
         public void HandleMouseMove(int x, int y)
         {
@@ -1107,12 +1410,6 @@ namespace Mag_ACClient.UI
             if (Mode == PregameScreenMode.Intro)
             {
                 AdvanceIntroFrame();
-                return true;
-            }
-
-            if (Mode == PregameScreenMode.Disconnected && ReconnectRequested != null && reconnectBtnRect.Contains(x, y))
-            {
-                ReconnectRequested.Invoke();
                 return true;
             }
 
@@ -1211,11 +1508,6 @@ namespace Mag_ACClient.UI
             }
             else if (Mode == PregameScreenMode.Disconnected)
             {
-                if ((c == 'r' || c == 'R') && ReconnectRequested != null)
-                {
-                    ReconnectRequested.Invoke();
-                    return true;
-                }
                 if (c == '\x1B' || c == '\r' || c == '\n')
                 {
                     ExitRequested?.Invoke();

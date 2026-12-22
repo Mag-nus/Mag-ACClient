@@ -827,7 +827,8 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            if (vitalsPanel != null && vitalsPanel.Visible && vitalsPanel.Bounds.Contains(x, y))
+            var activeVitals = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
+            if (activeVitals != null && activeVitals.Visible && activeVitals.Bounds.Contains(x, y))
             {
                 ToggleVitalsDisplayState();
                 return true;
@@ -838,13 +839,16 @@ namespace Mag_ACClient.UI
 
         private void ToggleVitalsDisplayState()
         {
-            if (vitalsPanel == null)
+            var primary = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
+            if (primary == null)
                 return;
             const uint StateA = 0x10000006u;
             const uint StateB = 0x10000007u;
-            var next = vitalsPanel.StateId == StateB ? StateA : StateB;
-            if (vitalsPanel.HasState(next))
+            var next = primary.StateId == StateB ? StateA : StateB;
+            if (vitalsPanel != null && vitalsPanel.HasState(next))
                 vitalsPanel.SetState(next);
+            if (sideVitalsPanel != null && sideVitalsPanel.HasState(next))
+                sideVitalsPanel.SetState(next);
         }
 
         private void BringFloatyPanelToFront(UiElement hit)
@@ -966,12 +970,13 @@ namespace Mag_ACClient.UI
             draggingDragbar = null;
             draggingElement = null;
             draggedThisGesture = false;
+            var activeVitalsAtUp = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
             if (finishedDrag)
                 LayoutChanged?.Invoke();
-            else if (pressedElement == null && vitalsPanel != null && vitalsPanel.Visible && vitalsPanel.Bounds.Contains(lastMouseX, lastMouseY) && (dragEl == vitalsPanel || LockUi))
+            else if (pressedElement == null && activeVitalsAtUp != null && activeVitalsAtUp.Visible && activeVitalsAtUp.Bounds.Contains(lastMouseX, lastMouseY) && (dragEl == activeVitalsAtUp || LockUi))
             {
                 var hitAtUp = root?.HitTest(lastMouseX, lastMouseY);
-                if (hitAtUp != null && UiAutomation.IsDescendantOrSelf(hitAtUp, vitalsPanel))
+                if (hitAtUp != null && UiAutomation.IsDescendantOrSelf(hitAtUp, activeVitalsAtUp))
                     ToggleVitalsDisplayState();
             }
 

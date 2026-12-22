@@ -61,7 +61,7 @@ namespace Mag_ACClient.UI
             new(false, "Vivid Targeting Indicator", CharacterOption.VividTargetingIndicator),
             new(false, "Display 3D Tooltips", CharacterOption.Display3dTooltips),
             new(false, "Show Coordinates by the Radar", CharacterOption.ShowCoordinatesByTheRadar),
-            new(false, "Stretch UI", CharacterOption.SideBySideVitals),
+            new(false, "Side By Side Vitals", CharacterOption.SideBySideVitals),
             new(false, "Display Spell Durations", CharacterOption.DisplaySpellDurations),
             new(false, "Disable Most Weather Effects", CharacterOption.DisableMostWeatherEffects),
             new(false, "Disable Distance Fog", CharacterOption.DisableDistanceFog),

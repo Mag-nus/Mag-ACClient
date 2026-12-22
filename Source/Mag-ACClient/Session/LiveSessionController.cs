@@ -40,6 +40,7 @@ namespace Mag_ACClient
         private enum Phase
         {
             Connecting,
+            Intro,
             CharacterSelect,
             CharacterCreate,
             EnteringWorld,
@@ -62,6 +63,7 @@ namespace Mag_ACClient
         private ClientPreferencesStore preferences;
 
         private Task<GameMessageCharacterList> loginTask;
+        private GameMessageCharacterList? pendingIntroCharacterList;
         private Task<CharacterIdentity> createTask;
         private Task enterTask;
         private Task<GameMessageCharacterList> logoffTask;
@@ -240,6 +242,7 @@ namespace Mag_ACClient
         {
             DisposeClient();
             loginTask = null;
+            pendingIntroCharacterList = null;
             createTask = null;
             enterTask = null;
             logoffTask = null;
@@ -345,6 +348,9 @@ namespace Mag_ACClient
                 case Phase.Connecting:
                     UpdateConnecting(dt, ctx);
                     break;
+                case Phase.Intro:
+                    pregame?.Update(dt);
+                    break;
                 case Phase.CharacterSelect:
                     UpdateCharacterSelect(dt, ctx);
                     break;
@@ -402,6 +408,30 @@ namespace Mag_ACClient
             {
                 ShowDisconnected(ctx, FormatLoginRejection("Login failed", task.Exception));
                 return;
+            }
+
+            var autoEnter = !string.IsNullOrEmpty(options.CharacterName) || options.CharacterIndex.HasValue;
+            var wantIntro = !autoEnter && (options.ShowIntro || !(preferences?.SkipIntro ?? true));
+            if (wantIntro)
+            {
+                var intro = new PregameController(PregameScreenMode.Intro, loadRetailLayouts: true, mediaDirectory: options.DatsFolder);
+                if (intro.RetailLayoutsLoaded && !intro.IntroDone)
+                {
+                    pendingIntroCharacterList = task.Result;
+                    phase = Phase.Intro;
+                    intro.ExitRequested = ctx.Close;
+                    intro.IntroCompleted = () =>
+                    {
+                        if (pendingIntroCharacterList is GameMessageCharacterList list)
+                        {
+                            pendingIntroCharacterList = null;
+                            EnterCharacterSelect(ctx, list, allowAutoEnter: false);
+                        }
+                    };
+                    pregame = intro;
+                    ctx.SetScreen(pregame, renderWorld: false);
+                    return;
+                }
             }
 
             EnterCharacterSelect(ctx, task.Result, allowAutoEnter: true);
@@ -1463,6 +1493,7 @@ namespace Mag_ACClient
             ctx.SetCharacterPreview(default);
             charGen = null;
             loginTask = null;
+            pendingIntroCharacterList = null;
             createTask = null;
             enterTask = null;
             logoffTask = null;
@@ -1485,8 +1516,7 @@ namespace Mag_ACClient
                     : message,
                 ConnectProgress = 0f,
                 PatchProgress = 0f,
-                ExitRequested = ctx.Close,
-                ReconnectRequested = () => StartConnection(ctx)
+                ExitRequested = ctx.Close
             };
             ctx.SetScreen(pregame, renderWorld: false);
         }

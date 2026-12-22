@@ -129,7 +129,7 @@ namespace Mag_ACClient.Audio
             return wave;
         }
 
-        private static bool TryDecodeMp3(byte[] mp3Data, out ushort outChannels, out int outSampleRate, out byte[] outPcm)
+        internal static bool TryDecodeMp3(byte[] mp3Data, out ushort outChannels, out int outSampleRate, out byte[] outPcm)
         {
             outChannels = 0;
             outSampleRate = 0;

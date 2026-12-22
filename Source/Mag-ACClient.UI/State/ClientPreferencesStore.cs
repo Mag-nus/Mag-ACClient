@@ -333,6 +333,12 @@ namespace Mag_ACClient.UI
             set => SetString("UI", "ChatFontFace", string.IsNullOrWhiteSpace(value) ? "Palatino Linotype" : value);
         }
 
+        public bool SkipIntro
+        {
+            get => GetBool("UI", "SkipIntro", true);
+            set => SetBool("UI", "SkipIntro", value);
+        }
+
         public float ChatInactiveOpacity
         {
             get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.45f), 0f, 1f);

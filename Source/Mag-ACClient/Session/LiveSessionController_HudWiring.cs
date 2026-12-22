@@ -828,6 +828,7 @@ namespace Mag_ACClient
             hud.KeepTargetInViewOption = client.Character.HasOption(CharacterOptions1.ViewCombatTarget);
             hud.ShowSpellDurations = client.Character.HasOption(CharacterOptions1.SpellDuration);
             hud.StayInChatMode = client.Character.HasOption(CharacterOptions1.StayInChatMode);
+            hud.SideBySideVitals = client.Character.HasOption(CharacterOptions1.SideBySideVitals);
             hud.Chat.ShowTimestamps = client.Character.HasOption(CharacterOptions2.TimeStamp);
             var allegRefreshVer = client.Character.AllegianceRefreshVersion;
             if (allegRefreshVer != lastAllegianceRefreshVersion)

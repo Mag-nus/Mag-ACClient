@@ -816,6 +816,17 @@ void main()
             }
             if (audioTriggers != null && screen != null)
                 screen.UiSoundTriggered = (tableOrWave, st) => audioTriggers.PlayUiMediaSound(tableOrWave, st);
+            if (screen is IMoviePlaybackScreen movieScreen)
+            {
+                movieScreen.DynamicTextureUploader = uiLayer.UploadDynamicTexture;
+                movieScreen.DynamicTextureReleaser = uiLayer.ReleaseDynamicTexture;
+                movieScreen.MovieAudioStart = audioBackend != null
+                    ? (data, fmt, ch, rate, bits) => audioBackend.PlayRawAudio(data, fmt, ch, rate, bits, 1f, AudioCategory.Interface)
+                    : null;
+                movieScreen.MovieAudioStop = audioBackend != null
+                    ? voice => audioBackend.StopVoice(voice)
+                    : null;
+            }
         }
 
         private void WireAudioCallbacks()
@@ -1326,6 +1337,8 @@ void main()
 
         internal void SetActiveScreen(IUiScreen screen, bool renderWorld, HudController activeHud)
         {
+            if (options.Screen != screen && options.Screen is IMoviePlaybackScreen prevMovie)
+                prevMovie.StopMoviePlayback();
             options.Screen = screen;
             if (activeHud != null)
                 options.Hud = activeHud;
@@ -1658,6 +1671,8 @@ void main()
 
         private void OnClosing()
         {
+            if (options.Screen is IMoviePlaybackScreen closingMovie)
+                closingMovie.StopMoviePlayback();
             worldStreamer?.Dispose();
             worldStreamer = null;
             burstCsv?.Dispose();
