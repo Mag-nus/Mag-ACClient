@@ -2795,7 +2795,17 @@ namespace Mag_ACClient.UI
                     pairs[i].Page.Visible = i == activeIdx;
                     SyncButtonSelected(pairs[i].Tab, i == activeIdx);
                 }
+                if (page.ElementId == PanelsOptionsSlotId && activeIdx >= 0 && activeIdx < pairs.Count)
+                    activeOptionsSubPageId = pairs[activeIdx].Page.ElementId;
             }
+
+            if (page.ElementId == PanelsOptionsSlotId)
+                optionsSubTabSelector = targetPageId =>
+                {
+                    var idx = pairs.FindIndex(p => p.Page.ElementId == targetPageId);
+                    if (idx >= 0)
+                        ShowSubTab(idx);
+                };
 
             var initialIdx = pairs.FindIndex(p => p.DefaultOpen);
             ShowSubTab(initialIdx >= 0 ? initialIdx : 0);

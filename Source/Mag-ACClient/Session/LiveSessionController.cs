@@ -152,6 +152,7 @@ namespace Mag_ACClient
         private double portalWorldWaitSeconds;
         private double maxPortalWorldWaitSeconds;
         private bool earlyStreamStarted;
+        private bool earlySkySynced;
         private GameWindowContext currentContext;
         private long lastCharacterVersion = -1;
         private long lastSocialVersion = -1;
@@ -799,6 +800,7 @@ namespace Mag_ACClient
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
             earlyStreamStarted = false;
+            earlySkySynced = false;
             portalFrameTimesMs.Clear();
             ctx.SetPortalTransition(false, null, 0f);
             ctx.ResetWorld();
@@ -1042,6 +1044,7 @@ namespace Mag_ACClient
             portalWorldWaitSeconds = 0.0;
             maxPortalWorldWaitSeconds = 0.0;
             earlyStreamStarted = false;
+            earlySkySynced = false;
             portalFrameTimesMs.Clear();
             pregame?.ShowWait(PregameController.GetRetailString(PregameController.StrEnteringWorld, "Entering World"));
 
@@ -1156,12 +1159,51 @@ namespace Mag_ACClient
 
             if (enterSwitchedToPortal)
             {
-                if (!earlyStreamStarted && client != null && client.Objects.Player is KnownObject earlyPlayer && earlyPlayer.Position.IsInWorld)
+                if (client != null)
                 {
-                    earlyStreamStarted = true;
-                    ctx.StreamWorldAround(earlyPlayer.Position.Cell, KnownObjectBridge.ToWorldOrigin(earlyPlayer.Position));
+                    client.Motion.Tick();
+                    var interpAlpha = client.Motion.CopySnapshots(physicsSnapshots);
+                    var allObjects = client.Objects.ToArray();
+                    var hasPhysicsWorld = client.Motion.IsAvailable;
+
+                    if (hasPhysicsWorld && physicsSnapshots.TryGetValue(client.Objects.PlayerId, out var earlySnap))
+                    {
+                        if (!playerBodyInitialized || earlySnap.TeleportSequence != lastPlayerTeleportSeq)
+                        {
+                            earlyStreamStarted = true;
+                            SnapPlayerBody(ctx, earlySnap.Position, earlySnap.TeleportSequence, earlySnap.ForcePositionSequence, earlySnap.Grounded);
+                        }
+                    }
+                    else if (client.Objects.Player is KnownObject earlyPlayer && earlyPlayer.Position.IsInWorld)
+                    {
+                        if (!playerBodyInitialized || earlyPlayer.TeleportSequence != lastPlayerTeleportSeq)
+                        {
+                            earlyStreamStarted = true;
+                            SnapPlayerBody(ctx, earlyPlayer.Position, earlyPlayer.TeleportSequence, earlyPlayer.Physics.Sequences.ForcePosition, grounded: true);
+                        }
+                    }
+
+                    // Sync objects, local player visual, and live sky while still in portal space so nothing pops in after portal exit.
+                    if (allObjects.Length > 0)
+                    {
+                        bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
+                        if (playerBodyInitialized && bridge.TryGetVisual(client.Objects.PlayerId, out var earlyPlayerVisual) && !ReferenceEquals(earlyPlayerVisual, attachedPlayerVisual))
+                        {
+                            earlyPlayerVisual.IsLocalPlayer = true;
+                            attachedPlayerVisual = earlyPlayerVisual;
+                            ctx.SetPlayer(playerBody, earlyPlayerVisual);
+                        }
+                        ctx.SyncAnimatedObjects(bridge.CopyRootObjects(rootObjectsScratch));
+                    }
+                    if (playerBodyInitialized && !earlySkySynced)
+                    {
+                        earlySkySynced = true;
+                        SyncLiveSky(ctx, force: true);
+                    }
                 }
-                var entryStillLoading = !(client?.Session.IsReadyForLoginComplete ?? false) || (earlyStreamStarted && ctx.HasPendingWorldLoad);
+                var entryStillLoading = !(client?.Session.IsReadyForLoginComplete ?? false)
+                    || !playerBodyInitialized
+                    || (earlyStreamStarted && ctx.HasPendingWorldLoad);
                 StepPortalTransition(ctx, dt, worldLoadingOrTeleporting: entryStillLoading);
             }
             else
@@ -1231,9 +1273,15 @@ namespace Mag_ACClient
             client.Motion.CopySnapshots(physicsSnapshots);
 
             if (physicsSnapshots.TryGetValue(client.Objects.PlayerId, out var playerSnap))
-                SnapPlayerBody(ctx, playerSnap.Position, playerSnap.TeleportSequence, playerSnap.ForcePositionSequence, playerSnap.Grounded);
+            {
+                if (!playerBodyInitialized || playerSnap.TeleportSequence != lastPlayerTeleportSeq)
+                    SnapPlayerBody(ctx, playerSnap.Position, playerSnap.TeleportSequence, playerSnap.ForcePositionSequence, playerSnap.Grounded);
+            }
             else if (client.Objects.Player is KnownObject player && player.Position.IsInWorld)
-                SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
+            {
+                if (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq)
+                    SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
+            }
 
             SyncLiveSky(ctx, force: true);
 

@@ -7,14 +7,22 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        private Action<uint> optionsSubTabSelector;
+        private uint activeOptionsSubPageId;
+
+        public uint ActiveOptionsSubPageId => activeOptionsSubPageId;
+
+        public void SelectOptionsSubPage(uint subPageId) => optionsSubTabSelector?.Invoke(subPageId);
+
         public void ToggleOptionsPanel()
         {
-            if (ShowPanelsDock && ActiveTab == HudPanelTab.Options)
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Options && (activeOptionsSubPageId == 0 || activeOptionsSubPageId == OptionsGameplayPageId))
                 ShowPanelsDock = false;
             else
             {
                 ShowPanelsDock = true;
                 SelectTab(HudPanelTab.Options);
+                optionsSubTabSelector?.Invoke(OptionsGameplayPageId);
             }
         }
 

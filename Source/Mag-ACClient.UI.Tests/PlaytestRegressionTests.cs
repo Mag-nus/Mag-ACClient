@@ -1274,5 +1274,51 @@ namespace Mag_ACClient.UI.Tests
                 Assert.AreEqual(0x80000099u, releasedTex);
             }
         }
+
+        [TestMethod]
+        public void EscapeToggleOptions_FocusesGameplaySubTab_AndWaitDialogCentersText()
+        {
+            if (!TryLoadRetailDats())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            // ESC toggling Options must switch from Config/Character/Chat back to Gameplay Options (0x10000212) before toggling closed.
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Options);
+            hud.SelectOptionsSubPage(0x10000213u); // Config
+            Assert.AreEqual(0x10000213u, hud.ActiveOptionsSubPageId);
+
+            hud.ToggleOptionsPanel();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(HudPanelTab.Options, hud.ActiveTab);
+            Assert.AreEqual(0x10000212u, hud.ActiveOptionsSubPageId, "ESC on Config sub-tab must focus Gameplay Options (0x10000212).");
+
+            hud.ToggleOptionsPanel();
+            Assert.IsFalse(hud.ShowPanelsDock, "Second ESC on Gameplay Options must close the panel.");
+
+            hud.ToggleOptionsPanel();
+            Assert.IsTrue(hud.ShowPanelsDock);
+            Assert.AreEqual(0x10000212u, hud.ActiveOptionsSubPageId);
+
+            // Retail Wait dialog ("Entering World") must center its body text symmetrically inside the 84px frame.
+            var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
+            pregame.Layout(800, 600);
+            pregame.ShowWait("Entering World");
+            var drawList = new UiDrawList();
+            pregame.BuildDrawList(drawList, MockTexSize, null);
+            var dialogField = typeof(PregameController).GetField("dialog", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var host = (RetailDialogHost)dialogField.GetValue(pregame);
+            var bodyField = typeof(RetailDialogHost).GetField("bodyTextEl", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var frameField = typeof(RetailDialogHost).GetField("frameEl", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            var bodyEl = (UiElement)bodyField.GetValue(host);
+            var frameEl = (UiElement)frameField.GetValue(host);
+            Assert.IsNotNull(bodyEl);
+            Assert.IsNotNull(frameEl);
+            Assert.AreEqual(1u, bodyEl.HorizontalJustification);
+            Assert.AreEqual(1u, bodyEl.VerticalJustification);
+            Assert.AreEqual(frameEl.Bounds.Height - 30, bodyEl.Bounds.Height, "Wait body text height must span full interior so VerticalJustification=1 centers text.");
+            Assert.AreEqual(frameEl.Bounds.Y + 15, bodyEl.Bounds.Y);
+        }
     }
 }

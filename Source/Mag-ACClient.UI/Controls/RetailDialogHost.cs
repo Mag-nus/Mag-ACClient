@@ -202,15 +202,15 @@ namespace Mag_ACClient.UI
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
         {
             const int DialogWidth = 400;
-            const int TextInsetX = 18;
-            const int TextInsetTop = 18;
-            const int TextWidth = DialogWidth - TextInsetX * 2;
+            var textInsetX = Kind == RetailDialogKind.Wait ? 15 : 18;
+            var textInsetTop = Kind == RetailDialogKind.Wait ? 15 : 18;
+            var textWidth = DialogWidth - textInsetX * 2;
 
             var textFont = bodyTextEl != null ? resolveFont(bodyTextEl.FontId) : resolveFont(PregameController.DefaultFontId);
-            var measuredH = textFont != null ? textFont.Measure(message, TextWidth, oneLine: false).Height : 36;
+            var measuredH = textFont != null ? textFont.Measure(message, textWidth, oneLine: false).Height : 36;
             var bodyH = Math.Max(28, measuredH + 8);
 
-            var frameH = TextInsetTop + bodyH + 18;
+            var frameH = textInsetTop + bodyH + textInsetTop;
             if (Kind == RetailDialogKind.TextInputConfirm)
                 frameH += 24 + 14 + 32 + 16;
             else if (Kind != RetailDialogKind.Wait)
@@ -220,16 +220,22 @@ namespace Mag_ACClient.UI
             if (bodyTextEl != null)
             {
                 bodyTextEl.Text = message;
-                bodyTextEl.AuthoredX = TextInsetX;
-                bodyTextEl.AuthoredY = TextInsetTop;
-                bodyTextEl.AuthoredWidth = TextWidth;
-                bodyTextEl.AuthoredHeight = bodyH;
+                bodyTextEl.AuthoredX = textInsetX;
+                bodyTextEl.AuthoredY = textInsetTop;
+                bodyTextEl.AuthoredWidth = textWidth;
+                // Wait dialog (0x2100003C:0x31) spans full interior height (54px inside 84px frame) so VerticalJustification=1 centers text.
+                bodyTextEl.AuthoredHeight = Kind == RetailDialogKind.Wait ? Math.Max(bodyH, frameH - textInsetTop * 2) : bodyH;
+                if (Kind == RetailDialogKind.Wait)
+                {
+                    bodyTextEl.HorizontalJustification = 1u;
+                    bodyTextEl.VerticalJustification = 1u;
+                }
             }
 
             if (inputBoxEl != null)
             {
                 inputBoxEl.AuthoredX = (DialogWidth - inputBoxEl.AuthoredWidth) / 2;
-                inputBoxEl.AuthoredY = TextInsetTop + bodyH + 10;
+                inputBoxEl.AuthoredY = textInsetTop + bodyH + 10;
             }
 
             if (inputFieldEl != null)
@@ -299,13 +305,21 @@ namespace Mag_ACClient.UI
             list.AddSolid(new UiRect(bx, by, 2, boxH), border, fullClip);
             list.AddSolid(new UiRect(bx + boxW - 2, by, 2, boxH), border, fullClip);
 
+            if (Kind == RetailDialogKind.Wait)
+            {
+                var lineH = font?.LineHeight ?? 16;
+                var textY = by + Math.Max(12, (boxH - lineH) / 2);
+                font?.EmitText(list, message, bx + 14, textY, boxW - 28, UiColor.White, null, box, horizontalJustification: 1u, oneLine: false);
+                fallbackOkRect = default;
+                fallbackCancelRect = default;
+                return;
+            }
+
             font?.EmitText(list, title, bx + 14, by + 12, boxW - 28, new UiColor(245, 220, 150, 255), null, box, oneLine: true);
             font?.EmitText(list, message, bx + 14, by + 38, boxW - 28, UiColor.White, null, new UiRect(bx + 14, by + 38, boxW - 28, boxH - 80), oneLine: false);
 
             fallbackOkRect = default;
             fallbackCancelRect = default;
-            if (Kind == RetailDialogKind.Wait)
-                return;
 
             if (Kind == RetailDialogKind.TextInputConfirm)
             {

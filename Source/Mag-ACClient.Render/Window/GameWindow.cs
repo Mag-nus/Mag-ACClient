@@ -1367,12 +1367,16 @@ void main()
             var monitor = window?.Monitor ?? (window != null ? Silk.NET.Windowing.Monitor.GetMainMonitor(window) : null);
             if (monitor != null)
             {
+                // Prefer full VideoMode resolution over monitor.Bounds (which returns taskbar-excluded work area on GLFW/Windows).
+                var res = monitor.VideoMode.Resolution;
+                if (res.HasValue && res.Value.X > 0 && res.Value.Y > 0)
+                {
+                    var origin = monitor.Index == 0 ? Vector2D<int>.Zero : monitor.Bounds.Origin;
+                    return new Rectangle<int>(origin, res.Value);
+                }
                 var bounds = monitor.Bounds;
                 if (bounds.Size.X > 0 && bounds.Size.Y > 0)
                     return bounds;
-                var res = monitor.VideoMode.Resolution;
-                if (res.HasValue && res.Value.X > 0 && res.Value.Y > 0)
-                    return new Rectangle<int>(Vector2D<int>.Zero, res.Value);
             }
             return new Rectangle<int>(Vector2D<int>.Zero, new Vector2D<int>(worldWidth, worldHeight));
         }
@@ -1400,12 +1404,16 @@ void main()
             {
                 var desktop = GetDesktopBounds();
                 targetSize = desktop.Size;
+                if (window.Size != targetSize || window.FramebufferSize != targetSize)
+                    window.Size = targetSize;
                 if (window.Position != desktop.Origin)
                     window.Position = desktop.Origin;
             }
             else
             {
                 targetSize = renderWorld ? new Vector2D<int>(worldWidth, worldHeight) : new Vector2D<int>(800, 600);
+                if (window.Size != targetSize || window.FramebufferSize != targetSize)
+                    window.Size = targetSize;
                 if (wasBorderless)
                 {
                     var desktop = GetDesktopBounds();
@@ -1415,8 +1423,6 @@ void main()
                 }
             }
 
-            if (window.FramebufferSize != targetSize)
-                window.Size = targetSize;
             pendingClientSize = targetSize;
             pendingResizeRetries = 0;
 
