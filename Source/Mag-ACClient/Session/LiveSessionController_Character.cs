@@ -420,6 +420,7 @@ namespace Mag_ACClient
             var ch = client.Character;
             var selfId = client.Objects.PlayerId;
             s.SelfId = selfId;
+            s.UseTurbineChat = client.Session.Characters is { UseTurbineChat: true };
             s.WorldTargetId = selectedTargetId;
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var targetObj))
             {
@@ -434,9 +435,6 @@ namespace Mag_ACClient
 
             var playerHeritage = (HeritageGroup)(ch.GetInt(PropertyInt.HeritageGroup) ?? 0);
             hud.IsPlayerOlthoi = playerHeritage == HeritageGroup.Olthoi || playerHeritage == HeritageGroup.OlthoiAcid;
-            if (hud.ActiveTalkFocus == HudChatTalkFocus.TellSelected && !s.IsWorldTargetPlayer)
-                hud.SetTalkFocus(HudChatTalkFocus.Say);
-
             var opt1 = ch.Options1;
             var opt2 = ch.Options2;
             s.IgnoreAllegianceRequests = opt1.HasFlag(CharacterOptions1.IgnoreAllegianceRequests);

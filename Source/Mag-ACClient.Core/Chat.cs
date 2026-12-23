@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 
 using ACE.Entity.Enum;
@@ -132,29 +133,36 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Whether one of the server's squelch masks covers a kind of text. "All" is covered when all of its first 128 bits are set.
+        /// retail: SquelchInfo::IsSquelched
+        /// </summary>
+        public static bool MaskCovers(IReadOnlyList<uint> mask, ChatMessageType type)
+        {
+            if (mask == null)
+                return false;
+
+            if (type == ChatMessageType.AllChannels)
+                return mask.Count >= 4 && (mask[0] & mask[1] & mask[2] & mask[3]) == uint.MaxValue;
+
+            var word = (int)type >> 5;
+            return word < mask.Count && (mask[word] & (1u << ((int)type & 31))) != 0;
+        }
+
+        /// <summary>
         /// Says something aloud.
         /// </summary>
         public void Say(string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionTalk(text));
         }
 
         public void Emote(string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionEmote(text));
         }
 
         public void SoulEmote(string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionSoulEmote(text));
         }
 
@@ -163,9 +171,6 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(string targetName, string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionTell(text, targetName));
         }
 
@@ -174,9 +179,6 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void Tell(uint targetId, string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionTalkDirect(text, targetId));
         }
 
@@ -185,9 +187,6 @@ namespace Mag_ACClient.Core
         /// </summary>
         public void SendToChannel(Channel channel, string text)
         {
-            if (!IsMessageSafe(text))
-                return;
-
             session.SendAction(new GameActionChatChannel(channel, text));
         }
 
@@ -465,11 +464,11 @@ namespace Mag_ACClient.Core
                 return ChatInputResult.NotValid;
 
             if (GetRoom(Rooms, room) == 0)
-                return ChatInputResult.Refused("Turbine chat is not available.");
+                return ChatInputResult.RefusedInChat("Turbine chat is not available.");
 
             // Only an Olthoi character listens to the Olthoi room.
             if (room == ChatType.Olthoi && !IsOlthoi())
-                return ChatInputResult.Refused("You are not listening to the Olthoi channel!");
+                return ChatInputResult.RefusedInChat("You are not listening to the Olthoi channel!");
 
             // The retail client won't send a line break, or the mark-up that makes a name in chat a link.
             var text = Join(arguments);
@@ -477,9 +476,9 @@ namespace Mag_ACClient.Core
                 return ChatInputResult.NotValid;
 
             if (IsRoomSpam())
-                return ChatInputResult.Refused("You must wait 0s before communicating again!");
+                return ChatInputResult.RefusedInChat("You must wait 0s before communicating again!");
 
-            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.Refused("Turbine chat is not available.");
+            return SendToRoom(room, text) ? ChatInputResult.Sent : ChatInputResult.RefusedInChat("Turbine chat is not available.");
         }
 
         /// <summary>
@@ -544,7 +543,8 @@ namespace Mag_ACClient.Core
                 }
 
                 session.SendAction(new GameActionSetAfkMessage(text));
-                return ChatInputResult.Sent;
+                var shown = text.Length > 0 ? text.TrimEnd('\n') : "I am currently away from the keyboard.";
+                return ChatInputResult.Sent with { Message = "New AFK message set: " + shown, InChat = true };
             }
 
             return ChatInputResult.NotValid;

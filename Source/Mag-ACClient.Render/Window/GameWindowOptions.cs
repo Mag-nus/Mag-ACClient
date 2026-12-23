@@ -20,7 +20,8 @@ namespace Mag_ACClient.Render
         CreateShortcut,
         PutInMainPack,
         GiveToPreviousSelection,
-        Drop
+        Drop,
+        TellSelected
     }
 
     public enum WorldClickKind

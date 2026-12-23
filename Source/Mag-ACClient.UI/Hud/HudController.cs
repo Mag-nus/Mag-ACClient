@@ -731,12 +731,13 @@ namespace Mag_ACClient.UI
         private UiElement chatPanel;
         private UiElement chatLogEl;
         private UiElement chatInputBox;
+        private readonly UiElement[] floatingChatEntries = new UiElement[4];
         private UiElement chatTargetMenuBtn;
         private UiElement chatUnreadArrow;
         private readonly UiElement[] chatLampButtons = new UiElement[4];
         private readonly UiElement[] floatingChatPanels = new UiElement[4];
         private readonly UiElement[] floatingChatScrollEls = new UiElement[4];
-        private readonly float[] chatWindowOpacities = { 0.45f, 0.45f, 0.45f, 0.45f, 0.45f };
+        private readonly float[] chatWindowOpacities = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
         public int ActiveChatWindowIndex { get; set; }
         private UiElement chatMaximizeBtn;
         private bool chatMaximized;
@@ -1188,6 +1189,7 @@ namespace Mag_ACClient.UI
             int SlotIndex,
             EquipMask EquipMask,
             bool IsDropOnlyMask = false);
+        private const int MaxScreenNotices = 4;
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
         private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
         private bool draggedThisGesture;
@@ -1614,7 +1616,11 @@ namespace Mag_ACClient.UI
                 }
                 var sendBtn = chat.FindById(ChatSendBtnId);
                 if (sendBtn != null)
-                    sendBtn.Clicked = _ => SubmitCurrentChatInput();
+                    sendBtn.Clicked = _ =>
+                    {
+                        Chat.InputWindow = 0;
+                        SubmitCurrentChatInput();
+                    };
                 chatTargetMenuBtn = chat.FindById(ChatTargetMenuBtnId);
                 if (chatTargetMenuBtn != null)
                 {
@@ -2732,29 +2738,20 @@ namespace Mag_ACClient.UI
 
             var trimmed = text.Trim();
             var dur = Math.Max(0.5, durationSeconds);
-            var noticeColor = color ?? new UiColor(255, 255, 0, 255);
-            // Retail gmSpewBoxUI::Update deduplicates identical consecutive top notices.
-            if (screenNotices.Count > 0 && string.Equals(screenNotices[^1].Text, trimmed, StringComparison.Ordinal))
-            {
-                screenNotices[^1] = new HudScreenNotice
-                {
-                    Text = trimmed,
-                    Color = noticeColor,
-                    RemainingSeconds = dur,
-                    TotalSeconds = dur
-                };
+            // retail: gmSpewBoxUI::Update puts the newest on top, leaves out a repeat of it and drops the oldest.
+            if (screenNotices.Count > 0 && string.Equals(screenNotices[0].Text, trimmed, StringComparison.Ordinal))
                 return;
-            }
 
-            screenNotices.Add(new HudScreenNotice
+            screenNotices.Insert(0, new HudScreenNotice
             {
                 Text = trimmed,
-                Color = noticeColor,
+                Color = color ?? new UiColor(255, 255, 0, 255),
                 RemainingSeconds = dur,
                 TotalSeconds = dur
             });
-            while (screenNotices.Count > 5)
-                screenNotices.RemoveAt(0);
+            // The layout's line count (dat property 0x10000028).
+            while (screenNotices.Count > MaxScreenNotices)
+                screenNotices.RemoveAt(screenNotices.Count - 1);
         }
 
         /// <summary>
@@ -2809,7 +2806,7 @@ namespace Mag_ACClient.UI
 
             if (Barber.IsOpen && barberRotateDir != 0)
                 Barber.HeadingDegrees = (Barber.HeadingDegrees + barberRotateDir * 120f * (float)dt + 360f) % 360f;
-            UpdateChatWindowOpacities(dt);
+            UpdateChatWindowOpacities();
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {
                 screenNotices[i].RemainingSeconds -= dt;
@@ -3225,14 +3222,13 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < screenNotices.Count; i++)
             {
                 var n = screenNotices[i];
-                var alpha = n.RemainingSeconds < 1.0 ? (float)Math.Clamp(n.RemainingSeconds, 0.0, 1.0) : 1f;
                 var maxW = Math.Max(120, viewportWidth - 40);
                 var (measuredW, measuredH) = font.Measure(n.Text, maxW, oneLine: true);
                 var textW = Math.Min(maxW, Math.Max(120, measuredW + 16));
                 var lineH = Math.Max(font.LineHeight, measuredH);
                 var x = (viewportWidth - textW) / 2;
                 var rect = new UiRect(x, y, textW, lineH + 2);
-                font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color.WithAlpha(alpha), UiColor.Black.WithAlpha(alpha), fullClip, horizontalJustification: 1, oneLine: true);
+                font.EmitText(list, n.Text, rect.X, rect.Y, rect.Width, n.Color, UiColor.Black, fullClip, horizontalJustification: 1, oneLine: true);
                 y += rect.Height + 2;
             }
         }
@@ -3348,7 +3344,7 @@ namespace Mag_ACClient.UI
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
 
-            SyncTextField(HudTextField.Chat, Chat.InputText);
+            SyncChatEntries();
             if (chatUnreadArrow != null && Chat.ActiveTab.HasNewTextBelow)
             {
                 Chat.ActiveTab.HasNewTextBelow = false;

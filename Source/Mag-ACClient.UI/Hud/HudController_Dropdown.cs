@@ -12,7 +12,7 @@ namespace Mag_ACClient.UI
         private const uint MenuRowLabelId = 0x10000479u;
         private const int DropdownZLevel = -100000;
 
-        private readonly record struct DropdownEntry(string Label, string SecondaryLabel, int Tag, bool Selected);
+        private readonly record struct DropdownEntry(string Label, string SecondaryLabel, int Tag, bool Selected, bool Disabled = false);
 
         private sealed class ActiveDropdownState
         {
@@ -63,6 +63,9 @@ namespace Mag_ACClient.UI
                 (label ?? row).Text = entry.Label;
                 row.Clicked = _ =>
                 {
+                    if (entry.Disabled)
+                        return;
+
                     CloseDropdown();
                     dropdown.OnSelected(entry.Tag);
                 };
@@ -131,7 +134,7 @@ namespace Mag_ACClient.UI
                 var row = list.Children[i];
                 row.AuthoredY = activeDropdown.GetLine(i) * activeDropdown.RowHeight - activeDropdown.Scroll.Offset;
                 var hovered = list.Bounds.Contains(lastMouseX, lastMouseY) && row.Bounds.Contains(lastMouseX, lastMouseY);
-                row.SyncButtonState(enabled: true, hovered, pressed: false, activeDropdown.Entries[i].Selected);
+                row.SyncButtonState(!activeDropdown.Entries[i].Disabled, hovered, pressed: false, activeDropdown.Entries[i].Selected);
             }
             activeDropdown.Scrollbar?.SyncScrollbar(activeDropdown.Scroll);
         }

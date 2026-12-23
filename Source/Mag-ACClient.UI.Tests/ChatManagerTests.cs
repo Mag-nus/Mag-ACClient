@@ -59,7 +59,7 @@ namespace Mag_ACClient.UI.Tests
         public void InputEditor_SupportsCaretMovementHistory255CapAndReplyExpansion()
         {
             var chat = new ChatManager();
-            chat.AddMessage("Hello", ChatMessageType.Tell, senderName: "Cassia");
+            chat.AddMessage(@"<Tell:IIDString:1342177282:Cassia>Cassia<\Tell> tells you, ""Hello""", ChatMessageType.Tell);
 
             foreach (var c in "abde")
                 chat.InsertChar(c);
@@ -113,7 +113,37 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0, hud.Chat.Tabs[0].Lines.Count);
 
             hud.Chat.AddMessage("Hello Dereth", ChatMessageType.Speech, timestamp: new DateTime(2026, 12, 18, 9, 5, 3));
-            Assert.AreEqual("09:05:03 Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+            Assert.AreEqual("9:05:03 Hello Dereth", hud.Chat.Tabs[0].Lines[0].Text);
+        }
+
+        [TestMethod]
+        public void CensorWords_StarsEveryBannedWord()
+        {
+            var taboo = new ACE.DatLoader.FileTypes.TabooTable();
+            var entry = new ACE.DatLoader.Entity.TabooTableEntry();
+            entry.BannedPatterns.Add("drat*");
+            taboo.TabooTableEntries.Add(1, entry);
+
+            Assert.AreEqual("You say, \"oh **** it, ****\"", HudController.CensorWords("You say, \"oh Drats it, Drats\"", taboo));
+        }
+
+        [TestMethod]
+        public void Notices_AreListedByErrorWindowsAndWhereTheCommandWasTyped()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            var notice = (ChatMessageType)ChatManager.TransientNoticeChannel;
+            hud.Chat.Tabs[2].ChannelMask |= 1ul << ChatManager.TransientNoticeChannel;
+
+            hud.LocalEchoSubmittedChat = false;
+            hud.ChatSubmitted = _ => hud.AddChatMessage("Someone must @tell you first!", type: notice);
+            hud.ChatFocused = true;
+            hud.Chat.Input.SetText("@r hi");
+            hud.HandleChatKey(ChatEditKey.Enter);
+            hud.AddChatMessage("Portal recall!", type: notice);
+
+            Assert.AreEqual(1, hud.Chat.Tabs[0].Lines.Count);
+            Assert.AreEqual(2, hud.Chat.Tabs[2].Lines.Count);
+            Assert.AreEqual(0, hud.Chat.Tabs[1].Lines.Count);
         }
 
         [TestMethod]

@@ -56,6 +56,7 @@ namespace Mag_ACClient.UI
         private static readonly string[] UndeadFemaleTitles = { "Neophyte", "Acolyte", "Adept", "Esquire", "Squire", "Knight", "Countess", "Viscountess", "Highness", "Annointed" };
 
         public uint SelfId { get; set; }
+        public bool UseTurbineChat { get; set; }
         public uint WorldTargetId { get; set; }
         public string WorldTargetName { get; set; } = string.Empty;
         public bool IsWorldTargetPlayer { get; set; }

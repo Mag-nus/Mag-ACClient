@@ -16,7 +16,8 @@ namespace Mag_ACClient.UI
         string TellTarget = null,
         int TellStart = -1,
         int TellLength = 0,
-        IReadOnlyList<ChatTellSpan> TellSpans = null);
+        IReadOnlyList<ChatTellSpan> TellSpans = null,
+        int StampLength = 0);
 
     public sealed class ChatTab
     {
@@ -27,6 +28,9 @@ namespace Mag_ACClient.UI
         public ScrollState Scroll { get; } = new ScrollState(isText: true);
         // A line arrived below the visible ones; the window that shows it takes this back.
         public bool HasNewTextBelow { get; set; }
+
+        // The characters in Lines, each line with its line end.
+        public int CharCount { get; private set; }
 
         // The height of each line drawn so far, in the font and width it was drawn with.
         private readonly List<int> lineHeights = new List<int>();
@@ -63,8 +67,15 @@ namespace Mag_ACClient.UI
             return lineHeights;
         }
 
+        public void AddLine(ChatEntry entry)
+        {
+            Lines.Add(entry);
+            CharCount += entry.Text.Length + 1;
+        }
+
         public void RemoveFirstLine()
         {
+            CharCount -= Lines[0].Text.Length + 1;
             Lines.RemoveAt(0);
             if (lineHeights.Count == 0)
                 return;
@@ -75,6 +86,7 @@ namespace Mag_ACClient.UI
         public void Clear()
         {
             Lines.Clear();
+            CharCount = 0;
             lineHeights.Clear();
             Scroll.Measure(0, 1, Scroll.ViewSize);
         }
@@ -97,8 +109,11 @@ namespace Mag_ACClient.UI
         public const int TabCount = 5;
         public const int MaxInputLength = 255;
         public const int MaxHistory = 100;
-        public const int MaxLinesPerTab = 300;
+        // retail: ChatInterface::RecvNotice_DisplayFinalStringInfo cuts a log over 10,000 characters back to 7,500.
+        public const int MaxScrollback = 10000;
+        public const int TrimmedScrollback = 7500;
         public const int TransientNoticeChannel = 26;
+        private const int MaxLoggedScreenText = 2048;
 
         // Retail 34-entry EoR chat color table (0x00..0x21).
         private static readonly uint[] RetailChannelRgb =
@@ -140,9 +155,22 @@ namespace Mag_ACClient.UI
         };
 
         private readonly ChatTab[] tabs;
-        private readonly List<string> history = new List<string>();
-        private int historyIndex = -1;
-        private string historyDraft = string.Empty;
+        // One per chat window's entry, each with its own history.
+        private sealed class EntryState
+        {
+            public readonly TextEditor Editor = new TextEditor { MaxLength = MaxInputLength };
+            public readonly List<string> History = new List<string>();
+            public int HistoryIndex = -1;
+
+            public EntryState() => Editor.Edited = () => HistoryIndex = -1;
+        }
+
+        private readonly EntryState[] entries = { new EntryState(), new EntryState(), new EntryState(), new EntryState(), new EntryState() };
+
+        // retail: ChatInterface, which each chat window has its own of. 0 is the main window.
+        public int InputWindow { get; set; }
+
+        private EntryState Entry => entries[InputWindow];
         private StreamWriter logWriter;
         private string logFilePath;
 
@@ -150,14 +178,19 @@ namespace Mag_ACClient.UI
         public int ActiveTabIndex { get; private set; }
         public ChatTab ActiveTab => tabs[ActiveTabIndex];
         public bool ShowTimestamps { get; set; }
+        // The window the line being run was typed in, which shows its notices whatever its filter.
+        public int CommandSourceTab { get; set; } = -1;
         public bool ExpandReplyLocally { get; set; } = true;
         public string LastTellSender { get; private set; }
         public string LastMonarchSender { get; set; }
         public string LastPatronSender { get; set; }
-        public TextEditor Input { get; } = new TextEditor { MaxLength = MaxInputLength };
+        public TextEditor Input => Entry.Editor;
+
+        public string InputTextOf(int window) => entries[window].Editor.Text;
         public string InputText => Input.Text;
-        public IReadOnlyList<string> History => history;
+        public IReadOnlyList<string> History => Entry.History;
         public bool IsLoggingToFile => logWriter != null;
+        public string LogFileName => Path.GetFileName(logFilePath);
         public string LogFilePath => logFilePath;
         /// <summary>
         /// Optional mod hook invoked before a chat message is parsed and added. Returning <c>Eat = true</c> suppresses the line;
@@ -167,7 +200,6 @@ namespace Mag_ACClient.UI
 
         public ChatManager()
         {
-            Input.Edited = () => historyIndex = -1;
             // Retail gmChatOptionsUI defaults: Main 0x1FBFFFFFF (drops Error/bit 26), Floaty 1..4 exact EoR masks.
             const ulong MainMask = 0x1FBFFFFFFul;
             const ulong Floaty1Mask = 0x0000101Cul;
@@ -299,7 +331,7 @@ namespace Mag_ACClient.UI
                 payload = tag.Substring(lastColon + 1).Trim();
         }
 
-        public void AddMessage(string rawText, ChatMessageType type = ChatMessageType.Broadcast, UiColor? colorOverride = null, string senderName = null, DateTime? timestamp = null)
+        public void AddMessage(string rawText, ChatMessageType type = ChatMessageType.Broadcast, UiColor? colorOverride = null, DateTime? timestamp = null)
         {
             if (string.IsNullOrEmpty(rawText))
                 return;
@@ -318,24 +350,44 @@ namespace Mag_ACClient.UI
 
             var color = colorOverride ?? GetChannelColor(type);
             var (clean, parsedSpans) = ParseMarkupWithSpans(rawText);
-            var parsedTell = parsedSpans != null && parsedSpans.Count > 0 ? parsedSpans[0].Target : null;
-            var tellTarget = !string.IsNullOrWhiteSpace(parsedTell)
-                ? parsedTell
-                : !string.IsNullOrWhiteSpace(senderName) ? senderName.Trim() : null;
+            // Only a player's name is marked as a link, so a reply never goes to anyone else.
+            var tellTarget = parsedSpans != null && parsedSpans.Count > 0 ? parsedSpans[0].Target : null;
 
             if (type == ChatMessageType.Tell && !string.IsNullOrWhiteSpace(tellTarget))
                 LastTellSender = tellTarget;
 
-            var prefix = ShowTimestamps ? $"{(timestamp ?? DateTime.Now):HH:mm:ss} " : string.Empty;
-            var split = clean.Replace("\r", string.Empty).Split('\n');
+            // retail: ClientSystem::AddTextToScroll trims line ends off the whole text and doesn't stamp a top notice.
+            var prefix = ShowTimestamps && (int)type != TransientNoticeChannel ? $"{(timestamp ?? DateTime.Now):H:mm:ss} " : string.Empty;
+            clean = clean.Replace("\r", string.Empty);
+            var trimmedStart = clean.Length - clean.TrimStart('\n').Length;
+            if (trimmedStart > 0 && parsedSpans != null)
+                for (var s = 0; s < parsedSpans.Count; s++)
+                    parsedSpans[s] = parsedSpans[s] with { Start = parsedSpans[s].Start - trimmedStart };
+            var text = clean.Trim('\n');
+            if (logWriter != null)
+            {
+                try
+                {
+                    logWriter.WriteLine(prefix + text);
+                }
+                catch (IOException)
+                {
+                }
+
+                // retail: ClientSystem::AddTextToScroll leaves a very long text to the log.
+                if (prefix.Length + text.Length + 1 > MaxLoggedScreenText)
+                {
+                    text = $"Wrote long string ({prefix.Length + text.Length + 1} characters) to log file instead of to the screen.";
+                    parsedSpans = null;
+                }
+            }
+
+            var split = text.Split('\n');
             var cleanOffset = 0;
             foreach (var rawLine in split)
             {
                 var lineStart = cleanOffset;
                 cleanOffset += rawLine.Length + 1;
-                if (string.IsNullOrWhiteSpace(rawLine) && split.Length > 1)
-                    continue;
-
                 List<ChatTellSpan> lineSpans = null;
                 if (parsedSpans != null && parsedSpans.Count > 0)
                 {
@@ -349,13 +401,6 @@ namespace Mag_ACClient.UI
                             (lineSpans ??= new List<ChatTellSpan>()).Add(new ChatTellSpan(prefix.Length + (segStart - lineStart), segEnd - segStart, sp.Target, sp.LinkId));
                     }
                 }
-                else if (!string.IsNullOrWhiteSpace(tellTarget))
-                {
-                    var nameIdx = rawLine.IndexOf(tellTarget, StringComparison.Ordinal);
-                    if (nameIdx >= 0)
-                        lineSpans = new List<ChatTellSpan> { new ChatTellSpan(prefix.Length + nameIdx, tellTarget.Length, tellTarget) };
-                }
-
                 var firstSpan = lineSpans != null && lineSpans.Count > 0 ? lineSpans[0] : default;
                 var entry = new ChatEntry(
                     prefix + rawLine,
@@ -364,26 +409,18 @@ namespace Mag_ACClient.UI
                     firstSpan.Length > 0 ? firstSpan.Target : null,
                     firstSpan.Length > 0 ? firstSpan.Start : -1,
                     firstSpan.Length,
-                    lineSpans);
-                if (logWriter != null)
-                {
-                    try
-                    {
-                        logWriter.WriteLine(entry.Text);
-                    }
-                    catch (IOException)
-                    {
-                    }
-                }
+                    lineSpans,
+                    prefix.Length);
                 for (var t = 0; t < tabs.Length; t++)
                 {
                     var tab = tabs[t];
-                    if (!tab.Accepts(type))
+                    if (!tab.Accepts(type) && t != CommandSourceTab)
                         continue;
 
-                    tab.Lines.Add(entry);
-                    if (tab.Lines.Count > MaxLinesPerTab)
-                        tab.RemoveFirstLine();
+                    tab.AddLine(entry);
+                    if (tab.CharCount > MaxScrollback)
+                        while (tab.CharCount > TrimmedScrollback && tab.Lines.Count > 1)
+                            tab.RemoveFirstLine();
 
                     if (!tab.Scroll.IsAtEnd)
                         tab.HasNewTextBelow = true;
@@ -501,41 +538,30 @@ namespace Mag_ACClient.UI
 
             var expanded = $"@tell {target}, ";
             Input.SetText(expanded);
-            historyIndex = -1;
+            Entry.HistoryIndex = -1;
             return true;
         }
 
         public void HistoryUp()
         {
-            if (history.Count == 0)
+            if (Entry.History.Count == 0)
                 return;
 
-            if (historyIndex < 0)
-            {
-                historyDraft = InputText;
-                historyIndex = history.Count - 1;
-            }
-            else if (historyIndex > 0)
-                historyIndex--;
+            if (Entry.HistoryIndex < 0)
+                Entry.HistoryIndex = Entry.History.Count - 1;
+            else if (Entry.HistoryIndex > 0)
+                Entry.HistoryIndex--;
 
-            Input.SetText(history[historyIndex]);
+            Input.SetText(Entry.History[Entry.HistoryIndex]);
         }
 
+        // retail: ChatInterface::SelectCommandFromHistory empties the entry past the newest line.
         public void HistoryDown()
         {
-            if (historyIndex < 0)
-                return;
-
-            if (historyIndex + 1 < history.Count)
-            {
-                historyIndex++;
-                Input.SetText(history[historyIndex]);
-            }
+            if (Entry.HistoryIndex >= 0 && Entry.HistoryIndex + 1 < Entry.History.Count)
+                Input.SetText(Entry.History[++Entry.HistoryIndex]);
             else
-            {
-                historyIndex = -1;
-                Input.SetText(historyDraft);
-            }
+                ClearInput();
         }
 
         public void BeginTell(string targetName)
@@ -543,14 +569,15 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(targetName))
                 return;
 
-            Input.SetText($"@t {targetName.Trim()}, ");
-            historyIndex = -1;
+            InputWindow = 0;
+            Input.SetText($"@tell {targetName.Trim()}, ");
+            Entry.HistoryIndex = -1;
         }
 
         public void ClearInput()
         {
             Input.SetText(null);
-            historyIndex = -1;
+            Entry.HistoryIndex = -1;
         }
 
         /// <summary>
@@ -563,12 +590,9 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(raw))
                 return null;
 
-            if (history.Count == 0 || !string.Equals(history[history.Count - 1], raw, StringComparison.Ordinal))
-            {
-                history.Add(raw);
-                if (history.Count > MaxHistory)
-                    history.RemoveAt(0);
-            }
+            Entry.History.Add(raw);
+            if (Entry.History.Count > MaxHistory)
+                Entry.History.RemoveAt(0);
 
             return ExpandReplyLocally ? ExpandReplyCommand(raw) : raw;
         }

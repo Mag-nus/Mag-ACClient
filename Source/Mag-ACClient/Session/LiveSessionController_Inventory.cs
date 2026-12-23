@@ -459,7 +459,7 @@ namespace Mag_ACClient
                 EnqueueFeedback("You can only move or use one item at a time");
             // retail: the InventoryServerSaveFailed case of the event dispatch leaves these without the general text.
             else if (outcome == InventoryOutcome.Refused && error != WeenieError.None && (int)error is not (30 or 43 or 1007 or 1086 or 1130 or 1230 or 1231))
-                EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(error));
+                pendingFailures.Enqueue((uint)error);
         }
 
         // A stack with its count, and the character's own coins with their total. retail: gmToolbarUI::HandleSelectionChanged
@@ -522,11 +522,10 @@ namespace Mag_ACClient
             if (res.Succeeded)
                 return;
 
-            var text = !string.IsNullOrEmpty(res.Message)
-                ? res.Message
-                : CombatMessageFormatter.FormatWeenieError(res.Error);
-            if (!string.IsNullOrEmpty(text))
-                EnqueueFeedback(text);
+            if (!string.IsNullOrEmpty(res.Message))
+                EnqueueFeedback(res.Message);
+            else
+                pendingFailures.Enqueue((uint)res.Error);
         });
 
         private bool IsItemInOwnTrade(uint objectId)
@@ -883,6 +882,12 @@ namespace Mag_ACClient
 
             switch (action)
             {
+                // retail: ChatInterface::OnAction starts a tell to a selected player, by the range player IDs come from.
+                case ItemKeyAction.TellSelected:
+                    if (item.Id >= 0x50000001 && item.Id <= 0x6FFFFFFF)
+                        hud?.BeginTellEntry(item.Name);
+                    break;
+
                 case ItemKeyAction.CreateShortcut:
                     CreateShortcutToItem(item.Id);
                     break;

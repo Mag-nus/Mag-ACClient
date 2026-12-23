@@ -621,6 +621,7 @@ namespace Mag_ACClient
             lastSyncedCombatMode = CombatMode.NonCombat;
             while (pendingFeedback.TryDequeue(out _))
                 ;
+            pendingFailures.Clear();
             lastCharacterVersion = -1;
             lastVitalsCharVersion = -1;
             lastSyncedObjectCount = -1;

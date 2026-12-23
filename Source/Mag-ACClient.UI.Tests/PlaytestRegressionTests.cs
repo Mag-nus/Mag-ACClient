@@ -4,6 +4,7 @@ using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using Mag_ACClient.Core;
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.UI.Tests
@@ -345,15 +346,17 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void WeenieError_ITeleportedSuppressed_AndWeenieErrorWithStringFormatted()
+        public void FailureCodes_CarryRetailTextAndKind()
         {
-            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.ITeleported));
-            Assert.AreEqual(
-                "Mindorla doesn't know what to do with that.",
-                CombatMessageFormatter.FormatWeenieErrorWithString(WeenieErrorWithString._DoesntKnowWhatToDoWithThat, "Mindorla"));
-            Assert.AreEqual(
-                "Mindorla is too busy to accept gifts right now.",
-                CombatMessageFormatter.FormatWeenieErrorWithString(WeenieErrorWithString._IsTooBusyToAcceptGifts, "Mindorla"));
+            Assert.IsFalse(FailureMessages.TryGet((uint)WeenieError.ITeleported, null, out _, out _));
+
+            Assert.IsTrue(FailureMessages.TryGet((uint)WeenieErrorWithString._DoesntKnowWhatToDoWithThat, "Mindorla", out var type, out var text));
+            Assert.AreEqual("Mindorla doesn't know what to do with that.", text);
+            Assert.AreEqual(ChatMessageType.Broadcast, type);
+
+            Assert.IsTrue(FailureMessages.TryGet(0x4C0, null, out type, out text));
+            Assert.AreEqual("The item contains the wrong material.", text);
+            Assert.AreEqual(ChatManager.TransientNoticeChannel, (int)type);
         }
 
         [TestMethod]
@@ -607,7 +610,7 @@ namespace Mag_ACClient.UI.Tests
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
-            hud.AddChatMessage("<Tell:IIDString:1234:Asheron>Asheron<\\Tell> says, \"Welcome to Dereth!\"", UiColor.White, ChatMessageType.Speech, senderName: "Asheron");
+            hud.AddChatMessage("<Tell:IIDString:1234:Asheron>Asheron<\\Tell> says, \"Welcome to Dereth!\"", UiColor.White, ChatMessageType.Speech);
             hud.Layout(1280, 720);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
 
@@ -629,11 +632,11 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(hud.ChatFocused);
             Assert.AreEqual(string.Empty, hud.Chat.InputText);
 
-            // Plain click directly on the author's name span starts @t Asheron, .
+            // Plain click directly on the author's name span starts @tell Asheron, .
             Assert.IsTrue(hud.HandleMouseDown(logEl.Bounds.X + 10, y));
             hud.HandleMouseUp();
             Assert.IsTrue(hud.ChatFocused);
-            Assert.AreEqual("@t Asheron, ", hud.Chat.InputText);
+            Assert.AreEqual("@tell Asheron, ", hud.Chat.InputText);
         }
 
         [TestMethod]
@@ -953,7 +956,7 @@ namespace Mag_ACClient.UI.Tests
             hud.SpellCastRequested = _ => castFired = true;
             hud.CastSelectedSpell();
             Assert.IsFalse(castFired, "Cast with nothing selected must not auto-cast.");
-            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[^1].Text == "You must select a spell to cast");
+            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[0].Text == "You must select a spell to cast");
 
             // Vitae initial login sync must NOT auto-open the Vitae dock tab.
             hud.ShowPanelsDock = false;
@@ -1015,17 +1018,21 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(chatPanel);
             Assert.IsNotNull(floatyPanel1);
             hud.HandleMouseMove(floatyPanel1.Bounds.X + 8, floatyPanel1.Bounds.Y + 8);
-            hud.Update(2.0);
+            // The fade takes twenty frames.
+            for (var frame = 0; frame < 21; frame++)
+                hud.Update(0.02);
             Assert.AreEqual(1f, chatPanel.Alpha, 1e-3f);
             Assert.AreEqual(0.90f, floatyPanel1.Alpha, 1e-3f);
             hud.ChatFocused = false;
             hud.HandleMouseMove(0, 0);
-            hud.Update(2.0);
+            // The fade takes twenty frames.
+            for (var frame = 0; frame < 21; frame++)
+                hud.Update(0.02);
             Assert.AreEqual(1f, chatPanel.Alpha, 1e-3f);
             Assert.AreEqual(0.25f, floatyPanel1.Alpha, 1e-3f);
 
             // Live spacebar expansion expands /r, /mr, /pr inline into @tell <name>, .
-            hud.Chat.AddMessage("Alice tells you, \"hello\"", ChatMessageType.Tell, senderName: "Alice");
+            hud.Chat.AddMessage("<Tell:IIDString:1342177281:Alice>Alice<\\Tell> tells you, \"hello\"", ChatMessageType.Tell);
             hud.Chat.LastMonarchSender = "Queen Elysa";
             hud.Chat.LastPatronSender = "Sir Boreas";
             hud.Chat.ClearInput();
@@ -1136,7 +1143,7 @@ namespace Mag_ACClient.UI.Tests
             var bookNext = hud.FindElement(0x10000115u);
             Assert.IsNotNull(bookNext);
             bookNext.Clicked?.Invoke(bookNext);
-            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[^1].Text == "The My Journal is already open to a blank page");
+            Assert.IsTrue(hud.ScreenNotices.Count > 0 && hud.ScreenNotices[0].Text == "The My Journal is already open to a blank page");
         }
 
         [TestMethod]

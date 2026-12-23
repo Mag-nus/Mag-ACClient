@@ -370,13 +370,13 @@ namespace Mag_ACClient.UI
 
         public float ChatInactiveOpacity
         {
-            get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.45f), 0f, 1f);
+            get => Math.Clamp(GetFloat("Chat", "InactiveOpacity", 0.5f), 0f, 1f);
             set => SetFloat("Chat", "InactiveOpacity", Math.Clamp(value, 0f, 1f));
         }
 
         public float ChatActiveOpacity
         {
-            get => Math.Clamp(GetFloat("Chat", "ActiveOpacity", 0.85f), 0f, 1f);
+            get => Math.Clamp(GetFloat("Chat", "ActiveOpacity", 1f), 0f, 1f);
             set => SetFloat("Chat", "ActiveOpacity", Math.Clamp(value, 0f, 1f));
         }
 

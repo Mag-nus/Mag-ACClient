@@ -36,7 +36,13 @@ namespace Mag_ACClient.UI
         public bool ChatFocused
         {
             get => focusedField == HudTextField.Chat;
-            set => SetFieldFocus(HudTextField.Chat, value);
+            set
+            {
+                // Asking for the chat from outside means the main window's entry.
+                if (value)
+                    Chat.InputWindow = 0;
+                SetFieldFocus(HudTextField.Chat, value);
+            }
         }
 
         public bool InscriptionFocused
@@ -239,7 +245,7 @@ namespace Mag_ACClient.UI
 
         private UiElement GetFieldElement(HudTextField field) => field switch
         {
-            HudTextField.Chat => chatInputBox,
+            HudTextField.Chat => ChatEntryElement(Chat.InputWindow),
             HudTextField.Inscription => examineInscriptionEl,
             HudTextField.Book => bookTextEl,
             HudTextField.StackSplit => targetStackEntryEl,
@@ -256,8 +262,35 @@ namespace Mag_ACClient.UI
             _ => null
         };
 
+        private UiElement ChatEntryElement(int window) => window == 0 ? chatInputBox : floatingChatEntries[window - 1];
+
+        // Picking another window's entry moves the focus there.
+        private void PickChatEntry(UiElement el)
+        {
+            var window = FindChatEntry(el);
+            if (window < 0 || window == Chat.InputWindow)
+                return;
+
+            if (ChatFocused)
+                BlurTextInputs();
+            Chat.InputWindow = window;
+        }
+
+        // The chat window whose entry the element is, or -1.
+        private int FindChatEntry(UiElement el)
+        {
+            for (; el != null; el = el.Parent)
+                for (var window = 0; window <= floatingChatEntries.Length; window++)
+                    if (ChatEntryElement(window) == el)
+                        return window;
+            return -1;
+        }
+
         private HudTextField FindTextField(UiElement el)
         {
+            if (FindChatEntry(el) >= 0)
+                return HudTextField.Chat;
+
             for (; el != null; el = el.Parent)
                 for (var field = HudTextField.Chat; field <= HudTextField.JournalSearch; field++)
                     if (GetFieldElement(field) == el)
@@ -370,6 +403,34 @@ namespace Mag_ACClient.UI
                 ActiveEditor.InsertChar(c);
             RevealCaret();
             return true;
+        }
+
+        // retail: ChatInterface::HandleReplyKey and HandleCommandOrAliasKey
+        public void HandleChatAction(string actionKey)
+        {
+            if (actionKey == "StartCommand")
+            {
+                ChatFocused = true;
+                Chat.Input.SetText("@");
+                return;
+            }
+
+            BeginTellEntry(actionKey switch
+            {
+                "ReplyMonarch" => Chat.LastMonarchSender,
+                "ReplyPatron" => Chat.LastPatronSender,
+                _ => Chat.LastTellSender
+            });
+        }
+
+        /// <summary>Opens the chat entry on a tell to the given character, if there is one.</summary>
+        public void BeginTellEntry(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return;
+
+            ChatFocused = true;
+            Chat.BeginTell(name);
         }
 
         public bool HandleChatKey(ChatEditKey key, bool extendSelection = false)

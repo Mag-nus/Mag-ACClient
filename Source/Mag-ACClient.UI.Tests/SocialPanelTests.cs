@@ -121,7 +121,7 @@ namespace Mag_ACClient.UI.Tests
             Click(0x10000512u);
             Click(0x10000516u);
             Assert.IsTrue(hud.ChatFocused);
-            StringAssert.StartsWith(hud.Chat.InputText, "@t Lyra, ");
+            StringAssert.StartsWith(hud.Chat.InputText, "@tell Lyra, ");
 
             string addedFriend = null;
             hud.AddFriendRequested = n => addedFriend = n;

@@ -134,7 +134,9 @@ namespace Mag_ACClient
         private readonly HashSet<uint> ownedComponentWcids = new HashSet<uint>();
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
         private readonly ConcurrentQueue<(string Text, UiColor Color, bool Notice, bool Chat)> pendingFeedback = new ConcurrentQueue<(string, UiColor, bool, bool)>();
+        private readonly ConcurrentQueue<uint> pendingFailures = new ConcurrentQueue<uint>();
         private double lastSelectionRangeCheck;
+        private double lastSpeakTargetCheck;
         private readonly HashSet<uint> openedCorpses = new HashSet<uint>();
         private readonly List<RadarBlip> radarBlipsScratch = new List<RadarBlip>();
         private readonly List<AnimatedObject> rootObjectsScratch = new List<AnimatedObject>();
@@ -513,6 +515,12 @@ namespace Mag_ACClient
             if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _) && hud?.Vendor.FindStock(selectedTargetId) == null)
                 ClearSelection(willinglyLost: false);
 
+            if (hud != null && inWorldSeconds - lastSpeakTargetCheck >= 1.0)
+            {
+                lastSpeakTargetCheck = inWorldSeconds;
+                SyncSpeakTarget();
+            }
+
             if (selectedTargetId != 0 && inWorldSeconds - lastSelectionRangeCheck >= 1.0)
             {
                 lastSelectionRangeCheck = inWorldSeconds;
@@ -621,42 +629,6 @@ namespace Mag_ACClient
         private int lastCoordNsTenths = int.MinValue;
         private int lastCoordEwTenths = int.MinValue;
         private string cachedCoordText = string.Empty;
-
-        private static (string Line, UiColor Color) FormatChatMessage(ChatMessage chat, ChatMessageType chatType)
-        {
-            if (chat == null)
-                return (null, UiColor.White);
-
-            if (chat.Kind == ChatKind.Error)
-            {
-                if (chat.Error.ErrorWithText != 0)
-                {
-                    var channelColor = chat.Error.ErrorWithText is WeenieErrorWithString.YouHaveEnteredThe_Channel or WeenieErrorWithString.YouHaveLeftThe_Channel
-                        ? ChatManager.GetChannelColor(ChatMessageType.Broadcast)
-                        : ChatManager.GetChannelColor(chatType);
-                    return (CombatMessageFormatter.FormatWeenieErrorWithString(chat.Error.ErrorWithText, chat.Text), channelColor);
-                }
-                if (string.IsNullOrEmpty(chat.Text))
-                    return (chat.Error.Error != 0 ? CombatMessageFormatter.FormatWeenieError(chat.Error.Error) : null, ChatManager.GetChannelColor(chatType));
-            }
-
-            var color = ChatManager.GetChannelColor(chatType);
-
-            var text = chat.Text?.TrimEnd('\r', '\n');
-            if (string.IsNullOrEmpty(text))
-                return (null, color);
-
-            var formatted = chat.Kind switch
-            {
-                ChatKind.Speech when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} says, \"{text}\"",
-                ChatKind.Tell when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} tells you, \"{text}\"",
-                ChatKind.Emote when !string.IsNullOrEmpty(chat.SenderName) => $"{chat.SenderName} {text}",
-                ChatKind.Room when !string.IsNullOrEmpty(chat.SenderName) => $"[{FormatChatRoomLabel(chat.RoomType)}] {chat.SenderName} says, \"{text}\"",
-                ChatKind.Room => $"[{FormatChatRoomLabel(chat.RoomType)}] {text}",
-                _ => text
-            };
-            return (formatted, color);
-        }
 
         private static (UiColor Color, RadarBlipShape Shape) ResolveRadarBlipVisual(KnownObject obj, HudSocialState social, bool selfIsPk, bool selfIsPkLite, uint playerMonarchId = 0u)
         {

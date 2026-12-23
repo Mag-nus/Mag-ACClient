@@ -108,7 +108,7 @@ namespace Mag_ACClient.Assets
         /// <summary>
         /// Resolves a single pose keyword via <see cref="ChatPoseTable"/> (with fallback to direct emote <see cref="MotionCommand"/> names).
         /// </summary>
-        public static bool TryResolvePose(ChatPoseTable table, string keyword, out ResolvedChatPose pose)
+        public static bool TryResolvePose(ChatPoseTable table, string keyword, out ResolvedChatPose pose, bool motionNames = true)
         {
             pose = default;
             if (string.IsNullOrWhiteSpace(keyword))
@@ -146,7 +146,8 @@ namespace Mag_ACClient.Assets
                 }
             }
 
-            var direct = ResolveMotionCommand(trimmed);
+            // Bound emote keys name a motion; speech takes its poses from the table alone.
+            var direct = motionNames ? ResolveMotionCommand(trimmed) : MotionCommand.Invalid;
             if (direct != MotionCommand.Invalid && IsEmoteOrPostureCommand(direct))
             {
                 pose = new ResolvedChatPose(trimmed, direct.ToString(), direct, string.Empty, string.Empty);
@@ -199,7 +200,7 @@ namespace Mag_ACClient.Assets
                     if (closeIdx > i + 1)
                     {
                         var token = input.Substring(i + 1, closeIdx - i - 1);
-                        if (TryResolvePose(table, token, out var pose))
+                        if (TryResolvePose(table, token, out var pose, motionNames: false))
                         {
                             poses.Add(pose);
                             i = closeIdx + 1;

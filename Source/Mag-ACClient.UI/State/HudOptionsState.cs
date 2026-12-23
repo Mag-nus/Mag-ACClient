@@ -229,10 +229,10 @@ namespace Mag_ACClient.UI
         public bool CharacterDirty => PendingOptions1 != SavedOptions1 || PendingOptions2 != SavedOptions2;
 
         // Chat tab (saved vs pending).
-        public float SavedChatInactiveOpacity { get; set; } = 0.45f;
-        public float SavedChatActiveOpacity { get; set; } = 0.85f;
-        public float PendingChatInactiveOpacity { get; set; } = 0.45f;
-        public float PendingChatActiveOpacity { get; set; } = 0.85f;
+        public float SavedChatInactiveOpacity { get; set; } = 0.5f;
+        public float SavedChatActiveOpacity { get; set; } = 1f;
+        public float PendingChatInactiveOpacity { get; set; } = 0.5f;
+        public float PendingChatActiveOpacity { get; set; } = 1f;
         public ulong[] SavedChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
         public ulong[] PendingChatFilters { get; } = { 0x1FBFFFFFFul, 0x0000101Cul, 0x00040C00ul, 0x00080000ul, 0x78000000ul };
         public bool ChatDirty { get; set; }
@@ -327,7 +327,7 @@ namespace Mag_ACClient.UI
         public static ulong ExpandChatOptionMaskToLogTextType(ulong filterMask)
         {
             if ((filterMask & ~0x1FFul) != 0)
-                return filterMask & ~(1ul << ChatManager.TransientNoticeChannel);
+                return filterMask;
 
             ulong result = 0ul;
             if ((filterMask & (1ul << 0)) != 0) // General / Speech
@@ -379,8 +379,8 @@ namespace Mag_ACClient.UI
 
         public void RestoreChatDefaults()
         {
-            PendingChatInactiveOpacity = 0.45f;
-            PendingChatActiveOpacity = 0.85f;
+            PendingChatInactiveOpacity = 0.5f;
+            PendingChatActiveOpacity = 1f;
             for (var i = 0; i < 5; i++)
                 PendingChatFilters[i] = DefaultChatFilterMasks[i];
             ChatDirty = true;
@@ -552,6 +552,11 @@ namespace Mag_ACClient.UI
                 Make(3, "Examine", "Examine Selection", "E"),
                 Make(3, "Screenshot", "Take Screenshot", "NumMultiply"),
                 Make(3, "ToggleChatEntry", "Start / Stop Typing", "Tab"),
+                Make(3, "StartCommand", "Start a Command", ""),
+                Make(3, "ReplyTell", "Reply to Last Tell", ""),
+                Make(3, "ReplyMonarch", "Reply to Monarch", ""),
+                Make(3, "ReplyPatron", "Reply to Patron", ""),
+                Make(3, "TellSelected", "Tell to Selected", ""),
                 // 4: Character
                 Make(4, "UseSelection", "Use Selected Item", "R"),
                 Make(4, "PickupSelection", "Put in Backpack", "F"),

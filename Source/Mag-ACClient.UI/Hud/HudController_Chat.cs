@@ -1,36 +1,91 @@
 using System;
 using System.Collections.Generic;
 
+using System.Linq;
+
+using ACE.DatLoader;
 using ACE.Entity.Enum;
+
+using TabooTable = ACE.DatLoader.FileTypes.TabooTable;
 
 namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        private const uint ChatStringTableId = 0x23000001u;
+        private const int SquelchSpeakTargetTag = 100;
+
+        // The creature "Tell to Selected" reaches: the last one selected, kept while it stays in radar range.
+        // retail: gmCCommunicationSystem::SetLastSpeakableTarget
+        public uint SpeakTargetId { get; private set; }
+        public string SpeakTargetName { get; private set; }
+
+        public void SetSpeakTarget(uint id, string name)
+        {
+            SpeakTargetId = id;
+            SpeakTargetName = name;
+            if (id == 0 && ActiveTalkFocus == HudChatTalkFocus.TellSelected)
+                SetTalkFocus(HudChatTalkFocus.Say);
+        }
+
+        // retail: gmMainChatUI::EnableSelection and the SetTalkFocusEnabled callers
+        public bool IsTalkFocusAvailable(HudChatTalkFocus focus)
+        {
+            if (focus == HudChatTalkFocus.Say)
+                return true;
+            if (focus == HudChatTalkFocus.TellSelected)
+                return SpeakTargetId != 0;
+            if (IsPlayerOlthoi)
+                return focus == HudChatTalkFocus.Olthoi && Social.UseTurbineChat;
+
+            var options = Options.SavedOptions2;
+            return focus switch
+            {
+                HudChatTalkFocus.Fellowship => Social.InFellowship,
+                HudChatTalkFocus.Patron => Social.Patron is { IsOnline: true },
+                HudChatTalkFocus.Monarch => Social.Monarch is { IsOnline: true } monarch && monarch.CharacterId != Social.SelfId,
+                HudChatTalkFocus.Vassals => Social.Vassals.Any(vassal => vassal.IsOnline),
+                HudChatTalkFocus.Allegiance => Social.HasAllegiance,
+                HudChatTalkFocus.General => Social.UseTurbineChat && options.HasFlag(CharacterOptions2.HearGeneralChat),
+                HudChatTalkFocus.Trade => Social.UseTurbineChat && options.HasFlag(CharacterOptions2.HearTradeChat),
+                HudChatTalkFocus.Lfg => Social.UseTurbineChat && options.HasFlag(CharacterOptions2.HearLFGChat),
+                HudChatTalkFocus.Roleplay => Social.UseTurbineChat && options.HasFlag(CharacterOptions2.HearRoleplayChat),
+                HudChatTalkFocus.Society => Social.UseTurbineChat && options.HasFlag(CharacterOptions2.HearSocietyChat),
+                _ => false
+            };
+        }
+
+        public void RevertUnavailableTalkFocus()
+        {
+            if (!IsTalkFocusAvailable(ActiveTalkFocus))
+                SetTalkFocus(HudChatTalkFocus.Say);
+        }
+
         public void SetTalkFocus(HudChatTalkFocus focus)
         {
-            if (focus == HudChatTalkFocus.TellSelected && (string.IsNullOrEmpty(TargetName) || !Social.IsWorldTargetPlayer))
+            if (focus == HudChatTalkFocus.TellSelected && SpeakTargetId == 0)
                 focus = HudChatTalkFocus.Say;
 
             ActiveTalkFocus = focus;
             if (chatTargetMenuBtn != null)
             {
-                var label = focus switch
+                var (name, fallback) = focus switch
                 {
-                    HudChatTalkFocus.TellSelected => "Tell",
-                    HudChatTalkFocus.Fellowship => "Fellow",
-                    HudChatTalkFocus.Patron => "Patron",
-                    HudChatTalkFocus.Monarch => "Monarch",
-                    HudChatTalkFocus.Vassals => "Vassals",
-                    HudChatTalkFocus.Allegiance => "Alleg",
-                    HudChatTalkFocus.General => "General",
-                    HudChatTalkFocus.Trade => "Trade",
-                    HudChatTalkFocus.Lfg => "LFG",
-                    HudChatTalkFocus.Roleplay => "RP",
-                    HudChatTalkFocus.Society => "Society",
-                    HudChatTalkFocus.Olthoi => "Olthoi",
-                    _ => "Chat"
+                    HudChatTalkFocus.TellSelected => ("Selected", "Tell"),
+                    HudChatTalkFocus.Fellowship => ("Fellows", "Fell"),
+                    HudChatTalkFocus.Patron => ("Patron", "Pat"),
+                    HudChatTalkFocus.Monarch => ("Monarch", "Mon"),
+                    HudChatTalkFocus.Vassals => ("Vassals", "Vas"),
+                    HudChatTalkFocus.Allegiance => ("Allegiance", "Alg"),
+                    HudChatTalkFocus.General => ("General", "Gen"),
+                    HudChatTalkFocus.Trade => ("Trade", "Trade"),
+                    HudChatTalkFocus.Lfg => ("LFG", "LFG"),
+                    HudChatTalkFocus.Roleplay => ("Roleplay", "RP"),
+                    HudChatTalkFocus.Society => ("Society", "Soc"),
+                    HudChatTalkFocus.Olthoi => ("Olthoi", "Olt"),
+                    _ => (string.Empty, "Chat")
                 };
+                var label = ChatString("ID_Chat_ChatTargetMenu" + name, fallback);
                 var updatedChild = false;
                 foreach (var child in chatTargetMenuBtn.Children)
                     if (child.Type == 12u || !string.IsNullOrEmpty(child.Text))
@@ -43,6 +98,10 @@ namespace Mag_ACClient.UI
             }
         }
 
+        private static string ChatString(string id, string fallback) =>
+            UiElement.ResolveStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash(id), fallback);
+
+        // retail: gmMainChatUI::InitTalkFocusMenu lists every entry, in this order, and ghosts those that can't be picked.
         public void ToggleTalkFocusDropdown()
         {
             if (chatTargetMenuBtn == null)
@@ -54,33 +113,30 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var hasPlayerTarget = !string.IsNullOrEmpty(TargetName) && Social.IsWorldTargetPlayer;
-            var entries = new List<DropdownEntry>(14)
-            {
-                new("Chat (Say)", string.Empty, (int)HudChatTalkFocus.Say, ActiveTalkFocus == HudChatTalkFocus.Say)
-            };
-            if (hasPlayerTarget)
-                entries.Add(new DropdownEntry($"Tell {TargetName}", string.Empty, (int)HudChatTalkFocus.TellSelected, ActiveTalkFocus == HudChatTalkFocus.TellSelected));
-            if (Social.InFellowship)
-                entries.Add(new DropdownEntry("Fellowship", string.Empty, (int)HudChatTalkFocus.Fellowship, ActiveTalkFocus == HudChatTalkFocus.Fellowship));
-            if (Social.Patron.HasValue)
-                entries.Add(new DropdownEntry("Patron", string.Empty, (int)HudChatTalkFocus.Patron, ActiveTalkFocus == HudChatTalkFocus.Patron));
-            if (Social.Monarch.HasValue)
-                entries.Add(new DropdownEntry("Monarch", string.Empty, (int)HudChatTalkFocus.Monarch, ActiveTalkFocus == HudChatTalkFocus.Monarch));
-            if (Social.Vassals.Count > 0)
-                entries.Add(new DropdownEntry("Vassals", string.Empty, (int)HudChatTalkFocus.Vassals, ActiveTalkFocus == HudChatTalkFocus.Vassals));
-            if (Social.HasAllegiance)
-                entries.Add(new DropdownEntry("Allegiance", string.Empty, (int)HudChatTalkFocus.Allegiance, ActiveTalkFocus == HudChatTalkFocus.Allegiance));
+            var hasTarget = SpeakTargetId != 0;
+            var squelch = UiElement.FormatStringTableText(ChatStringTableId,
+                CharGenController.ComputeRetailStringHash(hasTarget ? "ID_Chat_SquelchSelected" : "ID_Chat_SquelchSelectedNoSelection"),
+                SpeakTargetName, hasTarget ? $"Squelch (ignore) {SpeakTargetName}" : "Squelch (ignore) Selected");
+            var entries = new List<DropdownEntry>(14) { new(squelch, string.Empty, SquelchSpeakTargetTag, false, !hasTarget) };
 
-            entries.Add(new DropdownEntry("General", string.Empty, (int)HudChatTalkFocus.General, ActiveTalkFocus == HudChatTalkFocus.General));
-            entries.Add(new DropdownEntry("Trade", string.Empty, (int)HudChatTalkFocus.Trade, ActiveTalkFocus == HudChatTalkFocus.Trade));
-            entries.Add(new DropdownEntry("LFG", string.Empty, (int)HudChatTalkFocus.Lfg, ActiveTalkFocus == HudChatTalkFocus.Lfg));
-            entries.Add(new DropdownEntry("Roleplay", string.Empty, (int)HudChatTalkFocus.Roleplay, ActiveTalkFocus == HudChatTalkFocus.Roleplay));
-            entries.Add(new DropdownEntry("Society", string.Empty, (int)HudChatTalkFocus.Society, ActiveTalkFocus == HudChatTalkFocus.Society));
-            if (IsPlayerOlthoi)
-                entries.Add(new DropdownEntry("Olthoi", string.Empty, (int)HudChatTalkFocus.Olthoi, ActiveTalkFocus == HudChatTalkFocus.Olthoi));
-            if (hasPlayerTarget)
-                entries.Add(new DropdownEntry($"Squelch {TargetName}", string.Empty, 100, false));
+            void Add(HudChatTalkFocus focus, string label) =>
+                entries.Add(new DropdownEntry(label, string.Empty, (int)focus, ActiveTalkFocus == focus, !IsTalkFocusAvailable(focus)));
+
+            Add(HudChatTalkFocus.Monarch, ChatString("ID_Chat_TellToMonarch", "Tell to Monarch"));
+            Add(HudChatTalkFocus.TellSelected, hasTarget
+                ? UiElement.FormatStringTableText(ChatStringTableId, CharGenController.ComputeRetailStringHash("ID_Chat_TellToSelected"), SpeakTargetName, $"Tell to {SpeakTargetName}")
+                : ChatString("ID_Chat_TellToSelectedNoSelection", "Tell to Selected"));
+            Add(HudChatTalkFocus.Patron, ChatString("ID_Chat_TellToPatron", "Tell to Patron"));
+            Add(HudChatTalkFocus.Say, ChatString("ID_Chat_TellToAll", "Chat to All"));
+            Add(HudChatTalkFocus.Vassals, ChatString("ID_Chat_TellToVassals", "Tell to Vassals"));
+            Add(HudChatTalkFocus.Fellowship, ChatString("ID_Chat_TellToFellows", "Tell to Fellows"));
+            Add(HudChatTalkFocus.Allegiance, ChatString("ID_Chat_TellToAllegiance", "Tell to Allegiance"));
+            Add(HudChatTalkFocus.General, ChatString("ID_Chat_TellToGeneral", "Tell to General Chat"));
+            Add(HudChatTalkFocus.Trade, ChatString("ID_Chat_TellToTrade", "Tell to Trade Chat"));
+            Add(HudChatTalkFocus.Lfg, ChatString("ID_Chat_TellToLFG", "Tell to LFG Chat"));
+            Add(HudChatTalkFocus.Roleplay, ChatString("ID_Chat_TellToRoleplay", "Tell to Roleplay Chat"));
+            Add(HudChatTalkFocus.Society, ChatString("ID_Chat_TellToSociety", "Tell to Society Chat"));
+            Add(HudChatTalkFocus.Olthoi, ChatString("ID_Chat_TellToOlthoi", "Tell to Olthoi Chat"));
 
             OpenDropdown(new ActiveDropdownState
             {
@@ -88,9 +144,9 @@ namespace Mag_ACClient.UI
                 Entries = entries,
                 OnSelected = tag =>
                 {
-                    if (tag == 100 && !string.IsNullOrEmpty(TargetName))
-                        TalkFocusSquelchToggled?.Invoke(TargetName);
-                    else if (tag >= 1 && tag <= 13)
+                    if (tag == SquelchSpeakTargetTag)
+                        TalkFocusSquelchToggled?.Invoke(SpeakTargetName);
+                    else
                         SetTalkFocus((HudChatTalkFocus)tag);
                 }
             });
@@ -102,20 +158,34 @@ namespace Mag_ACClient.UI
                 Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.SavedChatFilters[i]);
         }
 
-        public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast, string senderName = null)
+        public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast)
         {
             if (string.IsNullOrEmpty(text))
                 return;
+
+            if (Options.SavedOptions2.HasFlag(CharacterOptions2.FilterLanguage))
+                text = CensorWords(text, DatManager.PortalDat?.TabooTable);
 
             if ((int)type == ChatManager.TransientNoticeChannel)
             {
                 var (clean, _) = ChatManager.ParseMarkup(text);
                 // Retail EoR 11.6096 gmSpewBoxUI::Update forces spew-box text to opaque yellow (255, 255, 0, 255).
                 AddScreenNotice(clean, new UiColor(255, 255, 0, 255));
-                return;
             }
 
-            Chat.AddMessage(text, type, color, senderName);
+            Chat.AddMessage(text, type, color);
+        }
+
+        // retail: ClientSystem::AddTextToScroll with "Filter Language" on
+        public static string CensorWords(string text, TabooTable taboo)
+        {
+            if (taboo == null)
+                return text;
+
+            foreach (var word in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                if (taboo.ContainsBadWord(word))
+                    text = text.Replace(word, "****", StringComparison.Ordinal);
+            return text;
         }
 
         public void ClearChat(bool allTabs)
@@ -128,20 +198,19 @@ namespace Mag_ACClient.UI
             if (chatPanel == null)
                 return;
 
-            const int ExpandedHeight = 260;
             if (!chatMaximized)
             {
                 chatSavedY = chatPanel.AuthoredY;
                 chatSavedHeight = chatPanel.AuthoredHeight;
                 chatMaximized = true;
-                var newH = Math.Max(ExpandedHeight, chatSavedHeight);
-                var deltaH = newH - chatSavedHeight;
-                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, newH);
 
-                // Retail gmMainChatUI::OnMaximizeButton grows down only when in upper half with room; otherwise shifts up clamped to viewport.
-                var growDown = chatPanel.Bounds.Y + newH < viewportHeight && chatPanel.Bounds.Y < viewportHeight / 2;
-                if (!growDown)
-                    chatPanel.AuthoredY = Math.Max(0, chatSavedY - deltaH);
+                // retail: gmMainChatUI::HandleMaximizeButton grows by half the screen, down only from the upper half.
+                var growth = viewportHeight / 2;
+                var top = chatPanel.Bounds.Y;
+                var growDown = top < growth && top + chatSavedHeight < viewportHeight;
+                var newTop = growDown ? top : Math.Max(0, top - growth);
+                chatPanel.ResizeAuthored(chatPanel.AuthoredWidth, Math.Min(chatSavedHeight + growth, viewportHeight - newTop));
+                chatPanel.AuthoredY = chatSavedY + newTop - top;
             }
             else
             {
@@ -160,15 +229,50 @@ namespace Mag_ACClient.UI
             Layout(viewportWidth, viewportHeight);
         }
 
+        /// <summary>Set while a line from a floating window is submitted.</summary>
+        public bool SubmittingPlainSpeech { get; private set; }
+
+        // Each window's entry shows its own text, the focused one with its caret.
+        private void SyncChatEntries()
+        {
+            SyncTextField(HudTextField.Chat, Chat.InputText);
+            for (var window = 0; window <= floatingChatEntries.Length; window++)
+            {
+                var el = ChatEntryElement(window);
+                if (el == null || window == Chat.InputWindow)
+                    continue;
+
+                el.Text = Chat.InputTextOf(window);
+                el.HideEditor();
+                if (el.StateId == UiElement.StateFocused)
+                    el.SetState(UiElement.StateNormal);
+            }
+        }
+
         private void SubmitCurrentChatInput()
         {
+            var window = Chat.InputWindow;
             var submitted = Chat.Submit();
-            ChatFocused = StayInChatMode;
+            // Keeps the focus on the window it was sent from, or gives it up.
+            SetFieldFocus(HudTextField.Chat, StayInChatMode);
             if (!string.IsNullOrWhiteSpace(submitted))
             {
                 if (LocalEchoSubmittedChat)
                     AddChatMessage("> " + submitted, ChatManager.GetChannelColor(ChatMessageType.OutgoingTell), ChatMessageType.OutgoingTell);
-                ChatSubmitted?.Invoke(submitted);
+
+                // What a command answers belongs in the window it was typed in.
+                Chat.CommandSourceTab = window;
+                // retail: only the main window speaks to the talk focus, what another window says is spoken aloud.
+                SubmittingPlainSpeech = window != 0;
+                try
+                {
+                    ChatSubmitted?.Invoke(submitted);
+                }
+                finally
+                {
+                    Chat.CommandSourceTab = -1;
+                    SubmittingPlainSpeech = false;
+                }
             }
         }
 
@@ -244,6 +348,14 @@ namespace Mag_ACClient.UI
                 logEl.ClipChildren = true;
                 logEl.CustomDraw = (el, list, clip) => DrawChatLogForTab(tabIdx, floatingChatScrollEls[idx], el, list, clip, recordTellLinks: true);
                 floatingChatLogEls[i] = logEl;
+                floatingChatEntries[i] = panel.FindById(ChatEntryId);
+                var sendBtn = panel.FindById(ChatSendBtnId);
+                if (sendBtn != null)
+                    sendBtn.Clicked = _ =>
+                    {
+                        Chat.InputWindow = tabIdx;
+                        SubmitCurrentChatInput();
+                    };
                 floatingChatPanels[i] = panel;
                 root.AddChild(panel);
             }
@@ -272,18 +384,19 @@ namespace Mag_ACClient.UI
             return true;
         }
 
-        private void UpdateChatWindowOpacities(double dt)
+        // retail: ChatInterface::ListenToGlobalMessage moves a twentieth of the way each frame.
+        private void UpdateChatWindowOpacities()
         {
             var inactive = Options.SavedChatInactiveOpacity;
             var active = Math.Max(inactive, Options.SavedChatActiveOpacity);
-            var step = Math.Max(0.05f, (float)(dt * 1.0));
+            var step = (active - inactive) * 0.05f;
 
             void StepWindow(int idx, UiElement panel, bool isActive)
             {
                 if (panel == null)
                     return;
                 var target = isActive ? active : inactive;
-                var cur = chatWindowOpacities[idx];
+                var cur = Math.Clamp(chatWindowOpacities[idx], inactive, active);
                 if (cur < target)
                     cur = Math.Min(target, cur + step);
                 else if (cur > target)
@@ -298,7 +411,8 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < floatingChatPanels.Length; i++)
             {
                 var p = floatingChatPanels[i];
-                StepWindow(i + 1, p, p != null && p.Visible && p.Bounds.Contains(lastMouseX, lastMouseY));
+                var inUse = (ChatFocused && Chat.InputWindow == i + 1) || (p != null && p.Bounds.Contains(lastMouseX, lastMouseY));
+                StepWindow(i + 1, p, p != null && p.Visible && inUse);
             }
         }
 
@@ -313,7 +427,7 @@ namespace Mag_ACClient.UI
             {
                 var child = el.Children[i];
                 // Modulate translucent backdrop containers and scrollbars without fading text entry widgets.
-                if (ReferenceEquals(child, chatInputBox))
+                if (ReferenceEquals(child, chatInputBox) || Array.IndexOf(floatingChatEntries, child) >= 0)
                     continue;
                 ApplyChatPanelAlpha(child, alpha);
             }
@@ -581,17 +695,17 @@ namespace Mag_ACClient.UI
                     }
                 }
 
-                (int Start, int Length, UiColor Color)[] tellColorRuns = null;
-                if (entry.TellSpans != null && entry.TellSpans.Count > 0)
-                {
-                    tellColorRuns = new (int, int, UiColor)[entry.TellSpans.Count];
-                    for (var s = 0; s < entry.TellSpans.Count; s++)
-                        tellColorRuns[s] = (entry.TellSpans[s].Start, entry.TellSpans[s].Length, UiColor.White);
-                }
+                List<(int Start, int Length, UiColor Color)> colorRuns = null;
+                // retail: ChatInterface draws the timestamp in the emote colour.
+                if (entry.StampLength > 0)
+                    (colorRuns ??= new()).Add((0, entry.StampLength, ChatManager.GetChannelColor(ChatMessageType.Emote)));
+                if (entry.TellSpans != null)
+                    foreach (var span in entry.TellSpans)
+                        (colorRuns ??= new()).Add((span.Start, span.Length, UiColor.White));
                 else if (entry.TellStart >= 0 && entry.TellLength > 0)
-                    tellColorRuns = new[] { (entry.TellStart, entry.TellLength, UiColor.White) };
+                    (colorRuns ??= new()).Add((entry.TellStart, entry.TellLength, UiColor.White));
 
-                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, colorRuns: tellColorRuns, selectionStart: selA, selectionEnd: selB);
+                font.EmitText(list, entry.Text, el.Bounds.X + 4, y, maxW, entry.Color, null, logClip, colorRuns: colorRuns?.ToArray(), selectionStart: selA, selectionEnd: selB);
                 if (recordTellLinks)
                 {
                     if (entry.TellSpans != null && entry.TellSpans.Count > 0)

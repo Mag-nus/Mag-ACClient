@@ -51,20 +51,25 @@ namespace Mag_ACClient.UI.Tests
             var chat = new ChatManager();
             void AddLines(int count)
             {
+                // Ten characters each with the line end.
                 for (var i = 0; i < count; i++)
-                    chat.AddMessage("line " + i, ChatMessageType.Broadcast);
+                    chat.AddMessage($"line {i:D4}", ChatMessageType.Broadcast);
                 chat.ActiveTab.MeasureLines(font, 300, font.LineHeight, font.LineHeight * 5);
             }
 
             var scroll = chat.ActiveTab.Scroll;
-            AddLines(ChatManager.MaxLinesPerTab);
-            Assert.AreEqual(font.LineHeight * (ChatManager.MaxLinesPerTab - 5), scroll.Offset);
+            var full = ChatManager.MaxScrollback / 10;
+            var kept = ChatManager.TrimmedScrollback / 10;
+            AddLines(full);
+            Assert.AreEqual(font.LineHeight * (full - 5), scroll.Offset);
             AddLines(1);
+            Assert.AreEqual(kept, chat.ActiveTab.Lines.Count);
             Assert.IsTrue(scroll.IsAtEnd);
 
-            scroll.MoveTo(font.LineHeight * 100 + 3);
-            AddLines(2);
-            Assert.AreEqual(font.LineHeight * 98 + 3, scroll.Offset);
+            AddLines(full - kept);
+            scroll.MoveTo(font.LineHeight * 400 + 3);
+            AddLines(1);
+            Assert.AreEqual(font.LineHeight * (400 - (full + 1 - kept)) + 3, scroll.Offset);
         }
     }
 }

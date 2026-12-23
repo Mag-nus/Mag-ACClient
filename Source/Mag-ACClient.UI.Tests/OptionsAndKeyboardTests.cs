@@ -184,13 +184,13 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 28), "Trade category bit 6 must map to LogTextType 28.");
             Assert.AreNotEqual(0ul, tradeAndLfg & (1ul << 29), "LFG category bit 7 must map to LogTextType 29.");
 
-            // Direct 64-bit LogTextType mask passes high channel bits through while stripping transient notice bit 26.
+            // Direct 64-bit LogTextType mask passes high channel bits through, the Error option's bit 26 with them.
             var direct64 = (1ul << 27) | (1ul << 32) | (1ul << 33) | (1ul << ChatManager.TransientNoticeChannel);
             var expanded64 = HudOptionsState.ExpandChatOptionMaskToLogTextType(direct64);
             Assert.AreNotEqual(0ul, expanded64 & (1ul << 27));
             Assert.AreNotEqual(0ul, expanded64 & (1ul << 32));
             Assert.AreNotEqual(0ul, expanded64 & (1ul << 33));
-            Assert.AreEqual(0ul, expanded64 & (1ul << ChatManager.TransientNoticeChannel));
+            Assert.AreNotEqual(0ul, expanded64 & (1ul << ChatManager.TransientNoticeChannel));
 
             var hud = new HudController(loadRetailLayouts: false);
             var prefs = new ClientPreferencesStore();
@@ -211,12 +211,22 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(HudChatTalkFocus.Fellowship, hud.ActiveTalkFocus);
 
             hud.SetTalkFocus(HudChatTalkFocus.TellSelected);
-            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus, "TellSelected without a player target must revert to Say.");
+            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus, "TellSelected without a target must revert to Say.");
 
-            hud.TargetName = "Asheron";
-            hud.Social.IsWorldTargetPlayer = true;
+            hud.SetSpeakTarget(5u, "Asheron");
             hud.SetTalkFocus(HudChatTalkFocus.TellSelected);
             Assert.AreEqual(HudChatTalkFocus.TellSelected, hud.ActiveTalkFocus);
+
+            // The target stays when the selection goes, and losing it drops the focus to All.
+            hud.TargetName = string.Empty;
+            Assert.AreEqual(HudChatTalkFocus.TellSelected, hud.ActiveTalkFocus);
+            hud.SetSpeakTarget(0u, null);
+            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus);
+
+            // A focus that stops being available drops to All too.
+            hud.SetTalkFocus(HudChatTalkFocus.Fellowship);
+            hud.RevertUnavailableTalkFocus();
+            Assert.AreEqual(HudChatTalkFocus.Say, hud.ActiveTalkFocus);
         }
 
         [TestMethod]

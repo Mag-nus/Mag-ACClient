@@ -494,7 +494,7 @@ namespace Mag_ACClient
                 if (existing.CharacterId != 0)
                     client.SetCharacterSquelch(false, existing.CharacterId, existing.Info.Name);
                 else
-                    client.SetCharacterSquelch(true, selectedTargetId, targetName);
+                    client.SetCharacterSquelch(true, controller.SpeakTargetId, targetName);
             };
             controller.ChatSubmitted = line =>
             {
@@ -507,7 +507,7 @@ namespace Mag_ACClient
                 {
                     if (!string.IsNullOrEmpty(trimmed) && trimmed[0] != '@' && trimmed[0] != '/' && trimmed[0] != ':' && trimmed[0] != ';')
                     {
-                        if (TrySendViaTalkFocus(controller, trimmed))
+                        if (!controller.SubmittingPlainSpeech && TrySendViaTalkFocus(controller, trimmed))
                             return;
 
                         if (TryProcessSpeechPoses(controller, trimmed, out var remainingSpeech))
@@ -518,9 +518,7 @@ namespace Mag_ACClient
                         }
                     }
 
-                    var result = client.Chat.Submit(line);
-                    if (!string.IsNullOrEmpty(result.Message))
-                        controller.AddChatMessage(result.Message, ChatManager.GetChannelColor(ChatMessageType.System), ChatMessageType.System);
+                    ShowChatResult(client.Chat.Submit(line));
                 }
             };
             controller.LockUiChanged = () => SaveCharacterOption2(CharacterOptions2.LockUI, controller.LockUi);
@@ -822,6 +820,9 @@ namespace Mag_ACClient
                     hud.AddScreenNotice(fb.Text);
             }
 
+            while (pendingFailures.TryDequeue(out var code))
+                ShowFailure(code);
+
             if (openGroundContainerId != 0)
             {
                 if (!client.Objects.TryGet(openGroundContainerId, out var gc)
@@ -921,6 +922,7 @@ namespace Mag_ACClient
                 lastSocialCharacterVersion = charVer;
                 lastSocialTargetId = selectedTargetId;
                 SyncSocialState();
+                SyncSpeakTarget();
             }
 
             if (now - lastMapSyncTime >= 0.25 || (hud.ShowPanelsDock && hud.ActiveTab == HudPanelTab.Map))

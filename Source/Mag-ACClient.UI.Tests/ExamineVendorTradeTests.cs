@@ -6,6 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Core;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.UI.Tests
@@ -577,14 +578,16 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsFalse(hud.StackSplitFocused);
             Assert.AreEqual(7, hud.SelectedStackSplitAmount);
 
-            // 4. WeenieError formatting maps spell/use errors to exact retail chat messages (and silent codes to null).
-            Assert.AreEqual("You don't have all the components for this spell.", CombatMessageFormatter.FormatWeenieError(WeenieError.YouDontHaveAllTheComponents));
-            Assert.AreEqual("You don't have enough Mana to cast this spell.", CombatMessageFormatter.FormatWeenieError(WeenieError.YouDontHaveEnoughManaToCast));
-            Assert.AreEqual("You're too busy!", CombatMessageFormatter.FormatWeenieError(WeenieError.YoureTooBusy));
-            Assert.AreEqual("Out of Range!", CombatMessageFormatter.FormatWeenieError(WeenieError.MissileOutOfRange));
-            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.MagicInvalidSpellType));
-            Assert.IsNull(CombatMessageFormatter.FormatWeenieError(WeenieError.None));
+            // 4. Failure codes print retail's text, and the ones retail is silent about print nothing.
+            Assert.AreEqual("You don't have all the components for this spell.", Failure(WeenieError.YouDontHaveAllTheComponents));
+            Assert.AreEqual("You don't have enough Mana to cast this spell.", Failure(WeenieError.YouDontHaveEnoughManaToCast));
+            Assert.AreEqual("You're too busy!", Failure(WeenieError.YoureTooBusy));
+            Assert.AreEqual("Out of Range!", Failure(WeenieError.MissileOutOfRange));
+            Assert.IsNull(Failure(WeenieError.MagicInvalidSpellType));
+            Assert.IsNull(Failure(WeenieError.None));
         }
+
+        private static string Failure(WeenieError error) => FailureMessages.TryGet((uint)error, null, out _, out var text) ? text : null;
 
         [TestMethod]
         public void RetailHud_Pass2_DeepInheritanceNumeralsTabsDropdownsRealSlotsAndCombatLabels()

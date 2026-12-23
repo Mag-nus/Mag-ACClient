@@ -211,7 +211,9 @@ namespace Mag_ACClient.Render
 
             if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)
             {
+                // retail: ChatInterface::OnAction selects what is in the entry, so typing replaces it.
                 options.Hud.ChatFocused = true;
+                options.Hud.Chat.Input.SelectAll();
                 return;
             }
 
@@ -425,6 +427,12 @@ namespace Mag_ACClient.Render
                     if (options.Hud != null)
                         options.Hud.ChatFocused = true;
                     return true;
+                case "ReplyTell":
+                case "ReplyMonarch":
+                case "ReplyPatron":
+                case "StartCommand":
+                    options.Hud?.HandleChatAction(actionKey);
+                    return true;
                 case "AutoRun":
                     if (options.OnHostPlayerInput != null)
                         toggleAutoRunPending = true;
@@ -560,12 +568,14 @@ namespace Mag_ACClient.Render
                 case "PutInMainPack":
                 case "GiveSelection":
                 case "DropSelection":
+                case "TellSelected":
                     if (!inPortalSpace)
                         options.OnItemKey?.Invoke(actionKey switch
                         {
                             "CreateShortcut" => ItemKeyAction.CreateShortcut,
                             "PutInMainPack" => ItemKeyAction.PutInMainPack,
                             "GiveSelection" => ItemKeyAction.GiveToPreviousSelection,
+                            "TellSelected" => ItemKeyAction.TellSelected,
                             _ => ItemKeyAction.Drop
                         });
                     return true;

@@ -67,13 +67,14 @@ namespace Mag_ACClient.UI.Tests
             for (var i = 1; i <= 7; i++)
                 hud.AddScreenNotice($"Notice {i}", durationSeconds: 5.0);
 
-            // Stack caps at 5 newest notices.
-            Assert.AreEqual(5, hud.ScreenNotices.Count);
-            Assert.AreEqual("Notice 3", hud.ScreenNotices[0].Text);
-            Assert.AreEqual("Notice 7", hud.ScreenNotices[4].Text);
+            // Four lines, newest on top, and a repeat of the top one adds nothing.
+            hud.AddScreenNotice("Notice 7");
+            Assert.AreEqual(4, hud.ScreenNotices.Count);
+            Assert.AreEqual("Notice 7", hud.ScreenNotices[0].Text);
+            Assert.AreEqual("Notice 4", hud.ScreenNotices[3].Text);
 
             hud.Update(4.5);
-            Assert.AreEqual(5, hud.ScreenNotices.Count);
+            Assert.AreEqual(4, hud.ScreenNotices.Count);
             hud.Update(0.6);
             Assert.AreEqual(0, hud.ScreenNotices.Count);
         }

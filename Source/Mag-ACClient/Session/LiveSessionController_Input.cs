@@ -411,8 +411,6 @@ namespace Mag_ACClient
                 hud.TargetItemManaFraction = null;
                 hud.SetSelectedItemDetails(0, 0);
                 hud.TargetIndicator = default;
-                if (hud.ActiveTalkFocus == HudChatTalkFocus.TellSelected)
-                    hud.SetTalkFocus(HudChatTalkFocus.Say);
             }
 
             // Retail RecvNotice_SelectionChanged auto-targets when a target dies or leaves range unexpectedly.
