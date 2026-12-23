@@ -47,22 +47,26 @@ namespace Mag_ACClient.UI
         private UiElement secondaryBtnEl;
         private UiElement hoveredBtnEl;
         private UiElement pressedBtnEl;
+        private bool selectingInput;
 
         private string title = string.Empty;
         private string message = string.Empty;
         private string requiredInput;
-        private string inputText = string.Empty;
-        private int maxInputLength = 16;
+        private int authoredFrameHeight;
+        private int authoredTextHeight;
+        private int authoredInputY;
+        private int authoredButtonsY;
         private Action onConfirm;
         private Action<string> onConfirmText;
         private Action onCancel;
+        private UiRect fallbackBox;
         private UiRect fallbackOkRect;
         private UiRect fallbackCancelRect;
 
         public RetailDialogKind Kind { get; private set; }
         public bool IsOpen => Kind != RetailDialogKind.None;
         public bool RetailDialogLoaded => activeRoot != null && frameEl != null;
-        public string InputText => inputText;
+        public TextEditor Input { get; } = new TextEditor();
         public string Message => message;
         public Action<uint, uint> UiSoundTriggered { get; set; }
 
@@ -90,10 +94,8 @@ namespace Mag_ACClient.UI
         {
             Open(RetailDialogKind.TextInputConfirm, TextInputRootId, dialogTitle, body, null, null, onCancelAction);
             onConfirmText = onDone;
-            maxInputLength = Math.Max(1, maxLength);
-            inputText = initialText ?? string.Empty;
-            if (inputText.Length > maxInputLength)
-                inputText = inputText.Substring(0, maxInputLength);
+            Input.MaxLength = Math.Max(1, maxLength);
+            Input.SetText(initialText);
         }
 
         public void UpdateMessage(string body)
@@ -160,6 +162,11 @@ namespace Mag_ACClient.UI
                 primaryBtnEl = frameEl?.FindById(TextInputDoneBtnId);
                 secondaryBtnEl = frameEl?.FindById(TextInputCancelBtnId);
             }
+
+            authoredFrameHeight = frameEl?.AuthoredHeight ?? 0;
+            authoredTextHeight = bodyTextEl?.AuthoredHeight ?? 0;
+            authoredInputY = inputBoxEl?.AuthoredY ?? 0;
+            authoredButtonsY = buttonStripEl?.AuthoredY ?? 0;
         }
 
         private void ClearState()
@@ -175,25 +182,18 @@ namespace Mag_ACClient.UI
             secondaryBtnEl = null;
             hoveredBtnEl = null;
             pressedBtnEl = null;
+            selectingInput = false;
             title = string.Empty;
             message = string.Empty;
             requiredInput = null;
-            inputText = string.Empty;
-            maxInputLength = 16;
+            Input.MaxLength = 16;
+            Input.SetText(null);
             onConfirm = null;
             onConfirmText = null;
             onCancel = null;
+            fallbackBox = default;
             fallbackOkRect = default;
             fallbackCancelRect = default;
-        }
-
-        private bool CanConfirmPrimary()
-        {
-            if (Kind != RetailDialogKind.TextInputConfirm)
-                return Kind != RetailDialogKind.Wait;
-            if (string.IsNullOrEmpty(requiredInput))
-                return inputText.Length > 0;
-            return string.Equals(inputText, requiredInput, StringComparison.OrdinalIgnoreCase);
         }
 
         public void Draw(
@@ -221,35 +221,18 @@ namespace Mag_ACClient.UI
         private void LayoutRetailDialog(int viewportWidth, int viewportHeight, Func<uint, UiFont> resolveFont)
         {
             const int DialogWidth = 400;
-            const int TextInsetX = 15;
-            const int TextInsetTop = 15;
-            var textWidth = DialogWidth - TextInsetX * 2;
+            const int MaxDialogHeight = 400;
 
-            var textFont = bodyTextEl != null ? resolveFont(bodyTextEl.FontId) : resolveFont(PregameController.DefaultFontId);
-            var measuredH = textFont != null ? textFont.Measure(message, textWidth, oneLine: false).Height : 36;
-            var bodyH = Math.Max(24, measuredH + 4);
-
-            var frameH = TextInsetTop + bodyH + TextInsetTop;
-            if (Kind == RetailDialogKind.TextInputConfirm)
-                frameH += 24 + 10 + 32 + 12;
-            else if (Kind != RetailDialogKind.Wait)
-                frameH += 32 + 12;
-            var minFrameH = Kind switch
-            {
-                RetailDialogKind.Wait => 84,
-                RetailDialogKind.TextInputConfirm => 125,
-                _ => 95
-            };
-            frameH = Math.Clamp(frameH, minFrameH, Math.Max(125, viewportHeight - 40));
+            // retail: Dialog::UpdatePopupSizeAndPosition only grows the box, by what the text needs over its authored height
+            var textFont = resolveFont(bodyTextEl?.FontId ?? PregameController.DefaultFontId);
+            var textHeight = textFont != null && bodyTextEl != null ? textFont.Measure(message, bodyTextEl.AuthoredWidth, oneLine: false).Height : 0;
+            var frameH = Math.Clamp(authoredFrameHeight + textHeight - authoredTextHeight, authoredFrameHeight, Math.Max(authoredFrameHeight, MaxDialogHeight));
+            var growth = frameH - authoredFrameHeight;
 
             if (bodyTextEl != null)
             {
                 bodyTextEl.Text = message;
-                bodyTextEl.AuthoredX = TextInsetX;
-                bodyTextEl.AuthoredY = TextInsetTop;
-                bodyTextEl.AuthoredWidth = textWidth;
-                // Wait dialog (0x2100003C:0x31) spans full interior height (54px inside 84px frame) so VerticalJustification=1 centers text.
-                bodyTextEl.AuthoredHeight = Kind == RetailDialogKind.Wait ? Math.Max(bodyH, frameH - TextInsetTop * 2) : bodyH;
+                bodyTextEl.AuthoredHeight = authoredTextHeight + growth;
                 if (Kind == RetailDialogKind.Wait)
                 {
                     bodyTextEl.HorizontalJustification = 1u;
@@ -258,21 +241,16 @@ namespace Mag_ACClient.UI
             }
 
             if (inputBoxEl != null)
-            {
-                inputBoxEl.AuthoredX = (DialogWidth - inputBoxEl.AuthoredWidth) / 2;
-                inputBoxEl.AuthoredY = TextInsetTop + bodyH + 8;
-            }
+                inputBoxEl.AuthoredY = authoredInputY + growth;
 
             if (inputFieldEl != null)
             {
-                inputFieldEl.Text = inputText;
                 inputFieldEl.TextOneLine = true;
-                inputFieldEl.CaretVisible = true;
-                inputFieldEl.CaretIndex = inputText.Length;
+                inputFieldEl.ShowEditor(Input, caretVisible: true);
             }
 
             if (buttonStripEl != null)
-                buttonStripEl.AuthoredY = frameH - buttonStripEl.AuthoredHeight - 14;
+                buttonStripEl.AuthoredY = authoredButtonsY + growth;
 
             frameEl.AuthoredWidth = DialogWidth;
             frameEl.AuthoredHeight = frameH;
@@ -312,7 +290,7 @@ namespace Mag_ACClient.UI
         private void SyncButtonStates()
         {
             if (primaryBtnEl != null)
-                primaryBtnEl.SyncButtonState(CanConfirmPrimary(), hoveredBtnEl == primaryBtnEl, pressedBtnEl == primaryBtnEl);
+                primaryBtnEl.SyncButtonState(true, hoveredBtnEl == primaryBtnEl, pressedBtnEl == primaryBtnEl);
             if (secondaryBtnEl != null)
                 secondaryBtnEl.SyncButtonState(true, hoveredBtnEl == secondaryBtnEl, pressedBtnEl == secondaryBtnEl);
         }
@@ -324,6 +302,7 @@ namespace Mag_ACClient.UI
             var bx = (viewportWidth - boxW) / 2;
             var by = (viewportHeight - boxH) / 2;
             var box = new UiRect(bx, by, boxW, boxH);
+            fallbackBox = box;
 
             list.AddSolid(box, new UiColor(24, 22, 28, 245), fullClip);
             var border = new UiColor(168, 145, 92, 255);
@@ -352,14 +331,13 @@ namespace Mag_ACClient.UI
             {
                 var inputRect = new UiRect(bx + 14, by + boxH - 72, boxW - 28, 26);
                 list.AddSolid(inputRect, new UiColor(10, 10, 14, 255), box);
-                font?.EmitText(list, inputText + "_", inputRect.X + 6, inputRect.Y + 5, inputRect.Width - 12, UiColor.White, null, inputRect, oneLine: true);
+                font?.EmitText(list, Input.Text + "_", inputRect.X + 6, inputRect.Y + 5, inputRect.Width - 12, UiColor.White, null, inputRect, oneLine: true);
 
-                var canConfirm = CanConfirmPrimary();
                 fallbackOkRect = new UiRect(bx + boxW - 186, by + boxH - 38, 80, 26);
                 fallbackCancelRect = new UiRect(bx + boxW - 96, by + boxH - 38, 80, 26);
-                list.AddSolid(fallbackOkRect, canConfirm ? new UiColor(135, 45, 40, 255) : new UiColor(60, 55, 55, 220), box);
+                list.AddSolid(fallbackOkRect, new UiColor(135, 45, 40, 255), box);
                 list.AddSolid(fallbackCancelRect, new UiColor(55, 58, 72, 255), box);
-                font?.EmitText(list, "Done", fallbackOkRect.X + 20, fallbackOkRect.Y + 6, fallbackOkRect.Width - 8, canConfirm ? UiColor.White : new UiColor(150, 150, 150, 255), null, fallbackOkRect, oneLine: true);
+                font?.EmitText(list, "Done", fallbackOkRect.X + 20, fallbackOkRect.Y + 6, fallbackOkRect.Width - 8, UiColor.White, null, fallbackOkRect, oneLine: true);
                 font?.EmitText(list, "Cancel", fallbackCancelRect.X + 16, fallbackCancelRect.Y + 6, fallbackCancelRect.Width - 8, UiColor.White, null, fallbackCancelRect, oneLine: true);
                 return;
             }
@@ -385,10 +363,14 @@ namespace Mag_ACClient.UI
             if (!IsOpen || !RetailDialogLoaded)
                 return;
 
+            if (selectingInput)
+                Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection: true);
             hoveredBtnEl = HitButton(x, y);
         }
 
-        public bool HandleMouseDown(int x, int y)
+        public bool Contains(int x, int y) => IsOpen && (RetailDialogLoaded ? frameEl.Bounds : fallbackBox).Contains(x, y);
+
+        public bool HandleMouseDown(int x, int y, bool extendSelection = false)
         {
             if (!IsOpen)
                 return false;
@@ -405,10 +387,15 @@ namespace Mag_ACClient.UI
                     foreach (var (tableOrWaveId, soundType) in btn.GetPressSounds())
                         UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
                 }
+                else if (inputFieldEl != null && inputFieldEl.Bounds.Contains(x, y))
+                {
+                    Input.MoveCaret(inputFieldEl.GetTextIndexAt(x, y), extendSelection);
+                    selectingInput = true;
+                }
                 return true;
             }
 
-            if (fallbackOkRect.Contains(x, y) && CanConfirmPrimary())
+            if (fallbackOkRect.Contains(x, y))
                 TriggerConfirm();
             else if (fallbackCancelRect.Contains(x, y))
                 TriggerCancel();
@@ -417,6 +404,7 @@ namespace Mag_ACClient.UI
 
         public void HandleMouseUp(int x, int y)
         {
+            selectingInput = false;
             if (!IsOpen || !RetailDialogLoaded)
             {
                 pressedBtnEl = null;
@@ -428,7 +416,7 @@ namespace Mag_ACClient.UI
             if (released == null || !released.Enabled || HitButton(x, y) != released)
                 return;
 
-            if (released == primaryBtnEl && CanConfirmPrimary())
+            if (released == primaryBtnEl)
                 TriggerConfirm();
             else if (released == secondaryBtnEl)
                 TriggerCancel();
@@ -438,36 +426,18 @@ namespace Mag_ACClient.UI
         {
             if (!IsOpen)
                 return false;
-            if (Kind == RetailDialogKind.Wait)
+            // retail: only the text dialog takes keys, the others are answered with the mouse
+            if (Kind != RetailDialogKind.TextInputConfirm)
                 return true;
 
             if (c == '\x1B')
-            {
                 TriggerCancel();
-                return true;
-            }
-
-            if (Kind == RetailDialogKind.TextInputConfirm)
-            {
-                if (c == '\r' || c == '\n')
-                {
-                    if (CanConfirmPrimary())
-                        TriggerConfirm();
-                    return true;
-                }
-                if (c == '\b')
-                {
-                    if (inputText.Length > 0)
-                        inputText = inputText.Substring(0, inputText.Length - 1);
-                    return true;
-                }
-                if (!char.IsControl(c) && inputText.Length < maxInputLength)
-                    inputText += c;
-                return true;
-            }
-
-            if (c == '\r' || c == '\n')
+            else if (c is '\r' or '\n')
                 TriggerConfirm();
+            else if (c == '\b')
+                Input.Backspace();
+            else
+                Input.InsertChar(c);
             return true;
         }
 
@@ -482,9 +452,16 @@ namespace Mag_ACClient.UI
 
         private void TriggerConfirm()
         {
+            // retail: the dialog always closes, and a wrong word only makes the caller do nothing
+            if (!string.IsNullOrEmpty(requiredInput) && !string.Equals(Input.Text, requiredInput, StringComparison.OrdinalIgnoreCase))
+            {
+                TriggerCancel();
+                return;
+            }
+
             var cb = onConfirm;
             var textCb = onConfirmText;
-            var text = inputText;
+            var text = Input.Text;
             ClearState();
             textCb?.Invoke(text);
             cb?.Invoke();

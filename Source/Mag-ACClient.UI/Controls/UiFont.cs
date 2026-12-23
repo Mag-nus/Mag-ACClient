@@ -95,6 +95,22 @@ namespace Mag_ACClient.UI
             return wrapScratch;
         }
 
+        /// <summary>
+        /// The character of a wrapped line at a distance from the line's start.
+        /// </summary>
+        internal int GetCharIndexInLine(string text, (int StartIndex, int Length, int Width) line, int x)
+        {
+            var previous = 0;
+            for (var i = 1; i <= line.Length; i++)
+            {
+                var width = Measure(text.Substring(line.StartIndex, i), int.MaxValue, oneLine: true).Width;
+                if (x < (previous + width) / 2)
+                    return line.StartIndex + i - 1;
+                previous = width;
+            }
+            return line.StartIndex + line.Length;
+        }
+
         internal (int Width, int Height) MeasureWrappedLines(IReadOnlyList<(int StartIndex, int Length, int Width)> lines)
         {
             var maxW = 0;

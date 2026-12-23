@@ -39,7 +39,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void MultiTabFiltering_RoutesChannelsTracksUnreadAndDropsTransient26()
+        public void MultiTabFiltering_RoutesChannelsAndDropsTransient26()
         {
             var chat = new ChatManager();
             chat.AddMessage("Allegiance hello!", ChatMessageType.Allegiance);
@@ -50,14 +50,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(2, chat.Tabs[0].Lines.Count);
             // Floaty 1 (default Area Speech + Tells) received Tell and captured LastTellSender.
             Assert.AreEqual(1, chat.Tabs[1].Lines.Count);
-            Assert.IsTrue(chat.Tabs[1].HasUnread);
             Assert.AreEqual("Bryn", chat.LastTellSender);
             // Floaty 2 (default Allegiance) received Allegiance.
             Assert.AreEqual(1, chat.Tabs[2].Lines.Count);
-            Assert.IsTrue(chat.Tabs[2].HasUnread);
-
-            chat.SelectTab(2);
-            Assert.IsFalse(chat.Tabs[2].HasUnread);
         }
 
         [TestMethod]
@@ -68,18 +63,18 @@ namespace Mag_ACClient.UI.Tests
 
             foreach (var c in "abde")
                 chat.InsertChar(c);
-            chat.MoveLeft();
-            chat.MoveLeft();
+            chat.Input.MoveLeft();
+            chat.Input.MoveLeft();
             chat.InsertChar('c');
             Assert.AreEqual("abcde", chat.InputText);
             Assert.AreEqual("abc|de", chat.FormatInputWithCaret(focused: true));
 
-            chat.Delete();
+            chat.Input.Delete();
             Assert.AreEqual("abce", chat.InputText);
-            chat.MoveHome();
+            chat.Input.MoveCaret(0);
             chat.InsertChar('X');
-            chat.MoveEnd();
-            chat.Backspace();
+            chat.Input.MoveCaret(int.MaxValue);
+            chat.Input.Backspace();
             Assert.AreEqual("Xabc", chat.InputText);
 
             Assert.AreEqual("Xabc", chat.Submit());
@@ -193,26 +188,26 @@ namespace Mag_ACClient.UI.Tests
         public void ChatSelectionAndClipboard_SupportsSelectAllShiftArrowsCopyCutAndPaste()
         {
             var chat = new ChatManager();
-            chat.InsertText("Hello Dereth");
-            chat.MoveLeft(extendSelection: true);
-            chat.MoveLeft(extendSelection: true);
-            chat.MoveLeft(extendSelection: true);
-            chat.MoveLeft(extendSelection: true);
-            chat.MoveLeft(extendSelection: true);
-            chat.MoveLeft(extendSelection: true);
-            Assert.IsTrue(chat.HasSelection);
-            Assert.AreEqual("Dereth", chat.CopySelection());
+            chat.Input.InsertText("Hello Dereth");
+            chat.Input.MoveLeft(extendSelection: true);
+            chat.Input.MoveLeft(extendSelection: true);
+            chat.Input.MoveLeft(extendSelection: true);
+            chat.Input.MoveLeft(extendSelection: true);
+            chat.Input.MoveLeft(extendSelection: true);
+            chat.Input.MoveLeft(extendSelection: true);
+            Assert.IsTrue(chat.Input.HasSelection);
+            Assert.AreEqual("Dereth", chat.Input.SelectedText);
 
-            var cut = chat.CutSelection();
+            var cut = chat.Input.CutSelection();
             Assert.AreEqual("Dereth", cut);
             Assert.AreEqual("Hello ", chat.InputText);
-            Assert.IsFalse(chat.HasSelection);
+            Assert.IsFalse(chat.Input.HasSelection);
 
-            chat.InsertText("Holtburg\r\n");
+            chat.Input.InsertText("Holtburg\r\n");
             Assert.AreEqual("Hello Holtburg", chat.InputText);
 
-            chat.SelectAll();
-            Assert.AreEqual("Hello Holtburg", chat.SelectedText);
+            chat.Input.SelectAll();
+            Assert.AreEqual("Hello Holtburg", chat.Input.SelectedText);
             chat.InsertChar('!');
             Assert.AreEqual("!", chat.InputText);
         }

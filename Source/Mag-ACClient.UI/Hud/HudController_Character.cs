@@ -26,9 +26,8 @@ namespace Mag_ACClient.UI
                 {
                     charAttrListEl.ClipChildren = true;
                     charAttrListEl.CustomDraw = DrawCharacterAttributesList;
-                    charAttrListEl.Scrolled = (_, delta) => charAttrScrollOffset = Math.Max(0, charAttrScrollOffset - delta);
                 }
-                BindScrollbarArrows(charAttrScrollEl, () => charAttrScrollOffset = Math.Max(0, charAttrScrollOffset - 1), () => charAttrScrollOffset++);
+                BindScroll(charAttrListEl, charAttrScrollEl, charAttrScroll);
                 BindStatFooterButtons(charAttrPageEl, () => TriggerRaiseSelectedAttribute(raiseTen: false), () => TriggerRaiseSelectedAttribute(raiseTen: true));
             }
 
@@ -41,9 +40,8 @@ namespace Mag_ACClient.UI
                 {
                     charSkillListEl.ClipChildren = true;
                     charSkillListEl.CustomDraw = DrawCharacterSkillsList;
-                    charSkillListEl.Scrolled = (_, delta) => charSkillScrollOffset = Math.Max(0, charSkillScrollOffset - delta * 2);
                 }
-                BindScrollbarArrows(charSkillScrollEl, () => charSkillScrollOffset = Math.Max(0, charSkillScrollOffset - 1), () => charSkillScrollOffset++);
+                BindScroll(charSkillListEl, charSkillScrollEl, charSkillScroll);
                 BindStatFooterButtons(charSkillPageEl, () => TriggerRaiseOrTrainSelectedSkill(raiseTen: false), () => TriggerRaiseOrTrainSelectedSkill(raiseTen: true));
             }
 
@@ -58,9 +56,8 @@ namespace Mag_ACClient.UI
                 {
                     charTitleListEl.ClipChildren = true;
                     charTitleListEl.CustomDraw = DrawCharacterTitlesList;
-                    charTitleListEl.Scrolled = (_, delta) => charTitleScrollOffset = Math.Max(0, charTitleScrollOffset - delta * 2);
                 }
-                BindScrollbarArrows(charTitleScrollEl, () => charTitleScrollOffset = Math.Max(0, charTitleScrollOffset - 1), () => charTitleScrollOffset++);
+                BindScroll(charTitleListEl, charTitleScrollEl, charTitleScroll);
                 if (charSetTitleBtn != null)
                     charSetTitleBtn.Clicked = _ => TriggerSetSelectedDisplayTitle();
             }
@@ -107,13 +104,7 @@ namespace Mag_ACClient.UI
                 charInfoTextEl.Text = string.IsNullOrWhiteSpace(CharacterSheet.InfoSummaryText)
                     ? $"Name: {CharacterName}\nLevel: {CharacterSheet.Level}\nBurden: {BurdenPercent}%"
                     : CharacterSheet.InfoSummaryText;
-                if (charInfoScrollEl != null)
-                {
-                    var scrollable = charInfoTextEl.MaxTextScrollPx > 0;
-                    charInfoScrollEl.Visible = scrollable;
-                    if (scrollable)
-                        UiElement.SyncVerticalScrollbarThumb(charInfoScrollEl, charInfoTextEl.TextScrollOffsetPx, charInfoTextEl.MaxTextScrollPx);
-                }
+                charInfoScrollEl?.SyncScrollbar(charInfoTextEl.TextScroll);
             }
 
             if (charAttrPageEl != null && charAttrPageEl.Visible)
@@ -522,23 +513,14 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var attrs = CharacterSheet.Attributes;
+            const int RowH = 18;
+            SyncScroll(charAttrScroll, charAttrScrollEl, attrs.Count * RowH, RowH, el.Bounds.Height);
             if (font == null || attrs.Count == 0)
                 return;
 
-            const int RowH = 18;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, attrs.Count - visibleRows);
-            charAttrScrollOffset = Math.Clamp(charAttrScrollOffset, 0, maxScroll);
-            if (charAttrScrollEl != null)
-            {
-                charAttrScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(charAttrScrollEl, charAttrScrollOffset, maxScroll, visibleRows);
-            }
-
-            var rightInset = charAttrScrollEl != null && maxScroll > 0 ? charAttrScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y;
-            for (var i = charAttrScrollOffset; i < attrs.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var rightInset = charAttrScrollEl != null && charAttrScroll.MaxOffset > 0 ? charAttrScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y - charAttrScroll.Offset % RowH;
+            for (var i = charAttrScroll.Offset / RowH; i < attrs.Count && y < el.Bounds.Bottom; i++)
             {
                 var entry = attrs[i];
                 var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width - rightInset), RowH);
@@ -597,23 +579,14 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var rows = BuildCharacterSkillRows();
+            const int RowH = 18;
+            SyncScroll(charSkillScroll, charSkillScrollEl, rows.Count * RowH, RowH, el.Bounds.Height);
             if (font == null || rows.Count == 0)
                 return;
 
-            const int RowH = 18;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, rows.Count - visibleRows);
-            charSkillScrollOffset = Math.Clamp(charSkillScrollOffset, 0, maxScroll);
-            if (charSkillScrollEl != null)
-            {
-                charSkillScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(charSkillScrollEl, charSkillScrollOffset, maxScroll, visibleRows);
-            }
-
-            var rightInset = charSkillScrollEl != null && maxScroll > 0 ? charSkillScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y + 2;
-            for (var i = charSkillScrollOffset; i < rows.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var rightInset = charSkillScrollEl != null && charSkillScroll.MaxOffset > 0 ? charSkillScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y - charSkillScroll.Offset % RowH;
+            for (var i = charSkillScroll.Offset / RowH; i < rows.Count && y < el.Bounds.Bottom; i++)
             {
                 var (isHeader, headerTitle, sk) = rows[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);
@@ -656,23 +629,14 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var titles = CharacterSheet.Titles;
+            const int RowH = 20;
+            SyncScroll(charTitleScroll, charTitleScrollEl, titles.Count * RowH, RowH, el.Bounds.Height);
             if (font == null || titles.Count == 0)
                 return;
 
-            const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, titles.Count - visibleRows);
-            charTitleScrollOffset = Math.Clamp(charTitleScrollOffset, 0, maxScroll);
-            if (charTitleScrollEl != null)
-            {
-                charTitleScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(charTitleScrollEl, charTitleScrollOffset, maxScroll);
-            }
-
-            var rightInset = charTitleScrollEl != null && maxScroll > 0 ? charTitleScrollEl.Bounds.Width + 4 : 4;
-            var y = el.Bounds.Y + 2;
-            for (var i = charTitleScrollOffset; i < titles.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var rightInset = charTitleScrollEl != null && charTitleScroll.MaxOffset > 0 ? charTitleScrollEl.Bounds.Width + 4 : 4;
+            var y = el.Bounds.Y - charTitleScroll.Offset % RowH;
+            for (var i = charTitleScroll.Offset / RowH; i < titles.Count && y < el.Bounds.Bottom; i++)
             {
                 var entry = titles[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 2 - rightInset), RowH);

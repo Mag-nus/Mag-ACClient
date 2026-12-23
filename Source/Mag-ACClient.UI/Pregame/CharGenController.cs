@@ -270,11 +270,7 @@ namespace Mag_ACClient.UI
         private UiElement appZoomOutBtnEl;
         private readonly UiElement[] colorSwatchBtns = new UiElement[9];
         private readonly UiElement[] colorSwatchArrows = new UiElement[9];
-        private UiElement draggingTextScrollEl;
-        private int draggingListScroll; // 0 = none, 1 = skills, 2 = summary
-        private int scrollDragGrabY;
-        private int scrollDragResetOffset;
-        private int scrollDragCenterX;
+        private readonly ScrollbarDrag scrollbarDrag = new ScrollbarDrag();
         private bool summaryNameFocused;
         private bool summaryNamePromptPending = true;
         private CharGenAttr? focusedAttrInput;
@@ -309,8 +305,8 @@ namespace Mag_ACClient.UI
         private int viewportHeight = 768;
         private int lastMouseX;
         private int lastMouseY;
-        private int skillScrollOffset;
-        private int summaryScrollOffset;
+        private readonly ScrollState skillScroll = new ScrollState();
+        private readonly ScrollState summaryScroll = new ScrollState();
         private uint selectedSkillId;
         private bool appearanceClothesTab;
         private int heldHeadgearStyle = -1;
@@ -328,6 +324,7 @@ namespace Mag_ACClient.UI
         public bool ShowTooltips { get; set; } = true;
         public double TooltipDelay { get; set; } = 0.5;
         public string ActiveTooltipText { get; private set; }
+        private readonly RetailTooltip tooltip = new RetailTooltip();
 
         public CharGenModel Model { get; }
         public bool RetailLayoutsLoaded { get; }
@@ -880,26 +877,6 @@ namespace Mag_ACClient.UI
                     thumb.AuthoredY = (int)(travel * frac);
                 }
             }
-
-            if (CurrentPage == CharGenPage.Skills && skillsScrollEl != null)
-            {
-                var rows = BuildGroupedSkillRows();
-                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
-                var visibleRows = Math.Max(1, listH / SkillRowHeight);
-                var maxScroll = Math.Max(0, rows.Count - visibleRows);
-                skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
-                PositionVerticalScrollbarThumb(skillsScrollEl, skillScrollOffset, maxScroll);
-            }
-
-            if (CurrentPage == CharGenPage.Summary && summaryScrollEl != null)
-            {
-                var lines = BuildSummaryLines();
-                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
-                var visibleRows = Math.Max(1, listH / 20);
-                var maxScroll = Math.Max(0, lines.Count - visibleRows);
-                summaryScrollOffset = Math.Clamp(summaryScrollOffset, 0, maxScroll);
-                PositionVerticalScrollbarThumb(summaryScrollEl, summaryScrollOffset, maxScroll);
-            }
         }
 
         private List<(bool IsHeader, string HeaderTitle, uint SkillId)> BuildGroupedSkillRows()
@@ -962,9 +939,6 @@ namespace Mag_ACClient.UI
 
             return lines;
         }
-
-        private static void PositionVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset) =>
-            UiElement.SyncVerticalScrollbarThumb(scrollEl, offset, maxOffset);
 
         private UiColor ResolveSwatchColor(int swatchIdx)
         {

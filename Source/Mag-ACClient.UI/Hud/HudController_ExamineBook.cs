@@ -28,7 +28,7 @@ namespace Mag_ACClient.UI
             Book.CurrentPageIndex = 0;
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
-            bookTextScroll = 0;
+            ScrollBookToTop();
             ShowPanelsDock = true;
             SelectTab(HudPanelTab.Book);
             if (Book.Pages.Count == 0 && Book.MaxPages > 0)
@@ -48,7 +48,7 @@ namespace Mag_ACClient.UI
             {
                 Book.EditText = data.Text ?? string.Empty;
                 Book.Dirty = false;
-                bookTextScroll = 0;
+                ScrollBookToTop();
             }
         }
 
@@ -67,7 +67,7 @@ namespace Mag_ACClient.UI
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
             Book.IsCurrentPageNewlyAddedBlank = string.IsNullOrWhiteSpace(Book.EditText);
-            bookTextScroll = 0;
+            ScrollBookToTop();
         }
 
         public void ApplyBookPageDeleted(uint bookId, int pageIndex, bool success)
@@ -78,7 +78,7 @@ namespace Mag_ACClient.UI
             Book.CurrentPageIndex = Math.Clamp(Book.CurrentPageIndex, 0, Math.Max(0, Book.Pages.Count - 1));
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
-            bookTextScroll = 0;
+            ScrollBookToTop();
             if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
                 BookPageRequested?.Invoke(Book.BookId, Book.CurrentPageIndex);
         }
@@ -121,7 +121,7 @@ namespace Mag_ACClient.UI
             Book.CurrentPageIndex = next;
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
-            bookTextScroll = 0;
+            ScrollBookToTop();
             if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
                 BookPageRequested?.Invoke(Book.BookId, next);
         }
@@ -145,7 +145,7 @@ namespace Mag_ACClient.UI
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
             Book.IsCurrentPageNewlyAddedBlank = false;
-            bookTextScroll = 0;
+            ScrollBookToTop();
             if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)
                 BookPageRequested?.Invoke(Book.BookId, pageIndex);
         }
@@ -183,16 +183,7 @@ namespace Mag_ACClient.UI
             {
                 Anchor = bookPageMenuEl,
                 Entries = entries,
-                OnSelected = JumpToBookPage,
-                RowHeight = 18,
-                MaxVisibleRows = 8,
-                RowBgTextureId = 0x06001276u,
-                BgColor = new UiColor(204, 184, 140, 250),
-                HoverBgColor = new UiColor(172, 146, 98, 250),
-                BorderColor = new UiColor(84, 64, 38, 255),
-                TextColor = new UiColor(30, 22, 14, 255),
-                OutlineColor = null,
-                FontId = bookPageNumEl?.FontId is > 0 ? bookPageNumEl.FontId : DefaultFontId
+                OnSelected = JumpToBookPage
             });
         }
 
@@ -257,7 +248,7 @@ namespace Mag_ACClient.UI
             if (!ReferenceEquals(CurrentExamine, lastExamineData))
             {
                 if (lastExamineData == null || CurrentExamine.ObjectId != lastExamineData.ObjectId)
-                    examineScrollOffset = 0;
+                    examineScroll.Offset = 0;
                 lastExamineData = CurrentExamine;
                 inscriptionEditText = CurrentExamine.Inscription ?? string.Empty;
                 InscriptionFocused = false;
@@ -285,13 +276,12 @@ namespace Mag_ACClient.UI
                     if (showBox)
                     {
                         var isEmptyPlaceholder = !InscriptionFocused && string.IsNullOrEmpty(inscriptionEditText) && CurrentExamine.CanEditInscription;
-                        examineInscriptionEl.Text = isEmptyPlaceholder ? "<Inscribe here>" : inscriptionEditText;
-                        examineInscriptionEl.CaretVisible = InscriptionFocused;
-                        examineInscriptionEl.CaretIndex = inscriptionEditText.Length;
+                        SyncTextField(HudTextField.Inscription, isEmptyPlaceholder ? "<Inscribe here>" : inscriptionEditText);
                         var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
                             ? ExamineInscriptionPlaceholderState
                             : UiElement.StateNormal;
-                        examineInscriptionEl.SetState(state);
+                        if (examineInscriptionEl.StateId != UiElement.StateFocused)
+                            examineInscriptionEl.SetState(state);
                     }
                 }
                 if (examineSignatureEl != null)
@@ -341,6 +331,7 @@ namespace Mag_ACClient.UI
         {
             if (bookTitleEl != null)
                 bookTitleEl.Text = Book.Title;
+            SyncTextField(HudTextField.Book, Book.CurrentPage == null ? string.Empty : Book.CurrentPage.Loaded ? Book.EditText : "Loading page...");
             if (bookPageNumEl != null)
                 bookPageNumEl.Text = Book.Pages.Count > 0 ? $"Page {Book.CurrentPageIndex + 1}" : "Page 1";
             if (bookAuthorEl != null)
@@ -368,36 +359,10 @@ namespace Mag_ACClient.UI
                 CloseDropdown();
         }
 
-        private void DrawBookBody(UiElement el, UiDrawList list, UiRect clip)
+        private void ScrollBookToTop()
         {
-            var font = currentFontResolver?.Invoke(el.FontId != 0 ? el.FontId : DefaultFontId);
-            if (font == null || !Book.IsOpen)
-                return;
-
-            var page = Book.CurrentPage;
-            var text = page == null
-                ? string.Empty
-                : !page.Loaded
-                    ? "Loading page..."
-                    : (Book.EditText ?? string.Empty);
-
-            var lineH = Math.Max(12, font.LineHeight);
-            var maxW = Math.Max(0, el.Bounds.Width - 10);
-            var y = el.Bounds.Y + 4 - bookTextScroll * lineH;
-            var lines = text.Split('\n');
-            var textColor = new UiColor(30, 22, 14, 255);
-            for (var i = 0; i < lines.Length; i++)
-            {
-                var (w, measuredH) = font.Measure(lines[i], maxW);
-                var h = Math.Max(lineH, measuredH);
-                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
-                {
-                    font.EmitText(list, lines[i], el.Bounds.X + 5, y, maxW, textColor, null, clip);
-                    if (BookEditFocused && i == lines.Length - 1)
-                        list.AddSolid(new UiRect(el.Bounds.X + 5 + Math.Min(maxW, w), y, 1, font.LineHeight), textColor, clip);
-                }
-                y += h;
-            }
+            if (bookTextEl != null)
+                bookTextEl.TextScroll.Offset = 0;
         }
 
         private void DrawExamineBody(UiElement el, UiDrawList list, UiRect clip)
@@ -410,7 +375,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var lineH = Math.Max(12, font.LineHeight);
-            var y = el.Bounds.Y + 4 - examineScrollOffset * lineH;
+            var y = el.Bounds.Y + 4 - examineScroll.Offset;
             var maxW = Math.Max(0, el.Bounds.Width - 8);
             if (examineTitleEl == null && !string.IsNullOrEmpty(CurrentExamine.DisplayTitle))
             {
@@ -423,12 +388,11 @@ namespace Mag_ACClient.UI
             foreach (var line in ItemAppraisalFormatter.Format(CurrentExamine))
             {
                 var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
-                if (y >= el.Bounds.Bottom)
-                    break;
-                if (y + h >= el.Bounds.Y)
+                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
                     font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, ItemAppraisalFormatter.ToneColor(line.Tone), null, clip);
                 y += h;
             }
+            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
         private void DrawExamineCreatureStats(UiElement el, UiDrawList list, UiRect clip)
@@ -464,14 +428,12 @@ namespace Mag_ACClient.UI
                 return;
 
             var lineH = Math.Max(13, font.LineHeight);
-            var y = el.Bounds.Y + 2 - examineScrollOffset * lineH;
+            var y = el.Bounds.Y + 2 - examineScroll.Offset;
             var maxW = Math.Max(0, el.Bounds.Width - 8);
             foreach (var line in CurrentExamine.CreatureExtraLines)
             {
                 var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
-                if (y >= el.Bounds.Bottom)
-                    break;
-                if (y + h >= el.Bounds.Y)
+                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
                 {
                     var color = ItemAppraisalFormatter.ToneColor(line.Tone);
                     var alIdx = line.Text.IndexOf("  AL:", StringComparison.Ordinal);
@@ -488,6 +450,7 @@ namespace Mag_ACClient.UI
                 }
                 y += h;
             }
+            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
         private void DrawExamineSpellText(UiElement el, UiDrawList list, UiRect clip)
@@ -501,7 +464,7 @@ namespace Mag_ACClient.UI
 
             var lineH = Math.Max(12, font.LineHeight);
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            var y = el.Bounds.Y + 4 - examineScrollOffset * lineH;
+            var y = el.Bounds.Y + 4 - examineScroll.Offset;
             var text = string.IsNullOrEmpty(CurrentExamine.SpellWords)
                 ? (CurrentExamine.Description ?? string.Empty)
                 : $"{CurrentExamine.Description}\n\nWords: {CurrentExamine.SpellWords}";
@@ -511,12 +474,11 @@ namespace Mag_ACClient.UI
             foreach (var part in text.Split('\n'))
             {
                 var h = Math.Max(lineH, font.Measure(part, maxW).Height);
-                if (y >= el.Bounds.Bottom)
-                    break;
-                if (y + h >= el.Bounds.Y)
+                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
                     font.EmitText(list, part, el.Bounds.X + 4, y, maxW, UiColor.White, UiColor.Black, clip);
                 y += h;
             }
+            examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
         private void DrawExamineSpellFormula(UiElement el, UiDrawList list, UiRect clip)

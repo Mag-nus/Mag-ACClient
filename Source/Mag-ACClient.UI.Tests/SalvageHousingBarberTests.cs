@@ -169,7 +169,7 @@ namespace Mag_ACClient.UI.Tests
             buyBtn.Clicked?.Invoke(buyBtn);
             Assert.AreEqual(0u, boughtLord, "Non-apartment buy must ask confirmation first.");
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChatKey(ChatEditKey.Enter);
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(0x70001234u, boughtLord);
             hud.CloseSlumlordPanel();
 

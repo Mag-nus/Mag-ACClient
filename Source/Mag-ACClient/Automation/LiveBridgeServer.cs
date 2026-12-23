@@ -527,7 +527,7 @@ namespace Mag_ACClient
                     oneLine = el.TextOneLine,
                     margins = new[] { ml, mr, mt, mb },
                     scrollX = 0,
-                    scrollY = el.TextScrollOffsetPx,
+                    scrollY = el.TextScroll.Offset,
                     scrollableH,
                     lines = linesObj
                 });

@@ -7,88 +7,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        public void FocusStackSplitEntry()
-        {
-            if (SelectedItemStackCount < 2)
-                return;
-
-            BlurTextInputs(keepStackSplit: true);
-            stackSplitEditText = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
-            stackSplitReplaceOnType = true;
-            StackSplitFocused = true;
-        }
-
-        private void CommitStackSplitIfEditing()
-        {
-            if (!StackSplitFocused)
-                return;
-
-            StackSplitFocused = false;
-            stackSplitReplaceOnType = false;
-            if (SelectedItemStackCount < 2)
-                return;
-
-            if (int.TryParse(stackSplitEditText, out var parsed) && parsed >= 1)
-                SelectedStackSplitAmount = Math.Clamp(parsed, 1, SelectedItemStackCount);
-        }
-
-        public void FocusComponentKeepEntry(uint wcid, int currentDesired)
-        {
-            BlurTextInputs(keepComponentKeep: true);
-            componentKeepFocusedWcid = wcid;
-            componentKeepEditText = Math.Clamp(currentDesired, 0, 5000).ToString();
-            componentKeepReplaceOnType = true;
-        }
-
-        private void CommitComponentKeepIfEditing()
-        {
-            if (componentKeepFocusedWcid == 0)
-                return;
-
-            var wcid = componentKeepFocusedWcid;
-            componentKeepFocusedWcid = 0;
-            componentKeepReplaceOnType = false;
-            var parsed = int.TryParse(componentKeepEditText, out var val) ? val : 0;
-            // retail: gmSpellComponentUI puts the old number back and sends nothing for one outside 0..5000.
-            if (parsed < 0 || parsed > 5000)
-                return;
-            UpdateLocalComponentDesired(wcid, parsed);
-            DesiredComponentLevelChanged?.Invoke(wcid, (uint)parsed);
-        }
-
-        private void BlurTextInputs(bool keepChat = false, bool keepInscription = false, bool keepBook = false, bool keepStackSplit = false, bool keepComponentKeep = false, bool keepSocial = false, bool keepJournal = false)
-        {
-            if (!keepChat)
-                ChatFocused = false;
-            if (!keepInscription && InscriptionFocused)
-            {
-                CommitInscriptionIfChanged();
-                InscriptionFocused = false;
-            }
-            if (!keepBook && BookEditFocused)
-            {
-                CommitBookPageIfDirty();
-                BookEditFocused = false;
-            }
-            if (!keepStackSplit && StackSplitFocused)
-                CommitStackSplitIfEditing();
-            if (!keepComponentKeep && ComponentKeepFocused)
-                CommitComponentKeepIfEditing();
-            if (!keepSocial)
-                socialFocusedInput = 0;
-            if (!keepJournal && journalFocusedInput != 0)
-            {
-                journalFocusedInput = 0;
-                if (Journal.Dirty)
-                    JournalChanged?.Invoke();
-            }
-        }
-
         public bool ContainsPoint(int x, int y)
         {
-            if (HasActiveConfirmation || Keyboard.IsOpen)
-                return true;
-            if (activeDropdown != null && ComputeDropdownRect(activeDropdown).Contains(x, y))
+            if (Keyboard.IsOpen || FindDialogAt(x, y) != null)
                 return true;
 
             var hit = root.HitTest(x, y);
@@ -102,10 +23,10 @@ namespace Mag_ACClient.UI
             hoverIdleSeconds = 0.0;
             ActiveTooltipText = null;
 
-            if (HasActiveConfirmation)
+            pressedDialog = FindDialogAt(x, y);
+            if (pressedDialog != null)
             {
-                SyncConfirmationDialog();
-                confirmationDialog.HandleMouseDown(x, y);
+                pressedDialog.Host.HandleMouseDown(x, y, ShiftHeld);
                 return true;
             }
 
@@ -170,20 +91,13 @@ namespace Mag_ACClient.UI
 
             if (activeDropdown != null)
             {
-                var popupRect = ComputeDropdownRect(activeDropdown);
-                if (popupRect.Contains(x, y))
+                if (activeDropdown.Popup.Bounds.Contains(x, y))
                 {
-                    if (TryGetDropdownRowAt(activeDropdown, popupRect, y, out var rowIdx))
-                    {
-                        var tag = activeDropdown.Entries[rowIdx].Tag;
-                        var cb = activeDropdown.OnSelected;
-                        CloseDropdown();
-                        cb?.Invoke(tag);
-                    }
+                    HandleDropdownMouseDown(x, y);
                     return true;
                 }
 
-                var clickedSameAnchor = activeDropdown.Anchor != null && activeDropdown.Anchor.Bounds.Contains(x, y);
+                var clickedSameAnchor = (activeDropdown.AnchorRect ?? activeDropdown.Anchor.Bounds).Contains(x, y);
                 CloseDropdown();
                 if (clickedSameAnchor)
                     return true;
@@ -194,7 +108,8 @@ namespace Mag_ACClient.UI
             {
                 BlurTextInputs();
                 draggingStackSlider = true;
-                UpdateStackSplitFromSliderX(x);
+                if (!BeginSliderDrag(targetStackSliderEl, x, y))
+                    UpdateStackSplitFromSlider();
                 return true;
             }
 
@@ -204,7 +119,8 @@ namespace Mag_ACClient.UI
                 if (combatDesiredPowerEl != null && combatDesiredPowerEl.Visible && combatDesiredPowerEl.Bounds.Contains(x, y))
                 {
                     draggingPowerSlider = true;
-                    UpdateDesiredPowerFromSliderX(x);
+                    if (!BeginSliderDrag(combatDesiredPowerEl, x, y))
+                        UpdateDesiredPowerFromSlider();
                     return true;
                 }
                 if (combatHighBtn != null && combatHighBtn.Visible && combatHighBtn.Bounds.Contains(x, y))
@@ -232,7 +148,7 @@ namespace Mag_ACClient.UI
                     var slot = salvageItemsListEl.Children[i];
                     if (!slot.Bounds.Contains(x, y))
                         continue;
-                    var itemIdx = Salvage.ScrollOffset + i;
+                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
                     if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
                     {
                         BlurTextInputs();
@@ -258,7 +174,7 @@ namespace Mag_ACClient.UI
                             if (idx >= 0 && idx < Vendor.StockItems.Count)
                             {
                                 var stockId = Vendor.StockItems[idx].ObjectId;
-                                var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= 0.45 && lastVendorStockClickId == stockId;
+                                var isDouble = hudElapsedSeconds - lastVendorStockClickTime <= InputSettings.DoubleClickSeconds && lastVendorStockClickId == stockId;
                                 lastVendorStockClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                                 lastVendorStockClickId = stockId;
                                 if (isDouble)
@@ -275,7 +191,7 @@ namespace Mag_ACClient.UI
                             if (idx >= 0 && idx < Vendor.BuyBasket.Count)
                             {
                                 var entry = Vendor.BuyBasket[idx];
-                                var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= 0.45 && lastVendorBuyClickId == entry.ObjectId;
+                                var isDouble = hudElapsedSeconds - lastVendorBuyClickTime <= InputSettings.DoubleClickSeconds && lastVendorBuyClickId == entry.ObjectId;
                                 lastVendorBuyClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                                 lastVendorBuyClickId = entry.ObjectId;
                                 if (isDouble)
@@ -298,7 +214,7 @@ namespace Mag_ACClient.UI
                             if (idx >= 0 && idx < Vendor.SellBasket.Count)
                             {
                                 var entry = Vendor.SellBasket[idx];
-                                var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= 0.45 && lastVendorSellClickId == entry.ObjectId;
+                                var isDouble = hudElapsedSeconds - lastVendorSellClickTime <= InputSettings.DoubleClickSeconds && lastVendorSellClickId == entry.ObjectId;
                                 lastVendorSellClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                                 lastVendorSellClickId = entry.ObjectId;
                                 if (isDouble)
@@ -541,7 +457,7 @@ namespace Mag_ACClient.UI
                 {
                     var rootId = GroundContainer.RootContainerId;
                     // retail: UIElement_ItemList::ListenToElementMessage, a double-click uses the container, which closes it
-                    if (lastItemClickObjectId == rootId && hudElapsedSeconds - lastItemClickTime <= 0.35)
+                    if (lastItemClickObjectId == rootId && hudElapsedSeconds - lastItemClickTime <= InputSettings.DoubleClickSeconds)
                         CloseGroundContainer(notify: true);
                     else
                         GroundContainerSubPackSelected?.Invoke(rootId);
@@ -594,25 +510,19 @@ namespace Mag_ACClient.UI
             if (HasChatLogSelection)
                 ClearChatLogSelection();
 
-            if (hit == chatInputBox)
+            var hitField = FindTextField(hit);
+            if (hitField == HudTextField.Chat)
                 ActiveChatWindowIndex = 0;
-            else
-                ChatFocused = false;
-            if (hit != examineInscriptionEl && InscriptionFocused)
-                BlurTextInputs(keepChat: true, keepBook: true, keepStackSplit: true, keepSocial: true, keepJournal: true);
-            if (hit != bookTextEl && BookEditFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepStackSplit: true, keepSocial: true, keepJournal: true);
-            if (hit != targetStackEntryEl && StackSplitFocused)
-                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepSocial: true, keepJournal: true);
-            if (socialFocusedInput != 0 && hit != fellowNameEntryEl && hit != friendsNameEntryEl && hit != squelchNameEntryEl)
-                socialFocusedInput = 0;
-            if (journalFocusedInput != 0 && !IsJournalInputElement(hit))
-                BlurTextInputs(keepChat: true, keepInscription: true, keepBook: true, keepStackSplit: true, keepSocial: true);
+            if (hitField != focusedField)
+                BlurTextInputs();
 
             BringFloatyPanelToFront(hit);
 
             foreach (var (tableOrWaveId, soundType) in hit.GetPressSounds())
                 UiSoundTriggered?.Invoke(tableOrWaveId, soundType);
+
+            if (TryBeginFieldSelection(hitField, x, y))
+                return true;
 
             // Retail UIElement_Scrollbar thumb drag (relative delta + >100px snap-back) and track page-click + hold-repeat across all HUD scrollbars.
             if (TryBeginHudScrollbarInteraction(hit, x, y))
@@ -632,7 +542,7 @@ namespace Mag_ACClient.UI
                         cur.Clicked(cur);
                         StartHudRepeat(cur, () => cur.Clicked?.Invoke(cur), cur.ButtonHotClickDelay, cur.ButtonHotClickRepeat);
                     }
-                    else if (cur.HasPressedState && !IsTextInputElement(cur) && cur.Type != UiElement.MenuElementType)
+                    else if ((cur.HasPressedState || cur.Type == UiElement.ButtonElementType) && FindTextField(cur) == HudTextField.None && cur.Type != UiElement.MenuElementType)
                     {
                         RestoreHoverState();
                         pressedElement = cur;
@@ -640,7 +550,8 @@ namespace Mag_ACClient.UI
                         var pressedState = cur.StateId >= UiElement.StateSelected && cur.StateId <= UiElement.StateSelectedPressed
                             ? UiElement.StateSelectedPressed
                             : UiElement.StatePressed;
-                        if (cur.HasState(pressedState))
+                        // retail: UIElement_Button::UpdateState_, a disabled button that takes clicks still looks disabled
+                        if (pressedSavedState != UiElement.StateDisabled && cur.HasState(pressedState))
                             cur.SetState(pressedState);
                     }
                     else
@@ -692,7 +603,7 @@ namespace Mag_ACClient.UI
         {
             lastMouseX = x;
             lastMouseY = y;
-            if (HasActiveConfirmation)
+            if (FindDialogAt(x, y) != null)
                 return true;
             if (Keyboard.IsOpen)
             {
@@ -753,6 +664,7 @@ namespace Mag_ACClient.UI
                     if (rect.Contains(x, y))
                     {
                         SelectedSpellbookSpellId = spellId;
+                        ScrollSpellbookToSelection();
                         SpellRightClicked?.Invoke(spellId);
                         return true;
                     }
@@ -765,7 +677,7 @@ namespace Mag_ACClient.UI
                     var slot = salvageItemsListEl.Children[i];
                     if (!slot.Bounds.Contains(x, y))
                         continue;
-                    var itemIdx = Salvage.ScrollOffset + i;
+                    var itemIdx = salvageItemsListEl.ItemListFirstIndex + i;
                     if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
                     {
                         SelectHudItem(Salvage.Items[itemIdx]);
@@ -778,7 +690,6 @@ namespace Mag_ACClient.UI
             if (Slumlord.IsOpen && slumlordPage != null && slumlordPage.Visible && slumlordPage.Bounds.Contains(x, y))
             {
                 var listEl = Slumlord.ActiveTab == 0 ? slumlordBuyListEl : slumlordMaintListEl;
-                var scroll = Slumlord.ActiveTab == 0 ? Slumlord.BuyScrollOffset : Slumlord.RentScrollOffset;
                 var staged = Slumlord.ActiveStagedItems;
                 if (listEl != null && listEl.Visible && listEl.Bounds.Contains(x, y))
                     for (var i = 0; i < listEl.Children.Count; i++)
@@ -786,7 +697,7 @@ namespace Mag_ACClient.UI
                         var slot = listEl.Children[i];
                         if (!slot.Bounds.Contains(x, y))
                             continue;
-                        var itemIdx = scroll + i;
+                        var itemIdx = listEl.ItemListFirstIndex + i;
                         if (itemIdx >= 0 && itemIdx < staged.Count)
                             Slumlord.RemoveStagedItem(staged[itemIdx].ObjectId);
                         return true;
@@ -890,15 +801,7 @@ namespace Mag_ACClient.UI
             if (panel.Parent != root || !panel.Draggable)
                 return;
 
-            var minFloatyZ = panel.ZLevel;
-            for (var i = 0; i < root.Children.Count; i++)
-            {
-                var sib = root.Children[i];
-                if (sib.Draggable && sib.ZLevel < minFloatyZ)
-                    minFloatyZ = sib.ZLevel;
-            }
-            if (panel.ZLevel > minFloatyZ)
-                panel.ZLevel = minFloatyZ;
+            // retail: UIRegion::BringToFront only reorders within the panel's own z-level
             panel.UiReadOrder = ++nextFloatyFrontOrder;
         }
 
@@ -908,15 +811,18 @@ namespace Mag_ACClient.UI
             draggingPowerSlider = false;
             draggingBarberShade = false;
             draggingExaminePortrait = false;
-            draggingHudScrollbar = null;
+            hudScrollbarDrag.End();
             hudRepeatAction = null;
             hudRepeatElement = null;
-            if (HasActiveConfirmation)
+            if (pressedDialog != null)
             {
-                confirmationDialog.HandleMouseUp(lastMouseX, lastMouseY);
+                var dialog = pressedDialog;
+                pressedDialog = null;
+                dialog.Host.HandleMouseUp(lastMouseX, lastMouseY);
                 return;
             }
 
+            selectingFieldText = false;
             if (selectingChatLog)
             {
                 selectingChatLog = false;
@@ -1046,9 +952,9 @@ namespace Mag_ACClient.UI
             lastMouseX = x;
             lastMouseY = y;
 
-            if (draggingHudScrollbar != null)
+            if (hudScrollbarDrag.IsActive)
             {
-                DragHudScrollbar(x, y);
+                hudScrollbarDrag.Move(x, y);
                 return;
             }
 
@@ -1060,12 +966,12 @@ namespace Mag_ACClient.UI
 
             if (draggingStackSlider)
             {
-                UpdateStackSplitFromSliderX(x);
+                UpdateStackSplitFromSlider();
                 return;
             }
             if (draggingPowerSlider)
             {
-                UpdateDesiredPowerFromSliderX(x);
+                UpdateDesiredPowerFromSlider();
                 return;
             }
             if (draggingBarberShade)
@@ -1116,6 +1022,13 @@ namespace Mag_ACClient.UI
                 return;
             }
 
+            if (selectingFieldText && GetFieldElement(focusedField) is UiElement fieldElement)
+            {
+                ActiveEditor.MoveCaret(fieldElement.GetTextIndexAt(x, y), extendSelection: true);
+                RevealCaret();
+                return;
+            }
+
             if (selectingChatLog)
             {
                 if (TryHitChatLogChar(x, y, out _, out var mLine, out var mChar, tabFilter: chatLogSelTab))
@@ -1156,6 +1069,9 @@ namespace Mag_ACClient.UI
 
             if (pressedElement != null)
             {
+                if (pressedSavedState == UiElement.StateDisabled)
+                    return;
+
                 var inside = pressedElement.Bounds.Contains(x, y);
                 var isSelected = pressedSavedState >= UiElement.StateSelected && pressedSavedState <= UiElement.StateSelectedPressed;
                 var targetState = inside
@@ -1168,26 +1084,27 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (HasActiveConfirmation)
-            {
-                confirmationDialog.HandleMouseMove(x, y);
+            foreach (var dialog in openDialogs)
+                dialog.Host.HandleMouseMove(x, y);
+            if (pressedDialog != null || FindDialogAt(x, y) != null)
                 return;
-            }
 
-            if (activeDropdown != null)
-            {
-                var popupRect = ComputeDropdownRect(activeDropdown);
-                if (popupRect.Contains(x, y))
-                {
-                    activeDropdown.HoveredIndex = TryGetDropdownRowAt(activeDropdown, popupRect, y, out var rowIdx) ? rowIdx : -1;
-                    return;
-                }
-                activeDropdown.HoveredIndex = -1;
-            }
+            if (activeDropdown != null && activeDropdown.Popup.Bounds.Contains(x, y))
+                return;
 
             var hit = root.HitTest(x, y);
             if (hit == root)
                 hit = null;
+            // retail: UIElementManager::MouseMoveHandler starts the wait again on every move until the tooltip shows
+            if (ActiveTooltipText == null)
+                hoverIdleSeconds = 0.0;
+            if (hit != mouseOverElement)
+            {
+                mouseOverElement = hit;
+                hoverIdleSeconds = 0.0;
+                ActiveTooltipText = null;
+            }
+
             var hoverTarget = FindHoverTarget(hit);
             if (!ReferenceEquals(hoverTarget, hoveredElement))
             {
@@ -1195,7 +1112,7 @@ namespace Mag_ACClient.UI
                 hoveredElement = hoverTarget;
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
-                if (hoveredElement != null && hoveredElement.Enabled && hoveredElement.StateId != UiElement.StateDisabled && !IsTextInputElement(hoveredElement))
+                if (hoveredElement != null && hoveredElement.Enabled && hoveredElement.StateId != UiElement.StateDisabled && hoveredElement.Type != UiElement.TextElementType)
                 {
                     var hoverState = hoveredElement.StateId >= UiElement.StateSelected && hoveredElement.StateId <= UiElement.StateSelectedPressed
                         ? UiElement.StateSelectedHover
@@ -1213,15 +1130,6 @@ namespace Mag_ACClient.UI
                     hasHoveredSavedState = false;
             }
         }
-
-        private bool IsTextInputElement(UiElement el) =>
-            el != null && (el == examineInscriptionEl || el == bookTextEl || el == chatInputBox || el == targetStackEntryEl
-                || el == fellowNameEntryEl || el == friendsNameEntryEl || el == squelchNameEntryEl || IsJournalInputElement(el));
-
-        private bool IsJournalInputElement(UiElement el) =>
-            el != null && (el == journalLabelEntryEl || el == journalTitleEntryEl || el == journalNotesEntryEl
-                || el == journalDaysEntryEl || el == journalHoursEntryEl || el == journalMinutesEntryEl
-                || el == pageListSearchEntryEl);
 
         private static UiElement FindHoverTarget(UiElement leaf)
         {
@@ -1242,17 +1150,6 @@ namespace Mag_ACClient.UI
 
         public bool HandleScroll(int x, int y, int delta)
         {
-            if (activeDropdown != null)
-            {
-                var popupRect = ComputeDropdownRect(activeDropdown);
-                if (popupRect.Contains(x, y))
-                {
-                    var maxScroll = Math.Max(0, activeDropdown.Entries.Count - activeDropdown.MaxVisibleRows);
-                    activeDropdown.ScrollOffset = Math.Clamp(activeDropdown.ScrollOffset - delta, 0, maxScroll);
-                    return true;
-                }
-            }
-
             var hit = root.HitTest(x, y);
             while (hit != null)
             {
@@ -1266,172 +1163,13 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        public bool HandleChar(char c)
-        {
-            if (HasActiveConfirmation)
-            {
-                SyncConfirmationDialog();
-                confirmationDialog.HandleChar(c);
-                return true;
-            }
-
-            if (HasOpenDropdown && c == '\x1B')
-            {
-                CloseDropdown();
-                return true;
-            }
-
-            if (socialFocusedInput != 0)
-            {
-                HandleSocialInputChar(c);
-                return true;
-            }
-
-            if (journalFocusedInput != 0)
-            {
-                HandleJournalInputChar(c);
-                return true;
-            }
-
-            if (ComponentKeepFocused)
-            {
-                if (c == '\r' || c == '\n')
-                    CommitComponentKeepIfEditing();
-                else if (c == '\x1B')
-                {
-                    componentKeepFocusedWcid = 0;
-                    componentKeepReplaceOnType = false;
-                }
-                else if (c == '\b')
-                {
-                    if (componentKeepReplaceOnType)
-                    {
-                        componentKeepEditText = string.Empty;
-                        componentKeepReplaceOnType = false;
-                    }
-                    else if (componentKeepEditText.Length > 0)
-                        componentKeepEditText = componentKeepEditText.Substring(0, componentKeepEditText.Length - 1);
-                }
-                else if (char.IsAsciiDigit(c))
-                {
-                    if (componentKeepReplaceOnType)
-                    {
-                        componentKeepEditText = c.ToString();
-                        componentKeepReplaceOnType = false;
-                    }
-                    else if (componentKeepEditText.Length < 4)
-                        componentKeepEditText += c;
-                }
-                return true;
-            }
-
-            if (StackSplitFocused)
-            {
-                if (c == '\r' || c == '\n')
-                    CommitStackSplitIfEditing();
-                else if (c == '\x1B')
-                {
-                    StackSplitFocused = false;
-                    stackSplitReplaceOnType = false;
-                }
-                else if (c == '\b')
-                {
-                    if (stackSplitReplaceOnType)
-                    {
-                        stackSplitEditText = string.Empty;
-                        stackSplitReplaceOnType = false;
-                    }
-                    else if (stackSplitEditText.Length > 0)
-                        stackSplitEditText = stackSplitEditText.Substring(0, stackSplitEditText.Length - 1);
-                }
-                else if (char.IsAsciiDigit(c))
-                {
-                    if (stackSplitReplaceOnType)
-                    {
-                        stackSplitEditText = c.ToString();
-                        stackSplitReplaceOnType = false;
-                    }
-                    else if (stackSplitEditText.Length < 7)
-                        stackSplitEditText += c;
-                }
-                return true;
-            }
-
-            if (InscriptionFocused)
-            {
-                if (c == '\r' || c == '\n')
-                {
-                    CommitInscriptionIfChanged();
-                    InscriptionFocused = false;
-                }
-                else if (c == '\x1B')
-                {
-                    inscriptionEditText = CurrentExamine?.Inscription ?? string.Empty;
-                    InscriptionFocused = false;
-                }
-                else if (c == '\b')
-                {
-                    if (inscriptionEditText.Length > 0)
-                        inscriptionEditText = inscriptionEditText.Substring(0, inscriptionEditText.Length - 1);
-                }
-                else if (!char.IsControl(c) && inscriptionEditText.Length < 1000)
-                    inscriptionEditText += c;
-                return true;
-            }
-
-            if (BookEditFocused && Book.IsOpen && Book.CanEditCurrentPage)
-            {
-                if (c == '\x1B')
-                {
-                    CommitBookPageIfDirty();
-                    BookEditFocused = false;
-                }
-                else if (c == '\r' || c == '\n')
-                {
-                    if (Book.EditText.Length < Book.MaxCharactersPerPage)
-                    {
-                        Book.EditText += '\n';
-                        Book.Dirty = true;
-                    }
-                }
-                else if (c == '\b')
-                {
-                    if (Book.EditText.Length > 0)
-                    {
-                        Book.EditText = Book.EditText.Substring(0, Book.EditText.Length - 1);
-                        Book.Dirty = true;
-                    }
-                }
-                else if (!char.IsControl(c) && Book.EditText.Length < Book.MaxCharactersPerPage)
-                {
-                    Book.EditText += c;
-                    Book.Dirty = true;
-                }
-                return true;
-            }
-
-            if (!ChatFocused)
-                return false;
-
-            if (c == '\r' || c == '\n')
-                return HandleChatKey(ChatEditKey.Enter);
-            if (c == '\b')
-                return HandleChatKey(ChatEditKey.Backspace);
-            if (c == '\x1B')
-                return HandleChatKey(ChatEditKey.Escape);
-
-            if (!char.IsControl(c))
-                Chat.InsertChar(c);
-            return true;
-        }
-
         private void StartHudRepeat(UiElement target, Action action, double delay = 0.5, double interval = 0.125)
         {
             hudRepeatElement = target;
             hudRepeatAction = action;
             hudRepeatElapsed = 0.0;
-            hudRepeatNextFire = Math.Max(0.05, delay);
-            hudRepeatInterval = Math.Max(0.03, interval);
+            hudRepeatNextFire = delay;
+            hudRepeatInterval = interval;
         }
 
         private static bool IsElementHierarchyVisible(UiElement el)
@@ -1450,104 +1188,39 @@ namespace Mag_ACClient.UI
             return null;
         }
 
+        /// <summary>
+        /// Starts a drag of a slider without arrows. Returns whether the thumb was taken, which moves nothing by itself.
+        /// </summary>
+        private bool BeginSliderDrag(UiElement slider, int x, int y)
+        {
+            var thumb = slider.ScrollbarThumb;
+            var onThumb = thumb != null && thumb.Bounds.Contains(x, y);
+            sliderGrabOffset = onThumb ? x - thumb.Bounds.X : (thumb?.Bounds.Width ?? 0) / 2;
+            sliderStartFraction = onThumb ? GetSliderFraction(slider) : -1f;
+            return onThumb;
+        }
+
+        // retail: UIElement_Scrollbar::PointToPosition, and back to the start when a dragged thumb is left by over 100 pixels
+        private float GetSliderFraction(UiElement slider)
+        {
+            if (sliderStartFraction >= 0f && Math.Abs(lastMouseY - slider.Bounds.Y) > 100)
+                return sliderStartFraction;
+
+            var last = slider.Bounds.Width - (slider.ScrollbarThumb?.Bounds.Width ?? 0) - 1;
+            return last <= 0 ? 0f : Math.Clamp(lastMouseX - slider.Bounds.X - sliderGrabOffset, 0, last) / (float)last;
+        }
+
         private bool TryBeginHudScrollbarInteraction(UiElement hit, int x, int y)
         {
             UiElement scrollEl = null;
             for (var cur = hit; cur != null; cur = cur.Parent)
-                if (cur.ScrollbarStepUp != null && cur.ScrollbarStepDown != null)
+                if (cur.ScrollbarTarget != null)
                 {
                     scrollEl = cur;
                     break;
                 }
-            if (scrollEl == null)
-                return false;
 
-            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
-            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
-            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
-            if ((btnA != null && btnA.Bounds.Contains(x, y)) || (btnB != null && btnB.Bounds.Contains(x, y)))
-                return false;
-
-            var thumb = scrollEl.FindById(0x00000001u);
-            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
-            {
-                draggingHudScrollbar = scrollEl;
-                hudScrollGrabX = x;
-                hudScrollGrabY = y;
-                hudScrollResetOffset = scrollEl.ScrollbarLastOffset;
-                hudScrollAppliedOffset = scrollEl.ScrollbarLastOffset;
-                hudScrollCenterX = scrollEl.Bounds.X + scrollEl.Bounds.Width / 2;
-                hudScrollCenterY = scrollEl.Bounds.Y + scrollEl.Bounds.Height / 2;
-                return true;
-            }
-
-            // Retail UIElement_Scrollbar::HandlePageClick pages on track clicks with 0.5s/0.125s HotClick repeat.
-            var pageDir = scrollEl.ScrollbarIsHorizontal
-                ? (thumb != null && x < thumb.Bounds.X ? -1 : 1)
-                : (thumb != null && y < thumb.Bounds.Y ? -1 : 1);
-            var pageSteps = Math.Max(1, scrollEl.ScrollbarLastVisibleSpan > 1 ? Math.Min(scrollEl.ScrollbarLastVisibleSpan - 1, 12) : 5);
-            Action pageAction = () =>
-            {
-                var step = pageDir < 0 ? scrollEl.ScrollbarStepUp : scrollEl.ScrollbarStepDown;
-                for (var i = 0; i < pageSteps; i++)
-                    step?.Invoke();
-            };
-            pageAction();
-            StartHudRepeat(scrollEl, pageAction);
-            return true;
-        }
-
-        private void DragHudScrollbar(int x, int y)
-        {
-            var sb = draggingHudScrollbar;
-            if (sb == null || sb.ScrollbarLastMaxOffset <= 0)
-                return;
-
-            // Retail UIElement_Scrollbar::ScrollNPixelsFromReset snaps back if cursor pulls >100px off-axis.
-            int targetOffset;
-            var offAxis = sb.ScrollbarIsHorizontal ? Math.Abs(y - hudScrollCenterY) : Math.Abs(x - hudScrollCenterX);
-            if (offAxis > 100)
-                targetOffset = hudScrollResetOffset;
-            else
-            {
-                var decId = sb.ScrollbarDecButtonId != 0 ? sb.ScrollbarDecButtonId : 0x10000072u;
-                var incId = sb.ScrollbarIncButtonId != 0 ? sb.ScrollbarIncButtonId : 0x10000071u;
-                var btnA = sb.FindById(decId) ?? sb.FindById(0x10000072u);
-                var btnB = sb.FindById(incId) ?? sb.FindById(0x10000071u);
-                if (btnA == btnB)
-                    btnB = null;
-                var thumb = sb.FindById(0x00000001u);
-                float deltaFrac;
-                if (sb.ScrollbarIsHorizontal)
-                {
-                    var leftBtn = btnA != null && btnB != null ? (btnA.Bounds.X <= btnB.Bounds.X ? btnA : btnB) : btnA ?? btnB;
-                    var rightBtn = btnA != null && btnB != null ? (btnA.Bounds.X <= btnB.Bounds.X ? btnB : btnA) : null;
-                    var trackLeft = leftBtn != null ? leftBtn.Bounds.Right : sb.Bounds.X;
-                    var trackRight = rightBtn != null ? rightBtn.Bounds.X : sb.Bounds.Right;
-                    var activeW = Math.Max(1, trackRight - trackLeft - (thumb?.Bounds.Width ?? 0));
-                    deltaFrac = (x - hudScrollGrabX) / (float)activeW;
-                }
-                else
-                {
-                    var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
-                    var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
-                    var trackTop = topBtn != null ? topBtn.Bounds.Bottom : sb.Bounds.Y;
-                    var trackBottom = botBtn != null ? botBtn.Bounds.Y : sb.Bounds.Bottom;
-                    var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
-                    deltaFrac = (y - hudScrollGrabY) / (float)activeH;
-                }
-                targetOffset = Math.Clamp(hudScrollResetOffset + (int)MathF.Round(deltaFrac * sb.ScrollbarLastMaxOffset), 0, sb.ScrollbarLastMaxOffset);
-            }
-
-            var diff = targetOffset - hudScrollAppliedOffset;
-            if (diff == 0)
-                return;
-            var step = diff > 0 ? sb.ScrollbarStepDown : sb.ScrollbarStepUp;
-            var count = Math.Min(Math.Abs(diff), 64);
-            for (var i = 0; i < count; i++)
-                step?.Invoke();
-            hudScrollAppliedOffset += diff > 0 ? count : -count;
+            return hudScrollbarDrag.TryPress(scrollEl, x, y, () => (lastMouseX, lastMouseY), (el, page) => StartHudRepeat(el, page));
         }
 
         private bool TryBeginHudResize(UiElement hit, int x, int y)
@@ -1577,8 +1250,8 @@ namespace Mag_ACClient.UI
             var dx = x - resizeStartMouseX;
             var dy = y - resizeStartMouseY;
 
-            var minW = panel.MinWidth > 0 ? panel.MinWidth : 64;
-            var minH = panel.MinHeight > 0 ? panel.MinHeight : 48;
+            var minW = Math.Max(1, panel.MinWidth);
+            var minH = Math.Max(1, panel.MinHeight);
             var maxW = panel.MaxWidth > 0 ? Math.Min(panel.MaxWidth, viewportWidth) : viewportWidth;
             var maxH = panel.MaxHeight > 0 ? Math.Min(panel.MaxHeight, viewportHeight) : viewportHeight;
 

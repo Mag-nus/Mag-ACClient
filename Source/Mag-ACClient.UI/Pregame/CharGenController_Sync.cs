@@ -51,7 +51,7 @@ namespace Mag_ACClient.UI
                 if (heritageArtEl != null)
                     heritageArtEl.MouseVisible = false;
                 heritageDescEl = hPair.Page.FindById(HeritageDescId);
-                BindScrollableTextButtons(heritageDescEl);
+                BindScrollbar(heritageDescEl?.FindTextScrollbar(), heritageDescEl?.TextScroll);
                 foreach (var (hId, btnId, _, _, _) in HeritageMappings)
                 {
                     var btn = hPair.Page.FindById(btnId);
@@ -119,12 +119,7 @@ namespace Mag_ACClient.UI
                     skillsListEl.ClipChildren = true;
                     skillsListEl.PostCustomDraw = DrawRetailSkillsList;
                 }
-                if (skillsScrollEl != null)
-                {
-                    skillsScrollEl.Visible = true;
-                    RegisterRetailButton(skillsScrollEl.FindById(0x10000071u), () => skillScrollOffset = Math.Max(0, skillScrollOffset - 1));
-                    RegisterRetailButton(skillsScrollEl.FindById(0x10000072u), () => skillScrollOffset++);
-                }
+                BindScrollbar(skillsScrollEl, skillScroll);
             }
 
             // Page 4 — Appearance.
@@ -135,7 +130,7 @@ namespace Mag_ACClient.UI
                 appFaceTabEl = aPair.Page.FindById(AppFaceTabId);
                 appClothesTabEl = aPair.Page.FindById(AppClothesTabId);
                 appHelpTextEl = aPair.Page.FindById(AppHelpTextId);
-                BindScrollableTextButtons(appHelpTextEl);
+                BindScrollbar(appHelpTextEl?.FindTextScrollbar(), appHelpTextEl?.TextScroll);
                 appFacePanelEl = aPair.Page.FindById(AppFacePanelId);
                 appClothesPanelEl = aPair.Page.FindById(AppClothesPanelId);
                 appShadeSliderEl = aPair.Page.FindById(AppShadeSliderId);
@@ -272,19 +267,14 @@ namespace Mag_ACClient.UI
                     };
                 }
                 summaryHowToEl = sumPair.Page.FindById(SummaryHowToId);
-                BindScrollableTextButtons(summaryHowToEl);
+                BindScrollbar(summaryHowToEl?.FindTextScrollbar(), summaryHowToEl?.TextScroll);
                 summaryViewportEl = sumPair.Page.FindById(SummaryViewportElementId);
                 if (summaryListEl != null)
                 {
                     summaryListEl.ClipChildren = true;
                     summaryListEl.PostCustomDraw = DrawRetailSummaryList;
                 }
-                if (summaryScrollEl != null)
-                {
-                    summaryScrollEl.Visible = true;
-                    RegisterRetailButton(summaryScrollEl.FindById(0x10000071u), () => summaryScrollOffset = Math.Max(0, summaryScrollOffset - 1));
-                    RegisterRetailButton(summaryScrollEl.FindById(0x10000072u), () => summaryScrollOffset++);
-                }
+                BindScrollbar(summaryScrollEl, summaryScroll);
                 if (summaryViewportEl != null)
                     summaryViewportEl.CustomDraw = (el, list, clip) =>
                     {
@@ -339,8 +329,8 @@ namespace Mag_ACClient.UI
                 root.EmitDraws(list, getTextureSize, Resolve, full);
                 if (showHelp)
                     DrawHelpOverlay(list, Resolve(DefaultFontId), full);
-                if (!HasActiveModal && !showHelp && !string.IsNullOrEmpty(ActiveTooltipText))
-                    HudController.DrawTooltipBox(list, Resolve(DefaultFontId), ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, full);
+                var tooltipText = HasActiveModal || showHelp ? null : ActiveTooltipText;
+                tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
                 if (HasActiveModal)
                     dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, Resolve, full);
                 return;
@@ -457,7 +447,7 @@ namespace Mag_ACClient.UI
                     if (heritageDescEl != null && lastHeritageDescId != hId)
                     {
                         lastHeritageDescId = hId;
-                        heritageDescEl.TextScrollOffsetPx = 0;
+                        heritageDescEl.TextScroll.Offset = 0;
                         var startHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkillsHeader, string.Empty);
                         var startSkills = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageStartingSkills, string.Empty);
                         var bonusHdr = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrHeritageBonusSkillsHeader, string.Empty);
@@ -786,7 +776,7 @@ namespace Mag_ACClient.UI
             if (summaryHowToEl != null && lastSummaryHowToKey != howToKey)
             {
                 lastSummaryHowToKey = howToKey;
-                summaryHowToEl.TextScrollOffsetPx = 0;
+                summaryHowToEl.TextScroll.Offset = 0;
                 if (summaryHowToEl.MarginTop < 8)
                     summaryHowToEl.MarginTop = 8;
                 var intro = UiElement.ResolveStringTableText(PregameController.PregameStringTableId, StrSummaryHowTo, "Review your character summary and enter your character's name above, then click FINISH.");
@@ -809,16 +799,16 @@ namespace Mag_ACClient.UI
             int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
             var rowH = SY(SkillRowHeight);
             var rows = BuildGroupedSkillRows();
-            var fullVisibleRows = Math.Max(1, el.Bounds.Height / rowH);
-            var drawRows = Math.Max(1, (el.Bounds.Height + rowH - 1) / rowH);
-            var maxScroll = Math.Max(0, rows.Count - fullVisibleRows);
-            skillScrollOffset = Math.Clamp(skillScrollOffset, 0, maxScroll);
+            skillScroll.Measure(rows.Count * rowH, rowH, el.Bounds.Height);
+            skillsScrollEl?.SyncScrollbar(skillScroll);
+            var firstRow = skillScroll.Offset / rowH;
+            var top = el.Bounds.Y - skillScroll.Offset % rowH;
             var retailGrey = new UiColor(163, 163, 163, 255);
 
-            for (var r = 0; r < drawRows && r + skillScrollOffset < rows.Count; r++)
+            for (var r = 0; top + r * rowH < el.Bounds.Bottom && firstRow + r < rows.Count; r++)
             {
-                var item = rows[r + skillScrollOffset];
-                var y = el.Bounds.Y + r * rowH;
+                var item = rows[firstRow + r];
+                var y = top + r * rowH;
                 var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
                 var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
                 if (item.IsHeader)
@@ -909,15 +899,15 @@ namespace Mag_ACClient.UI
             int SY(int v) => Math.Max(1, (int)MathF.Round(v * sy));
             var lines = BuildSummaryLines();
             var rowH = SY(20);
-            var fullVisibleRows = Math.Max(1, el.Bounds.Height / rowH);
-            var drawRows = Math.Max(1, (el.Bounds.Height + rowH - 1) / rowH);
-            var maxScroll = Math.Max(0, lines.Count - fullVisibleRows);
-            summaryScrollOffset = Math.Clamp(summaryScrollOffset, 0, maxScroll);
+            summaryScroll.Measure(lines.Count * rowH, rowH, el.Bounds.Height);
+            summaryScrollEl?.SyncScrollbar(summaryScroll);
+            var firstRow = summaryScroll.Offset / rowH;
+            var top = el.Bounds.Y - summaryScroll.Offset % rowH;
 
-            for (var r = 0; r < drawRows && r + summaryScrollOffset < lines.Count; r++)
+            for (var r = 0; top + r * rowH < el.Bounds.Bottom && firstRow + r < lines.Count; r++)
             {
-                var (header, left, right) = lines[r + summaryScrollOffset];
-                var y = el.Bounds.Y + r * rowH;
+                var (header, left, right) = lines[firstRow + r];
+                var y = top + r * rowH;
                 var rowRect = new UiRect(el.Bounds.X, y, el.Bounds.Width, rowH);
                 var textY = rowRect.Y + ((rowH >> 1) - (lineH >> 1));
                 if (header)
@@ -935,14 +925,19 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void BindScrollableTextButtons(UiElement textEl)
+        private void BindScrollbar(UiElement scrollEl, ScrollState scroll)
         {
-            var sb = textEl?.FindTextScrollbar();
-            if (sb == null)
+            if (scrollEl == null)
                 return;
 
-            RegisterRetailButton(sb.FindById(0x10000071u), () => textEl.ScrollText(-48));
-            RegisterRetailButton(sb.FindById(0x10000072u), () => textEl.ScrollText(48));
+            scrollEl.BindScrollbar(scroll);
+            var (first, last) = scrollEl.GetScrollbarButtons();
+            foreach (var arrow in new[] { first, last })
+                if (arrow != null)
+                {
+                    arrow.MouseVisible = true;
+                    retailButtons.Add(arrow);
+                }
         }
 
         private void SyncRadioOrButtonState(UiElement btn, bool enabled, bool selected)
@@ -1085,12 +1080,12 @@ namespace Mag_ACClient.UI
             var avail = Model.GetAvailableSkills();
             var listRect = new UiRect(area.X + 16, area.Y + 46, area.Width - 32, area.Height - 62);
             var rowH = 30;
-            var visibleRows = Math.Max(1, listRect.Height / rowH);
-            skillScrollOffset = Math.Clamp(skillScrollOffset, 0, Math.Max(0, avail.Count - visibleRows));
-            for (var r = 0; r < visibleRows && r + skillScrollOffset < avail.Count; r++)
+            skillScroll.Measure(avail.Count * rowH, rowH, listRect.Height);
+            var top = listRect.Y - skillScroll.Offset % rowH;
+            for (var r = 0; top + r * rowH < listRect.Bottom && skillScroll.Offset / rowH + r < avail.Count; r++)
             {
-                var skillId = avail[r + skillScrollOffset];
-                var rowRect = new UiRect(listRect.X, listRect.Y + r * rowH, listRect.Width - 34, rowH - 2);
+                var skillId = avail[skillScroll.Offset / rowH + r];
+                var rowRect = new UiRect(listRect.X, top + r * rowH, listRect.Width - 34, rowH - 2);
                 list.AddSolid(rowRect, new UiColor(28, 30, 40, 220), listRect);
                 font?.EmitText(list, Model.GetSkillName(skillId), rowRect.X + 8, rowRect.Y + 6, 220, UiColor.White, null, rowRect, oneLine: true);
                 DrawButton(list, font, new UiRect(rowRect.Right - 66, rowRect.Y + 2, 28, rowRect.Height - 4), "-", new UiColor(72, 46, 46, 255), UiColor.White, () => Model.DowngradeSkill(skillId), listRect);

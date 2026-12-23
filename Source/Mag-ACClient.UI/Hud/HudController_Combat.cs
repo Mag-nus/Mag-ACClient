@@ -106,12 +106,12 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private void UpdateDesiredPowerFromSliderX(int x)
+        private void UpdateDesiredPowerFromSlider()
         {
             if (combatDesiredPowerEl == null || combatDesiredPowerEl.Bounds.Width <= 0)
                 return;
 
-            var frac = Math.Clamp((x - combatDesiredPowerEl.Bounds.X) / (float)combatDesiredPowerEl.Bounds.Width, 0f, 1f);
+            var frac = GetSliderFraction(combatDesiredPowerEl);
             if (MathF.Abs(frac - DesiredAttackPower) > 0.001f)
             {
                 DesiredAttackPower = frac;

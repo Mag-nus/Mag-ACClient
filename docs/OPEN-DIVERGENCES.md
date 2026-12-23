@@ -18,9 +18,14 @@ Known or suspected differences from the retail client that are not settled: they
 | 9 | **Turn keys of the camera in first person** | Num4 and Num6, and the arrows in the alternate camera mode, send `TurnToHeading` 8 degrees on, at walking speed. | Holds the turn key, which runs when the run key is down. | **Fix**. |
 | 10 | **Mouse turning in first person** | The code turns the other way round from third person. | Ported as read. | **Study** in the running retail client. |
 | 11 | **Cycling fellows** | Walks the fellowship itself, so a fellow out of sight can be selected, in the order of its hash table. | Skips fellows the client has no object for. | **Study**: the selection can't yet hold an unknown object. |
-| 12 | **Double click in the windows** | Not compared. The world view asks Windows for the time and area. | The inventory and spell lists use 0.35 s. | **Study**. |
 | 13 | **Pending moves** | A move the server has not answered shows a placeholder in the target slot, and a second one into it says "Already attempting to place %s here". | No placeholder and no text. | **Fix**. |
 | 14 | **Effects and component panels** | Built from dat row templates (component header 0x10000466, row 0x10000467; effect icon 0x10000129, label 0x1000012A, value 0x1000012B), with the component table's icon. A spell examine lists component names in its text and marks missing ones on an icon row. | Drawn by hand, with our own row height and colours and the item's icon; the spell examine marks missing components by a red list. | **Fix**. |
 | 15 | **Magic keys** | Every magic command is an input action of the key map. | 0, - and = (quick slots 10 to 12) and Ctrl+Insert, Page Up, Delete and Page Down are tested before the key map, so they can't be rebound. | **Fix**, after comparing with the dat's default keys. |
 | 16 | **Dropping a spell on a bar's empty space** | Seems to do nothing unless the mouse is over a slot or the panel background. | Appends the spell. | **Study** in the running retail client. |
 | 17 | **/fillcomps order** | Walks the desired components in its hash table's order, which decides what is left out when the money limit is reached. | Walks them in our table's order. | **Study**. |
+| 18 | **Keys in text dialogs** | A dialog with a text field is answered only by its buttons. | Enter and Escape answer it too. | **Fix**, unless kept as a convenience. |
+| 19 | **Page Up and Page Down in text fields** | Puts the caret at the top left of the new view. | Moves the caret by one view. | **Fix**. |
+| 20 | **Raising panels on a click** | Only an element with attribute 0x33 comes to the front. | Every panel does. | **Fix**. |
+| 21 | **Escape in the stack size and component number fields** | Not read yet. | Drops the typed number. | **Study**. |
+| 22 | **Tooltips without an owner's box** | `SmartBox` names an element for things in the world. | Uses 0x10000395 for all of them. | **Study** which element it is. |
+| 23 | **Tooltips while a dialog is open** | Not compared. | No tooltip shows anywhere while any dialog is open, also one that doesn't block clicks. | **Study**. |

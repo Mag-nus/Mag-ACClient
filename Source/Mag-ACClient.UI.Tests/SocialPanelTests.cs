@@ -79,7 +79,7 @@ namespace Mag_ACClient.UI.Tests
             hud.BreakAllegianceRequested = id => kickedId = id;
             Click(0x10000265u);
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChar('\r');
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(0x50000020u, kickedId);
 
             // Fellowship tab (0x1000028E): Not-in-fellowship create flow.

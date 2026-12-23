@@ -1,6 +1,11 @@
 using System;
 using System.Collections.Generic;
 
+using ACE.DatLoader.Entity;
+using ACE.Entity.Enum;
+
+using Mag_ACClient.Assets;
+
 namespace Mag_ACClient.UI
 {
     public sealed partial class UiElement
@@ -35,9 +40,7 @@ namespace Mag_ACClient.UI
 
             var slotW = probe.AuthoredWidth;
             var slotH = probe.AuthoredHeight;
-            var cols = ItemListSlotCount > 0 && ItemListColumns > 0
-                ? ItemListColumns
-                : Math.Max(1, AuthoredWidth / slotW);
+            var cols = GetItemListColumns(slotW);
             var rows = Math.Max(1, AuthoredHeight / slotH);
             var maxVisible = cols * rows;
             var targetCount = ItemListSlotCount > 0 ? Math.Min(ItemListSlotCount, maxVisible) : maxVisible;
@@ -49,7 +52,15 @@ namespace Mag_ACClient.UI
                 AddChild(probe);
             }
 
-            while (Children.Count < targetCount)
+            ArrangeItemListSlots(targetCount, cols, 0, 0);
+        }
+
+        private int GetItemListColumns(int slotWidth) =>
+            ItemListSlotCount > 0 && ItemListColumns > 0 ? ItemListColumns : Math.Max(1, AuthoredWidth / slotWidth);
+
+        private void ArrangeItemListSlots(int count, int columns, int offsetX, int offsetY)
+        {
+            while (Children.Count < count)
             {
                 var slot = FromLayoutElement(LayoutItemSlot, ItemSlotTemplateId);
                 if (slot == null)
@@ -58,18 +69,18 @@ namespace Mag_ACClient.UI
                 AddChild(slot);
             }
 
-            if (Children.Count > targetCount)
+            if (Children.Count > count)
             {
-                for (var i = Children.Count - 1; i >= targetCount; i--)
+                for (var i = Children.Count - 1; i >= count; i--)
                     Children[i].Parent = null;
-                Children.RemoveRange(targetCount, Children.Count - targetCount);
+                Children.RemoveRange(count, Children.Count - count);
             }
 
             for (var i = 0; i < Children.Count; i++)
             {
                 var slot = Children[i];
-                slot.AuthoredX = (i % cols) * slotW;
-                slot.AuthoredY = (i / cols) * slotH;
+                slot.AuthoredX = (i % columns) * slot.AuthoredWidth - offsetX;
+                slot.AuthoredY = (i / columns) * slot.AuthoredHeight - offsetY;
                 slot.LeftEdge = 0;
                 slot.TopEdge = 0;
                 slot.RightEdge = 0;
@@ -258,6 +269,8 @@ namespace Mag_ACClient.UI
                 Children[i].Layout(Bounds, childOrigW, childOrigH);
         }
 
+        private static readonly Dictionary<uint, (byte[] Rgba, int Width, int Height)> AlphaMasks = new Dictionary<uint, (byte[] Rgba, int Width, int Height)>();
+
         /// <summary>
         /// Returns the frontmost visible element under (<paramref name="x"/>, <paramref name="y"/>); lower ZLevel is frontmost (disabled controls still absorb hit-tests per retail).
         /// </summary>
@@ -266,7 +279,8 @@ namespace Mag_ACClient.UI
             if (!Visible)
                 return null;
 
-            if (ClipChildren && !Bounds.Contains(x, y))
+            // retail: UIRegion::PointIsOverRegion
+            if (!Bounds.Contains(x, y) || IsMaskedOut(x - Bounds.X, y - Bounds.Y))
                 return null;
 
             // Hit-test in exact reverse of draw order so later equal-ZLevel siblings (drawn on top) receive clicks first.
@@ -279,7 +293,23 @@ namespace Mag_ACClient.UI
             }
 
             // Retail MouseHitTester::Recurse stops on m_bIsMouseVisible || ShouldBlockClicks (0x40).
-            return (MouseVisible || BlocksClicks) && Bounds.Contains(x, y) ? this : null;
+            return MouseVisible || BlocksClicks ? this : null;
+        }
+
+        // retail: SurfaceWindow::PointTestOverlay; the mouse passes through every pixel of the mask that isn't black.
+        private bool IsMaskedOut(int x, int y)
+        {
+            if (AlphaMaskTextureId == 0)
+                return false;
+
+            if (!AlphaMasks.TryGetValue(AlphaMaskTextureId, out var mask))
+                AlphaMasks[AlphaMaskTextureId] = mask = CursorResolver.DecodeCursorRgba(AlphaMaskTextureId);
+
+            if (mask.Rgba == null || x >= mask.Width || y >= mask.Height)
+                return false;
+
+            var pixel = (y * mask.Width + x) * 4;
+            return (mask.Rgba[pixel] | mask.Rgba[pixel + 1] | mask.Rgba[pixel + 2]) != 0;
         }
 
         private List<UiElement> GetDrawOrderChildren()
@@ -414,12 +444,9 @@ namespace Mag_ACClient.UI
                 AutoTooltipText = null;
                 if (Type == 12u)
                 {
-                    MaxTextScrollPx = 0;
-                    TextScrollOffsetPx = 0;
+                    TextScroll.Measure(0, 1, Bounds.Height);
                     TextScrollOffsetX = 0;
-                    var emptySb = FindTextScrollbar();
-                    if (emptySb != null)
-                        emptySb.Visible = false;
+                    FindTextScrollbar()?.SyncScrollbar(TextScroll);
                 }
                 if (CaretVisible && CaretIndex >= 0)
                 {
@@ -472,25 +499,9 @@ namespace Mag_ACClient.UI
                     var scrollY = 0;
                     if (!TextOneLine && Type == 12u)
                     {
-                        var sb = FindTextScrollbar();
-                        if (th > availH && availH > 0)
-                        {
-                            MaxTextScrollPx = Math.Max(0, th - availH);
-                            TextScrollOffsetPx = Math.Clamp(TextScrollOffsetPx, 0, MaxTextScrollPx);
-                            scrollY = TextScrollOffsetPx;
-                            if (sb != null)
-                            {
-                                sb.Visible = true;
-                                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx, availH);
-                            }
-                        }
-                        else
-                        {
-                            MaxTextScrollPx = 0;
-                            TextScrollOffsetPx = 0;
-                            if (sb != null)
-                                sb.Visible = false;
-                        }
+                        TextScroll.Measure(availH > 0 ? th : 0, font.LineHeight, Math.Max(0, availH));
+                        scrollY = TextScroll.Offset;
+                        FindTextScrollbar()?.SyncScrollbar(TextScroll);
                     }
 
                     var scrollX = 0;
@@ -530,6 +541,7 @@ namespace Mag_ACClient.UI
                         var contentArg = Math.Max(scrollableH, font.LineHeight);
                         var oy = CalcJustification(paperH - mt - mb, contentArg, VerticalJustification) - scrollY;
                         var outline = TextOutlineEnabled && TextOutlineColor.HasValue ? TextOutlineColor.Value : (UiColor?)null;
+                        SetTextLayout(font, Bounds.X + ml - scrollX, Bounds.Y + mt + oy, availW);
                         font.EmitTextFromLines(
                             list, Text, wrappedLines, Bounds.X + ml - scrollX, Bounds.Y + mt + oy, availW, TextColor, outline, textClip,
                             HorizontalJustification, TextColorRuns,
@@ -541,35 +553,17 @@ namespace Mag_ACClient.UI
         }
 
         /// <summary>
-        /// Advances retail MediaType.Animation frame loops and smooth UIElement_Meter target fills across this subtree.
+        /// Advances the state's media and smooth UIElement_Meter target fills across this subtree.
         /// </summary>
         public void UpdateAnimations(double dt)
         {
             if (dt <= 0.0 || !Visible)
                 return;
 
-            if (AnimationFrames != null && AnimationFrames.Length > 1 && AnimationDuration > 0f)
+            if (media != null)
             {
-                animationElapsed += dt;
-                if (AnimationLoops)
-                    animationElapsed %= AnimationDuration;
-                else if (animationElapsed > AnimationDuration)
-                    animationElapsed = AnimationDuration;
-
-                var t = Math.Clamp((float)(animationElapsed / AnimationDuration), 0f, 1f);
-                var idx = Math.Clamp((int)((AnimationFrames.Length - 1) * t + 0.5f), 0, AnimationFrames.Length - 1);
-                var frameTex = AnimationFrames[idx];
-                if (frameTex != 0)
-                    ImageTextureId = frameTex;
-            }
-
-            if (fadeActive && fadeDuration > 0f)
-            {
-                fadeElapsed += dt;
-                var t = Math.Clamp((float)(fadeElapsed / fadeDuration), 0f, 1f);
-                Alpha = fadeStartAlpha + (fadeEndAlpha - fadeStartAlpha) * t;
-                if (t >= 1f)
-                    fadeActive = false;
+                mediaElapsed += dt;
+                RunMedia();
             }
 
             if (MeterTargetFraction.HasValue)
@@ -596,6 +590,61 @@ namespace Mag_ACClient.UI
                 Children[i].UpdateAnimations(dt);
         }
 
+        private void StartMedia(List<MediaDesc> newMedia)
+        {
+            media = newMedia;
+            mediaIndex = 0;
+            mediaElapsed = 0.0;
+            RunMedia();
+        }
+
+        // retail: MediaMachine::Update (0x00465BA0), which runs a state's media as a list of steps. Every pause in the dats has one
+        // length and every step is certain; sounds, cursors and masks are read when the element is built, movies by the intro screen.
+        private void RunMedia()
+        {
+            while (mediaIndex < media.Count)
+            {
+                var step = media[mediaIndex];
+                switch (step.Type)
+                {
+                    case MediaType.Image:
+                        ImageTextureId = step.File;
+                        ImageDrawMode = step.DrawMode;
+                        break;
+                    case MediaType.Animation:
+                        var played = step.Duration > 0f ? Math.Min((float)(mediaElapsed / step.Duration), 1f) : 0f;
+                        if (step.Frames.Count > 0)
+                        {
+                            ImageTextureId = step.Frames[(int)((step.Frames.Count - 1) * played + 0.5f)];
+                            ImageDrawMode = step.DrawMode;
+                        }
+                        if (played < 1f)
+                            return;
+                        break;
+                    case MediaType.Pause:
+                        if (mediaElapsed < step.MaxDuration)
+                            return;
+                        break;
+                    case MediaType.Fade:
+                        var faded = step.Duration > 0f ? Math.Min((float)(mediaElapsed / step.Duration), 1f) : 1f;
+                        Alpha = step.StartAlpha + (step.EndAlpha - step.StartAlpha) * faded;
+                        if (faded < 1f)
+                            return;
+                        break;
+                    case MediaType.State:
+                        media = null;
+                        SetState(step.StateId);
+                        return;
+                    case MediaType.Jump:
+                        mediaIndex = (int)step.JumpItemIndex - 1;
+                        break;
+                }
+                mediaIndex++;
+                mediaElapsed = 0.0;
+            }
+            media = null;
+        }
+
         /// <summary>
         /// Updates a button's retail visual state (Disabled, Pressed, Hover, Selected, or Normal) when those states exist on the element.
         /// Retail UIElement_Button::UpdateState_ shows Hover (2/7) when pressed and dragged off, and Pressed (3/8) only while pressed and hovered.
@@ -606,14 +655,10 @@ namespace Mag_ACClient.UI
             uint targetState;
             if (!enabled)
             {
-                if (HasState(StateDisabled))
-                    targetState = StateDisabled;
-                else if (selected && HasState(StateSelected))
-                    targetState = StateSelected;
-                else if (HasState(StateNormal))
-                    targetState = StateNormal;
-                else
+                // retail: a ghosted button without that state keeps its look
+                if (!HasState(StateDisabled))
                     return;
+                targetState = StateDisabled;
             }
             else if (pressed && hovered && selected && HasState(StateSelectedPressed))
                 targetState = StateSelectedPressed;

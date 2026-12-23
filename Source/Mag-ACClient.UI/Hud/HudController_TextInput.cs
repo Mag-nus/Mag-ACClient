@@ -1,0 +1,500 @@
+using System;
+using System.Globalization;
+
+namespace Mag_ACClient.UI
+{
+    public sealed partial class HudController
+    {
+        private enum HudTextField
+        {
+            None,
+            Chat,
+            Inscription,
+            Book,
+            StackSplit,
+            ComponentKeep,
+            FellowshipName,
+            FriendName,
+            SquelchName,
+            JournalLabel,
+            JournalTitle,
+            JournalNotes,
+            JournalDays,
+            JournalHours,
+            JournalMinutes,
+            JournalSearch
+        }
+
+        private HudTextField focusedField;
+        private readonly TextEditor fieldEditor = new TextEditor();
+        private bool selectingFieldText;
+        private double caretBlinkElapsed;
+
+        public bool AnyTextInputFocused => focusedField != HudTextField.None || ActiveTextPrompt != null;
+
+        // Setting these to false drops the focus without sending what was typed.
+        public bool ChatFocused
+        {
+            get => focusedField == HudTextField.Chat;
+            set => SetFieldFocus(HudTextField.Chat, value);
+        }
+
+        public bool InscriptionFocused
+        {
+            get => focusedField == HudTextField.Inscription;
+            set => SetFieldFocus(HudTextField.Inscription, value);
+        }
+
+        public bool BookEditFocused
+        {
+            get => focusedField == HudTextField.Book;
+            set => SetFieldFocus(HudTextField.Book, value);
+        }
+
+        public bool StackSplitFocused
+        {
+            get => focusedField == HudTextField.StackSplit;
+            set => SetFieldFocus(HudTextField.StackSplit, value);
+        }
+
+        public bool ComponentKeepFocused => focusedField == HudTextField.ComponentKeep;
+
+        private TextEditor ActiveEditor => ActiveTextPrompt?.Input ?? (ChatFocused ? Chat.Input : focusedField != HudTextField.None ? fieldEditor : null);
+
+        private void SetFieldFocus(HudTextField field, bool focused)
+        {
+            if (focused)
+                FocusTextField(field);
+            else if (focusedField == field)
+                focusedField = HudTextField.None;
+        }
+
+        private void FocusTextField(HudTextField field)
+        {
+            if (focusedField == field)
+                return;
+
+            BlurTextInputs();
+            focusedField = field;
+            caretBlinkElapsed = 0.0;
+            if (field == HudTextField.Chat)
+                return;
+
+            (fieldEditor.MaxLength, fieldEditor.OneLine, fieldEditor.DigitsOnly) = field switch
+            {
+                HudTextField.Inscription => (300, false, false),
+                HudTextField.Book => (Book.MaxCharactersPerPage, false, false),
+                HudTextField.StackSplit => (7, true, true),
+                HudTextField.ComponentKeep => (5, true, true),
+                HudTextField.JournalLabel => (32, true, false),
+                HudTextField.JournalTitle or HudTextField.JournalSearch => (48, true, false),
+                HudTextField.JournalNotes => (1000, false, false),
+                HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => (2, true, true),
+                _ => (40, true, false)
+            };
+            fieldEditor.Edited = StoreFieldText;
+            fieldEditor.SetText(GetFieldText(field) ?? field switch
+            {
+                HudTextField.StackSplit => Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString(CultureInfo.InvariantCulture),
+                HudTextField.JournalDays => Journal.CurrentPage.Days.ToString(CultureInfo.InvariantCulture),
+                HudTextField.JournalHours => Journal.CurrentPage.Hours.ToString(CultureInfo.InvariantCulture),
+                HudTextField.JournalMinutes => Journal.CurrentPage.Minutes.ToString(CultureInfo.InvariantCulture),
+                _ => string.Empty
+            });
+        }
+
+        public void FocusStackSplitEntry()
+        {
+            if (SelectedItemStackCount < 2)
+                return;
+
+            FocusTextField(HudTextField.StackSplit);
+            fieldEditor.SelectAll();
+        }
+
+        public void FocusComponentKeepEntry(uint wcid, int currentDesired)
+        {
+            BlurTextInputs();
+            componentKeepWcid = wcid;
+            FocusTextField(HudTextField.ComponentKeep);
+            fieldEditor.SetText(Math.Clamp(currentDesired, 0, 5000).ToString(CultureInfo.InvariantCulture));
+            fieldEditor.SelectAll();
+        }
+
+        /// <summary>
+        /// Takes the focus from the field that has it, which sends or applies what was typed.
+        /// </summary>
+        private void BlurTextInputs()
+        {
+            var field = focusedField;
+            focusedField = HudTextField.None;
+            selectingFieldText = false;
+            switch (field)
+            {
+                case HudTextField.Inscription:
+                    CommitInscriptionIfChanged();
+                    break;
+                case HudTextField.Book:
+                    CommitBookPageIfDirty();
+                    break;
+                case HudTextField.StackSplit:
+                    if (SelectedItemStackCount > 1 && int.TryParse(fieldEditor.Text, out var amount) && amount >= 1)
+                        SelectedStackSplitAmount = Math.Clamp(amount, 1, SelectedItemStackCount);
+                    break;
+                case HudTextField.ComponentKeep:
+                    // retail: gmSpellComponentUI puts the old number back and sends nothing for one outside 0..5000.
+                    var desired = int.TryParse(fieldEditor.Text, out var typed) ? typed : 0;
+                    if (desired > 5000)
+                        break;
+                    UpdateLocalComponentDesired(componentKeepWcid, desired);
+                    DesiredComponentLevelChanged?.Invoke(componentKeepWcid, (uint)desired);
+                    break;
+                case >= HudTextField.JournalLabel:
+                    if (Journal.Dirty)
+                        JournalChanged?.Invoke();
+                    break;
+            }
+        }
+
+        // The number fields keep what is typed in the editor, so they have no text here.
+        private string GetFieldText(HudTextField field) => field switch
+        {
+            HudTextField.Inscription => inscriptionEditText,
+            HudTextField.Book => Book.EditText,
+            HudTextField.FellowshipName => Social.FellowshipNameInput,
+            HudTextField.FriendName => Social.FriendNameInput,
+            HudTextField.SquelchName => Social.SquelchNameInput,
+            HudTextField.JournalLabel => Journal.CurrentPage.Label,
+            HudTextField.JournalTitle => Journal.CurrentPage.Title,
+            HudTextField.JournalNotes => Journal.CurrentPage.Notes,
+            HudTextField.JournalSearch => Journal.SearchQuery,
+            _ => null
+        };
+
+        private void StoreFieldText()
+        {
+            var text = fieldEditor.Text;
+            var page = Journal.CurrentPage;
+            _ = int.TryParse(text, out var number);
+            switch (focusedField)
+            {
+                case HudTextField.Inscription:
+                    inscriptionEditText = text;
+                    return;
+                case HudTextField.Book:
+                    Book.EditText = text;
+                    Book.Dirty = true;
+                    return;
+                case HudTextField.FellowshipName:
+                    Social.FellowshipNameInput = text;
+                    return;
+                case HudTextField.FriendName:
+                    Social.FriendNameInput = text;
+                    return;
+                case HudTextField.SquelchName:
+                    Social.SquelchNameInput = text;
+                    return;
+                case HudTextField.JournalSearch:
+                    Journal.SearchQuery = text;
+                    return;
+                case HudTextField.JournalLabel:
+                    page.Label = text;
+                    break;
+                case HudTextField.JournalTitle:
+                    page.Title = text;
+                    break;
+                case HudTextField.JournalNotes:
+                    page.Notes = text;
+                    break;
+                case HudTextField.JournalDays:
+                    page.Days = number;
+                    break;
+                case HudTextField.JournalHours:
+                    page.Hours = number;
+                    break;
+                case HudTextField.JournalMinutes:
+                    page.Minutes = number;
+                    break;
+                default:
+                    return;
+            }
+            Journal.Dirty = true;
+        }
+
+        /// <summary>
+        /// Drops the focus of a field that can't be edited any more, and follows a text changed from outside (another page).
+        /// </summary>
+        private void RefreshFieldEditor()
+        {
+            if (focusedField != HudTextField.None && !CanFocusField(focusedField))
+            {
+                BlurTextInputs();
+                return;
+            }
+
+            var stored = GetFieldText(focusedField);
+            if (stored != null && !string.Equals(stored, fieldEditor.Text, StringComparison.Ordinal))
+                fieldEditor.SetText(stored);
+        }
+
+        private UiElement GetFieldElement(HudTextField field) => field switch
+        {
+            HudTextField.Chat => chatInputBox,
+            HudTextField.Inscription => examineInscriptionEl,
+            HudTextField.Book => bookTextEl,
+            HudTextField.StackSplit => targetStackEntryEl,
+            HudTextField.FellowshipName => fellowNameEntryEl,
+            HudTextField.FriendName => friendsNameEntryEl,
+            HudTextField.SquelchName => squelchNameEntryEl,
+            HudTextField.JournalLabel => journalLabelEntryEl,
+            HudTextField.JournalTitle => journalTitleEntryEl,
+            HudTextField.JournalNotes => journalNotesEntryEl,
+            HudTextField.JournalDays => journalDaysEntryEl,
+            HudTextField.JournalHours => journalHoursEntryEl,
+            HudTextField.JournalMinutes => journalMinutesEntryEl,
+            HudTextField.JournalSearch => pageListSearchEntryEl,
+            _ => null
+        };
+
+        private HudTextField FindTextField(UiElement el)
+        {
+            for (; el != null; el = el.Parent)
+                for (var field = HudTextField.Chat; field <= HudTextField.JournalSearch; field++)
+                    if (GetFieldElement(field) == el)
+                        return field;
+            return HudTextField.None;
+        }
+
+        private bool CanFocusField(HudTextField field) => field switch
+        {
+            HudTextField.None => false,
+            HudTextField.Inscription => CurrentExamine != null && CurrentExamine.CanEditInscription,
+            HudTextField.Book => Book.IsOpen && Book.CanEditCurrentPage,
+            HudTextField.StackSplit => SelectedItemStackCount > 1,
+            HudTextField.JournalDays or HudTextField.JournalHours or HudTextField.JournalMinutes => !Journal.CurrentPage.TimerRunning,
+            _ => true
+        };
+
+        // retail: UIElement_Text::MouseDown
+        private bool TryBeginFieldSelection(HudTextField field, int x, int y)
+        {
+            if (!CanFocusField(field))
+                return false;
+
+            var wasFocused = focusedField == field;
+            FocusTextField(field);
+            if (field == HudTextField.StackSplit && !wasFocused)
+            {
+                fieldEditor.SelectAll();
+                return true;
+            }
+
+            ActiveEditor.MoveCaret(GetFieldElement(field).GetTextIndexAt(x, y), wasFocused && ShiftHeld);
+            selectingFieldText = true;
+            caretBlinkElapsed = 0.0;
+            return true;
+        }
+
+        /// <summary>
+        /// Shows a field's text, with the caret, selection and focused look (retail state 4) while it has the focus.
+        /// </summary>
+        private void SyncTextField(HudTextField field, string text)
+        {
+            var el = GetFieldElement(field);
+            if (el == null)
+                return;
+
+            var focused = focusedField == field;
+            if (focused)
+            {
+                RefreshFieldEditor();
+                focused = focusedField == field;
+            }
+            if (focused)
+                el.ShowEditor(ActiveEditor, IsCaretBlinkedOn);
+            else
+            {
+                el.Text = text;
+                el.HideEditor();
+            }
+
+            if (focused && el.StateId != UiElement.StateFocused && el.HasState(UiElement.StateFocused))
+                el.SetState(UiElement.StateFocused);
+            else if (!focused && el.StateId == UiElement.StateFocused)
+                el.SetState(UiElement.StateNormal);
+        }
+
+        // retail: UIElement_Text::Global_Loop blinks at the Windows caret rate, and starts over at each edit or move
+        private bool IsCaretBlinkedOn => InputSettings.CaretBlinkSeconds <= 0.0 || ((int)(caretBlinkElapsed / InputSettings.CaretBlinkSeconds) & 1) == 0;
+
+        /// <summary>
+        /// Returns the selected text (or the selected chat log lines), and removes it from the field when cutting.
+        /// </summary>
+        public string CopySelectedText(bool cut)
+        {
+            var editor = ActiveEditor;
+            if (editor == null)
+                return null;
+
+            caretBlinkElapsed = 0.0;
+            if (cut)
+                return editor.CutSelection();
+            return editor.HasSelection || !ChatFocused ? editor.SelectedText : CopyChatLogSelection();
+        }
+
+        public void PasteText(string text)
+        {
+            RefreshFieldEditor();
+            ActiveEditor?.InsertText(text);
+            RevealCaret();
+        }
+
+        public bool HandleChar(char c)
+        {
+            if (c is '\r' or '\n')
+                return HandleChatKey(ChatEditKey.Enter);
+            if (c == '\b')
+                return HandleChatKey(ChatEditKey.Backspace);
+            if (c == '\x1B')
+                return HandleChatKey(ChatEditKey.Escape);
+
+            RefreshFieldEditor();
+            if (ActiveEditor == null)
+                return false;
+
+            if (char.IsControl(c))
+                return true;
+            if (ActiveTextPrompt == null && ChatFocused)
+                Chat.InsertChar(c);
+            else
+                ActiveEditor.InsertChar(c);
+            RevealCaret();
+            return true;
+        }
+
+        public bool HandleChatKey(ChatEditKey key, bool extendSelection = false)
+        {
+            var prompt = ActiveTextPrompt;
+            if (prompt != null && key is ChatEditKey.Enter or ChatEditKey.Escape)
+                return prompt.HandleChar(key == ChatEditKey.Enter ? '\r' : '\x1B');
+
+            if (Barber.IsOpen && key == ChatEditKey.Escape)
+            {
+                CloseBarberModal(notifyCancelled: true);
+                return true;
+            }
+
+            RefreshFieldEditor();
+            var editor = ActiveEditor;
+            if (editor == null)
+                return false;
+
+            var el = prompt == null ? GetFieldElement(focusedField) : null;
+            var multiLine = el != null && !editor.OneLine;
+            if (multiLine)
+                el.ShowEditor(editor, caretVisible: true);
+            switch (key)
+            {
+                case ChatEditKey.Enter:
+                    AcceptField();
+                    break;
+                case ChatEditKey.Escape:
+                    // the number fields go back to the old number
+                    if (focusedField is HudTextField.StackSplit or HudTextField.ComponentKeep)
+                        focusedField = HudTextField.None;
+                    BlurTextInputs();
+                    break;
+                case ChatEditKey.Backspace:
+                    editor.Backspace();
+                    break;
+                case ChatEditKey.Delete:
+                    editor.Delete();
+                    break;
+                case ChatEditKey.Left:
+                    editor.MoveLeft(extendSelection);
+                    break;
+                case ChatEditKey.Right:
+                    editor.MoveRight(extendSelection);
+                    break;
+                case ChatEditKey.WordLeft:
+                    editor.MoveWordLeft(extendSelection);
+                    break;
+                case ChatEditKey.WordRight:
+                    editor.MoveWordRight(extendSelection);
+                    break;
+                case ChatEditKey.Home:
+                    editor.MoveCaret(multiLine ? el.GetTextLineAt(editor.CaretIndex).Start : 0, extendSelection);
+                    break;
+                case ChatEditKey.End:
+                    editor.MoveCaret(multiLine ? el.GetTextLineAt(editor.CaretIndex).End : editor.Length, extendSelection);
+                    break;
+                case ChatEditKey.TextStart:
+                    editor.MoveCaret(0, extendSelection);
+                    break;
+                case ChatEditKey.TextEnd:
+                    editor.MoveCaret(editor.Length, extendSelection);
+                    break;
+                case ChatEditKey.Up when prompt == null && ChatFocused:
+                    Chat.HistoryUp();
+                    break;
+                case ChatEditKey.Down when prompt == null && ChatFocused:
+                    Chat.HistoryDown();
+                    break;
+                default:
+                    if (!multiLine)
+                        break;
+                    var lines = key switch
+                    {
+                        ChatEditKey.Up => -1,
+                        ChatEditKey.Down => 1,
+                        ChatEditKey.PageUp => 1 - el.TextLinesInView,
+                        _ => el.TextLinesInView - 1
+                    };
+                    editor.MoveCaret(el.MoveTextIndexByLines(editor.CaretIndex, lines), extendSelection);
+                    break;
+            }
+            RevealCaret();
+            return true;
+        }
+
+        private void AcceptField()
+        {
+            switch (focusedField)
+            {
+                case HudTextField.Chat:
+                    SubmitCurrentChatInput();
+                    return;
+                case HudTextField.Inscription:
+                case HudTextField.Book:
+                case HudTextField.JournalNotes:
+                    fieldEditor.InsertChar('\n');
+                    return;
+                case HudTextField.FellowshipName:
+                    TriggerCreateFellowship();
+                    break;
+                case HudTextField.FriendName:
+                    TriggerAddFriend();
+                    break;
+                case HudTextField.SquelchName:
+                    TriggerAddSquelch(account: false);
+                    break;
+                case HudTextField.JournalSearch:
+                    Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
+                    pageListScroll.Offset = 0;
+                    break;
+            }
+            BlurTextInputs();
+        }
+
+        private void RevealCaret()
+        {
+            caretBlinkElapsed = 0.0;
+            var el = GetFieldElement(focusedField);
+            if (ActiveTextPrompt != null || el == null || fieldEditor.OneLine || ChatFocused)
+                return;
+
+            el.ShowEditor(fieldEditor, caretVisible: true);
+            el.ScrollTextIntoView(fieldEditor.CaretIndex);
+        }
+    }
+}

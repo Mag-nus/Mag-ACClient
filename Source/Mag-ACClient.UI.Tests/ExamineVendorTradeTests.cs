@@ -159,8 +159,11 @@ namespace Mag_ACClient.UI.Tests
             hud.InscriptionFocused = true;
             hud.HandleChar('!');
             hud.HandleChatKey(ChatEditKey.Enter);
+            hud.HandleChatKey(ChatEditKey.WordLeft);
+            hud.HandleChar('n');
+            hud.HandleChatKey(ChatEditKey.Escape);
             Assert.AreEqual(0x80002001u, submittedObj);
-            Assert.AreEqual("Old text!", submittedText);
+            Assert.AreEqual("Old ntext!\n", submittedText, "Enter adds a line, the caret moves by words, and Escape sends the text.");
             Assert.IsFalse(hud.InscriptionFocused);
 
             // Switch to Creature/Character page.
@@ -408,6 +411,8 @@ namespace Mag_ACClient.UI.Tests
             var buffsLamp = hud.FindElement(0x100000F5u);
             var pressedBorderChild = buffsLamp.FindById(0x100000F2u);
             Assert.IsNotNull(pressedBorderChild);
+            hud.SetActiveEnchantments(new[] { new HudEnchantmentEntry { SpellId = 1002, Name = "Strength Self VIII", RemainingSeconds = 120.0, IsBeneficial = true } });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             hud.HandleMouseMove(buffsLamp.Bounds.X + 4, buffsLamp.Bounds.Y + 4);
             hud.HandleMouseDown(buffsLamp.Bounds.X + 4, buffsLamp.Bounds.Y + 4);
             Assert.AreEqual(0x0600749Bu, pressedBorderChild.ImageTextureId);
@@ -539,7 +544,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.InscriptionFocused);
             hud.HandleChar('H');
             hud.HandleChar('i');
-            hud.HandleChar('\r');
+            hud.HandleChar('\x1B');
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("+Claude", hud.CurrentExamine.ScribeName);
             Assert.AreEqual("--+Claude", sigEl.Text);
@@ -547,9 +552,10 @@ namespace Mag_ACClient.UI.Tests
             // Clearing the inscription clears the signature immediately too.
             hud.HandleMouseDown(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
             hud.HandleMouseUp();
+            hud.HandleChatKey(ChatEditKey.TextEnd);
             hud.HandleChar('\b');
             hud.HandleChar('\b');
-            hud.HandleChar('\r');
+            hud.HandleChar('\x1B');
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsNull(hud.CurrentExamine.ScribeName);
             Assert.IsFalse(sigEl.Visible);
@@ -671,10 +677,9 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.HasOpenDropdown);
             Assert.AreEqual(UiElement.StateSelected, catMenu.StateId);
             // Entries are: [0]="All Items", [1]="Armor", [2]="Weapons". Click row 1 ("Armor").
-            var armorRowY = catMenu.Bounds.Bottom + 1 + 18 + 9;
-            if (catMenu.Bounds.Bottom + 3 * 18 + 2 > 720)
-                armorRowY = catMenu.Bounds.Y - (3 * 18 + 2) + 1 + 18 + 9;
-            hud.HandleMouseDown(catMenu.Bounds.X + 12, armorRowY);
+            var armorRow = hud.FindElement(0x10000350u).Children[1];
+            Assert.AreEqual(catMenu.Bounds.Bottom - 1 + armorRow.Bounds.Height, armorRow.Bounds.Y);
+            hud.HandleMouseDown(armorRow.Bounds.X + 12, armorRow.Bounds.Y + 9);
             Assert.IsFalse(hud.HasOpenDropdown);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual("Armor", catLabel.Text);
@@ -694,10 +699,11 @@ namespace Mag_ACClient.UI.Tests
             var bookMenu = hud.FindElement(0x10000470u);
             hud.HandleMouseDown(bookMenu.Bounds.X + 12, bookMenu.Bounds.Y + 6);
             Assert.IsTrue(hud.HasOpenDropdown);
-            var popupH = 8 * 18 + 2;
-            var popupTop = bookMenu.Bounds.Bottom + popupH <= 720 ? bookMenu.Bounds.Bottom : Math.Max(0, bookMenu.Bounds.Y - popupH);
-            // Click row 2 (Page 3).
-            hud.HandleMouseDown(bookMenu.Bounds.X + 12, popupTop + 1 + 2 * 18 + 9);
+            // The popup is at most 90 pixels high, so the ten pages scroll; page 3 is the third row.
+            Assert.AreEqual(90, hud.FindElement(0x10000475u).Bounds.Height);
+            Assert.IsTrue(hud.FindElement(0x10000477u).Visible);
+            var pageRow = hud.FindElement(0x10000476u).Children[2];
+            hud.HandleMouseDown(pageRow.Bounds.X + 12, pageRow.Bounds.Y + 9);
             Assert.IsFalse(hud.HasOpenDropdown);
             Assert.AreEqual(2, hud.Book.CurrentPageIndex);
             Assert.AreEqual(2, requestedPage);

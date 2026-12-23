@@ -125,7 +125,7 @@ namespace Mag_ACClient.UI.Tests
             hud.HandleMouseDown(skillRaiseBtn.Bounds.X + skillRaiseBtn.Bounds.Width / 2, skillRaiseBtn.Bounds.Y + skillRaiseBtn.Bounds.Height / 2);
             hud.HandleMouseUp();
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChar('\r');
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(Skill.ItemTinkering, trainedSkill);
             Assert.AreEqual(2, trainedCredits);
 

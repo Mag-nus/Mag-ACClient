@@ -12,7 +12,6 @@ namespace Mag_ACClient.UI
         {
             inventoryItems.Clear();
             inventoryItems.AddRange(items);
-            invScrollRow = ClampGridScrollRow(invScrollRow, GetActiveInventoryItems().Count, invItemGridEl);
         }
 
         public void SetInventoryContents(
@@ -37,8 +36,6 @@ namespace Mag_ACClient.UI
 
             if (ActiveInventoryContainerId != 0 && ActiveInventoryContainerId != MainPackId && !sidePackContents.ContainsKey(ActiveInventoryContainerId))
                 ActiveInventoryContainerId = MainPackId;
-
-            invScrollRow = ClampGridScrollRow(invScrollRow, GetActiveInventoryItems().Count, invItemGridEl);
         }
 
         public void SelectInventoryContainer(uint containerId)
@@ -50,7 +47,7 @@ namespace Mag_ACClient.UI
             else
                 return;
 
-            invScrollRow = 0;
+            invScroll.Offset = 0;
         }
 
         public void SetEquippedItems(IEnumerable<HudItemEntry> items)
@@ -83,16 +80,14 @@ namespace Mag_ACClient.UI
             if (items != null)
                 GroundContainer.Items.AddRange(items);
             if (changedContainer)
-                groundScrollRow = 0;
-            else
-                groundScrollRow = ClampGridScrollRow(groundScrollRow, GroundContainer.Items.Count, groundItemsEl);
+                groundScroll.Offset = 0;
         }
 
         public void CloseGroundContainer(bool notify = false)
         {
             var closedId = GroundContainer.RootContainerId;
             GroundContainer.Clear();
-            groundScrollRow = 0;
+            groundScroll.Offset = 0;
             if (envPanel != null)
                 envPanel.Visible = false;
             if (notify && closedId != 0)
@@ -145,7 +140,7 @@ namespace Mag_ACClient.UI
 
         public void BeginWorldItemDrag(HudItemEntry item, int splitAmount = 0)
         {
-            if (item == null || HasActiveConfirmation)
+            if (item == null)
                 return;
 
             useTargetState = null;
@@ -419,42 +414,6 @@ namespace Mag_ACClient.UI
             return best;
         }
 
-        private void ScrollInventoryGrid(int delta)
-        {
-            var items = GetActiveInventoryItems();
-            invScrollRow = ClampGridScrollRow(invScrollRow - delta, GetActiveInventorySlotCapacity(items.Count), invItemGridEl);
-        }
-
-        private void ScrollGroundGrid(int delta)
-        {
-            groundScrollRow = ClampGridScrollRow(groundScrollRow - delta, GroundContainer.Items.Count, groundItemsEl);
-        }
-
-        private static int GetGridColumns(UiElement grid)
-        {
-            if (grid == null)
-                return 6;
-            if (grid.ItemListSlotCount > 0 && grid.ItemListColumns > 0)
-                return grid.ItemListColumns;
-            if (grid.Children.Count > 0 && grid.Children[0].AuthoredWidth > 0)
-                return Math.Max(1, grid.AuthoredWidth / grid.Children[0].AuthoredWidth);
-            if (grid.ItemListColumns > 0)
-                return grid.ItemListColumns;
-            return 6;
-        }
-
-        private static int ClampGridScrollRow(int row, int slotCount, UiElement grid)
-        {
-            if (grid == null || grid.Children.Count == 0)
-                return 0;
-
-            var cols = GetGridColumns(grid);
-            var visibleRows = Math.Max(1, grid.Children.Count / cols);
-            var totalRows = Math.Max(1, (slotCount + cols - 1) / cols);
-            var maxScroll = Math.Max(0, totalRows - visibleRows);
-            return Math.Clamp(row, 0, maxScroll);
-        }
-
         private void SyncInventoryElements()
         {
             ApplyPaperdollSlotVisibility();
@@ -526,14 +485,9 @@ namespace Mag_ACClient.UI
             var activeItems = GetActiveInventoryItems();
             if (invItemGridEl != null && invItemGridEl.Children.Count > 0)
             {
-                var cols = GetGridColumns(invItemGridEl);
-                var visibleRows = Math.Max(1, invItemGridEl.Children.Count / cols);
-                var slotCapacity = GetActiveInventorySlotCapacity(activeItems.Count);
-                var totalRows = Math.Max(1, (slotCapacity + cols - 1) / cols);
-                var maxScroll = Math.Max(0, totalRows - visibleRows);
-                invScrollRow = Math.Clamp(invScrollRow, 0, maxScroll);
-                UiElement.SyncVerticalScrollbarThumb(invGridScrollEl, invScrollRow, maxScroll, visibleRows);
-                var startIndex = invScrollRow * cols;
+                invItemGridEl.ScrollItemListSlots(invScroll, GetActiveInventorySlotCapacity(activeItems.Count));
+                invGridScrollEl?.SyncScrollbar(invScroll);
+                var startIndex = invItemGridEl.ItemListFirstIndex;
                 for (var i = 0; i < invItemGridEl.Children.Count; i++)
                 {
                     var slot = invItemGridEl.Children[i];
@@ -740,19 +694,9 @@ namespace Mag_ACClient.UI
 
             if (groundItemsEl != null && groundItemsEl.Children.Count > 0)
             {
-                var cols = GetGridColumns(groundItemsEl);
-                var visibleRows = Math.Max(1, groundItemsEl.Children.Count / cols);
-                var totalRows = Math.Max(1, (GroundContainer.Items.Count + cols - 1) / cols);
-                var maxScroll = Math.Max(0, totalRows - visibleRows);
-                groundScrollRow = Math.Clamp(groundScrollRow, 0, maxScroll);
-                if (groundItemsScrollEl != null)
-                {
-                    groundItemsScrollEl.Visible = maxScroll > 0;
-                    if (maxScroll > 0)
-                        UiElement.SyncHorizontalScrollbarThumb(groundItemsScrollEl, groundScrollRow, maxScroll, visibleRows);
-                }
-
-                var startIndex = groundScrollRow * cols;
+                groundItemsEl.ScrollItemListSlots(groundScroll, GroundContainer.Items.Count);
+                groundItemsScrollEl?.SyncScrollbar(groundScroll);
+                var startIndex = groundItemsEl.ItemListFirstIndex;
                 for (var i = 0; i < groundItemsEl.Children.Count; i++)
                 {
                     var slot = groundItemsEl.Children[i];
@@ -876,12 +820,12 @@ namespace Mag_ACClient.UI
             return null;
         }
 
-        private void UpdateStackSplitFromSliderX(int x)
+        private void UpdateStackSplitFromSlider()
         {
             if (targetStackSliderEl == null || SelectedItemStackCount < 2 || targetStackSliderEl.Bounds.Width <= 0)
                 return;
 
-            var frac = Math.Clamp((x - targetStackSliderEl.Bounds.X) / (float)targetStackSliderEl.Bounds.Width, 0f, 1f);
+            var frac = GetSliderFraction(targetStackSliderEl);
             SelectedStackSplitAmount = Math.Min(1 + (int)(frac * SelectedItemStackCount), SelectedItemStackCount);
         }
 
@@ -918,7 +862,7 @@ namespace Mag_ACClient.UI
             if (clicked.Source == HudItemDragSource.Salvage)
             {
                 // retail: gmSalvageUI::ListenToElementMessage, a double-click takes the item off the list
-                if (lastItemClickObjectId == item.ObjectId && hudElapsedSeconds - lastItemClickTime <= 0.35)
+                if (lastItemClickObjectId == item.ObjectId && hudElapsedSeconds - lastItemClickTime <= InputSettings.DoubleClickSeconds)
                     Salvage.RemoveItem(item.ObjectId);
                 lastItemClickObjectId = item.ObjectId;
                 lastItemClickTime = hudElapsedSeconds;
@@ -929,7 +873,7 @@ namespace Mag_ACClient.UI
             {
                 // Retail toolbar shortcuts select on single-click and activate on double-click (spells still cast on double-click or hotkey).
                 var isDoubleShortcut = item.ObjectId == lastItemClickObjectId
-                    && (hudElapsedSeconds - lastItemClickTime) <= 0.35;
+                    && (hudElapsedSeconds - lastItemClickTime) <= InputSettings.DoubleClickSeconds;
                 lastItemClickObjectId = item.ObjectId;
                 lastItemClickTime = isDoubleShortcut ? -10.0 : hudElapsedSeconds;
                 if (item.SpellId != 0 || isDoubleShortcut)
@@ -959,7 +903,7 @@ namespace Mag_ACClient.UI
             }
 
             var onDollModel = clicked.Source == HudItemDragSource.Paperdoll && clicked.SourceSlotIndex == -1;
-            var isDouble = !onDollModel && hudElapsedSeconds - lastItemClickTime <= 0.35 && lastItemClickObjectId == item.ObjectId;
+            var isDouble = !onDollModel && hudElapsedSeconds - lastItemClickTime <= InputSettings.DoubleClickSeconds && lastItemClickObjectId == item.ObjectId;
             lastItemClickTime = isDouble ? -10.0 : hudElapsedSeconds;
             lastItemClickObjectId = item.ObjectId;
 
@@ -1152,10 +1096,9 @@ namespace Mag_ACClient.UI
                         return true;
                     }
                 }
-                if (groundItemsEl != null && groundItemsEl.Visible)
+                if (groundItemsEl != null && groundItemsEl.Visible && groundItemsEl.Bounds.Contains(x, y))
                 {
-                    var cols = GetGridColumns(groundItemsEl);
-                    var startIndex = groundScrollRow * cols;
+                    var startIndex = groundItemsEl.ItemListFirstIndex;
                     for (var i = 0; i < groundItemsEl.Children.Count; i++)
                     {
                         var slot = groundItemsEl.Children[i];
@@ -1191,12 +1134,11 @@ namespace Mag_ACClient.UI
                     }
                 }
 
-                if (invItemGridEl != null && invItemGridEl.Visible)
+                if (invItemGridEl != null && invItemGridEl.Visible && invItemGridEl.Bounds.Contains(x, y))
                 {
                     var activeItems = GetActiveInventoryItems();
                     var activeContainer = ActiveInventoryContainerId != 0 ? ActiveInventoryContainerId : MainPackId;
-                    var cols = GetGridColumns(invItemGridEl);
-                    var startIndex = invScrollRow * cols;
+                    var startIndex = invItemGridEl.ItemListFirstIndex;
                     for (var i = 0; i < invItemGridEl.Children.Count; i++)
                     {
                         var slot = invItemGridEl.Children[i];

@@ -7,25 +7,6 @@ using ACE.Entity.Enum;
 
 namespace Mag_ACClient.UI
 {
-    public enum ChatEditKey
-    {
-        Enter,
-        Escape,
-        Backspace,
-        Delete,
-        Left,
-        Right,
-        Home,
-        End,
-        Up,
-        Down,
-        SelectLeft,
-        SelectRight,
-        SelectHome,
-        SelectEnd,
-        SelectAll
-    }
-
     public readonly record struct ChatTellSpan(int Start, int Length, string Target, uint LinkId = 0);
 
     public readonly record struct ChatEntry(
@@ -43,14 +24,59 @@ namespace Mag_ACClient.UI
         public string Name { get; set; }
         public ulong ChannelMask { get; set; }
         public List<ChatEntry> Lines { get; } = new List<ChatEntry>();
-        public int ScrollOffset { get; set; }
-        public bool HasUnread { get; set; }
+        public ScrollState Scroll { get; } = new ScrollState(isText: true);
+        // A line arrived below the visible ones; the window that shows it takes this back.
+        public bool HasNewTextBelow { get; set; }
+
+        // The height of each line drawn so far, in the font and width it was drawn with.
+        private readonly List<int> lineHeights = new List<int>();
+        private UiFont measuredFont;
+        private int measuredWidth;
 
         public ChatTab(int index, string name, ulong channelMask)
         {
             Index = index;
             Name = name;
             ChannelMask = channelMask;
+        }
+
+        /// <summary>
+        /// Measures the lines added since the last time. A chat that showed its end still does, any other keeps its place.
+        /// </summary>
+        // retail: ChatInterface::RecvNotice_DisplayFinalStringInfo
+        public IReadOnlyList<int> MeasureLines(UiFont font, int width, int minLineHeight, int viewHeight)
+        {
+            if (measuredFont != font || measuredWidth != width)
+                lineHeights.Clear();
+            measuredFont = font;
+            measuredWidth = width;
+            while (lineHeights.Count < Lines.Count)
+                lineHeights.Add(Math.Max(minLineHeight, font.Measure(Lines[lineHeights.Count].Text, width).Height));
+
+            var contentHeight = 0;
+            foreach (var height in lineHeights)
+                contentHeight += height;
+            var wasAtEnd = Scroll.IsAtEnd;
+            Scroll.Measure(contentHeight, minLineHeight, viewHeight);
+            if (wasAtEnd)
+                Scroll.MoveTo(Scroll.MaxOffset);
+            return lineHeights;
+        }
+
+        public void RemoveFirstLine()
+        {
+            Lines.RemoveAt(0);
+            if (lineHeights.Count == 0)
+                return;
+            Scroll.RemoveFromStart(lineHeights[0]);
+            lineHeights.RemoveAt(0);
+        }
+
+        public void Clear()
+        {
+            Lines.Clear();
+            lineHeights.Clear();
+            Scroll.Measure(0, 1, Scroll.ViewSize);
         }
 
         public bool Accepts(ChatMessageType type)
@@ -115,7 +141,6 @@ namespace Mag_ACClient.UI
 
         private readonly ChatTab[] tabs;
         private readonly List<string> history = new List<string>();
-        private readonly StringBuilder input = new StringBuilder();
         private int historyIndex = -1;
         private string historyDraft = string.Empty;
         private StreamWriter logWriter;
@@ -129,23 +154,8 @@ namespace Mag_ACClient.UI
         public string LastTellSender { get; private set; }
         public string LastMonarchSender { get; set; }
         public string LastPatronSender { get; set; }
-        public string InputText => input.ToString();
-        public int CaretIndex { get; private set; }
-        public int SelectionAnchor { get; private set; } = -1;
-        public bool HasSelection => SelectionAnchor >= 0 && SelectionAnchor != CaretIndex;
-        public (int Start, int End) SelectionRange => HasSelection
-            ? (Math.Min(SelectionAnchor, CaretIndex), Math.Max(SelectionAnchor, CaretIndex))
-            : (CaretIndex, CaretIndex);
-        public string SelectedText
-        {
-            get
-            {
-                if (!HasSelection)
-                    return string.Empty;
-                var (start, end) = SelectionRange;
-                return input.ToString(start, end - start);
-            }
-        }
+        public TextEditor Input { get; } = new TextEditor { MaxLength = MaxInputLength };
+        public string InputText => Input.Text;
         public IReadOnlyList<string> History => history;
         public bool IsLoggingToFile => logWriter != null;
         public string LogFilePath => logFilePath;
@@ -157,6 +167,7 @@ namespace Mag_ACClient.UI
 
         public ChatManager()
         {
+            Input.Edited = () => historyIndex = -1;
             // Retail gmChatOptionsUI defaults: Main 0x1FBFFFFFF (drops Error/bit 26), Floaty 1..4 exact EoR masks.
             const ulong MainMask = 0x1FBFFFFFFul;
             const ulong Floaty1Mask = 0x0000101Cul;
@@ -372,10 +383,10 @@ namespace Mag_ACClient.UI
 
                     tab.Lines.Add(entry);
                     if (tab.Lines.Count > MaxLinesPerTab)
-                        tab.Lines.RemoveAt(0);
+                        tab.RemoveFirstLine();
 
-                    if (t != ActiveTabIndex || tab.ScrollOffset > 0)
-                        tab.HasUnread = true;
+                    if (!tab.Scroll.IsAtEnd)
+                        tab.HasNewTextBelow = true;
                 }
             }
         }
@@ -386,28 +397,9 @@ namespace Mag_ACClient.UI
                 return;
 
             ActiveTabIndex = index;
-            if (tabs[index].ScrollOffset == 0)
-                tabs[index].HasUnread = false;
         }
 
-        public void ScrollActiveTab(int delta) => ScrollTab(ActiveTabIndex, delta);
-
-        public void ScrollTab(int tabIndex, int delta)
-        {
-            if (tabIndex < 0 || tabIndex >= tabs.Length)
-                return;
-
-            var tab = tabs[tabIndex];
-            tab.ScrollOffset = Math.Clamp(tab.ScrollOffset + delta, 0, Math.Max(0, tab.Lines.Count - 1));
-            if (tab.ScrollOffset == 0)
-                tab.HasUnread = false;
-        }
-
-        public void JumpActiveTabToBottom()
-        {
-            ActiveTab.ScrollOffset = 0;
-            ActiveTab.HasUnread = false;
-        }
+        public void JumpActiveTabToBottom() => ActiveTab.Scroll.MoveTo(ActiveTab.Scroll.MaxOffset);
 
         public void Clear(bool allTabs)
         {
@@ -415,16 +407,12 @@ namespace Mag_ACClient.UI
             {
                 for (var i = 0; i < tabs.Length; i++)
                 {
-                    tabs[i].Lines.Clear();
-                    tabs[i].ScrollOffset = 0;
-                    tabs[i].HasUnread = false;
+                    tabs[i].Clear();
                 }
             }
             else
             {
-                ActiveTab.Lines.Clear();
-                ActiveTab.ScrollOffset = 0;
-                ActiveTab.HasUnread = false;
+                ActiveTab.Clear();
             }
         }
 
@@ -484,18 +472,8 @@ namespace Mag_ACClient.UI
 
         public void InsertChar(char c)
         {
-            if (char.IsControl(c))
-                return;
-
-            DeleteSelection();
-            if (c == ' ' && CaretIndex == input.Length && TryExpandReplyPrefixOnSpace())
-                return;
-            if (input.Length >= MaxInputLength)
-                return;
-
-            input.Insert(CaretIndex, c);
-            CaretIndex++;
-            historyIndex = -1;
+            if (c != ' ' || Input.HasSelection || Input.CaretIndex != Input.Length || !TryExpandReplyPrefixOnSpace())
+                Input.InsertChar(c);
         }
 
         /// <summary>
@@ -503,10 +481,11 @@ namespace Mag_ACClient.UI
         /// </summary>
         public bool TryExpandReplyPrefixOnSpace()
         {
-            if (input.Length < 2 || (input[0] != '/' && input[0] != '@'))
+            var typed = InputText;
+            if (typed.Length < 2 || (typed[0] != '/' && typed[0] != '@'))
                 return false;
 
-            var cmd = input.ToString(1, input.Length - 1);
+            var cmd = typed.Substring(1);
             string target = null;
             if (cmd.Equals("r", StringComparison.OrdinalIgnoreCase)
                 || cmd.Equals("rp", StringComparison.OrdinalIgnoreCase)
@@ -521,115 +500,9 @@ namespace Mag_ACClient.UI
                 return false;
 
             var expanded = $"@tell {target}, ";
-            input.Clear();
-            input.Append(expanded.Length > MaxInputLength ? expanded.Substring(0, MaxInputLength) : expanded);
-            CaretIndex = input.Length;
-            SelectionAnchor = -1;
+            Input.SetText(expanded);
             historyIndex = -1;
             return true;
-        }
-
-        public void InsertText(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-                return;
-
-            DeleteSelection();
-            for (var i = 0; i < text.Length && input.Length < MaxInputLength; i++)
-            {
-                var c = text[i];
-                if (char.IsControl(c))
-                    continue;
-                input.Insert(CaretIndex, c);
-                CaretIndex++;
-            }
-            historyIndex = -1;
-        }
-
-        public void SelectAll()
-        {
-            if (input.Length == 0)
-            {
-                SelectionAnchor = -1;
-                CaretIndex = 0;
-                return;
-            }
-            SelectionAnchor = 0;
-            CaretIndex = input.Length;
-        }
-
-        public void ClearSelection() => SelectionAnchor = -1;
-
-        public bool DeleteSelection()
-        {
-            if (!HasSelection)
-            {
-                SelectionAnchor = -1;
-                return false;
-            }
-
-            var (start, end) = SelectionRange;
-            input.Remove(start, end - start);
-            CaretIndex = start;
-            SelectionAnchor = -1;
-            historyIndex = -1;
-            return true;
-        }
-
-        public string CopySelection() => SelectedText;
-
-        public string CutSelection()
-        {
-            var text = SelectedText;
-            DeleteSelection();
-            return text;
-        }
-
-        public void Backspace()
-        {
-            if (DeleteSelection())
-                return;
-
-            if (CaretIndex <= 0)
-                return;
-
-            input.Remove(CaretIndex - 1, 1);
-            CaretIndex--;
-            historyIndex = -1;
-        }
-
-        public void Delete()
-        {
-            if (DeleteSelection())
-                return;
-
-            if (CaretIndex >= input.Length)
-                return;
-
-            input.Remove(CaretIndex, 1);
-            historyIndex = -1;
-        }
-
-        public void MoveLeft(bool extendSelection = false) => MoveCaret(Math.Max(0, CaretIndex - 1), extendSelection);
-        public void MoveRight(bool extendSelection = false) => MoveCaret(Math.Min(input.Length, CaretIndex + 1), extendSelection);
-        public void MoveHome(bool extendSelection = false) => MoveCaret(0, extendSelection);
-        public void MoveEnd(bool extendSelection = false) => MoveCaret(input.Length, extendSelection);
-
-        private void MoveCaret(int newPos, bool extendSelection)
-        {
-            if (extendSelection)
-            {
-                if (SelectionAnchor < 0)
-                    SelectionAnchor = CaretIndex;
-                CaretIndex = Math.Clamp(newPos, 0, input.Length);
-                if (SelectionAnchor == CaretIndex)
-                    SelectionAnchor = -1;
-            }
-            else
-            {
-                SelectionAnchor = -1;
-                CaretIndex = Math.Clamp(newPos, 0, input.Length);
-            }
         }
 
         public void HistoryUp()
@@ -639,13 +512,13 @@ namespace Mag_ACClient.UI
 
             if (historyIndex < 0)
             {
-                historyDraft = input.ToString();
+                historyDraft = InputText;
                 historyIndex = history.Count - 1;
             }
             else if (historyIndex > 0)
                 historyIndex--;
 
-            SetInput(history[historyIndex]);
+            Input.SetText(history[historyIndex]);
         }
 
         public void HistoryDown()
@@ -656,12 +529,12 @@ namespace Mag_ACClient.UI
             if (historyIndex + 1 < history.Count)
             {
                 historyIndex++;
-                SetInput(history[historyIndex]);
+                Input.SetText(history[historyIndex]);
             }
             else
             {
                 historyIndex = -1;
-                SetInput(historyDraft);
+                Input.SetText(historyDraft);
             }
         }
 
@@ -670,15 +543,13 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrWhiteSpace(targetName))
                 return;
 
-            SetInput($"@t {targetName.Trim()}, ");
+            Input.SetText($"@t {targetName.Trim()}, ");
             historyIndex = -1;
         }
 
         public void ClearInput()
         {
-            input.Clear();
-            CaretIndex = 0;
-            SelectionAnchor = -1;
+            Input.SetText(null);
             historyIndex = -1;
         }
 
@@ -687,7 +558,7 @@ namespace Mag_ACClient.UI
         /// </summary>
         public string Submit()
         {
-            var raw = input.ToString();
+            var raw = InputText;
             ClearInput();
             if (string.IsNullOrWhiteSpace(raw))
                 return null;
@@ -715,27 +586,18 @@ namespace Mag_ACClient.UI
 
         public string FormatInputWithCaret(bool focused)
         {
-            var text = input.ToString();
+            var text = InputText;
             if (!focused)
                 return text;
 
-            if (HasSelection)
+            if (Input.HasSelection)
             {
-                var (start, end) = SelectionRange;
+                var (start, end) = Input.SelectionRange;
                 return text.Substring(0, start) + "[" + text.Substring(start, end - start) + "]" + text.Substring(end);
             }
 
-            var pos = Math.Clamp(CaretIndex, 0, text.Length);
+            var pos = Input.CaretIndex;
             return text.Insert(pos, "|");
-        }
-
-        private void SetInput(string value)
-        {
-            input.Clear();
-            if (!string.IsNullOrEmpty(value))
-                input.Append(value.Length > MaxInputLength ? value.Substring(0, MaxInputLength) : value);
-            CaretIndex = input.Length;
-            SelectionAnchor = -1;
         }
     }
 }

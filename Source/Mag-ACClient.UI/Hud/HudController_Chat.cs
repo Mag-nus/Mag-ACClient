@@ -92,15 +92,7 @@ namespace Mag_ACClient.UI
                         TalkFocusSquelchToggled?.Invoke(TargetName);
                     else if (tag >= 1 && tag <= 13)
                         SetTalkFocus((HudChatTalkFocus)tag);
-                },
-                RowHeight = 18,
-                MaxVisibleRows = 10,
-                BgColor = new UiColor(26, 22, 18, 245),
-                HoverBgColor = new UiColor(72, 58, 36, 245),
-                BorderColor = new UiColor(132, 106, 62, 255),
-                TextColor = UiColor.White,
-                OutlineColor = UiColor.Black,
-                FontId = DefaultFontId
+                }
             });
         }
 
@@ -174,224 +166,6 @@ namespace Mag_ACClient.UI
             Layout(viewportWidth, viewportHeight);
         }
 
-        public bool HandleChatKey(ChatEditKey key)
-        {
-            if (HasActiveConfirmation)
-            {
-                if (key == ChatEditKey.Enter)
-                    RespondToConfirmation(true);
-                else if (key == ChatEditKey.Escape)
-                    RespondToConfirmation(false);
-                return true;
-            }
-
-            if (HasOpenDropdown)
-            {
-                if (key == ChatEditKey.Escape)
-                {
-                    CloseDropdown();
-                    return true;
-                }
-                if (key == ChatEditKey.Up || key == ChatEditKey.Down)
-                {
-                    var count = activeDropdown.Entries.Count;
-                    if (count > 0)
-                    {
-                        var cur = activeDropdown.HoveredIndex >= 0
-                            ? activeDropdown.HoveredIndex
-                            : activeDropdown.Entries.FindIndex(e => e.Selected);
-                        var delta = key == ChatEditKey.Up ? -1 : 1;
-                        var next = cur < 0 ? (delta > 0 ? 0 : count - 1) : ((cur + delta) % count + count) % count;
-                        activeDropdown.HoveredIndex = next;
-                        if (next < activeDropdown.ScrollOffset)
-                            activeDropdown.ScrollOffset = next;
-                        else if (next >= activeDropdown.ScrollOffset + activeDropdown.MaxVisibleRows)
-                            activeDropdown.ScrollOffset = next - activeDropdown.MaxVisibleRows + 1;
-                    }
-                    return true;
-                }
-                if (key == ChatEditKey.Enter)
-                {
-                    var idx = activeDropdown.HoveredIndex >= 0
-                        ? activeDropdown.HoveredIndex
-                        : activeDropdown.Entries.FindIndex(e => e.Selected);
-                    if (idx >= 0 && idx < activeDropdown.Entries.Count)
-                    {
-                        var value = activeDropdown.Entries[idx].Tag;
-                        var cb = activeDropdown.OnSelected;
-                        CloseDropdown();
-                        cb?.Invoke(value);
-                    }
-                    else
-                        CloseDropdown();
-                    return true;
-                }
-            }
-
-            if (Barber.IsOpen && key == ChatEditKey.Escape)
-            {
-                CloseBarberModal(notifyCancelled: true);
-                return true;
-            }
-
-            if (socialFocusedInput != 0)
-            {
-                if (key == ChatEditKey.Enter)
-                    HandleSocialInputChar('\r');
-                else if (key == ChatEditKey.Escape)
-                    HandleSocialInputChar('\x1B');
-                else if (key == ChatEditKey.Backspace)
-                    HandleSocialInputChar('\b');
-                return true;
-            }
-
-            if (journalFocusedInput != 0)
-            {
-                if (key == ChatEditKey.Enter)
-                    HandleJournalInputChar('\r');
-                else if (key == ChatEditKey.Escape)
-                    HandleJournalInputChar('\x1B');
-                else if (key == ChatEditKey.Backspace)
-                    HandleJournalInputChar('\b');
-                return true;
-            }
-
-            if (ComponentKeepFocused)
-            {
-                if (key == ChatEditKey.Enter)
-                    CommitComponentKeepIfEditing();
-                else if (key == ChatEditKey.Escape)
-                {
-                    componentKeepFocusedWcid = 0;
-                    componentKeepReplaceOnType = false;
-                }
-                else if (key == ChatEditKey.Backspace)
-                {
-                    if (componentKeepReplaceOnType)
-                    {
-                        componentKeepEditText = string.Empty;
-                        componentKeepReplaceOnType = false;
-                    }
-                    else if (componentKeepEditText.Length > 0)
-                        componentKeepEditText = componentKeepEditText.Substring(0, componentKeepEditText.Length - 1);
-                }
-                return true;
-            }
-
-            if (StackSplitFocused)
-            {
-                if (key == ChatEditKey.Enter)
-                    CommitStackSplitIfEditing();
-                else if (key == ChatEditKey.Escape)
-                {
-                    StackSplitFocused = false;
-                    stackSplitReplaceOnType = false;
-                }
-                else if (key == ChatEditKey.Backspace)
-                {
-                    if (stackSplitReplaceOnType)
-                    {
-                        stackSplitEditText = string.Empty;
-                        stackSplitReplaceOnType = false;
-                    }
-                    else if (stackSplitEditText.Length > 0)
-                        stackSplitEditText = stackSplitEditText.Substring(0, stackSplitEditText.Length - 1);
-                }
-                return true;
-            }
-
-            if (InscriptionFocused)
-            {
-                if (key == ChatEditKey.Enter)
-                {
-                    CommitInscriptionIfChanged();
-                    InscriptionFocused = false;
-                }
-                else if (key == ChatEditKey.Escape)
-                {
-                    inscriptionEditText = CurrentExamine?.Inscription ?? string.Empty;
-                    InscriptionFocused = false;
-                }
-                else if (key == ChatEditKey.Backspace && inscriptionEditText.Length > 0)
-                    inscriptionEditText = inscriptionEditText.Substring(0, inscriptionEditText.Length - 1);
-                return true;
-            }
-
-            if (BookEditFocused && Book.IsOpen && Book.CanEditCurrentPage)
-            {
-                if (key == ChatEditKey.Escape)
-                {
-                    CommitBookPageIfDirty();
-                    BookEditFocused = false;
-                }
-                else if (key == ChatEditKey.Enter && Book.EditText.Length < Book.MaxCharactersPerPage)
-                {
-                    Book.EditText += '\n';
-                    Book.Dirty = true;
-                }
-                else if (key == ChatEditKey.Backspace && Book.EditText.Length > 0)
-                {
-                    Book.EditText = Book.EditText.Substring(0, Book.EditText.Length - 1);
-                    Book.Dirty = true;
-                }
-                return true;
-            }
-
-            if (!ChatFocused)
-                return false;
-
-            switch (key)
-            {
-                case ChatEditKey.Enter:
-                    SubmitCurrentChatInput();
-                    return true;
-                case ChatEditKey.Escape:
-                    ChatFocused = false;
-                    return true;
-                case ChatEditKey.Backspace:
-                    Chat.Backspace();
-                    return true;
-                case ChatEditKey.Delete:
-                    Chat.Delete();
-                    return true;
-                case ChatEditKey.Left:
-                    Chat.MoveLeft(extendSelection: false);
-                    return true;
-                case ChatEditKey.Right:
-                    Chat.MoveRight(extendSelection: false);
-                    return true;
-                case ChatEditKey.Home:
-                    Chat.MoveHome(extendSelection: false);
-                    return true;
-                case ChatEditKey.End:
-                    Chat.MoveEnd(extendSelection: false);
-                    return true;
-                case ChatEditKey.SelectLeft:
-                    Chat.MoveLeft(extendSelection: true);
-                    return true;
-                case ChatEditKey.SelectRight:
-                    Chat.MoveRight(extendSelection: true);
-                    return true;
-                case ChatEditKey.SelectHome:
-                    Chat.MoveHome(extendSelection: true);
-                    return true;
-                case ChatEditKey.SelectEnd:
-                    Chat.MoveEnd(extendSelection: true);
-                    return true;
-                case ChatEditKey.SelectAll:
-                    Chat.SelectAll();
-                    return true;
-                case ChatEditKey.Up:
-                    Chat.HistoryUp();
-                    return true;
-                case ChatEditKey.Down:
-                    Chat.HistoryDown();
-                    return true;
-                default:
-                    return false;
-            }
-        }
-
         private void SubmitCurrentChatInput()
         {
             var submitted = Chat.Submit();
@@ -414,8 +188,6 @@ namespace Mag_ACClient.UI
                 return;
 
             panel.Visible = !panel.Visible;
-            if (panel.Visible)
-                Chat.Tabs[tabIndex].HasUnread = false;
             Layout(viewportWidth, viewportHeight);
             LayoutChanged?.Invoke();
         }
@@ -456,7 +228,6 @@ namespace Mag_ACClient.UI
                 panel.ZLevel = 9;
                 panel.ClipChildren = true;
                 panel.ApplyFloatyLockState(LockUi);
-                panel.Scrolled = (_, delta) => Chat.ScrollTab(tabIdx, delta);
 
                 var titleEl = panel.FindById(FloatingChatTitleId);
                 if (titleEl != null)
@@ -472,11 +243,8 @@ namespace Mag_ACClient.UI
 
                 var scrollEl = panel.FindById(ChatScrollbarId);
                 floatingChatScrollEls[i] = scrollEl;
-                if (scrollEl != null)
-                {
-                    ShowScrollbar(panel, ChatScrollbarId);
-                    BindScrollbarArrows(scrollEl, () => Chat.ScrollTab(tabIdx, 1), () => Chat.ScrollTab(tabIdx, -1));
-                }
+                BindScroll(panel, scrollEl, Chat.Tabs[tabIdx].Scroll);
+                ShowScrollbar(panel, ChatScrollbarId);
 
                 var logEl = panel.FindById(ChatLogTextId) ?? panel;
                 logEl.ClipChildren = true;
@@ -718,38 +486,6 @@ namespace Mag_ACClient.UI
             return false;
         }
 
-        private double caretBlinkElapsed;
-        private string lastCaretText;
-        private int lastCaretIndex = -1;
-        private int lastCaretAnchor = -1;
-        private bool lastCaretFocused;
-
-        private bool IsChatCaretVisible()
-        {
-            if (!ChatFocused)
-            {
-                lastCaretFocused = false;
-                caretBlinkElapsed = 0.0;
-                return false;
-            }
-
-            var text = Chat.InputText;
-            if (!lastCaretFocused
-                || lastCaretIndex != Chat.CaretIndex
-                || lastCaretAnchor != Chat.SelectionAnchor
-                || !string.Equals(lastCaretText, text, StringComparison.Ordinal))
-            {
-                lastCaretFocused = true;
-                lastCaretIndex = Chat.CaretIndex;
-                lastCaretAnchor = Chat.SelectionAnchor;
-                lastCaretText = text;
-                caretBlinkElapsed = 0.0;
-            }
-
-            // Retail UIElement_Text blinks at Windows GetCaretBlinkTime() (530 ms default) and resets visible on edit/move.
-            return ((int)(caretBlinkElapsed / 0.53) & 1) == 0;
-        }
-
         private bool TryHitChatLogChar(int x, int y, out int tabIndex, out int lineIndex, out int charIndex, int? tabFilter = null)
         {
             tabIndex = -1;
@@ -797,20 +533,7 @@ namespace Mag_ACClient.UI
 
             var lineH = Math.Max(1, font.LineHeight);
             var subRow = Math.Clamp((mouseY - textY) / lineH, 0, wrapped.Count - 1);
-            var span = wrapped[subRow];
-            if (mouseX <= textX || span.Length == 0)
-                return span.StartIndex;
-
-            var relX = mouseX - textX;
-            var prevW = 0;
-            for (var i = 1; i <= span.Length; i++)
-            {
-                var w = font.Measure(text.Substring(span.StartIndex, i), maxWidth, oneLine: true).Width;
-                if (relX < (prevW + w) / 2)
-                    return span.StartIndex + i - 1;
-                prevW = w;
-            }
-            return span.StartIndex + span.Length;
+            return font.GetCharIndexInLine(text, wrapped[subRow], mouseX - textX);
         }
 
         private void DrawChatLogForTab(int tabIndex, UiElement scrollEl, UiElement el, UiDrawList list, UiRect clip, bool recordTellLinks)
@@ -823,33 +546,9 @@ namespace Mag_ACClient.UI
             var lineH = Math.Max(12, font.LineHeight);
             var logTop = el.Bounds.Y + 2;
             var availableH = Math.Max(0, el.Bounds.Bottom - logTop - 2);
-            if (scrollEl != null)
-            {
-                var visibleLines = Math.Max(1, availableH / lineH);
-                var maxScroll = Math.Max(0, activeTab.Lines.Count - visibleLines);
-                var thumbPos = Math.Clamp(maxScroll - activeTab.ScrollOffset, 0, maxScroll);
-                UiElement.SyncVerticalScrollbarThumb(scrollEl, thumbPos, maxScroll, visibleLines);
-            }
-            if (activeTab.Lines.Count == 0)
-                return;
-
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            var end = Math.Max(0, activeTab.Lines.Count - activeTab.ScrollOffset);
-
-            // Walk backward from the bottom-most visible message so wrapped multi-line messages never overlap or push off-screen.
-            visibleChatScratch.Clear();
-            var usedH = 0;
-            var firstLineIdx = end;
-            for (var i = end - 1; i >= 0; i--)
-            {
-                var entry = activeTab.Lines[i];
-                var h = Math.Max(lineH, font.Measure(entry.Text, maxW).Height);
-                if (visibleChatScratch.Count > 0 && usedH + h > availableH)
-                    break;
-                visibleChatScratch.Add((entry, h));
-                firstLineIdx = i;
-                usedH += h;
-            }
+            var lineHeights = activeTab.MeasureLines(font, maxW, lineH, availableH);
+            scrollEl?.SyncScrollbar(activeTab.Scroll);
 
             var hasSel = HasChatLogSelection && chatLogSelTab == tabIndex;
             var selStartLine = 0;
@@ -859,12 +558,18 @@ namespace Mag_ACClient.UI
             if (hasSel)
                 GetOrderedChatLogSelection(out selStartLine, out selStartChar, out selEndLine, out selEndChar);
 
-            var y = logTop;
-            var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, Math.Max(0, el.Bounds.Bottom - logTop)));
-            for (var i = visibleChatScratch.Count - 1; i >= 0; i--)
+            var y = logTop - activeTab.Scroll.Offset;
+            var logClip = clip.Intersect(new UiRect(el.Bounds.X, logTop, el.Bounds.Width, availableH));
+            for (var lineIndex = 0; lineIndex < lineHeights.Count && y < logClip.Bottom; lineIndex++)
             {
-                var (entry, h) = visibleChatScratch[i];
-                var lineIndex = firstLineIdx + (visibleChatScratch.Count - 1 - i);
+                var entry = activeTab.Lines[lineIndex];
+                var h = lineHeights[lineIndex];
+                if (y + h <= logTop)
+                {
+                    y += h;
+                    continue;
+                }
+
                 var lineRect = new UiRect(el.Bounds.X + 4, y, maxW, h);
                 visibleChatLogLines.Add((tabIndex, lineIndex, lineRect, entry.Text ?? string.Empty, el.Bounds.X + 4, maxW, font, logClip));
 

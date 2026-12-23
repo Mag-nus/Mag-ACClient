@@ -26,9 +26,8 @@ namespace Mag_ACClient.UI
                 {
                     allegVassalsListEl.ClipChildren = true;
                     allegVassalsListEl.CustomDraw = DrawSocialVassalsList;
-                    allegVassalsListEl.Scrolled = (_, delta) => socialVassalScrollOffset = Math.Max(0, socialVassalScrollOffset - delta);
                 }
-                BindScrollbarArrows(allegVassalsScrollEl, () => socialVassalScrollOffset = Math.Max(0, socialVassalScrollOffset - 1), () => socialVassalScrollOffset++);
+                BindScroll(allegVassalsListEl, allegVassalsScrollEl, socialVassalScroll);
                 if (allegIgnoreOptEl != null)
                 {
                     if (string.IsNullOrWhiteSpace(allegIgnoreOptEl.Text))
@@ -70,11 +69,6 @@ namespace Mag_ACClient.UI
                 {
                     if (fellowNameEntryEl.ImageTextureId == 0 && fellowNameEntryEl.BorderColor.A == 0)
                         fellowNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
-                    fellowNameEntryEl.Clicked = _ =>
-                    {
-                        BlurTextInputs(keepSocial: true);
-                        socialFocusedInput = 1;
-                    };
                 }
                 if (fellowOptIgnoreEl != null)
                 {
@@ -122,9 +116,8 @@ namespace Mag_ACClient.UI
                 {
                     fellowListEl.ClipChildren = true;
                     fellowListEl.CustomDraw = DrawSocialFellowsList;
-                    fellowListEl.Scrolled = (_, delta) => socialFellowScrollOffset = Math.Max(0, socialFellowScrollOffset - delta);
                 }
-                BindScrollbarArrows(fellowScrollEl, () => socialFellowScrollOffset = Math.Max(0, socialFellowScrollOffset - 1), () => socialFellowScrollOffset++);
+                BindScroll(fellowListEl, fellowScrollEl, socialFellowScroll);
                 if (fellowLeaderBtn != null)
                     fellowLeaderBtn.Clicked = _ => TriggerAssignFellowLeader();
                 if (fellowQuitBtn != null)
@@ -161,9 +154,8 @@ namespace Mag_ACClient.UI
                 {
                     friendsListEl.ClipChildren = true;
                     friendsListEl.CustomDraw = DrawSocialFriendsList;
-                    friendsListEl.Scrolled = (_, delta) => socialFriendScrollOffset = Math.Max(0, socialFriendScrollOffset - delta);
                 }
-                BindScrollbarArrows(friendsScrollEl, () => socialFriendScrollOffset = Math.Max(0, socialFriendScrollOffset - 1), () => socialFriendScrollOffset++);
+                BindScroll(friendsListEl, friendsScrollEl, socialFriendScroll);
                 if (friendsAppearOfflineEl != null)
                     friendsAppearOfflineEl.Clicked = _ =>
                     {
@@ -182,11 +174,6 @@ namespace Mag_ACClient.UI
                 {
                     if (friendsNameEntryEl.ImageTextureId == 0 && friendsNameEntryEl.BorderColor.A == 0)
                         friendsNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
-                    friendsNameEntryEl.Clicked = _ =>
-                    {
-                        BlurTextInputs(keepSocial: true);
-                        socialFocusedInput = 2;
-                    };
                 }
                 if (friendsAddBtn != null)
                     friendsAddBtn.Clicked = _ => TriggerAddFriend();
@@ -205,70 +192,20 @@ namespace Mag_ACClient.UI
                 {
                     squelchListEl.ClipChildren = true;
                     squelchListEl.CustomDraw = DrawSocialSquelchList;
-                    squelchListEl.Scrolled = (_, delta) => socialSquelchScrollOffset = Math.Max(0, socialSquelchScrollOffset - delta);
                 }
-                BindScrollbarArrows(squelchScrollEl, () => socialSquelchScrollOffset = Math.Max(0, socialSquelchScrollOffset - 1), () => socialSquelchScrollOffset++);
+                BindScroll(squelchListEl, squelchScrollEl, socialSquelchScroll);
                 if (squelchRemoveBtn != null)
                     squelchRemoveBtn.Clicked = _ => TriggerRemoveSquelch();
                 if (squelchNameEntryEl != null)
                 {
                     if (squelchNameEntryEl.ImageTextureId == 0 && squelchNameEntryEl.BorderColor.A == 0)
                         squelchNameEntryEl.BorderColor = new UiColor(115, 96, 58, 220);
-                    squelchNameEntryEl.Clicked = _ =>
-                    {
-                        BlurTextInputs(keepSocial: true);
-                        socialFocusedInput = 3;
-                    };
                 }
                 if (squelchCharBtn != null)
                     squelchCharBtn.Clicked = _ => TriggerAddSquelch(account: false);
                 if (squelchAccountBtn != null)
                     squelchAccountBtn.Clicked = _ => TriggerAddSquelch(account: true);
             }
-        }
-
-        private void HandleSocialInputChar(char c)
-        {
-            if (c == '\x1B')
-            {
-                socialFocusedInput = 0;
-                return;
-            }
-            if (c == '\r' || c == '\n')
-            {
-                if (socialFocusedInput == 1)
-                    TriggerCreateFellowship();
-                else if (socialFocusedInput == 2)
-                    TriggerAddFriend();
-                else if (socialFocusedInput == 3)
-                    TriggerAddSquelch(account: false);
-                socialFocusedInput = 0;
-                return;
-            }
-
-            var current = socialFocusedInput switch
-            {
-                1 => Social.FellowshipNameInput,
-                2 => Social.FriendNameInput,
-                3 => Social.SquelchNameInput,
-                _ => string.Empty
-            };
-            if (c == '\b')
-            {
-                if (current.Length > 0)
-                    current = current.Substring(0, current.Length - 1);
-            }
-            else if (!char.IsControl(c) && current.Length < 40)
-                current += c;
-            else
-                return;
-
-            if (socialFocusedInput == 1)
-                Social.FellowshipNameInput = current;
-            else if (socialFocusedInput == 2)
-                Social.FriendNameInput = current;
-            else if (socialFocusedInput == 3)
-                Social.SquelchNameInput = current;
         }
 
         private void SyncSocialPanels()
@@ -417,12 +354,7 @@ namespace Mag_ACClient.UI
 
             if (!s.InFellowship)
             {
-                if (fellowNameEntryEl != null)
-                {
-                    fellowNameEntryEl.Text = s.FellowshipNameInput;
-                    fellowNameEntryEl.CaretVisible = socialFocusedInput == 1;
-                    fellowNameEntryEl.CaretIndex = s.FellowshipNameInput.Length;
-                }
+                SyncTextField(HudTextField.FellowshipName, s.FellowshipNameInput);
                 SyncButtonSelected(fellowOptIgnoreEl, s.IgnoreFellowshipRequests);
                 SyncButtonSelected(fellowOptAutoAcceptEl, s.AutoAcceptFellowship);
                 SyncButtonSelected(fellowOptShareXpEl, s.ShareFellowshipXpOption);
@@ -464,12 +396,7 @@ namespace Mag_ACClient.UI
             if (s.SelectedFriendId != 0 && !s.Friends.Exists(f => f.CharacterId == s.SelectedFriendId))
                 s.SelectedFriendId = 0;
 
-            if (friendsNameEntryEl != null)
-            {
-                friendsNameEntryEl.Text = s.FriendNameInput;
-                friendsNameEntryEl.CaretVisible = socialFocusedInput == 2;
-                friendsNameEntryEl.CaretIndex = s.FriendNameInput.Length;
-            }
+            SyncTextField(HudTextField.FriendName, s.FriendNameInput);
             SyncButtonSelected(friendsAppearOfflineEl, s.AppearOffline);
 
             var selIdx = s.Friends.FindIndex(f => f.CharacterId == s.SelectedFriendId);
@@ -486,12 +413,7 @@ namespace Mag_ACClient.UI
             if (s.SelectedSquelchIndex < 0 || s.SelectedSquelchIndex >= s.Squelches.Count)
                 s.SelectedSquelchIndex = -1;
 
-            if (squelchNameEntryEl != null)
-            {
-                squelchNameEntryEl.Text = s.SquelchNameInput;
-                squelchNameEntryEl.CaretVisible = socialFocusedInput == 3;
-                squelchNameEntryEl.CaretIndex = s.SquelchNameInput.Length;
-            }
+            SyncTextField(HudTextField.SquelchName, s.SquelchNameInput);
 
             var canRemove = s.SelectedSquelchIndex >= 0;
             squelchRemoveBtn?.SyncButtonState(canRemove, ReferenceEquals(hoveredElement, squelchRemoveBtn), ReferenceEquals(pressedElement, squelchRemoveBtn));
@@ -606,7 +528,7 @@ namespace Mag_ACClient.UI
             if (idx < 0 || !Social.Friends[idx].IsOnline)
                 return;
 
-            BlurTextInputs(keepChat: true);
+            BlurTextInputs();
             Chat.BeginTell(Social.Friends[idx].Name);
             ChatFocused = true;
         }
@@ -656,26 +578,13 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var vassals = Social.Vassals;
-            if (font == null || vassals.Count == 0)
-            {
-                if (allegVassalsScrollEl != null)
-                    allegVassalsScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 26;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, vassals.Count - visibleRows);
-            socialVassalScrollOffset = Math.Clamp(socialVassalScrollOffset, 0, maxScroll);
-            if (allegVassalsScrollEl != null)
-            {
-                allegVassalsScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(allegVassalsScrollEl, socialVassalScrollOffset, maxScroll);
-            }
+            SyncScroll(socialVassalScroll, allegVassalsScrollEl, vassals.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || vassals.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
-            for (var i = socialVassalScrollOffset; i < vassals.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var y = el.Bounds.Y - socialVassalScroll.Offset % RowH;
+            for (var i = socialVassalScroll.Offset / RowH; i < vassals.Count && y < el.Bounds.Bottom; i++)
             {
                 var v = vassals[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
@@ -704,26 +613,13 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var fellows = Social.Fellows;
-            if (font == null || fellows.Count == 0)
-            {
-                if (fellowScrollEl != null)
-                    fellowScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 34;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, fellows.Count - visibleRows);
-            socialFellowScrollOffset = Math.Clamp(socialFellowScrollOffset, 0, maxScroll);
-            if (fellowScrollEl != null)
-            {
-                fellowScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(fellowScrollEl, socialFellowScrollOffset, maxScroll);
-            }
+            SyncScroll(socialFellowScroll, fellowScrollEl, fellows.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || fellows.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
-            for (var i = socialFellowScrollOffset; i < fellows.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var y = el.Bounds.Y - socialFellowScroll.Offset % RowH;
+            for (var i = socialFellowScroll.Offset / RowH; i < fellows.Count && y < el.Bounds.Bottom; i++)
             {
                 var f = fellows[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
@@ -773,26 +669,13 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var friends = Social.Friends;
-            if (font == null || friends.Count == 0)
-            {
-                if (friendsScrollEl != null)
-                    friendsScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 22;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, friends.Count - visibleRows);
-            socialFriendScrollOffset = Math.Clamp(socialFriendScrollOffset, 0, maxScroll);
-            if (friendsScrollEl != null)
-            {
-                friendsScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(friendsScrollEl, socialFriendScrollOffset, maxScroll);
-            }
+            SyncScroll(socialFriendScroll, friendsScrollEl, friends.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || friends.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
-            for (var i = socialFriendScrollOffset; i < friends.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var y = el.Bounds.Y - socialFriendScroll.Offset % RowH;
+            for (var i = socialFriendScroll.Offset / RowH; i < friends.Count && y < el.Bounds.Bottom; i++)
             {
                 var f = friends[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
@@ -819,26 +702,13 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var squelches = Social.Squelches;
-            if (font == null || squelches.Count == 0)
-            {
-                if (squelchScrollEl != null)
-                    squelchScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 22;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, squelches.Count - visibleRows);
-            socialSquelchScrollOffset = Math.Clamp(socialSquelchScrollOffset, 0, maxScroll);
-            if (squelchScrollEl != null)
-            {
-                squelchScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(squelchScrollEl, socialSquelchScrollOffset, maxScroll);
-            }
+            SyncScroll(socialSquelchScroll, squelchScrollEl, squelches.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || squelches.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
-            for (var i = socialSquelchScrollOffset; i < squelches.Count && y + RowH <= el.Bounds.Bottom; i++)
+            var y = el.Bounds.Y - socialSquelchScroll.Offset % RowH;
+            for (var i = socialSquelchScroll.Offset / RowH; i < squelches.Count && y < el.Bounds.Bottom; i++)
             {
                 var sq = squelches[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);

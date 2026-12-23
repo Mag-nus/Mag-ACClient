@@ -70,7 +70,9 @@ namespace Mag_ACClient.UI
         double? AutoCancelSeconds = null,
         bool IsTextPrompt = false,
         string InitialInput = null,
-        Action<string> TextPromptCallback = null);
+        Action<string> TextPromptCallback = null,
+        bool Modal = false,
+        uint Queue = HudController.DialogQueueDefault);
 
     public sealed class HudScreenNotice
     {

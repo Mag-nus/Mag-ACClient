@@ -1,3 +1,5 @@
+using System.Reflection;
+
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
@@ -94,18 +96,21 @@ namespace Mag_ACClient.UI.Tests
 
             hud.ShowConfirmation(ConfirmationType.Fellowship, 42u, "Join fellowship?");
             Assert.IsTrue(hud.HasActiveConfirmation);
-            Assert.IsTrue(hud.ContainsPoint(10, 10));
+            Assert.IsFalse(hud.ContainsPoint(10, 10), "A fellowship request must not block clicks beside it.");
+            Assert.IsFalse(hud.AnyTextInputFocused, "A request must not take the movement keys.");
 
-            // Enter accepts.
-            Assert.IsTrue(hud.HandleChar('\r'));
+            // Enter and Escape don't answer a request.
+            hud.HandleChar('\r');
+            hud.HandleChar('\x1B');
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(true);
             Assert.IsFalse(hud.HasActiveConfirmation);
             Assert.AreEqual(ConfirmationType.Fellowship, lastType);
             Assert.AreEqual(42u, lastContext);
             Assert.AreEqual(true, lastAccepted);
 
-            // Escape declines.
             hud.ShowConfirmation(ConfirmationType.SwearAllegiance, 99u, "Swear allegiance?");
-            Assert.IsTrue(hud.HandleChar('\x1B'));
+            hud.RespondToConfirmation(false);
             Assert.AreEqual(99u, lastContext);
             Assert.AreEqual(false, lastAccepted);
 
@@ -117,7 +122,14 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.HasActiveConfirmation);
             hud.CancelConfirmation(ConfirmationType.CraftInteraction, 123u); // removes first, reveals second
             Assert.IsTrue(hud.HasActiveConfirmation);
-            Assert.IsTrue(hud.HandleChar('\r'));
+            Assert.IsTrue(hud.ContainsPoint(10, 10), "A gameplay question blocks every click.");
+
+            // A server popup opens on top of the unanswered question.
+            hud.ShowPopupNotice("Popup");
+            Assert.AreEqual("Popup", hud.ActiveConfirmationText);
+            hud.RespondToConfirmation(true);
+            Assert.AreEqual("Second prompt?", hud.ActiveConfirmationText);
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(ConfirmationType.Yes_No, lastType);
             Assert.AreEqual(124u, lastContext);
             Assert.AreEqual(true, lastAccepted);
@@ -174,6 +186,140 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("KeepMe", reparsed.GetString("UI", "CustomUnknownKey"));
             Assert.IsFalse(reparsed.ShowTooltips);
             Assert.IsTrue(reparsed.InvertMouseY);
+        }
+
+        [TestMethod]
+        public void LogoutQuestion_IsAskedOnceAtATime()
+        {
+            var hud = new HudController(loadRetailLayouts: false);
+            var left = 0;
+            hud.LeaveWorldRequested += () => left++;
+            var ask = typeof(HudController).GetMethod("RequestLogoffWithConfirmation", BindingFlags.NonPublic | BindingFlags.Instance);
+
+            ask.Invoke(hud, null);
+            ask.Invoke(hud, null);
+            hud.RespondToConfirmation(false);
+            Assert.IsFalse(hud.HasActiveConfirmation);
+
+            ask.Invoke(hud, null);
+            hud.RespondToConfirmation(true);
+            Assert.AreEqual(1, left);
+        }
+
+        [TestMethod]
+        public void Wheel_ScrollsOnlyListsWithAVerticalScrollbar()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController();
+            UiElement Get(string field) => (UiElement)typeof(HudController).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(hud);
+            foreach (var field in new[] { "vendorStockListEl", "vendorBuyListEl", "vendorSellListEl", "groundItemsEl", "salvageItemsListEl", "slumlordBuyListEl", "slumlordMaintListEl" })
+                Assert.IsNull(Get(field).Scrolled, field);
+            foreach (var field in new[] { "invItemGridEl", "spellbookListEl", "journalNotesEntryEl", "examineInscriptionEl" })
+                Assert.IsNotNull(Get(field).Scrolled, field);
+        }
+
+        [TestMethod]
+        public void Tooltip_IsTheLayoutBoxGrownToItsTextAndStaysPut()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            UiFont font = null;
+            UiFont GetFont(uint id) => font ??= UiFont.LoadFromDat(id, _ => (256, 256));
+            var clip = new UiRect(0, 0, 800, 600);
+            var tooltip = new RetailTooltip();
+            void Draw(string text, int x, int y) => tooltip.Draw(new UiDrawList(), null, text, x, y, 800, 600, _ => (32, 32), GetFont, clip);
+
+            Draw("Tip", 100, 100);
+            var text = tooltip.Root.FindById(RetailTooltip.TextId);
+            var (width, height) = font.Measure("Tip");
+            Assert.AreEqual(132, tooltip.Root.Bounds.X);
+            Assert.AreEqual(132, tooltip.Root.Bounds.Y);
+            Assert.AreEqual(width + text.MarginLeft + text.MarginRight, text.Bounds.Width);
+            Assert.AreEqual(height + text.MarginTop + text.MarginBottom, text.Bounds.Height);
+            Assert.AreEqual(text.Bounds.Width + 4, tooltip.Root.Bounds.Width);
+
+            Draw("Tip", 200, 200);
+            Assert.AreEqual(132, tooltip.Root.Bounds.X);
+
+            Draw(string.Join(" ", System.Linq.Enumerable.Repeat("words", 40)), 790, 590);
+            Assert.IsTrue(tooltip.Root.FindById(RetailTooltip.TextId).Bounds.Width <= 256);
+            Assert.AreEqual(800, tooltip.Root.Bounds.Right);
+            Assert.AreEqual(600, tooltip.Root.Bounds.Bottom);
+
+            Draw(null, 0, 0);
+            Assert.IsNull(tooltip.Root);
+        }
+
+        [TestMethod]
+        public void UnreadArrowBlinksThenHides_AndSelectionFlashesItsFrame()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            void Step(double dt = 0.01)
+            {
+                hud.Update(dt);
+                hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => null);
+            }
+
+            var arrow = hud.FindElement(0x1000048Cu);
+            Step();
+            Assert.IsFalse(arrow.Visible);
+            for (var i = 0; i < 30; i++)
+                hud.Chat.AddMessage("line " + i);
+            hud.Chat.ActiveTab.Scroll.Measure(480, 16, 80);
+            hud.Chat.ActiveTab.Scroll.MoveTo(320);
+            Step();
+            Assert.IsFalse(arrow.Visible);
+            hud.Chat.AddMessage("below");
+            Step();
+            Assert.IsTrue(arrow.Visible);
+            for (var i = 0; i < 7; i++)
+                Step(0.5);
+            Assert.IsFalse(arrow.Visible);
+
+            var frame = hud.FindElement(0x100001A0u);
+            hud.TargetName = "Drudge";
+            hud.SetSelectedItemDetails(0x80000001u, 1);
+            Step();
+            Assert.AreEqual(0x06001937u, frame.ImageTextureId);
+            Step(0.3);
+            Assert.AreEqual(0u, frame.ImageTextureId);
+            hud.SetSelectedItemDetails(0x80000002u, 5);
+            Step();
+            Assert.AreEqual(0x06004CF4u, frame.ImageTextureId);
+            Step(0.3);
+            Assert.AreEqual(0u, frame.ImageTextureId);
+        }
+
+        [TestMethod]
+        public void ChatMenuOpensUpwardInTwoColumns_AndClosesOnAClickElsewhere()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.BuildDrawList(new UiDrawList(), _ => (32, 32), _ => null);
+            var button = hud.FindElement(0x10000014u);
+            hud.ToggleTalkFocusDropdown();
+            var popup = hud.FindElement(0x1000001Cu);
+            var rows = hud.FindElement(0x1000001Du).Children;
+            Assert.AreEqual(382, popup.Bounds.Width);
+            Assert.AreEqual(button.Bounds.Y, popup.Bounds.Bottom);
+            var linesPerColumn = (rows.Count + 1) / 2;
+            Assert.AreEqual(2 + 17 * linesPerColumn, popup.Bounds.Height);
+            Assert.AreEqual(rows[0].Bounds.X + 191, rows[1].Bounds.X, "The rows fill from left to right.");
+            Assert.AreEqual(rows[0].Bounds.Y + 17, rows[2].Bounds.Y);
+
+            hud.HandleMouseDown(900, 100);
+            Assert.IsFalse(hud.HasOpenDropdown);
+            Assert.IsNull(hud.FindElement(0x1000001Cu));
         }
     }
 }

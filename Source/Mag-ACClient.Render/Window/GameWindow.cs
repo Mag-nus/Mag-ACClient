@@ -662,7 +662,9 @@ void main()
                             leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightLookActive || middleMouseDown);
                             if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightLookActive || middleMouseDown))
                             {
-                                var isDouble = DoubleClickSettings.IsDouble(elapsedSeconds - lastLeftClickTime, m.Position - lastLeftClickPos);
+                                var isDouble = elapsedSeconds - lastLeftClickTime <= InputSettings.DoubleClickSeconds
+                                    && MathF.Abs(m.Position.X - lastLeftClickPos.X) <= InputSettings.DoubleClickWidth / 2f
+                                    && MathF.Abs(m.Position.Y - lastLeftClickPos.Y) <= InputSettings.DoubleClickHeight / 2f;
                                 lastLeftClickTime = isDouble ? -10.0 : elapsedSeconds;
                                 lastLeftClickPos = m.Position;
                                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);

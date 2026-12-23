@@ -369,7 +369,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.HandleKeyboardBindInput("Enter"));
             Assert.AreEqual(string.Empty, moveForward.Binds[2]);
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChar('\r');
+            hud.RespondToConfirmation(true);
             Assert.IsFalse(hud.HasActiveConfirmation);
 
             // Binding a key already used by ToggleSkills triggers conflict confirmation.
@@ -380,7 +380,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(string.Empty, moveForward.Binds[2], "Must wait for confirmation before overwriting.");
 
             // Confirming clears ToggleSkills and assigns MoveForward.
-            hud.HandleChar('\r');
+            hud.RespondToConfirmation(true);
             Assert.IsFalse(hud.HasActiveConfirmation);
             Assert.AreEqual("F9", moveForward.Binds[2]);
             Assert.AreEqual(string.Empty, toggleSkills.Binds[0]);

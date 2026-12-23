@@ -677,14 +677,14 @@ namespace Mag_ACClient.UI.Tests
             leaveBtn.Clicked?.Invoke(leaveBtn);
             Assert.IsTrue(hud.HasActiveConfirmation);
             Assert.AreEqual("This will exit your character from the game world.\n\nAre you sure?", hud.ActiveConfirmationText);
-            hud.HandleChar('\x1B');
+            hud.RespondToConfirmation(false);
 
             var quitBtn = hud.FindElement(0x10000617u);
             Assert.IsNotNull(quitBtn);
             quitBtn.Clicked?.Invoke(quitBtn);
             Assert.IsTrue(hud.HasActiveConfirmation);
             Assert.AreEqual("This will exit your character from the game world and close the application.\n\nAre you sure?", hud.ActiveConfirmationText);
-            hud.HandleChar('\x1B');
+            hud.RespondToConfirmation(false);
 
             // 3. Spellbook Delete confirmation matches retail gmSpellbookUI.c:966.
             hud.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellbookPageContentId);
@@ -697,7 +697,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(
                 "Are you sure you want to remove Flame Bolt I from your spellbook? You will no longer be able to cast this spell unless you learn it again!",
                 hud.ActiveConfirmationText);
-            hud.HandleChar('\x1B');
+            hud.RespondToConfirmation(false);
 
             // 4. Barber Skin spinner arrows stay visible in disabled state and gradient circle draws retail disc texture.
             var cg = DatManager.PortalDat.ReadFromDat<CharGen>(0x0E000002u);

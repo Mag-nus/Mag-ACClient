@@ -179,6 +179,7 @@ namespace Mag_ACClient.UI
         public bool ShowTooltips { get; set; } = true;
         public double TooltipDelay { get; set; } = 0.5;
         public string ActiveTooltipText { get; private set; }
+        private readonly RetailTooltip tooltip = new RetailTooltip();
         public double CreditsPixelsPerSecond => creditsPixelsPerSecond;
 
         private UiElement connectMeterEl;
@@ -220,7 +221,7 @@ namespace Mag_ACClient.UI
         public int SelectedRowIndex { get; set; } = -1;
         public bool HasActiveModal => dialog.IsOpen;
         public bool IsShowingCredits => showingCredits;
-        public string DeleteConfirmInput => dialog.InputText;
+        public string DeleteConfirmInput => dialog.Input.Text;
         public IReadOnlyList<CharacterSlotInfo> SortedCharacters => sortedCharacters;
         public CharacterSlotInfo? SelectedCharacter =>
             SelectedRowIndex >= 0 && SelectedRowIndex < sortedCharacters.Count ? sortedCharacters[SelectedRowIndex] : null;
@@ -1266,8 +1267,8 @@ namespace Mag_ACClient.UI
             if (showingCredits)
                 DrawCreditsOverlay(list, getTextureSize, ResolveFont, fullClip);
 
-            if (!HasActiveModal && !showingCredits && !string.IsNullOrEmpty(ActiveTooltipText))
-                HudController.DrawTooltipBox(list, ResolveFont(DefaultFontId), ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, fullClip);
+            var tooltipText = HasActiveModal || showingCredits ? null : ActiveTooltipText;
+            tooltip.Draw(list, string.IsNullOrEmpty(tooltipText) ? null : root.HitTest(lastMouseX, lastMouseY), tooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);
 
             if (HasActiveModal)
                 dialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, ResolveFont, fullClip);

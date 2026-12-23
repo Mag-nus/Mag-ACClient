@@ -9,6 +9,8 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        private const int SpellbookRowHeight = 32;
+
         public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
         {
             var hadPrevious = spellbookById.Count > 0;
@@ -32,11 +34,10 @@ namespace Mag_ACClient.UI
             if (newestIndex >= 0)
             {
                 SelectedSpellbookSpellId = newestSpellId;
-                spellbookScrollOffset = newestIndex;
+                ScrollSpellbookToSelection();
             }
             else if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
                 SelectedSpellbookSpellId = 0;
-            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, Math.Max(0, GetFilteredSpellbookEntries().Count - 1));
             ReconcileSpellbarSelection();
         }
 
@@ -49,7 +50,6 @@ namespace Mag_ACClient.UI
                     spellBars[i].AddRange(bars[i]);
             }
 
-            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, GetDrawableSpellBar(ActiveSpellBarIndex).Count - 1));
             ReconcileSpellbarSelection();
         }
 
@@ -61,7 +61,6 @@ namespace Mag_ACClient.UI
             spellComponents.Clear();
             if (components != null)
                 spellComponents.AddRange(components);
-            componentScrollOffset = Math.Clamp(componentScrollOffset, 0, Math.Max(0, spellComponents.Count));
         }
 
         /// <param name="isEnchanted">Whether a spell is still on the character, in effect or not.</param>
@@ -98,7 +97,7 @@ namespace Mag_ACClient.UI
                 return;
 
             ActiveSpellBarIndex = tabIndex;
-            spellbarScrollOffset = 0;
+            spellbarScroll.Offset = 0;
             ReconcileSpellbarSelection();
             ScrollSpellBarToSelection();
         }
@@ -117,17 +116,28 @@ namespace Mag_ACClient.UI
             SelectedSpellBarSpellId = 0;
         }
 
-        private void ScrollSpellBarToSelection()
+        private void ScrollSpellbookToSelection()
         {
-            var index = GetDrawableSpellBar(ActiveSpellBarIndex).FindIndex(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu));
-            if (index < 0)
+            var filtered = GetFilteredSpellbookEntries();
+            var index = filtered.FindIndex(s => (s.SpellId & 0xFFFFu) == (SelectedSpellbookSpellId & 0xFFFFu));
+            if (index < 0 || spellbookListEl == null)
                 return;
 
-            var visible = spellbarTabLists[ActiveSpellBarIndex]?.Children.Count ?? 0;
-            if (index < spellbarScrollOffset)
-                spellbarScrollOffset = index;
-            else if (visible > 0 && index >= spellbarScrollOffset + visible)
-                spellbarScrollOffset = index - visible + 1;
+            spellbookScroll.Measure(filtered.Count * SpellbookRowHeight, SpellbookRowHeight, spellbookListEl.Bounds.Height);
+            spellbookScroll.Show(index * SpellbookRowHeight, SpellbookRowHeight);
+        }
+
+        private void ScrollSpellBarToSelection()
+        {
+            var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
+            var index = drawable.FindIndex(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu));
+            var activeList = spellbarTabLists[ActiveSpellBarIndex];
+            if (index < 0 || activeList == null || activeList.Children.Count == 0)
+                return;
+
+            activeList.ScrollItemListSlots(spellbarScroll, drawable.Count);
+            var slotWidth = activeList.Children[0].AuthoredWidth;
+            spellbarScroll.Show(index * slotWidth, slotWidth);
         }
 
         // retail: SpellCastSubMenu::AddFavorite, a spell already on the bar moves, and the added one is selected.
@@ -287,7 +297,7 @@ namespace Mag_ACClient.UI
             btn.Clicked = _ =>
             {
                 SpellbookFilterMask ^= bit;
-                spellbookScrollOffset = 0;
+                spellbookScroll.Offset = 0;
                 SpellbookFilterChanged?.Invoke(SpellbookFilterMask);
             };
             spellbookFilterButtons.Add((btn, bit));
@@ -313,7 +323,7 @@ namespace Mag_ACClient.UI
             if (!CurrentEndowment.HasValue)
                 return;
 
-            var isDouble = hudElapsedSeconds - lastEndowmentClickTime <= 0.35;
+            var isDouble = hudElapsedSeconds - lastEndowmentClickTime <= InputSettings.DoubleClickSeconds;
             lastEndowmentClickTime = isDouble ? -10.0 : hudElapsedSeconds;
             EndowmentSelected = true;
             if (isDouble)
@@ -360,25 +370,6 @@ namespace Mag_ACClient.UI
                 EndowmentSelected = true;
         }
 
-        private void ScrollSpellbook(int delta)
-        {
-            var count = GetFilteredSpellbookEntries().Count;
-            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset - delta, 0, Math.Max(0, count - 1));
-        }
-
-        private void ScrollSpellComponents(int delta)
-        {
-            componentScrollOffset = Math.Clamp(componentScrollOffset - delta, 0, Math.Max(0, spellComponents.Count + ComponentCategoryNames.Length - 1));
-        }
-
-        private void ScrollSpellbar(int delta)
-        {
-            var count = GetDrawableSpellBar(ActiveSpellBarIndex).Count;
-            var activeList = ActiveSpellBarIndex >= 0 && ActiveSpellBarIndex < spellbarTabLists.Length ? spellbarTabLists[ActiveSpellBarIndex] : null;
-            var visible = activeList != null && activeList.Children.Count > 0 ? activeList.Children.Count : 1;
-            spellbarScrollOffset = Math.Clamp(spellbarScrollOffset - delta, 0, Math.Max(0, count - visible));
-        }
-
         private static List<uint>[] CreateEmptySpellBars()
         {
             var bars = new List<uint>[8];
@@ -412,12 +403,11 @@ namespace Mag_ACClient.UI
             if (activeList != null && activeList.Children.Count > 0)
             {
                 var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
-                var slotCount = activeList.Children.Count;
-                spellbarScrollOffset = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, drawable.Count - slotCount));
-                for (var s = 0; s < slotCount; s++)
+                activeList.ScrollItemListSlots(spellbarScroll, drawable.Count);
+                for (var s = 0; s < activeList.Children.Count; s++)
                 {
                     var slot = activeList.Children[s];
-                    var idx = spellbarScrollOffset + s;
+                    var idx = activeList.ItemListFirstIndex + s;
                     if (idx < drawable.Count)
                     {
                         var spellId = drawable[idx];
@@ -659,7 +649,7 @@ namespace Mag_ACClient.UI
         {
             if (clicked.FromSpellbar)
             {
-                var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= 0.45 && lastSpellbarClickSpellId == clicked.SpellId;
+                var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= InputSettings.DoubleClickSeconds && lastSpellbarClickSpellId == clicked.SpellId;
                 lastSpellbarClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                 lastSpellbarClickSpellId = clicked.SpellId;
                 SelectSpellBarSpell(clicked.SpellId);
@@ -668,10 +658,11 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var isBookDouble = hudElapsedSeconds - lastSpellbookClickTime <= 0.45 && lastSpellbookClickSpellId == clicked.SpellId;
+            var isBookDouble = hudElapsedSeconds - lastSpellbookClickTime <= InputSettings.DoubleClickSeconds && lastSpellbookClickSpellId == clicked.SpellId;
             lastSpellbookClickTime = isBookDouble ? -10.0 : hudElapsedSeconds;
             lastSpellbookClickSpellId = clicked.SpellId;
             SelectedSpellbookSpellId = clicked.SpellId;
+            ScrollSpellbookToSelection();
             // Retail SpellbookPanel double-click adds the spell to the active spellbar tab if not already present there.
             if (isBookDouble && !spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == (clicked.SpellId & 0xFFFFu)))
                 AddSpellToBar(clicked.SpellId, ActiveSpellBarIndex, -1);
@@ -735,24 +726,13 @@ namespace Mag_ACClient.UI
             // Retail 0x21000037:0x10000343 spellbook row template: 280x32 using 0x06001396 (normal) / 0x06001397 (selected), 32x32 icon at (0,0), text at X=42.
             const uint SpellbookRowNormalTexId = 0x06001396u;
             const uint SpellbookRowSelectedTexId = 0x06001397u;
-            const int RowH = 32;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, filtered.Count - visibleRows);
-            spellbookScrollOffset = Math.Clamp(spellbookScrollOffset, 0, maxScroll);
-            if (spellbookScrollEl != null)
-            {
-                spellbookScrollEl.Visible = true;
-                UiElement.SyncVerticalScrollbarThumb(spellbookScrollEl, spellbookScrollOffset, maxScroll, visibleRows);
-            }
-            var start = spellbookScrollOffset;
-            var y = el.Bounds.Y;
+            const int RowH = SpellbookRowHeight;
+            SyncScroll(spellbookScroll, spellbookScrollEl, filtered.Count * RowH, RowH, el.Bounds.Height);
+            var y = el.Bounds.Y - spellbookScroll.Offset % RowH;
             var listClip = el.Bounds.Intersect(clip);
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            for (var i = start; i < filtered.Count; i++)
+            for (var i = spellbookScroll.Offset / RowH; i < filtered.Count && y < el.Bounds.Bottom; i++)
             {
-                if (y + RowH > el.Bounds.Bottom)
-                    break;
-
                 var spell = filtered[i];
                 var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width), RowH);
                 var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
@@ -793,31 +773,14 @@ namespace Mag_ACClient.UI
                     flat.Add((false, null, c));
             }
 
-            if (flat.Count == 0)
-            {
-                if (spellComponentScrollEl != null)
-                    spellComponentScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 22;
-            var visibleRows = Math.Max(1, (el.Bounds.Height - 2) / RowH);
-            var maxScroll = Math.Max(0, flat.Count - visibleRows);
-            componentScrollOffset = Math.Clamp(componentScrollOffset, 0, maxScroll);
-            if (spellComponentScrollEl != null)
-            {
-                spellComponentScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(spellComponentScrollEl, componentScrollOffset, maxScroll, visibleRows);
-            }
+            SyncScroll(componentScroll, spellComponentScrollEl, flat.Count * RowH, RowH, el.Bounds.Height);
+            if (flat.Count == 0)
+                return;
 
-            var start = componentScrollOffset;
-            var y = el.Bounds.Y + 2;
-            for (var i = start; i < flat.Count; i++)
+            var y = el.Bounds.Y - componentScroll.Offset % RowH;
+            for (var i = componentScroll.Offset / RowH; i < flat.Count && y < el.Bounds.Bottom; i++)
             {
-                if (y + RowH > el.Bounds.Bottom)
-                    break;
-
                 var item = flat[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
                 if (item.IsHeader)
@@ -846,21 +809,19 @@ namespace Mag_ACClient.UI
                     var ownedColor = lowStock ? new UiColor(255, 130, 120, 255) : new UiColor(180, 235, 180, 255);
                     font.EmitText(list, comp.OwnedCount.ToString(), ownedX, y + 3, 34, ownedColor, UiColor.Black, clip, oneLine: true);
 
-                    var editingThis = componentKeepFocusedWcid == comp.WeenieClassId;
+                    var editingThis = ComponentKeepFocused && componentKeepWcid == comp.WeenieClassId;
                     var borderColor = editingThis ? new UiColor(220, 196, 108, 255) : new UiColor(110, 98, 70, 200);
                     list.AddSolid(desiredRect, new UiColor(26, 22, 16, editingThis ? (byte)240 : (byte)185), clip);
                     list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, desiredRect.Width, 1), borderColor, clip);
                     list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), borderColor, clip);
                     list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
                     list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
-                    var desiredText = editingThis ? componentKeepEditText : comp.DesiredCount.ToString();
-                    var desiredColor = new UiColor(240, 225, 165, 255);
-                    font.EmitText(list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, desiredColor, UiColor.Black, clip, oneLine: true);
-                    if (editingThis)
-                    {
-                        var caretW = font.Measure(desiredText, desiredRect.Width - 6, oneLine: true).Width;
-                        list.AddSolid(new UiRect(desiredRect.X + 3 + Math.Min(desiredRect.Width - 6, caretW), y + 3, 1, font.LineHeight), desiredColor, clip);
-                    }
+                    var desiredText = editingThis ? fieldEditor.Text : comp.DesiredCount.ToString();
+                    var (selStart, selEnd) = editingThis && fieldEditor.HasSelection ? fieldEditor.SelectionRange : (-1, -1);
+                    font.EmitText(
+                        list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true,
+                        selectionStart: selStart, selectionEnd: selEnd,
+                        caretIndex: editingThis ? fieldEditor.CaretIndex : -1, caretVisible: editingThis && IsCaretBlinkedOn);
 
                     var clippedRow = rowRect.Intersect(clip);
                     if (!clippedRow.IsEmpty)
@@ -881,10 +842,9 @@ namespace Mag_ACClient.UI
 
             const int SlotSize = 32;
             const int Step = 34;
-            var start = Math.Clamp(spellbarScrollOffset, 0, Math.Max(0, drawable.Count - 1));
             var x = el.Bounds.X + 2;
             var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - SlotSize) / 2);
-            for (var i = start; i < drawable.Count; i++)
+            for (var i = 0; i < drawable.Count; i++)
             {
                 if (x + SlotSize > el.Bounds.Right)
                     break;
@@ -911,32 +871,18 @@ namespace Mag_ACClient.UI
         private void DrawEffectsList(List<HudEnchantmentEntry> entries, bool isBeneficial, UiElement el, UiDrawList list, UiRect clip)
         {
             var scrollEl = isBeneficial ? buffsScrollEl : debuffsScrollEl;
+            var scroll = isBeneficial ? buffsScroll : debuffsScroll;
             const int RowH = 22;
-            var visibleRows = Math.Max(1, (el.Bounds.Height - 4) / RowH);
-            var maxScroll = Math.Max(0, entries.Count - visibleRows);
-            var start = Math.Clamp(isBeneficial ? buffsScrollOffset : debuffsScrollOffset, 0, maxScroll);
-            if (isBeneficial)
-                buffsScrollOffset = start;
-            else
-                debuffsScrollOffset = start;
-            if (scrollEl != null)
-            {
-                scrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(scrollEl, start, maxScroll, visibleRows);
-            }
+            SyncScroll(scroll, scrollEl, entries.Count * RowH, RowH, el.Bounds.Height);
 
             var font = currentFontResolver?.Invoke(DefaultFontId);
             if (font == null || entries.Count == 0)
                 return;
 
             var selectedId = isBeneficial ? selectedBuffSpellId : selectedDebuffSpellId;
-            var y = el.Bounds.Y + 2;
-            for (var i = start; i < entries.Count; i++)
+            var y = el.Bounds.Y - scroll.Offset % RowH;
+            for (var i = scroll.Offset / RowH; i < entries.Count && y < el.Bounds.Bottom; i++)
             {
-                if (y + RowH > el.Bounds.Bottom)
-                    break;
-
                 var eff = entries[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
                 var selected = selectedId == eff.SpellId;

@@ -130,7 +130,7 @@ namespace Mag_ACClient.UI.Tests
             resignBtn.Clicked?.Invoke(resignBtn);
             Assert.AreEqual(0, quitCount);
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChatKey(ChatEditKey.Enter);
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(1, quitCount);
             Assert.IsFalse(hud.MiniGameActive);
         }

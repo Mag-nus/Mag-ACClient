@@ -24,7 +24,7 @@ namespace Mag_ACClient.Render
 
             heldEditKey = key;
             heldEditKeyElapsed = 0.0;
-            heldEditKeyNextRepeat = 0.45;
+            heldEditKeyNextRepeat = InputSettings.KeyRepeatDelaySeconds;
         }
 
         private bool IsModTextInputFocused => options.IsModTextInputFocused != null && options.IsModTextInputFocused();
@@ -35,7 +35,7 @@ namespace Mag_ACClient.Render
                 return;
 
             var key = heldEditKey.Value;
-            var inTextMode = IsModTextInputFocused || options.SkipWorldRender || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
+            var inTextMode = IsModTextInputFocused || options.SkipWorldRender || (options.Hud != null && options.Hud.AnyTextInputFocused);
             if (!windowFocused || !inTextMode || keyboard == null || !keyboard.IsKeyPressed(key))
             {
                 heldEditKey = null;
@@ -46,7 +46,7 @@ namespace Mag_ACClient.Render
             var fires = 0;
             while (heldEditKeyElapsed >= heldEditKeyNextRepeat && fires < 4)
             {
-                heldEditKeyNextRepeat += 0.035;
+                heldEditKeyNextRepeat += InputSettings.KeyRepeatIntervalSeconds;
                 fires++;
                 DispatchTextEditKey(key);
             }
@@ -75,70 +75,36 @@ namespace Mag_ACClient.Render
                 return;
             }
 
-            if (options.Hud != null && options.Hud.HasActiveConfirmation)
-            {
-                if (key == Key.Enter)
-                    options.Hud.HandleChar('\r');
-                else if (key == Key.Escape)
-                    options.Hud.HandleChar('\x1B');
-                else if (key == Key.Backspace)
-                    options.Hud.HandleChar('\b');
-                return;
-            }
-
             if (options.Hud == null || !options.Hud.AnyTextInputFocused)
                 return;
 
-            if (options.Hud.ChatFocused)
+            if (key == Key.Tab)
             {
-                var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
-                switch (key)
-                {
-                    case Key.Enter:
-                        options.Hud.HandleChatKey(ChatEditKey.Enter);
-                        break;
-                    case Key.Backspace:
-                        options.Hud.HandleChatKey(ChatEditKey.Backspace);
-                        break;
-                    case Key.Delete:
-                        options.Hud.HandleChatKey(ChatEditKey.Delete);
-                        break;
-                    case Key.Left:
-                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectLeft : ChatEditKey.Left);
-                        break;
-                    case Key.Right:
-                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectRight : ChatEditKey.Right);
-                        break;
-                    case Key.Home:
-                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectHome : ChatEditKey.Home);
-                        break;
-                    case Key.End:
-                        options.Hud.HandleChatKey(shiftText ? ChatEditKey.SelectEnd : ChatEditKey.End);
-                        break;
-                    case Key.Up:
-                        options.Hud.HandleChatKey(ChatEditKey.Up);
-                        break;
-                    case Key.Down:
-                        options.Hud.HandleChatKey(ChatEditKey.Down);
-                        break;
-                    case Key.Escape:
-                        options.Hud.HandleChatKey(ChatEditKey.Escape);
-                        break;
-                    case Key.Tab:
-                        options.Hud.ChatFocused = false;
-                        break;
-                }
+                options.Hud.ChatFocused = false;
+                return;
             }
-            else
+
+            var modifiers = GetCurrentKeyModifiers();
+            var shift = modifiers.HasFlag(ModKeyModifiers.Shift);
+            var ctrl = modifiers.HasFlag(ModKeyModifiers.Control);
+            ChatEditKey? editKey = key switch
             {
-                if (key == Key.Enter)
-                    options.Hud.HandleChar('\r');
-                else if (key == Key.Escape)
-                    options.Hud.HandleChar('\x1B');
-                else if (key == Key.Backspace)
-                    options.Hud.HandleChar('\b');
-            }
+                Key.Enter or Key.KeypadEnter => ChatEditKey.Enter,
+                Key.Escape => ChatEditKey.Escape,
+                Key.Backspace => ChatEditKey.Backspace,
+                Key.Delete => ChatEditKey.Delete,
+                Key.Left => ctrl ? ChatEditKey.WordLeft : ChatEditKey.Left,
+                Key.Right => ctrl ? ChatEditKey.WordRight : ChatEditKey.Right,
+                Key.Home => ctrl ? ChatEditKey.TextStart : ChatEditKey.Home,
+                Key.End => ctrl ? ChatEditKey.TextEnd : ChatEditKey.End,
+                Key.Up => ChatEditKey.Up,
+                Key.Down => ChatEditKey.Down,
+                Key.PageUp => ChatEditKey.PageUp,
+                Key.PageDown => ChatEditKey.PageDown,
+                _ => null
+            };
+            if (editKey.HasValue)
+                options.Hud.HandleChatKey(editKey.Value, shift);
         }
 
         private void OnKeyDown(Key key)
@@ -151,18 +117,11 @@ namespace Mag_ACClient.Render
             }
 
             if (options.OnModKeyDown != null
-                && (options.Hud == null || (!options.Hud.AnyTextInputFocused && !options.Hud.IsAwaitingKeybind && !options.Hud.HasActiveConfirmation))
+                && (options.Hud == null || (!options.Hud.AnyTextInputFocused && !options.Hud.IsAwaitingKeybind))
                 && options.OnModKeyDown(FormatBindKeyName(key), GetCurrentKeyModifiers()))
                 return;
 
             if (options.SkipWorldRender)
-            {
-                BeginEditKeyRepeat(key);
-                DispatchTextEditKey(key);
-                return;
-            }
-
-            if (options.Hud != null && options.Hud.HasActiveConfirmation)
             {
                 BeginEditKeyRepeat(key);
                 DispatchTextEditKey(key);
@@ -196,39 +155,21 @@ namespace Mag_ACClient.Render
 
             if (options.Hud != null && options.Hud.AnyTextInputFocused)
             {
-                if (options.Hud.ChatFocused)
+                var modifiers = GetCurrentKeyModifiers();
+                var shift = modifiers.HasFlag(ModKeyModifiers.Shift);
+                var ctrl = modifiers.HasFlag(ModKeyModifiers.Control);
+                var cut = (ctrl && key == Key.X) || (shift && key == Key.Delete);
+                if (cut || (ctrl && (key == Key.C || key == Key.Insert)))
                 {
-                    var kbText = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                    var ctrlText = kbText != null && (kbText.IsKeyPressed(Key.ControlLeft) || kbText.IsKeyPressed(Key.ControlRight));
-                    var shiftText = kbText != null && (kbText.IsKeyPressed(Key.ShiftLeft) || kbText.IsKeyPressed(Key.ShiftRight));
-                    if (ctrlText && key == Key.A)
-                    {
-                        options.Hud.HandleChatKey(ChatEditKey.SelectAll);
-                        return;
-                    }
-                    if ((ctrlText && (key == Key.C || key == Key.Insert)))
-                    {
-                        var copied = options.Hud.Chat.CopySelection();
-                        if (string.IsNullOrEmpty(copied))
-                            copied = options.Hud.CopyChatLogSelection();
-                        if (!string.IsNullOrEmpty(copied) && kbText != null)
-                            kbText.ClipboardText = copied;
-                        return;
-                    }
-                    if ((ctrlText && key == Key.X) || (shiftText && key == Key.Delete))
-                    {
-                        var cut = options.Hud.Chat.CutSelection();
-                        if (!string.IsNullOrEmpty(cut) && kbText != null)
-                            kbText.ClipboardText = cut;
-                        return;
-                    }
-                    if ((ctrlText && key == Key.V) || (shiftText && key == Key.Insert))
-                    {
-                        var clip = kbText?.ClipboardText;
-                        if (!string.IsNullOrEmpty(clip))
-                            options.Hud.Chat.InsertText(clip);
-                        return;
-                    }
+                    var copied = options.Hud.CopySelectedText(cut);
+                    if (!string.IsNullOrEmpty(copied))
+                        input.Keyboards[0].ClipboardText = copied;
+                    return;
+                }
+                if ((ctrl && key == Key.V) || (shift && key == Key.Insert))
+                {
+                    options.Hud.PasteText(input.Keyboards[0].ClipboardText);
+                    return;
                 }
 
                 BeginEditKeyRepeat(key);

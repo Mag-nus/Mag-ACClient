@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 
+using ACE.DatLoader.Entity;
+
 namespace Mag_ACClient.UI
 {
     /// <summary>
@@ -11,12 +13,14 @@ namespace Mag_ACClient.UI
         public const uint StateNormal = 1u;
         public const uint StateHover = 2u;
         public const uint StatePressed = 3u;
+        public const uint StateFocused = 4u;
         public const uint StateSelected = 6u;
         public const uint StateSelectedHover = 7u;
         public const uint StateSelectedPressed = 8u;
         public const uint StateTabUnselected = 0xBu;
         public const uint StateTabSelected = 0xCu;
         public const uint StateDisabled = 0xDu;
+        public const uint ButtonElementType = 1u;
         public const uint DragbarElementType = 2u;
         public const uint MenuElementType = 6u;
         public const uint ResizeBarElementType = 9u;
@@ -27,6 +31,7 @@ namespace Mag_ACClient.UI
         public const byte ResizeEdgeRight = 2;
         public const byte ResizeEdgeLeft = 4;
         public const byte ResizeEdgeTop = 8;
+        public const uint TextElementType = 12u;
         public const uint ItemListElementType = 0x10000031u;
         public const uint LayoutItemSlot = 0x21000037u;
         public const uint ItemSlotEmptyState = 0x1000001Cu;
@@ -59,14 +64,7 @@ namespace Mag_ACClient.UI
         private sealed class StateVisual
         {
             public bool PassToChildren;
-            public uint? ImageTextureId;
-            public uint? ImageDrawMode;
-            public uint[] AnimationFrames;
-            public float? AnimationDuration;
-            public bool AnimationLoops;
-            public float? FadeStartAlpha;
-            public float? FadeEndAlpha;
-            public float? FadeDuration;
+            public List<MediaDesc> Media;
             public uint? AlphaMaskTextureId;
             public bool? Visible;
             public bool? BlocksClicks;
@@ -115,8 +113,12 @@ namespace Mag_ACClient.UI
             public int? MarginBottom;
             public string TooltipText;
             public bool? TooltipEnabled;
+            public uint? TooltipRootId;
+            public uint? TooltipLayoutId;
             public float? TooltipDelay;
             public uint? MenuListId;
+            public bool? MenuOpensUpward;
+            public bool? ListFillsRowsFirst;
             public uint? MenuPopupElementId;
             public uint? MenuPopupLayoutId;
             public uint? MenuDisplayElementId;
@@ -171,7 +173,9 @@ namespace Mag_ACClient.UI
         public string AutoTooltipText { get; private set; }
         public string EffectiveTooltipText => !string.IsNullOrEmpty(TooltipText) ? TooltipText : AutoTooltipText;
         public bool TooltipEnabled { get; set; } = true;
-        public float TooltipDelay { get; set; } = 0.25f;
+        public uint TooltipRootId { get; set; }
+        public uint TooltipLayoutId { get; set; }
+        public float? TooltipDelay { get; set; }
         public float Alpha { get; set; } = 1f;
         public int MaxWidth { get; set; }
         public int MaxHeight { get; set; }
@@ -188,15 +192,9 @@ namespace Mag_ACClient.UI
         public uint FillDirection { get; set; } = MeterDirectionLeft;
         private float meterAnimStart;
         private double meterAnimElapsed;
-        public uint[] AnimationFrames { get; private set; }
-        public float AnimationDuration { get; private set; }
-        public bool AnimationLoops { get; private set; }
-        private double animationElapsed;
-        private float fadeStartAlpha;
-        private float fadeEndAlpha;
-        private float fadeDuration;
-        private double fadeElapsed;
-        private bool fadeActive;
+        private List<MediaDesc> media;
+        private int mediaIndex;
+        private double mediaElapsed;
         public uint ItemSlotTemplateId { get; set; }
         public int ItemListColumns { get; set; }
         public int ItemListSlotCount { get; set; }
@@ -232,10 +230,10 @@ namespace Mag_ACClient.UI
         public int MarginTop { get; set; }
         public int MarginRight { get; set; }
         public int MarginBottom { get; set; }
-        public int TextScrollOffsetPx { get; set; }
         public int TextScrollOffsetX { get; set; }
-        public int MaxTextScrollPx { get; private set; }
         public uint MenuListId { get; set; }
+        public bool MenuOpensUpward { get; set; }
+        public bool ListFillsRowsFirst { get; set; }
         public uint MenuPopupElementId { get; set; }
         public uint MenuPopupLayoutId { get; set; }
         public uint MenuDisplayElementId { get; set; }
@@ -248,11 +246,6 @@ namespace Mag_ACClient.UI
         public bool ScrollbarMoveToTouched { get; set; }
         public bool ScrollbarProportional { get; set; }
         public int ScrollbarMinThumbSize { get; set; }
-        public int ScrollbarLastOffset { get; private set; }
-        public int ScrollbarLastMaxOffset { get; private set; }
-        public int ScrollbarLastVisibleSpan { get; private set; }
-        public Action ScrollbarStepUp { get; set; }
-        public Action ScrollbarStepDown { get; set; }
         public uint[] ShortcutNumeralTextures { get; private set; }
         public uint[] ShortcutNumeralAltTextures { get; private set; }
         public uint[] ShortcutNumeralEmptyTextures { get; private set; }
@@ -268,6 +261,13 @@ namespace Mag_ACClient.UI
         public Action<UiElement, UiDrawList, UiRect> PostCustomDraw { get; set; }
 
         private readonly StateVisual baseVisual = new StateVisual();
+        private readonly record struct AnchoredBox(
+            int X, int Y, int Width, int Height, uint LeftEdge, uint TopEdge, uint RightEdge, uint BottomEdge, int ParentWidth, int ParentHeight);
+
+        // The box ReanchorSubtree last computed and the one it was computed from, so that repeated resizes don't add up rounding.
+        private AnchoredBox anchorSource;
+        private AnchoredBox anchorResult;
+
         private readonly Dictionary<uint, StateVisual> stateVisuals = new Dictionary<uint, StateVisual>();
 
         private static readonly Dictionary<uint, Dictionary<uint, string>> StringTableCache = new Dictionary<uint, Dictionary<uint, string>>();
@@ -281,95 +281,83 @@ namespace Mag_ACClient.UI
 
         public bool HasState(uint stateId) => stateVisuals.ContainsKey(stateId);
 
+        /// <summary>
+        /// Retail UIElement::SetState (0x00464E70): an undefined state becomes state 0, the base description. A state without an image keeps the one shown.
+        /// </summary>
         public void SetState(uint stateId)
         {
-            var prevHadState = stateVisuals.TryGetValue(StateId, out var prevSv);
-            var prevPassedToChildren = prevHadState && prevSv.PassToChildren;
-            var nextHasState = stateVisuals.TryGetValue(stateId, out var sv);
+            stateVisuals.TryGetValue(StateId, out var previous);
 
-            if (prevHadState && stateId != StateId)
-                RestoreOverriddenBaseProperties(prevSv);
-
-            if (nextHasState)
+            if (!stateVisuals.TryGetValue(stateId, out var next))
             {
-                StateId = stateId;
-                ApplyVisual(sv);
-                if (sv.PassToChildren)
-                    foreach (var child in Children)
-                        child.SetState(stateId);
-                else if (prevPassedToChildren)
-                    foreach (var child in Children)
-                        child.SetState(StateNormal);
-                return;
+                if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
+                {
+                    StateId = stateId;
+                    ImageTextureId = texId;
+                    return;
+                }
+
+                if (StateId == 0u)
+                    return;
+                stateId = 0u;
+                next = baseVisual;
             }
 
-            if (StateImages.TryGetValue(stateId, out var texId) && texId != 0)
-            {
-                StateId = stateId;
-                ImageTextureId = texId;
-                if (prevPassedToChildren)
-                    foreach (var child in Children)
-                        child.SetState(StateNormal);
-                return;
-            }
+            if (previous != null && stateId != StateId)
+                RestoreOverriddenBaseProperties(previous);
 
-            // Retail UIElement::SetState falls back to state 0 when stateId is undefined (without clobbering runtime properties like Text).
-            StateId = 0u;
-            if (baseVisual.PassToChildren)
+            StateId = stateId;
+            if (next != baseVisual)
+                ApplyVisual(next);
+            else if (next.Media != null)
+                StartMedia(next.Media);
+            if (next.PassToChildren)
                 foreach (var child in Children)
-                    child.SetState(0u);
-            else if (prevPassedToChildren)
-                foreach (var child in Children)
-                    child.SetState(StateNormal);
+                    child.SetState(stateId);
         }
 
         private void RestoreOverriddenBaseProperties(StateVisual prevSv)
         {
-            stateVisuals.TryGetValue(StateNormal, out var normalSv);
-            if (prevSv.ImageTextureId.HasValue)
-                ImageTextureId = baseVisual.ImageTextureId ?? normalSv?.ImageTextureId ?? 0;
-            if (prevSv.ImageDrawMode.HasValue)
-                ImageDrawMode = baseVisual.ImageDrawMode ?? normalSv?.ImageDrawMode ?? 0;
             if (prevSv.Visible.HasValue)
-                Visible = baseVisual.Visible ?? normalSv?.Visible ?? true;
+                Visible = baseVisual.Visible ?? true;
             if (prevSv.Alpha.HasValue)
-                Alpha = baseVisual.Alpha ?? normalSv?.Alpha ?? 1f;
+                Alpha = baseVisual.Alpha ?? 1f;
             if (prevSv.DrawAfterChildren.HasValue)
-                DrawAfterChildren = baseVisual.DrawAfterChildren ?? normalSv?.DrawAfterChildren ?? false;
+                DrawAfterChildren = baseVisual.DrawAfterChildren ?? false;
             if (prevSv.TilingOffsetX.HasValue)
-                TilingOffsetX = baseVisual.TilingOffsetX ?? normalSv?.TilingOffsetX ?? 0;
+                TilingOffsetX = baseVisual.TilingOffsetX ?? 0;
             if (prevSv.TilingOffsetY.HasValue)
-                TilingOffsetY = baseVisual.TilingOffsetY ?? normalSv?.TilingOffsetY ?? 0;
+                TilingOffsetY = baseVisual.TilingOffsetY ?? 0;
             if (prevSv.FontId.HasValue)
-                FontId = baseVisual.FontId ?? normalSv?.FontId ?? 0x40000000u;
+                FontId = baseVisual.FontId ?? 0x40000000u;
             if (prevSv.TextColor.HasValue)
-                TextColor = baseVisual.TextColor ?? normalSv?.TextColor ?? UiColor.White;
+                TextColor = baseVisual.TextColor ?? UiColor.White;
             if (prevSv.TextOneLine.HasValue)
-                TextOneLine = baseVisual.TextOneLine ?? normalSv?.TextOneLine ?? false;
+                TextOneLine = baseVisual.TextOneLine ?? false;
             if (prevSv.TextEditable.HasValue)
-                TextEditable = baseVisual.TextEditable ?? normalSv?.TextEditable ?? false;
+                TextEditable = baseVisual.TextEditable ?? false;
             if (prevSv.TextSelectable.HasValue)
-                TextSelectable = baseVisual.TextSelectable ?? normalSv?.TextSelectable ?? false;
+                TextSelectable = baseVisual.TextSelectable ?? false;
             if (prevSv.TruncateString != null)
-                TruncateString = baseVisual.TruncateString ?? normalSv?.TruncateString;
+                TruncateString = baseVisual.TruncateString;
             if (prevSv.AutoTooltipOnTruncate.HasValue)
-                AutoTooltipOnTruncate = baseVisual.AutoTooltipOnTruncate ?? normalSv?.AutoTooltipOnTruncate ?? false;
+                AutoTooltipOnTruncate = baseVisual.AutoTooltipOnTruncate ?? false;
             if (prevSv.TextOutlineEnabled.HasValue)
-                TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? normalSv?.TextOutlineEnabled ?? false;
+                TextOutlineEnabled = baseVisual.TextOutlineEnabled ?? false;
             if (prevSv.TextOutlineColor.HasValue)
-                TextOutlineColor = baseVisual.TextOutlineColor ?? normalSv?.TextOutlineColor ?? UiColor.Black;
+                TextOutlineColor = baseVisual.TextOutlineColor ?? UiColor.Black;
             if (prevSv.HorizontalJustification.HasValue)
-                HorizontalJustification = baseVisual.HorizontalJustification ?? normalSv?.HorizontalJustification ?? 2u;
+                HorizontalJustification = baseVisual.HorizontalJustification ?? 2u;
             if (prevSv.VerticalJustification.HasValue)
-                VerticalJustification = baseVisual.VerticalJustification ?? normalSv?.VerticalJustification ?? 4u;
+                VerticalJustification = baseVisual.VerticalJustification ?? 4u;
             if (prevSv.MarginLeft.HasValue)
-                MarginLeft = baseVisual.MarginLeft ?? normalSv?.MarginLeft ?? 0;
+                MarginLeft = baseVisual.MarginLeft ?? 0;
             if (prevSv.MarginRight.HasValue)
-                MarginRight = baseVisual.MarginRight ?? normalSv?.MarginRight ?? 0;
+                MarginRight = baseVisual.MarginRight ?? 0;
             if (prevSv.MarginTop.HasValue)
-                MarginTop = baseVisual.MarginTop ?? normalSv?.MarginTop ?? 0;
+                MarginTop = baseVisual.MarginTop ?? 0;
             if (prevSv.MarginBottom.HasValue)
-                MarginBottom = baseVisual.MarginBottom ?? normalSv?.MarginBottom ?? 0;
+                MarginBottom = baseVisual.MarginBottom ?? 0;
         }
 
         /// <summary>
@@ -391,133 +379,6 @@ namespace Mag_ACClient.UI
                 return Array.Empty<(uint, uint)>();
             }
             return Array.Empty<(uint, uint)>();
-        }
-
-        /// <summary>
-        /// Returns the direct vertical scrollbar child (Type 11) owned by a scrollable <c>UIElement_Text</c>, if present.
-        /// </summary>
-        public UiElement FindTextScrollbar()
-        {
-            for (var i = 0; i < Children.Count; i++)
-                if (Children[i].Type == ScrollbarElementType && Children[i].AuthoredHeight >= Children[i].AuthoredWidth)
-                    return Children[i];
-            return null;
-        }
-
-        public bool ScrollText(int deltaPx)
-        {
-            if (MaxTextScrollPx <= 0)
-                return false;
-
-            var next = Math.Clamp(TextScrollOffsetPx + deltaPx, 0, MaxTextScrollPx);
-            if (next == TextScrollOffsetPx)
-                return false;
-
-            TextScrollOffsetPx = next;
-            var sb = FindTextScrollbar();
-            if (sb != null)
-                SyncVerticalScrollbarThumb(sb, TextScrollOffsetPx, MaxTextScrollPx);
-            return true;
-        }
-
-        public static void SyncVerticalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset, int visibleSpan = 0)
-        {
-            if (scrollEl == null)
-                return;
-
-            scrollEl.ScrollbarLastOffset = offset;
-            scrollEl.ScrollbarLastMaxOffset = Math.Max(0, maxOffset);
-            scrollEl.ScrollbarLastVisibleSpan = visibleSpan;
-
-            var thumb = scrollEl.FindById(0x00000001u);
-            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
-            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
-            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
-            if (btnA == btnB)
-                btnB = null;
-            if (thumb == null)
-                return;
-
-            // Retail scrollbar layouts vary in which arrow sits at top vs bottom; order by AuthoredY.
-            var topBtn = btnA != null && btnB != null
-                ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB)
-                : btnA ?? btnB;
-            var botBtn = btnA != null && btnB != null
-                ? (btnA.AuthoredY <= btnB.AuthoredY ? btnB : btnA)
-                : null;
-
-            var topY = topBtn != null ? topBtn.AuthoredY + topBtn.AuthoredHeight : 0;
-            var botY = botBtn != null ? botBtn.AuthoredY : scrollEl.AuthoredHeight;
-            var trackH = Math.Max(0, botY - topY);
-            // Resize proportional / multi-part stretchable thumbs using DAT 0x82/0x89; fixed single-sprite thumbs keep authored height.
-            var proportional = scrollEl.ScrollbarProportional || thumb.Children.Count > 0;
-            if (visibleSpan > 0 && trackH > 0 && proportional)
-            {
-                var minH = Math.Min(scrollEl.ScrollbarMinThumbSize > 0 ? scrollEl.ScrollbarMinThumbSize : 16, trackH);
-                var totalSpan = visibleSpan + Math.Max(0, maxOffset);
-                var targetH = maxOffset <= 0
-                    ? trackH
-                    : Math.Clamp((int)MathF.Round(trackH * (visibleSpan / (float)totalSpan)), minH, trackH);
-                if (thumb.AuthoredHeight != targetH)
-                    thumb.ResizeAuthored(thumb.AuthoredWidth, targetH);
-            }
-
-            var travel = Math.Max(0, trackH - thumb.AuthoredHeight);
-            var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
-            thumb.AuthoredX = 0;
-            thumb.AuthoredY = topY + (int)MathF.Round(travel * frac);
-            if (scrollEl.Bounds.Width > 0 && scrollEl.Bounds.Height > 0)
-                thumb.Layout(scrollEl.Bounds, scrollEl.AuthoredWidth > 0 ? scrollEl.AuthoredWidth : scrollEl.Bounds.Width, scrollEl.AuthoredHeight > 0 ? scrollEl.AuthoredHeight : scrollEl.Bounds.Height);
-        }
-
-        public static void SyncHorizontalScrollbarThumb(UiElement scrollEl, int offset, int maxOffset, int visibleSpan = 0)
-        {
-            if (scrollEl == null)
-                return;
-
-            scrollEl.ScrollbarLastOffset = offset;
-            scrollEl.ScrollbarLastMaxOffset = Math.Max(0, maxOffset);
-            scrollEl.ScrollbarLastVisibleSpan = visibleSpan;
-
-            var thumb = scrollEl.FindById(0x00000001u);
-            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
-            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
-            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
-            if (btnA == btnB)
-                btnB = null;
-            if (thumb == null)
-                return;
-
-            var leftBtn = btnA != null && btnB != null
-                ? (btnA.AuthoredX <= btnB.AuthoredX ? btnA : btnB)
-                : btnA ?? btnB;
-            var rightBtn = btnA != null && btnB != null
-                ? (btnA.AuthoredX <= btnB.AuthoredX ? btnB : btnA)
-                : null;
-
-            var leftX = leftBtn != null ? leftBtn.AuthoredX + leftBtn.AuthoredWidth : 0;
-            var rightX = rightBtn != null ? rightBtn.AuthoredX : scrollEl.AuthoredWidth;
-            var trackW = Math.Max(0, rightX - leftX);
-            var proportional = scrollEl.ScrollbarProportional || thumb.Children.Count > 0;
-            if (visibleSpan > 0 && trackW > 0 && proportional)
-            {
-                var minW = Math.Min(scrollEl.ScrollbarMinThumbSize > 0 ? scrollEl.ScrollbarMinThumbSize : 16, trackW);
-                var totalSpan = visibleSpan + Math.Max(0, maxOffset);
-                var targetW = maxOffset <= 0
-                    ? trackW
-                    : Math.Clamp((int)MathF.Round(trackW * (visibleSpan / (float)totalSpan)), minW, trackW);
-                if (thumb.AuthoredWidth != targetW)
-                    thumb.ResizeAuthored(targetW, thumb.AuthoredHeight);
-            }
-
-            var travel = Math.Max(0, trackW - thumb.AuthoredWidth);
-            var frac = maxOffset > 0 ? Math.Clamp(offset / (float)maxOffset, 0f, 1f) : 0f;
-            thumb.AuthoredX = leftX + (int)MathF.Round(travel * frac);
-            thumb.AuthoredY = 0;
-            if (scrollEl.Bounds.Width > 0 && scrollEl.Bounds.Height > 0)
-                thumb.Layout(scrollEl.Bounds, scrollEl.AuthoredWidth > 0 ? scrollEl.AuthoredWidth : scrollEl.Bounds.Width, scrollEl.AuthoredHeight > 0 ? scrollEl.AuthoredHeight : scrollEl.Bounds.Height);
         }
 
         public UiElement FindById(uint elementId)

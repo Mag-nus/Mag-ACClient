@@ -91,7 +91,7 @@ namespace Mag_ACClient.UI
 
             if (IsNonBindableKey(keyName))
             {
-                ShowPopupNotice($"The key '{keyName}' cannot be bound.");
+                ShowPopupNotice($"The key '{keyName}' cannot be bound.", modal: true, queue: DialogQueueKeymap);
                 return true;
             }
 
@@ -115,7 +115,9 @@ namespace Mag_ACClient.UI
                         for (var i = 0; i < conflicts.Count; i++)
                             conflicts[i].Entry.Binds[conflicts[i].Slot] = string.Empty;
                         entry.Binds[slot] = keyName;
-                    });
+                    },
+                    modal: true,
+                    queue: DialogQueueKeymap);
                 return true;
             }
 
@@ -169,9 +171,8 @@ namespace Mag_ACClient.UI
                 {
                     optionsCharListEl.ClipChildren = true;
                     optionsCharListEl.CustomDraw = DrawCharOptionsList;
-                    optionsCharListEl.Scrolled = (_, delta) => optionsCharScrollOffset = Math.Max(0, optionsCharScrollOffset - delta);
                 }
-                BindScrollbarArrows(optionsCharScrollEl, () => optionsCharScrollOffset = Math.Max(0, optionsCharScrollOffset - 1), () => optionsCharScrollOffset++);
+                BindScroll(optionsCharListEl, optionsCharScrollEl, optionsCharScroll);
                 if (optionsCharApplyBtn != null)
                     optionsCharApplyBtn.Clicked = _ =>
                     {
@@ -199,9 +200,8 @@ namespace Mag_ACClient.UI
                 {
                     optionsChatListEl.ClipChildren = true;
                     optionsChatListEl.CustomDraw = DrawChatOptionsList;
-                    optionsChatListEl.Scrolled = (_, delta) => optionsChatScrollOffset = Math.Max(0, optionsChatScrollOffset - delta);
                 }
-                BindScrollbarArrows(optionsChatScrollEl, () => optionsChatScrollOffset = Math.Max(0, optionsChatScrollOffset - 1), () => optionsChatScrollOffset++);
+                BindScroll(optionsChatListEl, optionsChatScrollEl, optionsChatScroll);
                 if (optionsChatApplyBtn != null)
                     optionsChatApplyBtn.Clicked = _ =>
                     {
@@ -229,9 +229,8 @@ namespace Mag_ACClient.UI
                 {
                     optionsConfigListEl.ClipChildren = true;
                     optionsConfigListEl.CustomDraw = DrawConfigOptionsList;
-                    optionsConfigListEl.Scrolled = (_, delta) => optionsConfigScrollOffset = Math.Max(0, optionsConfigScrollOffset - delta);
                 }
-                BindScrollbarArrows(optionsConfigScrollEl, () => optionsConfigScrollOffset = Math.Max(0, optionsConfigScrollOffset - 1), () => optionsConfigScrollOffset++);
+                BindScroll(optionsConfigListEl, optionsConfigScrollEl, optionsConfigScroll);
                 if (optionsConfigApplyBtn != null)
                     optionsConfigApplyBtn.Clicked = _ =>
                     {
@@ -259,7 +258,9 @@ namespace Mag_ACClient.UI
                                     Options.PendingPreferences.Resolution = prevRes;
                                     ConfigOptionsApplied?.Invoke();
                                 },
-                                autoCancelSeconds: 15.0);
+                                autoCancelSeconds: 15.0,
+                                modal: true,
+                                queue: DialogQueueNone);
                         }
 
                         var detailRaisedToVeryHigh =
@@ -302,9 +303,8 @@ namespace Mag_ACClient.UI
                     {
                         listEl.ClipChildren = true;
                         listEl.CustomDraw = (el, list, clip) => DrawKeyboardCategoryList(catIdx, el, list, clip);
-                        listEl.Scrolled = (_, delta) => keyboardScrollOffsets[catIdx] = Math.Max(0, keyboardScrollOffsets[catIdx] - delta);
                     }
-                    BindScrollbarArrows(scrollEl, () => keyboardScrollOffsets[catIdx] = Math.Max(0, keyboardScrollOffsets[catIdx] - 1), () => keyboardScrollOffsets[catIdx]++);
+                    BindScroll(listEl, scrollEl, keyboardScrolls[catIdx]);
                 }
             }
             SelectKeyboardCategory(0);
@@ -401,13 +401,13 @@ namespace Mag_ACClient.UI
                 var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
                 if (fileName == null)
                 {
-                    ShowPopupNotice("Invalid keymap filename.");
+                    ShowPopupNotice("Invalid keymap filename.", modal: true, queue: DialogQueueKeymap);
                     return;
                 }
                 var fullPath = Path.Combine(dir, fileName);
                 if (!File.Exists(fullPath))
                 {
-                    ShowPopupNotice($"Keymap file '{fileName}' was not found.");
+                    ShowPopupNotice($"Keymap file '{fileName}' was not found.", modal: true, queue: DialogQueueKeymap);
                     return;
                 }
                 Keyboard.KeymapFile = fileName;
@@ -425,7 +425,7 @@ namespace Mag_ACClient.UI
                 var fileName = HudKeyboardState.NormalizeKeymapFilename(input);
                 if (fileName == null)
                 {
-                    ShowPopupNotice("Invalid keymap filename.");
+                    ShowPopupNotice("Invalid keymap filename.", modal: true, queue: DialogQueueKeymap);
                     return;
                 }
                 var fullPath = Path.Combine(dir, fileName);
@@ -433,14 +433,14 @@ namespace Mag_ACClient.UI
                 {
                     if ((File.GetAttributes(fullPath) & FileAttributes.ReadOnly) != 0)
                     {
-                        ShowPopupNotice($"Cannot overwrite read-only keymap '{fileName}'.");
+                        ShowPopupNotice($"Cannot overwrite read-only keymap '{fileName}'.", modal: true, queue: DialogQueueKeymap);
                         return;
                     }
                     ShowLocalConfirmation($"Keymap '{fileName}' already exists. Overwrite it?", accepted =>
                     {
                         if (accepted)
                             CommitSaveKeymapAs(fileName, fullPath);
-                    });
+                    }, modal: true, queue: DialogQueueKeymap);
                     return;
                 }
                 CommitSaveKeymapAs(fileName, fullPath);
@@ -576,6 +576,7 @@ namespace Mag_ACClient.UI
                         {
                             Anchor = optionsConfigListEl ?? optionsConfigPageEl,
                             AnchorRect = toggleRect.Width > 0 ? toggleRect : (UiRect?)null,
+                            Menu = UiElement.FromLayoutElement(LayoutMenus, OptionMenuId),
                             Entries = entries,
                             OnSelected = idx =>
                             {
@@ -584,15 +585,7 @@ namespace Mag_ACClient.UI
                                     SetConfigChoice(Options.PendingPreferences, row.Key, row.Choices[idx]);
                                     Options.ConfigDirty = true;
                                 }
-                            },
-                            RowHeight = 18,
-                            MaxVisibleRows = 8,
-                            BgColor = new UiColor(26, 22, 18, 245),
-                            HoverBgColor = new UiColor(72, 58, 36, 245),
-                            BorderColor = new UiColor(132, 106, 62, 255),
-                            TextColor = UiColor.White,
-                            OutlineColor = UiColor.Black,
-                            FontId = SmallFontId
+                            }
                         });
                     }
                     break;
@@ -780,6 +773,8 @@ namespace Mag_ACClient.UI
             font.EmitText(list, label, rowRect.X + 4, textY, rowRect.Width - 8, new UiColor(255, 239, 0, 255), UiColor.Black, clip, oneLine: true);
         }
 
+        private static int GetOptionRowHeight(bool isHeader, int index) => isHeader && index > 0 ? 28 : 20;
+
         private void DrawCharOptionsList(UiElement el, UiDrawList list, UiRect clip)
         {
             var font = currentFontResolver?.Invoke(0x40000008u) ?? currentFontResolver?.Invoke(DefaultFontId);
@@ -788,26 +783,23 @@ namespace Mag_ACClient.UI
 
             var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.CharacterOptionRows;
-            const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, rows.Length - visibleRows);
-            optionsCharScrollOffset = Math.Clamp(optionsCharScrollOffset, 0, maxScroll);
-            if (optionsCharScrollEl != null)
-            {
-                optionsCharScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsCharScrollEl, optionsCharScrollOffset, maxScroll, visibleRows);
-            }
+            var contentHeight = 0;
+            for (var i = 0; i < rows.Length; i++)
+                contentHeight += GetOptionRowHeight(rows[i].IsHeader, i);
+            SyncScroll(optionsCharScroll, optionsCharScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
 
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y - optionsCharScroll.Offset;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = optionsCharScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
+            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var drawDivider = row.IsHeader && i > optionsCharScrollOffset;
-                var h = row.IsHeader ? (drawDivider ? 28 : 20) : RowH;
-                if (y + h > el.Bounds.Bottom)
-                    break;
+                var drawDivider = row.IsHeader && i > 0;
+                var h = GetOptionRowHeight(row.IsHeader, i);
+                if (y + h <= el.Bounds.Y)
+                {
+                    y += h;
+                    continue;
+                }
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
                     DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
@@ -832,26 +824,23 @@ namespace Mag_ACClient.UI
 
             var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.ChatOptionRows;
-            const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, rows.Length - visibleRows);
-            optionsChatScrollOffset = Math.Clamp(optionsChatScrollOffset, 0, maxScroll);
-            if (optionsChatScrollEl != null)
-            {
-                optionsChatScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsChatScrollEl, optionsChatScrollOffset, maxScroll, visibleRows);
-            }
+            var contentHeight = 0;
+            for (var i = 0; i < rows.Length; i++)
+                contentHeight += GetOptionRowHeight(rows[i].IsHeader, i);
+            SyncScroll(optionsChatScroll, optionsChatScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
 
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y - optionsChatScroll.Offset;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
-            for (var i = optionsChatScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
+            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var drawDivider = row.IsHeader && i > optionsChatScrollOffset;
-                var h = row.IsHeader ? (drawDivider ? 28 : 20) : RowH;
-                if (y + h > el.Bounds.Bottom)
-                    break;
+                var drawDivider = row.IsHeader && i > 0;
+                var h = GetOptionRowHeight(row.IsHeader, i);
+                if (y + h <= el.Bounds.Y)
+                {
+                    y += h;
+                    continue;
+                }
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.IsHeader)
                     DrawOptionsHeader(list, font, rowRect, row.Label, drawDivider, listClip);
@@ -879,9 +868,9 @@ namespace Mag_ACClient.UI
             }
         }
 
-        private static int GetConfigRowHeight(HudConfigOptionRow row, bool drawDivider) => row.Kind switch
+        private static int GetConfigRowHeight(HudConfigOptionRow row, int index) => row.Kind switch
         {
-            HudConfigOptionKind.Header => drawDivider ? 28 : 20,
+            HudConfigOptionKind.Header => GetOptionRowHeight(isHeader: true, index),
             HudConfigOptionKind.FloatSlider when !string.IsNullOrEmpty(row.MinLabel) || !string.IsNullOrEmpty(row.MaxLabel) => 34,
             _ => 20
         };
@@ -894,40 +883,28 @@ namespace Mag_ACClient.UI
 
             var listClip = el.Bounds.Intersect(clip);
             var rows = HudOptionsState.ConfigOptionRows;
-            var maxScroll = rows.Length - 1;
-            var tailHeight = 0;
-            for (var idx = rows.Length - 1; idx >= 0; idx--)
-            {
-                tailHeight += GetConfigRowHeight(rows[idx], rows[idx].Kind == HudConfigOptionKind.Header && idx > 0);
-                if (tailHeight > el.Bounds.Height - 4)
-                {
-                    maxScroll = Math.Min(rows.Length - 1, idx + 1);
-                    break;
-                }
-                maxScroll = idx;
-            }
-            optionsConfigScrollOffset = Math.Clamp(optionsConfigScrollOffset, 0, Math.Max(0, maxScroll));
-            if (optionsConfigScrollEl != null)
-            {
-                optionsConfigScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(optionsConfigScrollEl, optionsConfigScrollOffset, maxScroll, Math.Max(1, rows.Length - maxScroll));
-            }
+            var contentHeight = 0;
+            for (var i = 0; i < rows.Length; i++)
+                contentHeight += GetConfigRowHeight(rows[i], i);
+            SyncScroll(optionsConfigScroll, optionsConfigScrollEl, contentHeight, contentHeight / rows.Length, el.Bounds.Height);
 
             var p = Options.PendingPreferences;
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y - optionsConfigScroll.Offset;
             var rowW = Math.Max(0, el.Bounds.Width - 6);
             var controlX = el.Bounds.X + Math.Max(136, rowW - 124);
             var controlW = Math.Max(80, Math.Min(120, el.Bounds.Right - 6 - controlX));
             var labelW = Math.Max(20, controlX - (el.Bounds.X + 8));
             var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            for (var i = optionsConfigScrollOffset; i < rows.Length && y < el.Bounds.Bottom; i++)
+            for (var i = 0; i < rows.Length && y < el.Bounds.Bottom; i++)
             {
                 var row = rows[i];
-                var drawDivider = row.Kind == HudConfigOptionKind.Header && i > optionsConfigScrollOffset;
-                var h = GetConfigRowHeight(row, drawDivider);
-                if (y + h > el.Bounds.Bottom)
-                    break;
+                var drawDivider = row.Kind == HudConfigOptionKind.Header && i > 0;
+                var h = GetConfigRowHeight(row, i);
+                if (y + h <= el.Bounds.Y)
+                {
+                    y += h;
+                    continue;
+                }
 
                 var rowRect = new UiRect(el.Bounds.X + 2, y, rowW, h);
                 if (row.Kind == HudConfigOptionKind.Header)
@@ -1011,18 +988,10 @@ namespace Mag_ACClient.UI
             // Retail Keyboard Config uses 40px rows with three 100x32 3-slice red keycap buttons aligned at x=270/370/470.
             const int RowH = 40;
             var totalRows = entries.Count + 1;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, totalRows - visibleRows);
-            keyboardScrollOffsets[catIndex] = Math.Clamp(keyboardScrollOffsets[catIndex], 0, maxScroll);
-            var scrollEl = keyboardListScrolls[catIndex];
-            if (scrollEl != null)
-            {
-                scrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(scrollEl, keyboardScrollOffsets[catIndex], maxScroll, visibleRows);
-            }
+            var scroll = keyboardScrolls[catIndex];
+            SyncScroll(scroll, keyboardListScrolls[catIndex], totalRows * RowH, RowH, el.Bounds.Height);
 
-            var y = el.Bounds.Y;
+            var y = el.Bounds.Y - scroll.Offset % RowH;
             const int BindColW = 92;
             const int ClearGap = 4;
             const int ClearW = 44;
@@ -1044,7 +1013,7 @@ namespace Mag_ACClient.UI
                 }
             }
 
-            for (var r = keyboardScrollOffsets[catIndex]; r < totalRows && y < el.Bounds.Bottom; r++)
+            for (var r = scroll.Offset / RowH; r < totalRows && y < el.Bounds.Bottom; r++)
             {
                 if (r == 0)
                 {

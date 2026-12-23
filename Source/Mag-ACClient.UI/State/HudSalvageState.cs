@@ -12,7 +12,7 @@ namespace Mag_ACClient.UI
         public uint ToolId { get; private set; }
         public string ToolName { get; private set; } = "Ust";
         public List<HudItemEntry> Items { get; } = new List<HudItemEntry>();
-        public int ScrollOffset { get; set; }
+        public ScrollState Scroll { get; } = new ScrollState();
 
         public bool CanSalvage => IsOpen && ToolId != 0 && Items.Count > 0;
 
@@ -22,7 +22,7 @@ namespace Mag_ACClient.UI
             ToolId = toolId;
             ToolName = string.IsNullOrWhiteSpace(toolName) ? "Ust" : toolName;
             Items.Clear();
-            ScrollOffset = 0;
+            Scroll.Offset = 0;
         }
 
         public void Close()
@@ -30,7 +30,7 @@ namespace Mag_ACClient.UI
             IsOpen = false;
             ToolId = 0;
             Items.Clear();
-            ScrollOffset = 0;
+            Scroll.Offset = 0;
         }
 
         public bool AddItem(HudItemEntry item)
@@ -52,8 +52,6 @@ namespace Mag_ACClient.UI
                 if (Items[i].ObjectId == objectId)
                 {
                     Items.RemoveAt(i);
-                    if (ScrollOffset > 0 && ScrollOffset >= Items.Count)
-                        ScrollOffset = Math.Max(0, Items.Count - 1);
                     return true;
                 }
             return false;
@@ -62,7 +60,7 @@ namespace Mag_ACClient.UI
         public void ClearItems()
         {
             Items.Clear();
-            ScrollOffset = 0;
+            Scroll.Offset = 0;
         }
 
         public bool Contains(uint objectId)

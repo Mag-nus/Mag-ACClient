@@ -72,6 +72,12 @@ namespace Mag_ACClient.UI
         {
             mapDateTimeEl = mapPage.FindById(MapDateTimeLabelId);
             mapImageEl = mapPage.FindById(MapImageId);
+            if (mapImageEl != null)
+            {
+                // The box the map names is retail's template for a town note; the notes show their name in this one.
+                mapImageEl.TooltipRootId = RetailTooltip.MapNoteRootId;
+                mapImageEl.TooltipLayoutId = RetailTooltip.LayoutTooltips;
+            }
             mapPlayerIconEl = mapPage.FindById(MapPlayerIconId);
             mapHouseIconEl = mapPage.FindById(MapHouseIconId);
             mapCoordsEl = mapPage.FindById(MapCoordsLabelId);
@@ -96,7 +102,7 @@ namespace Mag_ACClient.UI
             {
                 houseTextListEl.ClipChildren = true;
                 houseTextListEl.CustomDraw = DrawHouseSummaryList;
-                houseTextListEl.Scrolled = (_, delta) => houseScrollOffset = Math.Max(0, houseScrollOffset - delta);
+                BindScroll(houseTextListEl, null, houseScroll);
             }
         }
 
@@ -105,7 +111,7 @@ namespace Mag_ACClient.UI
             var isHouseVisible = ShowPanelsDock && ActiveTab == HudPanelTab.Map && housePageEl != null && housePageEl.Visible;
             if (isHouseVisible && !wasHousePageVisible)
             {
-                houseScrollOffset = 0;
+                houseScroll.Offset = 0;
                 HouseTabOpened?.Invoke();
             }
             wasHousePageVisible = isHouseVisible;
@@ -163,9 +169,8 @@ namespace Mag_ACClient.UI
                 {
                     contractListEl.ClipChildren = true;
                     contractListEl.CustomDraw = DrawContractsList;
-                    contractListEl.Scrolled = (_, delta) => contractScrollOffset = Math.Max(0, contractScrollOffset - delta);
                 }
-                BindScrollbarArrows(contractScrollEl, () => contractScrollOffset = Math.Max(0, contractScrollOffset - 1), () => contractScrollOffset++);
+                BindScroll(contractListEl, contractScrollEl, contractScroll);
 
                 var sortNameBtn = questContractsPageEl.FindById(ContractSortNameBtnId);
                 if (sortNameBtn != null)
@@ -204,6 +209,7 @@ namespace Mag_ACClient.UI
                 journalLabelEntryEl = questJournalPageEl.FindById(JournalLabelEntryId);
                 journalTitleEntryEl = questJournalPageEl.FindById(JournalTitleEntryId);
                 journalNotesEntryEl = questJournalPageEl.FindById(JournalNotesEntryId);
+                BindScroll(journalNotesEntryEl, null, journalNotesEntryEl?.TextScroll);
                 journalNotesScrollEl = questJournalPageEl.FindById(JournalNotesScrollId);
                 journalFirstBtnEl = questJournalPageEl.FindById(JournalFirstBtnId);
                 journalPageNumEl = questJournalPageEl.FindById(JournalPageNumLabelId);
@@ -235,12 +241,6 @@ namespace Mag_ACClient.UI
                         JournalChanged?.Invoke();
                     };
 
-                BindJournalFocus(journalLabelEntryEl, 1);
-                BindJournalFocus(journalTitleEntryEl, 2);
-                BindJournalFocus(journalNotesEntryEl, 3);
-                BindJournalFocus(journalDaysEntryEl, 5);
-                BindJournalFocus(journalHoursEntryEl, 6);
-                BindJournalFocus(journalMinutesEntryEl, 7);
                 foreach (var timerEl in new[] { journalDaysEntryEl, journalHoursEntryEl, journalMinutesEntryEl })
                     if (timerEl != null)
                     {
@@ -285,22 +285,20 @@ namespace Mag_ACClient.UI
                 {
                     pageListBoxEl.ClipChildren = true;
                     pageListBoxEl.CustomDraw = DrawPageList;
-                    pageListBoxEl.Scrolled = (_, delta) => pageListScrollOffset = Math.Max(0, pageListScrollOffset - delta);
                 }
-                BindScrollbarArrows(pageListScrollEl, () => pageListScrollOffset = Math.Max(0, pageListScrollOffset - 1), () => pageListScrollOffset++);
+                BindScroll(pageListBoxEl, pageListScrollEl, pageListScroll);
 
                 BindPageListSort(questPageListPageEl.FindById(PageListSortNumBtnId), 0);
                 BindPageListSort(questPageListPageEl.FindById(PageListSortTitleBtnId), 1);
                 BindPageListSort(questPageListPageEl.FindById(PageListSortTimerBtnId), 2);
                 BindPageListSort(questPageListPageEl.FindById(PageListSortLabelBtnId), 3);
 
-                BindJournalFocus(pageListSearchEntryEl, 8);
                 if (searchBtn != null)
                     searchBtn.Clicked = _ =>
                     {
                         BlurTextInputs();
                         Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
-                        pageListScrollOffset = 0;
+                        pageListScroll.Offset = 0;
                     };
                 if (resetBtn != null)
                     resetBtn.Clicked = _ =>
@@ -308,22 +306,11 @@ namespace Mag_ACClient.UI
                         BlurTextInputs();
                         Journal.SearchQuery = string.Empty;
                         Journal.AppliedSearchFilter = string.Empty;
-                        pageListScrollOffset = 0;
+                        pageListScroll.Offset = 0;
                     };
                 if (pageListDeleteBtnEl != null)
                     pageListDeleteBtnEl.Clicked = _ => TriggerDeleteJournalPage();
             }
-        }
-
-        private void BindJournalFocus(UiElement el, int slot)
-        {
-            if (el == null)
-                return;
-            el.Clicked = _ =>
-            {
-                BlurTextInputs(keepJournal: true);
-                journalFocusedInput = slot;
-            };
         }
 
         private void BindPageListSort(UiElement btn, int col)
@@ -407,113 +394,6 @@ namespace Mag_ACClient.UI
             });
         }
 
-        private void HandleJournalInputChar(char c)
-        {
-            if (c == '\x1B')
-            {
-                BlurTextInputs();
-                return;
-            }
-
-            if (journalFocusedInput == 8)
-            {
-                if (c == '\r' || c == '\n')
-                {
-                    Journal.AppliedSearchFilter = Journal.SearchQuery.Trim();
-                    pageListScrollOffset = 0;
-                    journalFocusedInput = 0;
-                    return;
-                }
-                if (c == '\b')
-                {
-                    if (Journal.SearchQuery.Length > 0)
-                        Journal.SearchQuery = Journal.SearchQuery.Substring(0, Journal.SearchQuery.Length - 1);
-                }
-                else if (!char.IsControl(c) && Journal.SearchQuery.Length < 48)
-                    Journal.SearchQuery += c;
-                return;
-            }
-
-            var page = Journal.CurrentPage;
-            if (journalFocusedInput == 3)
-            {
-                if (c == '\r' || c == '\n')
-                {
-                    if (page.Notes.Length < 1000)
-                    {
-                        page.Notes += '\n';
-                        Journal.Dirty = true;
-                    }
-                    return;
-                }
-                if (c == '\b')
-                {
-                    if (page.Notes.Length > 0)
-                    {
-                        page.Notes = page.Notes.Substring(0, page.Notes.Length - 1);
-                        Journal.Dirty = true;
-                    }
-                }
-                else if (!char.IsControl(c) && page.Notes.Length < 1000)
-                {
-                    page.Notes += c;
-                    Journal.Dirty = true;
-                }
-                return;
-            }
-
-            if (c == '\r' || c == '\n')
-            {
-                BlurTextInputs();
-                return;
-            }
-
-            if (journalFocusedInput is 5 or 6 or 7)
-            {
-                if (page.TimerRunning)
-                    return;
-                var val = journalFocusedInput == 5 ? page.Days : journalFocusedInput == 6 ? page.Hours : page.Minutes;
-                if (c == '\b')
-                    val /= 10;
-                else if (c >= '0' && c <= '9')
-                    val = Math.Clamp(val * 10 + (c - '0'), 0, 99);
-                else
-                    return;
-
-                if (journalFocusedInput == 5)
-                    page.Days = val;
-                else if (journalFocusedInput == 6)
-                    page.Hours = val;
-                else
-                    page.Minutes = val;
-                Journal.Dirty = true;
-                return;
-            }
-
-            var current = journalFocusedInput == 1 ? page.Label : page.Title;
-            var maxLen = journalFocusedInput == 1 ? 32 : 48;
-            if (c == '\b')
-            {
-                if (current.Length > 0)
-                {
-                    current = current.Substring(0, current.Length - 1);
-                    Journal.Dirty = true;
-                }
-            }
-            else if (!char.IsControl(c) && current.Length < maxLen)
-            {
-                current += c;
-                Journal.Dirty = true;
-            }
-            else
-                return;
-
-            if (journalFocusedInput == 1)
-                page.Label = current;
-            else
-                page.Title = current;
-        }
-
         private void SyncQuestPanels()
         {
             if (!ShowPanelsDock || ActiveTab != HudPanelTab.Journal)
@@ -582,24 +462,9 @@ namespace Mag_ACClient.UI
             var nowClock = JournalClockSeconds;
             if (journalPageNumEl != null)
                 journalPageNumEl.Text = $"~ {page.PageNumber} ~";
-            if (journalLabelEntryEl != null)
-            {
-                journalLabelEntryEl.Text = page.Label;
-                journalLabelEntryEl.CaretVisible = journalFocusedInput == 1;
-                journalLabelEntryEl.CaretIndex = page.Label.Length;
-            }
-            if (journalTitleEntryEl != null)
-            {
-                journalTitleEntryEl.Text = page.Title;
-                journalTitleEntryEl.CaretVisible = journalFocusedInput == 2;
-                journalTitleEntryEl.CaretIndex = page.Title.Length;
-            }
-            if (journalNotesEntryEl != null)
-            {
-                journalNotesEntryEl.Text = page.Notes;
-                journalNotesEntryEl.CaretVisible = journalFocusedInput == 3;
-                journalNotesEntryEl.CaretIndex = page.Notes.Length;
-            }
+            SyncTextField(HudTextField.JournalLabel, page.Label);
+            SyncTextField(HudTextField.JournalTitle, page.Title);
+            SyncTextField(HudTextField.JournalNotes, page.Notes);
             if (journalNotesScrollEl != null)
                 journalNotesScrollEl.Visible = false;
             if (journalLocationEntryEl != null)
@@ -609,33 +474,18 @@ namespace Mag_ACClient.UI
 
             var running = page.TimerRunning;
             if (journalDaysEntryEl != null)
-            {
                 journalDaysEntryEl.Visible = !running;
-                var daysText = page.Days.ToString(CultureInfo.InvariantCulture);
-                journalDaysEntryEl.Text = daysText;
-                journalDaysEntryEl.CaretVisible = !running && journalFocusedInput == 5;
-                journalDaysEntryEl.CaretIndex = daysText.Length;
-            }
+            SyncTextField(HudTextField.JournalDays, page.Days.ToString(CultureInfo.InvariantCulture));
             if (journalDaysLabelEl != null)
                 journalDaysLabelEl.Visible = !running;
             if (journalHoursEntryEl != null)
-            {
                 journalHoursEntryEl.Visible = !running;
-                var hoursText = page.Hours.ToString(CultureInfo.InvariantCulture);
-                journalHoursEntryEl.Text = hoursText;
-                journalHoursEntryEl.CaretVisible = !running && journalFocusedInput == 6;
-                journalHoursEntryEl.CaretIndex = hoursText.Length;
-            }
+            SyncTextField(HudTextField.JournalHours, page.Hours.ToString(CultureInfo.InvariantCulture));
             if (journalHoursLabelEl != null)
                 journalHoursLabelEl.Visible = !running;
             if (journalMinutesEntryEl != null)
-            {
                 journalMinutesEntryEl.Visible = !running;
-                var minsText = page.Minutes.ToString(CultureInfo.InvariantCulture);
-                journalMinutesEntryEl.Text = minsText;
-                journalMinutesEntryEl.CaretVisible = !running && journalFocusedInput == 7;
-                journalMinutesEntryEl.CaretIndex = minsText.Length;
-            }
+            SyncTextField(HudTextField.JournalMinutes, page.Minutes.ToString(CultureInfo.InvariantCulture));
             if (journalMinutesLabelEl != null)
                 journalMinutesLabelEl.Visible = !running;
             if (journalTimerTextEl != null)
@@ -661,12 +511,7 @@ namespace Mag_ACClient.UI
 
         private void SyncPageListPage()
         {
-            if (pageListSearchEntryEl != null)
-            {
-                pageListSearchEntryEl.Text = Journal.SearchQuery;
-                pageListSearchEntryEl.CaretVisible = journalFocusedInput == 8;
-                pageListSearchEntryEl.CaretIndex = Journal.SearchQuery.Length;
-            }
+            SyncTextField(HudTextField.JournalSearch, Journal.SearchQuery);
             // Retail keeps Page List Delete text link in StateNormal (#00FF7F); click handler guards on selection.
             if (pageListDeleteBtnEl != null && pageListDeleteBtnEl.HasState(UiElement.StateNormal))
                 pageListDeleteBtnEl.SetState(UiElement.StateNormal);
@@ -676,30 +521,15 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var sorted = Contracts.GetSortedContracts();
-            if (font == null || sorted.Count == 0)
-            {
-                if (contractScrollEl != null)
-                {
-                    contractScrollEl.Visible = true;
-                    UiElement.SyncVerticalScrollbarThumb(contractScrollEl, 0, 0, 1);
-                }
-                return;
-            }
-
             const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, sorted.Count - visibleRows);
-            contractScrollOffset = Math.Clamp(contractScrollOffset, 0, maxScroll);
-            if (contractScrollEl != null)
-            {
-                contractScrollEl.Visible = true;
-                UiElement.SyncVerticalScrollbarThumb(contractScrollEl, contractScrollOffset, maxScroll, visibleRows);
-            }
+            SyncScroll(contractScroll, contractScrollEl, sorted.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || sorted.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y - contractScroll.Offset % RowH;
             var statusW = Math.Min(92, Math.Max(48, el.Bounds.Width / 3));
             var nameW = Math.Max(20, el.Bounds.Width - statusW - 10);
-            for (var i = contractScrollOffset; i < sorted.Count && y + RowH <= el.Bounds.Bottom; i++)
+            for (var i = contractScroll.Offset / RowH; i < sorted.Count && y < el.Bounds.Bottom; i++)
             {
                 var c = sorted[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
@@ -727,30 +557,17 @@ namespace Mag_ACClient.UI
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var nowClock = JournalClockSeconds;
             var pages = Journal.GetFilteredSortedPages(nowClock);
-            if (font == null || pages.Count == 0)
-            {
-                if (pageListScrollEl != null)
-                    pageListScrollEl.Visible = false;
-                return;
-            }
-
             const int RowH = 20;
-            var visibleRows = Math.Max(1, el.Bounds.Height / RowH);
-            var maxScroll = Math.Max(0, pages.Count - visibleRows);
-            pageListScrollOffset = Math.Clamp(pageListScrollOffset, 0, maxScroll);
-            if (pageListScrollEl != null)
-            {
-                pageListScrollEl.Visible = maxScroll > 0;
-                if (maxScroll > 0)
-                    UiElement.SyncVerticalScrollbarThumb(pageListScrollEl, pageListScrollOffset, maxScroll);
-            }
+            SyncScroll(pageListScroll, pageListScrollEl, pages.Count * RowH, RowH, el.Bounds.Height);
+            if (font == null || pages.Count == 0)
+                return;
 
-            var y = el.Bounds.Y + 2;
+            var y = el.Bounds.Y - pageListScroll.Offset % RowH;
             const int NumW = 24;
             const int TimerW = 58;
             const int LabelW = 56;
             var titleW = Math.Max(20, el.Bounds.Width - NumW - TimerW - LabelW - 12);
-            for (var i = pageListScrollOffset; i < pages.Count && y + RowH <= el.Bounds.Bottom; i++)
+            for (var i = pageListScroll.Offset / RowH; i < pages.Count && y < el.Bounds.Bottom; i++)
             {
                 var p = pages[i];
                 var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);

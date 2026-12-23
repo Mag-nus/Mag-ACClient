@@ -368,7 +368,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void UiElement_SyncVerticalScrollbarThumb_PreservesFixedSingleSpriteHeight()
+        public void UiElement_SyncScrollbar_PreservesFixedSingleSpriteHeight()
         {
             var sb = new UiElement { Type = 11u, AuthoredWidth = 37, AuthoredHeight = 420 };
             var up = new UiElement { ElementId = 0x10000071u, AuthoredY = 0, AuthoredWidth = 37, AuthoredHeight = 17 };
@@ -379,7 +379,9 @@ namespace Mag_ACClient.UI.Tests
             sb.AddChild(thumb);
             sb.Layout(new UiRect(0, 0, 800, 600), 800, 600);
 
-            UiElement.SyncVerticalScrollbarThumb(sb, offset: 0, maxOffset: 20, visibleSpan: 400);
+            var scroll = new ScrollState();
+            scroll.Measure(420, 20, 400);
+            sb.SyncScrollbar(scroll);
             Assert.AreEqual(39, thumb.AuthoredHeight);
         }
 
@@ -467,6 +469,73 @@ namespace Mag_ACClient.UI.Tests
             el.EmitDraws(list, _ => (0, 0), _ => font, clip);
             Assert.AreEqual(8, list.Quads.Count);
             Assert.IsNull(el.AutoTooltipText);
+        }
+
+        [TestMethod]
+        public void UiElement_SetState_RunsTheStatesMediaAsSteps()
+        {
+            var desc = new ElementDesc { ElementId = 1, Width = 40, Height = 20 };
+            var blink = desc.States[UiElement.StateNormal] = new StateDesc { StateId = UiElement.StateNormal };
+            blink.Media.Add(new MediaDesc { Type = MediaType.Image, File = 0x06000001u });
+            blink.Media.Add(new MediaDesc { Type = MediaType.Pause, MinDuration = 0.5f, MaxDuration = 0.5f });
+            blink.Media.Add(new MediaDesc { Type = MediaType.Image, File = 0x06000002u });
+            blink.Media.Add(new MediaDesc { Type = MediaType.Pause, MinDuration = 0.5f, MaxDuration = 0.5f });
+            blink.Media.Add(new MediaDesc { Type = MediaType.State, StateId = UiElement.StateSelected, Probability = 1f });
+            var loop = desc.States[UiElement.StateSelected] = new StateDesc { StateId = UiElement.StateSelected };
+            loop.Media.Add(new MediaDesc { Type = MediaType.Animation, Duration = 1f, Frames = new List<uint> { 0x06000003u, 0x06000004u } });
+            loop.Media.Add(new MediaDesc { Type = MediaType.Jump, Probability = 1f });
+
+            var element = UiElement.FromElementDesc(desc);
+            Assert.AreEqual(0x06000001u, element.ImageTextureId);
+            element.UpdateAnimations(0.4);
+            Assert.AreEqual(0x06000001u, element.ImageTextureId);
+            element.UpdateAnimations(0.2);
+            Assert.AreEqual(0x06000002u, element.ImageTextureId);
+            element.UpdateAnimations(0.5);
+            Assert.AreEqual(UiElement.StateSelected, element.StateId);
+            Assert.AreEqual(0x06000003u, element.ImageTextureId);
+            element.UpdateAnimations(0.7);
+            Assert.AreEqual(0x06000004u, element.ImageTextureId);
+            element.UpdateAnimations(0.4);
+            Assert.AreEqual(0x06000003u, element.ImageTextureId);
+        }
+
+        [TestMethod]
+        public void UiElement_ResizeAuthored_RepeatedResizesDontDrift()
+        {
+            var panel = new UiElement { AuthoredWidth = 101, AuthoredHeight = 101 };
+            var child = new UiElement { AuthoredX = 33, AuthoredY = 33, AuthoredWidth = 35, AuthoredHeight = 35, LeftEdge = 4, TopEdge = 3, RightEdge = 4, BottomEdge = 3 };
+            panel.AddChild(child);
+            for (var size = 102; size < 160; size++)
+                panel.ResizeAuthored(size, size);
+            panel.ResizeAuthored(101, 101);
+            var once = (child.AuthoredX, child.AuthoredY, child.AuthoredWidth, child.AuthoredHeight);
+
+            panel.ResizeAuthored(300, 300);
+            for (var size = 299; size >= 101; size -= 3)
+                panel.ResizeAuthored(size, size);
+            panel.ResizeAuthored(101, 101);
+            Assert.AreEqual(once, (child.AuthoredX, child.AuthoredY, child.AuthoredWidth, child.AuthoredHeight));
+            Assert.AreEqual(33, child.AuthoredX);
+            Assert.AreEqual(35, child.AuthoredWidth);
+        }
+
+        [TestMethod]
+        public void UiElement_SetState_KeepsTheImageUnlessTheNewStateHasOne()
+        {
+            var desc = new ElementDesc { ElementId = 1, Width = 40, Height = 20 };
+            desc.States[UiElement.StateNormal] = new StateDesc { StateId = UiElement.StateNormal };
+            desc.States[UiElement.StatePressed] = new StateDesc { StateId = UiElement.StatePressed };
+            desc.States[UiElement.StatePressed].Media.Add(new MediaDesc { Type = MediaType.Image, File = 0x06000001u });
+            desc.States[UiElement.StateDisabled] = new StateDesc { StateId = UiElement.StateDisabled };
+            desc.States[UiElement.StateDisabled].Media.Add(new MediaDesc { Type = MediaType.Image });
+
+            var element = UiElement.FromElementDesc(desc);
+            element.SetState(UiElement.StatePressed);
+            element.SetState(UiElement.StateNormal);
+            Assert.AreEqual(0x06000001u, element.ImageTextureId);
+            element.SetState(UiElement.StateDisabled);
+            Assert.AreEqual(0u, element.ImageTextureId);
         }
 
         [TestMethod]

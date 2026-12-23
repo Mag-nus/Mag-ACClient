@@ -135,9 +135,6 @@ namespace Mag_ACClient.UI
         private const uint VendorSellClearItemBtnId = 0x100000D4u;
         private const uint VendorSellClearListBtnId = 0x100000D5u;
         private const uint VendorCloseBtnId = 0x100000D6u;
-        private const uint HorizScrollLeftBtnId = 0x1000036Cu;
-        private const uint HorizScrollRightBtnId = 0x1000036Bu;
-        private const uint ScrollThumbId = 1u;
 
         // Retail Secure Trade (<ENVP> -> 0x1000005F / standalone 0x2100000D root 0x1000007A).
         private const uint SecureTradePageId = 0x1000005Fu;
@@ -312,8 +309,6 @@ namespace Mag_ACClient.UI
         private const uint SpellcastingEndowmentOverlayId = 0x10000453u;
         private const uint SpellcastingEndowmentSelectedId = 0x10000454u;
         private const uint SpellcastingSubMenuScrollId = 0x100000B5u;
-        private const uint SpellcastingScrollRightBtnId = 0x10000071u;
-        private const uint SpellcastingScrollLeftBtnId = 0x10000072u;
         private const uint SpellcastingSubMenuListId = 0x100000B6u;
         private static readonly uint[] SpellbarTabButtonIds =
         {
@@ -707,30 +702,6 @@ namespace Mag_ACClient.UI
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorBuySlots = new List<(UiElement, UiRect, int)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, int Index)> visibleVendorSellSlots = new List<(UiElement, UiRect, int)>();
 
-        private readonly record struct DropdownEntry(string Label, string SecondaryLabel, int Tag, bool Selected);
-
-        private sealed class ActiveDropdownState
-        {
-            public UiElement Anchor;
-            public UiRect? AnchorRect;
-            public List<DropdownEntry> Entries;
-            public Action<int> OnSelected;
-            public int ScrollOffset;
-            public int HoveredIndex = -1;
-            public int RowHeight = 18;
-            public int MaxVisibleRows = 6;
-            public uint RowBgTextureId;
-            public uint RowSelectedBgTextureId;
-            public UiColor BgColor = new UiColor(24, 34, 24, 245);
-            public UiColor HoverBgColor = new UiColor(58, 86, 52, 245);
-            public UiColor BorderColor = new UiColor(168, 148, 92, 255);
-            public UiColor TextColor = UiColor.White;
-            public UiColor? OutlineColor = UiColor.Black;
-            public uint FontId = DefaultFontId;
-        }
-
-        private ActiveDropdownState activeDropdown;
-        public bool HasOpenDropdown => activeDropdown != null;
         private readonly UiElement root;
 
         private UiElement vitalsPanel;
@@ -777,6 +748,7 @@ namespace Mag_ACClient.UI
 
         private UiElement toolbarPanel;
         private UiElement toolbarSelFieldEl;
+        private (bool HasTarget, uint ObjectId, bool IsStack) toolbarSelFieldShown;
         private UiElement toolbarUseBtn;
         private UiElement toolbarInvDragOverlayEl;
         private UiElement targetNameEl;
@@ -857,7 +829,7 @@ namespace Mag_ACClient.UI
         private UiElement groundSubPacksEl;
         private UiElement groundItemsEl;
         private UiElement groundItemsScrollEl;
-        private int groundScrollRow;
+        private readonly ScrollState groundScroll = new ScrollState();
         private UiElement vendorPage;
         private UiElement vendorTabItemsBtn;
         private UiElement vendorTabBuyingBtn;
@@ -889,9 +861,9 @@ namespace Mag_ACClient.UI
         private UiElement vendorSellAllBtn;
         private UiElement vendorSellClearItemBtn;
         private UiElement vendorSellClearListBtn;
-        private int vendorStockScroll;
-        private int vendorBuyScroll;
-        private int vendorSellScroll;
+        private readonly ScrollState vendorStockScroll = new ScrollState();
+        private readonly ScrollState vendorBuyScroll = new ScrollState();
+        private readonly ScrollState vendorSellScroll = new ScrollState();
         private uint lastVendorId;
         private bool tradeHostedInEnvPanel;
         private UiElement tradePartnerListEl;
@@ -904,7 +876,6 @@ namespace Mag_ACClient.UI
         private UiElement bookPageMenuEl;
         private UiElement bookPageNumEl;
         private UiElement bookAuthorEl;
-        private int bookTextScroll;
 
         private UiElement dockPanel;
         private UiElement panelsBody;
@@ -918,7 +889,7 @@ namespace Mag_ACClient.UI
         private UiElement invSidePacksEl;
         private UiElement invItemGridEl;
         private UiElement invGridScrollEl;
-        private int invScrollRow;
+        private readonly ScrollState invScroll = new ScrollState();
         private UiElement paperdollPanelEl;
         private UiElement paperdollViewportEl;
         private UiElement paperdollDragMaskEl;
@@ -952,7 +923,7 @@ namespace Mag_ACClient.UI
         private UiElement examineSpellRangeEl;
         private UiElement examineSpellTextEl;
         private UiElement examineSpellFormulaEl;
-        private int examineScrollOffset;
+        private readonly ScrollState examineScroll = new ScrollState(isText: true);
         private AppraisalData lastExamineData;
         private string inscriptionEditText = string.Empty;
         private UiElement tradePanel;
@@ -971,9 +942,9 @@ namespace Mag_ACClient.UI
         private UiElement charInfoTitleEl;
         private UiElement charInfoTextEl;
         private UiElement charInfoScrollEl;
-        private int charAttrScrollOffset;
-        private int charSkillScrollOffset;
-        private int charTitleScrollOffset;
+        private readonly ScrollState charAttrScroll = new ScrollState();
+        private readonly ScrollState charSkillScroll = new ScrollState();
+        private readonly ScrollState charTitleScroll = new ScrollState();
         private UiElement socialAllegiancePageEl;
         private UiElement socialFellowshipPageEl;
         private UiElement socialFriendsPageEl;
@@ -1013,11 +984,10 @@ namespace Mag_ACClient.UI
         private UiElement squelchNameEntryEl;
         private UiElement squelchCharBtn;
         private UiElement squelchAccountBtn;
-        private int socialVassalScrollOffset;
-        private int socialFellowScrollOffset;
-        private int socialFriendScrollOffset;
-        private int socialSquelchScrollOffset;
-        private int socialFocusedInput;
+        private readonly ScrollState socialVassalScroll = new ScrollState();
+        private readonly ScrollState socialFellowScroll = new ScrollState();
+        private readonly ScrollState socialFriendScroll = new ScrollState();
+        private readonly ScrollState socialSquelchScroll = new ScrollState();
         private bool lastAllegiancePanelVisible;
         private bool lastFellowshipPanelVisible;
         private UiElement mapDateTimeEl;
@@ -1038,7 +1008,7 @@ namespace Mag_ACClient.UI
         private UiElement contractNotesEl;
         private UiElement contractTimerEl;
         private UiElement contractAbandonBtn;
-        private int contractScrollOffset;
+        private readonly ScrollState contractScroll = new ScrollState();
         private UiElement journalLabelEntryEl;
         private UiElement journalTitleEntryEl;
         private UiElement journalNotesEntryEl;
@@ -1061,8 +1031,7 @@ namespace Mag_ACClient.UI
         private UiElement pageListScrollEl;
         private UiElement pageListDeleteBtnEl;
         private UiElement pageListSearchEntryEl;
-        private int pageListScrollOffset;
-        private int journalFocusedInput;
+        private readonly ScrollState pageListScroll = new ScrollState();
         private int lastPageListClickNum;
         private double lastPageListClickTime = -10.0;
         private UiElement optionsCharPageEl;
@@ -1080,16 +1049,16 @@ namespace Mag_ACClient.UI
         private UiElement optionsConfigScrollEl;
         private UiElement optionsConfigApplyBtn;
         private UiElement optionsConfigResetBtn;
-        private int optionsCharScrollOffset;
-        private int optionsChatScrollOffset;
-        private int optionsConfigScrollOffset;
+        private readonly ScrollState optionsCharScroll = new ScrollState();
+        private readonly ScrollState optionsChatScroll = new ScrollState();
+        private readonly ScrollState optionsConfigScroll = new ScrollState();
         private UiElement keyboardModalPanel;
         private UiElement keyboardFileLabelEl;
         private UiElement keyboardRevertBtn;
         private readonly UiElement[] keyboardTabBtns = new UiElement[6];
         private readonly UiElement[] keyboardTabPages = new UiElement[6];
         private readonly UiElement[] keyboardListScrolls = new UiElement[6];
-        private readonly int[] keyboardScrollOffsets = new int[6];
+        private readonly ScrollState[] keyboardScrolls = { new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState(), new ScrollState() };
         private UiElement salvagePage;
         private bool salvageHostedInEnvPanel;
         private UiElement salvageItemsListEl;
@@ -1097,7 +1066,7 @@ namespace Mag_ACClient.UI
         private UiElement salvageBtnEl;
         private UiElement housePageEl;
         private UiElement houseTextListEl;
-        private int houseScrollOffset;
+        private readonly ScrollState houseScroll = new ScrollState();
         private bool wasHousePageVisible;
         private UiElement slumlordPage;
         private bool slumlordHostedInEnvPanel;
@@ -1155,13 +1124,7 @@ namespace Mag_ACClient.UI
         private int resizeStartH;
         private bool resizedThisGesture;
         private UiElement draggingDragbar;
-        private UiElement draggingHudScrollbar;
-        private int hudScrollGrabX;
-        private int hudScrollGrabY;
-        private int hudScrollResetOffset;
-        private int hudScrollAppliedOffset;
-        private int hudScrollCenterX;
-        private int hudScrollCenterY;
+        private readonly ScrollbarDrag hudScrollbarDrag = new ScrollbarDrag();
         private uint nextFloatyFrontOrder = 100u;
         private double lastLinkPingRequestSeconds = -1000.0;
         private UiElement hudRepeatElement;
@@ -1172,22 +1135,25 @@ namespace Mag_ACClient.UI
         private int lastMouseX;
         private int lastMouseY;
         private double hoverIdleSeconds;
+        private UiElement mouseOverElement;
         private double hudElapsedSeconds;
         private double lastItemClickTime = -10.0;
         private uint lastItemClickObjectId;
         private bool draggingStackSlider;
+        private int sliderGrabOffset;
+        private float sliderStartFraction = -1f;
         private PendingItemDrag? pendingItemDrag;
         private HudItemDragPayload? activeItemDrag;
         private PendingSpellDrag? pendingSpellDrag;
         private HudSpellDragPayload? activeSpellDrag;
         private HudUseTargetState? useTargetState;
         private uint selectedItemObjectId;
-        private int spellbookScrollOffset;
-        private int componentScrollOffset;
-        private int spellbarScrollOffset;
+        private readonly ScrollState spellbookScroll = new ScrollState();
+        private readonly ScrollState componentScroll = new ScrollState();
+        private readonly ScrollState spellbarScroll = new ScrollState();
         private HudEndowmentInfo? currentEndowment;
-        private int buffsScrollOffset;
-        private int debuffsScrollOffset;
+        private readonly ScrollState buffsScroll = new ScrollState();
+        private readonly ScrollState debuffsScroll = new ScrollState();
         private uint selectedBuffSpellId;
         private uint selectedDebuffSpellId;
         private double lastSpellbookClickTime = -10.0;
@@ -1201,11 +1167,7 @@ namespace Mag_ACClient.UI
         private uint lastVendorBuyClickId;
         private double lastVendorSellClickTime = -10.0;
         private uint lastVendorSellClickId;
-        private string stackSplitEditText = string.Empty;
-        private bool stackSplitReplaceOnType;
-        private uint componentKeepFocusedWcid;
-        private string componentKeepEditText = string.Empty;
-        private bool componentKeepReplaceOnType;
+        private uint componentKeepWcid;
         private HudPowerBarMode activePowerBarMode;
         private float powerBarLevel;
 
@@ -1228,8 +1190,6 @@ namespace Mag_ACClient.UI
             EquipMask EquipMask,
             bool IsDropOnlyMask = false);
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
-        private readonly List<HudConfirmationRequest> confirmationQueue = new List<HudConfirmationRequest>();
-        private readonly RetailDialogHost confirmationDialog;
         private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
         private bool draggedThisGesture;
         private int viewportWidth = 1280;
@@ -1239,7 +1199,6 @@ namespace Mag_ACClient.UI
         private Func<uint, (int Width, int Height)> activeGetTextureSize;
         private Func<uint, UiFont> activeFontResolver;
         private readonly Func<uint, UiFont> cachedResolveFontDelegate;
-        private readonly List<(ChatEntry Entry, int Height)> visibleChatScratch = new List<(ChatEntry, int)>(32);
         private int lastHp = int.MinValue;
         private int lastMaxHp = int.MinValue;
         private int lastStam = int.MinValue;
@@ -1261,17 +1220,7 @@ namespace Mag_ACClient.UI
         public bool ShowTooltips { get; set; } = true;
         public float DefaultTooltipDelay { get; set; } = 0.25f;
         public string WorldHoverTooltip { get; set; }
-        public bool ChatFocused { get; set; }
-        public bool InscriptionFocused { get; set; }
-        public bool BookEditFocused { get; set; }
-        public bool StackSplitFocused { get; set; }
-        public bool SocialInputFocused => socialFocusedInput != 0;
-        public bool JournalInputFocused => journalFocusedInput != 0;
-        public bool ComponentKeepFocused => componentKeepFocusedWcid != 0;
-        public bool AnyTextInputFocused => ChatFocused || InscriptionFocused || BookEditFocused || StackSplitFocused || ComponentKeepFocused || SocialInputFocused || JournalInputFocused;
         public bool LocalEchoSubmittedChat { get; set; } = true;
-        public bool HasActiveConfirmation => confirmationQueue.Count > 0;
-        public string ActiveConfirmationText => confirmationQueue.Count > 0 ? confirmationQueue[0].Text : null;
         public float? LinkRoundTripMs { get; set; }
         public float LinkPacketLossPercent { get; set; }
         public long LinkDatagramsSent { get; set; }
@@ -1279,6 +1228,7 @@ namespace Mag_ACClient.UI
         public long LinkPacketsResent { get; set; }
         public IReadOnlyList<HudScreenNotice> ScreenNotices => screenNotices;
         public string ActiveTooltipText { get; private set; }
+        private readonly RetailTooltip tooltip = new RetailTooltip();
         public Action<ConfirmationType, uint, bool> ConfirmationResponded { get; set; }
         public Action LockUiChanged { get; set; }
         public Action LayoutChanged { get; set; }
@@ -1502,8 +1452,7 @@ namespace Mag_ACClient.UI
         public HudController(bool loadRetailLayouts = true)
         {
             cachedResolveFontDelegate = ResolveFontCached;
-            confirmationDialog = new RetailDialogHost(loadRetailLayouts);
-            confirmationDialog.UiSoundTriggered = (a, b) => UiSoundTriggered?.Invoke(a, b);
+            this.loadRetailLayouts = loadRetailLayouts;
             root = new UiElement
             {
                 ElementId = LayoutMainHud,
@@ -1646,15 +1595,16 @@ namespace Mag_ACClient.UI
                 chat.ClipChildren = true;
                 chat.Draggable = true;
                 chat.ApplyFloatyLockState(LockUi);
-                chat.Scrolled = (_, delta) => Chat.ScrollActiveTab(delta);
+                chat.Scrolled = (_, delta) => Chat.ActiveTab.Scroll.StepBy(-delta);
 
                 chatUnreadArrow = chat.FindById(ChatUnreadArrowId);
                 if (chatUnreadArrow != null)
                 {
-                    chatUnreadArrow.Visible = false;
-                    chatUnreadArrow.Clicked = _ => Chat.JumpActiveTabToBottom();
-                    if (string.IsNullOrEmpty(chatUnreadArrow.TooltipText))
-                        chatUnreadArrow.TooltipText = "Jump to latest chat";
+                    chatUnreadArrow.Clicked = arrow =>
+                    {
+                        Chat.JumpActiveTabToBottom();
+                        arrow.SetState(UiElement.StateDisabled);
+                    };
                 }
                 chatMaximizeBtn = chat.FindById(ChatMaximizeBtnId);
                 if (chatMaximizeBtn != null)
@@ -1687,7 +1637,6 @@ namespace Mag_ACClient.UI
                 }
                 ShowScrollbar(chat, ChatScrollbarId);
                 chatScrollEl = chat.FindById(ChatScrollbarId);
-                BindScrollbarArrows(chatScrollEl, () => Chat.ScrollActiveTab(1), () => Chat.ScrollActiveTab(-1));
                 chatLogEl = chat.FindById(ChatLogTextId);
                 if (chatLogEl != null)
                 {
@@ -1696,8 +1645,6 @@ namespace Mag_ACClient.UI
                 }
 
                 chatInputBox = chat.FindById(ChatEntryId);
-                if (chatInputBox != null)
-                    chatInputBox.Clicked = _ => ChatFocused = true;
                 root.AddChild(chat);
             }
 
@@ -1736,7 +1683,6 @@ namespace Mag_ACClient.UI
                 if (targetStackEntryEl != null)
                 {
                     targetStackEntryEl.Visible = false;
-                    targetStackEntryEl.Clicked = _ => FocusStackSplitEntry();
                 }
                 if (targetStackSliderEl != null)
                     targetStackSliderEl.Visible = false;
@@ -1770,13 +1716,6 @@ namespace Mag_ACClient.UI
                         examineBtn.TooltipText = "Examine Selected (E)";
                     examineBtn.Clicked = _ => ExamineTargetRequested?.Invoke();
                 }
-                AssignDefaultTooltip(toolbar, TabInventoryId, "Inventory");
-                AssignDefaultTooltip(toolbar, TabCharId, "Character / Paperdoll");
-                AssignDefaultTooltip(toolbar, TabMagicId, "Spellbook");
-                AssignDefaultTooltip(toolbar, TabJournalId, "Quest Journal");
-                AssignDefaultTooltip(toolbar, TabMapId, "Map");
-                AssignDefaultTooltip(toolbar, TabOptionsId, "Options");
-                AssignDefaultTooltip(toolbar, TabSocialId, "Social / Fellowship");
                 root.AddChild(toolbar);
             }
 
@@ -1855,13 +1794,10 @@ namespace Mag_ACClient.UI
                             charInfoTextEl.ClipChildren = true;
                             charInfoTextEl.HorizontalJustification = 1u;
                             charInfoTextEl.VerticalJustification = 0u;
-                            charInfoTextEl.Scrolled = (_, delta) => charInfoTextEl.ScrollText(-delta * 48);
+                            BindScroll(charInfoTextEl, charInfoScrollEl, charInfoTextEl.TextScroll);
                         }
                         if (charInfoScrollEl != null)
-                        {
                             charInfoScrollEl.Visible = false;
-                            BindScrollbarArrows(charInfoScrollEl, () => charInfoTextEl?.ScrollText(-48), () => charInfoTextEl?.ScrollText(48));
-                        }
                     }
 
                     if (panelPages.TryGetValue(HudPanelTab.Book, out var bookPage))
@@ -1878,16 +1814,7 @@ namespace Mag_ACClient.UI
                         if (bookTextEl != null)
                         {
                             bookTextEl.ClipChildren = true;
-                            bookTextEl.CustomDraw = DrawBookBody;
-                            bookTextEl.Scrolled = (_, delta) => bookTextScroll = Math.Max(0, bookTextScroll - delta);
-                            bookTextEl.Clicked = _ =>
-                            {
-                                if (Book.IsOpen && Book.CanEditCurrentPage)
-                                {
-                                    BlurTextInputs(keepBook: true);
-                                    BookEditFocused = true;
-                                }
-                            };
+                            BindScroll(bookTextEl, null, bookTextEl.TextScroll);
                         }
                         if (bookPrevBtn != null)
                             bookPrevBtn.Clicked = _ => TurnBookPage(-1);
@@ -1905,9 +1832,8 @@ namespace Mag_ACClient.UI
                         {
                             buffsListEl.ClipChildren = true;
                             buffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(beneficialEnchantments, isBeneficial: true, el, list, clip);
-                            buffsListEl.Scrolled = (_, delta) => buffsScrollOffset = Math.Max(0, buffsScrollOffset - delta);
+                            BindScroll(buffsListEl, buffsScrollEl, buffsScroll);
                         }
-                        BindScrollbarArrows(buffsScrollEl, () => buffsScrollOffset = Math.Max(0, buffsScrollOffset - 1), () => buffsScrollOffset++);
                     }
                     if (panelPages.TryGetValue(HudPanelTab.Debuffs, out var debuffsPage))
                     {
@@ -1919,9 +1845,8 @@ namespace Mag_ACClient.UI
                         {
                             debuffsListEl.ClipChildren = true;
                             debuffsListEl.CustomDraw = (el, list, clip) => DrawEffectsList(harmfulEnchantments, isBeneficial: false, el, list, clip);
-                            debuffsListEl.Scrolled = (_, delta) => debuffsScrollOffset = Math.Max(0, debuffsScrollOffset - delta);
+                            BindScroll(debuffsListEl, debuffsScrollEl, debuffsScroll);
                         }
-                        BindScrollbarArrows(debuffsScrollEl, () => debuffsScrollOffset = Math.Max(0, debuffsScrollOffset - 1), () => debuffsScrollOffset++);
                     }
 
                     dockContent = body.FindById(PanelsInventorySlotId) ?? body;
@@ -1934,7 +1859,6 @@ namespace Mag_ACClient.UI
 
                     ShowScrollbar(dockContent, InventoryGridScrollbarId);
                     invGridScrollEl = dockContent.FindById(InventoryGridScrollbarId);
-                    BindScrollbarArrows(invGridScrollEl, () => ScrollInventoryGrid(1), () => ScrollInventoryGrid(-1));
 
                     invTitleEl = dockContent.FindById(InventoryTitleId);
                     invContentsEl = dockContent.FindById(InventoryContentsTitleId);
@@ -1944,7 +1868,7 @@ namespace Mag_ACClient.UI
                     invSidePacksEl = dockContent.FindById(InventorySidePacksId);
                     invItemGridEl = dockContent.FindById(InventoryItemGridId);
                     if (invItemGridEl != null)
-                        invItemGridEl.Scrolled = (_, delta) => ScrollInventoryGrid(delta);
+                        BindScroll(invItemGridEl, invGridScrollEl, invScroll);
 
                     paperdollPanelEl = dockContent.FindById(PaperdollPanelId) ?? dockContent;
                     paperdollViewportEl = paperdollPanelEl.FindById(PaperdollViewportId);
@@ -2003,10 +1927,9 @@ namespace Mag_ACClient.UI
                             spellbookListEl = spellbookPanelEl.FindById(SpellbookListId) ?? spellbookPanelEl;
                             spellbookListEl.ClipChildren = true;
                             spellbookListEl.PostCustomDraw = DrawSpellbookList;
-                            spellbookListEl.Scrolled = (_, delta) => ScrollSpellbook(delta);
                             ShowScrollbar(spellbookPanelEl, SpellbookScrollId);
                             spellbookScrollEl = spellbookPanelEl.FindById(SpellbookScrollId);
-                            BindScrollbarArrows(spellbookScrollEl, () => ScrollSpellbook(1), () => ScrollSpellbook(-1));
+                            BindScroll(spellbookListEl, spellbookScrollEl, spellbookScroll);
                         }
 
                         spellComponentListEl = magicPage.FindById(SpellComponentListId);
@@ -2014,11 +1937,9 @@ namespace Mag_ACClient.UI
                         {
                             spellComponentListEl.ClipChildren = true;
                             spellComponentListEl.CustomDraw = DrawSpellComponentsList;
-                            spellComponentListEl.Scrolled = (_, delta) => ScrollSpellComponents(delta);
                         }
                         spellComponentScrollEl = magicPage.FindById(SpellComponentScrollId);
-                        if (spellComponentScrollEl != null)
-                            BindScrollbarArrows(spellComponentScrollEl, () => ScrollSpellComponents(1), () => ScrollSpellComponents(-1));
+                        BindScroll(spellComponentListEl, spellComponentScrollEl, componentScroll);
                     }
 
                     mapPanel = body.FindById(PanelsMapSlotId);
@@ -2050,14 +1971,8 @@ namespace Mag_ACClient.UI
                     groundTopEl = groundContainerPage.FindById(GroundContainerTopId);
                     groundSubPacksEl = groundContainerPage.FindById(GroundContainerSubPacksId);
                     groundItemsEl = groundContainerPage.FindById(GroundContainerItemGridId);
-                    if (groundItemsEl != null)
-                        groundItemsEl.Scrolled = (_, delta) => ScrollGroundGrid(delta);
                     groundItemsScrollEl = groundContainerPage.FindById(GroundContainerScrollId);
-                    if (groundItemsScrollEl != null)
-                    {
-                        groundItemsScrollEl.ScrollbarIsHorizontal = true;
-                        BindScrollbarArrows(groundItemsScrollEl, () => ScrollGroundGrid(1), () => ScrollGroundGrid(-1));
-                    }
+                    BindScroll(groundItemsEl, groundItemsScrollEl, groundScroll);
                     var groundCloseBtn = groundContainerPage.FindById(GroundContainerCloseBtnId);
                     if (groundCloseBtn != null)
                         groundCloseBtn.Clicked = _ => CloseGroundContainer(notify: true);
@@ -2160,12 +2075,7 @@ namespace Mag_ACClient.UI
                             {
                                 scrollEl.Visible = true;
                                 scrollEl.MouseVisible = false;
-                                var leftBtn = scrollEl.FindById(SpellcastingScrollLeftBtnId);
-                                if (leftBtn != null)
-                                    leftBtn.Clicked = _ => ScrollSpellbar(1);
-                                var rightBtn = scrollEl.FindById(SpellcastingScrollRightBtnId);
-                                if (rightBtn != null)
-                                    rightBtn.Clicked = _ => ScrollSpellbar(-1);
+                                scrollEl.BindScrollbar(spellbarScroll);
                             }
 
                             var listEl = tabPage.FindById(SpellcastingSubMenuListId);
@@ -2175,7 +2085,6 @@ namespace Mag_ACClient.UI
                                 listEl.ClipChildren = true;
                                 if (listEl.Children.Count == 0)
                                     listEl.PostCustomDraw = (el, list, clip) => DrawSpellbarStrip(tabIdx, el, list, clip);
-                                listEl.Scrolled = (_, delta) => ScrollSpellbar(delta);
                             }
                         }
                     }
@@ -2193,9 +2102,6 @@ namespace Mag_ACClient.UI
                     combatHighBtn = combatWindowPage.FindById(CombatHeightHighId);
                     combatMedBtn = combatWindowPage.FindById(CombatHeightMediumId);
                     combatLowBtn = combatWindowPage.FindById(CombatHeightLowId);
-                    AssignDefaultTooltip(combatWindowPage, CombatHeightHighId, "High Attack (hold to charge)");
-                    AssignDefaultTooltip(combatWindowPage, CombatHeightMediumId, "Medium Attack (hold to charge)");
-                    AssignDefaultTooltip(combatWindowPage, CombatHeightLowId, "Low Attack (hold to charge)");
 
                     // Retail gmCombatUI sets 0x10000053 ("Repeat Attacks") & 0x10000054 ("Auto Target") from StringTable 0x23000003.
                     combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks", "Auto-Repeat Attacks");
@@ -2292,20 +2198,10 @@ namespace Mag_ACClient.UI
                 {
                     examineBodyEl.ClipChildren = true;
                     examineBodyEl.PostCustomDraw = DrawExamineBody;
-                    examineBodyEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                    BindScroll(examineBodyEl, null, examineScroll);
                 }
                 examineInscriptionEl = examine.FindById(ExamineInscriptionBoxId);
-                if (examineInscriptionEl != null)
-                {
-                    examineInscriptionEl.Clicked = _ =>
-                    {
-                        if (CurrentExamine != null && CurrentExamine.CanEditInscription)
-                        {
-                            BlurTextInputs(keepInscription: true);
-                            InscriptionFocused = true;
-                        }
-                    };
-                }
+                BindScroll(examineInscriptionEl, null, examineInscriptionEl?.TextScroll);
                 examineSignatureEl = examine.FindById(ExamineSignatureId);
 
                 if (examineCreaturePage != null)
@@ -2323,7 +2219,7 @@ namespace Mag_ACClient.UI
                     {
                         examineCreatureExtraEl.ClipChildren = true;
                         examineCreatureExtraEl.CustomDraw = DrawExamineCreatureExtra;
-                        examineCreatureExtraEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                        BindScroll(examineCreatureExtraEl, null, examineScroll);
                     }
                     examineCreatureSubpanelEl = examineCreaturePage.FindById(ExamineCreatureSubpanelId);
                     examineCreatureSpeciesEl = examineCreaturePage.FindById(ExamineCreatureSpeciesId);
@@ -2346,7 +2242,7 @@ namespace Mag_ACClient.UI
                     {
                         examineSpellTextEl.ClipChildren = true;
                         examineSpellTextEl.CustomDraw = DrawExamineSpellText;
-                        examineSpellTextEl.Scrolled = (_, delta) => examineScrollOffset = Math.Max(0, examineScrollOffset - delta);
+                        BindScroll(examineSpellTextEl, null, examineScroll);
                     }
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
                     if (examineSpellFormulaEl != null)
@@ -2496,7 +2392,7 @@ namespace Mag_ACClient.UI
                 BackgroundColor = new UiColor(12, 14, 18, 195),
                 BorderColor = new UiColor(120, 105, 72, 230),
                 CustomDraw = DrawChatLog,
-                Scrolled = (_, delta) => Chat.ScrollActiveTab(delta)
+                Scrolled = (_, delta) => Chat.ActiveTab.Scroll.StepBy(-delta)
             };
             chatInputBox = new UiElement
             {
@@ -2510,8 +2406,7 @@ namespace Mag_ACClient.UI
                 RightEdge = 1,
                 BottomEdge = 1,
                 BackgroundColor = new UiColor(24, 28, 36, 230),
-                BorderColor = new UiColor(95, 85, 62, 230),
-                Clicked = _ => ChatFocused = true
+                BorderColor = new UiColor(95, 85, 62, 230)
             };
             chatPanel.AddChild(chatInputBox);
             root.AddChild(chatPanel);
@@ -2617,11 +2512,7 @@ namespace Mag_ACClient.UI
                 0x23000001u,
                 0x0EB1C41Du,
                 "This will exit your character from the game world.\n\nAre you sure?");
-            ShowLocalConfirmation(prompt, accepted =>
-            {
-                if (accepted)
-                    LeaveWorldRequested?.Invoke();
-            });
+            ShowLogoutConfirmation(prompt, () => LeaveWorldRequested?.Invoke());
         }
 
         private void RequestQuitWithConfirmation()
@@ -2630,11 +2521,22 @@ namespace Mag_ACClient.UI
                 0x23000001u,
                 0x09CF778Du,
                 "This will exit your character from the game world and close the application.\n\nAre you sure?");
+            ShowLogoutConfirmation(prompt, () => QuitGameRequested?.Invoke());
+        }
+
+        // retail: gmGamePlayUI::MakeLogoutConfirmationDialog asks only once at a time, for leaving the world and quitting together
+        private void ShowLogoutConfirmation(string prompt, Action onAccepted)
+        {
+            if (logoutDialogOpen)
+                return;
+
+            logoutDialogOpen = true;
             ShowLocalConfirmation(prompt, accepted =>
             {
+                logoutDialogOpen = false;
                 if (accepted)
-                    QuitGameRequested?.Invoke();
-            });
+                    onAccepted();
+            }, queue: DialogQueueNone);
         }
 
         public void TogglePanelSubPage(HudPanelTab tab, uint subPageId)
@@ -2706,65 +2608,6 @@ namespace Mag_ACClient.UI
             if (fallbackTabs != null)
                 for (var i = 0; i < fallbackTabs.Length; i++)
                     fallbackTabs[i].BackgroundColor = i == (int)tab ? new UiColor(72, 62, 42, 235) : new UiColor(30, 32, 40, 220);
-        }
-
-        private void OpenDropdown(ActiveDropdownState dropdown)
-        {
-            CloseDropdown();
-            if (dropdown == null || dropdown.Anchor == null || dropdown.Entries == null || dropdown.Entries.Count == 0)
-                return;
-
-            activeDropdown = dropdown;
-            if (dropdown.Anchor.HasState(UiElement.StateSelected))
-                dropdown.Anchor.SetState(UiElement.StateSelected);
-            var selectedIdx = dropdown.Entries.FindIndex(e => e.Selected);
-            if (selectedIdx >= dropdown.MaxVisibleRows)
-                dropdown.ScrollOffset = Math.Clamp(selectedIdx - dropdown.MaxVisibleRows + 1, 0, Math.Max(0, dropdown.Entries.Count - dropdown.MaxVisibleRows));
-        }
-
-        public void CloseDropdown()
-        {
-            if (activeDropdown == null)
-                return;
-
-            var anchor = activeDropdown.Anchor;
-            activeDropdown = null;
-            if (anchor != null && anchor.HasState(UiElement.StateNormal))
-                anchor.SetState(UiElement.StateNormal);
-        }
-
-        private UiRect ComputeDropdownRect(ActiveDropdownState dropdown)
-        {
-            var anchor = dropdown.AnchorRect ?? dropdown.Anchor.Bounds;
-            var visRows = Math.Clamp(dropdown.Entries.Count, 1, dropdown.MaxVisibleRows);
-            var width = Math.Max(anchor.Width, 120);
-            var height = visRows * dropdown.RowHeight + 2;
-            var x = Math.Clamp(anchor.X, 0, Math.Max(0, viewportWidth - width));
-            var y = anchor.Bottom + height <= viewportHeight
-                ? anchor.Bottom
-                : Math.Max(0, anchor.Y - height);
-            return new UiRect(x, y, width, height);
-        }
-
-        private static bool TryGetDropdownRowAt(ActiveDropdownState dropdown, UiRect popupRect, int y, out int rowIdx)
-        {
-            rowIdx = -1;
-            if (dropdown == null || dropdown.Entries == null || dropdown.Entries.Count == 0 || dropdown.RowHeight <= 0)
-                return false;
-            if (y < popupRect.Y + 1 || y >= popupRect.Bottom - 1)
-                return false;
-
-            var visRows = Math.Clamp(dropdown.Entries.Count, 1, dropdown.MaxVisibleRows);
-            var visRow = (y - (popupRect.Y + 1)) / dropdown.RowHeight;
-            if (visRow < 0 || visRow >= visRows)
-                return false;
-
-            var idx = dropdown.ScrollOffset + visRow;
-            if (idx < 0 || idx >= dropdown.Entries.Count)
-                return false;
-
-            rowIdx = idx;
-            return true;
         }
 
         private static UiElement BindClick(UiElement parent, uint elementId, Action action)
@@ -2915,139 +2758,6 @@ namespace Mag_ACClient.UI
                 screenNotices.RemoveAt(0);
         }
 
-        private double activeConfirmationRemainingSeconds;
-        private int activeConfirmationDisplaySeconds = -1;
-
-        public void ShowPopupNotice(string text)
-        {
-            if (string.IsNullOrWhiteSpace(text))
-                return;
-
-            confirmationQueue.Add(new HudConfirmationRequest(ConfirmationType.Undefined, 0, text.Trim(), IsLocal: true, LocalCallback: null, IsMessageOnly: true));
-            SyncConfirmationDialog();
-        }
-
-        public void ShowConfirmation(ConfirmationType type, uint contextId, string text)
-        {
-            confirmationQueue.Add(new HudConfirmationRequest(type, contextId, string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim()));
-            SyncConfirmationDialog();
-        }
-
-        public void ShowLocalConfirmation(string text, Action<bool> callback, double? autoCancelSeconds = null)
-        {
-            confirmationQueue.Add(new HudConfirmationRequest(
-                ConfirmationType.Undefined,
-                0,
-                string.IsNullOrWhiteSpace(text) ? "Confirm action?" : text.Trim(),
-                IsLocal: true,
-                LocalCallback: callback,
-                AutoCancelSeconds: autoCancelSeconds));
-            SyncConfirmationDialog();
-        }
-
-        public void ShowLocalTextPrompt(string text, string initialInput, Action<string> onAccept)
-        {
-            confirmationQueue.Add(new HudConfirmationRequest(
-                ConfirmationType.Undefined,
-                0,
-                string.IsNullOrWhiteSpace(text) ? "Enter value:" : text.Trim(),
-                IsLocal: true,
-                IsTextPrompt: true,
-                InitialInput: initialInput ?? string.Empty,
-                TextPromptCallback: onAccept));
-            SyncConfirmationDialog();
-        }
-
-        public void CancelConfirmation(ConfirmationType type, uint contextId)
-        {
-            var headChanged = false;
-            for (var i = confirmationQueue.Count - 1; i >= 0; i--)
-                if (!confirmationQueue[i].IsLocal && confirmationQueue[i].Type == type && (contextId == 0 || confirmationQueue[i].ContextId == contextId))
-                {
-                    if (i == 0)
-                        headChanged = true;
-                    confirmationQueue.RemoveAt(i);
-                }
-
-            if (headChanged || confirmationQueue.Count == 0)
-            {
-                confirmationDialog.Dismiss(invokeCancel: false);
-                SyncConfirmationDialog();
-            }
-        }
-
-        public void RespondToConfirmation(bool accepted, string enteredText = null)
-        {
-            if (confirmationQueue.Count == 0)
-                return;
-
-            var req = confirmationQueue[0];
-            var text = enteredText ?? confirmationDialog.InputText;
-            confirmationQueue.RemoveAt(0);
-            activeConfirmationRemainingSeconds = 0.0;
-            activeConfirmationDisplaySeconds = -1;
-            confirmationDialog.Dismiss(invokeCancel: false);
-            SyncConfirmationDialog();
-            if (req.IsTextPrompt)
-            {
-                if (accepted)
-                    req.TextPromptCallback?.Invoke(text);
-                return;
-            }
-            if (req.IsLocal)
-            {
-                req.LocalCallback?.Invoke(accepted);
-                return;
-            }
-
-            ConfirmationResponded?.Invoke(req.Type, req.ContextId, accepted);
-        }
-
-        private void SyncConfirmationDialog()
-        {
-            if (confirmationQueue.Count == 0)
-            {
-                activeConfirmationRemainingSeconds = 0.0;
-                activeConfirmationDisplaySeconds = -1;
-                if (confirmationDialog.IsOpen)
-                    confirmationDialog.Dismiss(invokeCancel: false);
-                return;
-            }
-
-            var req = confirmationQueue[0];
-            var desiredKind = req.IsTextPrompt
-                ? RetailDialogKind.TextInputConfirm
-                : req.IsMessageOnly ? RetailDialogKind.Message : RetailDialogKind.Confirm;
-            if (confirmationDialog.IsOpen && confirmationDialog.Kind == desiredKind
-                && (req.AutoCancelSeconds.HasValue || string.Equals(confirmationDialog.Message, req.Text, StringComparison.Ordinal)))
-                return;
-
-            if (req.IsTextPrompt)
-            {
-                confirmationDialog.ShowTextPrompt("Input", req.Text, req.InitialInput, text => RespondToConfirmation(true, text), () => RespondToConfirmation(false));
-                return;
-            }
-
-            if (req.IsMessageOnly)
-            {
-                confirmationDialog.ShowMessage("Notice", req.Text, () => RespondToConfirmation(true));
-                return;
-            }
-
-            if (req.AutoCancelSeconds.HasValue)
-            {
-                activeConfirmationRemainingSeconds = Math.Max(1.0, req.AutoCancelSeconds.Value);
-                activeConfirmationDisplaySeconds = (int)Math.Ceiling(activeConfirmationRemainingSeconds);
-                confirmationDialog.ShowConfirm("Confirmation", FormatTimedConfirmation(req.Text, activeConfirmationDisplaySeconds), () => RespondToConfirmation(true), () => RespondToConfirmation(false));
-                return;
-            }
-
-            confirmationDialog.ShowConfirm("Confirmation", req.Text, () => RespondToConfirmation(true), () => RespondToConfirmation(false));
-        }
-
-        private static string FormatTimedConfirmation(string baseText, int secondsRemaining) =>
-            $"{baseText}\n\nReverting in {Math.Max(0, secondsRemaining)} seconds...";
-
         /// <summary>
         /// Advances tooltip hover delay/expiry (delay..delay+10s) and screen-notice fade timers.
         /// </summary>
@@ -3057,23 +2767,8 @@ namespace Mag_ACClient.UI
                 return;
 
             hudElapsedSeconds += dt;
-            if (confirmationQueue.Count > 0 && confirmationQueue[0].AutoCancelSeconds.HasValue)
-            {
-                activeConfirmationRemainingSeconds -= dt;
-                if (activeConfirmationRemainingSeconds <= 0.0)
-                    RespondToConfirmation(false);
-                else
-                {
-                    var nextSecs = (int)Math.Ceiling(activeConfirmationRemainingSeconds);
-                    if (nextSecs != activeConfirmationDisplaySeconds)
-                    {
-                        activeConfirmationDisplaySeconds = nextSecs;
-                        confirmationDialog.UpdateMessage(FormatTimedConfirmation(confirmationQueue[0].Text, nextSecs));
-                    }
-                }
-            }
-            if (ChatFocused)
-                caretBlinkElapsed += dt;
+            UpdateDialogs(dt);
+            caretBlinkElapsed += dt;
             fpsAccumSeconds += dt;
             fpsAccumFrames++;
             if (fpsAccumSeconds >= 0.25 - 1e-6)
@@ -3099,12 +2794,17 @@ namespace Mag_ACClient.UI
             // Retail UIElement_Button / UIElement_Scrollbar HotClick hold-repeat (0.5s initial, 0.125s repeat while cursor stays over target).
             if (hudRepeatAction != null && hudRepeatElement != null)
             {
+                // retail: no click while the mouse is off the button, and one at once when it comes back
                 hudRepeatElapsed += dt;
                 if (hudRepeatElapsed >= hudRepeatNextFire)
                 {
-                    hudRepeatNextFire = hudRepeatElapsed + hudRepeatInterval;
                     if (hudRepeatElement.Visible && hudRepeatElement.Bounds.Contains(lastMouseX, lastMouseY))
+                    {
+                        hudRepeatNextFire += hudRepeatInterval;
                         hudRepeatAction();
+                    }
+                    else
+                        hudRepeatNextFire = hudRepeatElapsed;
                 }
             }
 
@@ -3118,7 +2818,7 @@ namespace Mag_ACClient.UI
                     screenNotices.RemoveAt(i);
             }
 
-            if (draggingElement != null || resizingPanel != null || draggingHudScrollbar != null || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
+            if (draggingElement != null || resizingPanel != null || hudScrollbarDrag.IsActive || pressedElement != null || activeSpellDrag.HasValue || HasActiveConfirmation || !ShowTooltips)
             {
                 hoverIdleSeconds = 0.0;
                 ActiveTooltipText = null;
@@ -3134,10 +2834,11 @@ namespace Mag_ACClient.UI
             }
 
             hoverIdleSeconds += dt;
-            var tipElement = FindTooltipElement(hoveredElement);
+            // retail: only the element right under the mouse is asked for a tooltip
+            var tipElement = mouseOverElement != null && mouseOverElement.TooltipEnabled && !string.IsNullOrEmpty(mouseOverElement.EffectiveTooltipText) ? mouseOverElement : null;
             var tipText = ResolveDynamicTooltip(lastMouseX, lastMouseY)
                 ?? (tipElement != null ? tipElement.EffectiveTooltipText : hoveredElement == null ? WorldHoverTooltip : null);
-            var delay = tipElement != null ? tipElement.TooltipDelay : DefaultTooltipDelay;
+            var delay = tipElement?.TooltipDelay ?? DefaultTooltipDelay;
             if (!string.IsNullOrEmpty(tipText) && hoverIdleSeconds >= delay && hoverIdleSeconds <= delay + 10.0)
                 ActiveTooltipText = tipText;
             else
@@ -3407,21 +3108,6 @@ namespace Mag_ACClient.UI
             return end > 0 && int.TryParse(num.Slice(0, end), NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
         }
 
-        private static void AssignDefaultTooltip(UiElement parent, uint elementId, string text)
-        {
-            var el = parent.FindById(elementId);
-            if (el != null && string.IsNullOrEmpty(el.TooltipText))
-                el.TooltipText = text;
-        }
-
-        private static UiElement FindTooltipElement(UiElement start)
-        {
-            for (var cur = start; cur != null; cur = cur.Parent)
-                if (cur.TooltipEnabled && !string.IsNullOrEmpty(cur.EffectiveTooltipText))
-                    return cur;
-            return null;
-        }
-
         public Action<HudController> CustomSync { get; set; }
         public Action<UiDrawList, UiFont, UiRect> CustomOverlayDraw { get; set; }
 
@@ -3468,6 +3154,7 @@ namespace Mag_ACClient.UI
             activeGetTextureSize = getTextureSize;
             activeFontResolver = fontResolver;
             SyncLiveElements();
+            SyncDropdown();
             Layout(viewportWidth, viewportHeight);
 
             currentFontResolver = cachedResolveFontDelegate;
@@ -3484,12 +3171,9 @@ namespace Mag_ACClient.UI
             else if (activeItemDrag.HasValue)
                 DrawDraggedItemOverlay(list, fullClip);
 
-            if (HasActiveConfirmation)
-                DrawConfirmationModal(list, getTextureSize, cachedResolveFontDelegate, fullClip);
-            else if (activeDropdown != null)
-                DrawActiveDropdown(list, getTextureSize, cachedResolveFontDelegate, fullClip);
-            else if (!string.IsNullOrEmpty(ActiveTooltipText))
-                DrawTooltip(list, overlayFont, fullClip);
+            foreach (var dialog in openDialogs)
+                dialog.Host.Draw(list, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
+            tooltip.Draw(list, mouseOverElement, activeDropdown == null ? ActiveTooltipText : null, lastMouseX, lastMouseY, viewportWidth, viewportHeight, getTextureSize, cachedResolveFontDelegate, fullClip);
         }
 
         private UiFont ResolveFontCached(uint id)
@@ -3500,77 +3184,6 @@ namespace Mag_ACClient.UI
             if (!fonts.TryGetValue(id, out var font))
                 fonts[id] = font = UiFont.LoadFromDat(id, activeGetTextureSize);
             return font;
-        }
-
-        private void DrawActiveDropdown(
-            UiDrawList list,
-            Func<uint, (int Width, int Height)> getTextureSize,
-            Func<uint, UiFont> resolveFont,
-            UiRect fullClip)
-        {
-            var dd = activeDropdown;
-            if (dd == null || dd.Anchor == null || dd.Entries == null || dd.Entries.Count == 0)
-                return;
-
-            var rect = ComputeDropdownRect(dd);
-            list.AddSolid(rect, dd.BgColor, fullClip);
-
-            var font = resolveFont(dd.FontId) ?? resolveFont(DefaultFontId);
-            var visRows = Math.Clamp(dd.Entries.Count, 1, dd.MaxVisibleRows);
-            var maxScroll = Math.Max(0, dd.Entries.Count - visRows);
-            dd.ScrollOffset = Math.Clamp(dd.ScrollOffset, 0, maxScroll);
-
-            var innerClip = new UiRect(rect.X + 1, rect.Y + 1, Math.Max(0, rect.Width - 2), Math.Max(0, rect.Height - 2)).Intersect(fullClip);
-            for (var i = 0; i < visRows; i++)
-            {
-                var idx = dd.ScrollOffset + i;
-                if (idx >= dd.Entries.Count)
-                    break;
-
-                var entry = dd.Entries[idx];
-                var rowRect = new UiRect(rect.X + 1, rect.Y + 1 + i * dd.RowHeight, Math.Max(0, rect.Width - 2), dd.RowHeight);
-                var highlight = idx == dd.HoveredIndex || entry.Selected;
-                var bgTex = highlight && dd.RowSelectedBgTextureId != 0 ? dd.RowSelectedBgTextureId : dd.RowBgTextureId;
-                if (bgTex != 0)
-                {
-                    var (tw, th) = getTextureSize(bgTex);
-                    if (tw > 0 && th > 0)
-                    {
-                        if (rowRect.Width > tw && tw > 8)
-                        {
-                            // Preserve crisp 4px left/right sprite borders while stretching the interior to avoid a 100px tiling seam.
-                            const int BorderPx = 4;
-                            var uL = BorderPx / (float)tw;
-                            var uR = 1f - uL;
-                            var midW = Math.Max(0, rowRect.Width - BorderPx * 2);
-                            list.AddImage(bgTex, new UiRect(rowRect.X, rowRect.Y, BorderPx, rowRect.Height), new System.Numerics.Vector4(0f, 0f, uL, 1f), UiColor.White, innerClip);
-                            if (midW > 0)
-                                list.AddImage(bgTex, new UiRect(rowRect.X + BorderPx, rowRect.Y, midW, rowRect.Height), new System.Numerics.Vector4(uL, 0f, uR, 1f), UiColor.White, innerClip);
-                            list.AddImage(bgTex, new UiRect(rowRect.Right - BorderPx, rowRect.Y, BorderPx, rowRect.Height), new System.Numerics.Vector4(uR, 0f, 1f, 1f), UiColor.White, innerClip);
-                        }
-                        else
-                            list.AddImage(bgTex, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, innerClip);
-                    }
-                }
-                if (highlight && dd.RowSelectedBgTextureId == 0)
-                    list.AddSolid(rowRect, dd.HoverBgColor, innerClip);
-
-                if (font != null)
-                {
-                    var textY = rowRect.Y + Math.Max(0, (rowRect.Height - font.LineHeight) / 2);
-                    var availW = Math.Max(0, rowRect.Width - 10);
-                    font.EmitText(list, entry.Label, rowRect.X + 6, textY, availW, dd.TextColor, dd.OutlineColor, innerClip, oneLine: true);
-                    if (!string.IsNullOrEmpty(entry.SecondaryLabel))
-                        font.EmitText(list, entry.SecondaryLabel, rowRect.X + 6, textY, availW, dd.TextColor, dd.OutlineColor, innerClip, horizontalJustification: 3u, oneLine: true);
-                }
-            }
-
-            // Draw crisp 1px popup border matching retail dropdown chrome.
-            var bc = dd.BorderColor;
-            list.AddSolid(new UiRect(rect.X, rect.Y, rect.Width, 1), bc, fullClip);
-            list.AddSolid(new UiRect(rect.X, rect.Bottom - 1, rect.Width, 1), bc, fullClip);
-            list.AddSolid(new UiRect(rect.X, rect.Y, 1, rect.Height), bc, fullClip);
-            list.AddSolid(new UiRect(rect.Right - 1, rect.Y, 1, rect.Height), bc, fullClip);
         }
 
         private void DrawDraggedSpellOverlay(UiDrawList list, UiRect fullClip)
@@ -3641,45 +3254,6 @@ namespace Mag_ACClient.UI
                         : new UiColor(255, 51, 51, 255);
             font.EmitText(list, "FPS:", 1, 1, 40, new UiColor(170, 204, 224, 255), UiColor.Black, fullClip, oneLine: true);
             font.EmitText(list, fpsInt.ToString(CultureInfo.InvariantCulture), 35, 1, 80, fpsColor, UiColor.Black, fullClip, oneLine: true);
-        }
-
-        private void DrawTooltip(UiDrawList list, UiFont font, UiRect fullClip) =>
-            DrawTooltipBox(list, font, ActiveTooltipText, lastMouseX, lastMouseY, viewportWidth, viewportHeight, fullClip);
-
-        internal static void DrawTooltipBox(UiDrawList list, UiFont font, string text, int mouseX, int mouseY, int viewportW, int viewportH, UiRect fullClip)
-        {
-            if (font == null || string.IsNullOrEmpty(text))
-                return;
-
-            const int Pad = 6;
-            const int MaxWrapWidth = 256;
-            var (measuredW, measuredH) = font.Measure(text, MaxWrapWidth, oneLine: false);
-            var tipW = Math.Min(MaxWrapWidth + Pad * 2, Math.Max(60, measuredW + Pad * 2));
-            var tipH = Math.Max(font.LineHeight, measuredH) + Pad * 2;
-            // Retail UIElementManager::StartTooltip offsets by (+32, +32) clamped to [0, display - size].
-            var tx = Math.Clamp(mouseX + 32, 0, Math.Max(0, viewportW - tipW));
-            var ty = Math.Clamp(mouseY + 32, 0, Math.Max(0, viewportH - tipH));
-            var box = new UiRect(tx, ty, tipW, tipH);
-
-            list.AddSolid(box, new UiColor(18, 18, 26, 238), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 1), new UiColor(175, 152, 96, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), new UiColor(175, 152, 96, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
-            list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), new UiColor(175, 152, 96, 255), fullClip);
-            font.EmitText(list, text, box.X + Pad, box.Y + Pad, box.Width - Pad * 2, new UiColor(248, 236, 192, 255), null, box, oneLine: false);
-        }
-
-        private void DrawConfirmationModal(
-            UiDrawList list,
-            Func<uint, (int Width, int Height)> getTextureSize,
-            Func<uint, UiFont> resolveFont,
-            UiRect fullClip)
-        {
-            if (confirmationQueue.Count == 0)
-                return;
-
-            SyncConfirmationDialog();
-            confirmationDialog.Draw(list, viewportWidth, viewportHeight, getTextureSize, resolveFont, fullClip);
         }
 
         public UiElement RootElement => root;
@@ -3775,25 +3349,13 @@ namespace Mag_ACClient.UI
             if (radarCoords != null)
                 radarCoords.Text = CoordinatesText;
 
-            if (chatInputBox != null)
+            SyncTextField(HudTextField.Chat, Chat.InputText);
+            if (chatUnreadArrow != null && Chat.ActiveTab.HasNewTextBelow)
             {
-                chatInputBox.Text = Chat.InputText;
-                if (ChatFocused && Chat.HasSelection)
-                {
-                    var (selStart, selEnd) = Chat.SelectionRange;
-                    chatInputBox.SelectionStart = selStart;
-                    chatInputBox.SelectionEnd = selEnd;
-                }
-                else
-                {
-                    chatInputBox.SelectionStart = -1;
-                    chatInputBox.SelectionEnd = -1;
-                }
-                chatInputBox.CaretIndex = ChatFocused ? Chat.CaretIndex : -1;
-                chatInputBox.CaretVisible = IsChatCaretVisible();
+                Chat.ActiveTab.HasNewTextBelow = false;
+                if (chatUnreadArrow.StateId != UiElement.StateNormal)
+                    chatUnreadArrow.SetState(UiElement.StateNormal);
             }
-            if (chatUnreadArrow != null)
-                chatUnreadArrow.Visible = Chat.ActiveTab.ScrollOffset > 0 && Chat.ActiveTab.HasUnread;
             for (var i = 0; i < chatLampButtons.Length; i++)
             {
                 var lamp = chatLampButtons[i];
@@ -3828,9 +3390,7 @@ namespace Mag_ACClient.UI
             {
                 targetStackEntryEl.Visible = showSplitter;
                 if (showSplitter)
-                    targetStackEntryEl.Text = StackSplitFocused
-                        ? stackSplitEditText + "|"
-                        : Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString();
+                    SyncTextField(HudTextField.StackSplit, Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount).ToString());
             }
             if (targetStackSliderEl != null)
             {
@@ -3838,7 +3398,7 @@ namespace Mag_ACClient.UI
                 if (showSplitter && SelectedItemStackCount > 1)
                 {
                     var frac = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) / (float)SelectedItemStackCount;
-                    var thumb = targetStackSliderEl.FindById(ScrollThumbId);
+                    var thumb = targetStackSliderEl.ScrollbarThumb;
                     if (thumb != null)
                     {
                         var trackW = Math.Max(0, targetStackSliderEl.AuthoredWidth - thumb.AuthoredWidth);
@@ -3855,12 +3415,13 @@ namespace Mag_ACClient.UI
                 var canUse = !hasTarget || SelectedTargetUseable;
                 toolbarUseBtn.SyncButtonState(canUse, ReferenceEquals(hoveredElement, toolbarUseBtn), ReferenceEquals(pressedElement, toolbarUseBtn));
             }
-            if (toolbarSelFieldEl != null)
+            // retail: gmToolbarUI::HandleSelectionChanged, where the state flashes the frame and then moves on by itself
+            if (toolbarSelFieldEl != null && toolbarSelFieldShown != (hasTarget, selectedItemObjectId, showSplitter))
             {
-                var showMeter = hasTarget && !showSplitter && (showItemMana || TargetHasHealthBar || TargetHealthFraction > 0f);
-                var fieldState = showSplitter ? ToolbarSelFieldStackState : showMeter ? ToolbarSelFieldHealthState : UiElement.StateNormal;
-                if (toolbarSelFieldEl.HasState(fieldState) && toolbarSelFieldEl.StateId != fieldState)
-                    toolbarSelFieldEl.SetState(fieldState);
+                toolbarSelFieldShown = (hasTarget, selectedItemObjectId, showSplitter);
+                toolbarSelFieldEl.SetState(0u);
+                if (hasTarget)
+                    toolbarSelFieldEl.SetState(showSplitter ? ToolbarSelFieldStackState : ToolbarSelFieldHealthState);
             }
             if (toolbarInvDragOverlayEl != null)
             {
@@ -3990,33 +3551,18 @@ namespace Mag_ACClient.UI
             return null;
         }
 
-        private static void BindScrollbarArrows(UiElement scrollEl, Action onUp, Action onDown)
+        private static void BindScroll(UiElement listEl, UiElement scrollEl, ScrollState scroll)
         {
-            if (scrollEl == null)
-                return;
+            // retail: UIElement_Scrollable::ListenToElementMessage, the wheel needs a vertical scrollbar
+            if (listEl != null && scrollEl?.ScrollbarIsHorizontal != true)
+                listEl.Scrolled = (_, delta) => scroll.StepBy(-delta);
+            scrollEl?.BindScrollbar(scroll);
+        }
 
-            scrollEl.ScrollbarStepUp = onUp;
-            scrollEl.ScrollbarStepDown = onDown;
-
-            // Retail scrollbar layouts vary in which arrow sits at top vs bottom; resolve via 0x77/0x78 with 0x10000072/71 fallback and order by AuthoredY.
-            var decId = scrollEl.ScrollbarDecButtonId != 0 ? scrollEl.ScrollbarDecButtonId : 0x10000072u;
-            var incId = scrollEl.ScrollbarIncButtonId != 0 ? scrollEl.ScrollbarIncButtonId : 0x10000071u;
-            var btnA = scrollEl.FindById(decId) ?? scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(incId) ?? scrollEl.FindById(0x10000071u);
-            if (btnA == btnB)
-                btnB = null;
-            var upBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnA : btnB) : btnA;
-            var downBtn = btnA != null && btnB != null ? (btnA.AuthoredY <= btnB.AuthoredY ? btnB : btnA) : btnB;
-            if (upBtn != null)
-            {
-                upBtn.ButtonHotClick = true;
-                upBtn.Clicked = _ => onUp();
-            }
-            if (downBtn != null)
-            {
-                downBtn.ButtonHotClick = true;
-                downBtn.Clicked = _ => onDown();
-            }
+        private static void SyncScroll(ScrollState scroll, UiElement scrollEl, int contentSize, int step, int viewSize)
+        {
+            scroll.Measure(contentSize, step, viewSize);
+            scrollEl?.SyncScrollbar(scroll);
         }
 
         private void SyncButtonEnabled(UiElement btn, bool enabled)

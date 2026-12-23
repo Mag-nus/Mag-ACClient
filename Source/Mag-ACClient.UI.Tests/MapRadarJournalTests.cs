@@ -181,7 +181,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(abandonBtn);
             abandonBtn.Clicked?.Invoke(abandonBtn);
             Assert.IsTrue(hud.HasActiveConfirmation);
-            hud.HandleChar('\r');
+            hud.RespondToConfirmation(true);
             Assert.AreEqual(42u, abandonedContract);
 
             var journalTab = hud.FindElement(0x10000560u);

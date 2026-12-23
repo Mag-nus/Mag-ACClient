@@ -156,8 +156,6 @@ namespace Mag_ACClient.UI
                 if (!el.stateVisuals.TryGetValue(stateKey, out var sv))
                     el.stateVisuals[stateKey] = sv = new StateVisual();
                 MergeStateIntoVisual(sv, st);
-                if (sv.ImageTextureId.HasValue && sv.ImageTextureId.Value != 0)
-                    el.StateImages[stateKey] = sv.ImageTextureId.Value;
                 if (sv.Sounds != null && sv.Sounds.Count > 0)
                     el.StateSounds[stateKey] = sv.Sounds;
             }
@@ -239,15 +237,28 @@ namespace Mag_ACClient.UI
         {
             var beforeW = node.AuthoredWidth;
             var beforeH = node.AuthoredHeight;
-            var resolved = UiAnchor.Resolve(
-                node.AuthoredX, node.AuthoredY, node.AuthoredWidth, node.AuthoredHeight,
+            var current = new AnchoredBox(
+                node.AuthoredX, node.AuthoredY, beforeW, beforeH,
                 node.LeftEdge, node.TopEdge, node.RightEdge, node.BottomEdge,
-                oldParentW, oldParentH,
+                oldParentW, oldParentH);
+            if (current != node.anchorResult)
+                node.anchorSource = current;
+
+            var source = node.anchorSource;
+            var resolved = UiAnchor.Resolve(
+                source.X, source.Y, source.Width, source.Height,
+                source.LeftEdge, source.TopEdge, source.RightEdge, source.BottomEdge,
+                source.ParentWidth, source.ParentHeight,
                 newParentW, newParentH);
             node.AuthoredX = resolved.X;
             node.AuthoredY = resolved.Y;
             node.AuthoredWidth = resolved.Width;
             node.AuthoredHeight = resolved.Height;
+            node.anchorResult = current with
+            {
+                X = resolved.X, Y = resolved.Y, Width = resolved.Width, Height = resolved.Height,
+                ParentWidth = newParentW, ParentHeight = newParentH
+            };
 
             if (node.Type == ItemListElementType && node.ItemSlotTemplateId != 0 && node.Children.Count > 0)
             {
@@ -332,8 +343,12 @@ namespace Mag_ACClient.UI
             MarginBottom = 0;
             TooltipText = null;
             TooltipEnabled = true;
-            TooltipDelay = 0.25f;
+            TooltipRootId = 0;
+            TooltipLayoutId = 0;
+            TooltipDelay = null;
             MenuListId = 0;
+            MenuOpensUpward = false;
+            ListFillsRowsFirst = false;
             MenuPopupElementId = 0;
             MenuPopupLayoutId = 0;
             MenuDisplayElementId = 0;
@@ -385,28 +400,12 @@ namespace Mag_ACClient.UI
             if (state.PassToChildren)
                 target.PassToChildren = true;
 
-            var hasAnim = false;
+            if (state.Media.Count > 0)
+                (target.Media ??= new List<MediaDesc>()).AddRange(state.Media);
+
             foreach (var media in state.Media)
             {
-                if (media.Type == MediaType.Image && media.File != 0)
-                {
-                    target.ImageTextureId = media.File;
-                    target.ImageDrawMode = media.DrawMode;
-                    target.AnimationFrames = null;
-                    target.AnimationDuration = null;
-                    target.AnimationLoops = false;
-                }
-                else if (media.Type == MediaType.Animation && media.Frames != null && media.Frames.Count > 0 && media.Frames[0] != 0)
-                {
-                    target.ImageTextureId = media.Frames[0];
-                    target.ImageDrawMode = media.DrawMode;
-                    target.AnimationFrames = media.Frames.ToArray();
-                    target.AnimationDuration = media.Duration > 0f ? media.Duration : 1f;
-                    hasAnim = true;
-                }
-                else if (media.Type == MediaType.Jump && hasAnim)
-                    target.AnimationLoops = true;
-                else if (media.Type == MediaType.Alpha && media.File != 0)
+                if (media.Type == MediaType.Alpha && media.File != 0)
                 {
                     // MediaType.Alpha is a mouse hit-test cutout mask only, never drawn.
                     target.AlphaMaskTextureId = media.File;
@@ -415,12 +414,6 @@ namespace Mag_ACClient.UI
                 {
                     target.Sounds ??= new List<(uint, uint)>();
                     target.Sounds.Add((media.File, media.SType));
-                }
-                else if (media.Type == MediaType.Fade)
-                {
-                    target.FadeStartAlpha = Math.Clamp(media.StartAlpha, 0f, 1f);
-                    target.FadeEndAlpha = Math.Clamp(media.EndAlpha, 0f, 1f);
-                    target.FadeDuration = Math.Max(0f, media.Duration);
                 }
             }
 
@@ -597,13 +590,17 @@ namespace Mag_ACClient.UI
             if (state.Properties.TryGetValue(0x22u, out var pOutlineColor) && pOutlineColor.ValueColor != 0)
                 target.TextOutlineColor = FromArgb(pOutlineColor.ValueColor);
 
-            // Retail tooltip properties: 0x49 StringInfo text, 0x4B enabled, 0x50 per-element delay seconds.
+            // Retail tooltip properties: 0x47/0x48 the box's element and layout, 0x49 StringInfo text, 0x4B enabled, 0x50 per-element delay seconds.
             if (state.Properties.TryGetValue(0x49u, out var pTip) && pTip.PropertyType == BasePropertyType.StringInfo && pTip.ValueString != null)
             {
                 var tip = ResolveStringInfo(pTip.ValueString);
                 if (!string.IsNullOrEmpty(tip))
                     target.TooltipText = tip;
             }
+            if (state.Properties.TryGetValue(0x47u, out var pTipRoot))
+                target.TooltipRootId = pTipRoot.ValueEnum;
+            if (state.Properties.TryGetValue(0x48u, out var pTipLayout))
+                target.TooltipLayoutId = pTipLayout.ValueDataFile;
             if (state.Properties.TryGetValue(0x4Bu, out var pTipOn))
                 target.TooltipEnabled = pTipOn.ValueBool;
             if (state.Properties.TryGetValue(0x50u, out var pTipDelay) && pTipDelay.ValueFloat >= 0f)
@@ -612,6 +609,10 @@ namespace Mag_ACClient.UI
             // Retail UIElement_Menu (Type 6) properties: 0x2 list, 0x6/0x7 popup, 0x8 display, 0x9/0xA row template.
             if (state.Properties.TryGetValue(0x2u, out var pMenuList))
                 target.MenuListId = pMenuList.ValueEnum != 0 ? pMenuList.ValueEnum : (uint)pMenuList.ValueInt;
+            if (state.Properties.TryGetValue(0x5u, out var pMenuUp))
+                target.MenuOpensUpward = pMenuUp.ValueBool;
+            if (state.Properties.TryGetValue(0x5Cu, out var pListRowsFirst))
+                target.ListFillsRowsFirst = pListRowsFirst.ValueBool;
             if (state.Properties.TryGetValue(0x6u, out var pMenuPopup))
                 target.MenuPopupElementId = pMenuPopup.ValueEnum != 0 ? pMenuPopup.ValueEnum : (uint)pMenuPopup.ValueInt;
             if (state.Properties.TryGetValue(0x7u, out var pMenuPopupLayout))
@@ -681,33 +682,8 @@ namespace Mag_ACClient.UI
 
         private void ApplyVisual(StateVisual sv)
         {
-            if (sv.ImageTextureId.HasValue)
-                ImageTextureId = sv.ImageTextureId.Value;
-            if (sv.ImageDrawMode.HasValue)
-                ImageDrawMode = sv.ImageDrawMode.Value;
-            if (sv.AnimationFrames != null)
-            {
-                AnimationFrames = sv.AnimationFrames;
-                AnimationDuration = sv.AnimationDuration ?? 1f;
-                AnimationLoops = sv.AnimationLoops;
-                animationElapsed = 0.0;
-            }
-            else if (sv.ImageTextureId.HasValue)
-            {
-                AnimationFrames = null;
-                AnimationDuration = 0f;
-                AnimationLoops = false;
-                animationElapsed = 0.0;
-            }
-            if (sv.FadeDuration.HasValue)
-            {
-                fadeStartAlpha = sv.FadeStartAlpha ?? Alpha;
-                fadeEndAlpha = sv.FadeEndAlpha ?? 1f;
-                fadeDuration = sv.FadeDuration.Value;
-                fadeElapsed = 0.0;
-                fadeActive = fadeDuration > 0f;
-                Alpha = fadeActive ? fadeStartAlpha : fadeEndAlpha;
-            }
+            if (sv.Media != null)
+                StartMedia(sv.Media);
             if (sv.AlphaMaskTextureId.HasValue)
                 AlphaMaskTextureId = sv.AlphaMaskTextureId.Value;
             if (sv.Visible.HasValue)
@@ -802,12 +778,20 @@ namespace Mag_ACClient.UI
                 MarginBottom = sv.MarginBottom.Value;
             if (sv.TooltipText != null)
                 TooltipText = sv.TooltipText;
+            if (sv.TooltipRootId.HasValue)
+                TooltipRootId = sv.TooltipRootId.Value;
+            if (sv.TooltipLayoutId.HasValue)
+                TooltipLayoutId = sv.TooltipLayoutId.Value;
             if (sv.TooltipEnabled.HasValue)
                 TooltipEnabled = sv.TooltipEnabled.Value;
             if (sv.TooltipDelay.HasValue)
                 TooltipDelay = sv.TooltipDelay.Value;
             if (sv.MenuListId.HasValue)
                 MenuListId = sv.MenuListId.Value;
+            if (sv.MenuOpensUpward.HasValue)
+                MenuOpensUpward = sv.MenuOpensUpward.Value;
+            if (sv.ListFillsRowsFirst.HasValue)
+                ListFillsRowsFirst = sv.ListFillsRowsFirst.Value;
             if (sv.MenuPopupElementId.HasValue)
                 MenuPopupElementId = sv.MenuPopupElementId.Value;
             if (sv.MenuPopupLayoutId.HasValue)

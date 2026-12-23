@@ -93,25 +93,8 @@ namespace Mag_ACClient.UI
                     return true;
                 }
 
-                if (CurrentPage == CharGenPage.Skills && skillsScrollEl != null && skillsScrollEl.Visible && skillsScrollEl.Bounds.Contains(x, y))
-                {
-                    if (TryBeginListScrollbarInteraction(skillsScrollEl, isSummary: false, x, y))
-                        return true;
-                }
-
-                if (CurrentPage == CharGenPage.Summary && summaryScrollEl != null && summaryScrollEl.Visible && summaryScrollEl.Bounds.Contains(x, y))
-                {
-                    if (TryBeginListScrollbarInteraction(summaryScrollEl, isSummary: true, x, y))
-                        return true;
-                }
-
-                var scrollTextEl = GetActiveScrollableTextElement();
-                var textSb = scrollTextEl?.FindTextScrollbar();
-                if (textSb != null && textSb.Visible && textSb.Bounds.Contains(x, y))
-                {
-                    if (TryBeginTextScrollbarInteraction(scrollTextEl, textSb, x, y))
-                        return true;
-                }
+                if (TryBeginScrollbarInteraction(GetActiveScrollbar(), x, y))
+                    return true;
 
                 var btn = FindRetailButtonAt(x, y);
                 if (btn != null)
@@ -179,21 +162,9 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (draggingTextScrollEl != null)
+            if (scrollbarDrag.IsActive)
             {
-                DragTextScrollbar(draggingTextScrollEl, x, y);
-                return;
-            }
-
-            if (draggingListScroll == 1 && skillsScrollEl != null)
-            {
-                DragListScrollbar(skillsScrollEl, isSummary: false, x, y);
-                return;
-            }
-
-            if (draggingListScroll == 2 && summaryScrollEl != null)
-            {
-                DragListScrollbar(summaryScrollEl, isSummary: true, x, y);
+                scrollbarDrag.Move(x, y);
                 return;
             }
 
@@ -206,8 +177,7 @@ namespace Mag_ACClient.UI
             draggingTurntable = false;
             draggingAttrSlider = null;
             draggingShadeSlider = false;
-            draggingTextScrollEl = null;
-            draggingListScroll = 0;
+            scrollbarDrag.End();
             repeatAction = null;
             repeatElement = null;
 
@@ -229,20 +199,20 @@ namespace Mag_ACClient.UI
                 return true;
 
             var scrollTextEl = GetActiveScrollableTextElement();
-            if (scrollTextEl != null && scrollTextEl.Bounds.Contains(x, y) && scrollTextEl.MaxTextScrollPx > 0)
+            if (scrollTextEl != null && scrollTextEl.Bounds.Contains(x, y) && scrollTextEl.TextScroll.MaxOffset > 0)
             {
-                scrollTextEl.ScrollText(-delta * 48);
+                scrollTextEl.TextScroll.StepBy(-delta);
                 return true;
             }
 
             if (CurrentPage == CharGenPage.Skills)
             {
-                skillScrollOffset = Math.Max(0, skillScrollOffset - delta * 2);
+                skillScroll.StepBy(-delta);
                 return true;
             }
             if (CurrentPage == CharGenPage.Summary)
             {
-                summaryScrollOffset = Math.Max(0, summaryScrollOffset - delta * 2);
+                summaryScroll.StepBy(-delta);
                 return true;
             }
             return false;
@@ -389,138 +359,17 @@ namespace Mag_ACClient.UI
             ApplyShadeFraction(frac);
         }
 
-        private bool TryBeginListScrollbarInteraction(UiElement scrollEl, bool isSummary, int x, int y)
+        private UiElement GetActiveScrollbar() => CurrentPage switch
         {
-            var upBtn = scrollEl.FindById(0x10000072u);
-            var downBtn = scrollEl.FindById(0x10000071u);
-            if ((upBtn != null && upBtn.Bounds.Contains(x, y)) || (downBtn != null && downBtn.Bounds.Contains(x, y)))
-                return false;
+            CharGenPage.Skills => skillsScrollEl,
+            CharGenPage.Summary when summaryScrollEl != null && summaryScrollEl.Bounds.Contains(lastMouseX, lastMouseY) => summaryScrollEl,
+            _ => GetActiveScrollableTextElement()?.FindTextScrollbar()
+        };
 
-            var thumb = scrollEl.FindById(0x00000001u);
-            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
-            {
-                draggingListScroll = isSummary ? 2 : 1;
-                scrollDragGrabY = y;
-                scrollDragResetOffset = isSummary ? summaryScrollOffset : skillScrollOffset;
-                scrollDragCenterX = scrollEl.Bounds.X + scrollEl.Bounds.Width / 2;
-                return true;
-            }
-
-            // Retail UIElement_Scrollbar::HandlePageClick pages up/down when clicking the track above or below the thumb.
-            var pageDir = thumb != null && y < thumb.Bounds.Y ? -1 : 1;
-            Action pageStep = () => PageListScrollbar(isSummary, pageDir);
-            pageStep();
-            StartRepeat(scrollEl, pageStep);
-            return true;
-        }
-
-        private void PageListScrollbar(bool isSummary, int dir)
+        private bool TryBeginScrollbarInteraction(UiElement scrollEl, int x, int y)
         {
-            if (!isSummary)
-            {
-                var rows = BuildGroupedSkillRows();
-                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
-                var visibleRows = Math.Max(1, listH / SkillRowHeight);
-                var maxScroll = Math.Max(0, rows.Count - visibleRows);
-                skillScrollOffset = Math.Clamp(skillScrollOffset + dir * Math.Max(1, visibleRows - 1), 0, maxScroll);
-            }
-            else
-            {
-                var lines = BuildSummaryLines();
-                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
-                var visibleRows = Math.Max(1, listH / 20);
-                var maxScroll = Math.Max(0, lines.Count - visibleRows);
-                summaryScrollOffset = Math.Clamp(summaryScrollOffset + dir * Math.Max(1, visibleRows - 1), 0, maxScroll);
-            }
-        }
-
-        private void DragListScrollbar(UiElement scrollEl, bool isSummary, int x, int y)
-        {
-            // Retail UIElement_Scrollbar::ScrollNPixelsFromReset snaps back if cursor pulls >100px off-axis.
-            if (Math.Abs(x - scrollDragCenterX) > 100)
-            {
-                if (isSummary)
-                    summaryScrollOffset = scrollDragResetOffset;
-                else
-                    skillScrollOffset = scrollDragResetOffset;
-                return;
-            }
-
-            var btnA = scrollEl.FindById(0x10000072u);
-            var btnB = scrollEl.FindById(0x10000071u);
-            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
-            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
-            var thumb = scrollEl.FindById(0x00000001u);
-            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : scrollEl.Bounds.Y;
-            var trackBottom = botBtn != null ? botBtn.Bounds.Y : scrollEl.Bounds.Bottom;
-            var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
-            var deltaFrac = (y - scrollDragGrabY) / (float)activeH;
-
-            if (!isSummary)
-            {
-                var rows = BuildGroupedSkillRows();
-                var listH = skillsListEl != null && skillsListEl.Bounds.Height > 0 ? skillsListEl.Bounds.Height : skillsListEl?.AuthoredHeight ?? 300;
-                var visibleRows = Math.Max(1, listH / SkillRowHeight);
-                var maxScroll = Math.Max(0, rows.Count - visibleRows);
-                skillScrollOffset = Math.Clamp(scrollDragResetOffset + (int)MathF.Round(deltaFrac * maxScroll), 0, maxScroll);
-            }
-            else
-            {
-                var lines = BuildSummaryLines();
-                var listH = summaryListEl != null && summaryListEl.Bounds.Height > 0 ? summaryListEl.Bounds.Height : summaryListEl?.AuthoredHeight ?? 435;
-                var visibleRows = Math.Max(1, listH / 20);
-                var maxScroll = Math.Max(0, lines.Count - visibleRows);
-                summaryScrollOffset = Math.Clamp(scrollDragResetOffset + (int)MathF.Round(deltaFrac * maxScroll), 0, maxScroll);
-            }
-        }
-
-        private bool TryBeginTextScrollbarInteraction(UiElement textEl, UiElement textSb, int x, int y)
-        {
-            var upBtn = textSb.FindById(0x10000072u);
-            var downBtn = textSb.FindById(0x10000071u);
-            if ((upBtn != null && upBtn.Bounds.Contains(x, y)) || (downBtn != null && downBtn.Bounds.Contains(x, y)))
-                return false;
-
-            var thumb = textSb.FindById(0x00000001u);
-            if (thumb != null && thumb.Visible && thumb.Bounds.Contains(x, y))
-            {
-                draggingTextScrollEl = textEl;
-                scrollDragGrabY = y;
-                scrollDragResetOffset = textEl.TextScrollOffsetPx;
-                scrollDragCenterX = textSb.Bounds.X + textSb.Bounds.Width / 2;
-                return true;
-            }
-
-            var pageDir = thumb != null && y < thumb.Bounds.Y ? -1 : 1;
-            var pagePx = Math.Max(48, textEl.Bounds.Height - 24);
-            Action pageStep = () => textEl.ScrollText(pageDir * pagePx);
-            pageStep();
-            StartRepeat(textSb, pageStep);
-            return true;
-        }
-
-        private void DragTextScrollbar(UiElement textEl, int x, int y)
-        {
-            var sb = textEl.FindTextScrollbar();
-            if (sb == null || textEl.MaxTextScrollPx <= 0)
-                return;
-
-            if (Math.Abs(x - scrollDragCenterX) > 100)
-            {
-                textEl.TextScrollOffsetPx = scrollDragResetOffset;
-                return;
-            }
-
-            var btnA = sb.FindById(0x10000072u);
-            var btnB = sb.FindById(0x10000071u);
-            var topBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnA : btnB) : btnA ?? btnB;
-            var botBtn = btnA != null && btnB != null ? (btnA.Bounds.Y <= btnB.Bounds.Y ? btnB : btnA) : null;
-            var thumb = sb.FindById(0x00000001u);
-            var trackTop = topBtn != null ? topBtn.Bounds.Bottom : sb.Bounds.Y;
-            var trackBottom = botBtn != null ? botBtn.Bounds.Y : sb.Bounds.Bottom;
-            var activeH = Math.Max(1, trackBottom - trackTop - (thumb?.Bounds.Height ?? 0));
-            var deltaPx = (int)MathF.Round((y - scrollDragGrabY) / (float)activeH * textEl.MaxTextScrollPx);
-            textEl.TextScrollOffsetPx = Math.Clamp(scrollDragResetOffset + deltaPx, 0, textEl.MaxTextScrollPx);
+            return scrollEl != null && scrollEl.Visible && scrollEl.Bounds.Contains(x, y)
+                && scrollbarDrag.TryPress(scrollEl, x, y, () => (lastMouseX, lastMouseY), StartRepeat);
         }
 
         private UiElement FindRetailButtonAt(int x, int y)

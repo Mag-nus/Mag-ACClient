@@ -130,7 +130,7 @@ namespace Mag_ACClient.Render
             StepTextKeyRepeat(deltaTime, keyboard);
             StepMouseLook();
             StepWorldHover();
-            var chatFocused = IsModTextInputFocused || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
+            var chatFocused = IsModTextInputFocused || (options.Hud != null && options.Hud.AnyTextInputFocused);
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {

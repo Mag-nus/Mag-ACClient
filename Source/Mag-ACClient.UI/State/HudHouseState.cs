@@ -159,8 +159,8 @@ namespace Mag_ACClient.UI
         public int MaxAllegianceRank { get; private set; } = -1;
         public bool MaintenanceFree { get; private set; }
         public int ActiveTab { get; set; } // 0 = Buy, 1 = Maintenance
-        public int BuyScrollOffset { get; set; }
-        public int RentScrollOffset { get; set; }
+        public ScrollState BuyScroll { get; } = new ScrollState();
+        public ScrollState RentScroll { get; } = new ScrollState();
 
         public List<HudHousePaymentEntry> BuyPayments { get; } = new List<HudHousePaymentEntry>();
         public List<HudHousePaymentEntry> RentPayments { get; } = new List<HudHousePaymentEntry>();
@@ -196,8 +196,8 @@ namespace Mag_ACClient.UI
             MaxAllegianceRank = maxAllegianceRank;
             MaintenanceFree = maintenanceFree;
             ActiveTab = ownerId == 0 ? 0 : 1;
-            BuyScrollOffset = 0;
-            RentScrollOffset = 0;
+            BuyScroll.Offset = 0;
+            RentScroll.Offset = 0;
 
             BuyPayments.Clear();
             if (buyPayments != null)
@@ -216,8 +216,8 @@ namespace Mag_ACClient.UI
             SlumlordId = 0;
             BuyStagedItems.Clear();
             RentStagedItems.Clear();
-            BuyScrollOffset = 0;
-            RentScrollOffset = 0;
+            BuyScroll.Offset = 0;
+            RentScroll.Offset = 0;
         }
 
         public List<HudItemEntry> ActiveStagedItems => ActiveTab == 0 ? BuyStagedItems : RentStagedItems;

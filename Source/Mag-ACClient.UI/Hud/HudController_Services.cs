@@ -61,21 +61,7 @@ namespace Mag_ACClient.UI
             salvageBtnEl = page.FindById(SalvageButtonId);
             var closeBtn = page.FindById(SalvageCloseBtnId);
 
-            if (salvageItemsListEl != null)
-                salvageItemsListEl.Scrolled = (_, delta) =>
-                {
-                    var max = Math.Max(0, Salvage.Items.Count - Math.Max(1, salvageItemsListEl.Children.Count));
-                    Salvage.ScrollOffset = Math.Clamp(Salvage.ScrollOffset - delta, 0, max);
-                };
-
-            BindScrollbarArrows(
-                salvageScrollEl,
-                () => Salvage.ScrollOffset = Math.Max(0, Salvage.ScrollOffset - 1),
-                () =>
-                {
-                    var visible = Math.Max(1, salvageItemsListEl?.Children.Count ?? 1);
-                    Salvage.ScrollOffset = Math.Min(Math.Max(0, Salvage.Items.Count - visible), Salvage.ScrollOffset + 1);
-                });
+            BindScroll(salvageItemsListEl, salvageScrollEl, Salvage.Scroll);
 
             if (salvageBtnEl != null)
                 salvageBtnEl.Clicked = _ => ExecuteSalvageAction();
@@ -110,12 +96,12 @@ namespace Mag_ACClient.UI
 
             if (salvageItemsListEl != null && salvageItemsListEl.Children.Count > 0)
             {
-                var maxScroll = Math.Max(0, Salvage.Items.Count - salvageItemsListEl.Children.Count);
-                Salvage.ScrollOffset = Math.Clamp(Salvage.ScrollOffset, 0, maxScroll);
+                salvageItemsListEl.ScrollItemListSlots(Salvage.Scroll, Salvage.Items.Count);
+                salvageScrollEl?.SyncScrollbar(Salvage.Scroll);
                 for (var i = 0; i < salvageItemsListEl.Children.Count; i++)
                 {
                     var slot = salvageItemsListEl.Children[i];
-                    var idx = Salvage.ScrollOffset + i;
+                    var idx = salvageItemsListEl.ItemListFirstIndex + i;
                     if (idx < Salvage.Items.Count)
                     {
                         var item = Salvage.Items[idx];
@@ -156,12 +142,9 @@ namespace Mag_ACClient.UI
             var lines = House.BuildSummaryLines(nowUnix);
             var lineH = Math.Max(14, font.LineHeight + 2);
             var maxW = Math.Max(40, el.Bounds.Width - 12);
-            var visibleLines = Math.Max(1, (el.Bounds.Height - 8) / lineH);
-            var maxScroll = Math.Max(0, lines.Count - visibleLines);
-            houseScrollOffset = Math.Clamp(houseScrollOffset, 0, maxScroll);
-
-            var y = el.Bounds.Y + 4;
-            for (var i = houseScrollOffset; i < lines.Count && y < el.Bounds.Bottom - 4; i++)
+            var top = el.Bounds.Y + 4 - houseScroll.Offset;
+            var y = top;
+            for (var i = 0; i < lines.Count; i++)
             {
                 var text = lines[i];
                 if (string.IsNullOrEmpty(text))
@@ -174,10 +157,12 @@ namespace Mag_ACClient.UI
                     : text.EndsWith(':')
                         ? new UiColor(245, 220, 145, 255)
                         : UiColor.White;
-                font.EmitText(list, text, el.Bounds.X + 6, y, maxW, color, UiColor.Black, clip);
                 var h = Math.Max(lineH, font.Measure(text, maxW).Height + 2);
+                if (y + h > el.Bounds.Y && y < el.Bounds.Bottom)
+                    font.EmitText(list, text, el.Bounds.X + 6, y, maxW, color, UiColor.Black, clip);
                 y += h;
             }
+            houseScroll.Measure(y - top + 8, lineH, el.Bounds.Height);
         }
 
         private void BindSlumlordElements(UiElement page)
@@ -209,27 +194,8 @@ namespace Mag_ACClient.UI
             if (closeBtn != null)
                 closeBtn.Clicked = _ => CloseSlumlordPanel(notify: true);
 
-            if (slumlordBuyListEl != null)
-                slumlordBuyListEl.Scrolled = (_, delta) =>
-                {
-                    var max = Math.Max(0, Slumlord.BuyStagedItems.Count - Math.Max(1, slumlordBuyListEl.Children.Count));
-                    Slumlord.BuyScrollOffset = Math.Clamp(Slumlord.BuyScrollOffset - delta, 0, max);
-                };
-            if (slumlordMaintListEl != null)
-                slumlordMaintListEl.Scrolled = (_, delta) =>
-                {
-                    var max = Math.Max(0, Slumlord.RentStagedItems.Count - Math.Max(1, slumlordMaintListEl.Children.Count));
-                    Slumlord.RentScrollOffset = Math.Clamp(Slumlord.RentScrollOffset - delta, 0, max);
-                };
-
-            BindScrollbarArrows(
-                slumlordBuyScrollEl,
-                () => Slumlord.BuyScrollOffset = Math.Max(0, Slumlord.BuyScrollOffset - 1),
-                () => Slumlord.BuyScrollOffset = Math.Min(Math.Max(0, Slumlord.BuyStagedItems.Count - Math.Max(1, slumlordBuyListEl?.Children.Count ?? 1)), Slumlord.BuyScrollOffset + 1));
-            BindScrollbarArrows(
-                slumlordMaintScrollEl,
-                () => Slumlord.RentScrollOffset = Math.Max(0, Slumlord.RentScrollOffset - 1),
-                () => Slumlord.RentScrollOffset = Math.Min(Math.Max(0, Slumlord.RentStagedItems.Count - Math.Max(1, slumlordMaintListEl?.Children.Count ?? 1)), Slumlord.RentScrollOffset + 1));
+            BindScroll(slumlordBuyListEl, slumlordBuyScrollEl, Slumlord.BuyScroll);
+            BindScroll(slumlordMaintListEl, slumlordMaintScrollEl, Slumlord.RentScroll);
         }
 
         private void ExecuteSlumlordBuy()
@@ -339,20 +305,21 @@ namespace Mag_ACClient.UI
                     slumlordMaintBtnEl.SetState(state);
             }
 
-            SyncHorizontalStagedList(slumlordBuyListEl, Slumlord.BuyStagedItems, Slumlord.BuyScrollOffset);
-            SyncHorizontalStagedList(slumlordMaintListEl, Slumlord.RentStagedItems, Slumlord.RentScrollOffset);
+            SyncHorizontalStagedList(slumlordBuyListEl, slumlordBuyScrollEl, Slumlord.BuyStagedItems, Slumlord.BuyScroll);
+            SyncHorizontalStagedList(slumlordMaintListEl, slumlordMaintScrollEl, Slumlord.RentStagedItems, Slumlord.RentScroll);
         }
 
-        private void SyncHorizontalStagedList(UiElement listEl, List<HudItemEntry> items, int scrollOffset)
+        private void SyncHorizontalStagedList(UiElement listEl, UiElement scrollEl, List<HudItemEntry> items, ScrollState scroll)
         {
             if (listEl == null || listEl.Children.Count == 0)
                 return;
 
-            var clampedScroll = Math.Clamp(scrollOffset, 0, Math.Max(0, items.Count - listEl.Children.Count));
+            listEl.ScrollItemListSlots(scroll, items.Count);
+            scrollEl?.SyncScrollbar(scroll);
             for (var i = 0; i < listEl.Children.Count; i++)
             {
                 var slot = listEl.Children[i];
-                var idx = clampedScroll + i;
+                var idx = listEl.ItemListFirstIndex + i;
                 if (idx < items.Count)
                 {
                     var item = items[idx];
@@ -623,7 +590,7 @@ namespace Mag_ACClient.UI
                             ChessQuitRequested?.Invoke();
                             if (ActiveTab == HudPanelTab.MiniGame)
                                 CloseDockOrRestorePrevious();
-                        });
+                        }, queue: DialogQueueNone);
                 };
 
             if (chessPassBtnEl != null)

@@ -107,18 +107,24 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(dock);
             Assert.IsNotNull(grid);
             Assert.IsNotNull(scroll);
-            Assert.IsNotNull(scroll.ScrollbarStepUp);
-            Assert.IsNotNull(scroll.ScrollbarStepDown);
-            Assert.IsTrue(scroll.ScrollbarLastMaxOffset > 0, "Main backpack should be scrollable across its 102-slot capacity even with 1 item.");
+            Assert.IsNotNull(scroll.ScrollbarTarget);
+            Assert.IsTrue(scroll.ScrollbarTarget.MaxOffset > 0, "Main backpack should be scrollable across its 102-slot capacity even with 1 item.");
 
             var initialSlots = grid.Children.Count;
             dock.ResizeAuthored(dock.AuthoredWidth + 70, dock.AuthoredHeight + 120);
             hud.Layout(1280, 720);
             Assert.IsTrue(grid.Children.Count > initialSlots, $"Expected resized inventory grid to add slots (before={initialSlots}, after={grid.Children.Count}).");
 
-            scroll.ScrollbarStepDown();
+            scroll.ScrollbarTarget.StepBy(1);
             hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
-            Assert.AreEqual(1, scroll.ScrollbarLastOffset);
+            Assert.AreEqual(32, scroll.ScrollbarTarget.Offset);
+            Assert.AreEqual(6, grid.ItemListFirstIndex);
+
+            // A drag can stop between two rows, which adds a cut off row on both ends.
+            scroll.ScrollbarTarget.MoveTo(40);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            Assert.AreEqual(-8, grid.Children[0].AuthoredY);
+            Assert.IsTrue(grid.Children[^1].Bounds.Bottom >= grid.Bounds.Bottom);
         }
 
         [TestMethod]
@@ -258,12 +264,63 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.HasActiveConfirmation);
             // Retail dialog emits textured border/button quads rather than placeholder solid boxes only.
             Assert.IsTrue(drawList.Quads.Exists(q => q.TextureId != 0));
-            Assert.IsTrue(hud.HandleChar('\r'));
+            Assert.IsFalse(hud.HandleChar('\r'), "A message dialog leaves the keys to the game.");
+            hud.RespondToConfirmation(true);
             Assert.IsFalse(hud.HasActiveConfirmation);
         }
 
         [TestMethod]
-        public void VendorDropdown_WideRowUsesThreeSliceInsteadOfTiling()
+        public void Dialogs_KeepTheRetailSizeAndGrowWithTheText()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var frameField = typeof(RetailDialogHost).GetField("frameEl", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            UiRect Open(string text)
+            {
+                var host = new RetailDialogHost();
+                host.ShowConfirm("Confirmation", text, () => { });
+                host.Draw(new UiDrawList(), 1280, 720, MockTexSize, id => UiFont.LoadFromDat(id, MockTexSize), new UiRect(0, 0, 1280, 720));
+                return ((UiElement)frameField.GetValue(host)).Bounds;
+            }
+
+            var small = Open("Are you sure?");
+            Assert.AreEqual(new UiRect(440, 312, 400, 95), small);
+            var tall = Open("One\nTwo\nThree\nFour\nFive");
+            Assert.IsTrue(tall.Height > small.Height, $"{tall.Height}");
+            Assert.AreEqual(400, Open(string.Join('\n', new string('x', 100).ToCharArray())).Height);
+        }
+
+        [TestMethod]
+        public void BookPage_DrawsItsTextAndMovesTheCaretByLines()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.Book.BookId = 0x80000001u;
+            hud.Book.PlayerId = 0x50000001u;
+            hud.Book.Pages.Add(new BookPageEntry { AuthorId = 0x50000001u, Text = "first\nsecond", Loaded = true });
+            hud.Book.EditText = "first\nsecond";
+            hud.ShowPanelsDock = true;
+            hud.SelectTab(HudPanelTab.Book);
+            hud.BuildDrawList(new UiDrawList(), MockTexSize, null, _ => 1u);
+            var page = hud.FindElement(0x10000111u);
+            Assert.AreEqual("first\nsecond", page.Text);
+
+            hud.BookEditFocused = true;
+            hud.HandleChatKey(ChatEditKey.Up);
+            hud.HandleChatKey(ChatEditKey.Home);
+            hud.HandleChar('X');
+            hud.HandleChatKey(ChatEditKey.Down);
+            hud.HandleChatKey(ChatEditKey.End);
+            hud.HandleChar('Y');
+            Assert.AreEqual("Xfirst\nsecondY", hud.Book.EditText);
+        }
+
+        [TestMethod]
+        public void VendorDropdown_RowsAreNotTiled()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
@@ -282,7 +339,7 @@ namespace Mag_ACClient.UI.Tests
             var drawList = new UiDrawList();
             hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);
             var rowSprites = drawList.Quads.FindAll(q => q.TextureId == 0x060012B3u || q.TextureId == 0x060012B4u);
-            Assert.IsTrue(rowSprites.Count >= 3, "Expected dropdown row sprite quads.");
+            Assert.IsTrue(rowSprites.Count >= 1, "Expected dropdown row sprite quads.");
             // No quad should repeat UV > 1.0 (which AddNativeTiled produces).
             Assert.IsTrue(rowSprites.TrueForAll(q => q.Uv.Z <= 1.0001f && q.Uv.W <= 1.0001f));
         }
@@ -434,8 +491,8 @@ namespace Mag_ACClient.UI.Tests
             hud.ChatFocused = true;
             foreach (var ch in "hello")
                 hud.HandleChar(ch);
-            hud.Chat.MoveLeft(extendSelection: true);
-            hud.Chat.MoveLeft(extendSelection: true);
+            hud.Chat.Input.MoveLeft(extendSelection: true);
+            hud.Chat.Input.MoveLeft(extendSelection: true);
 
             var drawList = new UiDrawList();
             hud.BuildDrawList(drawList, MockTexSize, null, _ => 1u);

@@ -68,14 +68,15 @@ namespace Mag_ACClient.UI.Tests
             pregame.BeginDeleteConfirmation(target);
             Assert.IsTrue(pregame.HasActiveModal);
 
-            // Wrong word + Enter must NOT trigger deletion.
+            // A wrong word closes the dialog and deletes nothing.
             foreach (var c in "DEL")
                 pregame.HandleChar(c);
             pregame.HandleChar('\r');
             Assert.IsNull(deleted);
-            Assert.IsTrue(pregame.HasActiveModal);
+            Assert.IsFalse(pregame.HasActiveModal);
 
             // Escape cancels the modal.
+            pregame.BeginDeleteConfirmation(target);
             pregame.HandleChar('\x1B');
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsNull(deleted);
@@ -124,19 +125,19 @@ namespace Mag_ACClient.UI.Tests
             pregame.HandleChar('\x1B');
             Assert.IsTrue(pregame.HasActiveModal);
             Assert.IsFalse(exited);
-            pregame.HandleChar('\x1B'); // Cancel exit
+            DialogAnswers.Answer(pregame, accept: false);
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsFalse(exited);
 
             pregame.HandleChar('\x1B');
-            pregame.HandleChar('\r'); // Confirm Yes
+            DialogAnswers.Answer(pregame, accept: true);
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsTrue(exited);
 
             var dismissed = false;
             pregame.ShowDialog("Character Error", "Server could not delete your character.", () => dismissed = true);
             Assert.IsTrue(pregame.HasActiveModal);
-            pregame.HandleChar('\r');
+            DialogAnswers.Answer(pregame, accept: true);
             Assert.IsFalse(pregame.HasActiveModal);
             Assert.IsTrue(dismissed);
 
@@ -185,9 +186,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNotNull(patchText);
 
             // Retail 0x10000422 base and child 2 both have 15-frame looping MediaType.Animation.
-            Assert.IsNotNull(connectFill.AnimationFrames);
-            Assert.AreEqual(15, connectFill.AnimationFrames.Length);
-            Assert.IsTrue(connectFill.AnimationLoops);
             var frame0 = connectFill.ImageTextureId;
             login.Update(0.5);
             Assert.AreNotEqual(frame0, connectFill.ImageTextureId, "15-frame meter animation must advance across Update(dt).");
@@ -267,12 +265,19 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(deleteBtn.Visible && deleteBtn.Enabled);
             Assert.IsFalse(restoreBtn.Visible);
 
+            // The round Enter button's mask lets the mouse through at its corner.
+            cs.HandleMouseMove(enterBtn.Bounds.X + 5, enterBtn.Bounds.Y + 5);
+            cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual(UiElement.StateNormal, enterBtn.StateId);
+
             // Hover & press Enter button transitions its retail visual state.
-            cs.HandleMouseMove(enterBtn.Bounds.X + 20, enterBtn.Bounds.Y + 20);
+            var enterX = enterBtn.Bounds.X + enterBtn.Bounds.Width / 2;
+            var enterY = enterBtn.Bounds.Y + enterBtn.Bounds.Height / 2;
+            cs.HandleMouseMove(enterX, enterY);
             cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(UiElement.StateHover, enterBtn.StateId);
 
-            cs.HandleMouseDown(enterBtn.Bounds.X + 20, enterBtn.Bounds.Y + 20);
+            cs.HandleMouseDown(enterX, enterY);
             cs.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.AreEqual(UiElement.StatePressed, enterBtn.StateId);
 
@@ -292,7 +297,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(restoreBtn.Visible && restoreBtn.Enabled);
 
             // Clicking Credits opens Credits overlay with Mag-ACClient -> Turbine -> original DAT credits; retail 0x2100003C dialogs render cleanly.
-            cs.HandleMouseDown(creditsBtn.Bounds.X + 10, creditsBtn.Bounds.Y + 10);
+            cs.HandleMouseDown(creditsBtn.Bounds.X + creditsBtn.Bounds.Width / 2, creditsBtn.Bounds.Y + creditsBtn.Bounds.Height / 2);
             cs.HandleMouseUp();
             Assert.IsTrue(cs.IsShowingCredits);
             var credits = cs.CreditsLines;
@@ -358,22 +363,22 @@ namespace Mag_ACClient.UI.Tests
             ClickElement(0x100003F4u);
             Assert.AreEqual(CharGenPage.Summary, cg.CurrentPage);
 
-            // Random on Summary opens confirmation modal; Escape cancels.
+            // Random on Summary opens confirmation modal.
             ClickElement(0x100003CBu);
             Assert.IsTrue(cg.HasActiveModal);
-            cg.HandleChar('\x1B');
+            DialogAnswers.Answer(cg, accept: false);
             Assert.IsFalse(cg.HasActiveModal);
 
-            // FINISH with empty name opens Name Required dialog; Enter dismisses.
+            // FINISH with empty name opens Name Required dialog.
             ClickElement(0x100003C8u);
             Assert.IsTrue(cg.HasActiveModal);
-            cg.HandleChar('\r');
+            DialogAnswers.Answer(cg, accept: true);
             Assert.IsFalse(cg.HasActiveModal);
 
-            // Exit opens exit confirmation dialog; Escape cancels.
+            // Exit opens exit confirmation dialog.
             ClickElement(0x100003CAu);
             Assert.IsTrue(cg.HasActiveModal);
-            cg.HandleChar('\x1B');
+            DialogAnswers.Answer(cg, accept: false);
             Assert.IsFalse(cg.HasActiveModal);
 
             // Help toggles help overlay on click (clicking again dismisses without firing exit).
