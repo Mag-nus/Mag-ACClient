@@ -1,0 +1,13 @@
+# Known retail bugs
+
+Defects found in the retail client itself, and what `Mag-ACClient` does about each one. A bug marked **Fixed** is an approved difference from retail. Deliberate differences that are not about a retail bug are in [INTENDED-DEVIATIONS.md](INTENDED-DEVIATIONS.md).
+
+- **Fixed**: ours behaves correctly, so it differs from retail.
+- **Left alone**: ours behaves as retail does, bug included.
+
+| # | Area | Retail behaviour | Status | Mag-ACClient behaviour |
+|---|------|------------------|--------|------------------------|
+| 1 | **Heritage on the character creation summary** | `gmCGSummaryPage` has names only for Aluvian, Gharu'ndim, Sho and Viamontian. Any other heritage shows `Heritage:` with nothing after it. Read from the 11.4186 code, with no change listed for 11.6096. | Fixed | Shows the name from the dat for every heritage. |
+| 2 | **Interface Sounds volume slider** | The slider does nothing: its value is registered as a preference but never read. Interface sounds follow the Sound Effects slider instead; only the Interface Sounds checkbox works. Read from the 11.4186 code and checked in the 11.6096 executable. | Fixed | The slider sets the volume of interface sounds, separately from Sound Effects. |
+| 3 | **Society channel after Default on the chat options page** | The Default button turns the Society channel off in the main chat window, although it is on at first run. Read from the 11.4186 code. | Fixed | Default keeps the Society channel on, as at first run. |
+| 4 | **Raise by 10 button for Health, Stamina and Mana** | The button is enabled when the character can afford a single point, so it can be pressed without enough experience for 10. Attributes and skills check the cost of 10. Read from the 11.4186 code. | Fixed | The button is enabled only when the cost of 10 is affordable, for vitals too. |
