@@ -606,17 +606,15 @@ namespace Mag_ACClient.UI
         /// <summary>
         /// Retail gmPaperDollUI::UpdateForRace camera framing per heritage group (looking along +Y).
         /// </summary>
-        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage, float zoomOffset = 0f)
+        public static Vector3 GetPaperdollCameraPosition(HeritageGroup heritage)
         {
-            var basePos = heritage switch
+            return heritage switch
             {
                 HeritageGroup.Gearknight or HeritageGroup.Tumerok => new Vector3(0.12f, -3.00f, 0.88f),
                 HeritageGroup.Lugian => new Vector3(0.12f, -3.40f, 1.00f),
                 HeritageGroup.Empyrean or HeritageGroup.Olthoi or HeritageGroup.OlthoiAcid => new Vector3(0.12f, -3.40f, 0.88f),
                 _ => new Vector3(0.12f, -2.40f, 0.88f)
             };
-            var y = Math.Clamp(basePos.Y - zoomOffset, -4.50f, -1.10f);
-            return new Vector3(basePos.X, y, basePos.Z);
         }
 
         private const EquipMask WeaponReadySlotMask = EquipMask.MeleeWeapon | EquipMask.MissileWeapon | EquipMask.Held | EquipMask.TwoHanded;
@@ -807,9 +805,8 @@ namespace Mag_ACClient.UI
         private bool draggingPowerSlider;
         private UiElement pressedAttackButton;
         private AttackHeight pressedAttackHeight;
-        private int draggingPortraitTarget; // 1 = paperdoll, 2 = examine creature
+        private bool draggingExaminePortrait;
         private int portraitDragLastX;
-        private double lastPaperdollClickTime = -10.0;
 
         private UiElement powerBarPanel;
         private UiElement powerBarMeterEl;
@@ -1324,6 +1321,7 @@ namespace Mag_ACClient.UI
         public bool IsBarberViewportActive => Barber.IsOpen && barberViewportEl != null && barberViewportEl.Visible;
         public UiRect BarberViewportRect => IsBarberViewportActive ? barberViewportEl.Bounds : default;
         public Action<HudItemDragPayload> ItemDroppedOnSalvage { get; set; }
+        public Func<uint, bool> SalvageAccepts { get; set; }
         public Action<uint, IReadOnlyList<uint>> SalvageRequested { get; set; }
         public Action SalvageClosed { get; set; }
         public Action HouseTabOpened { get; set; }
@@ -1387,7 +1385,8 @@ namespace Mag_ACClient.UI
         public Action<HudItemEntry> ItemActivated { get; set; }
         public Action<uint> GroundContainerClosed { get; set; }
         public Action<uint> GroundContainerSubPackSelected { get; set; }
-        public Action<int> ShortcutActivated { get; set; }
+        /// <summary>A quick slot was chosen: its item is used, or only selected.</summary>
+        public Action<int, bool> ShortcutActivated { get; set; }
         public Action<int> ShortcutRemoved { get; set; }
         public Action<HudItemDragPayload, uint, int> ItemDroppedOnContainer { get; set; }
         public Action<HudItemDragPayload, HudItemEntry> ItemDroppedOnItem { get; set; }
@@ -1404,7 +1403,6 @@ namespace Mag_ACClient.UI
         public Action<uint> SpellCastRequested { get; set; }
         public Action<uint> SpellRightClicked { get; set; }
         public Action<uint> EndowmentRightClicked { get; set; }
-        public Action<uint, int> SpellDroppedOnShortcut { get; set; }
         public Action EndowmentUseRequested { get; set; }
         public Action<uint> ComponentRowClicked { get; set; }
         public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
@@ -1421,7 +1419,7 @@ namespace Mag_ACClient.UI
         public Action<bool> TradeAcceptToggled { get; set; }
         public Action TradeResetRequested { get; set; }
         public Action TradeCloseRequested { get; set; }
-        public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
+        public Action<HudItemDragPayload> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
         public uint SelectedItemWeenieClassId { get; set; }
         public Action<AttackHeight, bool> AttackButtonChanged { get; set; }
@@ -1474,22 +1472,10 @@ namespace Mag_ACClient.UI
         public bool ShowPaperdollBodySlots { get; set; }
         public bool IsPaperdollViewportActive => ShowPanelsDock && ActiveTab == HudPanelTab.Inventory && !ShowPaperdollBodySlots && paperdollViewportEl != null && paperdollViewportEl.Visible;
         public UiRect PaperdollViewportRect => IsPaperdollViewportActive ? paperdollViewportEl.Bounds : default;
-        public float PaperdollCurrentHeading { get; set; } = PaperdollHeadingDegrees;
-        public float PaperdollZoomOffset { get; set; }
         public bool IsExamineCreatureViewportActive => ShowExaminePanel && CurrentExamine != null && CurrentExamine.EffectiveKind == AppraisalKind.Creature && examineCreatureViewportEl != null && examineCreatureViewportEl.Visible && examineCreatureViewportEl.Bounds.Width > 0;
         public UiRect ExamineCreatureViewportRect => IsExamineCreatureViewportActive ? examineCreatureViewportEl.Bounds : default;
         public float ExamineCurrentHeading { get; set; } = PaperdollHeadingDegrees;
 
-        public void ResetPaperdollCamera()
-        {
-            PaperdollCurrentHeading = PaperdollHeadingDegrees;
-            PaperdollZoomOffset = 0f;
-        }
-
-        public void AdjustPaperdollZoom(int scrollDelta)
-        {
-            PaperdollZoomOffset = Math.Clamp(PaperdollZoomOffset - scrollDelta * 0.15f, -0.9f, 1.0f);
-        }
         public int AetheriaSlotsMask { get; set; }
         public float? TargetItemManaFraction { get; set; }
         public int SelectedItemStackCount { get; private set; }
@@ -3487,9 +3473,7 @@ namespace Mag_ACClient.UI
             if (activeSpellDrag.HasValue)
                 DrawDraggedSpellOverlay(list, fullClip);
             else if (activeItemDrag.HasValue)
-                DrawDraggedItemOverlay(list, overlayFont, fullClip);
-            else if (useTargetState.HasValue)
-                DrawUseTargetCursorOverlay(list, overlayFont, fullClip);
+                DrawDraggedItemOverlay(list, fullClip);
 
             if (HasActiveConfirmation)
                 DrawConfirmationModal(list, getTextureSize, cachedResolveFontDelegate, fullClip);
@@ -3595,7 +3579,7 @@ namespace Mag_ACClient.UI
                 list.AddSolid(dest, new UiColor(58, 48, 96, 225), fullClip);
         }
 
-        private void DrawDraggedItemOverlay(UiDrawList list, UiFont font, UiRect fullClip)
+        private void DrawDraggedItemOverlay(UiDrawList list, UiRect fullClip)
         {
             if (!activeItemDrag.HasValue)
                 return;
@@ -3608,34 +3592,6 @@ namespace Mag_ACClient.UI
                 list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White.WithAlpha(0.92f), fullClip);
             else
                 list.AddSolid(dest, new UiColor(64, 72, 92, 220), fullClip);
-
-            var count = drag.SplitAmount > 0 ? drag.SplitAmount : drag.Item.StackCount;
-            if (count > 1 && font != null)
-                font.EmitText(list, count.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, size, UiColor.White, UiColor.Black, fullClip, oneLine: true);
-        }
-
-        private void DrawUseTargetCursorOverlay(UiDrawList list, UiFont font, UiRect fullClip)
-        {
-            if (!useTargetState.HasValue)
-                return;
-
-            var target = useTargetState.Value;
-            var label = $"Use {target.SourceName} on...";
-            var x = Math.Clamp(lastMouseX + 16, 4, Math.Max(4, viewportWidth - 220));
-            var y = Math.Clamp(lastMouseY + 14, 4, Math.Max(4, viewportHeight - 36));
-            var textW = font != null ? font.Measure(label, 210, oneLine: true).Width : 120;
-            var boxW = Math.Min(230, textW + 34);
-            var box = new UiRect(x, y, boxW, 24);
-            list.AddSolid(box, new UiColor(20, 26, 36, 232), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, box.Width, 1), new UiColor(220, 196, 108, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Bottom - 1, box.Width, 1), new UiColor(220, 196, 108, 255), fullClip);
-            list.AddSolid(new UiRect(box.X, box.Y, 1, box.Height), new UiColor(220, 196, 108, 255), fullClip);
-            list.AddSolid(new UiRect(box.Right - 1, box.Y, 1, box.Height), new UiColor(220, 196, 108, 255), fullClip);
-
-            var iconId = ResolveIcon(target.SourceIcon);
-            if (iconId != 0)
-                list.AddImage(iconId, new UiRect(box.X + 3, box.Y + 3, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, box);
-            font?.EmitText(list, label, box.X + 24, box.Y + 4, box.Width - 28, new UiColor(255, 238, 170, 255), UiColor.Black, box, oneLine: true);
         }
 
         private void DrawScreenNotices(UiDrawList list, UiFont font, UiRect fullClip)
@@ -3872,7 +3828,7 @@ namespace Mag_ACClient.UI
                 targetStackSliderEl.Visible = showSplitter;
                 if (showSplitter && SelectedItemStackCount > 1)
                 {
-                    var frac = (Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) - 1f) / (SelectedItemStackCount - 1f);
+                    var frac = Math.Clamp(SelectedStackSplitAmount, 1, SelectedItemStackCount) / (float)SelectedItemStackCount;
                     var thumb = targetStackSliderEl.FindById(ScrollThumbId);
                     if (thumb != null)
                     {

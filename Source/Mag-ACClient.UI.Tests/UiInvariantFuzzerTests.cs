@@ -387,7 +387,7 @@ namespace Mag_ACClient.UI.Tests
             hud.Vendor.SellRate = 1.15f;
             hud.Vendor.BuyRate = 0.75f;
             hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", UnitValue = 100, StackSize = 1, StockAmount = 5, Icon = new ItemIconSpec(0x06001102u) });
-            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, MaxCount = 10, Icon = new ItemIconSpec(0x06001104u) });
+            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, IsStackable = true, Icon = new ItemIconSpec(0x06001104u) });
             RenderSnapshot(hud);
             CollectTreeInvariants("Vendor:Open", hud.RootElement, findings);
             hud.Vendor.VendorId = 0;

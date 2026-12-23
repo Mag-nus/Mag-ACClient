@@ -41,7 +41,7 @@ namespace Mag_ACClient.UI.Tests
                 capturedTarget = targetId;
             };
 
-            hud.BeginUseTargetMode(oil.ObjectId, oil.Name, oil.Icon);
+            hud.BeginUseTargetMode(oil.ObjectId);
             Assert.IsTrue(hud.IsUseTargetMode);
 
             var grid = hud.FindElement(0x100001C6u);

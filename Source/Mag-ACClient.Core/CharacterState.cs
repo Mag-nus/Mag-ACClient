@@ -703,9 +703,10 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Retail CEnchantmentRegistry::OnCooldown (0x572D10).
+        /// The seconds a cooldown still has to run: 0 if there is none, and infinity for one without an end.
+        /// retail: CEnchantmentRegistry::OnCooldown
         /// </summary>
-        public bool OnCooldown(uint spellId, double nowSeconds)
+        public double CooldownLeft(uint spellId, double nowSeconds)
         {
             var baseId = spellId & 0xFFFFu;
             lock (gate)
@@ -717,13 +718,13 @@ namespace Mag_ACClient.Core
                         continue;
 
                     if (cd.Duration < 0.0)
-                        return true;
+                        return double.PositiveInfinity;
 
-                    var receivedAt = enchantmentReceivedAt.GetValueOrDefault(IdOf(cd));
-                    if (receivedAt + cd.StartTime + cd.Duration > nowSeconds)
-                        return true;
+                    var left = enchantmentReceivedAt.GetValueOrDefault(IdOf(cd)) + cd.StartTime + cd.Duration - nowSeconds;
+                    if (left > 0)
+                        return left;
                 }
-                return false;
+                return 0;
             }
         }
 

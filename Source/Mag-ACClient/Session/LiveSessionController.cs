@@ -101,6 +101,7 @@ namespace Mag_ACClient
         private uint lastQueriedManaTargetId;
         private uint openGroundContainerId;
         private uint activeGroundContainerId;
+        private readonly HashSet<uint> groundContainerPacks = new HashSet<uint>();
         private long lastTradeVersion = -1;
         private long lastTradeAcceptanceClearedVersion;
         private enum PendingSplitTarget
@@ -115,7 +116,6 @@ namespace Mag_ACClient
             uint SourceObjectId,
             uint WeenieClassId,
             int SplitAmount,
-            uint TradeSlot,
             HashSet<uint> ExistingIds,
             double CreatedTime);
 
@@ -218,6 +218,7 @@ namespace Mag_ACClient
             viewerOptions.OnExamineSelected = () => RequestExamine(selectedTargetId);
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
             viewerOptions.OnPickupSelected = () => RequestPickup(selectedTargetId);
+            viewerOptions.OnItemKey = OnItemKey;
             viewerOptions.OnCombatToggle = ToggleCombatMode;
             viewerOptions.OnInterruptAction = InterruptAction;
             viewerOptions.OnClearSelection = TryClearSelectedTarget;
@@ -333,6 +334,8 @@ namespace Mag_ACClient
             };
             client.Combat.AttackTarget = GetAttackTarget;
             client.Combat.Refused += text => EnqueueFeedback(text);
+            client.Inventory.Moving += text => EnqueueFeedback(text, isError: false);
+            client.Inventory.Merging += OnStackMerging;
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch
@@ -1495,7 +1498,8 @@ namespace Mag_ACClient
             else if (!hasPhysicsWorld && player != null && player.Position.IsInWorld && (!playerBodyInitialized || player.TeleportSequence != lastPlayerTeleportSeq))
                 SnapPlayerBody(ctx, player.Position, player.TeleportSequence, player.Physics.Sequences.ForcePosition, grounded: true);
 
-            if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _))
+            // A vendor's goods can be selected, though they are not objects of the world.
+            if (selectedTargetId != 0 && !client.Objects.TryGet(selectedTargetId, out _) && hud?.Vendor.FindStock(selectedTargetId) == null)
                 ClearSelection(willinglyLost: false);
 
             if (selectedTargetId != 0 && inWorldSeconds - lastSelectionRangeCheck >= 1.0)

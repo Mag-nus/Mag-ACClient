@@ -11,6 +11,7 @@ namespace Mag_ACClient.UI
     {
         public uint ObjectId { get; init; }
         public string Name { get; init; } = string.Empty;
+        public string PluralName { get; set; }
         public ItemIconSpec Icon { get; init; }
         public int StackCount { get; set; } = 1;
         public int MaxStackSize { get; init; }
@@ -38,7 +39,6 @@ namespace Mag_ACClient.UI
     {
         public int SlotIndex { get; init; }
         public uint ObjectId { get; init; }
-        public uint SpellId { get; init; }
         public string Name { get; init; } = string.Empty;
         public ItemIconSpec Icon { get; init; }
         public int StackCount { get; init; } = 1;
@@ -93,7 +93,5 @@ namespace Mag_ACClient.UI
 
     public readonly record struct HudUseTargetState(
         uint SourceObjectId,
-        string SourceName,
-        ItemIconSpec SourceIcon,
         HudTargetCursorMode Mode = HudTargetCursorMode.ItemUse);
 }

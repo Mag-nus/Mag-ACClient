@@ -10,6 +10,8 @@ namespace Mag_ACClient.UI
     {
         public uint ObjectId { get; init; }
         public string Name { get; init; } = string.Empty;
+        public string PluralName { get; init; } = string.Empty;
+        public bool IsContainer { get; init; }
         public ItemIconSpec Icon { get; init; }
         public int UnitValue { get; init; }
         public int StockAmount { get; init; } = -1;
@@ -20,6 +22,18 @@ namespace Mag_ACClient.UI
         public bool IsTradeNote => (ItemType & ItemType.PromissoryNote) != 0;
     }
 
+    /// <summary>
+    /// Why a vendor won't take an item. retail: VendorProfile::InqAcceptability
+    /// </summary>
+    public enum VendorAcceptability
+    {
+        Accepted,
+        NotTraded,
+        NoValue,
+        TooCheap,
+        TooValuable
+    }
+
     public sealed class VendorBasketEntry
     {
         public uint ObjectId { get; init; }
@@ -27,7 +41,8 @@ namespace Mag_ACClient.UI
         public ItemIconSpec Icon { get; init; }
         public int UnitValue { get; init; }
         public int Count { get; set; } = 1;
-        public int MaxCount { get; init; } = 1;
+        public bool IsStackable { get; init; }
+        public bool IsContainer { get; init; }
         public bool IsTradeNote { get; init; }
     }
 
@@ -46,6 +61,11 @@ namespace Mag_ACClient.UI
         public uint CurrencyAmount { get; set; }
         public string CurrencyName { get; set; } = string.Empty;
         public int PlayerPyreals { get; set; }
+        // What the last purchase cost in another currency, until the vendor says how much is left. retail: m_last_sale
+        public int LastSale { get; set; }
+        // Room in the main pack, where the retail client looks before it buys.
+        public int FreeItemSlots { get; set; } = int.MaxValue;
+        public int FreeContainerSlots { get; set; } = int.MaxValue;
         public int ActiveTab { get; set; }
         public List<VendorStockItem> StockItems { get; } = new List<VendorStockItem>();
         public List<VendorBasketEntry> BuyBasket { get; } = new List<VendorBasketEntry>();
@@ -99,6 +119,8 @@ namespace Mag_ACClient.UI
             for (var i = 0; i < StockItems.Count; i++)
             {
                 var item = StockItems[i];
+                if (item.StockAmount > 0 && item.StockAmount <= AmountInBuyBasket(item.ObjectId))
+                    continue;
                 if (ActiveCategoryMask == 0 || (((uint)item.ItemType) & ActiveCategoryMask) != 0)
                     result.Add((item, i));
             }
@@ -112,6 +134,23 @@ namespace Mag_ACClient.UI
         }
 
         public bool UsesAlternateCurrency => CurrencyClassId != 0;
+
+        public long AvailableMoney => UsesAlternateCurrency ? (long)CurrencyAmount - LastSale : PlayerPyreals;
+
+        public VendorStockItem FindStock(uint objectId) => StockItems.Find(s => s.ObjectId == objectId);
+
+        public VendorStockItem SelectedStock => SelectedStockIndex >= 0 && SelectedStockIndex < StockItems.Count ? StockItems[SelectedStockIndex] : null;
+
+        public int AmountInBuyBasket(uint objectId) => BuyBasket.Find(b => b.ObjectId == objectId)?.Count ?? 0;
+
+        /// <summary>
+        /// The stack the shop shows of an item: a full one, or what is left of a limited stock. retail: VendorItemsUI::UpdateItemsList
+        /// </summary>
+        public int StockStackSize(VendorStockItem item)
+        {
+            var max = Math.Max(1, item.MaxStackSize);
+            return item.StockAmount > 0 ? Math.Clamp(item.StockAmount - AmountInBuyBasket(item.ObjectId), 1, max) : max;
+        }
 
         /// <summary>
         /// Retail vendor sell price (what the player pays): ceil(rate * unit * count - 0.1), with trade notes fixed at 1.15.
@@ -164,17 +203,20 @@ namespace Mag_ACClient.UI
             return (int)Math.Min(total, int.MaxValue);
         }
 
-        public bool AcceptsItemForSale(ItemType itemType, int unitValue, bool hasMagic)
+        /// <summary>
+        /// Whether the vendor takes an item, and if not, why. retail: VendorProfile::InqAcceptability
+        /// </summary>
+        public VendorAcceptability InqAcceptability(ItemType itemType, int unitValue, bool isRetained)
         {
+            if ((Categories & itemType) == 0 || isRetained)
+                return VendorAcceptability.NotTraded;
             if (unitValue <= 0)
-                return false;
-            if ((Categories & itemType) == 0)
-                return false;
-            if ((MinValue >= 0 && unitValue < MinValue) || (MaxValue >= 0 && unitValue > MaxValue))
-                return false;
-            if (hasMagic && !DealsMagic)
-                return false;
-            return true;
+                return VendorAcceptability.NoValue;
+            if (MaxValue != -1 && unitValue > MaxValue)
+                return (itemType & ItemType.PromissoryNote) != 0 ? VendorAcceptability.Accepted : VendorAcceptability.TooValuable;
+            if (MinValue != -1 && unitValue < MinValue)
+                return VendorAcceptability.TooCheap;
+            return VendorAcceptability.Accepted;
         }
 
         public void Close()
@@ -188,6 +230,7 @@ namespace Mag_ACClient.UI
             BuyItems.Clear();
             SellItems.Clear();
             SelectedStockIndex = -1;
+            LastSale = 0;
             SelectedBuyIndex = -1;
             SelectedSellIndex = -1;
             ActiveCategoryMask = 0;

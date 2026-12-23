@@ -239,7 +239,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void CharacterInfoRankTitlePrefixAndPaperdollZoomRotateAndExamineViewport()
+        public void CharacterInfoStartsWithTheAllegianceRankTitle()
         {
             var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
                 _ => 0,
@@ -257,20 +257,6 @@ namespace Mag_ACClient.UI.Tests
                 allegianceRankTitle: "High Queen",
                 characterName: "Elysa");
             StringAssert.StartsWith(summary, "High Queen Elysa");
-
-            var baseCam = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, 0f);
-            var zoomedIn = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, -0.5f);
-            var zoomedOut = HudController.GetPaperdollCameraPosition(HeritageGroup.Aluvian, 0.5f);
-            Assert.IsTrue(zoomedIn.Y > baseCam.Y, "Negative zoom offset moves camera closer to portrait");
-            Assert.IsTrue(zoomedOut.Y < baseCam.Y, "Positive zoom offset moves camera farther from portrait");
-
-            var hud = new HudController(loadRetailLayouts: false);
-            hud.AdjustPaperdollZoom(2);
-            Assert.IsTrue(hud.PaperdollZoomOffset < 0f);
-            hud.PaperdollCurrentHeading = 90f;
-            hud.ResetPaperdollCamera();
-            Assert.AreEqual(HudController.PaperdollHeadingDegrees, hud.PaperdollCurrentHeading);
-            Assert.AreEqual(0f, hud.PaperdollZoomOffset);
         }
     }
 }

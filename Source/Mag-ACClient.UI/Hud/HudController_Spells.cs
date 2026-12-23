@@ -655,12 +655,9 @@ namespace Mag_ACClient.UI
 
         private void ResolveSpellDrop(HudSpellDragPayload payload, int x, int y)
         {
-            // 1. Dropped onto a toolbar shortcut slot 1..9.
+            // 1. retail: the toolbar takes items only.
             if (TryFindItemSlotAt(x, y, out var shortcutHit) && shortcutHit.Source == HudItemDragSource.ToolbarShortcut)
-            {
-                SpellDroppedOnShortcut?.Invoke(payload.SpellId, shortcutHit.SlotIndex);
                 return;
-            }
 
             // 2. Dropped onto the SpellcastingPanel (<COMB> -> 0x10000061): tab button, spell slot, or background.
             if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible && combPanel.Bounds.Contains(x, y))

@@ -18,7 +18,7 @@ namespace Mag_ACClient.Core
 
         internal static EquipResult From(InventoryResult result)
         {
-            return new EquipResult(result.Outcome, result.Error, null);
+            return new EquipResult(result.Outcome, result.Error, result.Message);
         }
     }
 }

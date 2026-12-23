@@ -251,7 +251,7 @@ namespace Mag_ACClient.UI
                         if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                         {
                             BlurTextInputs();
-                            Vendor.SelectedStockIndex = idx;
+                            SelectVendorStock(idx);
                             if (idx >= 0 && idx < Vendor.StockItems.Count)
                             {
                                 var stockId = Vendor.StockItems[idx].ObjectId;
@@ -480,7 +480,7 @@ namespace Mag_ACClient.UI
             if (IsExamineCreatureViewportActive && ExamineCreatureViewportRect.Contains(x, y))
             {
                 BlurTextInputs();
-                draggingPortraitTarget = 2;
+                draggingExaminePortrait = true;
                 portraitDragLastX = x;
                 return true;
             }
@@ -490,24 +490,11 @@ namespace Mag_ACClient.UI
                 BlurTextInputs();
                 if (TryPickPaperdollModelItem(x, y, out var modelItem, out var modelMask))
                 {
+                    // retail: gmPaperDollUI::ListenToElementMessage, in target mode the whole doll is the player
                     if (IsUseTargetMode)
-                    {
-                        DispatchUseTargetSelection(modelItem.ObjectId);
-                        return true;
-                    }
-
-                    pendingItemDrag = new PendingItemDrag(new HudItemDragPayload(modelItem, HudItemDragSource.Paperdoll, 0, -1, modelMask, 0), x, y);
-                    return true;
-                }
-
-                var isDouble = hudElapsedSeconds - lastPaperdollClickTime <= 0.4;
-                lastPaperdollClickTime = isDouble ? -10.0 : hudElapsedSeconds;
-                if (isDouble)
-                    ResetPaperdollCamera();
-                else
-                {
-                    draggingPortraitTarget = 1;
-                    portraitDragLastX = x;
+                        DispatchUseTargetSelection(MainPackId);
+                    else
+                        pendingItemDrag = new PendingItemDrag(new HudItemDragPayload(modelItem, HudItemDragSource.Paperdoll, 0, -1, modelMask, 0), x, y);
                 }
                 return true;
             }
@@ -538,8 +525,14 @@ namespace Mag_ACClient.UI
 
                 if (slotHit.Source == HudItemDragSource.GroundSubPack && slotHit.SlotIndex == -1 && GroundContainer.RootContainerId != 0)
                 {
-                    // Ground container root icon clicked: switch view back to root container.
-                    GroundContainerSubPackSelected?.Invoke(GroundContainer.RootContainerId);
+                    var rootId = GroundContainer.RootContainerId;
+                    // retail: UIElement_ItemList::ListenToElementMessage, a double-click uses the container, which closes it
+                    if (lastItemClickObjectId == rootId && hudElapsedSeconds - lastItemClickTime <= 0.35)
+                        CloseGroundContainer(notify: true);
+                    else
+                        GroundContainerSubPackSelected?.Invoke(rootId);
+                    lastItemClickObjectId = rootId;
+                    lastItemClickTime = hudElapsedSeconds;
                     return true;
                 }
 
@@ -550,8 +543,6 @@ namespace Mag_ACClient.UI
                     {
                         if (slotHit.Item.ObjectId == selectedItemObjectId && SelectedItemStackCount >= 2 && SelectedStackSplitAmount >= 1 && SelectedStackSplitAmount < slotHit.Item.StackCount)
                             split = SelectedStackSplitAmount;
-                        else if (ShiftHeld)
-                            split = Math.Max(1, slotHit.Item.StackCount / 2);
                     }
                     var payload = new HudItemDragPayload(
                         slotHit.Item,
@@ -762,7 +753,10 @@ namespace Mag_ACClient.UI
                         continue;
                     var itemIdx = Salvage.ScrollOffset + i;
                     if (itemIdx >= 0 && itemIdx < Salvage.Items.Count)
-                        Salvage.RemoveItem(Salvage.Items[itemIdx].ObjectId);
+                    {
+                        SelectHudItem(Salvage.Items[itemIdx]);
+                        ItemRightClicked?.Invoke(Salvage.Items[itemIdx]);
+                    }
                     return true;
                 }
             }
@@ -899,7 +893,7 @@ namespace Mag_ACClient.UI
             draggingStackSlider = false;
             draggingPowerSlider = false;
             draggingBarberShade = false;
-            draggingPortraitTarget = 0;
+            draggingExaminePortrait = false;
             draggingHudScrollbar = null;
             hudRepeatAction = null;
             hudRepeatElement = null;
@@ -1094,14 +1088,11 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (draggingPortraitTarget != 0)
+            if (draggingExaminePortrait)
             {
                 var dx = x - portraitDragLastX;
                 portraitDragLastX = x;
-                if (draggingPortraitTarget == 1)
-                    PaperdollCurrentHeading = (PaperdollCurrentHeading + dx * 1.25f + 360f) % 360f;
-                else if (draggingPortraitTarget == 2)
-                    ExamineCurrentHeading = (ExamineCurrentHeading + dx * 1.25f + 360f) % 360f;
+                ExamineCurrentHeading = (ExamineCurrentHeading + dx * 1.25f + 360f) % 360f;
                 return;
             }
 
@@ -1240,12 +1231,6 @@ namespace Mag_ACClient.UI
                     activeDropdown.ScrollOffset = Math.Clamp(activeDropdown.ScrollOffset - delta, 0, maxScroll);
                     return true;
                 }
-            }
-
-            if (IsPaperdollViewportActive && PaperdollViewportRect.Contains(x, y))
-            {
-                AdjustPaperdollZoom(delta);
-                return true;
             }
 
             var hit = root.HitTest(x, y);

@@ -276,6 +276,16 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// Counts an action sent elsewhere that the server ends with the same answer as a use.
+        /// retail: ClientUISystem::IncrementBusyCount
+        /// </summary>
+        internal void ExpectDone()
+        {
+            lock (gate)
+                pending.Add(new TaskCompletionSource<UseResult>(async));
+        }
+
+        /// <summary>
         /// Takes the server's answers.
         /// </summary>
         internal void Process(ArrivedMessage message)

@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Text;
 
 using ACE.Entity;
 using ACE.Entity.Enum;
@@ -108,7 +109,55 @@ namespace Mag_ACClient.Core
         /// </summary>
         public uint Value { get; private set; }
 
-        public string Name => Weenie.Name;
+        public string Name => NameOf(Weenie, 1);
+
+        /// <summary>
+        /// The name, plural when the stack holds more than one. retail: NAME_APPROPRIATE
+        /// </summary>
+        public string AppropriateName => NameOf(Weenie, StackSize);
+
+        /// <summary>
+        /// The name of more than one. retail: NAME_PLURAL
+        /// </summary>
+        public string PluralName => NameOf(Weenie, 2);
+
+        /// <summary>
+        /// What the retail client calls a thing: its material in front, and its plural for a count above one.
+        /// retail: ACCWeenieObject::GetObjectName
+        /// </summary>
+        public static string NameOf(WeenieDescription weenie, uint count)
+        {
+            var name = weenie.Name ?? string.Empty;
+            if (count > 1)
+            {
+                if (!string.IsNullOrEmpty(weenie.PluralName))
+                    name = weenie.PluralName;
+                else if (name.Length > 0)
+                    name += name[^1] == 's' ? "es" : "s";
+            }
+
+            if (weenie.Material is not MaterialType material || material == MaterialType.Unknown)
+                return name;
+
+            var materialName = MaterialName(material);
+            return $"{materialName} {name.Replace(materialName, string.Empty, StringComparison.Ordinal).Trim()}";
+        }
+
+        /// <summary>
+        /// A material as the client's text has it, such as "Green Garnet".
+        /// </summary>
+        public static string MaterialName(MaterialType material)
+        {
+            var raw = material.ToString();
+            var name = new StringBuilder(raw.Length + 2);
+            for (var i = 0; i < raw.Length; i++)
+            {
+                if (i > 0 && char.IsUpper(raw[i]) && !char.IsUpper(raw[i - 1]))
+                    name.Append(' ');
+                name.Append(raw[i]);
+            }
+            return name.ToString();
+        }
 
         // The last sequence applied to each of the values that have one, or null before the first.
         internal byte? ContainerSequence { get; private set; }

@@ -110,12 +110,15 @@ namespace Mag_ACClient.UI
                     toolbarShortcuts[entry.SlotIndex] = entry;
         }
 
-        public void ActivateShortcut(int slotIndex)
+        public void ActivateShortcut(int slotIndex, bool use = true)
         {
             if (slotIndex < 0 || slotIndex >= toolbarShortcuts.Length)
                 return;
             if (toolbarShortcuts[slotIndex] != null)
-                ShortcutActivated?.Invoke(slotIndex);
+                ShortcutActivated?.Invoke(slotIndex, use);
+            else
+                // retail: gmToolbarUI::UseShortcut ends the target mode on an empty slot too
+                CancelUseTargetMode();
         }
 
         public void SetSelectedItemDetails(uint objectId, int stackCount, float? manaFraction = null, bool updateManaFraction = true)
@@ -158,11 +161,16 @@ namespace Mag_ACClient.UI
                 splitAmount > 0 ? splitAmount : item.StackCount);
         }
 
-        public void BeginUseTargetMode(uint sourceObjectId, string sourceName, ItemIconSpec sourceIcon)
+        /// <summary>
+        /// Which of the ten cooldown overlays an item shows, or 0.
+        /// </summary>
+        public Func<uint, int> ItemCooldownPhase { get; set; }
+
+        public void BeginUseTargetMode(uint sourceObjectId)
         {
             pendingItemDrag = null;
             activeItemDrag = null;
-            useTargetState = new HudUseTargetState(sourceObjectId, sourceName ?? "Item", sourceIcon, HudTargetCursorMode.ItemUse);
+            useTargetState = new HudUseTargetState(sourceObjectId);
         }
 
         public void BeginActionTargetMode(HudTargetCursorMode mode)
@@ -171,8 +179,7 @@ namespace Mag_ACClient.UI
                 return;
             pendingItemDrag = null;
             activeItemDrag = null;
-            var label = mode == HudTargetCursorMode.ExamineObject ? "Examine" : "Use";
-            useTargetState = new HudUseTargetState(0, label, default, mode);
+            useTargetState = new HudUseTargetState(0, mode);
         }
 
         internal void DispatchUseTargetSelection(uint targetObjectId)
@@ -322,6 +329,16 @@ namespace Mag_ACClient.UI
             paperdollClickMapHeight = tex.Height;
         }
 
+        private HudItemEntry PlayerEntry() => MainPackId != 0
+            ? new HudItemEntry
+            {
+                ObjectId = MainPackId,
+                Name = string.IsNullOrEmpty(CharacterName) ? "Backpack" : CharacterName,
+                Icon = new ItemIconSpec(0, IsPlayer: true),
+                IsContainer = true
+            }
+            : null;
+
         /// <summary>
         /// Retail gmPaperDollUI::GetPaperDollItemUnderMouse (0x4A4920): samples the clickmap texture (0x25000000 cat 7 key 0x1000000C)
         /// and resolves the outermost worn item covering that body region.
@@ -353,7 +370,8 @@ namespace Mag_ACClient.UI
             if (coverageMask == EquipMask.None)
                 return false;
 
-            item = FindUpperEquippedForCoverage(coverageMask);
+            // retail: gmPaperDollUI::GetUpperInvObj gives the player where nothing is worn
+            item = FindUpperEquippedForCoverage(coverageMask) ?? PlayerEntry();
             return item != null;
         }
 
@@ -462,7 +480,7 @@ namespace Mag_ACClient.UI
             {
                 var mainSlot = invTopContainerEl.Children[0];
                 var mainPackIcon = ResolveIcon(new ItemIconSpec(0, IsPlayer: true));
-                var dragAccept = ReferenceEquals(mainSlot, dragHoverEl) ? UiElement.DragAcceptStateIntoContainer : 0u;
+                var dragAccept = ReferenceEquals(mainSlot, dragHoverEl) ? PackDragState(inventoryItems.Count, MainPackCapacity) : 0u;
                 UiElement.SetItemSlotContent(
                     mainSlot,
                     mainPackIcon,
@@ -483,7 +501,7 @@ namespace Mag_ACClient.UI
                     {
                         var pack = sidePacks[i];
                         var isOpen = pack.ObjectId == ActiveInventoryContainerId;
-                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && pack.ObjectId != draggedId ? UiElement.DragAcceptStateIntoContainer : 0u;
+                        var dragAccept = ReferenceEquals(slot, dragHoverEl) && pack.ObjectId != draggedId ? PackDragState(pack.ItemCount, pack.ItemsCapacity) : 0u;
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(pack.Icon),
@@ -499,8 +517,8 @@ namespace Mag_ACClient.UI
                     else
                     {
                         UiElement.ResetItemSlotEmpty(slot);
-                        if (ReferenceEquals(slot, dragHoverEl) && activeItemDrag.HasValue && activeItemDrag.Value.Item.IsContainer)
-                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                        if (ReferenceEquals(slot, dragHoverEl) && activeItemDrag.HasValue)
+                            ShowEmptySlotDragAccept(slot, activeItemDrag.Value.Item.IsContainer ? UiElement.DragAcceptStateAccept : UiElement.DragAcceptStateRefuse);
                     }
                 }
             }
@@ -524,27 +542,27 @@ namespace Mag_ACClient.UI
                     {
                         var item = activeItems[itemIdx];
                         var dragAccept = ReferenceEquals(slot, dragHoverEl) && item.ObjectId != draggedId
-                            ? (item.IsContainer ? UiElement.DragAcceptStateIntoContainer : UiElement.DragAcceptStateAccept)
+                            ? GridDragState(item.IsContainer ? UiElement.DragAcceptStateIntoContainer : UiElement.DragAcceptStateAccept)
                             : 0u;
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
                             selected: item.Selected,
                             openContainer: false,
-                            stackCount: item.StackCount,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
                             ghosted: item.ObjectId == draggedId || IsItemStagedInVendorOrTrade(item.ObjectId),
                             shortcutNumeral: FindShortcutNumeralForItem(item.ObjectId),
                             dragAcceptState: dragAccept,
                             tooltip: FormatItemTooltip(item),
+                            cooldownPhase: CooldownPhaseOf(item.ObjectId),
                             useAltNumeral: magicAltNumeral);
                     }
                     else
                     {
                         UiElement.ResetItemSlotEmpty(slot);
                         if (ReferenceEquals(slot, dragHoverEl))
-                            ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
+                            ShowEmptySlotDragAccept(slot, GridDragState(UiElement.DragAcceptStateAccept));
                     }
                 }
             }
@@ -563,12 +581,12 @@ namespace Mag_ACClient.UI
                         slot,
                         ResolveIcon(worn.Icon),
                         selected: worn.Selected,
-                        stackCount: worn.StackCount,
                         structureFraction: worn.StructureFraction,
                         ghosted: worn.ObjectId == draggedId || IsItemStagedInVendorOrTrade(worn.ObjectId),
                         shortcutNumeral: FindShortcutNumeralForItem(worn.ObjectId),
                         dragAcceptState: dragAccept,
                         tooltip: FormatItemTooltip(worn),
+                        cooldownPhase: CooldownPhaseOf(worn.ObjectId),
                         useAltNumeral: magicAltNumeral);
                 }
                 else
@@ -747,12 +765,12 @@ namespace Mag_ACClient.UI
                             slot,
                             ResolveIcon(item.Icon),
                             selected: item.Selected,
-                            stackCount: item.StackCount,
                             capacityFraction: item.CapacityFraction,
                             structureFraction: item.StructureFraction,
                             ghosted: item.ObjectId == draggedId,
                             dragAcceptState: dragAccept,
-                            tooltip: FormatItemTooltip(item));
+                            tooltip: FormatItemTooltip(item),
+                            cooldownPhase: CooldownPhaseOf(item.ObjectId));
                     }
                     else
                     {
@@ -793,11 +811,11 @@ namespace Mag_ACClient.UI
                     UiElement.SetItemSlotContent(
                         slot,
                         ResolveIcon(entry.Icon),
-                        stackCount: entry.StackCount,
                         ghosted: activeItemDrag.HasValue && activeItemDrag.Value.Source == HudItemDragSource.ToolbarShortcut && activeItemDrag.Value.SourceSlotIndex == i && entry.ObjectId == draggedId,
                         shortcutNumeral: i + 1,
                         dragAcceptState: dragAccept,
-                        tooltip: $"{i + 1}: {entry.Name}",
+                        tooltip: entry.StackCount > 1 ? $"{entry.StackCount} {entry.Name}" : entry.Name,
+                        cooldownPhase: CooldownPhaseOf(entry.ObjectId),
                         useAltNumeral: CurrentCombatMode == CombatMode.Magic);
                 }
                 else
@@ -807,6 +825,28 @@ namespace Mag_ACClient.UI
                         ShowEmptySlotDragAccept(slot, UiElement.DragAcceptStateAccept);
                 }
             }
+        }
+
+        private const int MainPackCapacity = 102;
+
+        // A container over an item list is refused.
+        private uint GridDragState(uint accept)
+        {
+            return activeItemDrag?.Item.IsContainer == true ? UiElement.DragAcceptStateRefuse : accept;
+        }
+
+        // Over a pack: a container reorders the packs, and an item needs a free slot in that one.
+        private uint PackDragState(int count, int capacity)
+        {
+            if (activeItemDrag?.Item.IsContainer == true)
+                return UiElement.DragAcceptStateAccept;
+
+            return capacity > 0 && count >= capacity ? UiElement.DragAcceptStateRefuse : UiElement.DragAcceptStateIntoContainer;
+        }
+
+        private int CooldownPhaseOf(uint objectId)
+        {
+            return ItemCooldownPhase?.Invoke(objectId) ?? 0;
         }
 
         private static void ShowEmptySlotDragAccept(UiElement slot, uint state)
@@ -825,7 +865,7 @@ namespace Mag_ACClient.UI
         {
             if (item == null)
                 return null;
-            return item.StackCount > 1 ? $"{item.Name} ({item.StackCount})" : item.Name;
+            return item.StackCount > 1 ? $"{item.StackCount} {item.PluralName ?? item.Name}" : item.Name;
         }
 
         private HudItemEntry FindEquippedForSlot(EquipMask slotMask)
@@ -842,7 +882,7 @@ namespace Mag_ACClient.UI
                 return;
 
             var frac = Math.Clamp((x - targetStackSliderEl.Bounds.X) / (float)targetStackSliderEl.Bounds.Width, 0f, 1f);
-            SelectedStackSplitAmount = Math.Clamp(1 + (int)MathF.Round(frac * (SelectedItemStackCount - 1)), 1, SelectedItemStackCount);
+            SelectedStackSplitAmount = Math.Min(1 + (int)(frac * SelectedItemStackCount), SelectedItemStackCount);
         }
 
         private void SelectHudItem(HudItemEntry selected)
@@ -872,8 +912,18 @@ namespace Mag_ACClient.UI
             if (item == null)
                 return;
 
-            if (clicked.Source == HudItemDragSource.VendorSell || clicked.Source == HudItemDragSource.Salvage)
+            if (clicked.Source == HudItemDragSource.VendorSell)
                 return;
+
+            if (clicked.Source == HudItemDragSource.Salvage)
+            {
+                // retail: gmSalvageUI::ListenToElementMessage, a double-click takes the item off the list
+                if (lastItemClickObjectId == item.ObjectId && hudElapsedSeconds - lastItemClickTime <= 0.35)
+                    Salvage.RemoveItem(item.ObjectId);
+                lastItemClickObjectId = item.ObjectId;
+                lastItemClickTime = hudElapsedSeconds;
+                return;
+            }
 
             if (clicked.Source == HudItemDragSource.ToolbarShortcut)
             {
@@ -883,7 +933,7 @@ namespace Mag_ACClient.UI
                 lastItemClickObjectId = item.ObjectId;
                 lastItemClickTime = isDoubleShortcut ? -10.0 : hudElapsedSeconds;
                 if (item.SpellId != 0 || isDoubleShortcut)
-                    ShortcutActivated?.Invoke(clicked.SourceSlotIndex);
+                    ShortcutActivated?.Invoke(clicked.SourceSlotIndex, true);
                 else
                 {
                     SelectHudItem(item);
@@ -908,7 +958,8 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            var isDouble = hudElapsedSeconds - lastItemClickTime <= 0.35 && lastItemClickObjectId == item.ObjectId;
+            var onDollModel = clicked.Source == HudItemDragSource.Paperdoll && clicked.SourceSlotIndex == -1;
+            var isDouble = !onDollModel && hudElapsedSeconds - lastItemClickTime <= 0.35 && lastItemClickObjectId == item.ObjectId;
             lastItemClickTime = isDouble ? -10.0 : hudElapsedSeconds;
             lastItemClickObjectId = item.ObjectId;
 
@@ -917,6 +968,11 @@ namespace Mag_ACClient.UI
                 ItemActivated?.Invoke(item);
             else
                 InventoryItemClicked?.Invoke(item);
+        }
+
+        private void ShowTransientNotice(string text)
+        {
+            AddChatMessage(text, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
         }
 
         private void ResolveItemDrop(HudItemDragPayload payload, int x, int y)
@@ -963,12 +1019,15 @@ namespace Mag_ACClient.UI
                         return;
 
                     case HudItemDragSource.SidePack:
+                        // A place of -1 is a container's own icon, which also takes the item onto a stack it holds.
                         if (target.SlotIndex == -1)
-                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, 0);
+                            ItemDroppedOnContainer?.Invoke(payload, MainPackId, -1);
                         else if (payload.Item.IsContainer)
                             ItemDroppedOnContainer?.Invoke(payload, MainPackId, Math.Max(0, target.SlotIndex));
-                        else if (target.Item != null && target.Item.ObjectId != payload.Item.ObjectId)
-                            ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, 0);
+                        else if (target.Item == null)
+                            ShowTransientNotice("Cannot place item in container list");
+                        else if (target.Item.ObjectId != payload.Item.ObjectId)
+                            ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, -1);
                         return;
 
                     case HudItemDragSource.GroundSubPack:
@@ -976,17 +1035,20 @@ namespace Mag_ACClient.UI
                             ? GroundContainer.RootContainerId
                             : target.Item != null ? target.Item.ObjectId : GroundContainer.RootContainerId;
                         if (groundDest != 0)
-                            ItemDroppedOnContainer?.Invoke(payload, groundDest, 0);
+                            ItemDroppedOnContainer?.Invoke(payload, groundDest, -1);
                         return;
 
                     case HudItemDragSource.InventoryGrid:
                     case HudItemDragSource.GroundContainer:
                         if (payload.Item.IsContainer)
+                        {
+                            ShowTransientNotice("Cannot place container in item list");
                             return;
+                        }
                         if (target.Item != null && target.Item.ObjectId != payload.Item.ObjectId)
                         {
                             if (target.Item.IsContainer)
-                                ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, 0);
+                                ItemDroppedOnContainer?.Invoke(payload, target.Item.ObjectId, -1);
                             else
                                 ItemDroppedOnItem?.Invoke(payload, target.Item);
                         }
@@ -1004,7 +1066,7 @@ namespace Mag_ACClient.UI
                 && toolbarTabButtons.TryGetValue(HudPanelTab.Inventory, out var invBtn)
                 && invBtn != null && invBtn.Visible && invBtn.Bounds.Contains(x, y) && MainPackId != 0)
             {
-                ItemDroppedOnContainer?.Invoke(payload, MainPackId, 0);
+                ItemDroppedOnContainer?.Invoke(payload, MainPackId, -1);
                 return;
             }
 
@@ -1019,7 +1081,7 @@ namespace Mag_ACClient.UI
 
             if (Trade.Visible && tradeSelfListEl != null && tradeSelfListEl.Bounds.Contains(x, y))
             {
-                ItemDroppedOnTrade?.Invoke(payload, Trade.SelfItems.Count);
+                ItemDroppedOnTrade?.Invoke(payload);
                 return;
             }
 
@@ -1063,7 +1125,7 @@ namespace Mag_ACClient.UI
 
                     var sc = toolbarShortcuts[i];
                     var item = sc != null
-                        ? new HudItemEntry { ObjectId = sc.ObjectId, SpellId = sc.SpellId, Name = sc.Name, Icon = sc.Icon, StackCount = sc.StackCount }
+                        ? new HudItemEntry { ObjectId = sc.ObjectId, Name = sc.Name, Icon = sc.Icon, StackCount = sc.StackCount }
                         : null;
                     hit = new ItemSlotHit(HudItemDragSource.ToolbarShortcut, slot, item, 0, i, EquipMask.None);
                     return true;
@@ -1112,16 +1174,7 @@ namespace Mag_ACClient.UI
             {
                 if (invTopContainerEl != null && invTopContainerEl.Visible && invTopContainerEl.Children.Count > 0 && invTopContainerEl.Children[0].Bounds.Contains(x, y))
                 {
-                    var mainPackEntry = MainPackId != 0
-                        ? new HudItemEntry
-                        {
-                            ObjectId = MainPackId,
-                            Name = string.IsNullOrEmpty(CharacterName) ? "Backpack" : CharacterName,
-                            Icon = new ItemIconSpec(0, IsPlayer: true),
-                            IsContainer = true
-                        }
-                        : null;
-                    hit = new ItemSlotHit(HudItemDragSource.SidePack, invTopContainerEl.Children[0], mainPackEntry, MainPackId, -1, EquipMask.None);
+                    hit = new ItemSlotHit(HudItemDragSource.SidePack, invTopContainerEl.Children[0], PlayerEntry(), MainPackId, -1, EquipMask.None);
                     return true;
                 }
 

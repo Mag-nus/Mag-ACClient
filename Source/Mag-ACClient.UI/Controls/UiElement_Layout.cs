@@ -134,7 +134,8 @@ namespace Mag_ACClient.UI
             int shortcutNumeral = 0,
             uint dragAcceptState = 0,
             string tooltip = null,
-            bool useAltNumeral = false)
+            bool useAltNumeral = false,
+            int cooldownPhase = 0)
         {
             slot.isItemSlotEmpty = false;
             var icon = slot.FindById(ItemSlotIconChildId);
@@ -157,15 +158,22 @@ namespace Mag_ACClient.UI
             if (ghost != null)
                 ghost.Visible = ghosted;
 
-            var countText = stackCount > 1 ? stackCount.ToString() : string.Empty;
-            var textEl = slot.FindById(ItemSlotTextId);
-            if (textEl != null)
+            // retail: UIElement_UIItem::UpdateQuantityDisplay, which only the vendor's lists give a number.
+            var quantity = slot.FindById(ItemSlotQuantityId);
+            if (quantity != null)
             {
-                textEl.Text = countText;
-                textEl.Visible = stackCount > 1;
+                quantity.Text = stackCount > 1 ? stackCount.ToString() : string.Empty;
+                quantity.Visible = stackCount > 1;
             }
-            HideChild(slot, ItemSlotQuantityId);
             HideItemSlotOverlays(slot);
+
+            // retail: UIElement_UIItem::UpdateCooldownDisplay
+            if (cooldownPhase > 0 && cooldownPhase <= ItemSlotCooldownLastId - ItemSlotCooldownFirstId + 1)
+            {
+                var overlay = slot.FindById(ItemSlotCooldownFirstId + (uint)cooldownPhase - 1);
+                if (overlay != null)
+                    overlay.Visible = true;
+            }
 
             var numeral = slot.FindById(ItemSlotNumeralId);
             if (numeral != null)

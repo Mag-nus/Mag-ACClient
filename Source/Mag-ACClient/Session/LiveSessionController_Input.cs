@@ -151,18 +151,7 @@ namespace Mag_ACClient
             {
                 var targetState = hud.UseTarget.Value;
                 hud.CancelUseTargetMode();
-                switch (targetState.Mode)
-                {
-                    case HudTargetCursorMode.UseObject:
-                        RequestUse(pickedId);
-                        break;
-                    case HudTargetCursorMode.ExamineObject:
-                        RequestExamine(pickedId);
-                        break;
-                    default:
-                        RequestUseWithTarget(targetState.SourceObjectId, pickedId);
-                        break;
-                }
+                ExecuteTargetMode(targetState, pickedId);
                 return;
             }
 
@@ -174,6 +163,23 @@ namespace Mag_ACClient
                 RequestUse(pickedId);
             else if (kind == WorldClickKind.RightExamine)
                 RequestExamine(pickedId);
+        }
+
+        // retail: ClientUISystem::ExecuteTargetModeForItem
+        private void ExecuteTargetMode(HudUseTargetState target, uint objectId)
+        {
+            switch (target.Mode)
+            {
+                case HudTargetCursorMode.UseObject:
+                    RequestUse(objectId);
+                    break;
+                case HudTargetCursorMode.ExamineObject:
+                    RequestExamine(objectId);
+                    break;
+                default:
+                    RequestUseWithTarget(target.SourceObjectId, objectId);
+                    break;
+            }
         }
 
         private void OnWorldHover(Vector3 rayOrigin, Vector3 rayDir)
@@ -227,7 +233,7 @@ namespace Mag_ACClient
                 CombatMode.Magic => CursorCombatCategory.Magic,
                 _ => CursorCombatCategory.Peace
             };
-            var state = CursorResolver.ResolveState(hasHover, client.Combat.HasAttackCommenced || client.ItemUse.IsBusy, targetMode, compatible, combatCategory);
+            var state = CursorResolver.ResolveState(hasHover, client.Combat.IsAttackInProgress || client.ItemUse.IsBusy, targetMode, compatible, combatCategory);
             ctx.SetCursor(state.TextureId, state.HotspotX, state.HotspotY);
         }
 
@@ -343,7 +349,7 @@ namespace Mag_ACClient
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = objectId;
             lastSelectionRangeCheck = inWorldSeconds;
-            hud.TargetName = known.Name ?? $"Object 0x{objectId:X8}";
+            hud.TargetName = SelectionName(known);
             hud.SelectedItemWeenieClassId = known.Weenie.ClassId;
             hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
             if (targetChanged && hud.ShowExaminePanel)

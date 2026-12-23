@@ -8,7 +8,6 @@ Known or suspected differences from the retail client that are not settled: they
 
 | # | Area | Retail behaviour | Mag-ACClient behaviour | What is left |
 |---|------|------------------|------------------------|--------------|
-| 1 | **Items during an attack** | Refuses to use or move items only from the server's word that a blow begins (`ACCWeenieObject::attackInProgress`) until it is done. | Refuses from the moment the attack is sent, so also during the approach (`Combat.IsAttackInProgress`). | **Fix**, with the item work. Scripts and mods use the same property, so check them too. |
 | 2 | **Windows open when the character dies** | The handler for the victim's message only prints its text. | Also closes the vendor, trade, salvage, barber, slumlord and ground container windows, and drops the attack. | **Study** whether retail closes them somewhere else. |
 | 3 | **Server failure messages** | `ClientCommunicationSystem::HandleFailureEvent` has a fixed text for each code, and prints nothing for the codes it doesn't list. | Many codes print a text made from the enum's name, also where retail is silent. | **Fix**: copy the whole table. |
 | 4 | **Alt + turn key sidesteps** | Alt+A, Alt+D, Alt+Left and Alt+Right are default key bindings and can be changed. | Alt is fixed in code for whatever keys turn the character, and isn't shown on the keyboard page. | **Fix**: add the bindings, then remove the fixed key. |
@@ -20,4 +19,4 @@ Known or suspected differences from the retail client that are not settled: they
 | 10 | **Mouse turning in first person** | The code turns the other way round from third person. | Ported as read. | **Study** in the running retail client. |
 | 11 | **Cycling fellows** | Walks the fellowship itself, so a fellow out of sight can be selected, in the order of its hash table. | Skips fellows the client has no object for. | **Study**: the selection can't yet hold an unknown object. |
 | 12 | **Double click in the windows** | Not compared. The world view asks Windows for the time and area. | The inventory and spell lists use 0.35 s. | **Study**. |
-| 13 | **Keys for toolbar and item actions** | `0` makes a shortcut, Alt+1 to Alt+9 use quick slots 10 to 18, and there are actions to give, drop, move to the main pack and select a quick slot. | Not there. | **Fix**, with the item work. |
+| 13 | **Pending moves** | A move the server has not answered shows a placeholder in the target slot, and a second one into it says "Already attempting to place %s here". | No placeholder and no text. | **Fix**. |

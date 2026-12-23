@@ -99,24 +99,24 @@ namespace Mag_ACClient.Core.Tests
 
             await WaitForAsync(() => client.Objects.Contains(OffhandSword));
 
-            // 1. Paired rings: first goes to FingerWearLeft (0x40000), second to FingerWearRight (0x80000), third declines.
+            // 1. Paired rings: first goes to FingerWearRight (0x80000), second to FingerWearLeft (0x40000), third declines.
             var r1 = client.Inventory.AutoEquipAsync(Ring1);
             var act1 = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(Ring1, BitConverter.ToUInt32(act1.Data, 12));
-            Assert.AreEqual(EquipMask.FingerWearLeft, (EquipMask)BitConverter.ToUInt32(act1.Data, 16));
-            await server.SendAsync(TestMessages.ItemWielded(Character, 2, Ring1, EquipMask.FingerWearLeft));
+            Assert.AreEqual(EquipMask.FingerWearRight, (EquipMask)BitConverter.ToUInt32(act1.Data, 16));
+            await server.SendAsync(TestMessages.ItemWielded(Character, 2, Ring1, EquipMask.FingerWearRight));
             Assert.AreEqual(InventoryOutcome.Moved, (await r1.WaitAsync(Timeout)).Outcome);
 
             var r2 = client.Inventory.AutoEquipAsync(Ring2);
             var act2 = await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(Timeout);
             Assert.AreEqual(Ring2, BitConverter.ToUInt32(act2.Data, 12));
-            Assert.AreEqual(EquipMask.FingerWearRight, (EquipMask)BitConverter.ToUInt32(act2.Data, 16));
-            await server.SendAsync(TestMessages.ItemWielded(Character, 3, Ring2, EquipMask.FingerWearRight));
+            Assert.AreEqual(EquipMask.FingerWearLeft, (EquipMask)BitConverter.ToUInt32(act2.Data, 16));
+            await server.SendAsync(TestMessages.ItemWielded(Character, 3, Ring2, EquipMask.FingerWearLeft));
             Assert.AreEqual(InventoryOutcome.Moved, (await r2.WaitAsync(Timeout)).Outcome);
 
             var r3 = await client.Inventory.AutoEquipAsync(Ring3).WaitAsync(Timeout);
             Assert.AreEqual(InventoryOutcome.Declined, r3.Outcome);
-            StringAssert.Contains(r3.Message, "rings");
+            Assert.AreEqual("You're already wearing jewelry on both hands.", r3.Message);
 
             // 2. Cloak equips into EquipMask.Cloak.
             var cl = client.Inventory.AutoEquipAsync(Cloak);

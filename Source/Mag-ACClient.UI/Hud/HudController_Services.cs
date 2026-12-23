@@ -122,13 +122,28 @@ namespace Mag_ACClient.UI
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
-                            stackCount: item.StackCount,
+                            dragAcceptState: SalvageDragState(slot),
                             tooltip: item.Name);
                     }
                     else
+                    {
                         UiElement.ResetItemSlotEmpty(slot);
+                        var dragState = SalvageDragState(slot);
+                        if (dragState != 0u)
+                            ShowEmptySlotDragAccept(slot, dragState);
+                    }
                 }
             }
+        }
+
+        private uint SalvageDragState(UiElement slot)
+        {
+            if (!activeItemDrag.HasValue || activeItemDrag.Value.Source == HudItemDragSource.Salvage || activeItemDrag.Value.Item == null
+                || !slot.Visible || !slot.Bounds.Contains(lastMouseX, lastMouseY))
+                return 0u;
+            return SalvageAccepts?.Invoke(activeItemDrag.Value.Item.ObjectId) != false
+                ? UiElement.DragAcceptStateAccept
+                : UiElement.DragAcceptStateRefuse;
         }
 
         private void DrawHouseSummaryList(UiElement el, UiDrawList list, UiRect clip)
@@ -341,7 +356,7 @@ namespace Mag_ACClient.UI
                 if (idx < items.Count)
                 {
                     var item = items[idx];
-                    UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), stackCount: item.StackCount, tooltip: item.Name);
+                    UiElement.SetItemSlotContent(slot, ResolveIcon(item.Icon), tooltip: item.Name);
                 }
                 else
                     UiElement.ResetItemSlotEmpty(slot);

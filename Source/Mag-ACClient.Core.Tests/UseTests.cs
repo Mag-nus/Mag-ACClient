@@ -153,22 +153,24 @@ namespace Mag_ACClient.Core.Tests
                 await server.SendAsync(TestMessages.ItemPutInContainer(Character, 2, Gem, Character));
                 Assert.AreEqual(InventoryOutcome.Moved, (await moving.WaitAsync(timeout)).Outcome);
 
-                // An attack the server hasn't yet said is done.
+                // A blow the server has said began, and not yet that it is done.
                 Assert.IsNull(client.Combat.SetMode(CombatMode.Melee));
                 await server.ReceiveActionAsync(GameActionType.ChangeCombatMode).WaitAsync(timeout);
 
                 var attacking = client.Combat.AttackAsync(Olthoi);
                 await server.ReceiveActionAsync(GameActionType.TargetedMeleeAttack).WaitAsync(timeout);
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.CombatCommenceAttack));
+                await WorldScript.WaitForAsync(() => client.Combat.IsAttackInProgress, "the blow to begin");
                 Assert.AreEqual(UseResult.Declined("You cannot move or use an item while attacking"), await client.ItemUse.UseAsync(Gem).WaitAsync(timeout));
 
                 // Its first blow is over. The character repeats its attacks, so the attack goes on, and the retail client uses things again.
-                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.AttackDone, writer => writer.Write(0u)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 4, GameEventType.AttackDone, writer => writer.Write(0u)));
                 await WorldScript.WaitForAsync(() => !client.Combat.IsAttackInProgress, "the blow to be over");
                 Assert.IsTrue(client.Combat.IsAttackPending);
 
                 var use = client.ItemUse.UseAsync(Gem);
                 Assert.AreEqual("21000080", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.Use).WaitAsync(timeout)));
-                await server.SendAsync(TestMessages.CharacterEvent(Character, 4, GameEventType.UseDone, writer => writer.Write(0u)));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 5, GameEventType.UseDone, writer => writer.Write(0u)));
                 Assert.IsTrue((await use.WaitAsync(timeout)).Succeeded);
 
                 client.Combat.AbandonAttack();

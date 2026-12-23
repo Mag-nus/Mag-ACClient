@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Numerics;
 
@@ -614,23 +615,32 @@ namespace Mag_ACClient.Render
                 case "ToggleFloatChat4":
                     options.Hud?.ToggleFloatingChatWindow(actionKey[^1] - '0');
                     return true;
-                case "Shortcut1":
-                case "Shortcut2":
-                case "Shortcut3":
-                case "Shortcut4":
-                case "Shortcut5":
-                case "Shortcut6":
-                case "Shortcut7":
-                case "Shortcut8":
-                case "Shortcut9":
+                case "CreateShortcut":
+                case "PutInMainPack":
+                case "GiveSelection":
+                case "DropSelection":
+                    if (!inPortalSpace)
+                        options.OnItemKey?.Invoke(actionKey switch
+                        {
+                            "CreateShortcut" => ItemKeyAction.CreateShortcut,
+                            "PutInMainPack" => ItemKeyAction.PutInMainPack,
+                            "GiveSelection" => ItemKeyAction.GiveToPreviousSelection,
+                            _ => ItemKeyAction.Drop
+                        });
+                    return true;
+                case var shortcut when shortcut.StartsWith("Shortcut", StringComparison.Ordinal):
                     if (!inPortalSpace && options.Hud != null)
                     {
-                        var idx = actionKey[^1] - '1';
-                        if (!ctrlHeld && combatMode == CombatMode.Magic)
+                        var idx = int.Parse(shortcut.AsSpan("Shortcut".Length), CultureInfo.InvariantCulture) - 1;
+                        if (idx < 9 && !ctrlHeld && combatMode == CombatMode.Magic)
                             options.Hud.CastSpellBarQuickSlot(idx);
                         else
                             options.Hud.ActivateShortcut(idx);
                     }
+                    return true;
+                case var select when select.StartsWith("SelectShortcut", StringComparison.Ordinal):
+                    if (!inPortalSpace)
+                        options.Hud?.ActivateShortcut(int.Parse(select.AsSpan("SelectShortcut".Length), CultureInfo.InvariantCulture) - 1, use: false);
                     return true;
                 case "CastSpell":
                     if (!inPortalSpace)

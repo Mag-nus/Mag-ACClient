@@ -67,8 +67,8 @@ namespace Mag_ACClient.Core.Tests
             Assert.IsFalse(combat.IsAttackInProgress);
 
             Advance(0.15);
-            Assert.IsTrue(combat.IsAttackInProgress);
             await ExpectAttackAsync(AttackHeight.High, 0.5f);
+            Assert.IsFalse(combat.IsAttackInProgress, "Items move until the server says a blow begins.");
         }
 
         [TestMethod]
@@ -98,7 +98,7 @@ namespace Mag_ACClient.Core.Tests
             combat.PressAttack(AttackHeight.Low);
             combat.ReleaseAttack();
             await SendAsync(GameEventType.CombatCommenceAttack);
-            Assert.IsTrue(combat.HasAttackCommenced);
+            Assert.IsTrue(combat.IsAttackInProgress);
             await AttackDoneAsync();
             await ExpectAttackAsync(AttackHeight.Low, 0.5f);
 

@@ -193,13 +193,22 @@ namespace Mag_ACClient.Core.Tests.Helpers
                 writer.Write(sequences.Instance);
                 writer.Align();
 
-                writer.Write(0u);
+                // A player says how many items and packs it holds, as the server does.
+                var isPlayer = (flags & ObjectDescriptionFlag.Player) != 0;
+                writer.Write((uint)(isPlayer ? WeenieHeaderFlag.ItemsCapacity | WeenieHeaderFlag.ContainersCapacity : 0));
                 writer.WriteString16L(name);
                 writer.WritePackedDword(1);
                 writer.WritePackedDwordOfKnownType(0x06000001, 0x06000000);
                 writer.Write((uint)type);
                 writer.Write((uint)flags);
                 writer.Align();
+
+                if (isPlayer)
+                {
+                    writer.Write((byte)102);
+                    writer.Write((byte)7);
+                    writer.Align();
+                }
             });
         }
 

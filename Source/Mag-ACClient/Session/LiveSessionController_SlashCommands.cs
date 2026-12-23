@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,6 +27,62 @@ namespace Mag_ACClient
 
         private int loadFileDepth;
 
+        // retail: ClientCommunicationSystem's fillcomps: [clear | component type] [most to spend]
+        private void HandleFillComps(string[] parts)
+        {
+            if (parts.Length > 3)
+            {
+                EnqueueFeedback("Please use @help fillcomps for proper usage.");
+                return;
+            }
+
+            if (parts.Length == 1)
+            {
+                FillVendorComponents();
+                return;
+            }
+
+            if (parts[1].Equals("clear", StringComparison.OrdinalIgnoreCase))
+            {
+                if (client == null)
+                    return;
+                foreach (var wcid in client.Character.GetDesiredComponents().Keys.ToList())
+                    client.SetDesiredComponentLevel(wcid, 0);
+                EnqueueFeedback("Component list cleared.");
+                return;
+            }
+
+            uint? category = parts[1].ToLowerInvariant() switch
+            {
+                "scarab" or "scarabs" => 0u,
+                "herb" or "herbs" => 1u,
+                "powderedgem" or "powderedgems" or "powder" or "powders" => 2u,
+                "alchemicalsubstance" or "alchemicalsubstances" or "potion" or "potions" => 3u,
+                "talisman" or "talismans" => 4u,
+                "taper" or "tapers" => 5u,
+                "pea" or "peas" => 6u,
+                _ => null
+            };
+
+            var max = 0;
+            var amount = category == null ? parts[1] : parts.Length > 2 ? parts[2] : null;
+            if (amount != null)
+            {
+                if (!int.TryParse(amount, out max))
+                {
+                    EnqueueFeedback("Invalid component type specified.");
+                    return;
+                }
+                if (max <= 0)
+                {
+                    EnqueueFeedback("Please specify a value greater than 0.");
+                    return;
+                }
+            }
+
+            FillVendorComponents(category, max);
+        }
+
         private bool TryHandleLocalSlashCommand(HudController controller, string trimmed)
         {
             if (string.IsNullOrEmpty(trimmed) || (trimmed[0] != '@' && trimmed[0] != '/'))
@@ -40,7 +97,7 @@ namespace Mag_ACClient
                     BeginLogoff(currentContext);
                     return true;
                 case "fillcomps":
-                    FillVendorComponents();
+                    HandleFillComps(parts);
                     return true;
 
                 case "lockui":

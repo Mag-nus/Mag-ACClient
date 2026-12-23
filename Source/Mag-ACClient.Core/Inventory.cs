@@ -30,17 +30,22 @@ namespace Mag_ACClient.Core
         // Clothing, armor and a cloak, which are worn in layers. retail: CPlayerSystem::AutoWearIsLegal
         private const EquipMask WornInLayers = (EquipMask)0x8007FFF;
 
-        // Clothing and armor slots (excluding Cloak which has its own dedicated slot).
-        private const EquipMask ClothingAndArmor = (EquipMask)0x00007FFF;
+        private const EquipMask ArmorSlots = (EquipMask)0x00007E00;
 
-        // Single-slot jewelry and aetheria slots.
-        private static readonly EquipMask[] SingleAccessorySlots =
+        private const EquipMask JewelrySlots = (EquipMask)0x740F8000;
+
+        // The order the retail client tries them in: right before left.
+        private static readonly EquipMask[] JewelryOrder =
         {
             EquipMask.NeckWear,
             EquipMask.TrinketOne,
             EquipMask.SigilOne,
             EquipMask.SigilTwo,
-            EquipMask.SigilThree
+            EquipMask.SigilThree,
+            EquipMask.WristWearRight,
+            EquipMask.WristWearLeft,
+            EquipMask.FingerWearRight,
+            EquipMask.FingerWearLeft
         };
 
         // How many things in the way the client will put in the pack for one item: a weapon, then a shield or the ammunition.
@@ -48,16 +53,48 @@ namespace Mag_ACClient.Core
 
         private readonly ClientSession session;
         private readonly ObjectTable objects;
+        private readonly Trade trade;
+        private readonly Combat combat;
         private readonly Lock gate = new Lock();
 
         private uint pendingItem;
+        private Request pendingRequest;
         private TaskCompletionSource<InventoryResult> pending;
 
-        internal Inventory(ClientSession session, ObjectTable objects)
+        internal Inventory(ClientSession session, ObjectTable objects, Trade trade, Combat combat)
         {
             this.session = session;
             this.objects = objects;
+            this.trade = trade;
+            this.combat = combat;
         }
+
+        // What the request in hand is, which a refusal is worded after. retail: InventoryRequest
+        private enum Request
+        {
+            None,
+            Merge,
+            Split,
+            Move,
+            PickUp,
+            PutInContainer,
+            Drop,
+            Wield,
+            Give = 9,
+            ShopEvent
+        }
+
+        /// <summary>
+        /// Raised when a stack is sent onto another, with both IDs: the destination takes the source's place in the selection and on the
+        /// shortcut bar.
+        /// retail: ItemHolder::AttemptMerge, CM_UI::SendNotice_FullMergingItem
+        /// </summary>
+        public event Action<uint, uint> Merging;
+
+        /// <summary>
+        /// Raised with the retail client's text when something worn is put in the pack to make way.
+        /// </summary>
+        public event Action<string> Moving;
 
         /// <summary>
         /// Whether a request is waiting for the server's answer, so that another would be refused.
@@ -79,15 +116,201 @@ namespace Mag_ACClient.Core
         /// <param name="slot">Where in the container, counting from 0.</param>
         public Task<InventoryResult> PutInContainerAsync(uint itemId, uint containerId, uint slot = 0)
         {
-            return RequestAsync(itemId, new GameActionPutItemInContainer(itemId, containerId, (int)slot));
+            var request = IsInWorld(itemId) ? Request.PickUp : Request.PutInContainer;
+            return RequestAsync(itemId, new GameActionPutItemInContainer(itemId, containerId, (int)slot), request);
         }
 
         /// <summary>
-        /// Picks an item up into the character's main pack.
+        /// Picks an item up or takes it off, into a stack the character carries, the preferred pack or the first with room.
+        /// retail: CPlayerSystem::PlaceInBackpack
         /// </summary>
-        public Task<InventoryResult> PickUpAsync(uint itemId)
+        /// <param name="preferredContainerId">The open pack, or 0 for the main pack.</param>
+        /// <param name="splitAmount">How much of a stack, or 0 for all of it.</param>
+        public Task<InventoryResult> PickUpAsync(uint itemId, uint preferredContainerId = 0, int splitAmount = 0)
         {
-            return PutInContainerAsync(itemId, session.CharacterId);
+            var playerId = session.CharacterId;
+            return PlaceAsync(itemId, playerId, preferredContainerId != 0 ? preferredContainerId : playerId, merge: true, splitAmount: splitAmount);
+        }
+
+        /// <summary>
+        /// Puts an item into a container as the retail client does on a pick-up, an unequip or a drop on a pack: onto a stack of its kind
+        /// if asked, else into the preferred container, the top one, or the first of the top one's packs with room.
+        /// retail: ItemHolder::AttemptToPlaceInContainer
+        /// </summary>
+        /// <param name="topContainerId">The character's ID, or the pack or ground container dropped on.</param>
+        /// <param name="slot">Where in the container, counting from 0.</param>
+        /// <param name="splitAmount">How much of a stack, or 0 for all of it.</param>
+        public Task<InventoryResult> PlaceAsync(uint itemId, uint topContainerId, uint preferredContainerId = 0, bool merge = false, uint slot = 0,
+            int splitAmount = 0)
+        {
+            if (IsRequestPending)
+                return Task.FromResult(new InventoryResult(InventoryOutcome.Busy, WeenieError.None));
+
+            var problem = WhyNotPlaced(itemId, topContainerId);
+            if (problem != null)
+                return Declined(problem);
+
+            objects.TryGet(itemId, out var item);
+            var count = (int)Math.Max(1, item.StackSize);
+            var isSplit = splitAmount > 0 && splitAmount < count;
+            var amount = isSplit ? splitAmount : count;
+
+            if (merge && FindStackWithRoom(item, topContainerId, amount) is KnownObject stack)
+                return MergeAsync(itemId, stack.Id, amount);
+
+            var target = FindContainerWithRoom(item, topContainerId, preferredContainerId, isSplit);
+            if (target == 0)
+                return Declined(FullMessage(item, topContainerId));
+
+            return isSplit ? SplitToContainerAsync(itemId, target, slot, splitAmount) : PutInContainerAsync(itemId, target, slot);
+        }
+
+        // retail: ItemHolder::AttemptToPlaceInContainer_IsItemLegal, ItemHolder::AttemptToPlaceInContainer_IsContainerLegal
+        private string WhyNotPlaced(uint itemId, uint containerId)
+        {
+            var playerId = session.CharacterId;
+
+            if (!objects.TryGet(itemId, out var item))
+                return "That item is not valid!";
+
+            if (itemId == playerId)
+                return "You cannot place yourself within a container!";
+
+            if (item.Weenie.Type == ItemType.Creature)
+                return "You cannot pick up creatures!";
+
+            if ((item.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) != 0 && item.ContainerId == 0 && item.WielderId == 0)
+                return $"The {item.AppropriateName} cannot be picked up!";
+
+            if (item.WielderId != 0 && !IsCarried(item, playerId))
+                return $"The {item.AppropriateName} is being wielded by someone else!";
+
+            if (ObjectTable.IsContainerObject(item) && (item.Weenie.ContainersCapacity ?? 0) != 0)
+                return $"The {item.AppropriateName} can't be picked up!";
+
+            // The character's own object may not be followed, and then the server has the say on it.
+            var isFollowed = objects.TryGet(containerId, out var container);
+            if (!isFollowed && containerId != playerId)
+                return "The destination container is not valid!";
+
+            if (containerId == itemId)
+                return "You cannot place an object within itself!";
+
+            if (!isFollowed)
+                return null;
+
+            if (containerId != playerId && (container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
+                return $"The {container.AppropriateName} is locked";
+
+            if (IsBeingTraded(containerId))
+                return $"The {container.AppropriateName} is being traded";
+
+            return WhyNotOnHook(item, container);
+        }
+
+        // retail: ItemHolder::CheckHookStatus
+        private static string WhyNotOnHook(KnownObject item, KnownObject container)
+        {
+            var hook = container.Weenie.HookType ?? 0;
+            var types = container.Weenie.HookItemTypes ?? ItemType.None;
+            if (hook == 0 || types == ItemType.None)
+                return null;
+
+            if (container.Weenie.HouseOwnerId is null or 0)
+                return "That item cannot be placed on the hook. You must own the house to manipulate the hook.";
+
+            return ((item.Weenie.HookType ?? 0) & hook) != 0 && (types & item.Weenie.Type) != 0 ? null : "That item cannot be placed on the hook.";
+        }
+
+        // The first stack the character has, in the top container or its packs, that takes the whole amount. retail: ItemHolder::AttemptAutoMerge
+        private KnownObject FindStackWithRoom(KnownObject item, uint topContainerId, int amount)
+        {
+            foreach (var other in objects.GetContainerItems(topContainerId))
+            {
+                if (CanMergeStacks(item, other, out var room) && room >= amount && !IsBeingTraded(other.Id))
+                    return other;
+            }
+
+            foreach (var pack in objects.GetSubContainers(topContainerId))
+            {
+                foreach (var other in objects.GetContainerItems(pack.Id))
+                {
+                    if (CanMergeStacks(item, other, out var room) && room >= amount && !IsBeingTraded(other.Id))
+                        return other;
+                }
+            }
+
+            return null;
+        }
+
+        private uint FindContainerWithRoom(KnownObject item, uint topContainerId, uint preferredContainerId, bool isSplit)
+        {
+            if (preferredContainerId != 0 && Fits(item, preferredContainerId, isSplit))
+                return preferredContainerId;
+
+            if (Fits(item, topContainerId, isSplit))
+                return topContainerId;
+
+            foreach (var pack in objects.GetSubContainers(topContainerId))
+            {
+                if (Fits(item, pack.Id, isSplit))
+                    return pack.Id;
+            }
+
+            return 0;
+        }
+
+        // retail: ItemHolder::WillItemFitInContainer
+        private bool Fits(KnownObject item, uint containerId, bool isSplit)
+        {
+            if (containerId == item.Id)
+                return false;
+
+            if (!objects.TryGet(containerId, out var container))
+                return containerId == session.CharacterId;
+
+            if (containerId != session.CharacterId && (container.Weenie.ObjectFlags & ObjectDescriptionFlag.Openable) == 0)
+                return false;
+
+            if (IsBeingTraded(containerId) || WhyNotOnHook(item, container) != null)
+                return false;
+
+            var isPack = ObjectTable.IsContainerObject(item);
+            var capacity = (isPack ? container.Weenie.ContainersCapacity : container.Weenie.ItemsCapacity) ?? 0;
+            var contents = isPack ? objects.GetSubContainers(containerId) : objects.GetContainerItems(containerId);
+
+            // A capacity of -1 is no limit.
+            if (capacity == byte.MaxValue || contents.Count < capacity)
+                return true;
+
+            return (isPack || !isSplit) && contents.Exists(other => other.Id == item.Id);
+        }
+
+        private string FullMessage(KnownObject item, uint topContainerId)
+        {
+            objects.TryGet(topContainerId, out var top);
+            var name = top?.AppropriateName;
+
+            if (topContainerId == session.CharacterId)
+                return ObjectTable.IsContainerObject(item) ? $"{name} can carry no more containers!" : $"{name} is completely full!";
+
+            return ObjectTable.IsContainerObject(item) ? $"The {name} can fit no more containers!" : $"The {name} is completely full!";
+        }
+
+        private bool IsBeingTraded(uint objectId)
+        {
+            return trade.IsOpen && (trade.GetOwnItems().AsSpan().Contains(objectId) || trade.GetPartnerItems().AsSpan().Contains(objectId));
+        }
+
+        private static Task<InventoryResult> Declined(string message)
+        {
+            return Task.FromResult(new InventoryResult(InventoryOutcome.Declined, WeenieError.None, message));
+        }
+
+        // Loose in the world, which a refusal words as picking up or moving.
+        private bool IsInWorld(uint itemId)
+        {
+            return objects.TryGet(itemId, out var item) && item.ContainerId == 0 && item.WielderId == 0;
         }
 
         /// <summary>
@@ -97,75 +320,24 @@ namespace Mag_ACClient.Core
         /// <param name="location">Where on the character.</param>
         public Task<InventoryResult> WieldAsync(uint itemId, EquipMask location)
         {
-            return RequestAsync(itemId, new GameActionGetAndWieldItem(itemId, location));
+            return RequestAsync(itemId, new GameActionGetAndWieldItem(itemId, location), Request.Wield);
         }
 
         /// <summary>
         /// Wears or wields an item the character carries, as the retail client does when its player uses the item.
-        /// Clothing and armor go on wherever they fit, unless something worn is in the way.
-        /// A weapon goes in the hand: what is in the way of it, a weapon or a shield or ammunition of another kind, is put in the pack first, one
-        /// request at a time.
-        /// Jewelry, shields and ammunition aren't done yet, and nor are stacks, which the retail client merges or splits.
-        /// retail: ItemHolder::DetermineUseResult, CPlayerSystem::AutoWear, CPlayerSystem::AutoWield
         /// </summary>
-        public async Task<EquipResult> EquipAsync(uint itemId)
+        public Task<EquipResult> EquipAsync(uint itemId)
         {
-            var playerId = session.CharacterId;
-
-            for (var round = 0; ; round++)
-            {
-                if (!objects.TryGet(itemId, out var item) || !IsCarried(item, playerId))
-                    return EquipResult.Declined("The character doesn't carry that.");
-
-                if (item.WielderId == playerId)
-                    return EquipResult.Declined($"The {item.Name} is already being worn");
-
-                var valid = item.Weenie.ValidLocations ?? EquipMask.None;
-                var wielded = objects.GetWielded(playerId);
-
-                // retail: anything with a use in combat, a caster, or an item marked to be wielded when used goes to the hand.
-                var isForTheHand = (item.Weenie.CombatUse ?? CombatUse.None) != CombatUse.None || (item.Weenie.Type & ItemType.Caster) != 0 ||
-                    (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldOnUse) != 0;
-
-                if (!isForTheHand)
-                {
-                    if ((valid & WornInLayers) == 0)
-                        return EquipResult.Declined($"This client doesn't put on the {item.Name} yet: only clothing, armor and weapons.");
-
-                    // retail: nothing may be worn over the same layer of the same part of the body.
-                    foreach (var worn in wielded)
-                    {
-                        if ((worn.WieldLocation & WornInLayers) != 0 && ((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0)
-                            return EquipResult.Declined($"You must remove your {worn.Name} to wear that");
-                    }
-
-                    // The whole of where it may go: the server works out which parts it covers.
-                    return EquipResult.From(await WieldAsync(itemId, valid).ConfigureAwait(false));
-                }
-
-                var hand = valid & WeaponSlot;
-                if (hand == 0)
-                    return EquipResult.Declined($"This client doesn't wield the {item.Name} yet: only weapons that go in the hand.");
-
-                var blocker = FindBlocker(item, wielded);
-                if (blocker == null)
-                    return EquipResult.From(await WieldAsync(itemId, hand).ConfigureAwait(false));
-
-                if (round >= MostUnblocking)
-                    return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
-
-                // retail: "Moving %s to your backpack", and the wielding is tried again when the server has moved it.
-                var moved = await PutInContainerAsync(blocker.Id, playerId).ConfigureAwait(false);
-                if (moved.Outcome != InventoryOutcome.Moved)
-                    return EquipResult.From(moved);
-            }
+            return AutoEquipAsync(itemId);
         }
 
         /// <summary>
-        /// Wears or wields any equippable item (clothing, armor, cloak, jewelry, aetheria, shield, ammo, main-hand or off-hand weapon),
-        /// unblocking conflicting worn items to the main pack and supporting partial stack splits or stack merges on ammo/thrown weapons.
-        /// retail: CPlayerSystem::AutoWear, CPlayerSystem::AutoWield, CInvSlotModule::DropItem
+        /// Wears or wields an item the character carries, as a use of it or a drop on a slot of the paper doll does: what is in the way is
+        /// put in the pack first, one request at a time, where the retail client does that, and refused where it does that.
+        /// retail: CPlayerSystem::AutoWear, CPlayerSystem::AutoWield, CPlayerSystem::AutoSort
         /// </summary>
+        /// <param name="targetSlot">The slot dropped on, or null for a use.</param>
+        /// <param name="splitAmount">How much of a stack, or 0 for all of it.</param>
         public async Task<EquipResult> AutoEquipAsync(
             uint itemId,
             EquipMask? targetSlot = null,
@@ -183,193 +355,155 @@ namespace Mag_ACClient.Core
                 if (valid == EquipMask.None)
                     return EquipResult.Declined($"You cannot equip the {item.Name}.");
 
-                var wielded = objects.GetWielded(playerId);
-                var wantOffhandMelee = (valid & EquipMask.MeleeWeapon) != 0
-                    && (targetSlot == EquipMask.Shield
-                        || (!targetSlot.HasValue && (preferLeftHand || (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0)));
-
                 if (item.WielderId == playerId && (!targetSlot.HasValue || (item.WieldLocation & targetSlot.Value) != 0))
                     return EquipResult.Declined($"The {item.Name} is already being worn");
 
-                // 1. Clothing & armor layers (retail gmPaperDollUI::AcceptDragObject requires valid & targetSlot != 0).
-                if ((valid & ClothingAndArmor) != 0 && (!targetSlot.HasValue || (valid & targetSlot.Value) != 0))
-                {
-                    foreach (var worn in wielded)
-                        if (worn.Id != itemId && (worn.WieldLocation & WornInLayers) != 0 && ((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0)
-                            return EquipResult.Declined($"You must remove your {worn.Name} to wear that");
+                if (targetSlot.HasValue && (valid & targetSlot.Value) == 0 && !(targetSlot == EquipMask.Shield && (valid & EquipMask.MeleeWeapon) != 0))
+                    return EquipResult.Declined($"You cannot equip the {item.Name} there.");
 
-                    return EquipResult.From(await WieldOrSplitAsync(item, valid, splitAmount).ConfigureAwait(false));
+                var wielded = objects.GetWielded(playerId);
+                wielded.RemoveAll(worn => worn.Id == itemId);
+
+                KnownObject blocker;
+                EquipMask location;
+
+                if ((valid & WornInLayers) != 0)
+                {
+                    // Nothing goes over the same layer of the same part of the body. Armor dropped on the doll takes the place of what is
+                    // there; anything else is refused.
+                    blocker = wielded.Find(worn => (worn.WieldLocation & WornInLayers) != 0
+                        && (((worn.Weenie.Priority ?? 0) & (item.Weenie.Priority ?? 0)) != 0 || (worn.WieldLocation & valid & EquipMask.Cloak) != 0));
+                    if (blocker != null && !(targetSlot.HasValue && (targetSlot.Value & ArmorSlots) != 0))
+                        return EquipResult.Declined($"You must remove your {blocker.Name} to wear that");
+
+                    location = valid;
                 }
-
-                // 2. Cloak.
-                if ((valid & EquipMask.Cloak) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.Cloak))
+                else if ((valid & JewelrySlots) != 0)
                 {
-                    var wornCloak = FindWornAt(wielded, EquipMask.Cloak, itemId);
-                    if (wornCloak != null)
+                    location = JewelryLocation(wielded, valid, targetSlot, out blocker);
+                    if (blocker != null && !targetSlot.HasValue)
+                        return EquipResult.Declined(AlreadyWearing(blocker.WieldLocation));
+                }
+                else
+                {
+                    var toOffHand = (valid & EquipMask.MeleeWeapon) != 0
+                        && (targetSlot == EquipMask.Shield
+                            || (!targetSlot.HasValue && (preferLeftHand || (item.Weenie.ObjectFlags & ObjectDescriptionFlag.WieldLeft) != 0)));
+                    var problem = WhyNotWielded(item, wielded, valid);
+                    if (problem != null)
+                        return EquipResult.Declined(problem);
+
+                    if ((valid & EquipMask.Shield) != 0 || toOffHand)
                     {
-                        if (targetSlot.HasValue)
-                        {
-                            if (round >= MostUnblocking)
-                                return EquipResult.Declined($"The {wornCloak.Name} is still in the way of the {item.Name}.");
-
-                            var unblocked = await PutInContainerAsync(wornCloak.Id, playerId).ConfigureAwait(false);
-                            if (unblocked.Outcome != InventoryOutcome.Moved)
-                                return EquipResult.From(unblocked);
-                            goto NextRound;
-                        }
-                        return EquipResult.Declined($"You must remove your {wornCloak.Name} to wear that");
+                        location = EquipMask.Shield;
+                        blocker = FindWornAt(wielded, EquipMask.Shield, itemId);
                     }
-
-                    return EquipResult.From(await WieldOrSplitAsync(item, EquipMask.Cloak, splitAmount).ConfigureAwait(false));
-                }
-
-                // 3. Single-slot jewelry & Aetheria sigils (Neck, Trinket, Sigil 1-3).
-                foreach (var singleSlot in SingleAccessorySlots)
-                {
-                    if ((valid & singleSlot) == 0 || (targetSlot.HasValue && targetSlot.Value != singleSlot))
-                        continue;
-
-                    var worn = FindWornAt(wielded, singleSlot, itemId);
-                    if (worn != null)
+                    else if ((valid & EquipMask.MissileAmmo) != 0)
                     {
-                        if (targetSlot.HasValue)
-                        {
-                            if (round >= MostUnblocking)
-                                return EquipResult.Declined($"The {worn.Name} is still in the way of the {item.Name}.");
+                        location = EquipMask.MissileAmmo;
+                        blocker = FindWornAt(wielded, EquipMask.MissileAmmo, itemId);
+                        if (blocker != null && CanMergeStacks(item, blocker, out var mergeCount))
+                            return EquipResult.From(await MergeAsync(itemId, blocker.Id, Math.Min(Amount(splitAmount, item), mergeCount)).ConfigureAwait(false));
 
-                            var unblocked = await PutInContainerAsync(worn.Id, playerId).ConfigureAwait(false);
-                            if (unblocked.Outcome != InventoryOutcome.Moved)
-                                return EquipResult.From(unblocked);
-                            goto NextRound;
-                        }
-                        return EquipResult.Declined($"You must remove your {worn.Name} to wear that");
+                        if (blocker != null && blocker.Weenie.ClassId == item.Weenie.ClassId)
+                            return EquipResult.Declined($"You cannot wield more {item.PluralName}");
                     }
-
-                    return EquipResult.From(await WieldOrSplitAsync(item, singleSlot, splitAmount).ConfigureAwait(false));
-                }
-
-                // 4. Paired jewelry (Wrists / Rings).
-                if ((valid & EquipMask.WristWear) != 0 && (!targetSlot.HasValue || (targetSlot.Value & EquipMask.WristWear) != 0))
-                {
-                    var chosen = ChoosePairedSlot(wielded, itemId, EquipMask.WristWearLeft, EquipMask.WristWearRight, targetSlot, out var blockerObj);
-                    if (chosen == EquipMask.None)
+                    else
                     {
-                        if (targetSlot.HasValue && blockerObj != null)
-                        {
-                            if (round >= MostUnblocking)
-                                return EquipResult.Declined($"The {blockerObj.Name} is still in the way of the {item.Name}.");
+                        location = valid & WeaponSlot;
+                        if (location == EquipMask.None)
+                            return EquipResult.Declined($"You cannot equip the {item.Name} there.");
 
-                            var unblocked = await PutInContainerAsync(blockerObj.Id, playerId).ConfigureAwait(false);
-                            if (unblocked.Outcome != InventoryOutcome.Moved)
-                                return EquipResult.From(unblocked);
-                            goto NextRound;
-                        }
-                        return EquipResult.Declined(blockerObj != null ? $"You must remove your {blockerObj.Name} to wear that" : "You must remove one of your bracelets to wear that");
+                        var inHand = FindWornAt(wielded, WeaponSlot, itemId);
+                        if (inHand != null && CanMergeStacks(item, inHand, out var mergeCount))
+                            return EquipResult.From(await MergeAsync(itemId, inHand.Id, Math.Min(Amount(splitAmount, item), mergeCount)).ConfigureAwait(false));
+
+                        blocker = FindBlockerForAutoEquip(item, wielded, itemId);
                     }
-
-                    return EquipResult.From(await WieldOrSplitAsync(item, chosen, splitAmount).ConfigureAwait(false));
                 }
 
-                if ((valid & EquipMask.FingerWear) != 0 && (!targetSlot.HasValue || (targetSlot.Value & EquipMask.FingerWear) != 0))
-                {
-                    var chosen = ChoosePairedSlot(wielded, itemId, EquipMask.FingerWearLeft, EquipMask.FingerWearRight, targetSlot, out var blockerObj);
-                    if (chosen == EquipMask.None)
-                    {
-                        if (targetSlot.HasValue && blockerObj != null)
-                        {
-                            if (round >= MostUnblocking)
-                                return EquipResult.Declined($"The {blockerObj.Name} is still in the way of the {item.Name}.");
+                if (blocker == null)
+                    return EquipResult.From(await WieldOrSplitAsync(item, location, splitAmount).ConfigureAwait(false));
 
-                            var unblocked = await PutInContainerAsync(blockerObj.Id, playerId).ConfigureAwait(false);
-                            if (unblocked.Outcome != InventoryOutcome.Moved)
-                                return EquipResult.From(unblocked);
-                            goto NextRound;
-                        }
-                        return EquipResult.Declined(blockerObj != null ? $"You must remove your {blockerObj.Name} to wear that" : "You must remove one of your rings to wear that");
-                    }
+                if (round >= MostUnblocking)
+                    return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
 
-                    return EquipResult.From(await WieldOrSplitAsync(item, chosen, splitAmount).ConfigureAwait(false));
-                }
+                Moving?.Invoke($"Moving {blocker.Name} to your backpack");
+                var moved = await PlaceAsync(blocker.Id, playerId, merge: true).ConfigureAwait(false);
+                if (moved.Outcome == InventoryOutcome.Declined)
+                    return EquipResult.Declined($"Moving {blocker.Name} to your backpack - cannot unwield the {blocker.Name}");
 
-                // 5. Shield or off-hand dual-wield weapon (EquipMask.Shield slot).
-                if (((valid & EquipMask.Shield) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.Shield)) || wantOffhandMelee)
-                {
-                    // Retail refuses equipping a shield/offhand while wielding a 2H weapon, caster, or ammo launcher.
-                    var mainBlocker = FindMainHandBlockingShield(wielded, itemId);
-                    if (mainBlocker != null)
-                        return EquipResult.Declined($"You cannot use the {item.Name} while wielding the {mainBlocker.Name}");
-
-                    var existingOffhand = FindWornAt(wielded, EquipMask.Shield, itemId);
-                    if (existingOffhand == null)
-                        return EquipResult.From(await WieldOrSplitAsync(item, EquipMask.Shield, splitAmount).ConfigureAwait(false));
-
-                    if (round >= MostUnblocking)
-                        return EquipResult.Declined($"The {existingOffhand.Name} is still in the way of the {item.Name}.");
-
-                    var moved = await PutInContainerAsync(existingOffhand.Id, playerId).ConfigureAwait(false);
-                    if (moved.Outcome != InventoryOutcome.Moved)
-                        return EquipResult.From(moved);
-                    goto NextRound;
-                }
-
-                // 6. Missile ammunition.
-                if ((valid & EquipMask.MissileAmmo) != 0 && (!targetSlot.HasValue || targetSlot.Value == EquipMask.MissileAmmo))
-                {
-                    // Retail refuses mismatched ammunition rather than unwielding the launcher.
-                    var itemAmmoType = item.Weenie.AmmoType ?? AmmoType.None;
-                    var weaponBlocker = FindIncompatibleLauncher(wielded, itemAmmoType, itemId);
-                    if (weaponBlocker != null)
-                        return EquipResult.Declined($"Your {weaponBlocker.Name} cannot use the {item.Name}");
-
-                    var wornAmmo = FindWornAt(wielded, EquipMask.MissileAmmo, itemId);
-                    if (wornAmmo != null)
-                    {
-                        if (CanMergeStacks(item, wornAmmo, out var mergeCount))
-                        {
-                            var amount = splitAmount > 0 ? Math.Min(splitAmount, mergeCount) : mergeCount;
-                            return EquipResult.From(await MergeAsync(itemId, wornAmmo.Id, amount).ConfigureAwait(false));
-                        }
-
-                        if (round >= MostUnblocking)
-                            return EquipResult.Declined($"The {wornAmmo.Name} is still in the way of the {item.Name}.");
-
-                        var moved = await PutInContainerAsync(wornAmmo.Id, playerId).ConfigureAwait(false);
-                        if (moved.Outcome != InventoryOutcome.Moved)
-                            return EquipResult.From(moved);
-                        goto NextRound;
-                    }
-
-                    return EquipResult.From(await WieldOrSplitAsync(item, EquipMask.MissileAmmo, splitAmount).ConfigureAwait(false));
-                }
-
-                // 7. Main-hand weapon / caster / held item.
-                var hand = valid & WeaponSlot;
-                if (hand != EquipMask.None && (!targetSlot.HasValue || (targetSlot.Value & WeaponSlot) != 0))
-                {
-                    var wornWeapon = FindWornAt(wielded, WeaponSlot, itemId);
-                    if (wornWeapon != null && CanMergeStacks(item, wornWeapon, out var mergeCount))
-                    {
-                        var amount = splitAmount > 0 ? Math.Min(splitAmount, mergeCount) : mergeCount;
-                        return EquipResult.From(await MergeAsync(itemId, wornWeapon.Id, amount).ConfigureAwait(false));
-                    }
-
-                    var blocker = FindBlockerForAutoEquip(item, wielded, itemId);
-                    if (blocker == null)
-                        return EquipResult.From(await WieldOrSplitAsync(item, hand, splitAmount).ConfigureAwait(false));
-
-                    if (round >= MostUnblocking)
-                        return EquipResult.Declined($"The {blocker.Name} is still in the way of the {item.Name}.");
-
-                    var moved = await PutInContainerAsync(blocker.Id, playerId).ConfigureAwait(false);
-                    if (moved.Outcome != InventoryOutcome.Moved)
-                        return EquipResult.From(moved);
-                    goto NextRound;
-                }
-
-                return EquipResult.Declined($"You cannot equip the {item.Name} there.");
-
-                NextRound: ;
+                if (moved.Outcome != InventoryOutcome.Moved)
+                    return EquipResult.From(moved);
             }
+        }
+
+        // The finger or wrist a ring or bracelet goes on, right before left unless a slot was dropped on, and what is there if it isn't free.
+        private static EquipMask JewelryLocation(List<KnownObject> wielded, EquipMask valid, EquipMask? requested, out KnownObject blocker)
+        {
+            blocker = null;
+            var wanted = requested.HasValue ? valid & requested.Value : valid;
+            foreach (var slot in JewelryOrder)
+            {
+                if ((wanted & slot) == 0)
+                    continue;
+
+                var worn = FindWornAt(wielded, slot, 0);
+                if (worn == null)
+                {
+                    blocker = null;
+                    return slot;
+                }
+                blocker = worn;
+            }
+
+            return blocker?.WieldLocation ?? EquipMask.None;
+        }
+
+        // retail: CPlayerSystem::AutoWield
+        private static string AlreadyWearing(EquipMask slot)
+        {
+            return slot switch
+            {
+                EquipMask.NeckWear => "You're already wearing jewelry on your neck.",
+                EquipMask.TrinketOne => "You're already wearing a trinket.",
+                EquipMask.SigilOne => "You're already using aetheria of Lyr.",
+                EquipMask.SigilTwo => "You're already using aetheria of Kor.",
+                EquipMask.SigilThree => "You're already using aetheria of Tem.",
+                EquipMask.WristWearLeft or EquipMask.WristWearRight => "You're already wearing jewelry on both wrists.",
+                _ => "You're already wearing jewelry on both hands."
+            };
+        }
+
+        // retail: CPlayerSystem::AutoWieldIsLegal
+        private string WhyNotWielded(KnownObject item, List<KnownObject> wielded, EquipMask valid)
+        {
+            var weapon = FindWornAt(wielded, WeaponSlot, item.Id);
+            if ((valid & EquipMask.MissileAmmo) != 0 && weapon?.Weenie.AmmoType is AmmoType launches && launches != AmmoType.None
+                && launches != (item.Weenie.AmmoType ?? AmmoType.None))
+                return $"Cannot be used with {weapon.Name}";
+
+            if ((valid & EquipMask.Shield) != 0 && weapon != null && BlocksUseOfShield(weapon))
+                return $"A shield may not be worn with the {weapon.Name}";
+
+            if ((valid & EquipMask.Held) != 0 && combat.Mode != CombatMode.NonCombat && (item.Weenie.Type & ItemType.Caster) == 0)
+                return $"Cannot hold {item.Name} while in combat";
+
+            return null;
+        }
+
+        // A launcher that takes ammunition, a two-handed weapon and a caster leave no hand for a shield. retail: ACCWeenieObject::BlocksUseOfShield
+        private static bool BlocksUseOfShield(KnownObject weapon)
+        {
+            return weapon.Weenie.CombatUse == CombatUse.Missile && (weapon.Weenie.AmmoType ?? AmmoType.None) != AmmoType.None
+                || weapon.Weenie.CombatUse == CombatUse.TwoHanded
+                || (weapon.Weenie.Type & ItemType.Caster) != 0;
+        }
+
+        private static int Amount(int splitAmount, KnownObject item)
+        {
+            var count = (int)Math.Max(1, item.StackSize);
+            return splitAmount > 0 && splitAmount < count ? splitAmount : count;
         }
 
         private Task<InventoryResult> WieldOrSplitAsync(KnownObject item, EquipMask location, int splitAmount)
@@ -385,59 +519,6 @@ namespace Mag_ACClient.Core
                 if (worn.Id != ignoreId && (worn.WieldLocation & slot) != 0)
                     return worn;
             return null;
-        }
-
-        private static EquipMask ChoosePairedSlot(List<KnownObject> wielded, uint itemId, EquipMask left, EquipMask right, EquipMask? requested, out KnownObject blocker)
-        {
-            blocker = null;
-            if (requested == left)
-            {
-                var worn = FindWornAt(wielded, left, itemId);
-                if (worn == null)
-                    return left;
-                blocker = worn;
-                return EquipMask.None;
-            }
-            if (requested == right)
-            {
-                var worn = FindWornAt(wielded, right, itemId);
-                if (worn == null)
-                    return right;
-                blocker = worn;
-                return EquipMask.None;
-            }
-
-            if (FindWornAt(wielded, left, itemId) == null)
-                return left;
-            if (FindWornAt(wielded, right, itemId) == null)
-                return right;
-            return EquipMask.None;
-        }
-
-        private static KnownObject FindMainHandBlockingShield(List<KnownObject> wielded, uint ignoreId)
-        {
-            var mainWeapon = FindWornAt(wielded, WeaponSlot, ignoreId);
-            if (mainWeapon == null)
-                return null;
-
-            var ammoType = mainWeapon.Weenie.AmmoType ?? AmmoType.None;
-            var blocksShield = (mainWeapon.Weenie.CombatUse == CombatUse.Missile && ammoType != AmmoType.None)
-                || mainWeapon.Weenie.CombatUse == CombatUse.TwoHanded
-                || (mainWeapon.Weenie.Type & ItemType.Caster) != 0;
-            return blocksShield ? mainWeapon : null;
-        }
-
-        private static KnownObject FindIncompatibleLauncher(List<KnownObject> wielded, AmmoType itemAmmoType, uint ignoreId)
-        {
-            if (itemAmmoType == AmmoType.None)
-                return null;
-
-            var mainWeapon = FindWornAt(wielded, WeaponSlot, ignoreId);
-            if (mainWeapon == null)
-                return null;
-
-            var launcherAmmo = mainWeapon.Weenie.AmmoType ?? AmmoType.None;
-            return launcherAmmo != AmmoType.None && launcherAmmo != itemAmmoType ? mainWeapon : null;
         }
 
         private static KnownObject FindBlockerForAutoEquip(KnownObject weapon, List<KnownObject> wielded, uint ignoreId)
@@ -458,9 +539,7 @@ namespace Mag_ACClient.Core
             }
 
             var ammoType = weapon.Weenie.AmmoType ?? AmmoType.None;
-            var needsBothHands = (weapon.Weenie.CombatUse == CombatUse.Missile && ammoType != AmmoType.None)
-                || weapon.Weenie.CombatUse == CombatUse.TwoHanded
-                || (weapon.Weenie.Type & ItemType.Caster) != 0;
+            var needsBothHands = BlocksUseOfShield(weapon);
 
             if (shield != null && needsBothHands)
                 return shield;
@@ -490,52 +569,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Takes off something the character wears or wields, into its main pack, as the retail client does when its player uses the item.
+        /// Takes off something the character wears or wields, into its packs, as the retail client does when its player uses the item.
         /// retail: CPlayerSystem::PlaceInBackpack
         /// </summary>
-        public async Task<EquipResult> UnequipAsync(uint itemId)
+        public async Task<EquipResult> UnequipAsync(uint itemId, uint preferredContainerId = 0, int splitAmount = 0)
         {
             var playerId = session.CharacterId;
 
             if (!objects.TryGet(itemId, out var item) || item.WielderId != playerId)
                 return EquipResult.Declined("The character isn't wearing or wielding that.");
 
-            return EquipResult.From(await PutInContainerAsync(itemId, playerId).ConfigureAwait(false));
-        }
-
-        /// <summary>
-        /// What the character wields that has to come off before a weapon can go in its hand, or null.
-        /// retail: CPlayerSystem::AutoWield, ACCWeenieObject::BlocksUseOfShield
-        /// </summary>
-        private static KnownObject FindBlocker(KnownObject weapon, List<KnownObject> wielded)
-        {
-            KnownObject shield = null;
-            KnownObject ammunition = null;
-
-            foreach (var worn in wielded)
-            {
-                if ((worn.WieldLocation & WeaponSlot) != 0)
-                    return worn;
-
-                if ((worn.WieldLocation & EquipMask.Shield) != 0)
-                    shield = worn;
-                else if ((worn.WieldLocation & EquipMask.MissileAmmo) != 0)
-                    ammunition = worn;
-            }
-
-            var ammoType = weapon.Weenie.AmmoType ?? AmmoType.None;
-
-            // A launcher that takes ammunition, a two-handed weapon and a caster leave no hand for a shield.
-            var needsBothHands = weapon.Weenie.CombatUse == CombatUse.Missile && ammoType != AmmoType.None || weapon.Weenie.CombatUse == CombatUse.TwoHanded ||
-                (weapon.Weenie.Type & ItemType.Caster) != 0;
-
-            if (shield != null && needsBothHands)
-                return shield;
-
-            if (ammunition != null && ammoType != AmmoType.None && (ammunition.Weenie.AmmoType ?? AmmoType.None) != ammoType)
-                return ammunition;
-
-            return null;
+            return EquipResult.From(await PlaceAsync(itemId, playerId, preferredContainerId, merge: true, splitAmount: splitAmount).ConfigureAwait(false));
         }
 
         /// <summary>
@@ -555,7 +599,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> DropAsync(uint itemId)
         {
-            return RequestAsync(itemId, new GameActionDropItem(itemId));
+            return RequestAsync(itemId, new GameActionDropItem(itemId), IsInWorld(itemId) ? Request.Move : Request.Drop);
         }
 
         /// <summary>
@@ -564,7 +608,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> GiveAsync(uint targetId, uint itemId, int amount = 1)
         {
-            return RequestAsync(itemId, new GameActionGiveObjectRequest(targetId, itemId, Math.Max(1, amount)));
+            return RequestAsync(itemId, new GameActionGiveObjectRequest(targetId, itemId, Math.Max(1, amount)), Request.Give);
         }
 
         /// <summary>
@@ -573,7 +617,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> SplitToContainerAsync(uint stackId, uint containerId, uint slot, int amount)
         {
-            return RequestAsync(stackId, new GameActionStackableSplitToContainer(stackId, containerId, (int)slot, Math.Max(1, amount)));
+            return RequestAsync(stackId, new GameActionStackableSplitToContainer(stackId, containerId, (int)slot, Math.Max(1, amount)), Request.Split);
         }
 
         /// <summary>
@@ -582,7 +626,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> SplitTo3DAsync(uint stackId, int amount)
         {
-            return RequestAsync(stackId, new GameActionStackableSplitTo3D(stackId, Math.Max(1, amount)));
+            return RequestAsync(stackId, new GameActionStackableSplitTo3D(stackId, Math.Max(1, amount)), Request.Split);
         }
 
         /// <summary>
@@ -591,7 +635,7 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> SplitToWieldAsync(uint stackId, EquipMask location, int amount)
         {
-            return RequestAsync(stackId, new GameActionStackableSplitToWield(stackId, location, Math.Max(1, amount)));
+            return RequestAsync(stackId, new GameActionStackableSplitToWield(stackId, location, Math.Max(1, amount)), Request.Wield);
         }
 
         /// <summary>
@@ -600,7 +644,11 @@ namespace Mag_ACClient.Core
         /// </summary>
         public Task<InventoryResult> MergeAsync(uint fromId, uint toId, int amount)
         {
-            return RequestAsync(fromId, new GameActionStackableMerge(fromId, toId, Math.Max(1, amount)));
+            var task = RequestAsync(fromId, new GameActionStackableMerge(fromId, toId, Math.Max(1, amount)), Request.Merge);
+            if (!task.IsCompletedSuccessfully || task.Result.Outcome != InventoryOutcome.Busy)
+                Merging?.Invoke(fromId, toId);
+
+            return task;
         }
 
         /// <summary>
@@ -641,8 +689,27 @@ namespace Mag_ACClient.Core
                         Complete(move.ItemId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
                     else if (message.TryReadEvent(out GameEventInventoryServerSaveFailed failed))
                         Fail(failed.Error);
+                    else if (message.TryReadEvent(out GameEventApproachVendor vendor))
+                        Complete(vendor.VendorId, new InventoryResult(InventoryOutcome.Moved, WeenieError.None));
 
                     break;
+            }
+        }
+
+        /// <summary>
+        /// Holds the request slot for a purchase or sale until the vendor shows its goods again, or the server refuses.
+        /// retail: ACCWeenieObject::RecordRequest(IR_SHOP_EVENT), gmVendorUI::OpenVendor
+        /// </summary>
+        internal void RecordShopEvent(uint vendorId)
+        {
+            lock (gate)
+            {
+                if (pending != null)
+                    return;
+
+                pending = new TaskCompletionSource<InventoryResult>(async);
+                pendingItem = vendorId;
+                pendingRequest = Request.ShopEvent;
             }
         }
 
@@ -675,12 +742,13 @@ namespace Mag_ACClient.Core
                 abandoned = pending;
                 pending = null;
                 pendingItem = 0;
+                pendingRequest = Request.None;
             }
 
             abandoned?.TrySetCanceled();
         }
 
-        private Task<InventoryResult> RequestAsync<T>(uint itemId, in T action) where T : IGameAction<T>
+        private Task<InventoryResult> RequestAsync<T>(uint itemId, in T action, Request kind) where T : IGameAction<T>
         {
             TaskCompletionSource<InventoryResult> request;
 
@@ -691,6 +759,7 @@ namespace Mag_ACClient.Core
 
                 request = pending = new TaskCompletionSource<InventoryResult>(async);
                 pendingItem = itemId;
+                pendingRequest = kind;
             }
 
             try
@@ -730,15 +799,55 @@ namespace Mag_ACClient.Core
         private void Fail(WeenieError error)
         {
             TaskCompletionSource<InventoryResult> answered;
+            uint itemId;
+            Request request;
 
             lock (gate)
             {
                 answered = pending;
+                itemId = pendingItem;
+                request = pendingRequest;
                 pending = null;
                 pendingItem = 0;
+                pendingRequest = Request.None;
             }
 
-            answered?.TrySetResult(new InventoryResult(InventoryOutcome.Refused, error));
+            answered?.TrySetResult(new InventoryResult(InventoryOutcome.Refused, error, FailureMessage(itemId, request, error)));
+        }
+
+        // retail: ACCWeenieObject::ServerSaysAttemptFailed
+        private string FailureMessage(uint itemId, Request request, WeenieError error)
+        {
+            if (!objects.TryGet(itemId, out var item))
+                return null;
+
+            var refused = request switch
+            {
+                Request.Merge => $"The {item.PluralName} can't be merged",
+                Request.Split => $"The {item.PluralName} can't be split",
+                Request.Move => $"The {item.AppropriateName} can't be moved",
+                Request.PickUp => $"The {item.AppropriateName} can't be picked up",
+                Request.PutInContainer => $"The {item.AppropriateName} can't be put in the container",
+                Request.Drop => $"The {item.AppropriateName} can't be dropped",
+                Request.Wield => $"The {item.AppropriateName} can't be wielded",
+                Request.Give => $"The {item.AppropriateName} can't be given",
+                _ => null
+            };
+
+            if (refused == null)
+                return null;
+
+            return refused + (int)error switch
+            {
+                0x2A => " - you are too encumbered",
+                0x1D => " - you're too busy",
+                0x20 => " - you must control both objects",
+                0x28 => " - the item is under someone else's control",
+                0x36 => " - action cancelled",
+                >= 0x37 and <= 0x39 => " - unable to move to object",
+                1006 => " - the container is closed",
+                _ => string.Empty
+            };
         }
     }
 }

@@ -99,28 +99,19 @@ namespace Mag_ACClient.UI.Tests
 
             var vendor = new VendorState
             {
-                Categories = ItemType.MeleeWeapon | ItemType.Armor,
+                Categories = ItemType.MeleeWeapon | ItemType.PromissoryNote,
                 MinValue = 10,
                 MaxValue = 5000,
                 DealsMagic = false
             };
-            Assert.IsTrue(vendor.AcceptsItemForSale(ItemType.MeleeWeapon, 500, hasMagic: false));
-            Assert.IsFalse(vendor.AcceptsItemForSale(ItemType.MeleeWeapon, 0, hasMagic: false));
-            Assert.IsFalse(vendor.AcceptsItemForSale(ItemType.Food, 500, hasMagic: false));
-            Assert.IsFalse(vendor.AcceptsItemForSale(ItemType.MeleeWeapon, 5, hasMagic: false));
-            Assert.IsFalse(vendor.AcceptsItemForSale(ItemType.MeleeWeapon, 6000, hasMagic: false));
-            Assert.IsFalse(vendor.AcceptsItemForSale(ItemType.MeleeWeapon, 500, hasMagic: true));
-
-            // Unlimited vendor (-1 sentinels) accepts any positive unit value in its categories.
-            var unlimited = new VendorState
-            {
-                Categories = ItemType.MeleeWeapon,
-                MinValue = -1,
-                MaxValue = -1,
-                DealsMagic = true
-            };
-            Assert.IsTrue(unlimited.AcceptsItemForSale(ItemType.MeleeWeapon, 1000000, hasMagic: true));
-            Assert.IsFalse(unlimited.AcceptsItemForSale(ItemType.MeleeWeapon, 0, hasMagic: false));
+            Assert.AreEqual(VendorAcceptability.Accepted, vendor.InqAcceptability(ItemType.MeleeWeapon, 500, isRetained: false));
+            Assert.AreEqual(VendorAcceptability.NotTraded, vendor.InqAcceptability(ItemType.Food, 500, isRetained: false));
+            Assert.AreEqual(VendorAcceptability.NotTraded, vendor.InqAcceptability(ItemType.MeleeWeapon, 500, isRetained: true));
+            Assert.AreEqual(VendorAcceptability.NoValue, vendor.InqAcceptability(ItemType.MeleeWeapon, 0, isRetained: false));
+            Assert.AreEqual(VendorAcceptability.TooCheap, vendor.InqAcceptability(ItemType.MeleeWeapon, 5, isRetained: false));
+            Assert.AreEqual(VendorAcceptability.TooValuable, vendor.InqAcceptability(ItemType.MeleeWeapon, 6000, isRetained: false));
+            // Trade notes are taken above the vendor's maximum.
+            Assert.AreEqual(VendorAcceptability.Accepted, vendor.InqAcceptability(ItemType.PromissoryNote, 6000, isRetained: false));
         }
 
         [TestMethod]
@@ -286,13 +277,20 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(hud.FindElement(0x100005FDu).Visible);
             Assert.IsTrue(hud.FindElement(0x10000062u).Visible);
             Assert.AreEqual("Health Potion", hud.FindElement(0x100000C0u).Text);
-            Assert.AreEqual("125 pyreals", hud.FindElement(0x100000C1u).Text);
+            Assert.AreEqual("costs 125p (you have 5,000p)", hud.FindElement(0x100000C1u).Text);
+
+            // The slider starts at 1 on the vendor's goods and sets how many are bought.
+            Assert.AreEqual(1, hud.SelectedStackSplitAmount);
+            hud.SelectedStackSplitAmount = 3;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("cost 375p (you have 5,000p)", hud.FindElement(0x100000C1u).Text);
+            hud.SelectedStackSplitAmount = 1;
 
             // Add selected stock item to buy basket via Buy Add button (0x100000C3) and verify Buy Total (0x100000C7).
             hud.FindElement(0x100000C3u).Clicked(hud.FindElement(0x100000C3u));
             Assert.AreEqual(1, hud.Vendor.BuyBasket.Count);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
-            StringAssert.Contains(hud.FindElement(0x100000C7u).Text, "125 pyreals");
+            Assert.AreEqual("Buying 1 item worth 125p", hud.FindElement(0x100000C7u).Text);
 
             // Buy All (0x100000CA) fires VendorBuyRequested and clears the buy basket.
             uint boughtVendor = 0;
@@ -461,7 +459,7 @@ namespace Mag_ACClient.UI.Tests
             hud.Vendor.VendorName = "Renald";
             hud.Vendor.PlayerPyreals = 1000;
             hud.Vendor.StockItems.Add(new VendorStockItem { ObjectId = 0x8000A001u, Name = "Health Kit", UnitValue = 100, StackSize = 1, StockAmount = 5 });
-            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, MaxCount = 10 });
+            hud.Vendor.BuyBasket.Add(new VendorBasketEntry { ObjectId = 0x8000A002u, Name = "Mana Potion", UnitValue = 50, Count = 2, IsStackable = true });
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
             uint boughtVendor = 0;

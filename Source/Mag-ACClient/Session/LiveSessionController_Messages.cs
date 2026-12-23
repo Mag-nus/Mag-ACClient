@@ -83,6 +83,7 @@ namespace Mag_ACClient
                             break;
                         case TradeUpdateKind.Closed:
                             ModRuntimeBridge.NotifyTradeClosed(tradeUpd.PartnerId);
+                            EnqueueFeedback("The trade has been cancelled.", isError: false);
                             break;
                         case TradeUpdateKind.ItemAdded:
                             ModRuntimeBridge.NotifyTradeItemAdded(tradeUpd.ItemId, tradeUpd.Side == TradeSide.Self);
@@ -210,8 +211,13 @@ namespace Mag_ACClient
 
                     case GameMessageOpcode.InventoryRemoveObject:
                         inventorySyncDirty = true;
-                        if (data.Length >= 8 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4)), out var removedInvObj))
-                            ModRuntimeBridge.NotifyObjectChanged(removedInvObj);
+                        if (data.Length >= 8)
+                        {
+                            var removedId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
+                            RemoveShortcutsNoLongerCarried(removedId);
+                            if (client.Objects.TryGet(removedId, out var removedInvObj))
+                                ModRuntimeBridge.NotifyObjectChanged(removedInvObj);
+                        }
                         break;
 
                     case GameMessageOpcode.SetStackSize:
@@ -378,19 +384,21 @@ namespace Mag_ACClient
                             case GameEventType.ViewContents:
                                 if (msg.TryReadEvent(out GameEventViewContents viewed) && !IsObjectOwnedByPlayer(viewed.ContainerId))
                                 {
-                                    var isSubPack = openGroundContainerId != 0
-                                        && client.Objects.TryGet(viewed.ContainerId, out var vcObj)
-                                        && vcObj.ContainerId == openGroundContainerId;
-                                    if (!isSubPack)
+                                    // The packs' lists follow the container's, before the packs themselves are created.
+                                    if (openGroundContainerId == 0 || !groundContainerPacks.Contains(viewed.ContainerId))
                                     {
                                         if (openGroundContainerId != 0 && openGroundContainerId != viewed.ContainerId)
                                             client.Inventory.CloseGroundContainer(openGroundContainerId);
                                         openGroundContainerId = viewed.ContainerId;
+                                        activeGroundContainerId = viewed.ContainerId;
+                                        groundContainerPacks.Clear();
+                                        foreach (var entry in viewed.Contents)
+                                            if (entry.Type != ContainerType.NonContainer)
+                                                groundContainerPacks.Add(entry.ObjectId);
+                                        ModRuntimeBridge.SetOpenGroundContainer(openGroundContainerId);
+                                        ModRuntimeBridge.NotifyContainerOpened(viewed.ContainerId);
+                                        openedCorpses.Add(viewed.ContainerId);
                                     }
-                                    activeGroundContainerId = viewed.ContainerId;
-                                    ModRuntimeBridge.SetOpenGroundContainer(openGroundContainerId);
-                                    ModRuntimeBridge.NotifyContainerOpened(viewed.ContainerId);
-                                    openedCorpses.Add(viewed.ContainerId);
                                     inventorySyncDirty = true;
                                 }
                                 break;
@@ -410,8 +418,13 @@ namespace Mag_ACClient
                             case GameEventType.WieldObject:
                             case GameEventType.InventoryPutObjectIn3D:
                                 inventorySyncDirty = true;
-                                if (data.Length >= 20 && client.Objects.TryGet(BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16)), out var movedItem))
-                                    ModRuntimeBridge.NotifyItemMoved(movedItem);
+                                if (data.Length >= 20)
+                                {
+                                    var movedId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(16));
+                                    RemoveShortcutsNoLongerCarried(movedId);
+                                    if (client.Objects.TryGet(movedId, out var movedItem))
+                                        ModRuntimeBridge.NotifyItemMoved(movedItem);
+                                }
                                 break;
                             case GameEventType.InventoryServerSaveFailed:
                                 inventorySyncDirty = true;
@@ -617,9 +630,12 @@ namespace Mag_ACClient
 
             if (openGroundContainerId != 0)
             {
+                // retail: ClientUISystem::SetGroundObject, which a vendor replaces, sends no Use
+                client.Inventory.CloseGroundContainer(openGroundContainerId);
+                ClearSelectionInContainer(openGroundContainerId, activeGroundContainerId);
                 openGroundContainerId = 0;
                 activeGroundContainerId = 0;
-                hud.CloseGroundContainer(notify: true);
+                hud.CloseGroundContainer(notify: false);
             }
 
             var v = hud.Vendor;
@@ -645,7 +661,7 @@ namespace Mag_ACClient
             v.CurrencyClassId = ev.Profile.CurrencyClassId;
             v.CurrencyAmount = ev.Profile.CurrencyAmount;
             v.CurrencyName = ev.Profile.CurrencyName ?? string.Empty;
-            v.PlayerPyreals = CountCarriedPyreals(client.Objects.PlayerId);
+            v.LastSale = 0;
 
             v.StockItems.Clear();
             var stockById = new Dictionary<uint, VendorStockItem>();
@@ -659,7 +675,9 @@ namespace Mag_ACClient
                 var stockItem = new VendorStockItem
                 {
                     ObjectId = item.ObjectId,
-                    Name = wd.Name ?? $"Item 0x{item.ObjectId:X8}",
+                    Name = KnownObject.NameOf(wd, 1),
+                    PluralName = KnownObject.NameOf(wd, 2),
+                    IsContainer = (wd.ItemsCapacity ?? 0) != 0 || (wd.ContainersCapacity ?? 0) != 0,
                     Icon = new ItemIconSpec(wd.IconId, OverlayId: wd.IconOverlayId ?? 0, UnderlayId: wd.IconUnderlayId ?? 0, wd.Type, wd.UiEffects ?? UiEffects.Undef),
                     UnitValue = unitVal,
                     StockAmount = item.Amount,
@@ -687,9 +705,6 @@ namespace Mag_ACClient
                         v.SellBasket.RemoveAt(i);
                 }
             }
-
-            if (v.StockItems.Count > 0 && (v.SelectedStockIndex < 0 || v.SelectedStockIndex >= v.StockItems.Count))
-                v.SelectedStockIndex = 0;
 
             // Retail ClientUISystem::Handle_VendorInfo auto-stages an item dragged onto a closed 3D vendor.
             if (pendingVendorSellVendorId == ev.VendorId && pendingVendorSellItemId != 0)

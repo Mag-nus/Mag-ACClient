@@ -1,15 +1,18 @@
 using System;
+using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
 using ACE.DatLoader;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameActions;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.UI;
+using Mag_ACClient.Render;
 
 namespace Mag_ACClient
 {
@@ -83,28 +86,21 @@ namespace Mag_ACClient
                     {
                         SlotIndex = (int)sc.Index,
                         ObjectId = sc.ObjectId,
-                        Name = w.Name ?? $"Item 0x{sc.ObjectId:X8}",
+                        Name = w.Name != null ? scObj.AppropriateName : $"Item 0x{sc.ObjectId:X8}",
                         Icon = isSelfPack
                             ? new ItemIconSpec(0, IsPlayer: true)
                             : new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                         StackCount = Math.Max(1, (int)scObj.StackSize)
                     });
                 }
-                else if (sc.SpellId != 0 && spellTable != null && spellTable.Spells.TryGetValue(sc.SpellId & 0xFFFFu, out var sb))
-                {
-                    hudShortcuts.Add(new HudShortcutEntry
-                    {
-                        SlotIndex = (int)sc.Index,
-                        SpellId = sc.SpellId,
-                        Name = sb.Name ?? $"Spell {sc.SpellId}",
-                        Icon = new ItemIconSpec(sb.Icon, SpellId: sc.SpellId)
-                    });
-                }
             }
             hud.SetToolbarShortcuts(hudShortcuts);
 
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selectedObj))
+            {
                 hud.SetSelectedItemDetails(selectedObj.Id, Math.Max(1, (int)selectedObj.StackSize), updateManaFraction: false);
+                hud.TargetName = SelectionName(selectedObj);
+            }
 
             var spellIds = client.Character.GetSpells();
             if (spellTable != null)
@@ -140,11 +136,10 @@ namespace Mag_ACClient
             hud.SpellbookFilterMask = client.Character.SpellbookFilters;
             hud.SetSpellBars(client.Character.GetSpellBars());
             SyncSpellComponentsAndEndowment(playerId, spellTable);
-            hud.Vendor.PlayerPyreals = CountCarriedPyreals(playerId);
             ProcessPendingSplitStagings(playerId);
         }
 
-        private void RequestSplitAndStage(KnownObject known, int splitAmount, PendingSplitTarget target, uint tradeSlot = 0)
+        private void RequestSplitAndStage(KnownObject known, int splitAmount, PendingSplitTarget target)
         {
             if (client == null || known == null || splitAmount < 1)
                 return;
@@ -164,15 +159,22 @@ namespace Mag_ACClient
                 known.Id,
                 known.Weenie.ClassId,
                 splitAmount,
-                tradeSlot,
                 existingIds,
                 inWorldSeconds));
+
+            var (splitting, cannotSplit) = target switch
+            {
+                PendingSplitTarget.VendorSell => ($"Splitting the {known.AppropriateName} before selling them", "Cannot split the stack to sell it"),
+                PendingSplitTarget.SecureTrade => ($"Splitting the {known.AppropriateName} before trading them", "Cannot split the stack to trade it"),
+                _ => (null, $"Could not split {known.Name}.")
+            };
+            EnqueueFeedback(splitting);
 
             _ = client.Inventory.SplitToContainerAsync(known.Id, playerId, 0, splitAmount).ContinueWith(t =>
             {
                 inventorySyncDirty = true;
                 if (t.IsCompletedSuccessfully && t.Result.Outcome != InventoryOutcome.Moved)
-                    EnqueueFeedback($"Could not split {known.Name}.");
+                    EnqueueFeedback(cannotSplit);
             }, TaskScheduler.Default);
         }
 
@@ -218,11 +220,11 @@ namespace Mag_ACClient
                 {
                     case PendingSplitTarget.VendorSell:
                         if (hud.Vendor.IsOpen)
-                            TryAddItemToVendorSellBasket(match, feedbackOnReject: true);
+                            TryAddItemToVendorSellBasket(match);
                         break;
                     case PendingSplitTarget.SecureTrade:
                         if (client.Trade.IsOpen)
-                            client.Trade.AddItem(match.Id, pending.TradeSlot);
+                            client.Trade.AddItem(match.Id, 0);
                         break;
                     case PendingSplitTarget.Slumlord:
                         if (hud.Slumlord.IsOpen && !hud.Slumlord.TryStageItem(ToHudItemEntry(match, selected: false)))
@@ -232,27 +234,18 @@ namespace Mag_ACClient
             }
         }
 
-        private int CountCarriedPyreals(uint playerId)
-        {
-            long total = 0;
-            void Scan(IReadOnlyList<KnownObject> items)
-            {
-                foreach (var obj in items)
-                    if ((obj.Weenie.Type & ItemType.Money) != 0)
-                        total += Math.Max(1, obj.StackSize);
-            }
-            Scan(client.Objects.GetContainerItems(playerId));
-            foreach (var pack in client.Objects.GetSubContainers(playerId))
-                Scan(client.Objects.GetContainerItems(pack.Id));
-            return (int)Math.Min(total, int.MaxValue);
-        }
-
         private void OnItemDroppedOnVendor(HudItemDragPayload payload)
         {
             if (hud == null || client == null || !hud.Vendor.IsOpen || payload.Item == null)
                 return;
-            if (!IsObjectOwnedByPlayer(payload.Item.ObjectId) || !client.Objects.TryGet(payload.Item.ObjectId, out var known))
+            if (!client.Objects.TryGet(payload.Item.ObjectId, out var known))
                 return;
+            // retail: VendorSellUI::DragItemAcceptable
+            if (!IsObjectOwnedByPlayer(known.Id))
+            {
+                EnqueueFeedback("You can only sell items you are carrying");
+                return;
+            }
 
             if (ObjectTable.IsContainerObject(known))
             {
@@ -274,20 +267,26 @@ namespace Mag_ACClient
                 return;
             }
 
-            TryAddItemToVendorSellBasket(known, feedbackOnReject: true);
+            TryAddItemToVendorSellBasket(known);
         }
 
-        private void TryAddItemToVendorSellBasket(KnownObject known, bool feedbackOnReject = false)
+        private void TryAddItemToVendorSellBasket(KnownObject known)
         {
             var w = known.Weenie;
-            var hasMagic = (w.UiEffects ?? UiEffects.Undef).HasFlag(UiEffects.Magical);
             var stack = Math.Max(1, (int)known.StackSize);
             var totalVal = (int)known.Value;
             var unitVal = stack > 1 ? totalVal / stack : totalVal;
-            if (!hud.Vendor.AcceptsItemForSale(w.Type, unitVal, hasMagic))
+            var refusal = hud.Vendor.InqAcceptability(w.Type, unitVal, (w.ObjectFlags & ObjectDescriptionFlag.Retained) != 0) switch
             {
-                if (feedbackOnReject)
-                    EnqueueFeedback($"{hud.Vendor.VendorName} does not buy {known.Name}.");
+                VendorAcceptability.NotTraded => "That item cannot be sold here",
+                VendorAcceptability.NoValue => "That item has no value and cannot be sold",
+                VendorAcceptability.TooCheap => "That item is too cheap to sell here",
+                VendorAcceptability.TooValuable => "That item is too valuable to sell here",
+                _ => null
+            };
+            if (refusal != null)
+            {
+                EnqueueFeedback(refusal);
                 return;
             }
 
@@ -301,52 +300,75 @@ namespace Mag_ACClient
                 Icon = ToHudItemEntry(known, selected: false).Icon,
                 UnitValue = unitVal,
                 Count = stack,
-                MaxCount = stack,
+                IsStackable = (w.MaxStackSize ?? 1) > 1,
+                IsContainer = ObjectTable.IsContainerObject(known),
                 IsTradeNote = (w.Type & ItemType.PromissoryNote) != 0
             });
             hud.SelectVendorTab(2);
         }
 
-        private void FillVendorComponents()
+        /// <summary>
+        /// Puts on the buy list what the character lacks of the spell components they asked to carry.
+        /// retail: gmVendorUI::FillComponentList
+        /// </summary>
+        /// <param name="category">Which kind, or null for all.</param>
+        /// <param name="maxToSpend">Where to stop, or 0 for no limit.</param>
+        private void FillVendorComponents(uint? category = null, int maxToSpend = 0)
         {
             if (hud == null || client == null || !hud.Vendor.IsOpen)
+            {
+                EnqueueFeedback("You need an open vendor.");
                 return;
+            }
 
-            var added = 0;
-            foreach (var comp in hud.SpellComponents)
+            var vendor = hud.Vendor;
+            var missing = new List<string>();
+            long totalCost = 0;
+            foreach (var (wcid, desired) in client.Character.GetDesiredComponents())
             {
-                var need = comp.DesiredCount - comp.OwnedCount;
-                if (need <= 0)
+                var stock = vendor.StockItems.Find(s => s.WeenieClassId == wcid);
+                var name = stock?.Name ?? ComponentName(wcid);
+                var need = (int)desired - (hud.SpellComponents.FirstOrDefault(c => c.WeenieClassId == wcid)?.OwnedCount ?? 0);
+                if (need <= 0 || (category is uint wanted && ClassifyComponentCategory(wcid, name) != wanted))
                     continue;
-                var stock = hud.Vendor.StockItems.Find(s => s.WeenieClassId == comp.WeenieClassId);
+
                 if (stock == null)
+                {
+                    missing.Add(name);
+                    continue;
+                }
+
+                var available = stock.StockAmount > 0 ? Math.Min(need, stock.StockAmount) : need;
+                need -= vendor.AmountInBuyBasket(stock.ObjectId);
+                if (available < need)
+                {
+                    missing.Add(name);
+                    need = available;
+                }
+
+                if (need <= 0 || !hud.TryAddToBuyBasket(stock, need))
                     continue;
 
-                var cap = stock.StockAmount > 0 ? Math.Min(5000, stock.StockAmount) : 5000;
-                var existing = hud.Vendor.BuyBasket.Find(b => b.ObjectId == stock.ObjectId);
-                if (existing != null)
-                    existing.Count = Math.Clamp(existing.Count + need, 1, cap);
-                else
-                    hud.Vendor.BuyBasket.Add(new VendorBasketEntry
-                    {
-                        ObjectId = stock.ObjectId,
-                        Name = stock.Name,
-                        Icon = stock.Icon,
-                        UnitValue = stock.UnitValue,
-                        Count = Math.Clamp(need, 1, cap),
-                        MaxCount = cap,
-                        IsTradeNote = stock.IsTradeNote
-                    });
-                added++;
+                totalCost += VendorState.ComputeVendorSellPrice(vendor.SellRate, stock.UnitValue, need, stock.IsTradeNote);
+                if (maxToSpend != 0 && totalCost >= maxToSpend)
+                {
+                    vendor.BuyBasket.RemoveAll(b => b.ObjectId == stock.ObjectId);
+                    EnqueueFeedback("Buying aborted; max price reached.", isError: false, notice: false, chat: true);
+                    break;
+                }
             }
 
-            if (added > 0)
-            {
-                hud.SelectVendorTab(1);
-                EnqueueFeedback($"Added {added} component type(s) to buy list.", isError: false);
-            }
-            else
-                EnqueueFeedback("No needed spell components found at this vendor.", isError: false);
+            if (missing.Count > 0)
+                EnqueueFeedback($"There was not enough: {string.Join(", ", missing)}", isError: false, notice: false, chat: true);
+            vendor.LastSale = 0;
+            hud.SelectVendorTab(1);
+        }
+
+        private static string ComponentName(uint wcid)
+        {
+            var scid = SpellFormulaResolver.WcidToScid(wcid);
+            var table = DatManager.PortalDat?.SpellComponentsTable;
+            return table != null && table.SpellComponents.TryGetValue(scid, out var component) ? component.Name : $"Component {wcid}";
         }
 
         private void SyncTradeState()
@@ -396,13 +418,7 @@ namespace Mag_ACClient
             {
                 inventorySyncDirty = true;
                 if (t.IsCompletedSuccessfully)
-                {
-                    var res = t.Result;
-                    if (res.Outcome == InventoryOutcome.Busy)
-                        EnqueueFeedback("You can only move or use one item at a time");
-                    else if (res.Outcome == InventoryOutcome.Refused && res.Error != WeenieError.None)
-                        EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(res.Error));
-                }
+                    ShowRefusal(t.Result.Outcome, t.Result.Error, t.Result.Message);
             }, TaskScheduler.Default);
         }
 
@@ -412,19 +428,75 @@ namespace Mag_ACClient
             {
                 inventorySyncDirty = true;
                 if (t.IsCompletedSuccessfully)
-                {
-                    var res = t.Result;
-                    if (res.Outcome != InventoryOutcome.Moved)
-                    {
-                        if (!string.IsNullOrEmpty(res.Message))
-                            EnqueueFeedback(res.Message);
-                        else if (res.Outcome == InventoryOutcome.Busy)
-                            EnqueueFeedback("You can only move or use one item at a time");
-                        else if (res.Error != WeenieError.None)
-                            EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(res.Error));
-                    }
-                }
+                    ShowRefusal(t.Result.Outcome, t.Result.Error, t.Result.Message);
             }, TaskScheduler.Default);
+        }
+
+        private void ShowRefusal(InventoryOutcome outcome, WeenieError error, string message)
+        {
+            if (!string.IsNullOrEmpty(message))
+                EnqueueFeedback(message);
+
+            if (outcome == InventoryOutcome.Busy)
+                EnqueueFeedback("You can only move or use one item at a time");
+            // retail: the InventoryServerSaveFailed case of the event dispatch leaves these without the general text.
+            else if (outcome == InventoryOutcome.Refused && error != WeenieError.None && (int)error is not (30 or 43 or 1007 or 1086 or 1130 or 1230 or 1231))
+                EnqueueFeedback(CombatMessageFormatter.FormatWeenieError(error));
+        }
+
+        // A stack with its count, and the character's own coins with their total. retail: gmToolbarUI::HandleSelectionChanged
+        private string SelectionName(KnownObject known)
+        {
+            if (known.Weenie.Name == null)
+                return $"Object 0x{known.Id:X8}";
+
+            if (known.StackSize <= 1)
+                return known.Name;
+
+            var total = (known.Weenie.Type & ItemType.Money) != 0 && IsObjectOwnedByPlayer(known.Id)
+                ? client.Character.GetInt(PropertyInt.CoinValue)
+                : null;
+            return total.HasValue ? $"{known.StackSize} {known.PluralName} (of {total})" : $"{known.StackSize} {known.PluralName}";
+        }
+
+        // retail: CPlayerSystem::PlaceInBackpack puts into the open pack, unless the main pack is preferred.
+        private uint PreferredPack()
+        {
+            var open = hud?.ActiveInventoryContainerId ?? 0;
+            return !client.Character.HasOption(CharacterOptions2.MainPackPreferred) && IsObjectOwnedByPlayer(open)
+                ? open
+                : client.Objects.PlayerId;
+        }
+
+        // The amount the split slider asks of the selected stack, or 0 for all. retail: ItemHolder::GetObjectSplitSize
+        private int SplitFor(uint objectId)
+        {
+            return hud != null && objectId == selectedTargetId ? hud.SelectedStackSplitAmount : 0;
+        }
+
+        // retail: gmToolbarUI::RecvNotice_FullMergingItem and the SetSelectedObject of ItemHolder::AttemptMerge
+        private void OnStackMerging(uint fromId, uint toId)
+        {
+            foreach (var shortcut in client.Character.GetShortcuts())
+                if (shortcut.ObjectId == fromId)
+                {
+                    client.RemoveShortcut(shortcut.Index);
+                    client.AddShortcut(shortcut.Index, toId);
+                }
+
+            if (hud != null && client.Objects.TryGet(toId, out var stack))
+                SelectTarget(toId, stack);
+        }
+
+        // retail: gmToolbarUI::RecvNotice_ServerSaysMoveItem
+        private void RemoveShortcutsNoLongerCarried(uint itemId)
+        {
+            if (IsObjectOwnedByPlayer(itemId))
+                return;
+
+            foreach (var shortcut in client.Character.GetShortcuts())
+                if (shortcut.ObjectId == itemId)
+                    client.RemoveShortcut(shortcut.Index);
         }
 
         private void WatchUseTask(Task<UseResult> task)
@@ -488,7 +560,7 @@ namespace Mag_ACClient
                 && obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player))
             {
                 if (client.Combat.Mode != CombatMode.NonCombat)
-                    EnqueueFeedback("You must be in peace mode to trade with another player.");
+                    EnqueueFeedback("You need to be in peace mode to trade.");
                 else
                     client.Trade.Open(objectId);
                 return;
@@ -515,11 +587,11 @@ namespace Mag_ACClient
             switch (plan.Action)
             {
                 case RetailUseAction.PickUp:
-                    WatchInventoryTask(client.Inventory.PickUpAsync(objectId));
+                    WatchInventoryTask(client.Inventory.PickUpAsync(objectId, PreferredPack(), SplitFor(objectId)));
                     break;
 
                 case RetailUseAction.Unequip:
-                    WatchEquipTask(client.Inventory.UnequipAsync(objectId));
+                    WatchEquipTask(client.Inventory.UnequipAsync(objectId, PreferredPack(), SplitFor(objectId)));
                     break;
 
                 case RetailUseAction.Wear:
@@ -527,16 +599,15 @@ namespace Mag_ACClient
                 case RetailUseAction.WieldLeft:
                     WatchEquipTask(client.Inventory.AutoEquipAsync(
                         objectId,
-                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft));
+                        preferLeftHand: plan.Action == RetailUseAction.WieldLeft,
+                        splitAmount: SplitFor(objectId)));
                     break;
 
                 case RetailUseAction.UseWithTarget:
                     if (obj != null && hud != null)
                     {
-                        var w = obj.Weenie;
-                        var icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef);
-                        hud.BeginUseTargetMode(objectId, obj.Name, icon);
-                        EnqueueFeedback($"Select your target before using the {obj.Name}", isError: false);
+                        hud.BeginUseTargetMode(objectId);
+                        EnqueueFeedback($"Choose a target for the {obj.AppropriateName}", isError: false);
                     }
                     break;
 
@@ -672,36 +743,160 @@ namespace Mag_ACClient
             ExecuteUseWithTarget(sourceObjectId, targetObjectId, srcObj, tgtObj);
         }
 
-        private void OnShortcutActivated(int slotIndex)
+        // retail: gmToolbarUI::UseShortcut
+        private void OnShortcutActivated(int slotIndex, bool use)
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            foreach (var sc in client.Character.GetShortcuts())
-                if (sc.Index == (uint)slotIndex)
+            var objectId = Array.Find(client.Character.GetShortcuts(), s => s.Index == (uint)slotIndex).ObjectId;
+            if (hud != null && hud.IsUseTargetMode)
+            {
+                var target = hud.UseTarget.Value;
+                hud.CancelUseTargetMode();
+                if (objectId != 0)
+                    ExecuteTargetMode(target, objectId);
+                return;
+            }
+
+            if (objectId == 0 || !client.Objects.TryGet(objectId, out var item))
+                return;
+            if (!use)
+                SelectTarget(objectId, item);
+            else if (hud != null && (objectId == client.Objects.PlayerId
+                || (ObjectTable.IsContainerObject(item) && IsObjectOwnedByPlayer(objectId))))
+            {
+                hud.ShowPanelsDock = true;
+                hud.SelectTab(HudPanelTab.Inventory);
+                hud.SelectInventoryContainer(objectId);
+            }
+            else
+                RequestUse(objectId);
+        }
+
+        // retail: gmToolbarUI::IsShortcutEligible
+        private bool IsShortcutEligible(KnownObject item) =>
+            ((item.Weenie.ObjectFlags & ObjectDescriptionFlag.Stuck) == 0 || (item.Weenie.ObjectFlags & ObjectDescriptionFlag.Player) != 0)
+            && hud?.Vendor.FindStock(item.Id) == null;
+
+        /// <summary>
+        /// Puts an item on a quick slot, picking it up first if it isn't carried. retail: gmToolbarUI::CreateShortcutToItem
+        /// </summary>
+        /// <param name="slot">The slot, or -1 for the first free one.</param>
+        private bool CreateShortcutToItem(uint itemId, int slot = -1)
+        {
+            if (!client.Objects.TryGet(itemId, out var item))
+                return false;
+            if (!IsShortcutEligible(item))
+            {
+                EnqueueFeedback($"You cannot make a shortcut to the {item.AppropriateName}");
+                return false;
+            }
+
+            if (!IsObjectOwnedByPlayer(itemId))
+                RequestPickup(itemId);
+
+            var shortcuts = client.Character.GetShortcuts();
+            if (slot < 0)
+            {
+                if (Array.Exists(shortcuts, s => s.ObjectId == itemId))
                 {
-                    if (sc.ObjectId != 0)
-                    {
-                        if (hud != null && hud.IsUseTargetMode)
-                        {
-                            var sourceId = hud.UseTarget.Value.SourceObjectId;
-                            hud.CancelUseTargetMode();
-                            RequestUseWithTarget(sourceId, sc.ObjectId);
-                        }
-                        else if (hud != null && (sc.ObjectId == client.Objects.PlayerId
-                            || (client.Objects.TryGet(sc.ObjectId, out var scPack) && ObjectTable.IsContainerObject(scPack) && IsObjectOwnedByPlayer(sc.ObjectId))))
-                        {
-                            hud.ShowPanelsDock = true;
-                            hud.SelectTab(HudPanelTab.Inventory);
-                            hud.SelectInventoryContainer(sc.ObjectId);
-                        }
-                        else
-                            RequestUse(sc.ObjectId);
-                    }
-                    else if (sc.SpellId != 0)
-                        RequestCastSpell(sc.SpellId);
-                    return;
+                    EnqueueFeedback($"There is already a shortcut to the {item.AppropriateName}");
+                    return false;
                 }
+                slot = Enumerable.Range(0, 18).FirstOrDefault(i => !Array.Exists(shortcuts, s => s.Index == (uint)i), -1);
+                if (slot < 0)
+                {
+                    EnqueueFeedback("There are no free shortcut slots");
+                    return false;
+                }
+            }
+
+            foreach (var old in shortcuts)
+                if (old.ObjectId == itemId)
+                    client.RemoveShortcut(old.Index);
+            client.AddShortcut((uint)slot, itemId, 0);
+            inventorySyncDirty = true;
+            return true;
+        }
+
+        private void OnItemDroppedOnShortcut(HudItemDragPayload payload, int slotIndex)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || payload.Item.ObjectId == 0)
+                return;
+            var fromBar = payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0;
+            if (fromBar && payload.SourceSlotIndex == slotIndex)
+                return;
+
+            var before = client.Character.GetShortcuts();
+            var displaced = Array.Find(before, s => s.Index == (uint)slotIndex).ObjectId;
+            if (fromBar)
+            {
+                client.AddShortcut((uint)slotIndex, payload.Item.ObjectId, 0);
+                if (displaced != 0)
+                    client.AddShortcut((uint)payload.SourceSlotIndex, displaced, 0);
+                else
+                    client.RemoveShortcut((uint)payload.SourceSlotIndex);
+                inventorySyncDirty = true;
+                return;
+            }
+
+            if (!CreateShortcutToItem(payload.Item.ObjectId, slotIndex) || displaced == 0 || displaced == payload.Item.ObjectId)
+                return;
+
+            // retail: gmToolbarUI::GetFirstEmptyShortcutToTheRightOf, which wraps round both rows
+            var shortcuts = client.Character.GetShortcuts();
+            for (var offset = 1; offset < 18; offset++)
+            {
+                var candidate = (uint)((slotIndex + offset) % 18);
+                if (!Array.Exists(shortcuts, s => s.Index == candidate))
+                {
+                    client.AddShortcut(candidate, displaced, 0);
+                    break;
+                }
+            }
+        }
+
+        private void OnItemKey(ItemKeyAction action)
+        {
+            if (client == null || client.Session.State != ClientSessionState.InWorld || selectedTargetId == 0
+                || !client.Objects.TryGet(selectedTargetId, out var item))
+                return;
+
+            switch (action)
+            {
+                case ItemKeyAction.CreateShortcut:
+                    CreateShortcutToItem(item.Id);
+                    break;
+
+                case ItemKeyAction.PutInMainPack:
+                    RequestPickup(item.Id, mainPack: true);
+                    break;
+
+                // retail: CPlayerSystem, the give and drop selection actions
+                case ItemKeyAction.GiveToPreviousSelection:
+                    var targetId = previousSelectedTargetId;
+                    if (targetId == 0 || targetId == item.Id || !client.Objects.TryGet(targetId, out var target))
+                        break;
+                    if ((target.Weenie.Type & ItemType.Creature) == 0)
+                    {
+                        EnqueueFeedback("You must select a creature or a character to give that to.");
+                        break;
+                    }
+                    var split = SplitFor(item.Id);
+                    WatchInventoryTask(client.Inventory.GiveAsync(targetId, item.Id, split > 0 ? split : Math.Max(1, (int)item.StackSize)));
+                    SelectTarget(targetId, target);
+                    break;
+
+                case ItemKeyAction.Drop:
+                    if (!IsObjectOwnedByPlayer(item.Id))
+                        EnqueueFeedback("You must pick that up first");
+                    else
+                        WatchInventoryTask(SplitFor(item.Id) is int amount && amount > 0 && amount < item.StackSize
+                            ? client.Inventory.SplitTo3DAsync(item.Id, amount)
+                            : client.Inventory.DropAsync(item.Id));
+                    break;
+            }
         }
 
         private bool IsObjectOwnedByPlayer(uint objectId)
@@ -718,7 +913,7 @@ namespace Mag_ACClient
             return obj.ContainerId != 0 && client.Objects.TryGet(obj.ContainerId, out var pack) && pack.ContainerId == playerId;
         }
 
-        private void RequestPickup(uint objectId)
+        private void RequestPickup(uint objectId, bool mainPack = false)
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld || objectId == 0)
                 return;
@@ -733,19 +928,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (obj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Stuck) || (obj.Weenie.Type & ItemType.Creature) != 0)
-            {
-                EnqueueFeedback($"You cannot pick up the {obj.Name}");
-                return;
-            }
-
-            var targetContainerId = hud != null && hud.ActiveInventoryContainerId != 0 && IsObjectOwnedByPlayer(hud.ActiveInventoryContainerId)
-                ? hud.ActiveInventoryContainerId
-                : playerId;
-            if (targetContainerId == objectId)
-                targetContainerId = playerId;
-
-            WatchInventoryTask(client.Inventory.PutInContainerAsync(objectId, targetContainerId, 0));
+            WatchInventoryTask(client.Inventory.PickUpAsync(objectId, mainPack ? playerId : PreferredPack(), SplitFor(objectId)));
         }
 
         private void OnItemDroppedOnContainer(HudItemDragPayload payload, uint targetContainerId, int targetSlotIndex)
@@ -760,16 +943,24 @@ namespace Mag_ACClient
 
             var itemId = payload.Item.ObjectId;
             var isSplit = payload.SplitAmount > 0 && payload.SplitAmount < payload.Item.StackCount;
-            var adjustedSlot = Math.Max(0, targetSlotIndex);
-            // Moving a whole stack downward within the same container shifts indices left by 1 once removed.
-            if (!isSplit && payload.SourceContainerId == targetContainerId && payload.SourceSlotIndex >= 0 && payload.SourceSlotIndex < adjustedSlot)
-                adjustedSlot--;
+            if (isSplit && IsItemInOwnTrade(itemId))
+                return;
 
-            var slot = (uint)adjustedSlot;
-            if (isSplit)
-                WatchInventoryTask(client.Inventory.SplitToContainerAsync(itemId, targetContainerId, slot, payload.SplitAmount));
-            else
-                WatchInventoryTask(client.Inventory.PutInContainerAsync(itemId, targetContainerId, slot));
+            var ontoIcon = targetSlotIndex < 0;
+            var slot = Math.Max(0, targetSlotIndex);
+            if (!ontoIcon && payload.SourceContainerId == targetContainerId && payload.SourceSlotIndex >= 0)
+            {
+                // retail: UIElement_ItemList::AcceptDragObject sends nothing for a drop where the item already is.
+                if (slot == payload.SourceSlotIndex || (!isSplit && slot == payload.SourceSlotIndex + 1))
+                    return;
+
+                // Moving a whole stack down the same container shifts the places after it up by one.
+                if (!isSplit && payload.SourceSlotIndex < slot)
+                    slot--;
+            }
+
+            WatchInventoryTask(client.Inventory.PlaceAsync(itemId, targetContainerId, merge: ontoIcon, slot: (uint)slot,
+                splitAmount: isSplit ? payload.SplitAmount : 0));
         }
 
         private void OnItemDroppedOnItem(HudItemDragPayload payload, HudItemEntry targetItem)
@@ -859,9 +1050,10 @@ namespace Mag_ACClient
                 var pickedId = WorldPicker.Pick(rayOrigin, rayDir, bridge.TrackedRootObjects, currentContext.IsObjectAdmittedInScene, excludeId);
                 if (pickedId != 0 && client.Objects.TryGet(pickedId, out var target) && !target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
                 {
+                    // retail: ItemHolder::AttemptPlaceIn3D
                     if (pickedId == client.Objects.PlayerId)
                     {
-                        OnItemDroppedOnContainer(payload, client.Objects.PlayerId, 0);
+                        WatchInventoryTask(client.Inventory.PickUpAsync(itemId, PreferredPack(), isSplit ? payload.SplitAmount : 0));
                         return;
                     }
                     if (client.Objects.TryGet(itemId, out var srcObj) && Inventory.CanMergeStacks(srcObj, target, out var mergeCount))
@@ -886,35 +1078,24 @@ namespace Mag_ACClient
                         ExecuteWorldUse(pickedId, target);
                         return;
                     }
-                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player) && pickedId != client.Objects.PlayerId)
+                    if (target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
+                        && client.Character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
                     {
                         if (isSplit)
-                        {
                             EnqueueFeedback("You must split the stack before trading it.");
-                            return;
-                        }
-                        if (client.Trade.IsOpen && client.Trade.PartnerId == pickedId)
-                        {
-                            client.Trade.AddItem(itemId, (uint)client.Trade.GetOwnItems().Length);
-                            return;
-                        }
-                        if (client.Trade.IsOpen && client.Trade.PartnerId != pickedId)
-                        {
+                        else if (client.Trade.IsOpen && client.Trade.PartnerId == pickedId)
+                            client.Trade.AddItem(itemId, 0);
+                        else if (client.Trade.IsOpen)
                             EnqueueFeedback("You are already trading with someone else.");
-                            return;
-                        }
-                        if (client.Combat.Mode != CombatMode.NonCombat)
-                        {
+                        else if (client.Combat.Mode != CombatMode.NonCombat)
                             EnqueueFeedback("You need to be in peace mode to trade.");
-                            return;
-                        }
-                        if (client.Character.HasOption(CharacterOptions1.DragItemOnPlayerOpensSecureTrade))
+                        else
                         {
                             pendingTradeAddItemId = itemId;
                             pendingTradePartnerId = pickedId;
                             client.Trade.Open(pickedId);
-                            return;
                         }
+                        return;
                     }
                     if ((target.Weenie.Type & ItemType.Creature) != 0)
                     {
@@ -924,16 +1105,11 @@ namespace Mag_ACClient
                     if (ObjectTable.IsContainerObject(target))
                     {
                         if (!target.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Openable))
-                        {
                             EnqueueFeedback($"The {target.Name} is locked");
-                            return;
-                        }
-                        if (pickedId != openGroundContainerId)
-                        {
+                        else if (pickedId != openGroundContainerId)
                             EnqueueFeedback($"You must open the {target.Name} first");
-                            return;
-                        }
-                        OnItemDroppedOnContainer(payload, openGroundContainerId, 0);
+                        else
+                            OnItemDroppedOnContainer(payload, pickedId, -1);
                         return;
                     }
                 }
@@ -961,7 +1137,8 @@ namespace Mag_ACClient
             return new HudItemEntry
             {
                 ObjectId = item.Id,
-                Name = w.Name ?? $"Item 0x{item.Id:X8}",
+                Name = w.Name != null ? item.Name : $"Item 0x{item.Id:X8}",
+                PluralName = w.Name != null ? item.PluralName : null,
                 Icon = new ItemIconSpec(w.IconId, OverlayId: w.IconOverlayId ?? 0, UnderlayId: w.IconUnderlayId ?? 0, w.Type, w.UiEffects ?? UiEffects.Undef),
                 StackCount = Math.Max(1, (int)item.StackSize),
                 MaxStackSize = w.MaxStackSize ?? 0,

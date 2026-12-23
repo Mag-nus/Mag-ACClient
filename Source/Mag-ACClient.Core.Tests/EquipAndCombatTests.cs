@@ -102,6 +102,12 @@ namespace Mag_ACClient.Core.Tests
                 Assert.AreEqual("12000080" + "00000002", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(timeout)));
                 await server.SendAsync(TestMessages.ItemWielded(Character, 6, Mace, EquipMask.TwoHanded));
 
+                // The ring goes on the right hand, and comes off into the main pack.
+                Assert.AreEqual("15000080" + "00000800", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.GetAndWieldItem).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemWielded(Character, 7, Ring, EquipMask.FingerWearRight));
+                Assert.AreEqual("15000080" + "01000050" + "00000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.PutItemInContainer).WaitAsync(timeout)));
+                await server.SendAsync(TestMessages.ItemPutInContainer(Character, 8, Ring, Character));
+
                 await script.Completion.WaitAsync(timeout);
                 Assert.AreEqual(ScriptStatus.Finished, script.Status, script.Error);
 
@@ -114,8 +120,8 @@ namespace Mag_ACClient.Core.Tests
                     "[script] Information: false\tnothing in the pack is called '*Tetsubo*'",
                     "[script] Information: true",
                     "[script] Information: false\tnothing in the pack is called '*Mace*'",
-                    "[script] Information: false\tThis client doesn't put on the Gold Ring yet: only clothing, armor and weapons.",
-                    "[script] Information: false\tnothing worn is called 'Gold Ring'",
+                    "[script] Information: true",
+                    "[script] Information: true",
                     "[script] Information: Script gear.lua finished",
                 }, log.Entries);
 

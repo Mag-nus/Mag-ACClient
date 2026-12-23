@@ -47,7 +47,7 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual((uint)AttackHeight.High, BitConverter.ToUInt32(missileAct.Data, 16));
             Assert.AreEqual(0.75f, BitConverter.ToSingle(missileAct.Data, 20), 1e-4f);
             Assert.IsTrue(client.Combat.IsAttackPending);
-            Assert.IsTrue(client.Combat.IsAttackInProgress);
+            Assert.IsFalse(client.Combat.IsAttackInProgress);
 
             await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.AttackDone, w => w.Write(0u)));
             await WaitForAsync(() => !client.Combat.IsAttackInProgress);

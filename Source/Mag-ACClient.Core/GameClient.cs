@@ -66,8 +66,9 @@ namespace Mag_ACClient.Core
                 options.Physics == null ? null : world = new CharacterWorld(session, options.Physics, Character, Objects, this.timeProvider, options.ManualPhysicsTick));
 
             Chat = new Chat(Session, Character, this.timeProvider);
-            Inventory = new Inventory(Session, Objects);
+            Trade = new Trade(Session);
             Combat = new Combat(Session, Objects, Character, this.timeProvider);
+            Inventory = new Inventory(Session, Objects, Trade, Combat);
             Motion = new Motion(world);
             Combat.Motion = Motion;
 
@@ -75,7 +76,6 @@ namespace Mag_ACClient.Core
                 world.Combat = Combat;
 
             ItemUse = new ItemUse(Session, Objects, Inventory, Combat, this.timeProvider);
-            Trade = new Trade(Session);
             ending = EndWithSessionAsync();
         }
 
@@ -455,6 +455,7 @@ namespace Mag_ACClient.Core
                 return;
 
             Session.SendAction(new GameActionBuy(vendorId, items, alternateCurrencyId));
+            RecordShopEvent(vendorId);
         }
 
         /// <summary>
@@ -467,6 +468,13 @@ namespace Mag_ACClient.Core
                 return;
 
             Session.SendAction(new GameActionSell(vendorId, items));
+            RecordShopEvent(vendorId);
+        }
+
+        private void RecordShopEvent(uint vendorId)
+        {
+            Inventory.RecordShopEvent(vendorId);
+            ItemUse.ExpectDone();
         }
 
         /// <summary>
@@ -777,6 +785,20 @@ namespace Mag_ACClient.Core
         {
             await Session.DisposeAsync().ConfigureAwait(false);
             await ending.ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Which of ten steps of its cooldown an item is in, counting down from 10, or 0 for one that isn't cooling down.
+        /// retail: UIElement_UIItem::UpdateCooldownDisplay
+        /// </summary>
+        public int ItemCooldownPhase(uint itemId)
+        {
+            if (!Objects.TryGet(itemId, out var item) || item.Weenie.CooldownId is not uint cooldown || cooldown == 0
+                || item.Weenie.CooldownDuration is not double duration || duration <= 0)
+                return 0;
+
+            var left = Character.CooldownLeft(0x8000 + cooldown, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+            return left > 0 && left <= duration ? (int)Math.Min(left / duration * 10 + 1, 10) : 0;
         }
 
         /// <summary>

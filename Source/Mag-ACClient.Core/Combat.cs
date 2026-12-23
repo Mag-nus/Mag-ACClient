@@ -133,8 +133,8 @@ namespace Mag_ACClient.Core
         private bool IsBusy => pending != null || awaitingDone || repeating;
 
         /// <summary>
-        /// Whether an attack has been sent that the server hasn't yet said is done, which is when the retail client moves and uses no item.
-        /// For a character that repeats its attacks that is only until the first blow is over, though the attack goes on.
+        /// Whether the server has said that a blow began, and not yet that it is done. The retail client shows its busy cursor then,
+        /// and moves and uses no item.
         /// retail: ACCWeenieObject::attackInProgress
         /// </summary>
         public bool IsAttackInProgress
@@ -142,7 +142,7 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return awaitingDone;
+                    return attackCommenced;
             }
         }
 

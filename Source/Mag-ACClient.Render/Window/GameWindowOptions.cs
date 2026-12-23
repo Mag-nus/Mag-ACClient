@@ -12,6 +12,17 @@ using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
 {
+    /// <summary>
+    /// What a key does with the selected item.
+    /// </summary>
+    public enum ItemKeyAction
+    {
+        CreateShortcut,
+        PutInMainPack,
+        GiveToPreviousSelection,
+        Drop
+    }
+
     public enum WorldClickKind
     {
         Select,
@@ -210,6 +221,7 @@ namespace Mag_ACClient.Render
         public Action OnExamineSelected;
         public Action OnUseSelected;
         public Action OnPickupSelected;
+        public Action<ItemKeyAction> OnItemKey;
         public Action OnCombatToggle;
         public Func<bool> OnInterruptAction;
         public Func<bool> OnClearSelection;

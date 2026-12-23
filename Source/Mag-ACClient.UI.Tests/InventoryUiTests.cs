@@ -19,6 +19,7 @@ namespace Mag_ACClient.UI.Tests
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotSelectedChildId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotOpenContainerId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotTextId });
+            slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotQuantityId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotCapacityBarId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotStructureBarId });
             slot.AddChild(new UiElement { ElementId = UiElement.ItemSlotGhostId });
@@ -41,7 +42,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(0x06001234u, slot.FindById(UiElement.ItemSlotIconChildId).ImageTextureId);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotSelectedChildId).Visible);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotOpenContainerId).Visible);
-            Assert.AreEqual("75", slot.FindById(UiElement.ItemSlotTextId).Text);
+            Assert.AreEqual("75", slot.FindById(UiElement.ItemSlotQuantityId).Text);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotCapacityBarId).Visible);
             Assert.AreEqual(0.5f, slot.FindById(UiElement.ItemSlotCapacityBarId).FillFraction, 1e-4f);
             Assert.IsTrue(slot.FindById(UiElement.ItemSlotStructureBarId).Visible);
@@ -186,14 +187,14 @@ namespace Mag_ACClient.UI.Tests
             // UseTarget mode: clicking Iron Sword selects it and exits UseTarget mode; right-click cancels.
             uint useTargetHit = 0;
             hud.UseTargetSelected = id => useTargetHit = id;
-            hud.BeginUseTargetMode(0x80000099u, "Mana Charge", default);
+            hud.BeginUseTargetMode(0x80000099u);
             Assert.IsTrue(hud.IsUseTargetMode);
             Assert.IsTrue(hud.HandleMouseDown(invSlot0.Bounds.X + 10, invSlot0.Bounds.Y + 10));
             hud.HandleMouseUp();
             Assert.AreEqual(SwordId, useTargetHit);
             Assert.IsFalse(hud.IsUseTargetMode);
 
-            hud.BeginUseTargetMode(0x80000099u, "Mana Charge", default);
+            hud.BeginUseTargetMode(0x80000099u);
             Assert.IsTrue(hud.HandleRightClick(200, 200));
             Assert.IsFalse(hud.IsUseTargetMode);
 
@@ -243,6 +244,18 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(hud.PaperdollViewportRect, vp.Bounds);
             Assert.IsTrue(vp.QuadIndex > 0, "Paperdoll viewport must render after the inventory panel background.");
             Assert.IsTrue(vp.QuadIndex < drawList.Quads.Count, "Paperdoll equipment slots and overlays must render after the 3D viewport.");
+
+            // Where nothing is worn the doll stands for the player.
+            const uint PlayerId = 0x50000001u;
+            hud.SetInventoryContents(PlayerId, null, null, null);
+            var examined = 0u;
+            hud.ItemRightClicked = item => examined = item.ObjectId;
+            var doll = hud.PaperdollViewportRect;
+            for (var y = doll.Y; y < doll.Y + doll.Height && examined == 0; y += 4)
+                for (var x = doll.X; x < doll.X + doll.Width && examined == 0; x += 4)
+                    if (hud.TryPickPaperdollModelItem(x, y, out _, out _))
+                        hud.HandleRightClick(x, y);
+            Assert.AreEqual(PlayerId, examined);
 
             // Toggling body slots on hides the 3D viewport.
             hud.SetShowPaperdollBodySlots(true);

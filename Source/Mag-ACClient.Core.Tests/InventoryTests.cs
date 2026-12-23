@@ -4,7 +4,10 @@ using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
+using ACE.Networking.Common;
 using ACE.Networking.Common.Messages;
+using ACE.Networking.Common.Messages.GameActions;
+using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Networking;
 using Mag_ACClient.Core.Tests.Helpers;
 
@@ -21,6 +24,7 @@ namespace Mag_ACClient.Core.Tests
         private const uint Sword = 0x80000010;
         private const uint Pack = 0x80000020;
         private const uint Arrows = 0x80000030;
+        private const uint LooseArrows = 0x80000031;
 
         private static readonly TimeSpan timeout = TestWorld.Timeout;
 
@@ -32,6 +36,8 @@ namespace Mag_ACClient.Core.Tests
                 var client = TestWorld.NewClient(server);
                 await TestWorld.EnterAsync(server, client);
                 Assert.IsFalse(client.Inventory.IsRequestPending);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", Character), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the sword");
 
                 // Into a side pack, at its third slot.
                 var moving = client.Inventory.PutInContainerAsync(Sword, Pack, 2);
@@ -102,6 +108,29 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
+        public async Task APurchase_KeepsTheCharacterBusyUntilTheServerAnswers()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+
+                client.BuyFromVendor(0x70001234u, new[] { new ItemProfile(1, Arrows) });
+                await server.ReceiveActionAsync(GameActionType.Buy);
+                Assert.IsTrue(client.ItemUse.IsBusy);
+                Assert.IsTrue(client.Inventory.IsRequestPending);
+
+                await server.SendAsync(Refusal(2, Arrows, 0));
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 3, GameEventType.UseDone, writer => writer.Write(0u)));
+                await TestWorld.ReadUntilEventAsync(client, 3);
+                Assert.IsFalse(client.ItemUse.IsBusy);
+                Assert.IsFalse(client.Inventory.IsRequestPending);
+
+                await client.DisposeAsync();
+            }
+        }
+
+        [TestMethod]
         public async Task ARequest_EndsWhenTheItemIsTakenAwayOrStacked()
         {
             using (var server = new ScriptedServer())
@@ -134,6 +163,43 @@ namespace Mag_ACClient.Core.Tests
                 catch (OperationCanceledException)
                 {
                 }
+            }
+        }
+
+        [TestMethod]
+        public async Task APickUp_JoinsACarriedStack_AndARefusalNamesTheItem()
+        {
+            using (var server = new ScriptedServer())
+            {
+                var client = TestWorld.NewClient(server);
+                await TestWorld.EnterAsync(server, client);
+                await server.SendAsync(TestMessages.ItemCreate(Arrows, "Arrow", Character, stackSize: 40, maxStackSize: 100, classId: 300),
+                    GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(LooseArrows, "Arrow", 0, stackSize: 30, maxStackSize: 100, classId: 300),
+                    GameMessageGroup.SmartboxQueue);
+                await server.SendAsync(TestMessages.ItemCreate(Sword, "Sword", 0), GameMessageGroup.SmartboxQueue);
+                await WorldScript.WaitForAsync(() => client.Objects.Contains(Sword), "the items");
+
+                var merged = 0u;
+                client.Inventory.Merging += (_, into) => merged = into;
+
+                // All thirty fit on the forty, so they are stacked and not put in a slot of their own.
+                var stacking = client.Inventory.PickUpAsync(LooseArrows);
+                Assert.AreEqual("31000080" + "30000080" + "1E000000", TestWorld.Arguments(await server.ReceiveActionAsync(GameActionType.StackableMerge)));
+                Assert.AreEqual(Arrows, merged);
+                await server.SendAsync(TestMessages.StackSize(1, LooseArrows, 0, 0));
+                Assert.AreEqual(InventoryOutcome.Moved, (await stacking.WaitAsync(timeout)).Outcome);
+
+                var refused = client.Inventory.PickUpAsync(Sword);
+                await server.ReceiveActionAsync(GameActionType.PutItemInContainer);
+                await server.SendAsync(TestMessages.CharacterEvent(Character, 2, GameEventType.InventoryServerSaveFailed, writer =>
+                {
+                    writer.Write(Sword);
+                    writer.Write((uint)WeenieError.YouAreTooEncumbered);
+                }));
+                Assert.AreEqual("The Sword can't be picked up - you are too encumbered", (await refused.WaitAsync(timeout)).Message);
+
+                await client.DisposeAsync();
             }
         }
 

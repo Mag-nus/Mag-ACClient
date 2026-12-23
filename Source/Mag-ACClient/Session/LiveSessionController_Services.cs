@@ -219,33 +219,38 @@ namespace Mag_ACClient
                 return;
 
             var objectId = payload.Item.ObjectId;
+            // retail: gmSalvageUI::DragItemAcceptable; an unsuitable item is refused without a text
             if (!IsObjectOwnedByPlayer(objectId) || !client.Objects.TryGet(objectId, out var obj))
             {
-                EnqueueFeedback("You must own that item to salvage it.");
+                EnqueueFeedback("You can only salvage items that you own!");
                 return;
             }
 
-            if (ObjectTable.IsContainerObject(obj))
+            if (ObjectTable.IsContainerObject(obj) && client.Objects.GetContainerItems(objectId).Count > 0)
             {
-                var added = StageSalvageContainerRecursive(objectId);
-                if (added == 0)
-                    EnqueueFeedback($"No salvageable items found in {obj.Name}.");
+                EnqueueFeedback($"Adding contents of {obj.AppropriateName}", isError: false);
+                StageSalvageContainerRecursive(objectId);
                 return;
             }
 
-            if (!TryStageSalvageObject(obj, out var reason) && !string.IsNullOrEmpty(reason))
-                EnqueueFeedback(reason);
+            TryStageSalvageObject(obj);
         }
 
-        private int StageSalvageContainerRecursive(uint containerId)
+        private void StageSalvageContainerRecursive(uint containerId)
         {
-            var added = 0;
             foreach (var child in client.Objects.GetContainerItems(containerId))
                 if (ObjectTable.IsContainerObject(child))
-                    added += StageSalvageContainerRecursive(child.Id);
-                else if (TryStageSalvageObject(child, out _))
-                    added++;
-            return added;
+                    StageSalvageContainerRecursive(child.Id);
+                else
+                    TryStageSalvageObject(child);
+        }
+
+        private bool IsAcceptedForSalvage(uint objectId)
+        {
+            if (client == null || hud == null || !IsObjectOwnedByPlayer(objectId) || !client.Objects.TryGet(objectId, out var obj)
+                || hud.Salvage.Contains(objectId))
+                return false;
+            return client.Objects.GetContainerItems(objectId).Count > 0 || IsSuitableForSalvage(obj);
         }
 
         private static bool IsValidSalvageMaterial(MaterialType mat)
@@ -312,47 +317,26 @@ namespace Mag_ACClient
             }
         }
 
-        private bool TryStageSalvageObject(KnownObject obj, out string refusal)
+        private void TryStageSalvageObject(KnownObject obj)
         {
-            refusal = null;
-            if (obj == null || hud == null || !hud.Salvage.IsOpen)
-                return false;
+            if (hud.Salvage.IsOpen && !hud.Salvage.Contains(obj.Id) && IsSuitableForSalvage(obj))
+                hud.Salvage.AddItem(ToHudItemEntry(obj, selected: false));
+        }
 
-            if (obj.Id == hud.Salvage.ToolId)
-            {
-                refusal = "You cannot salvage the salvaging tool itself.";
-                return false;
-            }
-            if (hud.Salvage.Contains(obj.Id))
-                return false;
-
+        // retail: gmSalvageUI::IsItemSuitable
+        private bool IsSuitableForSalvage(KnownObject obj)
+        {
             var w = obj.Weenie;
-            if (w.ObjectFlags.HasFlag(ObjectDescriptionFlag.Retained))
-            {
-                refusal = $"The {obj.Name} is retained and cannot be salvaged.";
+            if (obj.Id == hud.Salvage.ToolId || w.ObjectFlags.HasFlag(ObjectDescriptionFlag.Retained))
                 return false;
-            }
             if (!w.Material.HasValue || !IsValidSalvageMaterial(w.Material.Value))
-            {
-                refusal = $"The {obj.Name} has no salvageable material.";
                 return false;
-            }
             if (w.Structure.HasValue && w.Structure.Value >= 100)
-            {
-                refusal = $"The {obj.Name} is already full salvage.";
                 return false;
-            }
 
-            var allowMultiple = client.Character.HasOption(CharacterOptions2.SalvageMultiple);
-            if (!allowMultiple && hud.Salvage.Items.Count > 0
-                && client.Objects.TryGet(hud.Salvage.Items[0].ObjectId, out var first)
-                && first.Weenie.Material != w.Material)
-            {
-                refusal = "Enable Salvage Multiple Materials in Character Options to salvage mixed materials at once.";
-                return false;
-            }
-
-            return hud.Salvage.AddItem(ToHudItemEntry(obj, selected: false));
+            return client.Character.HasOption(CharacterOptions2.SalvageMultiple) || hud.Salvage.Items.Count == 0
+                || !client.Objects.TryGet(hud.Salvage.Items[0].ObjectId, out var first)
+                || first.Weenie.Material == w.Material;
         }
 
         private void OnItemDroppedOnSlumlord(HudItemDragPayload payload)

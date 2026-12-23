@@ -99,18 +99,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Whether the server has said that a blow began, and not yet that it is done, during which the retail client shows its busy cursor.
-        /// </summary>
-        public bool HasAttackCommenced
-        {
-            get
-            {
-                lock (gate)
-                    return attackCommenced;
-            }
-        }
-
-        /// <summary>
         /// Whether there is an attack that Escape, a failed movement or another selection ends.
         /// retail: ClientCombatSystem::RepeatAttackInProgress
         /// </summary>

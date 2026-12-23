@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 
 using ACE.Entity.Enum;
 
@@ -33,9 +34,7 @@ namespace Mag_ACClient.UI
                         return;
                     Vendor.SetCategoryFilter(filters[idx].Mask, filters[idx].Name);
                     vendorStockScroll = 0;
-                    var remaining = Vendor.GetFilteredStockItems();
-                    if (Vendor.SelectedStockIndex >= 0 && !remaining.Exists(r => r.StockIndex == Vendor.SelectedStockIndex))
-                        Vendor.SelectedStockIndex = remaining.Count > 0 ? remaining[0].StockIndex : -1;
+                    SelectFirstVendorStock();
                 },
                 RowHeight = 18,
                 MaxVisibleRows = 6,
@@ -101,7 +100,7 @@ namespace Mag_ACClient.UI
             CloseDropdown();
             if (confirmIfBasketsNonEmpty && (Vendor.BuyBasket.Count > 0 || Vendor.SellBasket.Count > 0))
             {
-                ShowLocalConfirmation("You still have items in your buy/sell lists. Leave this vendor?", accepted =>
+                ShowLocalConfirmation("You have not completed all transactions. Are you sure you want to leave this vendor?", accepted =>
                 {
                     if (accepted)
                         CloseVendor(confirmIfBasketsNonEmpty: false);
@@ -226,7 +225,7 @@ namespace Mag_ACClient.UI
         private void ScrollVendorBuy(int delta)
         {
             var visible = vendorBuyListEl != null && vendorBuyListEl.Children.Count > 0 ? vendorBuyListEl.Children.Count : 1;
-            vendorBuyScroll = Math.Clamp(vendorBuyScroll - delta, 0, Math.Max(0, Vendor.BuyBasket.Count - visible));
+            vendorBuyScroll = Math.Clamp(vendorBuyScroll - delta, 0, Math.Max(0, BuyListIcons().Count - visible));
         }
 
         private void ScrollVendorSell(int delta)
@@ -275,96 +274,183 @@ namespace Mag_ACClient.UI
                 };
         }
 
+        // retail: the shop list's items are objects, and clicking one selects it
+        private void SelectVendorStock(int index)
+        {
+            Vendor.SelectedStockIndex = index;
+            var stock = Vendor.SelectedStock;
+            // retail: selecting what is already selected changes nothing, the slider included
+            if (stock == null || stock.ObjectId == selectedItemObjectId)
+                return;
+
+            var entry = new HudItemEntry
+            {
+                ObjectId = stock.ObjectId,
+                Name = stock.Name,
+                PluralName = stock.PluralName,
+                Icon = stock.Icon,
+                StackCount = Vendor.StockStackSize(stock),
+                MaxStackSize = stock.MaxStackSize
+            };
+            SetSelectedItemDetails(entry.ObjectId, entry.StackCount);
+            InventoryItemClicked?.Invoke(entry);
+            // retail: the slider starts at 1 on the open vendor's goods
+            SelectedStackSplitAmount = 1;
+        }
+
+        private void SelectFirstVendorStock()
+        {
+            var filtered = Vendor.GetFilteredStockItems();
+            SelectVendorStock(filtered.Count > 0 ? filtered[0].StockIndex : -1);
+        }
+
+        // What a buy takes of the selected stock. retail: ItemHolder::GetObjectSplitSize
+        private int VendorBuyAmount(VendorStockItem stock)
+        {
+            if (stock.MaxStackSize <= 1)
+                return 1;
+            return stock.ObjectId == selectedItemObjectId ? SelectedStackSplitAmount : Vendor.StockStackSize(stock);
+        }
+
+        // retail: PStringBase::InsertCommas, whatever the machine's own format
+        private static string WithCommas(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
+
+        private bool CanAfford(int cost)
+        {
+            if (cost <= Vendor.AvailableMoney)
+                return true;
+            ShowTransientNotice("You don't have enough money");
+            return false;
+        }
+
+        // retail: gmVendorUI::InqListSlotCount against the main pack
+        private bool HasRoomFor(int itemSlots, int containerSlots)
+        {
+            if (itemSlots <= Vendor.FreeItemSlots && containerSlots <= Vendor.FreeContainerSlots)
+                return true;
+            ShowTransientNotice("You must empty some slots in your backpack first");
+            return false;
+        }
+
+        private bool BuyFromVendorStock(VendorStockItem stock, int amount)
+        {
+            var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, stock.UnitValue, amount, stock.IsTradeNote);
+            if (!CanAfford(cost) || !HasRoomFor(stock.IsContainer ? 0 : 1, stock.IsContainer ? 1 : 0))
+                return false;
+
+            if (Vendor.UsesAlternateCurrency)
+                Vendor.LastSale = cost;
+            VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (stock.ObjectId, amount) });
+            return true;
+        }
+
         private void ExecuteVendorBuySelectedStock()
         {
-            if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
-                return;
-            var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
-            var qty = stock.ObjectId == selectedItemObjectId && SelectedStackSplitAmount > 0
-                ? SelectedStackSplitAmount
-                : Math.Max(1, stock.StackSize);
-            qty = Math.Clamp(qty, 1, 5000);
-            if (stock.StockAmount > 0)
-                qty = Math.Min(qty, stock.StockAmount);
-
-            var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, stock.UnitValue, qty, stock.IsTradeNote);
-            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
-            if (cost > available)
-            {
-                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                return;
-            }
-
-            VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (stock.ObjectId, qty) });
+            if (Vendor.IsOpen && Vendor.SelectedStock is { } stock)
+                BuyFromVendorStock(stock, VendorBuyAmount(stock));
         }
 
         private void AddSelectedStockToBuyBasket()
         {
-            if (!Vendor.IsOpen || Vendor.SelectedStockIndex < 0 || Vendor.SelectedStockIndex >= Vendor.StockItems.Count)
-                return;
-            var stock = Vendor.StockItems[Vendor.SelectedStockIndex];
-            var addQty = stock.ObjectId == selectedItemObjectId && SelectedStackSplitAmount > 0
-                ? SelectedStackSplitAmount
-                : Math.Max(1, stock.StackSize);
-            var cap = stock.StockAmount > 0 ? Math.Min(5000, stock.StockAmount) : 5000;
+            if (Vendor.IsOpen && Vendor.SelectedStock is { } stock)
+                TryAddToBuyBasket(stock, VendorBuyAmount(stock));
+        }
+
+        /// <summary>
+        /// retail: VendorItemsUI::AddToBuyList
+        /// </summary>
+        public bool TryAddToBuyBasket(VendorStockItem stock, int amount)
+        {
             var existing = Vendor.BuyBasket.Find(b => b.ObjectId == stock.ObjectId);
-            if (existing != null)
-                existing.Count = Math.Min(cap, existing.Count + addQty);
-            else
+            if (existing == null)
+            {
                 Vendor.BuyBasket.Add(new VendorBasketEntry
                 {
                     ObjectId = stock.ObjectId,
                     Name = stock.Name,
                     Icon = stock.Icon,
                     UnitValue = stock.UnitValue,
-                    Count = Math.Clamp(addQty, 1, cap),
-                    MaxCount = cap,
+                    Count = amount,
+                    IsStackable = stock.MaxStackSize > 1,
+                    IsContainer = stock.IsContainer,
                     IsTradeNote = stock.IsTradeNote
                 });
+                return true;
+            }
+
+            if (existing.Count + amount > 5000)
+            {
+                ShowTransientNotice("I can't possibly sell you that much! Please be a little more reasonable.");
+                return false;
+            }
+
+            existing.Count += amount;
+            return true;
         }
+
+        private VendorBasketEntry SelectedBuyEntry =>
+            Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count ? Vendor.BuyBasket[Vendor.SelectedBuyIndex] : null;
 
         private void ExecuteVendorBuySelectedBasketItem()
         {
-            if (!Vendor.IsOpen || Vendor.SelectedBuyIndex < 0 || Vendor.SelectedBuyIndex >= Vendor.BuyBasket.Count)
+            if (!Vendor.IsOpen || SelectedBuyEntry is not { } item || Vendor.FindStock(item.ObjectId) is not { } stock)
                 return;
-            var item = Vendor.BuyBasket[Vendor.SelectedBuyIndex];
-            var cost = VendorState.ComputeVendorSellPrice(Vendor.SellRate, item.UnitValue, item.Count, item.IsTradeNote);
-            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
-            if (cost > available)
-            {
-                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                return;
-            }
-            Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
-            Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
-            VendorBuyRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, item.Count) });
+            if (BuyFromVendorStock(stock, item.IsStackable ? item.Count : 1))
+                ClearSelectedBuyBasketItem();
         }
 
         private void ExecuteVendorBuyAll()
         {
             if (!Vendor.IsOpen || Vendor.BuyBasket.Count == 0)
                 return;
-            long available = Vendor.CurrencyClassId == 0 ? Vendor.PlayerPyreals : Vendor.CurrencyAmount;
-            if (Vendor.GetBuyBasketTotal() > available)
-            {
-                AddChatMessage("You don't have enough money.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                return;
-            }
+
+            var total = Vendor.GetBuyBasketTotal();
+            var itemSlots = 0;
+            var containerSlots = 0;
             var batch = new List<(uint, int)>(Vendor.BuyBasket.Count);
             foreach (var item in Vendor.BuyBasket)
+            {
+                var slots = item.IsStackable ? 1 : item.Count;
+                if (item.IsContainer)
+                    containerSlots += slots;
+                else
+                    itemSlots += slots;
                 batch.Add((item.ObjectId, item.Count));
+            }
+            if (!CanAfford(total) || !HasRoomFor(itemSlots, containerSlots))
+                return;
+
+            if (Vendor.UsesAlternateCurrency)
+                Vendor.LastSale = total;
             Vendor.BuyBasket.Clear();
             Vendor.SelectedBuyIndex = -1;
             VendorBuyRequested?.Invoke(Vendor.VendorId, batch);
         }
 
+        // The whole of a stack, or one piece of what doesn't stack.
         private void ClearSelectedBuyBasketItem()
         {
-            if (Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count)
+            if (SelectedBuyEntry is not { } item)
+                return;
+
+            if (!item.IsStackable && item.Count > 1)
             {
-                Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
-                Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
+                item.Count--;
+                return;
             }
+
+            Vendor.BuyBasket.RemoveAt(Vendor.SelectedBuyIndex);
+            Vendor.SelectedBuyIndex = Math.Min(Vendor.SelectedBuyIndex, Vendor.BuyBasket.Count - 1);
+        }
+
+        // retail: the buy list has an icon for each piece of what doesn't stack
+        private List<VendorBasketEntry> BuyListIcons()
+        {
+            var icons = new List<VendorBasketEntry>();
+            foreach (var entry in Vendor.BuyBasket)
+                for (var i = 0; i < (entry.IsStackable ? 1 : entry.Count); i++)
+                    icons.Add(entry);
+            return icons;
         }
 
         private void ExecuteVendorSellSelectedBasketItem()
@@ -372,9 +458,23 @@ namespace Mag_ACClient.UI
             if (!Vendor.IsOpen || Vendor.SelectedSellIndex < 0 || Vendor.SelectedSellIndex >= Vendor.SellBasket.Count)
                 return;
             var item = Vendor.SellBasket[Vendor.SelectedSellIndex];
+
+            // retail: gmVendorUI::SellSingleItem
+            if (sidePackContents.TryGetValue(item.ObjectId, out var contents) && contents.Count > 0)
+            {
+                ShowTransientNotice("Cannot sell container that isn't empty");
+                return;
+            }
+            if (item.IsStackable && item.ObjectId == selectedItemObjectId && SelectedStackSplitAmount < SelectedItemStackCount)
+            {
+                ShowTransientNotice("Cannot sell part of a stack");
+                return;
+            }
+
             Vendor.SellBasket.RemoveAt(Vendor.SelectedSellIndex);
             Vendor.SelectedSellIndex = Math.Min(Vendor.SelectedSellIndex, Vendor.SellBasket.Count - 1);
-            VendorSellRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, item.Count) });
+            Vendor.LastSale = 0;
+            VendorSellRequested?.Invoke(Vendor.VendorId, new[] { (item.ObjectId, 1) });
         }
 
         private void ExecuteVendorSellAll()
@@ -386,6 +486,7 @@ namespace Mag_ACClient.UI
                 batch.Add((item.ObjectId, item.Count));
             Vendor.SellBasket.Clear();
             Vendor.SelectedSellIndex = -1;
+            Vendor.LastSale = 0;
             VendorSellRequested?.Invoke(Vendor.VendorId, batch);
         }
 
@@ -459,7 +560,6 @@ namespace Mag_ACClient.UI
                     UiElement.SetItemSlotContent(
                         slot,
                         ResolveIcon(item.Icon),
-                        stackCount: item.StackCount,
                         dragAcceptState: hoverSlot ? dragState : 0u,
                         tooltip: FormatItemTooltip(item));
                 }
@@ -490,6 +590,19 @@ namespace Mag_ACClient.UI
                 vendorStockScroll = 0;
                 vendorBuyScroll = 0;
                 vendorSellScroll = 0;
+                SelectFirstVendorStock();
+            }
+
+            // A limited stock shrinks as it goes on the buy list, and is gone when all of it is there.
+            if (Vendor.SelectedStock is { } selected && selected.ObjectId == selectedItemObjectId)
+            {
+                if (selected.StockAmount > 0 && selected.StockAmount <= Vendor.AmountInBuyBasket(selected.ObjectId))
+                    SelectVendorStock(-1);
+                else if (Vendor.StockStackSize(selected) != SelectedItemStackCount)
+                {
+                    SetSelectedItemDetails(selected.ObjectId, Vendor.StockStackSize(selected));
+                    SelectedStackSplitAmount = 1;
+                }
             }
 
             if (vendorPageItems != null)
@@ -519,13 +632,12 @@ namespace Mag_ACClient.UI
                     if (idx < filteredStock.Count)
                     {
                         var (item, stockIdx) = filteredStock[idx];
-                        var price = Vendor.GetStockUnitPrice(item);
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(item.Icon),
                             selected: stockIdx == Vendor.SelectedStockIndex,
                             stackCount: item.StockAmount > 1 ? item.StockAmount : 0,
-                            tooltip: $"{item.Name} ({price:N0} {currencyLabel})");
+                            tooltip: item.Name);
                         if (Vendor.ActiveTab == 0)
                             visibleVendorStockSlots.Add((slot, default, stockIdx));
                     }
@@ -538,27 +650,29 @@ namespace Mag_ACClient.UI
             if (vendorBuyListEl != null && vendorBuyListEl.Children.Count > 0)
             {
                 var slotCount = vendorBuyListEl.Children.Count;
-                vendorBuyScroll = Math.Clamp(vendorBuyScroll, 0, Math.Max(0, Vendor.BuyBasket.Count - slotCount));
+                var icons = BuyListIcons();
+                vendorBuyScroll = Math.Clamp(vendorBuyScroll, 0, Math.Max(0, icons.Count - slotCount));
                 for (var s = 0; s < slotCount; s++)
                 {
                     var slot = vendorBuyListEl.Children[s];
                     var idx = vendorBuyScroll + s;
-                    if (idx < Vendor.BuyBasket.Count)
+                    if (idx < icons.Count)
                     {
-                        var entry = Vendor.BuyBasket[idx];
+                        var entry = icons[idx];
+                        var entryIndex = Vendor.BuyBasket.IndexOf(entry);
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveIcon(entry.Icon),
-                            selected: idx == Vendor.SelectedBuyIndex,
-                            stackCount: entry.Count,
-                            tooltip: entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
+                            selected: entryIndex == Vendor.SelectedBuyIndex,
+                            stackCount: entry.IsStackable ? entry.Count : 0,
+                            tooltip: entry.IsStackable && entry.Count > 1 ? $"{entry.Name} ({entry.Count})" : entry.Name);
                         if (Vendor.ActiveTab == 1)
-                            visibleVendorBuySlots.Add((slot, default, idx));
+                            visibleVendorBuySlots.Add((slot, default, entryIndex));
                     }
                     else
                         UiElement.ResetItemSlotEmpty(slot);
                 }
-                SyncHorizScrollbar(vendorBuyScrollEl, vendorBuyScroll, slotCount, Vendor.BuyBasket.Count);
+                SyncHorizScrollbar(vendorBuyScrollEl, vendorBuyScroll, slotCount, icons.Count);
             }
 
             if (vendorSellListEl != null && vendorSellListEl.Children.Count > 0)
@@ -597,17 +711,23 @@ namespace Mag_ACClient.UI
                 SyncHorizScrollbar(vendorSellScrollEl, vendorSellScroll, slotCount, Vendor.SellBasket.Count);
             }
 
-            var selStock = Vendor.SelectedStockIndex >= 0 && Vendor.SelectedStockIndex < Vendor.StockItems.Count
-                ? Vendor.StockItems[Vendor.SelectedStockIndex]
-                : null;
+            // retail: VendorItemsUI::UpdateItemsUI shows the selected object only while it is in the list
+            var selStock = Vendor.SelectedStock;
+            if (selStock != null && (selStock.ObjectId != selectedItemObjectId || !filteredStock.Exists(f => f.StockIndex == Vendor.SelectedStockIndex)))
+                selStock = null;
+            var amount = selStock != null ? VendorBuyAmount(selStock) : 0;
+            var cost = selStock != null ? VendorState.ComputeVendorSellPrice(Vendor.SellRate, selStock.UnitValue, amount, selStock.IsTradeNote) : 0;
             if (vendorSelectedNameEl != null)
-                vendorSelectedNameEl.Text = selStock?.Name ?? string.Empty;
+                vendorSelectedNameEl.Text = selStock == null ? string.Empty : amount > 1 ? $"{amount} {selStock.PluralName}" : selStock.Name;
             if (vendorSelectedCostEl != null)
-                vendorSelectedCostEl.Text = selStock != null ? $"{Vendor.GetStockUnitPrice(selStock):N0} {currencyLabel}" : string.Empty;
+                vendorSelectedCostEl.Text = selStock == null ? string.Empty
+                    : Vendor.UsesAlternateCurrency
+                        ? $"This item costs {cost} {currencyLabel}. You have {Vendor.AvailableMoney} {currencyLabel}."
+                        : $"{(amount <= 1 ? "costs" : "cost")} {WithCommas(cost)}p (you have {WithCommas(Vendor.PlayerPyreals)}p)";
             SyncButtonEnabled(vendorBuyNowBtn, selStock != null);
             SyncButtonEnabled(vendorAddToBuyBtn, selStock != null);
 
-            var hasSelBuy = Vendor.SelectedBuyIndex >= 0 && Vendor.SelectedBuyIndex < Vendor.BuyBasket.Count;
+            var hasSelBuy = SelectedBuyEntry != null;
             SyncButtonEnabled(vendorBuyItemBtn, hasSelBuy);
             SyncButtonEnabled(vendorBuyAllBtn, Vendor.BuyBasket.Count > 0);
             SyncButtonEnabled(vendorBuyClearItemBtn, hasSelBuy);
@@ -623,23 +743,24 @@ namespace Mag_ACClient.UI
             foreach (var b in Vendor.BuyBasket)
                 buyCount += b.Count;
             var buyTotal = Vendor.GetBuyBasketTotal();
+            var items = buyCount == 1 ? "item" : "items";
             if (vendorBuyTotalEl != null)
                 vendorBuyTotalEl.Text = Vendor.UsesAlternateCurrency
-                    ? $"Buying {buyCount} {(buyCount == 1 ? "item" : "items")} worth {buyTotal:N0} {currencyLabel}."
-                    : $"Buying {buyCount} {(buyCount == 1 ? "item" : "items")} for {buyTotal:N0} pyreals.";
+                    ? $"Buying {buyCount} {items} worth {buyTotal} {currencyLabel}."
+                    : $"Buying {buyCount} {items} worth {WithCommas(buyTotal)}p";
             if (vendorBuyPurseEl != null)
                 vendorBuyPurseEl.Text = Vendor.UsesAlternateCurrency
-                    ? $"You have {Vendor.CurrencyAmount:N0} {currencyLabel}."
-                    : $"You have {Vendor.PlayerPyreals:N0} pyreals.";
+                    ? $"You have {Vendor.AvailableMoney} {currencyLabel}."
+                    : $"You have {WithCommas(Vendor.PlayerPyreals)}p";
 
             var sellCount = 0;
             foreach (var s in Vendor.SellBasket)
                 sellCount += s.Count;
             var sellTotal = Vendor.GetSellBasketTotal();
             if (vendorSellTotalEl != null)
-                vendorSellTotalEl.Text = $"Selling {sellCount} {(sellCount == 1 ? "item" : "items")} for {sellTotal:N0} pyreals.";
+                vendorSellTotalEl.Text = $"Selling {sellCount} {(sellCount == 1 ? "item" : "items")} worth {WithCommas(sellTotal)}p";
             if (vendorSellPurseEl != null)
-                vendorSellPurseEl.Text = $"You have {Vendor.PlayerPyreals:N0} pyreals.";
+                vendorSellPurseEl.Text = $"You have {WithCommas(Vendor.PlayerPyreals)}p";
         }
 
         private static void SyncHorizScrollbar(UiElement scrollEl, int scrollOffset, int visibleCount, int totalCount)
@@ -709,13 +830,14 @@ namespace Mag_ACClient.UI
         }
 
         private void DrawVendorBuyListFallback(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketListFallback(Vendor.BuyBasket, Vendor.SelectedBuyIndex, vendorBuyScroll, visibleVendorBuySlots, el, list, clip);
+            DrawVendorBasketListFallback(Vendor.BuyBasket, BuyListIcons(), Vendor.SelectedBuyIndex, vendorBuyScroll, visibleVendorBuySlots, el, list, clip);
 
         private void DrawVendorSellListFallback(UiElement el, UiDrawList list, UiRect clip) =>
-            DrawVendorBasketListFallback(Vendor.SellBasket, Vendor.SelectedSellIndex, vendorSellScroll, visibleVendorSellSlots, el, list, clip);
+            DrawVendorBasketListFallback(Vendor.SellBasket, Vendor.SellBasket, Vendor.SelectedSellIndex, vendorSellScroll, visibleVendorSellSlots, el, list, clip);
 
         private void DrawVendorBasketListFallback(
             List<VendorBasketEntry> basket,
+            List<VendorBasketEntry> icons,
             int selectedIndex,
             int scroll,
             List<(UiElement Slot, UiRect FallbackRect, int Index)> hits,
@@ -725,28 +847,29 @@ namespace Mag_ACClient.UI
         {
             const int Slot = 32;
             const int Step = 34;
-            var start = Math.Clamp(scroll, 0, Math.Max(0, basket.Count - 1));
+            var start = Math.Clamp(scroll, 0, Math.Max(0, icons.Count - 1));
             var x = el.Bounds.X + 2;
             var y = el.Bounds.Y + Math.Max(0, (el.Bounds.Height - Slot) / 2);
             var font = currentFontResolver?.Invoke(DefaultFontId);
-            for (var i = start; i < basket.Count; i++)
+            for (var i = start; i < icons.Count; i++)
             {
                 if (x + Slot > el.Bounds.Right)
                     break;
-                var item = basket[i];
+                var item = icons[i];
+                var index = basket.IndexOf(item);
                 var dest = new UiRect(x, y, Slot, Slot);
                 var texId = ResolveIcon(item.Icon);
                 if (texId != 0)
                     list.AddImage(texId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 else
                     list.AddSolid(dest, new UiColor(42, 46, 56, 220), clip);
-                if (item.Count > 1 && font != null)
+                if (item.Count > 1 && font != null && (item.IsStackable || icons == basket))
                     font.EmitText(list, item.Count.ToString(), dest.X + 2, dest.Bottom - font.LineHeight, Slot, UiColor.White, UiColor.Black, clip, oneLine: true);
-                if (i == selectedIndex)
+                if (index == selectedIndex)
                     list.AddImage(SelectionBorderTextureId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 var clipped = dest.Intersect(clip);
                 if (!clipped.IsEmpty)
-                    hits.Add((null, clipped, i));
+                    hits.Add((null, clipped, index));
                 x += Step;
             }
         }

@@ -99,11 +99,10 @@ namespace Mag_ACClient
                     activeGroundContainerId = 0;
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                     {
-                        client.Inventory.CloseGroundContainer(containerId);
-                        if (selectedTargetId != 0
-                            && client.Objects.TryGet(selectedTargetId, out var sel)
-                            && (sel.ContainerId == containerId || (prevActive != 0 && sel.ContainerId == prevActive)))
-                            ClearSelection(willinglyLost: true);
+                        // retail: gmExternalContainerUI::CloseCurrentContainer uses the container again
+                        if (client.Objects.TryGet(containerId, out var container))
+                            ExecuteWorldUse(containerId, container);
+                        ClearSelectionInContainer(containerId, prevActive);
                     }
                 },
                 GroundContainerSubPackSelected = subPackId =>
@@ -111,11 +110,6 @@ namespace Mag_ACClient
                     if (openGroundContainerId == 0 || subPackId == 0)
                         return;
                     activeGroundContainerId = subPackId;
-                    if (subPackId != openGroundContainerId
-                        && client != null
-                        && client.Session.State == ClientSessionState.InWorld
-                        && client.Objects.GetContainerItems(subPackId).Count == 0)
-                        _ = client.ItemUse.UseAsync(subPackId, shutdownCts.Token);
                     inventorySyncDirty = true;
                 },
                 ShortcutActivated = OnShortcutActivated,
@@ -127,61 +121,10 @@ namespace Mag_ACClient
                         inventorySyncDirty = true;
                     }
                 },
-                ItemDroppedOnShortcut = (payload, slotIndex) =>
-                {
-                    if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null)
-                        return;
-                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex == slotIndex)
-                        return;
-
-                    // Retail gmToolbarUI::IsShortcutEligible rejects creatures and corpses.
-                    if (payload.Item.ObjectId != 0
-                        && client.Objects.TryGet(payload.Item.ObjectId, out var scObj)
-                        && ((scObj.Weenie.Type & ItemType.Creature) != 0 || scObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Corpse)))
-                        return;
-
-                    var existing = client.Character.GetShortcuts();
-                    var displaced = Array.Find(existing, s => s.Index == (uint)slotIndex);
-                    var hasDisplaced = displaced.ObjectId != 0 || displaced.SpellId != 0;
-
-                    if (payload.Source == HudItemDragSource.ToolbarShortcut && payload.SourceSlotIndex >= 0)
-                    {
-                        var srcSlot = (uint)payload.SourceSlotIndex;
-                        if (hasDisplaced)
-                            client.AddShortcut(srcSlot, displaced.ObjectId, displaced.SpellId);
-                        else
-                            client.RemoveShortcut(srcSlot);
-                    }
-                    else
-                    {
-                        // Deduplicate if the same item already occupies another shortcut slot.
-                        if (payload.Item.ObjectId != 0)
-                        {
-                            var dup = Array.Find(existing, s => s.ObjectId == payload.Item.ObjectId && s.Index != (uint)slotIndex);
-                            if (dup.ObjectId != 0)
-                                client.RemoveShortcut(dup.Index);
-                        }
-
-                        // Shift displaced shortcut to first empty slot to the right, wrapping around 0..8.
-                        if (hasDisplaced)
-                        {
-                            for (uint offset = 1; offset < 9; offset++)
-                            {
-                                var cand = ((uint)slotIndex + offset) % 9u;
-                                if (!Array.Exists(existing, s => s.Index == cand))
-                                {
-                                    client.AddShortcut(cand, displaced.ObjectId, displaced.SpellId);
-                                    break;
-                                }
-                            }
-                        }
-                    }
-
-                    client.AddShortcut((uint)slotIndex, payload.Item.ObjectId, payload.Item.SpellId);
-                    inventorySyncDirty = true;
-                },
+                ItemDroppedOnShortcut = OnItemDroppedOnShortcut,
                 ItemDroppedOnContainer = OnItemDroppedOnContainer,
                 ItemDroppedOnItem = OnItemDroppedOnItem,
+                ItemCooldownPhase = id => client?.ItemCooldownPhase(id) ?? 0,
                 ItemDroppedOnPaperdoll = OnItemDroppedOnPaperdoll,
                 ItemDroppedOnWorld = OnItemDroppedOnWorld,
                 UseTargetSelected = targetId =>
@@ -350,27 +293,6 @@ namespace Mag_ACClient
                 SpellCastRequested = RequestCastSpell,
                 SpellRightClicked = ExamineSpell,
                 EndowmentRightClicked = id => RequestExamine(id),
-                SpellDroppedOnShortcut = (spellId, slotIndex) =>
-                {
-                    if (client == null || client.Session.State != ClientSessionState.InWorld || slotIndex < 0 || slotIndex >= 9)
-                        return;
-                    var existing = client.Character.GetShortcuts();
-                    var displaced = Array.Find(existing, s => s.Index == (uint)slotIndex);
-                    if (displaced.ObjectId != 0 || displaced.SpellId != 0)
-                    {
-                        for (uint offset = 1; offset < 9; offset++)
-                        {
-                            var cand = ((uint)slotIndex + offset) % 9u;
-                            if (!Array.Exists(existing, s => s.Index == cand))
-                            {
-                                client.AddShortcut(cand, displaced.ObjectId, displaced.SpellId);
-                                break;
-                            }
-                        }
-                    }
-                    client.AddShortcut((uint)slotIndex, 0, spellId);
-                    inventorySyncDirty = true;
-                },
                 EndowmentUseRequested = RequestUseEndowment,
                 ComponentRowClicked = objectId =>
                 {
@@ -452,7 +374,7 @@ namespace Mag_ACClient
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.Trade.Close();
                 },
-                ItemDroppedOnTrade = (payload, slot) =>
+                ItemDroppedOnTrade = payload =>
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || payload.Item == null || !client.Trade.IsOpen)
                         return;
@@ -464,7 +386,7 @@ namespace Mag_ACClient
                     var stack = Math.Max(1, (int)known.StackSize);
                     if (payload.SplitAmount > 0 && payload.SplitAmount < stack)
                     {
-                        RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.SecureTrade, (uint)Math.Max(0, slot));
+                        RequestSplitAndStage(known, payload.SplitAmount, PendingSplitTarget.SecureTrade);
                         return;
                     }
                     if (ObjectTable.IsContainerObject(known))
@@ -473,17 +395,17 @@ namespace Mag_ACClient
                         if (children.Count > 0)
                         {
                             EnqueueFeedback($"Trading contents of {known.Name}", isError: false);
-                            var nextSlot = (uint)Math.Max(0, slot);
                             foreach (var child in children)
                                 if (!ObjectTable.IsContainerObject(child))
-                                    client.Trade.AddItem(child.Id, nextSlot++);
+                                    client.Trade.AddItem(child.Id, 0);
                             return;
                         }
                     }
-                    client.Trade.AddItem(payload.Item.ObjectId, (uint)Math.Max(0, slot));
+                    client.Trade.AddItem(payload.Item.ObjectId, 0);
                 }
             };
             controller.ItemDroppedOnSalvage = OnItemDroppedOnSalvage;
+            controller.SalvageAccepts = IsAcceptedForSalvage;
             controller.SalvageRequested = (toolId, items) =>
             {
                 if (client != null && client.Session.State == ClientSessionState.InWorld && toolId != 0 && items.Count > 0)
@@ -889,7 +811,7 @@ namespace Mag_ACClient
             if (openGroundContainerId != 0)
             {
                 if (!client.Objects.TryGet(openGroundContainerId, out var gc)
-                    || (gc.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(gc)) > ComputeContainerCloseRadiusSq(gc)))
+                    || IsOutOfUseRange(playerOrigin, gc))
                 {
                     openGroundContainerId = 0;
                     activeGroundContainerId = 0;
@@ -899,9 +821,9 @@ namespace Mag_ACClient
 
             if (hud.Vendor.IsOpen)
             {
-                if (!client.Objects.TryGet(hud.Vendor.VendorId, out var vObj)
-                    || (vObj.Position.IsInWorld && Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(vObj)) > 8.5f * 8.5f))
+                if (!client.Objects.TryGet(hud.Vendor.VendorId, out var vObj) || IsOutOfUseRange(playerOrigin, vObj))
                     hud.CloseVendor(confirmIfBasketsNonEmpty: false);
+                SyncVendorPurseAndRoom();
             }
 
             if (client.Trade.IsOpen)
@@ -1111,8 +1033,8 @@ namespace Mag_ACClient
                     BackgroundSetupId: 0,
                     AppearanceVersion: playerVisual.AppearanceVersion,
                     Appearance: playerVisual.Appearance,
-                    HeadingDegrees: hud.PaperdollCurrentHeading,
-                    CameraPosition: HudController.GetPaperdollCameraPosition(heritage, hud.PaperdollZoomOffset),
+                    HeadingDegrees: HudController.PaperdollHeadingDegrees,
+                    CameraPosition: HudController.GetPaperdollCameraPosition(heritage),
                     IsOlthoi: heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid,
                     InlineElementId: HudController.PaperdollViewportElementId,
                     MotionTableId: paperdollAnimId != 0 ? 0u : (player.Physics.MotionTableId ?? 0),
@@ -1134,6 +1056,14 @@ namespace Mag_ACClient
             var burdenLoad = capacity > 0f ? encumbrance / capacity : 0f;
             var runByDefault = client.Character.HasOption(CharacterOptions1.ToggleRun);
             ctx.UpdateMovementStats(runSkill, jumpSkill, currentStamina, burdenLoad, stance, runByDefault);
+        }
+
+        private void ClearSelectionInContainer(uint containerId, uint subPackId)
+        {
+            if (selectedTargetId != 0
+                && client.Objects.TryGet(selectedTargetId, out var sel)
+                && (sel.ContainerId == containerId || (subPackId != 0 && sel.ContainerId == subPackId)))
+                ClearSelection(willinglyLost: true);
         }
 
         private void EnqueueFeedback(string text, bool isError = true, bool notice = true, bool chat = false)
@@ -1282,10 +1212,31 @@ namespace Mag_ACClient
                 hud.Contracts.SelectedContractId = list.Count > 0 ? list[0].ContractId : 0u;
         }
 
-        private static float ComputeContainerCloseRadiusSq(KnownObject obj)
+        // retail: a range handler with the object's own use radius, between the two bodies and not their centres
+        private bool IsOutOfUseRange(Vector3 playerOrigin, KnownObject obj)
         {
-            var radius = obj?.Weenie.UseRadius is float ur && ur > 0f ? ur : 8.5f;
-            return radius * radius;
+            if (!obj.Position.IsInWorld)
+                return false;
+
+            var range = (obj.Weenie.UseRadius ?? 0f) + BodyRadius(obj) + BodyRadius(client.Objects.Player);
+            return Vector3.DistanceSquared(playerOrigin, ResolveObjectOrigin(obj)) > range * range;
+        }
+
+        private static float BodyRadius(KnownObject obj)
+        {
+            if (obj?.Physics.SetupId is not uint setupId || setupId == 0 || DatManager.PortalDat == null)
+                return 0f;
+            return DatManager.PortalDat.ReadFromDat<ACE.DatLoader.FileTypes.SetupModel>(setupId).Radius * (obj.Physics.Scale ?? 1f);
+        }
+
+        private void SyncVendorPurseAndRoom()
+        {
+            hud.Vendor.PlayerPyreals = client.Character.GetInt(PropertyInt.CoinValue) ?? 0;
+            var playerId = client.Objects.PlayerId;
+            if (client.Objects.Player is not { } player)
+                return;
+            hud.Vendor.FreeItemSlots = (player.Weenie.ItemsCapacity ?? 0) - client.Objects.GetContainerItems(playerId).Count;
+            hud.Vendor.FreeContainerSlots = (player.Weenie.ContainersCapacity ?? 0) - client.Objects.GetSubContainers(playerId).Count;
         }
 
         private static string FormatDatPosition(ACE.DatLoader.Entity.Position pos)
