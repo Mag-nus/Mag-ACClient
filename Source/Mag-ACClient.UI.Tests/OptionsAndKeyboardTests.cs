@@ -53,7 +53,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("I", parsed.GetKeyBinding("MoveForward", 0, "W"));
 
             parsed.ApplyMouseTurningDefaults();
-            Assert.IsTrue(parsed.BuildingDetailTextures);
+            Assert.IsFalse(parsed.BuildingDetailTextures);
             Assert.AreEqual(0.95f, parsed.CameraStiffness, 1e-3f);
             Assert.AreEqual(50f, parsed.CameraAdjustmentSpeed, 1e-3f);
             Assert.AreEqual(0.7f, parsed.MouseLookSensitivity, 1e-3f);

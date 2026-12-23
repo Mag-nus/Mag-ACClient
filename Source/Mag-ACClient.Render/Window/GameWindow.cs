@@ -62,6 +62,7 @@ flat in float vLayer;
 uniform sampler2DArray uMerged;
 uniform sampler1D uSlotMap;
 uniform sampler2D uDetail;
+uniform float uLodBias;
 uniform float uDetailTiling;
 uniform bool uDetailEnabled;
 uniform vec3 uFogColor;
@@ -70,12 +71,12 @@ out vec4 oColor;
 
 void main()
 {
-    vec3 lit = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r)).rgb * vLight;
+    vec3 lit = texture(uMerged, vec3(vUv, texelFetch(uSlotMap, int(vLayer), 0).r), uLodBias).rgb * vLight;
 
     // Retail single-pass detail (TEXOP_PREMODULATE + TEXOP_BLENDCURRENTALPHA): blends unlit detail over lit terrain with 0.85 fade cap between 10 m and 50 m.
     if (uDetailEnabled)
     {
-        vec4 detail = texture(uDetail, vUv * uDetailTiling);
+        vec4 detail = texture(uDetail, vUv * uDetailTiling, uLodBias);
         lit = mix(lit, detail.rgb, detail.a * clamp(1.0 - (vDepth - 10.0) * 0.025, 0.0, 1.0) * 0.85);
     }
 
@@ -117,6 +118,8 @@ void main()
         private int fogRangeLocation;
         private int fogColorLocation;
         private int brightnessScaleLocation;
+        private int lodBiasLocation;
+        private bool sharpFiltering;
         private bool hasDetail;
         private bool indoorOnly;
         private double indoorOnlyEnteredAt = -1.0;
@@ -126,6 +129,8 @@ void main()
         private SkyState retainedIndoorFog = SkyState.DefaultIndoorFog;
         private SkyOverrideState skyOverride;
         private float? lastSkyLightingTime;
+        private double nextFogTick;
+        private double nextLightTick;
         private Vector2D<int>? pendingClientSize;
         private int pendingResizeRetries;
         private bool inPortalSpace;
@@ -179,6 +184,11 @@ void main()
         private readonly Dictionary<(int X, int Y), (int LodDiv, BlockSides Stitch)> desiredTerrainTargets = new Dictionary<(int X, int Y), (int, BlockSides)>();
         private readonly Dictionary<(int X, int Y), bool> objectBlocks = new Dictionary<(int X, int Y), bool>();
         private readonly HashSet<(int X, int Y)> desiredObjectTargets = new HashSet<(int X, int Y)>();
+        private readonly Dictionary<uint, (Vector2 Velocity, Vector2 Offset)> gfxTexScroll = new Dictionary<uint, (Vector2, Vector2)>();
+        private uint lightsCellId;
+        private bool visibleLightsDirty = true;
+        private readonly HashSet<uint> visibleCells = new HashSet<uint>();
+        private readonly List<PointLight> visibleLights = new List<PointLight>();
         private readonly Dictionary<(int X, int Y), BlockBuildingScene> blockBuildingScenes = new Dictionary<(int X, int Y), BlockBuildingScene>();
         private readonly Dictionary<(int X, int Y), List<AnimatedObject>> blockAnimated = new Dictionary<(int X, int Y), List<AnimatedObject>>();
         private readonly Dictionary<(int X, int Y), List<(PhysicsScriptRunner Runner, StaticScriptPlacement Placement)>> blockScripts = new Dictionary<(int X, int Y), List<(PhysicsScriptRunner, StaticScriptPlacement)>>();
@@ -286,6 +296,9 @@ void main()
         private float autoDegradeBias;
         private double degradeFpsAccumSeconds;
         private int degradeFpsAccumFrames;
+        private float measuredFps;
+        private readonly float[] degradeBiasHistory = new float[29];
+        private int degradeBiasHistoryIndex;
         private bool multiPassAlpha;
         private int envTextureMipSkip;
         private float brightnessScale = 1f;
@@ -860,12 +873,15 @@ void main()
                 {
                     BuildingDetailEnabled = options.BuildingDetail,
                     DegradeDistance = degradeDistance,
+                    DrawnBlocks = desiredObjectTargets,
+                    GfxTexScroll = gfxTexScroll,
                     DegradeBias = preferencesApplied ? (automaticDegrades ? autoDegradeBias : graphicsPerformance) : 1f,
                     MultiPassAlpha = multiPassAlpha,
                     BrightnessScale = brightnessScale,
                     UserFogDisabled = userFogDisabled
                 };
                 objectLayer.SetTextureFiltering(options.Trilinear, anisotropicFiltering);
+                objectLayer.SharpFiltering = sharpFiltering;
                 objectLayer.SetEnvironmentTextureDetail(envTextureMipSkip);
                 objectLayer.SetObjectBuilder(objectBuilder);
                 if (textures.BuildingDetail != null)
@@ -892,6 +908,7 @@ void main()
             fogRangeLocation = gl.GetUniformLocation(program, "uFogRange");
             fogColorLocation = gl.GetUniformLocation(program, "uFogColor");
             brightnessScaleLocation = gl.GetUniformLocation(program, "uBrightnessScale");
+            lodBiasLocation = gl.GetUniformLocation(program, "uLodBias");
 
             var textures = builder.GetTextures();
             UploadTextures(textures, reserveCapacity: true);
@@ -1192,6 +1209,72 @@ void main()
             }
         }
 
+        private void UnloadWorldGraphics()
+        {
+            worldStreamer?.Dispose();
+            worldStreamer = null;
+            EvictOutdoorBlocks();
+            desiredTerrainTargets.Clear();
+            desiredObjectTargets.Clear();
+            currentIndoorCell = 0;
+            viewerIndoorScene = null;
+            lastIndoorVisibility = null;
+            indoorOnly = false;
+            indoorOnlyEnteredAt = -1.0;
+            cachedIndoorCells.Clear();
+            indoorCellAnimated.Clear();
+            indoorCellScripts.Clear();
+            indoorAnimated.Clear();
+            indoorScripts.Clear();
+            weatherScripts.Clear();
+            combinedStaticAnimated.Clear();
+            combinedStaticAnimSet.Clear();
+            objectLayer?.SetViewerIndoorScene(null, null);
+            objectLayer?.SyncAnimatedObjects(null);
+            objectLayer?.SetStaticAnimatedObjects(null);
+            objectLayer?.Dispose();
+            objectLayer = null;
+            visibleLightsDirty = true;
+            fullCache?.Dispose();
+            fullCache = null;
+            coarseCache?.Dispose();
+            coarseCache = null;
+            if (detailTexture != 0)
+            {
+                gl.DeleteTexture(detailTexture);
+                detailTexture = 0;
+            }
+            if (program != 0)
+            {
+                gl.DeleteProgram(program);
+                program = 0;
+            }
+            objectBuilder?.ClearTransientCaches();
+            objectBuilder = null;
+            builder = null;
+            worldInitialized = false;
+            objectLayerInitialized = false;
+        }
+
+        // retail: Render::ShouldDropHighDetail keeps them for Very High, and Render::UpdateFromPreferences reloads the textures
+        private void SetHighResTextures(bool use)
+        {
+            if (use == TerrainBuilder.UseHighResTextures)
+                return;
+
+            var reloadWorld = worldInitialized && ACE.DatLoader.DatManager.HighResDat != null;
+            if (objectLayerInitialized && ACE.DatLoader.DatManager.HighResDat != null)
+                UnloadWorldGraphics();
+            TerrainBuilder.UseHighResTextures = use;
+            if (!reloadWorld)
+                return;
+
+            EnsureWorldInitialized();
+            objectLayer?.SyncAnimatedObjects(options.AnimatedObjects);
+            if (options.SkyGroup != null && options.SkyObjects)
+                RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
+        }
+
         /// <summary>
         /// Releases all streamed world geometry, indoor scenes, sky layers, entities, scripts, camera/controller state, and playing audio so a second login starts completely clean.
         /// </summary>
@@ -1228,48 +1311,8 @@ void main()
 
             if (worldInitialized || objectLayerInitialized)
             {
-                worldStreamer?.Dispose();
-                worldStreamer = null;
-                EvictOutdoorBlocks();
-                desiredTerrainTargets.Clear();
-                desiredObjectTargets.Clear();
-                currentIndoorCell = 0;
-                viewerIndoorScene = null;
-                lastIndoorVisibility = null;
-                indoorOnly = false;
-                indoorOnlyEnteredAt = -1.0;
-                cachedIndoorCells.Clear();
-                indoorCellAnimated.Clear();
-                indoorCellScripts.Clear();
-                indoorAnimated.Clear();
-                indoorScripts.Clear();
-                weatherScripts.Clear();
-                combinedStaticAnimated.Clear();
-                combinedStaticAnimSet.Clear();
-                objectLayer?.SetViewerIndoorScene(null, null);
-                objectLayer?.SyncAnimatedObjects(null);
-                objectLayer?.SetStaticAnimatedObjects(null);
-                objectLayer?.Dispose();
-                objectLayer = null;
-                fullCache?.Dispose();
-                fullCache = null;
-                coarseCache?.Dispose();
-                coarseCache = null;
-                if (detailTexture != 0)
-                {
-                    gl.DeleteTexture(detailTexture);
-                    detailTexture = 0;
-                }
-                if (program != 0)
-                {
-                    gl.DeleteProgram(program);
-                    program = 0;
-                }
-                objectBuilder?.ClearTransientCaches();
-                objectBuilder = null;
-                builder = null;
-                worldInitialized = false;
-                objectLayerInitialized = false;
+                UnloadWorldGraphics();
+                gfxTexScroll.Clear();
                 worldCollision?.ClearCaches();
                 ACE.DatLoader.DatManager.CellDat?.TrimFileCache(0);
                 ACE.DatLoader.DatManager.PortalDat?.TrimFileCache(0);
@@ -1742,7 +1785,7 @@ void main()
         /// <summary>
         /// Retail Render::UpdateDegradeLevel fuzzy-logic FPS controller (Render.c:1588-1667).
         /// </summary>
-        public static float StepAutomaticDegradeBias(float currentBias, float fps, float minFps = 15f, float idealFps = 25f, float maxFps = 35f)
+        public static float StepAutomaticDegradeBias(float currentBias, float fps, float minFps = 8f, float idealFps = 10f, float maxFps = 20f)
         {
             var lowLow = minFps * 0.75f;
             var medLowHigh = minFps * 0.25f + idealFps * 0.75f;
@@ -1833,6 +1876,9 @@ void main()
             }
             var trilinear = !string.Equals(prefs.TextureFiltering, "Bilinear", StringComparison.OrdinalIgnoreCase);
             var aniso = string.Equals(prefs.TextureFiltering, "Anisotropic", StringComparison.OrdinalIgnoreCase);
+            sharpFiltering = string.Equals(prefs.TextureFiltering, "Sharp", StringComparison.OrdinalIgnoreCase);
+            if (objectLayer != null)
+                objectLayer.SharpFiltering = sharpFiltering;
             if (trilinear != options.Trilinear || aniso != anisotropicFiltering)
             {
                 options.Trilinear = trilinear;
@@ -1862,6 +1908,7 @@ void main()
             }
 
             envTextureMipSkip = prefs.EnvironmentTextureDetailShift;
+            SetHighResTextures(prefs.EnvironmentTextureDetail == "VeryHigh");
             degradeDistance = prefs.DegradeDistance;
             if (!automaticDegrades && prefs.AutomaticDegrades)
                 autoDegradeBias = prefs.GraphicsPerformance;
@@ -2002,17 +2049,20 @@ void main()
                 gl.DeleteProgram(program);
         }
 
+        // retail: SmartBox::is_player_outside switches the weather, whatever cell the camera is in
+        private bool PlayerOutside => options.PlayerBody != null ? !DatWorldCollision.IsIndoor(options.PlayerBody.CellId) : viewerIndoorScene == null;
+
         private List<ParticleEmitter> CollectAllEmitters()
         {
             allEmittersScratch.Clear();
             foreach (var r in options.ScriptRunners)
                 AddEmitters(allEmittersScratch, r.Runner);
-            foreach (var group in blockScripts.Values)
-                foreach (var (runner, _) in group)
+            foreach (var (key, group) in blockScripts)
+                foreach (var (runner, _) in RunsBlockScripts(key) ? group : [])
                     AddEmitters(allEmittersScratch, runner);
             foreach (var (runner, _) in indoorScripts)
                 AddEmitters(allEmittersScratch, runner);
-            if (options.Weather && viewerIndoorScene == null && !inPortalSpace)
+            if (options.Weather && PlayerOutside && !inPortalSpace)
                 for (var i = 0; i < weatherScripts.Count; i++)
                     if (weatherScripts[i].Piece.After)
                         AddEmitters(allEmittersScratch, weatherScripts[i].Runner);

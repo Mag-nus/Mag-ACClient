@@ -314,7 +314,7 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void AnimSequencer_MultiAnimCyclicLoopsTailOnly_AndNegativeUvWraps()
+        public void AnimSequencer_MultiAnimCyclicLoopsTailOnly_AndTextureVelocityOfAllPartsReplacesThePartOnes()
         {
             var seq = new AnimSequencer();
             var leadFrames = new List<AnimationFrame> { MakeFrame(new Vector3(1f, 0f, 0f)), MakeFrame(new Vector3(2f, 0f, 0f)) };
@@ -328,11 +328,10 @@ namespace Mag_ACClient.Assets.Tests
             var pos = seq.GetCurrentFrames()[0].Origin.X;
             Assert.IsTrue(pos >= 10f, $"Expected tail cycle frames (>= 10), got {pos}.");
 
+            seq.Hooks.NewTexVelocities[0] = Vector2.One;
             seq.Hooks.Apply(ReadHook(AnimationHookType.TextureVelocity, AnimationHookDir.Both, w => { w.Write(-2.0f); w.Write(-3.5f); }));
-            for (var i = 0; i < 40; i++)
-                seq.Hooks.Advance(0.1f);
-            Assert.IsTrue(seq.Hooks.TexOffset.X > -1f && seq.Hooks.TexOffset.X < 1f, $"Negative U offset must wrap, got {seq.Hooks.TexOffset.X}");
-            Assert.IsTrue(seq.Hooks.TexOffset.Y > -1f && seq.Hooks.TexOffset.Y < 1f, $"Negative V offset must wrap, got {seq.Hooks.TexOffset.Y}");
+            Assert.AreEqual(1, seq.Hooks.NewTexVelocities.Count);
+            Assert.AreEqual(new Vector2(-2f, -3.5f), seq.Hooks.NewTexVelocities[VisualHookState.AllParts]);
         }
 
         [TestMethod]

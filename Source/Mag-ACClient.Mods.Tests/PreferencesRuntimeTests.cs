@@ -24,10 +24,10 @@ namespace Mag_ACClient.Mods.Tests
         [TestMethod]
         public void GameWindow_StepAutomaticDegradeBias_AdaptsToLowIdealAndHighFps()
         {
-            var low = GameWindow.StepAutomaticDegradeBias(0f, 8f);
+            var low = GameWindow.StepAutomaticDegradeBias(0f, 5f);
             Assert.IsTrue(low < -0.05f, $"Low FPS should reduce degrade bias toward speed, got {low}.");
 
-            var steady = GameWindow.StepAutomaticDegradeBias(0.25f, 25f);
+            var steady = GameWindow.StepAutomaticDegradeBias(0.25f, 12f);
             Assert.AreEqual(0.25f, steady, 1e-3f, "Ideal FPS should hold degrade bias steady.");
 
             var high = GameWindow.StepAutomaticDegradeBias(0f, 60f);

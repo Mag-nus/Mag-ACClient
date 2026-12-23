@@ -5,17 +5,20 @@ using System.Numerics;
 using Silk.NET.OpenGL;
 
 using Mag_ACClient.Assets;
+using Mag_ACClient.Physics;
 
 namespace Mag_ACClient.Render
 {
     public sealed unsafe partial class GameWindow
     {
-        internal void StreamWorldAround(uint cellId, Vector3 worldOrigin)
+        // retail: CellManager::ChangePosition centres the landscape on the player's block, while the rooms drawn follow the camera's cell
+        internal void StreamWorldAround(uint cellId, Vector3 worldOrigin, uint playerCellId = 0)
         {
             EnsureWorldInitialized();
             options.CameraCell = cellId;
-            var blockX = cellId != 0 ? (int)(cellId >> 24) : (int)MathF.Floor(worldOrigin.X / TerrainBuilder.BlockLength);
-            var blockY = cellId != 0 ? (int)((cellId >> 16) & 0xFF) : (int)MathF.Floor(worldOrigin.Y / TerrainBuilder.BlockLength);
+            var centerCell = playerCellId != 0 ? playerCellId : cellId;
+            var blockX = centerCell != 0 ? (int)(centerCell >> 24) : (int)MathF.Floor(worldOrigin.X / TerrainBuilder.BlockLength);
+            var blockY = centerCell != 0 ? (int)((centerCell >> 16) & 0xFF) : (int)MathF.Floor(worldOrigin.Y / TerrainBuilder.BlockLength);
             var isIndoor = (cellId & 0xFFFF) >= 0x0100;
 
             if (isIndoor)
@@ -118,12 +121,59 @@ namespace Mag_ACClient.Render
             return new Vector3(bx * TerrainBuilder.BlockLength, by * TerrainBuilder.BlockLength, 0f) + viewerIndoorScene.RootOrigin;
         }
 
+        /// <summary>
+        /// Retail CellManager::ChangePosition: a change of the player's cell chooses the ambient light and collects the static lights of the cells visible from there, those of the buildings near by included when it sees the outside.
+        /// </summary>
+        private void UpdateVisibleLights()
+        {
+            var cellId = options.PlayerBody?.CellId ?? CurrentCameraCell;
+            if (objectLayer == null || (cellId == lightsCellId && !visibleLightsDirty))
+                return;
+
+            lightsCellId = cellId;
+            visibleLightsDirty = false;
+            visibleCells.Clear();
+            visibleLights.Clear();
+
+            var landCell = (int)(cellId & 0xFFFF) - 1;
+            var origin = new Vector3((landCell >> 3) * 24f + 12f, (landCell & 7) * 24f + 12f, 0f);
+            var seesOutside = true;
+            if (DatWorldCollision.IsIndoor(cellId))
+            {
+                var scene = cellId == currentIndoorCell ? viewerIndoorScene : objectBuilder.BuildIndoorScene(cellId, localToBlock: true, existingCells: cachedIndoorCells);
+                if (scene != null)
+                {
+                    origin = scene.RootOrigin;
+                    seesOutside = scene.RootSeenOutside;
+                    AddVisibleCells(scene.Cells);
+                }
+            }
+            if (seesOutside)
+                foreach (var (key, buildings) in blockBuildingScenes)
+                    if (desiredObjectTargets.Contains(key))
+                        AddVisibleCells(buildings.Cells);
+
+            objectLayer.PlayerSealedIn = !seesOutside;
+            objectLayer.SetStaticLights(visibleCells, visibleLights, new Vector3((cellId >> 24) * TerrainBuilder.BlockLength, (cellId >> 16 & 0xFF) * TerrainBuilder.BlockLength, 0f) + origin);
+        }
+
+        private void AddVisibleCells(Dictionary<uint, IndoorCellData> cells)
+        {
+            foreach (var (cellId, cell) in cells)
+                if (visibleCells.Add(cellId))
+                    visibleLights.AddRange(cell.Lights);
+        }
+
         private bool IsCellInResidentBlockBuildings(uint cellId)
         {
             var bx = (int)(cellId >> 24);
             var by = (int)(cellId >> 16 & 0xFFu);
             return blockBuildingScenes.TryGetValue((bx, by), out var scene) && scene != null && scene.Cells.ContainsKey(cellId);
         }
+
+        // In a sealed room the desired blocks stay those of the last place outdoors, which may not include the room's own.
+        private bool RunsBlockScripts((int X, int Y) key) =>
+            desiredObjectTargets.Contains(key) || (currentIndoorCell != 0 && key == ((int)(currentIndoorCell >> 24), (int)(currentIndoorCell >> 16 & 0xFFu)));
 
         private void RebuildIndoorLists()
         {
@@ -152,9 +202,9 @@ namespace Mag_ACClient.Render
         {
             combinedStaticAnimated.Clear();
             combinedStaticAnimSet.Clear();
-            foreach (var list in blockAnimated.Values)
+            foreach (var (key, list) in blockAnimated)
                 foreach (var anim in list)
-                    if (combinedStaticAnimSet.Add(anim))
+                    if (desiredObjectTargets.Contains(key) && combinedStaticAnimSet.Add(anim))
                     {
                         WireStaticAnimatedAudio(anim);
                         combinedStaticAnimated.Add(anim);
@@ -205,7 +255,9 @@ namespace Mag_ACClient.Render
                     objectLayer.CommitBlockChanges();
                     objectBlocks.Clear();
                     blockBuildingScenes.Clear();
+                    visibleLightsDirty = true;
                     blockAnimated.Clear();
+                    KeepViewerRoomScripts();
                     blockScripts.Clear();
                     SyncStaticAnimatedObjects();
                 }
@@ -215,6 +267,25 @@ namespace Mag_ACClient.Render
             streamedBlockY = int.MinValue;
             desiredTerrainTargets.Clear();
             desiredObjectTargets.Clear();
+        }
+
+        /// <summary>
+        /// Hands the running scripts of the rooms in view over from their landblock, the reverse of what <see cref="FinalizeBuiltObjectBlock"/> does when it loads.
+        /// </summary>
+        private void KeepViewerRoomScripts()
+        {
+            if (viewerIndoorScene == null)
+                return;
+
+            foreach (var list in blockScripts.Values)
+                foreach (var script in list)
+                    if (script.Placement.Indoor && viewerIndoorScene.Cells.ContainsKey(script.Placement.CellId))
+                    {
+                        if (!indoorCellScripts.TryGetValue(script.Placement.CellId, out var runners))
+                            indoorCellScripts[script.Placement.CellId] = runners = new List<(PhysicsScriptRunner, StaticScriptPlacement)>();
+                        runners.Add(script);
+                    }
+            RebuildIndoorLists();
         }
 
         private void StreamTerrainAndObjects(int centerX, int centerY, bool isIndoor)
@@ -278,6 +349,9 @@ namespace Mag_ACClient.Render
                                     worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);
                                 }
                             }
+                visibleLightsDirty = true;
+                objectLayer?.RefreshDrawnBlocks();
+                SyncStaticAnimatedObjects();
                 return;
             }
 
@@ -377,7 +451,7 @@ namespace Mag_ACClient.Render
 
         private void ApplyBuiltObjectBlock(BuiltObjectBlock payload, bool deferRebuild, ref bool staticAnimChanged)
         {
-            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, payload.Lights, objectBuilder.BuildGfxDraws, deferRebuild);
+            objectLayer.SetBlockObjects(payload.BlockX, payload.BlockY, payload.Draws, payload.DynamicObjects, objectBuilder.BuildGfxDraws, deferRebuild);
             objectLayer.SetBlockBuildings(payload.BlockX, payload.BlockY, payload.Buildings, objectBuilder.BuildGfxDraws);
             FinalizeBuiltObjectBlock(payload, ref staticAnimChanged);
         }
@@ -416,6 +490,7 @@ namespace Mag_ACClient.Render
             else
                 blockBuildingScenes.Remove(key);
 
+            visibleLightsDirty = true;
             objectBlocks[key] = false;
 
             if (blockAnims != null && blockAnims.Count > 0)

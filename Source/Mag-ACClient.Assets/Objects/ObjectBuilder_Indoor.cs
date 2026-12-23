@@ -211,10 +211,8 @@ namespace Mag_ACClient.Assets
             var envGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             AddEnvCellGeometry(envGroups, cell, geomOrigin, cellData.Portals);
 
-            // Retail DrawEnvCell enables environment detail only for EnvCell structure geometry, resetting curr_detail_surface before StaticObjects (DrawPartCell).
-            var staticGroups = new Dictionary<(uint SurfaceId, bool Tiled), List<float>>();
             foreach (var stab in cell.StaticObjects)
-                AddObject(staticGroups, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
+                AddObject(null, stab.Id, stab.Frame, geomOrigin, 1f, true, cellData.DynamicObjects, cellData.AnimatedObjects, cellData.StaticScripts, cellId, worldBlockOrigin: worldBlockOrigin, blockX: blockX, blockY: blockY, lightsTarget: cellData.Lights);
 
             foreach (var ((surfaceId, tiled), vertices) in envGroups)
             {
@@ -225,18 +223,6 @@ namespace Mag_ACClient.Assets
                     Vertices = vertices.ToArray(),
                     Indoor = true,
                     IsEnvCell = true,
-                    Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
-                });
-            }
-
-            foreach (var ((surfaceId, tiled), vertices) in staticGroups)
-            {
-                var surface = GetSurface(surfaceId);
-                cellData.Draws.Add(new ObjectDraw
-                {
-                    Surface = surface,
-                    Vertices = vertices.ToArray(),
-                    Indoor = true,
                     Tiled = tiled || surface.Flags.HasFlag(SurfaceType.Stippled)
                 });
             }

@@ -119,11 +119,19 @@ namespace Mag_ACClient.Render
                 degradeFpsAccumFrames++;
                 if (degradeFpsAccumSeconds >= 0.5)
                 {
-                    var measuredFps = (float)(degradeFpsAccumFrames / degradeFpsAccumSeconds);
-                    autoDegradeBias = StepAutomaticDegradeBias(autoDegradeBias, measuredFps);
-                    objectLayer.DegradeBias = autoDegradeBias;
+                    measuredFps = (float)(degradeFpsAccumFrames / degradeFpsAccumSeconds);
                     degradeFpsAccumSeconds = 0.0;
                     degradeFpsAccumFrames = 0;
+                }
+                if (measuredFps > 0f)
+                {
+                    // retail: Render::CalcDegLevel drops a value close to one of the last 29 frames, so that the detail doesn't swing
+                    var next = StepAutomaticDegradeBias(autoDegradeBias, measuredFps);
+                    var recent = Array.Exists(degradeBiasHistory, bias => MathF.Abs(bias - next) < 0.01f);
+                    degradeBiasHistory[degradeBiasHistoryIndex] = autoDegradeBias;
+                    degradeBiasHistoryIndex = (degradeBiasHistoryIndex + 1) % degradeBiasHistory.Length;
+                    if (!recent)
+                        objectLayer.DegradeBias = autoDegradeBias = next;
                 }
             }
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
@@ -215,18 +223,18 @@ namespace Mag_ACClient.Render
                     inline.Background?.Update(deltaTime);
                 }
             objectLayer?.Update((float)deltaTime);
-            AdvanceSkyOverride((float)deltaTime);
+            TickSkyLighting();
             var drawParticles = !options.SkipWorldRender;
             foreach (var animated in options.AnimatedObjects)
                 animated.Update(deltaTime, position, drawParticles);
             for (var i = 0; i < combinedStaticAnimated.Count; i++)
                 combinedStaticAnimated[i].Update(deltaTime, position, drawParticles);
-            foreach (var list in blockScripts.Values)
-                foreach (var (runner, placement) in list)
+            foreach (var (key, list) in blockScripts)
+                foreach (var (runner, placement) in RunsBlockScripts(key) ? list : [])
                     runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
             foreach (var (runner, placement) in indoorScripts)
                 runner.Update(deltaTime, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement), position, drawParticles);
-            if (viewerIndoorScene == null && !inPortalSpace)
+            if (PlayerOutside && !inPortalSpace)
             {
                 for (var i = 0; i < weatherScripts.Count; i++)
                 {
@@ -265,7 +273,7 @@ namespace Mag_ACClient.Render
                     followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
                     var streamCell = followCamera.ViewerCellId != 0 ? followCamera.ViewerCellId : options.PlayerBody.CellId;
                     if (options.EnableDynamicStreaming || options.OnHostUpdate != null)
-                        StreamWorldAround(streamCell, followCamera.Position);
+                        StreamWorldAround(streamCell, followCamera.Position, options.PlayerBody.CellId);
 
                     if (options.PlayerVisual != null)
                     {
@@ -339,7 +347,7 @@ namespace Mag_ACClient.Render
                 followCamera.Update(options.PlayerBody, worldCollision, (float)deltaTime);
                 var offlineStreamCell = followCamera.ViewerCellId != 0 ? followCamera.ViewerCellId : options.PlayerBody.CellId;
                 if (options.EnableDynamicStreaming || options.OnHostUpdate != null)
-                    StreamWorldAround(offlineStreamCell, followCamera.Position);
+                    StreamWorldAround(offlineStreamCell, followCamera.Position, options.PlayerBody.CellId);
 
                 if (options.PlayerVisual != null)
                 {
@@ -474,6 +482,8 @@ namespace Mag_ACClient.Render
                         objectLayer.SuppressFog = isMapMode;
                         objectLayer.SuppressDegrades = isMapMode;
                     }
+                    UpdateVisibleLights();
+                    objectLayer?.UpdateFrameLights(renderOrigin, playerRelPos);
                     var allEmitters = CollectAllEmitters();
                     var renderOutdoor = !indoorOnly && (indoorVis == null || indoorVis.SeesOutside);
                     if (renderOutdoor)
@@ -488,6 +498,7 @@ namespace Mag_ACClient.Render
                         var forward = Forward;
                         gl.Uniform3(forwardLocation, forward.X, forward.Y, forward.Z);
                         gl.Uniform1(brightnessScaleLocation, brightnessScale);
+                        gl.Uniform1(lodBiasLocation, sharpFiltering ? ObjectLayer.SharpLodBias : 0f);
                         SetSkyUniforms();
                         gl.ActiveTexture(TextureUnit.Texture0);
 
@@ -564,24 +575,22 @@ namespace Mag_ACClient.Render
 
                         // Draw outdoor static shells before building portal interiors, then dynamic objects, translucency, particles, and after-sky weather (only when the viewer is outside).
                         var pSt0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderOutdoorStaticOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
+                        objectLayer?.RenderOutdoorStatic(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         tOutStatic = (System.Diagnostics.Stopwatch.GetTimestamp() - pSt0) * freqMs;
 
                         var pBld0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, playerRelPos, frustumPlanes);
+                        var outdoorBuildingPortalsDrawn = objectLayer != null && objectLayer.RenderOutdoorBuildingInteriors(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, size.X, size.Y, skipBuildingCells, allEmitters, frustumPlanes);
                         tBuildings = (System.Diagnostics.Stopwatch.GetTimestamp() - pBld0) * freqMs;
 
                         var pAnim0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderOutdoorDynamicOpaque(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
+                        objectLayer?.RenderOutdoorLive(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
                         tAnim = (System.Diagnostics.Stopwatch.GetTimestamp() - pAnim0) * freqMs;
 
                         var pTr0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, outdoorAnimFilter, frustumPlanes);
-                        if (allEmitters != null)
-                            objectLayer?.RenderParticles(allEmitters, viewProjection, Vector3.Zero, options.Sky, false, outdoorParticleFilter, cameraOrigin: renderOrigin);
+                        objectLayer?.RenderOutdoorTranslucent(viewProjection, renderOrigin, options.Sky, allEmitters, outdoorParticleFilter);
                         tTranslucent = (System.Diagnostics.Stopwatch.GetTimestamp() - pTr0) * freqMs;
 
-                        if (viewerIndoorScene == null)
+                        if (PlayerOutside)
                         {
                             var pSky1 = System.Diagnostics.Stopwatch.GetTimestamp();
                             objectLayer?.RenderSky(skyViewProjection, Vector3.Zero, options.Sky, true, renderOrigin, fogOverride: skyOverride.Enabled);
@@ -604,14 +613,14 @@ namespace Mag_ACClient.Render
                             if (outdoorBuildingPortalsDrawn || hasNonDummyOutsidePortal)
                                 gl.Clear(ClearBufferMask.DepthBufferBit);
 
-                            objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
+                            objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
                             tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                         }
                     }
                     else if (viewerIndoorScene != null)
                     {
                         var pInd0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters, playerRelPos);
+                        objectLayer?.RenderViewerIndoorScene(viewProjection, renderOrigin, options.Sky, retainedIndoorFog, indoorOnly, size.X, size.Y, indoorVis, allEmitters);
                         tIndoor = (System.Diagnostics.Stopwatch.GetTimestamp() - pInd0) * freqMs;
                     }
 
@@ -723,7 +732,7 @@ namespace Mag_ACClient.Render
             gl.Clear(ClearBufferMask.DepthBufferBit);
 
             var previewAspect = (float)bounds.Width / Math.Max(1, bounds.Height);
-            objectLayer.RenderCharacterPreview(character, background, state.CameraPosition, state.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect);
+            objectLayer.RenderCharacterPreview(character, background, state.CameraPosition, state.HeadingDegrees, 45f * (MathF.PI / 180f), previewAspect, sharp: state.InlineElementId != HudController.ExamineCreatureViewportElementId);
 
             gl.Disable(EnableCap.ScissorTest);
             gl.Viewport(0, 0, (uint)viewportW, (uint)viewportH);

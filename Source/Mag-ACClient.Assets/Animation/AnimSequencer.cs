@@ -71,13 +71,15 @@ namespace Mag_ACClient.Assets
         public float OriginalTranslucency;
         public HookRamp Luminous;
         public HookRamp Diffuse;
-        public Vector2 TexVelocity;
-        public Vector2 TexOffset;
 
         public Dictionary<int, HookRamp> PartLuminous { get; } = new Dictionary<int, HookRamp>();
         public Dictionary<int, HookRamp> PartDiffuse { get; } = new Dictionary<int, HookRamp>();
-        public Dictionary<int, Vector2> PartTexVelocity { get; } = new Dictionary<int, Vector2>();
-        public Dictionary<int, Vector2> PartTexOffset { get; } = new Dictionary<int, Vector2>();
+
+        public const int AllParts = -1;
+        /// <summary>
+        /// Texture velocities by part, for the renderer to take over: retail keeps the scroll with the GfxObj, shared by everything that shows it.
+        /// </summary>
+        public Dictionary<int, Vector2> NewTexVelocities { get; } = new Dictionary<int, Vector2>();
 
         public float CurrentScale => Scale.Active ? Scale.Value : BaseScale;
         public float? CurrentLuminous => Luminous.Active ? Luminous.Value : null;
@@ -148,12 +150,8 @@ namespace Mag_ACClient.Assets
             Scale = default;
             Luminous = default;
             Diffuse = default;
-            TexVelocity = Vector2.Zero;
-            TexOffset = Vector2.Zero;
             PartLuminous.Clear();
             PartDiffuse.Clear();
-            PartTexVelocity.Clear();
-            PartTexOffset.Clear();
         }
 
         public void Advance(float dt)
@@ -161,9 +159,6 @@ namespace Mag_ACClient.Assets
             Scale.Advance(dt);
             Luminous.Advance(dt);
             Diffuse.Advance(dt);
-
-            if (TexVelocity != Vector2.Zero)
-                TexOffset = StepUv(TexOffset, TexVelocity, dt);
 
             // retail: CPhysicsObj::process_hooks goes through them newest first
             for (var i = translucencyRamps.Count - 1; i >= 0; i--)
@@ -179,12 +174,6 @@ namespace Mag_ACClient.Assets
 
             AdvanceMap(PartLuminous, dt);
             AdvanceMap(PartDiffuse, dt);
-
-            foreach (var (part, vel) in PartTexVelocity)
-            {
-                PartTexOffset.TryGetValue(part, out var cur);
-                PartTexOffset[part] = StepUv(cur, vel, dt);
-            }
         }
 
         public void Apply(AnimationHook hook)
@@ -223,10 +212,11 @@ namespace Mag_ACClient.Assets
                     PartDiffuse[(int)diffp.Part] = pDiff;
                     break;
                 case TextureVelocityHook tv:
-                    TexVelocity = new Vector2(tv.USpeed, tv.VSpeed);
+                    NewTexVelocities.Clear();
+                    NewTexVelocities[AllParts] = new Vector2(tv.USpeed, tv.VSpeed);
                     break;
                 case TextureVelocityPartHook tvp:
-                    PartTexVelocity[(int)tvp.PartIndex] = new Vector2(tvp.USpeed, tvp.VSpeed);
+                    NewTexVelocities[(int)tvp.PartIndex] = new Vector2(tvp.USpeed, tvp.VSpeed);
                     break;
             }
         }
@@ -243,15 +233,6 @@ namespace Mag_ACClient.Assets
                 ramp.Advance(dt);
                 map[key] = ramp;
             }
-        }
-
-        private static Vector2 StepUv(Vector2 total, Vector2 velocity, float dt)
-        {
-            var x = total.X + dt * velocity.X;
-            var y = total.Y + dt * velocity.Y;
-            x -= MathF.Truncate(x);
-            y -= MathF.Truncate(y);
-            return new Vector2(x, y);
         }
     }
 

@@ -37,16 +37,12 @@ namespace Mag_ACClient.Assets
         };
 
         /// <summary>
-        /// Advances retail <c>m_override_transition</c> (+0.04 per <c>SkyDesc.TickSize</c>, clamped to [0, 1]).
+        /// Advances retail <c>m_override_transition</c>, once for each update of the fog and once for each update of the lighting.
         /// </summary>
-        public bool Advance(float deltaSeconds, float tickSize = 0.1f)
+        public void Advance()
         {
-            if (!Enabled || Transition >= 1f || deltaSeconds <= 0f)
-                return false;
-
-            var step = 0.04f * (deltaSeconds / MathF.Max(0.01f, tickSize));
-            Transition = MathF.Min(1f, Transition + step);
-            return true;
+            if (Enabled)
+                Transition = MathF.Min(1f, Transition + 0.04f);
         }
     }
 
@@ -166,33 +162,40 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Applies retail <c>LScape::m_override_enabled</c> ambient and fog interpolation (LScape.c:969-1035).
+        /// Applies the ambient part of retail's <c>LScape::m_override_enabled</c> (LScape.c:969-1035).
         /// </summary>
-        public void ApplyOverride(in SkyOverrideState ov)
+        public void ApplyAmbientOverride(in SkyOverrideState ov)
         {
             if (!ov.Enabled)
                 return;
 
-            var t = Math.Clamp(ov.Transition, 0f, 1f);
-            var ovAmb = ColorToVec3(ov.AmbientColor);
-            var ovFog = ColorToVec3(ov.FogColor);
-            if (t >= 1f)
-            {
-                AmbientLevel = ov.AmbientLevel;
-                AmbientColor = ovAmb;
-                FogStart = ov.FogMin;
-                FogEnd = ov.FogMax;
-                FogColor = ovFog;
-                FogEnabled = true;
-                return;
-            }
+            AmbientLevel -= (AmbientLevel - ov.AmbientLevel) * ov.Transition;
+            AmbientColor = Vector3.Lerp(AmbientColor, ColorToVec3(ov.AmbientColor), ov.Transition);
+        }
 
-            AmbientLevel = AmbientLevel - (AmbientLevel - ov.AmbientLevel) * t;
-            AmbientColor = Vector3.Lerp(AmbientColor, ovAmb, t);
-            FogStart = FogStart - (FogStart - ov.FogMin) * t;
-            FogEnd = FogEnd - (FogEnd - ov.FogMax) * t;
-            FogColor = Vector3.Lerp(FogColor, ovFog, t);
+        /// <summary>
+        /// Applies the fog part of retail's <c>LScape::m_override_enabled</c> (LScape.c:969-1035).
+        /// </summary>
+        public void ApplyFogOverride(in SkyOverrideState ov)
+        {
+            if (!ov.Enabled)
+                return;
+
+            FogStart -= (FogStart - ov.FogMin) * ov.Transition;
+            FogEnd -= (FogEnd - ov.FogMax) * ov.Transition;
+            FogColor = Vector3.Lerp(FogColor, ColorToVec3(ov.FogColor), ov.Transition);
             FogEnabled = true;
+        }
+
+        /// <summary>
+        /// Takes the sun and ambient light of another state and keeps the fog.
+        /// </summary>
+        public void CopyLighting(SkyState other)
+        {
+            AmbientLevel = other.AmbientLevel;
+            AmbientColor = other.AmbientColor;
+            SunVector = other.SunVector;
+            SunColor = other.SunColor;
         }
 
         private static Vector3 ColorToVec3(uint argb) =>

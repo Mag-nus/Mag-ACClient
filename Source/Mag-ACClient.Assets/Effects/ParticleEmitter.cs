@@ -61,6 +61,7 @@ namespace Mag_ACClient.Assets
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public float DegradeDistance { get; set; }
+        public Vector3 Origin { get; private set; }
         public bool DegradedOut { get; private set; }
         public IReadOnlyList<ParticleInstance> Particles => particles;
         public bool IsFinished => stopped && particles.Count == 0;
@@ -87,10 +88,11 @@ namespace Mag_ACClient.Assets
 
         public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool shouldDraw = true)
         {
+            Origin = GetEmitterOrigin(parentOrigin, parentOrientation);
             if (!initialized)
             {
                 initialized = true;
-                lastEmitOrigin = GetEmitterOrigin(parentOrigin, parentOrientation);
+                lastEmitOrigin = Origin;
                 for (var i = 0; i < info.InitialParticles; i++)
                     EmitOne(parentOrigin, parentOrientation);
             }

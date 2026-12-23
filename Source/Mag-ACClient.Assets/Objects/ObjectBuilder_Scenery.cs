@@ -5,6 +5,7 @@ using System.Numerics;
 using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
+using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Assets
 {
@@ -107,39 +108,34 @@ namespace Mag_ACClient.Assets
             return Quaternion.Concatenate(Quaternion.CreateFromAxisAngle(Vector3.UnitX, pitch), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, yaw));
         }
 
-        // Retail obj_within_block: rejects unscaled scenery whose sorting sphere or collision cylinders extend outside [0, 192).
+        // Retail obj_within_block: a model with a physics BSP goes by its sorting sphere, even when it has cylinders; one with neither counts as a point. The scale is left out.
         private static bool WithinBlock(uint modelId, Vector3 origin, Quaternion orientation)
         {
-            if (modelId >> 24 != 0x02 || !DatManager.PortalDat.AllFiles.ContainsKey(modelId))
+            if (!DatManager.PortalDat.AllFiles.ContainsKey(modelId))
                 return true;
 
-            var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
-            if (setup.CylSpheres.Count > 0)
+            bool Fits(Vector3 offset, float radius)
             {
-                foreach (var cyl in setup.CylSpheres)
-                {
-                    var center = origin + Vector3.Transform(cyl.Origin, orientation);
-                    if (center.X - cyl.Radius < 0f || center.X + cyl.Radius >= TerrainBuilder.BlockLength || center.Y - cyl.Radius < 0f || center.Y + cyl.Radius >= TerrainBuilder.BlockLength)
-                        return false;
-                }
-            }
-            else if (setup.Spheres.Count > 0)
-            {
-                foreach (var sphere in setup.Spheres)
-                {
-                    var center = origin + Vector3.Transform(sphere.Origin, orientation);
-                    if (center.X - sphere.Radius < 0f || center.X + sphere.Radius >= TerrainBuilder.BlockLength || center.Y - sphere.Radius < 0f || center.Y + sphere.Radius >= TerrainBuilder.BlockLength)
-                        return false;
-                }
-            }
-            else if (setup.SortingSphere != null && setup.SortingSphere.Radius > 0f)
-            {
-                var center = origin + Vector3.Transform(setup.SortingSphere.Origin, orientation);
-                if (center.X - setup.SortingSphere.Radius < 0f || center.X + setup.SortingSphere.Radius >= TerrainBuilder.BlockLength || center.Y - setup.SortingSphere.Radius < 0f || center.Y + setup.SortingSphere.Radius >= TerrainBuilder.BlockLength)
-                    return false;
+                var center = origin + Vector3.Transform(offset, orientation);
+                return center.X >= radius && center.Y >= radius && center.X < TerrainBuilder.BlockLength - radius && center.Y < TerrainBuilder.BlockLength - radius;
             }
 
-            return true;
+            if (modelId >> 24 != 0x02)
+            {
+                var gfxObj = DatManager.PortalDat.ReadFromDat<GfxObj>(modelId);
+                return gfxObj.Flags.HasFlag(GfxObjFlags.HasPhysics) ? Fits(gfxObj.PhysicsBSP.RootNode.Sphere.Origin, gfxObj.PhysicsBSP.RootNode.Sphere.Radius) : Fits(Vector3.Zero, 0f);
+            }
+
+            var setup = DatManager.PortalDat.ReadFromDat<SetupModel>(modelId);
+            if (!setup.Parts.Exists(p => DatManager.PortalDat.ReadFromDat<GfxObj>(p).Flags.HasFlag(GfxObjFlags.HasPhysics)))
+            {
+                if (setup.CylSpheres.Count > 0)
+                    return setup.CylSpheres.TrueForAll(c => Fits(c.Origin, c.Radius));
+                if (setup.Spheres.Count == 0)
+                    return Fits(Vector3.Zero, 0f);
+            }
+
+            return Fits(setup.SortingSphere.Origin, setup.SortingSphere.Radius);
         }
 
         private static Vector3 Displace(ObjectDesc obj, uint ix, uint iy, uint iq)

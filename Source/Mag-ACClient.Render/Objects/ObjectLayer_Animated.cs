@@ -211,7 +211,7 @@ namespace Mag_ACClient.Render
         /// <summary>
         /// Renders the 3D Character Creation preview turntable inside the currently active GL viewport/scissor box.
         /// </summary>
-        public void RenderCharacterPreview(AnimatedObject character, AnimatedObject background, Vector3 cameraPos, float headingDegrees, float vfovRadians, float aspect)
+        public void RenderCharacterPreview(AnimatedObject character, AnimatedObject background, Vector3 cameraPos, float headingDegrees, float vfovRadians, float aspect, bool sharp)
         {
             if (character == null || animatedBuilder == null)
                 return;
@@ -237,28 +237,18 @@ namespace Mag_ACClient.Render
 
             // Retail Frame::set_heading uses clockwise-from-North heading: positive heading rotates CW from above (-angle around +Z).
             var rot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -headingDegrees * (MathF.PI / 180f));
-            Begin(viewProj, cameraPos, previewSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>(), applySunAmbientBoost: false);
+            Begin(viewProj, cameraPos, previewSky, skyPass: false, applySunAmbientBoost: false);
+            // retail: CreatureMode::UseSharpMode, for bilinear and trilinear filtering
+            if (sharp && !anisotropicFiltering)
+                gl.Uniform1(uLodBiasLoc, SharpLodBias);
             gl.Enable(EnableCap.DepthTest);
             gl.Enable(EnableCap.CullFace);
             gl.CullFace(TriangleFace.Back);
             if (background != null)
-                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity, translucent: false);
-            DrawAnimatedObject(character, Vector3.Zero, rot, translucent: false);
-
-            gl.Enable(EnableCap.Blend);
-            gl.DepthMask(false);
-            stateBlendValid = false;
-            if (background != null)
-                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity, translucent: true);
-            DrawAnimatedObject(character, Vector3.Zero, rot, translucent: true);
-            gl.DepthMask(true);
-            gl.Disable(EnableCap.Blend);
-            gl.Disable(EnableCap.CullFace);
-
-            var identity = Matrix4x4.Identity;
-            gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
-            gl.Uniform2(uUvOffsetLoc, 0f, 0f);
-            gl.Uniform1(uForceFarDepthLoc, 0);
+                DrawAnimatedObject(background, Vector3.Zero, Quaternion.Identity);
+            DrawAnimatedObject(character, Vector3.Zero, rot);
+            FlushAlphaLists();
+            End();
         }
 
         /// <summary>
@@ -288,107 +278,30 @@ namespace Mag_ACClient.Render
                 FogColor = Vector3.Zero
             };
 
-            Begin(viewProj, eyePos, portalSky, skyPass: false, indoorOnly: false, overrideLights: Array.Empty<PointLight>(), applySunAmbientBoost: false);
+            Begin(viewProj, eyePos, portalSky, skyPass: false, applySunAmbientBoost: false);
             gl.Disable(EnableCap.CullFace);
-            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: false);
-
-            gl.Enable(EnableCap.Blend);
-            gl.DepthMask(false);
-            stateBlendValid = false;
-            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity, translucent: true);
-            gl.DepthMask(true);
-            gl.Disable(EnableCap.Blend);
-
-            var identity = Matrix4x4.Identity;
-            gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
-            gl.Uniform2(uUvOffsetLoc, 0f, 0f);
-            gl.Uniform1(uForceFarDepthLoc, 0);
+            DrawAnimatedObject(tunnel, Vector3.Zero, Quaternion.Identity);
+            FlushAlphaLists();
+            End();
         }
 
-        private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, Vector3 shaderEye)
-        {
-            if (obj == null)
-                return;
-
-            if (!obj.EffectiveNoDraw && obj.EffectiveLightsEnabled && obj.SetupLights != null)
-            {
-                var lights = obj.SetupLights;
-                for (var li = 0; li < lights.Length; li++)
-                {
-                    var info = lights[li];
-                    if (info.Falloff <= 0f || info.Intensity <= 0f)
-                        continue;
-
-                    var lPos = rootOrigin + Vector3.Transform(info.ViewerSpaceLocation.Origin, rootOrientation);
-                    var distSq = Vector3.DistanceSquared(lPos, shaderEye);
-                    var maxRange = info.Falloff * 1.5f + 32f;
-                    if (distSq <= maxRange * maxRange)
-                    {
-                        var c = info.Color;
-                        lightScratch.Add((new PointLight
-                        {
-                            Position = lPos,
-                            Color = new Vector3((c >> 16 & 0xFF) / 255f, (c >> 8 & 0xFF) / 255f, (c & 0xFF) / 255f),
-                            Intensity = info.Intensity,
-                            Falloff = info.Falloff
-                        }, distSq));
-                    }
-                }
-            }
-
-            foreach (var attached in obj.Children)
-            {
-                var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                CollectAnimatedDynamicLights(attached.Child, childOrigin, childRot, shaderEye);
-            }
-        }
-
-        private void DrawAnimatedList(List<AnimatedObject> objects, bool translucent, Func<AnimatedObject, bool> filter = null, Vector4[] frustumPlanes = null)
+        private void DrawAnimatedList(List<AnimatedObject> objects, Func<AnimatedObject, bool> filter = null, Vector4[] frustumPlanes = null)
         {
             if (objects.Count == 0 || animatedBuilder == null)
                 return;
 
-            if (translucent)
+            foreach (var obj in objects)
             {
-                translucentAnimatedScratch.Clear();
-                for (var i = 0; i < objects.Count; i++)
-                {
-                    var obj = objects[i];
-                    if (filter != null && !filter(obj))
-                        continue;
+                if (filter != null && !filter(obj))
+                    continue;
 
-                    var rootOrigin = ResolveAnimatedOrigin(obj);
-                    if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
-                        continue;
+                var rootOrigin = ResolveAnimatedOrigin(obj);
+                if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
+                    continue;
 
-                    translucentAnimatedScratch.Add((obj, rootOrigin, Vector3.DistanceSquared(rootOrigin, eye)));
-                }
-                translucentAnimatedScratch.Sort(AnimatedDistDescComparer);
-                for (var i = 0; i < translucentAnimatedScratch.Count; i++)
-                {
-                    var (obj, rootOrigin, _) = translucentAnimatedScratch[i];
-                    DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, true);
-                }
+                DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation);
             }
-            else
-            {
-                foreach (var obj in objects)
-                {
-                    if (filter != null && !filter(obj))
-                        continue;
-
-                    var rootOrigin = ResolveAnimatedOrigin(obj);
-                    if (frustumPlanes != null && !obj.IsLocalPlayer && !SphereInFrustum(frustumPlanes, obj, rootOrigin))
-                        continue;
-
-                    DrawAnimatedObject(obj, rootOrigin, obj.WorldOrientation, false);
-                }
-            }
-
-            var identity = Matrix4x4.Identity;
-            gl.UniformMatrix4(uModelLoc, 1, false, (float*)&identity);
-            gl.Uniform2(uUvOffsetLoc, 0f, 0f);
-            gl.Uniform1(uForceFarDepthLoc, 0);
+            ResetPart();
         }
 
         private static bool SphereInFrustum(Vector4[] planes, AnimatedObject obj, Vector3 rootOrigin)
@@ -405,9 +318,15 @@ namespace Mag_ACClient.Render
             return true;
         }
 
-        private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent, float inheritedFadeAlpha = 1f)
+        private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, float inheritedFadeAlpha = 1f)
         {
             var hooks = obj.Sequencer.Hooks;
+            foreach (var (part, velocity) in hooks.NewTexVelocities)
+                for (var i = 0; i < obj.Parts.Count; i++)
+                    if (part == i || part == VisualHookState.AllParts)
+                        SetGfxTexVelocity(obj.Parts[i].GfxId, velocity);
+            hooks.NewTexVelocities.Clear();
+
             var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
             var localFadeTrans = 1f - effectiveFade;
 
@@ -435,25 +354,19 @@ namespace Mag_ACClient.Render
                         emissiveOverride = bright ? 0.99f : 0f;
                         diffuseOverride = bright ? 1f : 0.35f;
                     }
-                    var hasPartUv = hooks.PartTexOffset.TryGetValue(i, out var pUv);
-                    var uvOffset = hasPartUv ? pUv : hooks.TexOffset;
-                    var forceWrap = uvOffset != Vector2.Zero || hooks.TexVelocity != Vector2.Zero || hooks.PartTexVelocity.ContainsKey(i);
-
+                    var drawnGfxId = obj.Parts[i].GfxId;
                     List<Draw> partDraws;
                     Matrix4x4 model;
                     if (partEntry.Bands != null)
                     {
                         var part = obj.Parts[i];
                         var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
-                        // retail: CPhysicsObj::UpdateViewerDistance goes by each part's sort centre near the viewer, and by the object's own place further off
-                        var toRoot = rootOrigin - eye;
-                        var distanceOrigin = toRoot.X * toRoot.X + toRoot.Y * toRoot.Y >= DegradeDistance * DegradeDistance
-                            ? rootOrigin
-                            : partPos + Vector3.Transform(partEntry.SortCenter * part.DefaultScale * effectiveScale, partRot);
-                        var (band, target) = SelectDegradeBand(partEntry.Bands, distanceOrigin, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
+                        var sortCenter = partPos + Vector3.Transform(partEntry.Bounds.SortCenter * part.DefaultScale * effectiveScale, partRot);
+                        var (band, target) = SelectDegradeBand(partEntry.Bands, rootOrigin, sortCenter, eye, part.DefaultScale.Z * effectiveScale, !obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
                         if (band.GfxId == 0)
                             continue;
 
+                        drawnGfxId = band.GfxId;
                         partDraws = GetOrCreateAnimatedBandDraws(obj, part, partEntry, band.GfxId);
                         if (partDraws == null || partDraws.Count == 0)
                             continue;
@@ -472,13 +385,16 @@ namespace Mag_ACClient.Render
                         model = obj.GetPartWorldMatrix(i, rootOrigin, rootOrientation, obj.Scale);
                     }
 
-                    gl.UniformMatrix4(uModelLoc, 1, false, (float*)&model);
-                    gl.Uniform2(uUvOffsetLoc, uvOffset.X, uvOffset.Y);
+                    if (obj.Indoor)
+                        BindObjectLights(Vector3.Transform(partEntry.Bounds.SphereCenter, model), partEntry.Bounds.SphereRadius * Vector3.TransformNormal(Vector3.UnitX, model).Length());
+                    SetModel(model);
+                    currentDistSq = Vector3.DistanceSquared(Vector3.Transform(partEntry.Bounds.SortCenter, model), eye);
+                    var forceWrap = UploadTexScroll(drawnGfxId);
 
                     foreach (var draw in partDraws)
                     {
                         draw.Indoor = obj.Indoor;
-                        DrawOne(draw, translucent, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride, forceWrap: forceWrap);
+                        DrawOne(draw, null, partTrans > 0f ? 1f - partTrans : null, emissiveOverride, diffuseOverride, forceWrap: forceWrap);
                     }
                 }
             }
@@ -486,7 +402,7 @@ namespace Mag_ACClient.Render
             foreach (var attached in obj.Children)
             {
                 var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                DrawAnimatedObject(attached.Child, childOrigin, childRot, translucent, effectiveFade);
+                DrawAnimatedObject(attached.Child, childOrigin, childRot, effectiveFade);
             }
         }
 
@@ -542,7 +458,7 @@ namespace Mag_ACClient.Render
             var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
             if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
             {
-                var partEntry = new AnimatedPartEntry { Bands = bands, SortCenter = ReadGfxSortCenter(part.GfxId) };
+                var partEntry = new AnimatedPartEntry { Bands = bands, Bounds = ReadGfxBounds(part.GfxId) };
                 entry.Parts[partIndex] = partEntry;
                 if (prewarmPrimaryBand && bands[0].GfxId != 0)
                     GetOrCreateAnimatedBandDraws(obj, part, partEntry, bands[0].GfxId);
@@ -556,7 +472,7 @@ namespace Mag_ACClient.Render
                 if (created != null)
                     list.Add(created);
             }
-            var defaultEntry = new AnimatedPartEntry { DefaultDraws = list };
+            var defaultEntry = new AnimatedPartEntry { DefaultDraws = list, Bounds = ReadGfxBounds(part.GfxId) };
             entry.Parts[partIndex] = defaultEntry;
             return defaultEntry;
         }

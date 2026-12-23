@@ -12,19 +12,47 @@ namespace Mag_ACClient.Render
     {
         internal void UpdateSky(int dayGroup, float timeOfDay, float? lightingTimeOfDay = null)
         {
+            // retail: LScape::SetDay zeroes both ticks
+            if (options.SkyGroup == null || lightingTimeOfDay != lastSkyLightingTime)
+                nextFogTick = nextLightTick = 0.0;
             options.SkyGroup = dayGroup;
             options.SkyTime = timeOfDay;
             lastSkyLightingTime = lightingTimeOfDay;
             if (ACE.DatLoader.DatManager.PortalDat?.RegionDesc == null)
                 return;
 
-            options.Sky = SkyState.Get(ACE.DatLoader.DatManager.PortalDat.RegionDesc, dayGroup, timeOfDay, options.Sky, lightingTimeOfDay);
-            if (skyOverride.Enabled)
-                options.Sky.ApplyOverride(in skyOverride);
-            if (!indoorOnly && (!options.Sky.FogEnabled || options.Sky.FogEnd > 0f))
-                retainedIndoorFog = options.Sky;
+            TickSkyLighting();
             if (worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects)
                 RebuildSkyObjects(dayGroup, timeOfDay);
+        }
+
+        // retail: LScape::UseTime updates the fog every TickSize and the light every LightTickSize seconds, sky objects every frame
+        private void TickSkyLighting()
+        {
+            var region = ACE.DatLoader.DatManager.PortalDat?.RegionDesc;
+            if (region == null || !options.SkyGroup.HasValue || elapsedSeconds < nextFogTick)
+                return;
+
+            nextFogTick = elapsedSeconds + region.SkyInfo.TickSize;
+            var sky = SkyState.Get(region, options.SkyGroup.Value, options.SkyTime, options.Sky, lastSkyLightingTime);
+            if (elapsedSeconds >= nextLightTick)
+            {
+                nextLightTick = elapsedSeconds + region.SkyInfo.LightTickSize;
+                // permanent daylight replaces the ambient light, the override's included
+                if (lastSkyLightingTime == null)
+                    sky.ApplyAmbientOverride(in skyOverride);
+                skyOverride.Advance();
+            }
+            else
+                sky.CopyLighting(options.Sky);
+
+            sky.ApplyFogOverride(in skyOverride);
+            if (!userFogDisabled)
+                skyOverride.Advance();
+
+            options.Sky = sky;
+            if (!indoorOnly && (!sky.FogEnabled || sky.FogEnd > 0f))
+                retainedIndoorFog = sky;
             UpdateClearColor();
         }
 
@@ -32,13 +60,6 @@ namespace Mag_ACClient.Render
         {
             var wasEnabled = skyOverride.Enabled;
             skyOverride = ov;
-            if (options.SkyGroup.HasValue)
-                UpdateSky(options.SkyGroup.Value, options.SkyTime, lastSkyLightingTime);
-            else if (skyOverride.Enabled && options.Sky != null)
-            {
-                options.Sky.ApplyOverride(in skyOverride);
-                UpdateClearColor();
-            }
             if (wasEnabled != skyOverride.Enabled && worldInitialized && objectLayer != null && !indoorOnly && options.SkyObjects && options.SkyGroup.HasValue)
                 RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
         }
@@ -48,16 +69,6 @@ namespace Mag_ACClient.Render
             userFogDisabled = disabled;
             if (objectLayer != null)
                 objectLayer.UserFogDisabled = disabled;
-        }
-
-        private void AdvanceSkyOverride(float deltaSeconds)
-        {
-            if (!skyOverride.Enabled)
-                return;
-
-            var tickSize = (float)(ACE.DatLoader.DatManager.PortalDat?.RegionDesc?.SkyInfo?.TickSize ?? 0.1);
-            if (skyOverride.Advance(deltaSeconds, tickSize > 0.001f ? tickSize : 0.1f) && options.SkyGroup.HasValue)
-                UpdateSky(options.SkyGroup.Value, options.SkyTime, lastSkyLightingTime);
         }
 
         internal void SetWeatherEnabled(bool enabled)

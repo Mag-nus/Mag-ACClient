@@ -112,7 +112,7 @@ namespace Mag_ACClient.UI
 
         public bool AutomaticDegrades
         {
-            get => GetBool("Render", "AutomaticDegrades", false);
+            get => GetBool("Render", "AutomaticDegrades", true);
             set => SetBool("Render", "AutomaticDegrades", value);
         }
 
@@ -144,8 +144,8 @@ namespace Mag_ACClient.UI
 
         public string EnvironmentTextureDetail
         {
-            get => NormalizeTextureDetailToken(GetString("Render", "EnvironmentTextureDetail", "High"), "High");
-            set => SetString("Render", "EnvironmentTextureDetail", NormalizeTextureDetailToken(value, "High"));
+            get => NormalizeTextureDetailToken(GetString("Render", "EnvironmentTextureDetail", "Medium"), "Medium");
+            set => SetString("Render", "EnvironmentTextureDetail", NormalizeTextureDetailToken(value, "Medium"));
         }
 
         public string EnvironmentTextureDetailLabel
@@ -333,13 +333,13 @@ namespace Mag_ACClient.UI
 
         public bool BuildingDetailTextures
         {
-            get => GetBool("Render", "BuildingDetailTextures", true);
+            get => GetBool("Render", "BuildingDetailTextures", false);
             set => SetBool("Render", "BuildingDetailTextures", value);
         }
 
         public string TextureFiltering
         {
-            get => NormalizeTextureFiltering(GetString("Render", "TextureFiltering", "Trilinear"));
+            get => NormalizeTextureFiltering(GetString("Render", "TextureFiltering", "Bilinear"));
             set => SetString("Render", "TextureFiltering", NormalizeTextureFiltering(value));
         }
 
@@ -501,14 +501,14 @@ namespace Mag_ACClient.UI
         private static string NormalizeTextureFiltering(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw))
-                return "Trilinear";
+                return "Bilinear";
             return raw.Trim().ToLowerInvariant() switch
             {
                 "0" or "bilinear" => "Bilinear",
                 "1" or "trilinear" => "Trilinear",
                 "2" or "sharp" => "Sharp",
                 "3" or "anisotropic" => "Anisotropic",
-                _ => "Trilinear"
+                _ => "Bilinear"
             };
         }
 

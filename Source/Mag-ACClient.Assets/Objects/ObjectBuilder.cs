@@ -400,52 +400,56 @@ namespace Mag_ACClient.Assets
             foreach (var (gfxId, partOrigin, partOrientation, scale) in parts)
             {
                 var bands = GetDegradeBands(gfxId);
-                if (bands != null)
+                // Zero when every band is empty (collision-only markers).
+                var firstId = bands == null ? gfxId : Array.Find(bands, b => b.GfxId != 0).GfxId;
+                if (firstId == 0 || GetGfxMesh(firstId).Count == 0)
+                    continue;
+
+                // Drawn one by one: what changes with the distance or turns to the camera, clip-mapped and translucent parts, which are sorted, and everything in a cell, where each part has its own lights.
+                if (dynamicTarget != null && (indoor || NeedsSorting(firstId, skipUntexturedHelpers) || (bands != null && (bands.Length > 1 || bands[0].Mode != 1))))
                 {
-                    // Skip objects whose bands all resolve to 0 (collision-only markers).
-                    var firstId = 0u;
-                    foreach (var b in bands)
-                        if (b.GfxId != 0)
-                        {
-                            firstId = b.GfxId;
-                            break;
-                        }
-                    if (firstId == 0)
-                        continue;
-
-                    // Multi-level degrade chains or billboarded parts (modes 2..5) are evaluated per frame against the camera.
-                    if (dynamicTarget != null && (bands.Length > 1 || bands[0].Mode != 1))
+                    var partOffset = Vector3.Transform(partOrigin * objectScale, frame.Orientation);
+                    var localOrigin = partOffset + frame.Origin;
+                    var worldOrigin = localOrigin + worldOriginBase;
+                    var worldOrientation = Quaternion.Concatenate(partOrientation, frame.Orientation);
+                    dynamicTarget.Add(new DynamicObject
                     {
-                        var localOrigin = Vector3.Transform(partOrigin * objectScale, frame.Orientation) + frame.Origin;
-                        var worldOrigin = localOrigin + worldOriginBase;
-                        var worldOrientation = Quaternion.Concatenate(partOrientation, frame.Orientation);
-                        dynamicTarget.Add(new DynamicObject
-                        {
-                            WorldOrigin = worldOrigin,
-                            BlockX = blockX,
-                            BlockY = blockY,
-                            LocalOrigin = localOrigin,
-                            HasLocalOrigin = worldBlockOrigin.HasValue,
-                            WorldOrientation = worldOrientation,
-                            Scale = scale * objectScale,
-                            Indoor = indoor,
-                            IsBuilding = isBuilding,
-                            Bands = bands
-                        });
-                        continue;
-                    }
-
-                    // Single-level non-billboarded degrade (or sky model): bake directly into the static batch.
-                    foreach (var (key, local) in GetGfxMesh(firstId))
-                        if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(key.SurfaceId))
-                            EmitTransformed(groups, key, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
+                        WorldOrigin = worldOrigin,
+                        BlockX = blockX,
+                        BlockY = blockY,
+                        LocalOrigin = localOrigin,
+                        HasLocalOrigin = worldBlockOrigin.HasValue,
+                        WorldOrientation = worldOrientation,
+                        Scale = scale * objectScale,
+                        Indoor = indoor,
+                        IsBuilding = isBuilding,
+                        Bands = bands ?? SingleBand(gfxId),
+                        ObjectOffset = -partOffset,
+                        SortCenterOffset = Vector3.Transform(DatManager.PortalDat.ReadFromDat<GfxObj>(gfxId).SortCenter * scale * objectScale, worldOrientation)
+                    });
                     continue;
                 }
 
-                foreach (var (key, local) in GetGfxMesh(gfxId))
+                foreach (var (key, local) in GetGfxMesh(firstId))
                     if (!skipUntexturedHelpers || !IsUntexturedHelperSurface(key.SurfaceId))
                         EmitTransformed(groups, key, local, scale, partOrigin, partOrientation, objectScale, frame, blockOrigin);
             }
+        }
+
+        /// <summary>
+        /// Whether a part has surfaces the renderer sorts by distance. One with helper surfaces to skip can't be drawn on its own.
+        /// </summary>
+        private bool NeedsSorting(uint gfxId, bool skipUntexturedHelpers)
+        {
+            const SurfaceType Sorted = SurfaceType.Base1ClipMap | SurfaceType.Translucent | SurfaceType.Alpha | SurfaceType.InvAlpha | SurfaceType.Additive;
+            var sorted = false;
+            foreach (var (surfaceId, _) in GetGfxMesh(gfxId).Keys)
+            {
+                if (skipUntexturedHelpers && IsUntexturedHelperSurface(surfaceId))
+                    return false;
+                sorted |= (GetSurface(surfaceId).Flags & Sorted) != 0;
+            }
+            return sorted;
         }
 
         private bool IsUntexturedHelperSurface(uint surfaceId)
@@ -555,6 +559,11 @@ namespace Mag_ACClient.Assets
         /// Reads the retail DIDDegrade band table for a GfxObj, or null if the GfxObj has no degrade chain.
         /// </summary>
         public DegradeBand[] GetDegradeBandsPublic(uint gfxId) => GetDegradeBands(gfxId);
+
+        /// <summary>
+        /// The band of a GfxObj without a degrade chain, drawn at any distance.
+        /// </summary>
+        public static DegradeBand[] SingleBand(uint gfxId) => [new DegradeBand { GfxId = gfxId, Mode = 1, IdealDist = float.MaxValue, MaxDist = float.MaxValue }];
 
         private DegradeBand[] GetDegradeBands(uint gfxId)
         {

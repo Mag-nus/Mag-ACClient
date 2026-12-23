@@ -1043,14 +1043,23 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// A surface texture lists the same image at several resolutions; the high-resolution dat has priority, as in the retail client.
+        /// Whether surface textures use their high-resolution image: retail does at the highest environment detail only. A change needs what was built before to be loaded again.
+        /// </summary>
+        public static bool UseHighResTextures { get; set; }
+
+        /// <summary>
+        /// A surface texture lists the same image at several resolutions, the high-resolution one first.
         /// </summary>
         public static Texture ReadTexture(uint id)
         {
             if (id >> 24 != 0x05)
                 return DatManager.PortalDat.ReadFromDatUncached<Texture>(id);
 
-            foreach (var textureId in DatManager.PortalDat.ReadFromDat<SurfaceTexture>(id).Textures)
+            var textures = DatManager.PortalDat.ReadFromDat<SurfaceTexture>(id).Textures;
+            if (textures.Count == 2 && !(UseHighResTextures && DatManager.HighResDat != null) && DatManager.PortalDat.AllFiles.ContainsKey(textures[1]))
+                return DatManager.PortalDat.ReadFromDatUncached<Texture>(textures[1]);
+
+            foreach (var textureId in textures)
             {
                 if (DatManager.HighResDat != null && DatManager.HighResDat.AllFiles.ContainsKey(textureId))
                     return DatManager.HighResDat.ReadFromDatUncached<Texture>(textureId);

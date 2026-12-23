@@ -99,9 +99,6 @@ namespace Mag_ACClient.Render
                         if (created != null)
                         {
                             pending.Bucket.Draws.Add(created);
-                            (created.BaseDepthWrite ? pending.Bucket.OpaqueDraws : pending.Bucket.TranslucentDraws).Add(created);
-                            if (created.IsClipMap)
-                                pending.Bucket.TranslucentDraws.Add(created);
                             for (var i = 0; i < d.Vertices.Length; i += ObjectDraw.FloatsPerVertex)
                             {
                                 var v = new Vector3(d.Vertices[i], d.Vertices[i + 1], d.Vertices[i + 2]);
@@ -121,9 +118,7 @@ namespace Mag_ACClient.Render
                     pending.Bucket.Min = pending.Min;
                     pending.Bucket.Max = pending.Max;
                 }
-                pending.Bucket.OpaqueDraws.Sort(OpaqueDrawStateComparer);
-                if (payload.Lights != null)
-                    pending.Bucket.Lights.AddRange(payload.Lights);
+                pending.Bucket.Draws.Sort(DrawStateComparer);
                 pending.Stage = 1;
             }
 
@@ -178,24 +173,18 @@ namespace Mag_ACClient.Render
                         {
                             var created = CreateDraw(cellData.Draws[pending.CellDrawIndex++], null);
                             if (created != null)
-                            {
                                 uploadedCell.Draws.Add(created);
-                                (created.BaseDepthWrite ? uploadedCell.OpaqueDraws : uploadedCell.TranslucentDraws).Add(created);
-                                if (created.IsClipMap)
-                                    uploadedCell.TranslucentDraws.Add(created);
-                            }
 
                             if (sw.Elapsed.TotalMilliseconds >= budgetMs)
                                 return false;
                         }
 
-                        uploadedCell.OpaqueDraws.Sort(OpaqueDrawStateComparer);
+                        uploadedCell.Draws.Sort(DrawStateComparer);
                         foreach (var dynObj in cellData.DynamicObjects)
                         {
                             uploadedCell.DynamicObjects.Add(dynObj);
                             RegisterSharedGfx(dynObj, pending.BuildGfx);
                         }
-                        uploadedCell.Lights.AddRange(cellData.Lights);
                         indoorCellCache[cellId] = uploadedCell;
                         pending.Buildings.Cells[cellId] = uploadedCell;
                         pending.InProgressCell = null;
@@ -245,38 +234,8 @@ namespace Mag_ACClient.Render
         private void BuildOutdoorBuildingPortals(UploadedBlockBuildings uploaded)
         {
             var scene = uploaded.Scene;
-            var buildingQueue = new Queue<uint>();
             foreach (var portal in scene.Portals)
             {
-                if (!uploaded.BuildingCells.TryGetValue(portal.BuildingIndex, out var cellSet))
-                {
-                    cellSet = new HashSet<uint>();
-                    uploaded.BuildingCells[portal.BuildingIndex] = cellSet;
-                }
-                if (uploaded.Cells.ContainsKey(portal.OtherCellId) && cellSet.Add(portal.OtherCellId))
-                    buildingQueue.Enqueue(portal.OtherCellId);
-                if (portal.StabCells != null)
-                    foreach (var stabId in portal.StabCells)
-                        if (uploaded.Cells.ContainsKey(stabId) && cellSet.Add(stabId))
-                            buildingQueue.Enqueue(stabId);
-
-                while (buildingQueue.Count > 0)
-                {
-                    var cid = buildingQueue.Dequeue();
-                    if (!scene.Cells.TryGetValue(cid, out var cellData))
-                        continue;
-
-                    foreach (var cp in cellData.Portals)
-                    {
-                        if (cp.IsOutdoorExit)
-                            continue;
-
-                        var nextId = scene.BlockPrefix | cp.OtherCellIndex;
-                        if (uploaded.Cells.ContainsKey(nextId) && cellSet.Add(nextId))
-                            buildingQueue.Enqueue(nextId);
-                    }
-                }
-
                 if (portal.WorldVertices == null || portal.WorldVertices.Length < 3)
                     continue;
 
@@ -293,17 +252,11 @@ namespace Mag_ACClient.Render
                 }
             }
         }
-        public void SetPointLights(IEnumerable<PointLight> lights)
-        {
-            staticPointLights.Clear();
-            staticPointLights.AddRange(lights);
-            RebuildBlockLists();
-        }
 
         /// <summary>
-        /// Uploads and replaces all static draws, dynamic billboard/degrade objects, and point lights belonging to one landblock.
+        /// Uploads and replaces all static draws, and dynamic objects belonging to one landblock.
         /// </summary>
-        public void SetBlockObjects(int blockX, int blockY, IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, IEnumerable<PointLight> lights, Func<uint, List<ObjectDraw>> buildGfx, bool deferRebuild = false)
+        public void SetBlockObjects(int blockX, int blockY, IEnumerable<ObjectDraw> objectDraws, IEnumerable<DynamicObject> dynObjs, Func<uint, List<ObjectDraw>> buildGfx, bool deferRebuild = false)
         {
             if (blockBuckets.Remove((blockX, blockY), out var oldBucket))
                 DeleteDraws(oldBucket.Draws);
@@ -319,9 +272,6 @@ namespace Mag_ACClient.Render
                     if (created != null)
                     {
                         bucket.Draws.Add(created);
-                        (created.BaseDepthWrite ? bucket.OpaqueDraws : bucket.TranslucentDraws).Add(created);
-                        if (created.IsClipMap)
-                            bucket.TranslucentDraws.Add(created);
                         for (var i = 0; i < d.Vertices.Length; i += ObjectDraw.FloatsPerVertex)
                         {
                             var v = new Vector3(d.Vertices[i], d.Vertices[i + 1], d.Vertices[i + 2]);
@@ -337,7 +287,7 @@ namespace Mag_ACClient.Render
                 bucket.Min = min;
                 bucket.Max = max;
             }
-            bucket.OpaqueDraws.Sort(OpaqueDrawStateComparer);
+            bucket.Draws.Sort(DrawStateComparer);
 
             if (dynObjs != null)
                 foreach (var obj in dynObjs)
@@ -345,9 +295,6 @@ namespace Mag_ACClient.Render
                     bucket.DynamicObjects.Add(obj);
                     RegisterSharedGfx(obj, buildGfx);
                 }
-
-            if (lights != null)
-                bucket.Lights.AddRange(lights);
 
             blockBuckets[(blockX, blockY)] = bucket;
             if (deferRebuild)
@@ -357,7 +304,7 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Frees all GPU buffers and lights owned by a streamed-out landblock.
+        /// Frees all GPU buffers owned by a streamed-out landblock.
         /// </summary>
         public bool RemoveBlockObjects(int blockX, int blockY, bool deferRebuild = false)
         {
@@ -370,6 +317,12 @@ namespace Mag_ACClient.Render
             else
                 RebuildBlockLists();
             return true;
+        }
+
+        public void RefreshDrawnBlocks()
+        {
+            blockListsDirty = true;
+            CommitBlockChanges();
         }
 
         public void CommitBlockChanges()
@@ -510,14 +463,9 @@ namespace Mag_ACClient.Render
             {
                 var created = CreateDraw(d, null);
                 if (created != null)
-                {
                     uploaded.Draws.Add(created);
-                    (created.BaseDepthWrite ? uploaded.OpaqueDraws : uploaded.TranslucentDraws).Add(created);
-                    if (created.IsClipMap)
-                        uploaded.TranslucentDraws.Add(created);
-                }
             }
-            uploaded.OpaqueDraws.Sort(OpaqueDrawStateComparer);
+            uploaded.Draws.Sort(DrawStateComparer);
 
             foreach (var obj in cell.DynamicObjects)
             {
@@ -525,7 +473,6 @@ namespace Mag_ACClient.Render
                 RegisterSharedGfx(obj, buildGfx);
             }
 
-            uploaded.Lights.AddRange(cell.Lights);
             if (uploadOutdoorPortals)
                 EnsureIndoorCellPortalMeshes(uploaded, cell);
 
@@ -649,17 +596,13 @@ namespace Mag_ACClient.Render
         {
             blockListsDirty = false;
             draws.Clear();
-            draws.AddRange(staticDraws);
             dynamicObjects.Clear();
-            dynamicObjects.AddRange(staticDynamicObjects);
-            pointLights.Clear();
-            pointLights.AddRange(staticPointLights);
 
-            foreach (var bucket in blockBuckets.Values)
+            foreach (var ((bx, by), bucket) in blockBuckets)
             {
                 draws.AddRange(bucket.Draws);
-                dynamicObjects.AddRange(bucket.DynamicObjects);
-                pointLights.AddRange(bucket.Lights);
+                if (IsBlockDrawn(bx, by))
+                    dynamicObjects.AddRange(bucket.DynamicObjects);
             }
         }
 
@@ -690,7 +633,7 @@ namespace Mag_ACClient.Render
         }
 
         /// <summary>
-        /// Deletes GPU VAOs/VBOs and releases texture refcounts for shared GfxObj meshes no longer referenced by any active block, indoor cell, static dynamic object, or particle band.
+        /// Deletes GPU VAOs/VBOs and releases texture refcounts for shared GfxObj meshes no longer referenced by any active block, indoor cell, or particle band.
         /// </summary>
         public int PruneUnusedSharedGfx()
         {
@@ -698,8 +641,6 @@ namespace Mag_ACClient.Render
                 return 0;
 
             var referenced = new HashSet<uint>();
-            for (var i = 0; i < staticDynamicObjects.Count; i++)
-                CollectDynamicGfxIds(staticDynamicObjects[i], referenced);
             foreach (var bucket in blockBuckets.Values)
                 for (var i = 0; i < bucket.DynamicObjects.Count; i++)
                     CollectDynamicGfxIds(bucket.DynamicObjects[i], referenced);
@@ -800,8 +741,6 @@ namespace Mag_ACClient.Render
         {
             var list = new List<Draw>();
             var maxRadius = 1f;
-            var hasOpaque = false;
-            var hasTranslucent = false;
             foreach (var d in buildGfx(gfxId))
             {
                 var created = CreateDraw(d, null);
@@ -809,34 +748,15 @@ namespace Mag_ACClient.Render
                 {
                     list.Add(created);
                     maxRadius = MathF.Max(maxRadius, ComputeMaxVertexRadius(d.Vertices));
-                    if (created.BaseDepthWrite)
-                        hasOpaque = true;
-                    else
-                        hasTranslucent = true;
-                    if (created.IsClipMap)
-                        hasTranslucent = true;
                 }
             }
             sharedGfxDraws[gfxId] = list;
-            sharedGfxMeta[gfxId] = (maxRadius, hasOpaque, hasTranslucent, ReadGfxSortCenter(gfxId));
+            sharedGfxMeta[gfxId] = (maxRadius, ReadGfxBounds(gfxId));
         }
 
         public void SetObjectBuilder(ObjectBuilder builder)
         {
             animatedBuilder = builder;
-        }
-
-        /// <summary>
-        /// Registers dynamic DIDDegrade / billboarded objects and uploads their shared GfxObj meshes once.
-        /// </summary>
-        public void AddDynamicObjects(IEnumerable<DynamicObject> objects, Func<uint, List<ObjectDraw>> buildGfx)
-        {
-            foreach (var obj in objects)
-            {
-                staticDynamicObjects.Add(obj);
-                RegisterSharedGfx(obj, buildGfx);
-            }
-            RebuildBlockLists();
         }
 
         public int DrawCount => draws.Count;

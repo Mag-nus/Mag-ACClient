@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -268,8 +269,9 @@ namespace Mag_ACClient.Assets.Tests
             var ov = SkyOverrideState.FromEnvironChange(1); // RedFog
             Assert.IsTrue(ov.HasValue && ov.Value.Enabled);
             var state = ov.Value;
-            Assert.IsTrue(state.Advance(1.25f, 0.1f)); // 12.5 ticks * 0.04 = 0.5
-            Assert.AreEqual(0.5f, state.Transition, 1e-4f);
+            state.Advance();
+            Assert.AreEqual(0.04f, state.Transition, 1e-4f);
+            state.Transition = 0.5f;
 
             var sky = new SkyState
             {
@@ -280,8 +282,10 @@ namespace Mag_ACClient.Assets.Tests
                 FogColor = Vector3.One,
                 FogEnabled = false
             };
-            sky.ApplyOverride(in state);
+            sky.ApplyFogOverride(in state);
             Assert.IsTrue(sky.FogEnabled);
+            Assert.AreEqual(1f, sky.AmbientLevel, 1e-4f);
+            sky.ApplyAmbientOverride(in state);
             Assert.AreEqual(0.7f, sky.AmbientLevel, 1e-4f);
             Assert.AreEqual(50f, sky.FogStart, 1e-4f);
             Assert.AreEqual(150f, sky.FogEnd, 1e-4f);
@@ -590,6 +594,7 @@ namespace Mag_ACClient.Assets.Tests
             var payload = objects.BuildBlockPayload(0xA9, 0xB4, includeBuildings: true, localToBlock: true);
             Assert.AreEqual(0, payload.Lights.Count, "Retail outdoors uses sun + ambient only (zero outdoor point lights).");
             Assert.IsTrue(payload.Draws.Exists(d => d.IsBuilding) || payload.DynamicObjects.Exists(d => d.IsBuilding), "Expected Holtburg building geometry marked IsBuilding for detail texturing.");
+            Assert.IsFalse(payload.Draws.Exists(d => !d.IsBuilding && d.Surface.Flags.HasFlag(SurfaceType.Base1ClipMap)), "Clip-mapped parts are sorted by distance, so they can't be merged.");
             Assert.IsNotNull(payload.Buildings);
             foreach (var cell in payload.Buildings.Cells.Values)
                 foreach (var draw in cell.Draws)
@@ -632,6 +637,8 @@ namespace Mag_ACClient.Assets.Tests
             var tavern = objects.BuildIndoorScene(0xA9B40162u, localToBlock: true);
             Assert.IsNotNull(tavern);
             Assert.IsTrue(tavern.Cells[0xA9B40162u].Draws.Exists(d => d.Tiled), "Stippled EnvCell walls/floors must wrap (Repeat).");
+            Assert.IsTrue(tavern.Cells.Values.All(c => c.Draws.TrueForAll(d => d.IsEnvCell)), "Only the cell's own mesh has its light baked in.");
+            Assert.IsTrue(tavern.Cells.Values.Any(c => c.DynamicObjects.Exists(o => o.Bands.Length == 1 && o.Indoor)), "Props without levels of detail are drawn and lit on their own too.");
         }
 
         [TestMethod]

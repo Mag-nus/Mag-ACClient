@@ -7,7 +7,7 @@ namespace Mag_ACClient.Assets
     /// <summary>
     /// Normalized device coordinate rectangle ([-1, 1] on X and Y) used for portal-clipped view windows.
     /// </summary>
-    public readonly struct ScreenRect
+    public readonly record struct ScreenRect
     {
         public float MinX { get; init; }
         public float MinY { get; init; }
@@ -192,7 +192,6 @@ namespace Mag_ACClient.Assets
         private const float PlaneBand = 0.0002f;
         private const float NearClipW = 1e-4f;
         private const float MinClipPolyArea = 1e-6f;
-        private const int MaxTraversalDepth = 24;
 
         private sealed class Workspace
         {
@@ -492,7 +491,7 @@ namespace Mag_ACClient.Assets
             while (pending.Count > 0)
             {
                 var (cellId, entryPortal, viewPolyStart, viewPolyCount, view, depth) = pending.Dequeue();
-                if (depth >= MaxTraversalDepth || !cells.TryGetValue(cellId, out var cell))
+                if (!cells.TryGetValue(cellId, out var cell))
                     continue;
 
                 var portals = cell.Portals;

@@ -41,7 +41,7 @@ namespace Mag_ACClient.Assets
     /// <summary>
     /// A static point light attached to a placed SetupModel (e.g. a torch, brazier, or wall sconce).
     /// </summary>
-    public readonly struct PointLight
+    public readonly record struct PointLight
     {
         public Vector3 Position { get; init; }
         public Vector3 Color { get; init; }
@@ -76,6 +76,12 @@ namespace Mag_ACClient.Assets
         public bool Indoor;
         public bool IsBuilding;
         public DegradeBand[] Bands;
+
+        /// <summary>
+        /// From the part's origin to the origin of the whole object, and to the part's sort centre.
+        /// </summary>
+        public Vector3 ObjectOffset;
+        public Vector3 SortCenterOffset;
     }
 
     /// <summary>
