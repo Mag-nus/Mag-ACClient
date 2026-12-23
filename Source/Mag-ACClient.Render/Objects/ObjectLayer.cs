@@ -140,6 +140,7 @@ void main()
             public List<Draw> DefaultDraws;
             public DegradeBand[] Bands;
             public Dictionary<uint, List<Draw>> BandDraws;
+            public Vector3 SortCenter;
         }
 
         private sealed class AnimatedEntry
@@ -416,7 +417,7 @@ void main()
         private bool IsPrewarmCandidate(AnimatedObject obj, int centerBlockX, int centerBlockY, Vector3 viewerWorldOrigin, bool indoorOnly, out bool prewarmPrimaryBands)
         {
             prewarmPrimaryBands = false;
-            if (obj == null || obj.Hidden)
+            if (obj == null)
                 return false;
             if (obj.IsLocalPlayer)
             {
@@ -973,7 +974,7 @@ void main()
                     for (var i = 0; i < animList.Count; i++)
                     {
                         var obj = animList[i];
-                        if (!obj.Indoor || obj.Hidden)
+                        if (!obj.Indoor)
                             continue;
                         if (visibleCellFilter != null && !visibleCellFilter(obj.CellId))
                             continue;

@@ -13,6 +13,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Mag-ACClient.Core.Tests" />
+    <InternalsVisibleTo Include="Mag-ACClient.Mods.Tests" />
   </ItemGroup>
 
   <ItemGroup>

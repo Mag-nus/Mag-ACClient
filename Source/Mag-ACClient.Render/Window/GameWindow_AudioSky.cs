@@ -219,33 +219,5 @@ namespace Mag_ACClient.Render
         internal void StopAmbientAudio() =>
             ambientScheduler?.Reset();
 
-        internal void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
-        {
-            var runner = new PhysicsScriptRunner();
-            if (!runner.QueueScript(scriptId))
-                return;
-
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
-        }
-
-        internal void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0)
-        {
-            var runner = new PhysicsScriptRunner();
-            if (!runner.QueueFromTable(scriptTableId, scriptType, modIntensity))
-                return;
-
-            AttachScriptRunner(runner, getOrigin, getOrientation, indoor, getCellId, soundTableId);
-        }
-
-        private void AttachScriptRunner(PhysicsScriptRunner runner, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId, uint soundTableId)
-        {
-            if (audioTriggers != null)
-            {
-                runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin(), prio);
-                if (soundTableId != 0)
-                    runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(soundTableId, st, getOrigin());
-            }
-            options.ScriptRunners.Add((runner, getOrigin, getOrientation, indoor, getCellId));
-        }
     }
 }

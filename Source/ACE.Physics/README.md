@@ -451,7 +451,9 @@ if (other.AcceptMovement(movementTimestamp, serverControlTimestamp, autonomous))
   - sets `UpdateAllParts`;
   - gives each object its script table and default script from the object's description
     (`SetScriptTableId`, `DefaultScript`, `DefaultScriptIntensity`) and calls `PlayScript` when
-    the server sends an effect;
+    the server sends an effect. If it plays the scripts itself, it sets `HostPlaysScripts` instead:
+    the world then plays none and also passes on the hooks that start a script, or change the
+    object's size or whether it is drawn;
   - calls `Landblock.AnimateStaticObjects()` once a frame, after `UpdateObjects`, for each
     landblock it draws.
 - A client that keeps the landblocks itself (`LandblockSource`) also sets `HeldLandblockSource`,

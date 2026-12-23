@@ -2734,9 +2734,9 @@ namespace Mag_ACClient.UI
 
             var trimmed = text.Trim();
             var dur = Math.Max(0.5, durationSeconds);
-            // retail: gmSpewBoxUI::Update puts the newest on top, leaves out a repeat of it and drops the oldest.
+            // retail: gmSpewBoxUI::Update puts the newest on top in place of an equal one, whose time so starts again, and drops the oldest.
             if (screenNotices.Count > 0 && string.Equals(screenNotices[0].Text, trimmed, StringComparison.Ordinal))
-                return;
+                screenNotices.RemoveAt(0);
 
             screenNotices.Insert(0, new HudScreenNotice
             {

@@ -26,6 +26,8 @@ namespace Mag_ACClient
             public ushort? LastActionStamp;
             public uint ParentId;
             public ParentLocation ParentLocation;
+            /// <summary>The object this one is attached to now. It outlives the holder's own entry.</summary>
+            public Tracked Holder;
             public Placement? LastPlacement;
             public bool DrivenByPhysics;
             public bool LostCellHidden;
@@ -37,8 +39,9 @@ namespace Mag_ACClient
             public MotionCommand LastSnapTurn;
             public float LastSnapTurnSpeed;
             public bool HasSnapMotion;
-            public PhysicsState LastPhysicsState;
-            public bool HasPhysicsState;
+            // retail: the part of a new CPhysicsObj's state that SyncState looks at
+            public PhysicsState LastPhysicsState = PhysicsState.LightingOn;
+            public float LastTranslucency;
             public ACE.DatLoader.Entity.AnimationFrame LastStaticFrame;
         }
 
@@ -211,12 +214,26 @@ namespace Mag_ACClient
                 entry.Visual.Children.Clear();
 
             foreach (var (id, entry) in tracked)
+            {
+                Tracked holder = null;
                 if (entry.ParentId != 0 && entry.ParentId != id && tracked.TryGetValue(entry.ParentId, out var parent) && !CreatesParentCycle(id, entry.ParentId))
                 {
+                    holder = parent;
                     entry.Visual.CellId = parent.Visual.CellId;
                     entry.Visual.Indoor = parent.Visual.Indoor;
                     parent.Visual.Children.Add(new AttachedChild(entry.ParentLocation, entry.Visual));
                 }
+
+                if (entry.Holder == holder)
+                    continue;
+
+                // retail: CPhysicsObj::unset_parent and set_parent. Only a hidden holder changes whether the object is drawn.
+                if (entry.Holder != null && entry.Holder.LastPhysicsState.HasFlag(PhysicsState.Hidden))
+                    entry.Visual.Sequencer.Hooks.SetNoDraw(false);
+                if (holder != null && holder.LastPhysicsState.HasFlag(PhysicsState.Hidden))
+                    entry.Visual.Sequencer.Hooks.SetNoDraw(true);
+                entry.Holder = holder;
+            }
         }
 
         private void SyncOne(KnownObject obj, HashSet<uint> seen, IReadOnlyDictionary<uint, WorldObjectSnapshot> physicsSnapshots, float interpolationAlpha, ref bool hierarchyChanged)
@@ -239,10 +256,7 @@ namespace Mag_ACClient
                     setupId,
                     obj.Physics.MotionTableId ?? 0,
                     ToAppearanceSpec(obj.Appearance),
-                    placementId,
-                    scriptTableId: obj.Physics.PhysicsScriptTableId ?? 0,
-                    defaultPlayScript: obj.Physics.DefaultScript,
-                    defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f)
+                    placementId)
                 {
                     ObjectId = obj.Id
                 };
@@ -283,27 +297,13 @@ namespace Mag_ACClient
                 }
 
                 entry.Visual.Scale = obj.Physics.Scale is float scale && scale > 0f ? scale : 1f;
-                if (obj.Physics.SoundTableId is uint stId && stId != 0)
-                    entry.Visual.SoundTableId = stId;
-                entry.Visual.Translucency = obj.Physics.Translucency ?? 0f;
-                entry.Visual.Hidden = obj.State.HasFlag(PhysicsState.Hidden);
-                entry.Visual.Sequencer.Hooks.IsCloaked = obj.State.HasFlag(PhysicsState.Cloaked);
-                // Only update NoDraw / LightsEnabled when the server PhysicsState bit changes so animation NoDrawHook/SetLightHook overrides persist.
-                if (!entry.HasPhysicsState || ((entry.LastPhysicsState ^ obj.State) & PhysicsState.NoDraw) != 0)
-                {
-                    entry.Visual.NoDraw = obj.State.HasFlag(PhysicsState.NoDraw);
-                    entry.Visual.Sequencer.Hooks.NoDrawOverride = null;
-                }
-                if (!entry.HasPhysicsState || ((entry.LastPhysicsState ^ obj.State) & PhysicsState.LightingOn) != 0)
-                {
-                    entry.Visual.LightsEnabled = !obj.State.HasFlag(PhysicsState.LightingOn) ? false : true;
-                    // Default lights enabled unless explicitly cleared or object carries LightingOn tracking (retail static objects without LightingOn keep SetupLights).
-                    if (!entry.HasPhysicsState && obj.State == 0)
-                        entry.Visual.LightsEnabled = true;
-                    entry.Visual.Sequencer.Hooks.LightsEnabledOverride = null;
-                }
-                entry.LastPhysicsState = obj.State;
-                entry.HasPhysicsState = true;
+                // retail: CPhysicsObj::set_description, which leaves nothing of the setup's own tables
+                entry.Visual.SoundTableId = obj.Physics.SoundTableId ?? 0;
+                entry.Visual.ScriptTableId = obj.Physics.PhysicsScriptTableId ?? 0;
+                entry.Visual.DefaultPlayScript = obj.Physics.DefaultScript ?? PlayScript.Invalid;
+                entry.Visual.DefaultScriptIntensity = obj.Physics.DefaultScriptIntensity ?? 0f;
+                SyncState(entry, obj.State);
+                SyncTranslucency(entry, obj.Physics.Translucency ?? 0f);
                 if (entry.ParentId != obj.ParentId || entry.ParentLocation != obj.ParentLocation)
                 {
                     entry.ParentId = obj.ParentId;
@@ -382,6 +382,47 @@ namespace Mag_ACClient
             // Apply packet motion only when not already driven frame-for-frame by the authoritative physics sequence.
             if (!drivenByPhysicsFrame && (isNew || motionChanged))
                 ApplyMotion(entry, obj.Motion, applyContinuous: !hasPhysics);
+        }
+
+        /// <summary>
+        /// Only a change of a bit counts, so that what a script or an animation set since then stays. Retail: CPhysicsObj::set_state.
+        /// </summary>
+        private static void SyncState(Tracked entry, PhysicsState state)
+        {
+            var visual = entry.Visual;
+            var changed = entry.LastPhysicsState ^ state;
+            entry.LastPhysicsState = state;
+            visual.Sequencer.Hooks.IsCloaked = state.HasFlag(PhysicsState.Cloaked);
+
+            if (changed.HasFlag(PhysicsState.LightingOn))
+            {
+                visual.LightsEnabled = state.HasFlag(PhysicsState.LightingOn);
+                visual.Sequencer.Hooks.LightsEnabledOverride = null;
+            }
+
+            if (changed.HasFlag(PhysicsState.NoDraw))
+                visual.Sequencer.Hooks.SetNoDraw(state.HasFlag(PhysicsState.NoDraw));
+
+            // retail: CPhysicsObj::set_hidden. The object itself is hidden by its script, and stays in sight when its table has none.
+            if (changed.HasFlag(PhysicsState.Hidden))
+            {
+                var hidden = state.HasFlag(PhysicsState.Hidden);
+                visual.QueueScriptFromTable(hidden ? PlayScript.Hidden : PlayScript.UnHide, 1f);
+                foreach (var attached in visual.Children)
+                    attached.Child.Sequencer.Hooks.SetNoDraw(hidden);
+            }
+        }
+
+        private static void SyncTranslucency(Tracked entry, float translucency)
+        {
+            if (entry.LastTranslucency == translucency)
+                return;
+
+            entry.LastTranslucency = translucency;
+            entry.Visual.Sequencer.Hooks.OriginalTranslucency = translucency;
+            // retail: CPhysicsObj::set_description doesn't apply a 0, which would show what NoDraw hides
+            if (translucency != 0f)
+                entry.Visual.Sequencer.Hooks.SetTranslucency(translucency);
         }
 
         private bool CreatesParentCycle(uint childId, uint parentId)

@@ -161,6 +161,7 @@ namespace Mag_ACClient.Core.Movement
                     HeldLandblockSource = FindLandblock,
                     UpdateAllParts = manualTick,
                     AnimationHookSink = manualTick ? RecordVisualHook : null,
+                    HostPlaysScripts = manualTick,
                 };
                 abilities = new CharacterAbilities(character, physics.Skills);
                 commands = new CharacterCommands(world, session, character, Combat)

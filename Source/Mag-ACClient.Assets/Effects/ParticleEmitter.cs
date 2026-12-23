@@ -11,7 +11,8 @@ namespace Mag_ACClient.Assets
     public struct ParticleInstance
     {
         public double BirthTime;
-        public double FrozenLifetime;
+        /// <summary>The age at <see cref="BirthTime"/>, which an emitter without end moves on with each step.</summary>
+        public double Lifetime;
         public double Lifespan;
         public Vector3 StartOrigin;
         public Quaternion StartOrientation;
@@ -39,7 +40,13 @@ namespace Mag_ACClient.Assets
         private readonly Func<double> nextRandom;
         private readonly List<ParticleInstance> particles = new List<ParticleInstance>();
 
+        // retail: MIN_QUANTUM, MAX_QUANTUM and the gap after which CPhysicsObj::update_object skips the time that passed
+        private const double MinQuantum = 1.0 / 30.0;
+        private const double MaxQuantum = 1.0 / 5.0;
+        private const double HugeQuantum = 2.0;
+
         private double elapsed;
+        private double stepTime;
         private double lastEmitTime;
         private Vector3 lastEmitOrigin;
         private int totalEmitted;
@@ -49,7 +56,6 @@ namespace Mag_ACClient.Assets
         public uint EmitterId { get; }
         public int PartIndex { get; }
         public Vector3 LocalOffset { get; }
-        public Quaternion LocalOrientation { get; }
         // Retail hardware renderer uses HwGfxObjId directly (0 skips software-only duplicate emitters such as 0x320002D6 on portals).
         public uint GfxObjId => info.HwGfxObjId;
         public bool Indoor { get; set; }
@@ -57,180 +63,125 @@ namespace Mag_ACClient.Assets
         public float DegradeDistance { get; set; }
         public bool DegradedOut { get; private set; }
         public IReadOnlyList<ParticleInstance> Particles => particles;
-        public bool IsFinished => (stopped || IsExhausted()) && particles.Count == 0;
+        public bool IsFinished => stopped && particles.Count == 0;
+        private bool IsPersistent => info.TotalParticles == 0 && info.TotalSeconds == 0.0;
 
-        public ParticleEmitter(ParticleEmitterInfo info, uint emitterId = 0, int partIndex = -1, Vector3 localOffset = default, Quaternion? localOrientation = null, Func<double> nextRandom = null)
+        public ParticleEmitter(ParticleEmitterInfo info, uint emitterId = 0, int partIndex = -1, Vector3 localOffset = default, Func<double> nextRandom = null)
         {
             this.info = info ?? throw new ArgumentNullException(nameof(info));
             EmitterId = emitterId;
             PartIndex = partIndex;
             LocalOffset = localOffset;
-            LocalOrientation = localOrientation ?? Quaternion.Identity;
             this.nextRandom = nextRandom ?? (() => Random.Shared.NextDouble());
         }
 
-        public static ParticleEmitter FromDat(uint emitterInfoId, uint emitterId = 0, int partIndex = -1, Vector3 localOffset = default, Quaternion? localOrientation = null)
+        public static ParticleEmitter FromDat(uint emitterInfoId, uint emitterId = 0, int partIndex = -1, Vector3 localOffset = default)
         {
             if (emitterInfoId == 0 || DatManager.PortalDat == null || !DatManager.PortalDat.AllFiles.ContainsKey(emitterInfoId))
                 return null;
 
-            return new ParticleEmitter(DatManager.PortalDat.ReadFromDat<ParticleEmitterInfo>(emitterInfoId), emitterId, partIndex, localOffset, localOrientation);
+            return new ParticleEmitter(DatManager.PortalDat.ReadFromDat<ParticleEmitterInfo>(emitterInfoId), emitterId, partIndex, localOffset);
         }
 
         public void Stop() => stopped = true;
 
         public void Update(double dt, Vector3 parentOrigin, Quaternion parentOrientation, bool shouldDraw = true)
         {
-            var emitterOrigin = Vector3.Transform(LocalOffset, parentOrientation) + parentOrigin;
-            var emitterOrientation = Quaternion.Concatenate(LocalOrientation, parentOrientation);
-
-            // Retail ParticleEmitter::UpdateParticles (0x0051D...): when degraded out past DegradeDistance,
-            // finite emitters kill active particles and stop; infinite emitters freeze particle birth times until back in range.
-            if (!shouldDraw)
-            {
-                var prevElapsed = elapsed;
-                if (dt > 0.0)
-                    elapsed += dt;
-                DegradedOut = true;
-                var finite = info.TotalParticles > 0 || info.TotalSeconds > 0.0;
-                if (finite)
-                {
-                    particles.Clear();
-                    if (!stopped)
-                    {
-                        if (ShouldRecordEmission(emitterOrigin))
-                        {
-                            lastEmitTime = elapsed;
-                            lastEmitOrigin = emitterOrigin;
-                            totalEmitted++;
-                        }
-                        if (IsExhausted())
-                            stopped = true;
-                    }
-                }
-                else
-                {
-                    // Freeze accumulated active age without resetting it to zero (retail CParticleEmitter::UpdateParticles).
-                    for (var i = 0; i < particles.Count; i++)
-                    {
-                        var p = particles[i];
-                        if (prevElapsed > p.BirthTime)
-                            p.FrozenLifetime += prevElapsed - p.BirthTime;
-                        p.BirthTime = elapsed;
-                        particles[i] = p;
-                    }
-                }
-                return;
-            }
-
-            DegradedOut = false;
             if (!initialized)
             {
                 initialized = true;
-                lastEmitOrigin = emitterOrigin;
-                lastEmitTime = elapsed;
+                lastEmitOrigin = GetEmitterOrigin(parentOrigin, parentOrientation);
                 for (var i = 0; i < info.InitialParticles; i++)
-                    EmitOne(emitterOrigin, emitterOrientation);
+                    EmitOne(parentOrigin, parentOrientation);
             }
 
-            if (dt > 0.0)
+            // A longer gap is skipped by retail's update too, but its particles still age by it, so that all of them end at once. Here the time stands still.
+            if (dt is > 0.0 and <= HugeQuantum)
                 elapsed += dt;
 
-            // Retail CParticleEmitter::UpdateParticles updates and kills expired particles before checking ShouldEmitParticle.
+            // retail: CPhysicsObj::update_object. Particles are born and die in the object's updates only, which sets how dense a fast emitter is.
+            DegradedOut = !shouldDraw;
+            while (elapsed - stepTime > MaxQuantum)
+            {
+                stepTime += MaxQuantum;
+                Step(parentOrigin, parentOrientation);
+            }
+            if (elapsed - stepTime > MinQuantum)
+            {
+                stepTime = elapsed;
+                Step(parentOrigin, parentOrientation);
+            }
+
+            if (DegradedOut)
+                return;
+
+            for (var i = 0; i < particles.Count; i++)
+            {
+                var p = particles[i];
+                Evaluate(ref p, parentOrigin, parentOrientation);
+                particles[i] = p;
+            }
+        }
+
+        /// <summary>
+        /// One update of the emitter's object. Retail: ParticleEmitter::UpdateParticles.
+        /// </summary>
+        private void Step(Vector3 parentOrigin, Quaternion parentOrientation)
+        {
             for (var i = particles.Count - 1; i >= 0; i--)
             {
                 var p = particles[i];
-                var age = p.FrozenLifetime + (elapsed - p.BirthTime);
-                if (age >= p.Lifespan)
+                if (IsPersistent)
                 {
+                    // Out of range, the particles of an emitter without end stay as old as they are.
+                    if (!DegradedOut)
+                        p.Lifetime += stepTime - p.BirthTime;
+                    p.BirthTime = stepTime;
+                    particles[i] = p;
+                    if (DegradedOut)
+                        continue;
+                }
+                if (p.Lifetime + (stepTime - p.BirthTime) >= p.Lifespan)
                     particles.RemoveAt(i);
-                    continue;
-                }
-
-                var t = (float)age;
-                var frac = p.Lifespan > 1e-6 ? Math.Clamp((float)(age / p.Lifespan), 0f, 1f) : 1f;
-                var baseOrigin = info.IsParentLocal != 0 ? emitterOrigin : p.StartOrigin;
-                var baseRot = info.IsParentLocal != 0 ? emitterOrientation : p.StartOrientation;
-
-                Evaluate(ref p, t, baseOrigin, baseRot);
-                p.CurrentScale = p.StartScale + (p.FinalScale - p.StartScale) * frac;
-                p.CurrentTrans = p.StartTrans + (p.FinalTrans - p.StartTrans) * frac;
-                particles[i] = p;
             }
 
-            // Retail ParticleEmitterInfo::ShouldEmitParticle checks particles.Count < MaxParticles before advancing lastEmitTime/lastEmitOrigin.
-            if (!stopped && !IsExhausted() && particles.Count < info.MaxParticles)
+            if (stopped || DegradedOut && IsPersistent)
+                return;
+
+            var emitterOrigin = GetEmitterOrigin(parentOrigin, parentOrientation);
+            if (ShouldEmitParticle(emitterOrigin))
             {
-                if (info.EmitterType == EmitterType.BirthratePerSec && info.Birthrate >= 0.0)
-                {
-                    if (info.Birthrate <= 0.0)
-                    {
-                        if (elapsed - lastEmitTime > 0.0)
-                        {
-                            lastEmitTime = elapsed;
-                            lastEmitOrigin = emitterOrigin;
-                            EmitOne(emitterOrigin, emitterOrientation);
-                        }
-                    }
-                    else
-                    {
-                        // For infinite emitters catching up after a long frame (e.g. login/portal load), skip past already-expired slots so live particles stay staggered.
-                        var isInfinite = info.TotalParticles <= 0 && info.TotalSeconds <= 0.0;
-                        if (isInfinite)
-                        {
-                            var minLiveBirth = elapsed - (info.Lifespan + info.LifespanRand);
-                            if (lastEmitTime + info.Birthrate < minLiveBirth)
-                            {
-                                var skipSteps = Math.Floor((minLiveBirth - lastEmitTime) / info.Birthrate);
-                                if (skipSteps > 0.0)
-                                    lastEmitTime += skipSteps * info.Birthrate;
-                            }
-                        }
-
-                        const int MaxEmissionsPerTick = 16;
-                        var emittedThisTick = 0;
-                        while (!stopped && !IsExhausted() && particles.Count < info.MaxParticles && elapsed - lastEmitTime > info.Birthrate && emittedThisTick < MaxEmissionsPerTick)
-                        {
-                            lastEmitTime += info.Birthrate;
-                            EmitOne(emitterOrigin, emitterOrientation, lastEmitTime);
-                            emittedThisTick++;
-                        }
-                        if (particles.Count >= info.MaxParticles || elapsed - lastEmitTime > info.Birthrate)
-                            lastEmitTime = elapsed;
-                    }
-                }
-                else if (info.EmitterType == EmitterType.BirthratePerMeter && info.Birthrate >= 0.0)
-                {
-                    var distSq = Vector3.DistanceSquared(emitterOrigin, lastEmitOrigin);
-                    if (distSq >= info.Birthrate * info.Birthrate)
-                    {
-                        lastEmitOrigin = emitterOrigin;
-                        lastEmitTime = elapsed;
-                        EmitOne(emitterOrigin, emitterOrientation);
-                    }
-                }
+                lastEmitTime = stepTime;
+                lastEmitOrigin = emitterOrigin;
+                if (DegradedOut)
+                    totalEmitted++;
+                else
+                    EmitOne(parentOrigin, parentOrientation);
             }
+
+            // retail: ParticleEmitter::StopEmitter
+            if (info.TotalSeconds > 0.0 && info.TotalSeconds < stepTime || info.TotalParticles > 0 && totalEmitted >= info.TotalParticles)
+                stopped = true;
         }
 
-        private bool ShouldRecordEmission(Vector3 emitterOrigin)
+        private Vector3 GetEmitterOrigin(Vector3 parentOrigin, Quaternion parentOrientation) =>
+            Vector3.Transform(LocalOffset, parentOrientation) + parentOrigin;
+
+        // retail: ParticleEmitterInfo::ShouldEmitParticle
+        private bool ShouldEmitParticle(Vector3 emitterOrigin)
         {
-            if (info.EmitterType == EmitterType.BirthratePerSec && info.Birthrate >= 0.0)
-                return elapsed - lastEmitTime > info.Birthrate;
-            if (info.EmitterType == EmitterType.BirthratePerMeter && info.Birthrate >= 0.0)
-                return Vector3.DistanceSquared(emitterOrigin, lastEmitOrigin) >= info.Birthrate * info.Birthrate;
-            return false;
+            if (info.TotalParticles > 0 && totalEmitted >= info.TotalParticles || particles.Count >= info.MaxParticles)
+                return false;
+
+            return info.EmitterType switch
+            {
+                EmitterType.BirthratePerSec => stepTime - lastEmitTime > info.Birthrate,
+                EmitterType.BirthratePerMeter => Vector3.Distance(emitterOrigin, lastEmitOrigin) > info.Birthrate,
+                _ => false
+            };
         }
 
-        private bool IsExhausted()
-        {
-            if (info.TotalParticles > 0 && totalEmitted >= info.TotalParticles)
-                return true;
-            if (info.TotalSeconds > 0.0 && elapsed >= info.TotalSeconds)
-                return true;
-            return false;
-        }
-
-        private void EmitOne(Vector3 emitterOrigin, Quaternion emitterOrientation, double? birthTimeOverride = null)
+        private void EmitOne(Vector3 parentOrigin, Quaternion parentOrientation)
         {
             if (info.MaxParticles <= 0 || particles.Count >= info.MaxParticles)
                 return;
@@ -245,24 +196,15 @@ namespace Mag_ACClient.Assets
             var c = info.C * Lerp(info.MinC, info.MaxC);
             var b = info.B * Lerp(info.MinB, info.MaxB);
             var a = info.A * Lerp(info.MinA, info.MaxA);
-            var offset = ComputeOffset();
 
-            var birthTime = birthTimeOverride ?? elapsed;
-            var initialAge = Math.Max(0.0, elapsed - birthTime);
-            if (initialAge >= lifespan)
-            {
-                totalEmitted++;
-                return;
-            }
-
-            // Retail Particle::Init transforms offset/a/b/c into world space once at birth regardless of IsParentLocal; live tracking only updates baseOrigin.
-            offset = Vector3.Transform(offset, emitterOrientation);
+            // retail: Particle::Init turns the offset (with the hook's own, whose orientation it leaves out), a, b and c into world space once, by the parent's frame
+            var offset = Vector3.Transform(ComputeOffset() + LocalOffset, parentOrientation);
             if (IsLocalA(info.ParticleType))
-                a = Vector3.Transform(a, emitterOrientation);
+                a = Vector3.Transform(a, parentOrientation);
             if (info.ParticleType == ParticleType.ParabolicLVLA || info.ParticleType == ParticleType.ParabolicLVLALR)
-                b = Vector3.Transform(b, emitterOrientation);
+                b = Vector3.Transform(b, parentOrientation);
             if (info.ParticleType == ParticleType.ParabolicLVLALR)
-                c = Vector3.Transform(c, emitterOrientation);
+                c = Vector3.Transform(c, parentOrientation);
 
             if (info.ParticleType == ParticleType.Explode)
             {
@@ -278,14 +220,12 @@ namespace Mag_ACClient.Assets
                 c = offset;
             }
 
-            var frac = lifespan > 1e-6 ? Math.Clamp((float)(initialAge / lifespan), 0f, 1f) : 1f;
             var instance = new ParticleInstance
             {
-                BirthTime = birthTime,
-                FrozenLifetime = 0.0,
+                BirthTime = stepTime,
                 Lifespan = lifespan,
-                StartOrigin = emitterOrigin,
-                StartOrientation = emitterOrientation,
+                StartOrigin = parentOrigin,
+                StartOrientation = parentOrientation,
                 Offset = offset,
                 A = a,
                 B = b,
@@ -293,17 +233,23 @@ namespace Mag_ACClient.Assets
                 StartScale = startScale,
                 FinalScale = finalScale,
                 StartTrans = startTrans,
-                FinalTrans = finalTrans,
-                CurrentScale = startScale + (finalScale - startScale) * frac,
-                CurrentTrans = startTrans + (finalTrans - startTrans) * frac
+                FinalTrans = finalTrans
             };
-            Evaluate(ref instance, (float)initialAge, emitterOrigin, emitterOrientation);
+            Evaluate(ref instance, parentOrigin, parentOrientation);
             particles.Add(instance);
             totalEmitted++;
         }
 
-        private void Evaluate(ref ParticleInstance p, float t, Vector3 baseOrigin, Quaternion baseRot)
+        // retail: Particle::Update
+        private void Evaluate(ref ParticleInstance p, Vector3 parentOrigin, Quaternion parentOrientation)
         {
+            var age = p.Lifetime + (elapsed - p.BirthTime);
+            var frac = age < p.Lifespan ? (float)(age / p.Lifespan) : 1f;
+            p.CurrentScale = p.StartScale + (p.FinalScale - p.StartScale) * frac;
+            p.CurrentTrans = p.StartTrans + (p.FinalTrans - p.StartTrans) * frac;
+
+            var baseOrigin = info.IsParentLocal != 0 ? parentOrigin : p.StartOrigin;
+            var t = (float)age;
             var offset = p.Offset;
             var a = p.A;
             var b = p.B;
@@ -323,6 +269,7 @@ namespace Mag_ACClient.Assets
 
             if (info.ParticleType == ParticleType.ParabolicLVGAGR || info.ParticleType == ParticleType.ParabolicLVLALR || info.ParticleType == ParticleType.ParabolicGVGAGR)
             {
+                var baseRot = info.IsParentLocal != 0 ? parentOrientation : p.StartOrientation;
                 var ang = c * t;
                 var len = ang.Length();
                 p.WorldOrientation = len > 1e-5f
@@ -330,7 +277,7 @@ namespace Mag_ACClient.Assets
                     : baseRot;
             }
             else
-                p.WorldOrientation = baseRot;
+                p.WorldOrientation = Quaternion.Identity;
         }
 
         private Vector3 ComputeOffset()

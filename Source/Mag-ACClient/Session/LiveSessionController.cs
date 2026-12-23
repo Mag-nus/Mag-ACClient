@@ -40,8 +40,6 @@ namespace Mag_ACClient
     /// </summary>
     public sealed partial class LiveSessionController
     {
-        private const uint PortalSpaceWaveId = 0x0A000316u;
-        private const float PortalSpaceWaveVolume = 0.3f;
         private const double LoginTimeoutSeconds = 60.0;
 
         private static readonly ILogger log = LogManager.GetLogger(typeof(LiveSessionController));
@@ -151,8 +149,6 @@ namespace Mag_ACClient
         private bool entryPortalCompleted;
         private bool logoffFadeStarted;
         private double logoffFadeStartAt;
-        private double portalAudioTimer;
-        private int portalHumVoiceHandle = -1;
         private double portalWorldWaitSeconds;
         private double maxPortalWorldWaitSeconds;
         private bool earlyStreamStarted;
@@ -361,17 +357,11 @@ namespace Mag_ACClient
                 switch (effect)
                 {
                     case TeleportEffect.PlayEnterPortalSound:
-                        portalAudioTimer = 0.0;
-                        ClearSelection();
-                        client?.Combat.CancelAttack();
-                        hud?.CancelUseTargetMode();
-                        hud?.CancelItemDrag();
-                        // Retail gmSmartBoxUI.c:803 sends "In Portal Space - Please Wait..." on channel 0x1A (top-center transient notice).
-                        hud?.AddChatMessage("In Portal Space - Please Wait...", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                         ctx.PlayPortalEnter();
-                        if (portalHumVoiceHandle >= 0)
-                            ctx.StopAudioVoice(portalHumVoiceHandle);
-                        portalHumVoiceHandle = ctx.PlayUiWaveHandle(PortalSpaceWaveId, PortalSpaceWaveVolume);
+                        break;
+                    case TeleportEffect.ShowPortalMessage:
+                        // retail: gmSmartBoxUI::UseTime sends it on channel 0x1A at every roll of the tunnel's camera, so it stays up
+                        hud?.AddChatMessage("In Portal Space - Please Wait...", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                         break;
                     case TeleportEffect.StartPortalAnimation:
                         ctx.StartPortalTunnelAnimation();
@@ -380,11 +370,6 @@ namespace Mag_ACClient
                         ctx.ClearPortalTunnelAnimation();
                         break;
                     case TeleportEffect.PlayExitPortalSound:
-                        if (portalHumVoiceHandle >= 0)
-                        {
-                            ctx.StopAudioVoice(portalHumVoiceHandle);
-                            portalHumVoiceHandle = -1;
-                        }
                         ctx.PlayPortalExit();
                         break;
                     case TeleportEffect.SetLogOffStarted:
@@ -420,17 +405,6 @@ namespace Mag_ACClient
                     Console.WriteLine($"[portal-load] {portalFrameTimesMs.Count} frames: avg {avg:F1} ms, p95 {p95:F1} ms, max {max:F1} ms (worldWait {maxPortalWorldWaitSeconds:F2}s)");
                     portalFrameTimesMs.Clear();
                     maxPortalWorldWaitSeconds = 0.0;
-                }
-            }
-
-            if (inPortalSpace && dt > 0.0)
-            {
-                portalAudioTimer += dt;
-                // Wave 0x0A000316 is 3.01 s long; replay after completion without overlapping.
-                if (portalAudioTimer >= 3.05)
-                {
-                    portalAudioTimer = 0.0;
-                    portalHumVoiceHandle = ctx.PlayUiWaveHandle(PortalSpaceWaveId, PortalSpaceWaveVolume);
                 }
             }
 
@@ -543,7 +517,7 @@ namespace Mag_ACClient
 
             client.Combat.UpdateAttackRequest();
 
-            bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
+            SyncBridge(allObjects, interpAlpha);
             if (!hasPhysicsWorld)
                 bridge.UpdateInterpolators(dt, client.Objects.PlayerId);
 
@@ -599,35 +573,6 @@ namespace Mag_ACClient
             ctx.SyncPlayerPosition(playerBody);
             ctx.StreamWorldAround(playerBody.CellId, playerBody.WorldOrigin);
             ctx.ReseedCameraIfFar(playerBody, prevWorld, wasIndoor || DatWorldCollision.IsIndoor(pos.Cell));
-        }
-
-        private (Func<Vector3> Origin, Func<Quaternion> Orientation, Func<uint> CellId, bool Indoor) GetScriptAnchor(uint objectId, KnownObject fallback)
-        {
-            var fallbackPos = fallback.Position.IsInWorld ? KnownObjectBridge.ToWorldOrigin(fallback.Position) : playerBody.WorldOrigin;
-            var fallbackRot = fallback.Position.IsInWorld ? fallback.Position.Frame.Orientation : Quaternion.Identity;
-            var fallbackCell = fallback.Position.IsInWorld ? fallback.Position.Cell : playerBody.CellId;
-            var indoor = (fallbackCell & 0xFFFF) >= 0x0100;
-
-            return (
-                () =>
-                {
-                    if (objectId == client.Objects.PlayerId && playerBodyInitialized)
-                        return playerBody.WorldOrigin;
-                    return bridge.TryGetVisual(objectId, out var vis) ? vis.WorldOrigin : fallbackPos;
-                },
-                () =>
-                {
-                    if (objectId == client.Objects.PlayerId && playerBodyInitialized)
-                        return playerBody.Orientation;
-                    return bridge.TryGetVisual(objectId, out var vis) ? vis.WorldOrientation : fallbackRot;
-                },
-                () =>
-                {
-                    if (objectId == client.Objects.PlayerId && playerBodyInitialized)
-                        return playerBody.CellId;
-                    return bridge.TryGetVisual(objectId, out var vis) && vis.CellId != 0 ? vis.CellId : fallbackCell;
-                },
-                indoor);
         }
 
         private int lastCoordNsTenths = int.MinValue;

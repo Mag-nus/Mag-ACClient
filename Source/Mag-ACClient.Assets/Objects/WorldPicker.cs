@@ -50,7 +50,7 @@ namespace Mag_ACClient.Assets
 
             foreach (var (objectId, visual) in candidates)
             {
-                if (objectId == 0 || objectId == excludeObjectId || visual == null || visual.NoDraw || visual.Sequencer.Hooks.NoDraw)
+                if (objectId == 0 || objectId == excludeObjectId || visual == null || visual.NoDraw)
                     continue;
                 if (admissionFilter != null && !admissionFilter(visual))
                     continue;
@@ -85,13 +85,10 @@ namespace Mag_ACClient.Assets
             ref uint bestSphereId,
             ref float bestSphereT)
         {
-            if (obj.NoDraw || obj.Sequencer.Hooks.NoDraw)
-                return;
-
             for (var i = 0; i < obj.Parts.Count; i++)
             {
                 var part = obj.Parts[i];
-                if (part.GfxId == 0)
+                if (part.GfxId == 0 || obj.Sequencer.Hooks.IsPartHidden(i))
                     continue;
 
                 var candidate = resolver(part.GfxId);

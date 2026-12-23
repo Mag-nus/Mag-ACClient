@@ -476,6 +476,26 @@ namespace Mag_ACClient.Core.Tests.Movement
             return null;
         }
 
+        [TestMethod]
+        public void Snapshots_CarryNoHooksOfTheSetupsScript()
+        {
+            // The visual plays the scripts, so the physics world must not play them a second time.
+            const uint Portal = 0x020001B3u;
+            var clock = new ManualTimeProvider();
+            using var world = new CharacterWorld(new RecordingQueue(new ListLogger()), RequirePhysics(), new CharacterState(), new ObjectTable(ObjectTracking.All), clock, manualTick: true);
+            var motion = new Motion(world);
+            world.EnterWorld(Character);
+            SendToWorld(world, CreateMessage(Character, new WorldPosition(Holtburg, new Vector3(84f, 7.1f, 94.005f), Quaternion.Identity)));
+            var portal = CreateMessage(Other, new WorldPosition(Holtburg, new Vector3(86f, 8f, 94.005f), Quaternion.Identity));
+            SendToWorld(world, portal with { Physics = portal.Physics with { SetupId = Portal, MotionTableId = null, Movement = null } });
+
+            var snapshots = new Dictionary<uint, WorldObjectSnapshot>();
+            clock.Advance(0.1);
+            Assert.IsTrue(motion.Tick());
+            motion.CopySnapshots(snapshots);
+            Assert.IsNull(snapshots[Other].ExecutedHooks);
+        }
+
         private static GameMessageObjectCreate CreateMessage(uint id, WorldPosition? place, uint holder = 0)
         {
             return new GameMessageObjectCreate

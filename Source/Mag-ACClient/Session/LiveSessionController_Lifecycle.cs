@@ -523,7 +523,7 @@ namespace Mag_ACClient
                 var allObjects = client.Objects.ToArray();
                 if (allObjects.Length > 0)
                 {
-                    bridge.Sync(allObjects, client.Motion.IsAvailable ? physicsSnapshots : null, interpAlpha);
+                    SyncBridge(allObjects, interpAlpha);
                     ctx.SyncAnimatedObjects(bridge.CopyRootObjects(rootObjectsScratch));
                 }
             }
@@ -555,6 +555,7 @@ namespace Mag_ACClient
             ctx.SetPortalTransition(false, null, 0f);
             ctx.ResetWorld();
             bridge.Clear();
+            pendingEffects.Clear();
             ResetCharacterState(ctx);
             if (hud != null)
             {
@@ -643,11 +644,6 @@ namespace Mag_ACClient
             lastMapSyncTime = -10.0;
             lastPushedStance = MotionStance.NonCombat;
             lastPushedStamina = -1;
-            if (portalHumVoiceHandle >= 0)
-            {
-                ctx?.StopAudioVoice(portalHumVoiceHandle);
-                portalHumVoiceHandle = -1;
-            }
             ctx?.StopAmbientAudio();
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
@@ -806,7 +802,7 @@ namespace Mag_ACClient
                     // Sync objects, local player visual, and live sky while still in portal space so nothing pops in after portal exit.
                     if (allObjects.Length > 0)
                     {
-                        bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
+                        SyncBridge(allObjects, interpAlpha);
                         if (playerBodyInitialized && bridge.TryGetVisual(client.Objects.PlayerId, out var earlyPlayerVisual) && !ReferenceEquals(earlyPlayerVisual, attachedPlayerVisual))
                         {
                             earlyPlayerVisual.IsLocalPlayer = true;

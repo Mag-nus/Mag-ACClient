@@ -44,41 +44,112 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public sealed class VisualHookState
     {
-        public bool NoDraw;
-        public bool? NoDrawOverride;
+        // retail: CPhysicsPart's draw_state and curTranslucency. The last write to a part wins, whatever it came from.
+        private struct PartVisibility
+        {
+            public bool NoDraw;
+            public float Translucency;
+
+            // retail: CPhysicsPart::SetTranslucency
+            public void SetTranslucency(float value)
+            {
+                NoDraw = value == 1f;
+                if (!NoDraw)
+                    Translucency = value;
+            }
+        }
+
+        private PartVisibility visibility;
+        private readonly Dictionary<int, PartVisibility> partVisibility = new Dictionary<int, PartVisibility>();
+        private readonly List<(int? Part, HookRamp Ramp)> translucencyRamps = new List<(int?, HookRamp)>();
+
         public bool? LightsEnabledOverride;
         public bool IsCloaked;
         public float BaseScale = 1f;
         public HookRamp Scale;
-        public HookRamp Translucency;
+        /// <summary>The least translucency a hook can set for the whole object, from its description.</summary>
+        public float OriginalTranslucency;
         public HookRamp Luminous;
         public HookRamp Diffuse;
         public Vector2 TexVelocity;
         public Vector2 TexOffset;
 
-        public Dictionary<int, HookRamp> PartTranslucency { get; } = new Dictionary<int, HookRamp>();
         public Dictionary<int, HookRamp> PartLuminous { get; } = new Dictionary<int, HookRamp>();
         public Dictionary<int, HookRamp> PartDiffuse { get; } = new Dictionary<int, HookRamp>();
         public Dictionary<int, Vector2> PartTexVelocity { get; } = new Dictionary<int, Vector2>();
         public Dictionary<int, Vector2> PartTexOffset { get; } = new Dictionary<int, Vector2>();
 
         public float CurrentScale => Scale.Active ? Scale.Value : BaseScale;
-        public float CurrentTranslucency => Translucency.Active ? Translucency.Value : 0f;
         public float? CurrentLuminous => Luminous.Active ? Luminous.Value : null;
         public float? CurrentDiffuse => Diffuse.Active ? Diffuse.Value : null;
 
+        /// <summary>Whether the object as a whole isn't drawn. Single parts can differ: <see cref="IsPartHidden"/>.</summary>
+        public bool NoDraw => visibility.NoDraw;
+
+        public bool IsPartHidden(int part) => GetPartVisibility(part).NoDraw;
+
+        public float GetPartTranslucency(int part) => GetPartVisibility(part).Translucency;
+
+        private PartVisibility GetPartVisibility(int part) => partVisibility.TryGetValue(part, out var own) ? own : visibility;
+
+        public void SetNoDraw(bool noDraw)
+        {
+            visibility.NoDraw = noDraw;
+            foreach (var part in partVisibility.Keys)
+                partVisibility[part] = partVisibility[part] with { NoDraw = noDraw };
+        }
+
+        public void SetTranslucency(float value)
+        {
+            if (IsCloaked)
+                return;
+
+            value = MathF.Max(value, OriginalTranslucency);
+            visibility.SetTranslucency(value);
+            foreach (var part in partVisibility.Keys)
+                SetPartTranslucency(part, value);
+        }
+
+        private void SetPartTranslucency(int part, float value)
+        {
+            if (IsCloaked)
+                return;
+
+            var own = GetPartVisibility(part);
+            own.SetTranslucency(value);
+            partVisibility[part] = own;
+        }
+
+        private void BeginTranslucency(int? part, float start, float end, float duration)
+        {
+            var ramp = new HookRamp();
+            ramp.Begin(start, end, duration);
+            if (duration < 0.0002f)
+                ApplyTranslucency(part, ramp.Value);
+            else
+                translucencyRamps.Add((part, ramp));
+        }
+
+        private void ApplyTranslucency(int? part, float value)
+        {
+            if (part is int index)
+                SetPartTranslucency(index, value);
+            else
+                SetTranslucency(value);
+        }
+
         public void Reset()
         {
-            NoDraw = false;
-            NoDrawOverride = null;
+            visibility = default;
+            partVisibility.Clear();
+            translucencyRamps.Clear();
+            SetTranslucency(OriginalTranslucency);
             LightsEnabledOverride = null;
             Scale = default;
-            Translucency = default;
             Luminous = default;
             Diffuse = default;
             TexVelocity = Vector2.Zero;
             TexOffset = Vector2.Zero;
-            PartTranslucency.Clear();
             PartLuminous.Clear();
             PartDiffuse.Clear();
             PartTexVelocity.Clear();
@@ -88,14 +159,24 @@ namespace Mag_ACClient.Assets
         public void Advance(float dt)
         {
             Scale.Advance(dt);
-            Translucency.Advance(dt);
             Luminous.Advance(dt);
             Diffuse.Advance(dt);
 
             if (TexVelocity != Vector2.Zero)
                 TexOffset = StepUv(TexOffset, TexVelocity, dt);
 
-            AdvanceMap(PartTranslucency, dt);
+            // retail: CPhysicsObj::process_hooks goes through them newest first
+            for (var i = translucencyRamps.Count - 1; i >= 0; i--)
+            {
+                var (part, ramp) = translucencyRamps[i];
+                ramp.Advance(dt);
+                ApplyTranslucency(part, ramp.Value);
+                if (ramp.Elapsed >= ramp.Duration)
+                    translucencyRamps.RemoveAt(i);
+                else
+                    translucencyRamps[i] = (part, ramp);
+            }
+
             AdvanceMap(PartLuminous, dt);
             AdvanceMap(PartDiffuse, dt);
 
@@ -111,8 +192,7 @@ namespace Mag_ACClient.Assets
             switch (hook)
             {
                 case NoDrawHook nd:
-                    NoDraw = nd.NoDraw != 0;
-                    NoDrawOverride = NoDraw;
+                    SetNoDraw(nd.NoDraw != 0);
                     break;
                 case SetLightHook sl:
                     LightsEnabledOverride = sl.LightsOn != 0;
@@ -121,25 +201,10 @@ namespace Mag_ACClient.Assets
                     Scale.Begin(CurrentScale, sc.End, sc.Time);
                     break;
                 case TransparentHook tr:
-                    if (!IsCloaked)
-                    {
-                        Translucency.Begin(tr.Start, tr.End, tr.Time);
-                        if (NoDrawOverride == null)
-                        {
-                            if (tr.End >= 1f && tr.Time < 0.0002f)
-                                NoDraw = true;
-                            else if (tr.End < 1f)
-                                NoDraw = false;
-                        }
-                    }
+                    BeginTranslucency(null, tr.Start, tr.End, tr.Time);
                     break;
                 case TransparentPartHook trp:
-                    if (!IsCloaked)
-                    {
-                        var pTr = new HookRamp();
-                        pTr.Begin(trp.Start, trp.End, trp.Time);
-                        PartTranslucency[(int)trp.Part] = pTr;
-                    }
+                    BeginTranslucency((int)trp.Part, trp.Start, trp.End, trp.Time);
                     break;
                 case LuminousHook lum:
                     Luminous.Begin(lum.Start, lum.End, lum.Time);

@@ -307,7 +307,7 @@ namespace Mag_ACClient.Render
 
         private void CollectAnimatedDynamicLights(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, Vector3 shaderEye)
         {
-            if (obj == null || obj.Hidden)
+            if (obj == null)
                 return;
 
             if (!obj.EffectiveNoDraw && obj.EffectiveLightsEnabled && obj.SetupLights != null)
@@ -407,26 +407,22 @@ namespace Mag_ACClient.Render
 
         private void DrawAnimatedObject(AnimatedObject obj, Vector3 rootOrigin, Quaternion rootOrientation, bool translucent, float inheritedFadeAlpha = 1f)
         {
-            if (obj.Hidden)
-                return;
-
             var hooks = obj.Sequencer.Hooks;
             var effectiveFade = Math.Clamp(obj.LocalFadeAlpha * inheritedFadeAlpha, 0f, 1f);
             var localFadeTrans = 1f - effectiveFade;
-            var objTranslucency = Math.Clamp(MathF.Max(MathF.Max(obj.Translucency, hooks.CurrentTranslucency), localFadeTrans), 0f, 1f);
 
             // Retail CPartArray::SetNoDrawInternal and SetTranslucencyInternal are non-hierarchical; children still draw when only parent NoDraw/translucency hides the parent.
-            if (!obj.EffectiveNoDraw && objTranslucency < 1f)
+            if (!obj.NoDraw && localFadeTrans < 1f)
             {
                 var effectiveScale = obj.EffectiveScale;
                 var entry = EnsureAnimatedEntry(obj);
                 for (var i = 0; i < obj.Parts.Count; i++)
                 {
                     var partEntry = entry.Parts[i];
-                    if (partEntry == null)
+                    if (partEntry == null || hooks.IsPartHidden(i))
                         continue;
 
-                    var partTrans = hooks.PartTranslucency.TryGetValue(i, out var pTr) && pTr.Active ? Math.Clamp(MathF.Max(objTranslucency, pTr.Value), 0f, 1f) : objTranslucency;
+                    var partTrans = Math.Clamp(MathF.Max(hooks.GetPartTranslucency(i), localFadeTrans), 0f, 1f);
                     if (partTrans >= 1f)
                         continue;
 
@@ -449,7 +445,12 @@ namespace Mag_ACClient.Render
                     {
                         var part = obj.Parts[i];
                         var (partPos, partRot) = obj.GetPartWorldPose(i, rootOrigin, rootOrientation, obj.Scale);
-                        var (band, target) = SelectDegradeBand(partEntry.Bands, partPos, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
+                        // retail: CPhysicsObj::UpdateViewerDistance goes by each part's sort centre near the viewer, and by the object's own place further off
+                        var toRoot = rootOrigin - eye;
+                        var distanceOrigin = toRoot.X * toRoot.X + toRoot.Y * toRoot.Y >= DegradeDistance * DegradeDistance
+                            ? rootOrigin
+                            : partPos + Vector3.Transform(partEntry.SortCenter * part.DefaultScale * effectiveScale, partRot);
+                        var (band, target) = SelectDegradeBand(partEntry.Bands, distanceOrigin, eye, part.DefaultScale.Z * effectiveScale, obj.Indoor, cameraRelative ? renderOrigin.Local : Vector3.Zero);
                         if (band.GfxId == 0)
                             continue;
 
@@ -541,7 +542,7 @@ namespace Mag_ACClient.Render
             var bands = !obj.IsLocalPlayer ? animatedBuilder.GetDegradeBandsPublic(part.GfxId) : null;
             if (bands != null && (bands.Length > 1 || bands[0].Mode != 1))
             {
-                var partEntry = new AnimatedPartEntry { Bands = bands };
+                var partEntry = new AnimatedPartEntry { Bands = bands, SortCenter = ReadGfxSortCenter(part.GfxId) };
                 entry.Parts[partIndex] = partEntry;
                 if (prewarmPrimaryBand && bands[0].GfxId != 0)
                     GetOrCreateAnimatedBandDraws(obj, part, partEntry, bands[0].GfxId);

@@ -1043,8 +1043,8 @@ void main()
                 if (anim.PartFrames.Count > 0)
                 {
                     portalTunnel.Sequencer.Clear();
-                    // Retail starts the portal tunnel sequence at frame 1 (index 0) and 40 fps.
-                    portalTunnel.Sequencer.Append(new AnimSequenceNode(PortalTunnelAnimId, anim.PartFrames, anim.PosFrames, 0, -1, PortalTunnelFps, cyclic: true));
+                    // retail: gmSmartBoxUI::UseTime, set_sequence_animation with start frame 1, so the loop leaves out frame 0
+                    portalTunnel.Sequencer.Append(new AnimSequenceNode(PortalTunnelAnimId, anim.PartFrames, anim.PosFrames, 1, -1, PortalTunnelFps, cyclic: true));
                 }
             }
         }

@@ -465,8 +465,8 @@ namespace Mag_ACClient
                 if (spawnWeapon != null)
                     character.Children.Add(new AttachedChild(ParentLocation.RightHand, new AnimatedObject(spawnWeapon.Value) { Indoor = character.Indoor }));
 
-                if (spawnTime > 0f)
-                    character.Update(spawnTime);
+                for (var t = 0f; t < spawnTime; t += 0.05f)
+                    character.Update(0.05);
 
                 options.AnimatedObjects.Add(character);
                 if (spawnScript != null)

@@ -39,3 +39,6 @@ Known or suspected differences from the retail client that are not settled: they
 | 32 | **World map refresh** | Updates the date, the coordinates and the markers every 5 s. | Updates them continuously. | **Fix**, unless it is kept as an improvement. |
 | 33 | **Shift while resizing** | The decompiled code snaps the left and bottom coordinates whichever edge is dragged. | Snaps the dragged edge. | **Study** in the retail client. |
 | 34 | **Press on a vitals drag bar** | Not settled whether it switches between numbers and icons. | It doesn't. | **Study** in the retail client. |
+| 35 | **Moving textures** | `CPhysics::AddGfxVelocity` keeps the speed with the graphic, so every object that uses it scrolls. | Kept with the object whose script set it. Eleven scripts of the dat use it. | **Fix**, low value. |
+| 37 | **Level of detail of static objects** | Goes by the sort centre near the viewer, and by the object's place further off. | Goes by the object's place. Moving objects already follow retail. | **Fix**, low value. |
+| 38 | **Setup's motion table** | A description without a motion table leaves the object without one. | The drawn object falls back to its setup's table. | **Study** whether any object shows it. |

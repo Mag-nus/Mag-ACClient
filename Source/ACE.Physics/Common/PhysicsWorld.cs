@@ -71,6 +71,12 @@ namespace ACE.Physics.Common
         public Action<PhysicsObj, AnimationHook> AnimationHookSink { get; set; }
 
         /// <summary>
+        /// Whether the host plays the scripts of its objects itself. The world then plays none, and the hooks that start a script
+        /// or change how an object looks reach <see cref="AnimationHookSink"/> too.
+        /// </summary>
+        public bool HostPlaysScripts { get; set; }
+
+        /// <summary>
         /// Whether an object that is not known yet becomes visible only within <see cref="InitialClampDist"/>.
         /// </summary>
         public bool InitialClamp { get; set; } = true;

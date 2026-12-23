@@ -24,6 +24,8 @@ namespace Mag_ACClient.Assets
         }
 
         private readonly List<QueuedScript> scripts = new List<QueuedScript>();
+        // retail: the FPHooks of CPhysicsObj::CallPES. A script that waits for its time doesn't hold up the ones queued after it.
+        private readonly List<(uint ScriptId, double DueTime)> delayedCalls = new List<(uint, double)>();
         private readonly List<ParticleEmitter> emitters = new List<ParticleEmitter>();
         private readonly Func<uint, PhysicsScript> loadScript;
         private readonly Func<uint, ParticleEmitterInfo> loadEmitterInfo;
@@ -32,7 +34,7 @@ namespace Mag_ACClient.Assets
 
         public VisualHookState Hooks { get; }
         public IReadOnlyList<ParticleEmitter> Emitters => emitters;
-        public bool IsActive => scripts.Count > 0 || emitters.Count > 0;
+        public bool IsActive => scripts.Count > 0 || delayedCalls.Count > 0 || emitters.Count > 0;
 
         public void ClearEmitters() => emitters.Clear();
         public Action<uint, float, float> SoundTriggered { get; set; }
@@ -71,14 +73,14 @@ namespace Mag_ACClient.Assets
             return scriptId != 0 && QueueScript(scriptId);
         }
 
-        public bool QueueScript(uint scriptId, double delay = 0.0)
+        public bool QueueScript(uint scriptId)
         {
             var script = loadScript(scriptId);
             if (script == null || script.ScriptData.Count == 0)
                 return false;
 
             var ordered = script.ScriptData.OrderBy(d => d.StartTime).ToList();
-            var startTime = now + Math.Max(0.0, delay);
+            var startTime = now;
             // Retail ScriptManager::AddScriptInternal always tail-chains behind any already-queued script.
             if (scripts.Count > 0)
             {
@@ -99,7 +101,8 @@ namespace Mag_ACClient.Assets
             uint cellId = 0,
             Func<int, (Vector3 Origin, Quaternion Orientation)?> getPartPose = null,
             Vector3? viewerOrigin = null,
-            bool drawParticles = true)
+            bool drawParticles = true,
+            bool attached = false)
         {
             if (dt > 0.0)
             {
@@ -107,6 +110,16 @@ namespace Mag_ACClient.Assets
                 if (ownsHooks)
                     Hooks.Advance((float)dt);
             }
+
+            // retail: CPhysicsObj::UpdateChild plays the scripts of an attached object, but process_hooks, which ends the wait of a call, isn't run for it.
+            if (!attached)
+                for (var i = delayedCalls.Count - 1; i >= 0; i--)
+                    if (delayedCalls[i].DueTime <= now)
+                    {
+                        var scriptId = delayedCalls[i].ScriptId;
+                        delayedCalls.RemoveAt(i);
+                        QueueScript(scriptId);
+                    }
 
             // Process queued scripts in FIFO order so co-due scripts and pause==0 CallPESHook children fire in retail order on the same frame.
             for (var i = 0; i < scripts.Count;)
@@ -156,7 +169,7 @@ namespace Mag_ACClient.Assets
             switch (hook)
             {
                 case CreateParticleHook cp:
-                    SpawnEmitter(cp.EmitterInfoId, cp.EmitterId, (int)cp.PartIndex, cp.Offset.Origin, cp.Offset.Orientation, blocking: hook is CreateBlockingParticle, indoor, cellId);
+                    SpawnEmitter(cp.EmitterInfoId, cp.EmitterId, (int)cp.PartIndex, cp.Offset.Origin, blocking: hook is CreateBlockingParticle, indoor, cellId);
                     break;
                 case DestroyParticleHook dp:
                     if (dp.EmitterId != 0)
@@ -181,8 +194,10 @@ namespace Mag_ACClient.Assets
                     SoundTableTriggered?.Invoke((Sound)stb.SoundType);
                     break;
                 case CallPESHook pes:
-                    if (pes.PES != 0)
-                        QueueScript(pes.PES, pes.Pause >= 0.0002f ? Random.Shared.NextDouble() * pes.Pause : 0.0);
+                    if (pes.PES != 0 && pes.Pause >= 0.0002f)
+                        delayedCalls.Add((pes.PES, now + Random.Shared.NextDouble() * pes.Pause));
+                    else if (pes.PES != 0)
+                        QueueScript(pes.PES);
                     break;
                 default:
                     Hooks.Apply(hook);
@@ -224,7 +239,7 @@ namespace Mag_ACClient.Assets
             return maxDist;
         }
 
-        private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, Quaternion rot, bool blocking, bool indoor, uint cellId)
+        private void SpawnEmitter(uint emitterInfoId, uint emitterId, int partIndex, Vector3 offset, bool blocking, bool indoor, uint cellId)
         {
             if (emitterId != 0)
             {
@@ -242,7 +257,7 @@ namespace Mag_ACClient.Assets
                 return;
 
             var degradeDist = ResolveGfxObjMaxDegradeDistance(info.HwGfxObjId);
-            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset, rot)
+            emitters.Add(new ParticleEmitter(info, emitterId, partIndex, offset)
             {
                 Indoor = indoor,
                 CellId = cellId,

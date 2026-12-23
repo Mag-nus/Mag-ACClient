@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -77,6 +78,7 @@ namespace Mag_ACClient.Assets.Tests
                 w.Write(0f);
                 w.Write(0.5f);
             }));
+            seq.Hooks.Advance(0.1f);
             Assert.IsFalse(seq.Hooks.NoDraw);
         }
 
@@ -97,7 +99,7 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void ParticleEmitter_UsesHwGfxObjIdOnlyAndEmitsMultiplePerTickOnLargeDt()
+        public void ParticleEmitter_UsesHwGfxObjIdOnlyAndEmitsOncePerObjectUpdate()
         {
             var swOnly = MakeEmitterInfo(hwGfxId: 0u, swGfxId: 0x01000001u, birthrate: 0.1, initial: 0, max: 10, total: 10);
             var swEmitter = new ParticleEmitter(swOnly, nextRandom: () => 0.5);
@@ -107,11 +109,96 @@ namespace Mag_ACClient.Assets.Tests
             var hwEmitter = new ParticleEmitter(hwInfo, nextRandom: () => 0.5);
             Assert.AreEqual(0x01000002u, hwEmitter.GfxObjId);
 
-            // Large single frame (0.35 s) at 0.1 s birthrate must emit 3 particles with staggered birth times instead of stacking them on one timestamp.
+            // retail: a long frame is cut into object updates of 0.2 s, with one birth at most in each
             hwEmitter.Update(0.35, Vector3.Zero, Quaternion.Identity);
-            Assert.AreEqual(3, hwEmitter.Particles.Count);
+            Assert.AreEqual(2, hwEmitter.Particles.Count);
             Assert.IsTrue(hwEmitter.Particles[0].BirthTime < hwEmitter.Particles[1].BirthTime);
-            Assert.IsTrue(hwEmitter.Particles[1].BirthTime < hwEmitter.Particles[2].BirthTime);
+
+            // A birthrate faster than the 30 updates a second doesn't add particles, whatever the frame rate.
+            var fast = new ParticleEmitter(MakeCustomEmitterInfo(ParticleType.Still, birthrate: 0.001, initial: 0, max: 500, total: 0, totalSeconds: 0.0, lifespan: 100.0, lifespanRand: 0.0, a: Vector3.Zero, c: Vector3.Zero), nextRandom: () => 0.5);
+            for (var i = 0; i < 1000; i++)
+                fast.Update(0.001, Vector3.Zero, Quaternion.Identity);
+            Assert.IsTrue(fast.Particles.Count is >= 27 and <= 30, $"{fast.Particles.Count} in a second");
+        }
+
+        [TestMethod]
+        public void ParticleEmitter_HookOffsetBelongsToTheParticle()
+        {
+            // The offset is turned by the parent once, at the birth, and an Implode particle's swing starts from it.
+            var quarter = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2f);
+            var info = MakeCustomEmitterInfo(ParticleType.Implode, birthrate: 1.0, initial: 1, max: 1, total: 1, totalSeconds: 0.0, lifespan: 5.0, lifespanRand: 0.0, a: Vector3.Zero, c: new Vector3(2f, 2f, 2f));
+            var emitter = new ParticleEmitter(info, localOffset: new Vector3(1f, 0f, 0f), nextRandom: () => 0.5);
+            emitter.Update(0.01, Vector3.Zero, quarter);
+            var particle = emitter.Particles[0];
+            Assert.AreEqual(0f, Vector3.Distance(new Vector3(0f, 4f, 0f), particle.WorldOrigin), 1e-4f, $"{particle.WorldOrigin}");
+            Assert.AreEqual(Quaternion.Identity, particle.WorldOrientation, "Only the rotating kinds take the parent's orientation.");
+
+            emitter.Update(0.01, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(0f, Vector3.Distance(new Vector3(0f, 4f, 0f), emitter.Particles[0].WorldOrigin), 1e-4f);
+        }
+
+        [TestMethod]
+        public void VisualHookState_LastWriteToAPartWins()
+        {
+            static AnimationHook Transparent(float start, float end, float time) =>
+                ReadHook(AnimationHookType.Transparent, AnimationHookDir.Both, w => { w.Write(start); w.Write(end); w.Write(time); });
+            static AnimationHook TransparentPart(uint part, float start, float end, float time) =>
+                ReadHook(AnimationHookType.TransparentPart, AnimationHookDir.Both, w => { w.Write(part); w.Write(start); w.Write(end); w.Write(time); });
+
+            var hooks = new VisualHookState();
+            hooks.Apply(Transparent(0f, 0.8f, 0f));
+            hooks.Apply(TransparentPart(2u, 0f, 0.3f, 0f));
+            Assert.AreEqual(0.8f, hooks.GetPartTranslucency(0));
+            Assert.AreEqual(0.3f, hooks.GetPartTranslucency(2));
+
+            hooks.Apply(Transparent(0f, 0.5f, 0f));
+            Assert.AreEqual(0.5f, hooks.GetPartTranslucency(2));
+
+            // Any translucency but 1 shows what NoDraw hid.
+            hooks.SetNoDraw(true);
+            hooks.Apply(TransparentPart(2u, 0f, 0.5f, 0f));
+            Assert.IsTrue(hooks.IsPartHidden(0));
+            Assert.IsFalse(hooks.IsPartHidden(2));
+
+            // The description's translucency is the least a whole-object hook can set.
+            hooks.OriginalTranslucency = 0.4f;
+            hooks.Apply(Transparent(1f, 0f, 1f));
+            hooks.Advance(2f);
+            Assert.AreEqual(0.4f, hooks.GetPartTranslucency(0));
+            Assert.IsFalse(hooks.IsPartHidden(0));
+
+            hooks.IsCloaked = true;
+            hooks.Apply(Transparent(0f, 1f, 0f));
+            Assert.IsFalse(hooks.IsPartHidden(0));
+        }
+
+        [TestMethod]
+        public void PhysicsScriptRunner_WaitingCallHoldsUpNothing()
+        {
+            var fired = new List<uint>();
+            var ambient = new PhysicsScript { ScriptData = new List<PhysicsScriptData>
+            {
+                new PhysicsScriptData { StartTime = 0.0, Hook = ReadHook(AnimationHookType.CallPES, AnimationHookDir.Both, w => { w.Write(3u); w.Write(900f); }) }
+            } };
+            var effect = MakeSoundScript((0.0, 0x0A000001u));
+            var called = MakeSoundScript((0.0, 0x0A000003u));
+            var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? ambient : id == 3u ? called : effect);
+            runner.SoundTriggered = (id, _, _) => fired.Add(id);
+
+            runner.QueueScript(1u);
+            runner.Update(0.01, Vector3.Zero, Quaternion.Identity);
+            runner.QueueScript(2u);
+            runner.Update(0.01, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, fired.Count(id => id == 0x0A000001u));
+
+            // The wait of an attached object's call isn't ended.
+            fired.Clear();
+            runner.QueueScript(1u);
+            runner.Update(0.01, Vector3.Zero, Quaternion.Identity, attached: true);
+            runner.Update(1000.0, Vector3.Zero, Quaternion.Identity, attached: true);
+            Assert.AreEqual(0, fired.Count);
+            runner.Update(0.01, Vector3.Zero, Quaternion.Identity);
+            Assert.IsTrue(fired.Contains(0x0A000003u));
         }
 
         [TestMethod]
@@ -166,6 +253,29 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void HiddenAndUnHideScripts_HideAndShowAPlayer()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            var player = new AnimatedObject(0x02000001u) { ScriptTableId = 0x34000004u };
+            Assert.IsTrue(player.QueueScriptFromTable(PlayScript.Hidden, 1f));
+            player.Update(0.05);
+            Assert.IsTrue(player.EffectiveNoDraw);
+            Assert.IsTrue(player.ScriptRunner.Emitters.Count > 0, "The hidden player shows its effect.");
+
+            Assert.IsTrue(player.QueueScriptFromTable(PlayScript.UnHide, 1f));
+            for (var i = 0; i < 40; i++)
+                player.Update(0.05);
+            Assert.IsFalse(player.EffectiveNoDraw);
+            Assert.AreEqual(0f, player.Sequencer.Hooks.GetPartTranslucency(0));
+        }
+
+        [TestMethod]
         public void ParticleEmitter_PersistentSingleParticleLamppostNeverFlickersDark()
         {
             // Exact Holtburg lamppost glow emitter (0x32000829): persistent, MaxParticles=1, InitialParticles=0, Birthrate=1/30 s, Lifespan=1.0 +- 0.0.
@@ -193,8 +303,8 @@ namespace Mag_ACClient.Assets.Tests
         {
             var zeroBrInfo = MakeCustomEmitterInfo(ParticleType.Still, birthrate: 0.0, initial: 0, max: 1, total: 0, totalSeconds: 0.0, lifespan: 0.05, lifespanRand: 0.0, a: Vector3.Zero, c: Vector3.Zero);
             var zeroBr = new ParticleEmitter(zeroBrInfo, nextRandom: () => 0.5);
-            zeroBr.Update(0.02, Vector3.Zero, Quaternion.Identity);
-            Assert.AreEqual(1, zeroBr.Particles.Count, "Birthrate == 0.0 must still emit when dt > 0.");
+            zeroBr.Update(0.04, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(1, zeroBr.Particles.Count, "Birthrate == 0.0 emits in every object update.");
 
             var explodeInfo = MakeCustomEmitterInfo(ParticleType.Explode, birthrate: 0.1, initial: 1, max: 1, total: 1, totalSeconds: 0.0, lifespan: 2.0, lifespanRand: 0.0, a: new Vector3(10f, 0f, 0f), c: Vector3.Zero);
             var explode = new ParticleEmitter(explodeInfo, nextRandom: () => 0.5);
@@ -248,7 +358,7 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void PhysicsScriptRunner_FifoOrderAndTailChainsDelayedScripts()
+        public void PhysicsScriptRunner_FifoOrderAndTailChainsScripts()
         {
             var fired = new List<uint>();
             var s1 = MakeSoundScript((0.0, 0x0A000001u), (0.5, 0x0A000002u));
@@ -256,11 +366,11 @@ namespace Mag_ACClient.Assets.Tests
             var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? s1 : s2);
             runner.SoundTriggered = (id, _, _) => fired.Add(id);
 
-            runner.QueueScript(1u, delay: 0.0);
-            runner.QueueScript(2u, delay: 0.1); // Even with delay 0.1 < s1's 0.5 length, must tail-chain at 0.5.
+            runner.QueueScript(1u);
+            runner.QueueScript(2u); // Starts when s1 has played its last hook, at 0.5.
 
             runner.Update(0.25, Vector3.Zero, Quaternion.Identity);
-            CollectionAssert.AreEqual(new[] { 0x0A000001u }, fired, "Delayed second script must wait for first script's tail.");
+            CollectionAssert.AreEqual(new[] { 0x0A000001u }, fired, "The second script must wait for first script's tail.");
 
             runner.Update(0.30, Vector3.Zero, Quaternion.Identity);
             CollectionAssert.AreEqual(new[] { 0x0A000001u, 0x0A000002u, 0x0A000003u }, fired, "Co-due scripts must fire in strict FIFO order.");

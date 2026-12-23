@@ -233,15 +233,18 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void ParticleEmitter_DegradedOutKillsFiniteAndFreezesInfinite()
+        public void ParticleEmitter_OutOfRangeAgesFiniteAndFreezesInfinite()
         {
-            // Finite emitter: degrades out -> clears particles and stops when exhausted.
+            // Finite emitter: its particles go on ageing out of range, and die at their time.
             var finiteInfo = MakeEmitterInfo(EmitterType.BirthratePerSec, ParticleType.Still, initial: 2, max: 4, total: 2, lifespan: 5.0, Vector3.Zero, Vector3.Zero, 1f, 1f, 0f, 0f);
             var finite = new ParticleEmitter(finiteInfo, nextRandom: () => 0.5);
             finite.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
             Assert.AreEqual(2, finite.Particles.Count);
             finite.Update(0.2, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
             Assert.IsTrue(finite.DegradedOut);
+            Assert.AreEqual(2, finite.Particles.Count);
+            for (var i = 0; i < 50; i++)
+                finite.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
             Assert.AreEqual(0, finite.Particles.Count);
             Assert.IsTrue(finite.IsFinished);
 
@@ -250,14 +253,20 @@ namespace Mag_ACClient.Assets.Tests
             var inf = new ParticleEmitter(infInfo, nextRandom: () => 0.5);
             inf.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
             Assert.AreEqual(1, inf.Particles.Count);
-            inf.Update(5.0, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
+            for (var i = 0; i < 50; i++)
+                inf.Update(0.1, Vector3.Zero, Quaternion.Identity, shouldDraw: false);
             Assert.IsTrue(inf.DegradedOut);
             Assert.AreEqual(1, inf.Particles.Count);
             inf.Update(0.05, Vector3.Zero, Quaternion.Identity, shouldDraw: true);
             Assert.IsFalse(inf.DegradedOut);
-            // Frozen particle survives (age 0.05 < 1.0) plus one newly emitted particle once back in range.
+            // Frozen particle survives (age 0.15 < 1.0) plus one newly emitted particle once back in range.
             Assert.IsTrue(inf.Particles.Count >= 1);
-            Assert.AreEqual(5.1, inf.Particles[0].BirthTime, 1e-4);
+            Assert.AreEqual(0.15, inf.Particles[0].Lifetime, 1e-4);
+
+            // A stall, such as a load, doesn't end every particle at once.
+            inf.Update(5.0, Vector3.Zero, Quaternion.Identity);
+            inf.Update(0.05, Vector3.Zero, Quaternion.Identity);
+            Assert.AreEqual(0.2, inf.Particles[0].Lifetime, 1e-4);
         }
 
         [TestMethod]

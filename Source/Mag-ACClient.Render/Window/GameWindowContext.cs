@@ -205,12 +205,6 @@ namespace Mag_ACClient.Render
         public void ResetFrameProfile() =>
             viewer.ResetFrameProfile();
 
-        public void SpawnScript(uint scriptId, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
-            viewer.SpawnScript(scriptId, getOrigin, getOrientation, indoor, getCellId, soundTableId);
-
-        public void SpawnScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity, Func<Vector3> getOrigin, Func<Quaternion> getOrientation, bool indoor, Func<uint> getCellId = null, uint soundTableId = 0) =>
-            viewer.SpawnScriptFromTable(scriptTableId, scriptType, modIntensity, getOrigin, getOrientation, indoor, getCellId, soundTableId);
-
         public void RequestScreenshot(string path) =>
             viewer.RequestScreenshot(path);
 

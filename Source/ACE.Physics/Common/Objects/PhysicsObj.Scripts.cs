@@ -39,7 +39,7 @@ namespace ACE.Physics.Common
         private List<TimedHook> timedHooks;
 
         // Scripts are for the eye and the ear: they are played in a client's world that has someone to tell of their hooks.
-        private bool PlaysScripts => !World.IsServer && World.AnimationHookSink != null;
+        private bool PlaysScripts => !World.IsServer && World.AnimationHookSink != null && !World.HostPlaysScripts;
 
         /// <summary>
         /// Sets the table that names the script for each kind and strength, or takes it away with 0.
@@ -198,15 +198,15 @@ namespace ACE.Physics.Common
                     HookAnimDone();
                     break;
 
-                case AnimationHookType.DefaultScript:
+                case AnimationHookType.DefaultScript when !World.HostPlaysScripts:
                     PlayDefaultScript();
                     break;
 
-                case AnimationHookType.DefaultScriptPart when hook is DefaultScriptPartHook partHook:
+                case AnimationHookType.DefaultScriptPart when !World.HostPlaysScripts && hook is DefaultScriptPartHook partHook:
                     PlayDefaultScript(partHook.PartIndex);
                     break;
 
-                case AnimationHookType.CallPES when hook is CallPESHook callPesHook:
+                case AnimationHookType.CallPES when !World.HostPlaysScripts && hook is CallPESHook callPesHook:
                     CallPes(callPesHook.PES, callPesHook.Pause);
                     break;
 
@@ -218,10 +218,14 @@ namespace ACE.Physics.Common
 
                 case AnimationHookType.NoDraw when !World.IsServer && hook is NoDrawHook noDrawHook:
                     SetNoDraw(noDrawHook.NoDraw != 0, false);
+                    if (World.HostPlaysScripts)
+                        goto default;
                     break;
 
                 case AnimationHookType.Scale when !World.IsServer && hook is ScaleHook scaleHook:
                     SetScale(scaleHook.End, scaleHook.Time);
+                    if (World.HostPlaysScripts)
+                        goto default;
                     break;
 
                 case AnimationHookType.SetOmega when !World.IsServer && hook is SetOmegaHook setOmegaHook:

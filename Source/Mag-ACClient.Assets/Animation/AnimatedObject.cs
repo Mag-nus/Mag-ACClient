@@ -40,12 +40,16 @@ namespace Mag_ACClient.Assets
         private readonly LightInfo[] setupLightsArray;
         private uint[] compositePalette;
         private PhysicsScriptRunner scriptRunner;
-        private uint defaultScriptTableId;
-        private PlayScript defaultPlayScript;
-        private float defaultScriptIntensity;
 
         public uint SetupId { get; }
         public uint SoundTableId { get; set; }
+        public uint ScriptTableId { get; set; }
+
+        /// <summary>
+        /// What a DefaultScript hook plays, from the object's description. Retail: CPhysicsObj::play_default_script.
+        /// </summary>
+        public PlayScript DefaultPlayScript { get; set; }
+        public float DefaultScriptIntensity { get; set; }
         public AppearanceSpec Appearance { get; private set; } = AppearanceSpec.Empty;
         public int AppearanceVersion { get; private set; }
         public AnimSequencer Sequencer { get; } = new AnimSequencer();
@@ -65,13 +69,12 @@ namespace Mag_ACClient.Assets
             }
         }
         private float scale = 1f;
-        public float Translucency { get; set; }
         public float LocalFadeAlpha { get; set; } = 1f;
         public double ClickFlashRemaining { get; set; }
         public bool Indoor { get; set; }
         public uint CellId { get; set; }
         public uint[] ShadowCellIds { get; set; }
-        public bool Hidden { get; set; }
+        /// <summary>Set by the host to leave the object out, such as its own character in first person. What hides it in the world is in the hook state.</summary>
         public bool NoDraw { get; set; }
         public bool LightsEnabled { get; set; } = true;
         public bool IsLocalPlayer { get; set; }
@@ -81,7 +84,7 @@ namespace Mag_ACClient.Assets
         public Action<uint, float, Vector3, float> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
         public float EffectiveScale => Sequencer.Hooks.Scale.Active ? Sequencer.Hooks.Scale.Value : scale;
-        public bool EffectiveNoDraw => Hidden || (Sequencer.Hooks.NoDrawOverride ?? NoDraw);
+        public bool EffectiveNoDraw => NoDraw || Sequencer.Hooks.NoDraw;
         public bool EffectiveLightsEnabled => Sequencer.Hooks.LightsEnabledOverride ?? LightsEnabled;
 
         public IReadOnlyList<ResolvedPart> Parts => resolvedParts;
@@ -92,11 +95,7 @@ namespace Mag_ACClient.Assets
             uint setupId,
             uint motionTableId = 0,
             AppearanceSpec appearance = null,
-            int placementId = DefaultPlacement,
-            uint defaultScriptId = 0,
-            uint scriptTableId = 0,
-            PlayScript? defaultPlayScript = null,
-            float defaultScriptIntensity = 0f)
+            int placementId = DefaultPlacement)
         {
             SetupId = setupId;
             if (setupId >> 24 == 0x01)
@@ -104,11 +103,7 @@ namespace Mag_ACClient.Assets
             else if (setupId >> 24 == 0x02 && DatManager.PortalDat.AllFiles.ContainsKey(setupId))
                 setup = DatManager.PortalDat.ReadFromDat<SetupModel>(setupId);
 
-            // Retail CPhysicsObj::set_description (0x518330): store PhysicsDesc default script for DefaultScriptHook (0x513DB0) without playing on spawn.
             cachedGetPartWorldPose = GetPartWorldPose;
-            defaultScriptTableId = scriptTableId;
-            this.defaultPlayScript = defaultPlayScript ?? PlayScript.Invalid;
-            this.defaultScriptIntensity = defaultScriptIntensity;
 
             if (setup != null)
             {
@@ -120,8 +115,7 @@ namespace Mag_ACClient.Assets
                         setupLightsArray[li++] = l;
                 }
                 SoundTableId = setup.DefaultSoundTable;
-                if (defaultScriptTableId == 0)
-                    defaultScriptTableId = setup.DefaultScriptTable;
+                ScriptTableId = setup.DefaultScriptTable;
                 SetPlacement(placementId);
 
                 var mtableId = motionTableId != 0 ? motionTableId : setup.DefaultMotionTable;
@@ -137,9 +131,6 @@ namespace Mag_ACClient.Assets
                 if (setup.DefaultScript != 0)
                     QueueScript(setup.DefaultScript);
             }
-
-            if (defaultScriptId != 0)
-                QueueScript(defaultScriptId);
 
             Sequencer.HookTriggered = OnAnimationHook;
             SetAppearance(appearance ?? AppearanceSpec.Empty);
@@ -174,11 +165,11 @@ namespace Mag_ACClient.Assets
             return scriptRunner;
         }
 
-        public bool QueueScript(uint scriptId, double delay = 0.0) =>
-            scriptId != 0 && EnsureScriptRunner().QueueScript(scriptId, delay);
+        public bool QueueScript(uint scriptId) =>
+            scriptId != 0 && EnsureScriptRunner().QueueScript(scriptId);
 
-        public bool QueueScriptFromTable(uint scriptTableId, PlayScript scriptType, float modIntensity = 0f) =>
-            scriptTableId != 0 && EnsureScriptRunner().QueueFromTable(scriptTableId, scriptType, modIntensity);
+        public bool QueueScriptFromTable(PlayScript scriptType, float modIntensity) =>
+            ScriptTableId != 0 && EnsureScriptRunner().QueueFromTable(ScriptTableId, scriptType, modIntensity);
 
         public void SetMotionTable(uint motionTableId)
         {
@@ -252,12 +243,15 @@ namespace Mag_ACClient.Assets
             }
         }
 
-        public void Update(double dt, Vector3? viewerOrigin = null, bool drawParticles = true)
+        public void Update(double dt, Vector3? viewerOrigin = null, bool drawParticles = true) =>
+            Update(dt, viewerOrigin, drawParticles, attached: false);
+
+        private void Update(double dt, Vector3? viewerOrigin, bool drawParticles, bool attached)
         {
             if (ClickFlashRemaining > 0.0)
                 ClickFlashRemaining = Math.Max(0.0, ClickFlashRemaining - dt);
             Sequencer.Update(dt);
-            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles);
+            scriptRunner?.Update(dt, WorldOrigin, WorldOrientation, Indoor, CellId, cachedGetPartWorldPose, viewerOrigin, drawParticles, attached);
             foreach (var child in Children)
             {
                 var (childOrigin, childRot) = GetChildWorldTransform(child.Location, WorldOrigin, WorldOrientation, Scale);
@@ -265,7 +259,7 @@ namespace Mag_ACClient.Assets
                 child.Child.WorldOrientation = childRot;
                 child.Child.Indoor = Indoor;
                 child.Child.CellId = CellId;
-                child.Child.Update(dt, viewerOrigin, drawParticles);
+                child.Child.Update(dt, viewerOrigin, drawParticles, attached: true);
             }
         }
 
@@ -278,14 +272,7 @@ namespace Mag_ACClient.Assets
             OnAnimationHook(hook);
         }
 
-        public bool PlayDefaultScript()
-        {
-            if (defaultScriptTableId != 0 && defaultPlayScript != PlayScript.Invalid)
-                return QueueScriptFromTable(defaultScriptTableId, defaultPlayScript, defaultScriptIntensity);
-            if (setup != null && setup.DefaultScript != 0)
-                return QueueScript(setup.DefaultScript);
-            return false;
-        }
+        private bool PlayDefaultScript() => QueueScriptFromTable(DefaultPlayScript, DefaultScriptIntensity);
 
         private void OnAnimationHook(AnimationHook hook)
         {

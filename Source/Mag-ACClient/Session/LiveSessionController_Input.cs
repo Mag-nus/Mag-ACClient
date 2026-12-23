@@ -211,14 +211,14 @@ namespace Mag_ACClient
 
         private void UpdateLiveCursor(GameWindowContext ctx)
         {
-            if (ctx == null || hud == null || client == null || inPortalSpace)
+            if (ctx == null || hud == null || client == null)
             {
                 ctx?.SetCursor(0u, 0, 0);
                 return;
             }
 
             KnownObject hoveredObj = null;
-            var hasHover = lastHoveredWorldObjectId != 0 && client.Objects.TryGet(lastHoveredWorldObjectId, out hoveredObj);
+            var hasHover = !inPortalSpace && lastHoveredWorldObjectId != 0 && client.Objects.TryGet(lastHoveredWorldObjectId, out hoveredObj);
             var targetMode = !hud.IsUseTargetMode ? CursorTargetMode.None : hud.UseTarget.Value.Mode switch
             {
                 HudTargetCursorMode.UseObject => CursorTargetMode.Use,
@@ -233,7 +233,8 @@ namespace Mag_ACClient
                 CombatMode.Magic => CursorCombatCategory.Magic,
                 _ => CursorCombatCategory.Peace
             };
-            var state = CursorResolver.ResolveState(hasHover, client.Combat.IsAttackInProgress || client.ItemUse.IsBusy || appraisalTask != null && !appraisalIsRefresh, targetMode, compatible, combatCategory);
+            // retail: CPlayerSystem::SetTeleportInProgress counts a teleport as busy
+            var state = CursorResolver.ResolveState(hasHover, teleportAnim.TeleportInProgress || client.Combat.IsAttackInProgress || client.ItemUse.IsBusy || appraisalTask != null && !appraisalIsRefresh, targetMode, compatible, combatCategory);
             ctx.SetCursor(state.TextureId, state.HotspotX, state.HotspotY);
         }
 
@@ -311,7 +312,7 @@ namespace Mag_ACClient
                 || target.ContainerId != 0
                 || target.WielderId == client.Objects.PlayerId
                 || !bridge.TryGetVisual(selectedTargetId, out var visual)
-                || visual.NoDraw)
+                || visual.EffectiveNoDraw)
             {
                 hud.TargetIndicator = default;
                 return;

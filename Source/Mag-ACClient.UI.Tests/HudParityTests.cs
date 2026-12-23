@@ -75,7 +75,11 @@ namespace Mag_ACClient.UI.Tests
 
             hud.Update(4.5);
             Assert.AreEqual(4, hud.ScreenNotices.Count);
+            // The repeat starts the time of the top one again.
+            hud.AddScreenNotice("Notice 7");
             hud.Update(0.6);
+            Assert.AreEqual(1, hud.ScreenNotices.Count);
+            hud.Update(4.5);
             Assert.AreEqual(0, hud.ScreenNotices.Count);
         }
 

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 
 using ACE.Entity.Enum;
@@ -116,7 +117,7 @@ namespace Mag_ACClient
                             var objId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var playScript = (PlayScript)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
                             var mod = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(12)));
-                            HandlePlayEffectMessage(ctx, objId, playScript, mod);
+                            PlayEffect(objId, visual => visual.QueueScriptFromTable(playScript, mod));
                         }
                         break;
 
@@ -125,7 +126,7 @@ namespace Mag_ACClient
                         {
                             var objId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(4));
                             var scriptId = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8));
-                            HandlePlayScriptIdMessage(ctx, objId, scriptId);
+                            PlayEffect(objId, visual => visual.QueueScript(scriptId));
                         }
                         break;
 
@@ -164,6 +165,7 @@ namespace Mag_ACClient
                         {
                             ModRuntimeBridge.NotifyObjectDeleted(deletedObj.ObjectId);
                             openedCorpses.Remove(deletedObj.ObjectId);
+                            pendingEffects.RemoveAll(effect => effect.ObjectId == deletedObj.ObjectId);
                         }
                         break;
 
@@ -438,7 +440,7 @@ namespace Mag_ACClient
                                     ? "A Portal Storm is imminent - leave this crowded area!"
                                     : "This area is getting too crowded - a Portal Storm is brewing.");
                                 if (client.Objects.Player is { } stormed)
-                                    HandlePlayEffectMessage(ctx, stormed.Id, PlayScript.PortalStorm, imminent ? 1f : 0f);
+                                    PlayEffect(stormed.Id, visual => visual.QueueScriptFromTable(PlayScript.PortalStorm, imminent ? 1f : 0f));
                                 break;
                             case GameEventType.MiscPortalStorm:
                                 hud?.AddChatMessage("The Portal Storm has teleported you away from the crowded area!",
@@ -556,6 +558,10 @@ namespace Mag_ACClient
             }
         }
 
+        // retail: CObjectMaint::QueueBlobForObject, dropped after the same time as the other messages that wait for an object
+        private static readonly TimeSpan EffectWait = TimeSpan.FromSeconds(25);
+        private readonly List<(uint ObjectId, Action<AnimatedObject> Play, DateTime Since)> pendingEffects = new List<(uint, Action<AnimatedObject>, DateTime)>();
+
         private void HandleSoundMessage(GameWindowContext ctx, uint objectId, Sound soundType, float volume)
         {
             uint tableId = 0;
@@ -563,8 +569,6 @@ namespace Mag_ACClient
             if (client.Objects.TryGet(objectId, out var obj))
             {
                 tableId = obj.Physics.SoundTableId ?? 0u;
-                if (tableId == 0 && bridge.TryGetVisual(objectId, out var visual))
-                    tableId = visual.SoundTableId;
                 if (objectId != client.Objects.PlayerId && obj.Position.IsInWorld)
                     pos = ResolveObjectOrigin(obj);
             }
@@ -575,35 +579,28 @@ namespace Mag_ACClient
             ctx.PlaySoundEvent(tableId, soundType, pos, volume);
         }
 
-        private void HandlePlayEffectMessage(GameWindowContext ctx, uint objectId, PlayScript scriptType, float mod)
+        /// <summary>
+        /// Effects wait for the next <see cref="SyncBridge"/>, and then for their object when the client doesn't have it yet.
+        /// Retail: SmartBox::HandlePlayScriptType, HandlePlayScriptID.
+        /// </summary>
+        private void PlayEffect(uint objectId, Action<AnimatedObject> play) =>
+            pendingEffects.Add((objectId, play, DateTime.UtcNow));
+
+        private void SyncBridge(IReadOnlyList<KnownObject> objects, float interpolationAlpha)
         {
-            if (!client.Objects.TryGet(objectId, out var obj) || obj.Physics.PhysicsScriptTableId is not uint tableId || tableId == 0)
-                return;
+            bridge.Sync(objects, client.Motion.IsAvailable ? physicsSnapshots : null, interpolationAlpha);
 
-            // Route entity scripts onto the AnimatedObject's own runner so visual hooks (fade/materialize/scale/glow) and PartIndex emitters bind directly to the entity.
-            if (bridge.TryGetVisual(objectId, out var visual))
+            pendingEffects.RemoveAll(effect =>
             {
-                visual.QueueScriptFromTable(tableId, scriptType, mod);
-                return;
-            }
+                if (bridge.TryGetVisual(effect.ObjectId, out var visual))
+                {
+                    effect.Play(visual);
+                    return true;
+                }
 
-            var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
-            ctx.SpawnScriptFromTable(tableId, scriptType, mod, getOrigin, getRot, indoor, getCellId, obj.Physics.SoundTableId ?? 0u);
-        }
-
-        private void HandlePlayScriptIdMessage(GameWindowContext ctx, uint objectId, uint scriptId)
-        {
-            if (scriptId == 0 || !client.Objects.TryGet(objectId, out var obj))
-                return;
-
-            if (bridge.TryGetVisual(objectId, out var visual))
-            {
-                visual.QueueScript(scriptId);
-                return;
-            }
-
-            var (getOrigin, getRot, getCellId, indoor) = GetScriptAnchor(objectId, obj);
-            ctx.SpawnScript(scriptId, getOrigin, getRot, indoor, getCellId, obj.Physics.SoundTableId ?? 0u);
+                // An object without a place in the world plays nothing. The synced list decides, because the client's own can have grown since.
+                return objects.Any(obj => obj.Id == effect.ObjectId) || DateTime.UtcNow - effect.Since > EffectWait;
+            });
         }
 
         private void HandleApproachVendor(GameEventApproachVendor ev)
