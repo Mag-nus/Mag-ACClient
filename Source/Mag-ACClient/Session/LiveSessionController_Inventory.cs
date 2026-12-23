@@ -464,9 +464,6 @@ namespace Mag_ACClient
             if (client == null)
                 return;
 
-            if (known != null && !IsObjectOwnedByPlayer(objectId) && known.Position.IsInWorld)
-                client.Motion.YieldControlToServer();
-
             WatchUseTask(client.ItemUse.UseAsync(objectId, shutdownCts.Token));
             if (known != null)
             {
@@ -518,8 +515,6 @@ namespace Mag_ACClient
             switch (plan.Action)
             {
                 case RetailUseAction.PickUp:
-                    if (obj != null && !IsObjectOwnedByPlayer(objectId) && obj.Position.IsInWorld)
-                        client.Motion.YieldControlToServer();
                     WatchInventoryTask(client.Inventory.PickUpAsync(objectId));
                     break;
 
@@ -611,9 +606,6 @@ namespace Mag_ACClient
         {
             if (client == null)
                 return;
-
-            if (target != null && !IsObjectOwnedByPlayer(targetObjectId) && target.Position.IsInWorld)
-                client.Motion.YieldControlToServer();
 
             WatchUseTask(client.ItemUse.UseAsync(sourceObjectId, targetObjectId, shutdownCts.Token));
         }
@@ -926,7 +918,6 @@ namespace Mag_ACClient
                     }
                     if ((target.Weenie.Type & ItemType.Creature) != 0)
                     {
-                        client.Motion.YieldControlToServer();
                         WatchInventoryTask(client.Inventory.GiveAsync(pickedId, itemId, amount));
                         return;
                     }

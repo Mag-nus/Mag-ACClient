@@ -148,6 +148,50 @@ namespace Mag_ACClient.Core.Tests.Movement
         }
 
         [TestMethod]
+        public void ACombatModeSwitch_WaitsForTheMotionsToEnd_NotForTheCharacterToStand()
+        {
+            Assert.IsTrue(motion.IsPlayerInReadyPosition(CombatMode.NonCombat, considerAttackingReady: false));
+            Assert.IsTrue(motion.IsPlayerInReadyPosition(CombatMode.Magic, considerAttackingReady: false));
+
+            motion.Start(MotionCommand.WalkForward);
+            Assert.IsFalse(motion.IsPlayerInReadyPosition(CombatMode.NonCombat, considerAttackingReady: false), "It is still setting off.");
+
+            clock.Advance(3);
+            Assert.IsTrue(motion.IsMoving);
+            Assert.IsTrue(motion.IsPlayerInReadyPosition(CombatMode.NonCombat, considerAttackingReady: false));
+            Assert.IsTrue(motion.IsPlayerInReadyPosition(CombatMode.Melee, considerAttackingReady: false));
+            Assert.IsFalse(motion.IsPlayerInReadyPosition(CombatMode.Missile), "It holds no bow.");
+        }
+
+        [TestMethod]
+        public void TheRunKeyAlone_SaysNothing_AndAnAttackStopsTheRun()
+        {
+            motion.Start(MotionCommand.WalkForward);
+            clock.Advance(1);
+            queue.Sent.Clear();
+
+            Assert.IsTrue(motion.HoldRunKey(true));
+            Assert.IsFalse(queue.Sent.OfType<GameActionMoveToState>().Any());
+
+            Assert.IsTrue(motion.MaybeStopCompletely());
+            Assert.IsFalse(((GameActionMoveToState)queue.Sent.Last()).State.HasMovement);
+            clock.Advance(2);
+            Assert.IsTrue(motion.IsStandingStill);
+        }
+
+        [TestMethod]
+        public void AMoveThatMayCharge_RunsAtAnyDistance()
+        {
+            var movement = new ACE.Physics.Common.MovementParameters { CanWalk = true, CanCharge = true, MoveTowards = true, DistanceToObject = 1f };
+            var motionCommand = 0u;
+            var holdKey = HoldKey.Invalid;
+            var movingAway = false;
+            movement.GetCommand(2f, 0f, ref motionCommand, ref holdKey, ref movingAway);
+
+            Assert.AreEqual(HoldKey.Run, holdKey);
+        }
+
+        [TestMethod]
         public void ATurn_EndsAtTheHeading()
         {
             Assert.IsTrue(motion.TurnTo(90));

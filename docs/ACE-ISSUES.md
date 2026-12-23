@@ -100,6 +100,27 @@ The entries were last read against ACE's `origin/master` at `63424128a`, on 2026
 - **Here:** `CharacterWorld` keeps retail's order in both.
 - **Fix and ease:** trivial: swap the two calls in the example, and call `UseTime` in every frame.
 
+## 23. A movement that may charge still walks
+
+- **Status:** Confirmed by reading both. Fixed here.
+- **ACE:** `MovementParameters.GetCommand` holds the run key only when `CanRun` is set, whatever `CanCharge` says.
+- **Retail:** `MovementParameters::get_command` (CMovementDefs.c) runs whenever `can_charge` (0x10) is set, and otherwise by the run and walk flags and the distance.
+- **Impact:** a creature or player sent with `CanCharge` and without `CanRun` is walked at any distance, lags behind the server and is pulled along by interpolation.
+
+## 24. The longest physics step is half of retail's
+
+- **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
+- **ACE:** `PhysicsGlobals.MaxQuantum` is 0.1 s.
+- **Retail:** `MAX_QUANTUM` is 1.0 / 5.0, 0.2 s (CPhysicsObj.c).
+- **Impact:** unknown. A late frame is split into more steps than retail would take, which may change where a fall, jump or collision ends. Check who else reads the value before changing it.
+
+## 25. The default walk/run threshold is 1 m, retail's is 15 m
+
+- **Status:** Candidate. Values read in both; the effect isn't checked, nothing changed.
+- **ACE:** `MovementParameters.DefaultWalkRunThreshold` is 1.0.
+- **Retail:** the `MovementParameters` constructor sets `walk_run_threshhold` to 15.0 (0x41700000, CMovementManager.c).
+- **Impact:** matters only where the server's movement message doesn't set the threshold: a mover that may walk or run would then run from much closer than retail does.
+
 ## Checked, no issue
 
 - **Creating a character:** `CharacterCreateInfo.Unpack` in ACE.Server reads the fields in the order the retail client packs them (`ACCharGenResult::CG_Pack`, acclient.c:498309), and leaves the sum at the end unread. The new library writes the sum, and checks it when it reads one. All 12 creates in the captures have 55 skills, which is the count ACE insists on.

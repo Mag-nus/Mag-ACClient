@@ -298,8 +298,12 @@ void main()
         private bool wasJumpHeld;
         private double jumpChargeStartTime;
         private float mouseTurnSpeed;
-        private double lastMouseTurnTime = -10.0;
-        private Vector2 smoothedMouseDelta;
+        private HostPlayerInput lastHostKeys;
+        private Vector2 pendingLookDelta;
+        private Vector2 lastFilteredDelta;
+        private int mouseLookExtent;
+        private double lastMouseLookStep = -10.0;
+        private float mouseLookSmoothing;
         private double lastMouseFilterTime = -10.0;
         private int lastFwdDir;
         private int lastStrafeDir;
@@ -1885,6 +1889,7 @@ void main()
             cameraAdjustmentSpeed = prefs.CameraAdjustmentSpeed;
             alignCameraToSlope = prefs.AlignCameraToSlope;
             mouseLookSensitivity = prefs.MouseLookSensitivity;
+            mouseLookSmoothing = prefs.MouseLookSmoothingAmount;
             invertMouseY = prefs.InvertMouseY;
             turnWithTheMouse = prefs.TurnWithTheMouse;
             if (followCamera != null)

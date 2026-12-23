@@ -128,17 +128,24 @@ namespace Mag_ACClient.Render
             }
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
             StepTextKeyRepeat(deltaTime, keyboard);
+            StepMouseLook();
             var chatFocused = IsModTextInputFocused || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
             {
-                var hasFocus = !chatFocused && windowFocused && !inPortalSpace;
-                if (!hasFocus)
-                    mouseTurnSpeed = 0f;
-                else if (elapsedSeconds - lastMouseTurnTime > 0.2)
+                // retail lets go of the keys only when the window loses focus. While a text field or portal space
+                // has the input, a held key stays held until it is let go, and no new one is taken.
+                var hasFocus = windowFocused;
+                var typing = chatFocused || inPortalSpace;
+                bool Held(bool down, bool wasDown) => hasFocus && down && (!typing || wasDown);
+
+                if (!hasFocus || inPortalSpace)
                     mouseTurnSpeed = 0f;
 
-                var jumpHeld = hasFocus && IsActionHeld(keyboard, "Jump", Key.Space);
+                var jumpHeld = hasFocus && !typing && IsActionHeld(keyboard, "Jump", Key.Space);
+                // retail: ClientUISystem::RecvNotice_ToggleChatEntry ends a jump being charged
+                if (wasJumpHeld && typing)
+                    cancelJumpPending = true;
                 if (jumpHeld && !wasJumpHeld)
                     jumpChargeStartTime = elapsedSeconds;
                 wasJumpHeld = jumpHeld;
@@ -154,25 +161,26 @@ namespace Mag_ACClient.Render
                 }
 
                 var isFirstPerson = followCamera != null && followCamera.FirstPerson;
-                options.OnHostPlayerInput(new HostPlayerInput
+                lastHostKeys = new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
-                    WalkForward = hasFocus && IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up, allowAlt: true),
-                    WalkBackwards = hasFocus && IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down, allowAlt: true),
-                    TurnLeft = hasFocus && (IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))),
-                    TurnRight = hasFocus && (IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraRight", Key.Keypad6))),
-                    SideStepLeft = hasFocus && IsActionHeld(keyboard, "SidestepLeft", Key.Z),
-                    SideStepRight = hasFocus && IsActionHeld(keyboard, "SidestepRight", Key.C),
-                    HoldRun = hasFocus && IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true),
-                    HoldSidestep = hasFocus && !(keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)),
-                    ToggleAutoRunPressed = hasFocus && toggleAutoRunPending,
-                    StopMovementPressed = hasFocus && stopMovementPending,
+                    WalkForward = Held(IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up, allowAlt: true), lastHostKeys.WalkForward),
+                    WalkBackwards = Held(IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down, allowAlt: true), lastHostKeys.WalkBackwards),
+                    TurnLeft = Held((IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))), lastHostKeys.TurnLeft),
+                    TurnRight = Held((IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraRight", Key.Keypad6))), lastHostKeys.TurnRight),
+                    SideStepLeft = Held(IsActionHeld(keyboard, "SidestepLeft", Key.Z), lastHostKeys.SideStepLeft),
+                    SideStepRight = Held(IsActionHeld(keyboard, "SidestepRight", Key.C), lastHostKeys.SideStepRight),
+                    HoldRun = Held(IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true), lastHostKeys.HoldRun),
+                    HoldSidestep = Held(!(keyboard.IsKeyPressed(Key.ControlLeft) || keyboard.IsKeyPressed(Key.ControlRight)) && (keyboard.IsKeyPressed(Key.AltLeft) || keyboard.IsKeyPressed(Key.AltRight)), lastHostKeys.HoldSidestep),
+                    ToggleAutoRunPressed = hasFocus && !typing && toggleAutoRunPending,
+                    StopMovementPressed = hasFocus && !typing && stopMovementPending,
                     JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
-                    MouseLookActive = hasFocus && (rightDragActive || middleMouseDown),
-                    MouseLeftDown = hasFocus && leftMouseDown,
-                    MouseTurnSpeed = hasFocus && (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
-                });
+                    MouseLookActive = hasFocus && !inPortalSpace && (rightDragActive || middleMouseDown),
+                    MouseLeftDown = hasFocus && !inPortalSpace && leftMouseDown,
+                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                };
+                options.OnHostPlayerInput(lastHostKeys);
                 toggleAutoRunPending = false;
                 stopMovementPending = false;
                 cancelJumpPending = false;
@@ -297,9 +305,6 @@ namespace Mag_ACClient.Render
                     var run = runByDefault ^ shift;
 
                     ApplyCameraNumpadControls(keyboard, (float)deltaTime);
-
-                    if (elapsedSeconds - lastMouseTurnTime > 0.2)
-                        mouseTurnSpeed = 0f;
 
                     moveInput = new MovementInput
                     {

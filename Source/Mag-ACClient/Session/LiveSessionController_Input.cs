@@ -23,8 +23,6 @@ namespace Mag_ACClient
             lastHostInput = default;
             hadHostFocus = true;
             jumpCancelledWhileHeld = false;
-            lastMouseTurnCmd = MotionCommand.Invalid;
-            lastMouseTurnSpeed = 0f;
         }
 
         private bool OnViewerSweep(Vector3 pivotWorld, Vector3 soughtWorld, Quaternion soughtOrientation, float radius, out Vector3 realizedWorld, out uint realizedCellId)
@@ -49,7 +47,7 @@ namespace Mag_ACClient
 
         private void OnHostPlayerInput(HostPlayerInput input)
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld || client.Session.IsTeleporting || !client.Motion.IsAvailable)
+            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld || !client.Motion.IsAvailable)
             {
                 if (hadHostFocus && client != null && client.Motion.IsAvailable)
                 {
@@ -80,12 +78,12 @@ namespace Mag_ACClient
             if (input.CancelJumpPressed)
             {
                 client.Motion.CancelJump();
-                if (input.JumpHeld)
+                if (input.JumpHeld || lastHostInput.JumpHeld)
                     jumpCancelledWhileHeld = true;
             }
 
             if (input.HoldRun != lastHostInput.HoldRun)
-                client.Motion.SetKey(MotionCommand.HoldRun, input.HoldRun);
+                client.Motion.HoldRunKey(input.HoldRun);
             if (input.HoldSidestep != lastHostInput.HoldSidestep)
                 client.Motion.SetKey(MotionCommand.HoldSidestep, input.HoldSidestep);
 
@@ -107,20 +105,14 @@ namespace Mag_ACClient
             if (input.StopMovementPressed)
                 client.Motion.SetKey(MotionCommand.Ready, true);
 
-            var run = client.Character.HasOption(CharacterOptions1.ToggleRun) ^ input.HoldRun;
             var mouseTurnCmd = input.MouseLookActive && MathF.Abs(input.MouseTurnSpeed) >= 0.02f
                 ? (input.MouseTurnSpeed > 0f ? MotionCommand.TurnRight : MotionCommand.TurnLeft)
                 : MotionCommand.Invalid;
             var mouseTurnMag = mouseTurnCmd != MotionCommand.Invalid ? Math.Clamp(MathF.Abs(input.MouseTurnSpeed), 0.02f, 1.5f) : 0f;
 
-            if (input.MouseLookActive != lastHostInput.MouseLookActive
-                || mouseTurnCmd != lastMouseTurnCmd
-                || MathF.Abs(mouseTurnMag - lastMouseTurnSpeed) > 1e-3f)
-            {
-                client.Motion.SetMouseLook(input.MouseLookActive, mouseTurnCmd, mouseTurnMag, run);
-                lastMouseTurnCmd = mouseTurnCmd;
-                lastMouseTurnSpeed = mouseTurnMag;
-            }
+            if (input.MouseLookActive || lastHostInput.MouseLookActive)
+                // retail: CameraSet::Rotate turns with the run key held, whatever the player's own
+                client.Motion.SetMouseLook(input.MouseLookActive, mouseTurnCmd, mouseTurnMag, run: true);
 
             if (input.MouseLeftDown != lastHostInput.MouseLeftDown)
                 client.Motion.SetMouseLeft(input.MouseLeftDown);
@@ -522,15 +514,9 @@ namespace Mag_ACClient
             if (client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
+            // a refused motion says so itself, and the emote is sent either way
             if (pose.Motion != MotionCommand.Invalid)
-            {
-                if (pose.Motion != MotionCommand.Ready && client.Combat.Mode != CombatMode.NonCombat)
-                {
-                    controller?.AddChatMessage("You can't do that in combat.", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
-                    return;
-                }
                 client.Motion.SetKey(pose.Motion, true);
-            }
 
             if (!string.IsNullOrEmpty(pose.OtherEmote))
             {

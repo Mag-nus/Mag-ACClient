@@ -211,7 +211,7 @@ namespace Mag_ACClient.Render
         public Action OnUseSelected;
         public Action OnPickupSelected;
         public Action OnCombatToggle;
-        public Func<bool> OnCancelAttack;
+        public Func<bool> OnInterruptAction;
         public Func<bool> OnClearSelection;
         public Action OnSelectLastAttacker;
         public Action OnSelectSelf;

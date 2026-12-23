@@ -94,8 +94,6 @@ namespace Mag_ACClient
         private bool hadHostFocus = true;
         private bool jumpCancelledWhileHeld;
         private bool autoRunActive;
-        private MotionCommand lastMouseTurnCmd = MotionCommand.Invalid;
-        private float lastMouseTurnSpeed;
         private AnimatedObject attachedPlayerVisual;
         private uint selectedTargetId;
         private uint previousSelectedTargetId;
@@ -228,7 +226,7 @@ namespace Mag_ACClient
             viewerOptions.OnUseSelected = () => RequestUse(selectedTargetId);
             viewerOptions.OnPickupSelected = () => RequestPickup(selectedTargetId);
             viewerOptions.OnCombatToggle = ToggleCombatMode;
-            viewerOptions.OnCancelAttack = CancelActiveCombatAttack;
+            viewerOptions.OnInterruptAction = InterruptAction;
             viewerOptions.OnClearSelection = TryClearSelectedTarget;
             viewerOptions.OnSelectLastAttacker = SelectLastAttacker;
             viewerOptions.OnSelectSelf = SelectSelf;
@@ -344,15 +342,15 @@ namespace Mag_ACClient
             {
                 var text = err switch
                 {
-                    WeenieError.YouAreTooTiredToDoThat => "You are too tired to do that!",
-                    WeenieError.YouCantJumpWhileInTheAir => "You can't jump while in the air.",
-                    WeenieError.YouCantJumpFromThisPosition => "You can't jump from this position.",
-                    WeenieError.CantJumpLoadedDown => "You are too encumbered to jump.",
-                    WeenieError.CantCrouchInCombat => "You can't crouch in combat.",
-                    WeenieError.CantSitInCombat => "You can't sit in combat.",
-                    WeenieError.CantLieDownInCombat => "You can't lie down in combat.",
-                    WeenieError.CantChatEmoteInCombat => "You can't do that in combat.",
-                    WeenieError.CantChatEmoteNotStanding => "You can't do that from this position.",
+                    WeenieError.YouAreTooTiredToDoThat => "You are too tired to move!",
+                    WeenieError.YouCantJumpWhileInTheAir => "You can't jump while in the air",
+                    WeenieError.YouCantJumpFromThisPosition => "You can't jump from this position",
+                    WeenieError.CantJumpLoadedDown => "You're too loaded down to jump",
+                    WeenieError.CantCrouchInCombat => "You can't crouch while in combat mode",
+                    WeenieError.CantSitInCombat => "You can't sit down while in combat mode",
+                    WeenieError.CantLieDownInCombat => "You can't lie down while in combat mode",
+                    WeenieError.CantChatEmoteInCombat => "You can't use chat emotes in combat mode",
+                    WeenieError.CantChatEmoteNotStanding => "You can't use chat emotes from this position",
                     _ => null
                 };
                 if (!string.IsNullOrEmpty(text))
@@ -1245,7 +1243,6 @@ namespace Mag_ACClient
             inPortalSpace = teleportAnim.PortalSpaceVisible;
             if (inPortalSpace != wasPortalVisible)
             {
-                client?.Motion.SetDisabled(inPortalSpace);
                 ModRuntimeBridge.NotifyPortalModeChanged(inPortalSpace);
             }
             if (options.Verbose)
@@ -1546,7 +1543,7 @@ namespace Mag_ACClient
                 && !hud.IsChargingAttack
                 && (client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
                 && IsPlayerInReadyPosition())
-                hud.BeginAttackCharge(heldHeight);
+                hud.BeginAttackCharge(heldHeight, newRequest: false);
 
             if (hud.IsChargingAttack && !IsPlayerInReadyPosition())
             {

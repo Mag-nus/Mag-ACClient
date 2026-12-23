@@ -17,6 +17,7 @@ namespace Mag_ACClient.UI
         public const string ScreenshotsFolderName = "Screenshots";
         public const string ModDataFolderName = "ModData";
         public const string CrashLogFileName = "crash.log";
+        public const string LogFileName = "client.log";
         public const string ModsStateFileName = "mods-state.json";
         public const string SafeModeSentinelFileName = ".mod-startup.lock";
         public const string AppDataFolderName = "Mag-ACClient";
@@ -68,6 +69,7 @@ namespace Mag_ACClient.UI
 
         public static string PreferencesPath => Path.Combine(UserDataDirectory, ClientPreferencesStore.FileName);
         public static string CrashLogPath => Path.Combine(UserDataDirectory, CrashLogFileName);
+        public static string LogPath => Path.Combine(UserDataDirectory, LogFileName);
         public static string ScreenshotsDirectory => Path.Combine(UserDataDirectory, ScreenshotsFolderName);
         public static string ModsDirectory => Path.Combine(AppDirectory, ModsFolderName);
         public static string ModsStatePath => Path.Combine(UserDataDirectory, ModsStateFileName);

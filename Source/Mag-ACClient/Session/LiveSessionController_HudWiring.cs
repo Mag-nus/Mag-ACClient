@@ -815,15 +815,9 @@ namespace Mag_ACClient
                     : MotionStance.NonCombat;
             if (charVer != lastCharacterVersion || stance != lastPushedStance || vitals.Stamina != lastPushedStamina)
             {
-                var prevStamina = lastPushedStamina;
                 lastPushedStance = stance;
                 lastPushedStamina = vitals.Stamina;
                 PushMovementStats(ctx, vitals.Stamina, stance);
-                // Retail CommandInterpreter::HandleExhaustion drops run mode when stamina hits 0 and restores ToggleRun on recovery.
-                if (prevStamina > 0 && vitals.Stamina <= 0)
-                    client.Motion.Run(false);
-                else if (prevStamina == 0 && vitals.Stamina > 0)
-                    client.Motion.Run(client.Character.HasOption(CharacterOptions1.ToggleRun));
             }
 
             var currentMode = client.Combat.Mode;

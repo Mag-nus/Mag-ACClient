@@ -42,14 +42,14 @@ namespace Mag_ACClient.UI
             return el;
         }
 
-        public void BeginAttackCharge(AttackHeight height)
+        public void BeginAttackCharge(AttackHeight height, bool newRequest = true)
         {
             if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
                 return;
             // Ignore OS key-repeat presses while already charging the same height.
             if (chargingAttack && chargingAttackHeight == height)
                 return;
-            if (CanBeginAttackCharge != null && !CanBeginAttackCharge())
+            if (CanBeginAttackCharge != null && !CanBeginAttackCharge(newRequest))
                 return;
 
             SelectedAttackHeight = height;

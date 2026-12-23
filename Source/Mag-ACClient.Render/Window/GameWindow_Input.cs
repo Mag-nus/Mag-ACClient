@@ -308,7 +308,7 @@ namespace Mag_ACClient.Render
                     options.Hud.CancelAttackCharge();
                     interrupted = true;
                 }
-                if (options.OnCancelAttack != null && options.OnCancelAttack())
+                if (options.OnInterruptAction != null && options.OnInterruptAction())
                     interrupted = true;
                 if (interrupted)
                     return;
@@ -869,7 +869,8 @@ namespace Mag_ACClient.Render
         private void EndMouseLook()
         {
             mouseTurnSpeed = 0f;
-            smoothedMouseDelta = Vector2.Zero;
+            pendingLookDelta = Vector2.Zero;
+            mouseLookExtent = 0;
             lastMouseFilterTime = -10.0;
             if (lookMouse != null)
             {
@@ -904,49 +905,7 @@ namespace Mag_ACClient.Render
 
             var isLooking = !inPortalSpace && (rightDragActive || middleMouseDown);
             if (isLooking)
-            {
-                var rawDelta = point - lastMouse;
-                // Retail CameraSet::FilterMouseInput (CameraSet.c:148137): 0.25 s rolling smoothing window suppresses raw mouse spikes.
-                if (elapsedSeconds - lastMouseFilterTime > 0.25)
-                    smoothedMouseDelta = rawDelta;
-                else
-                    smoothedMouseDelta = Vector2.Lerp(smoothedMouseDelta, rawDelta, 0.65f);
-                lastMouseFilterTime = elapsedSeconds;
-                var dx = smoothedMouseDelta.X;
-                var dy = smoothedMouseDelta.Y;
-                var sensScale = Math.Clamp(mouseLookSensitivity / 0.55f, 0.05f, 4f);
-                var pitchDelta = (invertMouseY ? dy : -dy) * 0.004f * sensScale;
-                if (followCamera != null && options.PlayerBody != null)
-                {
-                    followCamera.AdjustPitch(pitchDelta);
-                    // Retail CameraSet::Rotate turns player heading in InHead (FirstPerson) even when Use Mouse Turning is off.
-                    if (turnWithTheMouse || followCamera.FirstPerson)
-                    {
-                        if (followCamera.FirstPerson)
-                            followCamera.YawOffset = 0f;
-                        if (MathF.Abs(dx) > 0.25f)
-                        {
-                            mouseTurnSpeed = Math.Clamp(dx * 0.06f * sensScale, -1.5f, 1.5f);
-                            lastMouseTurnTime = elapsedSeconds;
-                        }
-                    }
-                    else
-                    {
-                        followCamera.AdjustYaw(-dx * 0.004f * sensScale);
-                        mouseTurnSpeed = 0f;
-                    }
-                }
-                else if (followCamera != null)
-                {
-                    followCamera.AdjustYaw(-dx * 0.004f * sensScale);
-                    followCamera.AdjustPitch(pitchDelta);
-                }
-                else
-                {
-                    yaw -= dx * 0.004f * sensScale;
-                    pitch = Math.Clamp(pitch + pitchDelta, -1.55f, 1.55f);
-                }
-            }
+                pendingLookDelta += point - lastMouse;
             if (leftMouseDown && leftWorldDragPending && !isLooking && Vector2.DistanceSquared(point, leftPressPos) >= 16f)
             {
                 leftWorldDragPending = false;
@@ -967,6 +926,66 @@ namespace Mag_ACClient.Render
                     options.Hud.WorldHoverTooltip = null;
             }
             lastMouse = point;
+        }
+
+        // retail: CameraSet::MouseLookHandler takes one delta a frame, at about 60 frames a second
+        private void StepMouseLook()
+        {
+            if (inPortalSpace || !(rightDragActive || middleMouseDown))
+            {
+                pendingLookDelta = Vector2.Zero;
+                mouseLookExtent = 0;
+                mouseTurnSpeed = 0f;
+                return;
+            }
+
+            if (elapsedSeconds - lastMouseLookStep < 1.0 / 60)
+                return;
+            lastMouseLookStep = elapsedSeconds;
+
+            // retail: CameraSet::FilterMouseInput
+            var delta = pendingLookDelta;
+            pendingLookDelta = Vector2.Zero;
+            var previous = elapsedSeconds - lastMouseFilterTime <= 0.25 ? (lastFilteredDelta + delta) * 0.5f : delta;
+            lastFilteredDelta = Vector2.Lerp(delta, previous, mouseLookSmoothing);
+            lastMouseFilterTime = elapsedSeconds;
+            var dx = lastFilteredDelta.X;
+            var dy = lastFilteredDelta.Y;
+
+            var sensScale = Math.Clamp(mouseLookSensitivity / 0.55f, 0.05f, 4f);
+            var pitchDelta = (invertMouseY ? dy : -dy) * 0.004f * sensScale;
+            mouseTurnSpeed = 0f;
+            if (followCamera != null && options.PlayerBody != null)
+            {
+                followCamera.AdjustPitch(pitchDelta);
+                // Retail CameraSet::Rotate turns player heading in InHead (FirstPerson) even when Use Mouse Turning is off.
+                if (turnWithTheMouse || followCamera.FirstPerson)
+                {
+                    if (followCamera.FirstPerson)
+                        followCamera.YawOffset = 0f;
+
+                    if (dx == 0f)
+                        mouseLookExtent = 0;
+                    else if (++mouseLookExtent > 5)
+                    {
+                        var turn = MathF.Abs(dx) * mouseLookSensitivity * 0.06666667f;
+                        if (turn >= 0.02f)
+                            mouseTurnSpeed = MathF.CopySign(Math.Min(1.5f, turn * 2f), dx);
+                    }
+                }
+                else
+                    followCamera.AdjustYaw(-dx * 0.004f * sensScale);
+            }
+            else if (followCamera != null)
+            {
+                followCamera.AdjustYaw(-dx * 0.004f * sensScale);
+                followCamera.AdjustPitch(pitchDelta);
+            }
+            else
+            {
+                yaw -= dx * 0.004f * sensScale;
+                pitch = Math.Clamp(pitch + pitchDelta, -1.55f, 1.55f);
+            }
         }
 
         private void ApplyCameraNumpadControls(IKeyboard keyboard, float dt)

@@ -6,6 +6,10 @@ using System.Numerics;
 using System.Text;
 using System.Text.Json;
 
+using Serilog;
+using Serilog.Extensions.Logging;
+
+using ACE.Common.Logging;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 
@@ -320,6 +324,7 @@ namespace Mag_ACClient
             ClientPaths.Initialize(dataDir);
             if (ClientPaths.UsedReadOnlyFallback)
                 Console.Error.WriteLine($"[ClientPaths] App directory '{ClientPaths.AppDirectory}' is not writable; using fallback user data directory '{ClientPaths.UserDataDirectory}'.");
+            StartLogging();
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             DatManager.Initialize(dats, true);
@@ -603,6 +608,18 @@ namespace Mag_ACClient
                 ModManager.Shutdown();
             }
             return offlineRunner != null ? offlineRunner.ExitCode : 0;
+        }
+
+        private static void StartLogging()
+        {
+            const string template = "{Timestamp:yyyy-MM-dd HH:mm:ss,fff} {Level:u3} [{SourceContext}] {Message:lj}{NewLine}{Exception}";
+            var logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.Console(outputTemplate: template)
+                // Shared and unbuffered: sessions share the folder, and the last lines must survive a crash.
+                .WriteTo.File(ClientPaths.LogPath, outputTemplate: template, shared: true, fileSizeLimitBytes: 10_000_000, rollOnFileSizeLimit: true, retainedFileCountLimit: 3)
+                .CreateLogger();
+            LogManager.Factory.AddProvider(new SerilogLoggerProvider(logger, dispose: true));
         }
 
         private static void InstallCrashLogging()

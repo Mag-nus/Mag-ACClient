@@ -203,24 +203,6 @@ namespace Mag_ACClient.Core.Movement
                     commands.UseMouseTurning = enabled;
         }
 
-        public void SetDisabled(bool disabled)
-        {
-            lock (gate)
-            {
-                if (commands == null)
-                    return;
-                if (disabled)
-                {
-                    if (commands.MouseLeftDown)
-                        commands.HandleSelectLeft(false);
-                    commands.Disable();
-                }
-                else
-                    commands.Enable();
-            }
-            FlushUnlessClosed();
-        }
-
         public void HandleLogOff()
         {
             lock (gate)
@@ -229,19 +211,7 @@ namespace Mag_ACClient.Core.Movement
         }
 
         /// <summary>
-        /// Yields local movement/AutoRun control to the server before starting a combat attack or spell cast.
-        /// retail: CommandInterpreter::LoseControlToServer (cmdinterp->vfptr[16])
-        /// </summary>
-        public void YieldControlToServer()
-        {
-            lock (gate)
-                commands?.LoseControlToServer();
-            FlushUnlessClosed();
-        }
-
-        /// <summary>
-        /// Retail ClientCombatSystem::PlayerInReadyPosition (0x56BB30): checks that the player is in a ready combat stance
-        /// (not dead/sitting/sleeping; missile requires one of the 6 EoR missile combat stances and Ready substyle).
+        /// Retail ClientCombatSystem::PlayerInReadyPosition (0x56BB30), for the combat mode the player is in.
         /// </summary>
         public bool IsPlayerInReadyPosition(CombatMode combatMode, bool considerAttackingReady = true)
         {
@@ -250,41 +220,31 @@ namespace Mag_ACClient.Core.Movement
                 if (player == null)
                     return true;
 
-                var state = player.InqInterpretedMotionState();
-                if (state == null)
-                    return true;
-
-                var sub = (MotionCommand)state.ForwardCommand;
-                if (sub == MotionCommand.Dead || sub == MotionCommand.Sitting || sub == MotionCommand.Sleeping)
-                    return false;
-
-                var stance = (MotionStance)state.CurrentStyle;
-                if (combatMode == CombatMode.Missile)
+                switch (combatMode)
                 {
-                    var isMissileStance = stance is MotionStance.BowCombat
-                        or MotionStance.CrossbowCombat
-                        or MotionStance.SlingCombat
-                        or MotionStance.ThrownWeaponCombat
-                        or MotionStance.AtlatlCombat
-                        or MotionStance.ThrownShieldCombat;
-                    if (!isMissileStance)
-                        return false;
+                    case CombatMode.NonCombat:
+                    case CombatMode.Magic:
+                        return !player.MotionsPending();
 
-                    return sub == MotionCommand.Ready || sub == MotionCommand.Invalid;
+                    case CombatMode.Melee:
+                        // retail also asks for a combat table, which a player always has
+                        return considerAttackingReady || !player.MotionsPending();
+
+                    case CombatMode.Missile:
+                        var state = player.InqInterpretedMotionState();
+                        if ((MotionStance?)state?.CurrentStyle is not (MotionStance.BowCombat
+                            or MotionStance.CrossbowCombat
+                            or MotionStance.SlingCombat
+                            or MotionStance.ThrownWeaponCombat
+                            or MotionStance.AtlatlCombat
+                            or MotionStance.ThrownShieldCombat) || (MotionCommand)state.ForwardCommand != MotionCommand.Ready)
+                            return false;
+
+                        return considerAttackingReady || !player.MotionsPending();
+
+                    default:
+                        return false;
                 }
-
-                if (combatMode == CombatMode.Melee)
-                {
-                    if (stance == MotionStance.NonCombat || stance == MotionStance.Magic || stance == MotionStance.Invalid)
-                        return false;
-
-                    if (!considerAttackingReady && !commands.IsStandingStill())
-                        return false;
-
-                    return true;
-                }
-
-                return false;
             }
         }
 
@@ -581,58 +541,66 @@ namespace Mag_ACClient.Core.Movement
                     return false;
 
                 var wasActive = commands.MouseLookActive;
-                if (!active && !wasActive && activeMouseTurn == MotionCommand.Invalid)
+                if (!active && !wasActive)
                     return false;
 
+                // retail: CameraSet::ToggleMouseLook moves the character only with mouse turning
                 if (active != wasActive)
                 {
                     if (active)
                     {
                         commands.MouseLookActive = true;
-                        commands.MovePlayer((uint)MotionCommand.MouseLook, true, 1.0f, true, true);
-                        commands.SendMovementEvent();
+                        if (commands.UseMouseTurning)
+                        {
+                            commands.MovePlayer((uint)MotionCommand.MouseLook, true, 1.0f, true, true);
+                            commands.SendMovementEvent();
+                        }
                     }
                     else
                     {
                         if (commands.MouseLeftDown)
                             commands.MovePlayer((uint)MotionCommand.WalkForward, false, 1.0f, true, true);
-                        commands.StopDrift();
-                        activeMouseTurn = MotionCommand.Invalid;
                         commands.MouseLookActive = false;
-                        commands.MovePlayer((uint)MotionCommand.MouseLook, false, 1.0f, true, true);
-                        commands.ApplyCurrentMovement();
-                        commands.SendMovementEvent();
+                        activeMouseTurn = MotionCommand.Invalid;
+                        if (commands.UseMouseTurning)
+                        {
+                            commands.StopDrift();
+                            commands.MovePlayer((uint)MotionCommand.MouseLook, false, 1.0f, true, true);
+                            commands.ApplyCurrentMovement();
+                            commands.SendMovementEvent();
+                        }
                     }
                 }
 
                 if (active)
                 {
-                    var nextTurn = (turnCommand == MotionCommand.TurnLeft || turnCommand == MotionCommand.TurnRight) && speed >= 0.02f
-                        ? turnCommand
-                        : MotionCommand.Invalid;
-
-                    if (nextTurn != MotionCommand.Invalid)
+                    var turning = (turnCommand == MotionCommand.TurnLeft || turnCommand == MotionCommand.TurnRight) && speed >= 0.02f;
+                    if (commands.UseMouseTurning)
                     {
-                        var switched = nextTurn != activeMouseTurn;
-                        if (switched && activeMouseTurn != MotionCommand.Invalid)
+                        if (turning)
+                        {
+                            if (activeMouseTurn != MotionCommand.Invalid && activeMouseTurn != turnCommand)
+                                commands.StopDrift();
+                            commands.MovePlayer((uint)turnCommand, true, speed, true, run);
+                            activeMouseTurn = turnCommand;
+                        }
+                        else if (activeMouseTurn != MotionCommand.Invalid)
+                        {
                             commands.StopDrift();
+                            activeMouseTurn = MotionCommand.Invalid;
+                        }
 
-                        commands.MovePlayer((uint)nextTurn, true, speed, true, run);
-                        activeMouseTurn = nextTurn;
-
+                        // retail: CameraSet reports at most every half second while the mouse looks, turning or not
                         var now = world.CurrentTime;
-                        if (switched || now - lastMouseTurnSentAt >= MouseTurnSendInterval)
+                        if (now - lastMouseTurnSentAt >= MouseTurnSendInterval)
                         {
                             lastMouseTurnSentAt = now;
                             commands.SendMovementEvent();
                         }
                     }
-                    else if (activeMouseTurn != MotionCommand.Invalid)
-                    {
-                        commands.StopDrift();
-                        activeMouseTurn = MotionCommand.Invalid;
-                        commands.SendMovementEvent();
-                    }
+                    else if (turning)
+                        // retail: CameraSet::Rotate, in first person without mouse turning
+                        commands.TurnToHeading((player.GetHeading() + (turnCommand == MotionCommand.TurnRight ? 8f : 352f)) % 360f, run: false);
                 }
 
                 changed = true;
@@ -904,7 +872,6 @@ namespace Mag_ACClient.Core.Movement
                 {
                     runsByItself = runs;
                     commands.SetHoldRun(commands.HoldRun);
-                    commands.SendMovementEvent();
                 }
 
                 // retail: SmartBox::UseTime gives the interpreter its turn in every frame, whether or not the objects moved on in it.
@@ -1338,11 +1305,6 @@ namespace Mag_ACClient.Core.Movement
 
             if (body.MoveOrTeleport(update.Position, update.TeleportSequence, update.IsGrounded))
                 Constrain(body, body.Position);
-            else
-            {
-                moved.PrevPosition = body.Position;
-                moved.HasPrevPosition = true;
-            }
 
             return false;
         }

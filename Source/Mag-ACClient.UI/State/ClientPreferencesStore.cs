@@ -170,6 +170,12 @@ namespace Mag_ACClient.UI
             set => SetBool("Input", "InvertMouseLookYAxis", value);
         }
 
+        public float MouseLookSmoothingAmount
+        {
+            get => Math.Clamp(GetFloat("Input", "MouseLookSmoothingAmount", 0f), 0f, 1f);
+            set => SetFloat("Input", "MouseLookSmoothingAmount", Math.Clamp(value, 0f, 1f));
+        }
+
         public float MouseLookSensitivity
         {
             get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.01f, 1f);

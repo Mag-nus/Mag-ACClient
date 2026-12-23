@@ -130,7 +130,7 @@ namespace ACE.Physics.Common
                     motion = 0;
             }
 
-            if (CanRun && (!CanWalk || dist - DistanceToObject > WalkRunThreshold))
+            if (CanCharge || (CanRun && (!CanWalk || dist - DistanceToObject > WalkRunThreshold)))
                 holdKey = HoldKey.Run;
             else
                 holdKey = HoldKey.None;

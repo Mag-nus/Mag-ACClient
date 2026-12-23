@@ -248,23 +248,29 @@ namespace Mag_ACClient
             OnCombatModeChanged(client.Combat.Mode);
         }
 
-        private bool CancelActiveCombatAttack()
+        // retail: ClientUISystem::OnAction, the Escape key: stops the character and ends a repeating attack
+        private bool InterruptAction()
         {
             if (client == null || client.Session.State != ClientSessionState.InWorld)
                 return false;
 
-            var hadAutoRun = autoRunActive;
-            if (hadAutoRun)
-                client.Motion.SetKey(MotionCommand.AutoRun, true);
+            var moving = !client.Motion.IsStandingStill;
+            var attacking = queuedAttack.HasValue || client.Combat.IsAttackInProgress || (hud != null && hud.IsChargingAttack);
+            if (!moving && !attacking)
+                return false;
 
-            var hadAttack = queuedAttack.HasValue || client.Combat.IsAttackInProgress || (hud != null && hud.IsChargingAttack);
-            if (!hadAttack)
-                return hadAutoRun;
+            client.Motion.StopAll();
+            if (moving)
+                hud?.AddChatMessage("Action interrupted", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
 
-            queuedAttack = null;
-            attackCancelTime = inWorldSeconds;
-            client.Combat.CancelAttack();
-            hud?.CancelAttackCharge();
+            if (attacking)
+            {
+                queuedAttack = null;
+                attackCancelTime = inWorldSeconds;
+                client.Combat.CancelAttack();
+                hud?.CancelAttackCharge();
+            }
+
             return true;
         }
 
@@ -280,7 +286,7 @@ namespace Mag_ACClient
         private bool IsPlayerInReadyPosition(bool considerAttackingReady = true) =>
             client == null || !client.Motion.IsAvailable || client.Motion.IsPlayerInReadyPosition(client.Combat.Mode, considerAttackingReady);
 
-        private bool ValidateAndPrepareAttackStart()
+        private bool ValidateAndPrepareAttackStart(bool newRequest)
         {
             if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
                 return false;
@@ -296,12 +302,14 @@ namespace Mag_ACClient
                 return false;
             }
 
-            if (!IsPlayerInReadyPosition())
-                return false;
+            // retail: ClientCombatSystem::StartAttackRequest stops a new request; a key still held builds again without
+            if (newRequest)
+            {
+                client.Motion.CancelJump();
+                client.Motion.MaybeStopCompletely();
+            }
 
-            // Retail StartAttackRequest yields local movement/autorun control to the server upfront.
-            client.Motion.YieldControlToServer();
-            return true;
+            return IsPlayerInReadyPosition();
         }
 
         private void OnAttackKey(AttackHeight height, bool pressed)
@@ -560,7 +568,7 @@ namespace Mag_ACClient
 
             if ((sb.Bitfield & SpellFormulaResolver.SpellFlagSelfTargeted) != 0)
             {
-                client.Motion.YieldControlToServer();
+                client.Motion.MaybeStopCompletely();
                 var selfId = client.Objects.PlayerId;
                 WatchUseTask(selfId != 0
                     ? client.ItemUse.CastTargetedSpellAsync(selfId, baseSpellId, shutdownCts.Token)
@@ -571,7 +579,7 @@ namespace Mag_ACClient
             var targetType = SpellFormulaResolver.GetFormulaTargetType(sb.Formula);
             if (targetType == ItemType.None)
             {
-                client.Motion.YieldControlToServer();
+                client.Motion.MaybeStopCompletely();
                 WatchUseTask(client.ItemUse.CastUntargetedSpellAsync(baseSpellId, shutdownCts.Token));
                 return;
             }
@@ -595,7 +603,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            client.Motion.YieldControlToServer();
+            client.Motion.MaybeStopCompletely();
             WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));
         }
 

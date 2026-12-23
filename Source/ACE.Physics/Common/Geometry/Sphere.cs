@@ -341,7 +341,7 @@ namespace ACE.Physics.Common
 
                 var collisionOffset = checkOffset * (float)collisionTime - checkOffset;
                 var oldDisp = collisionOffset + checkPos.Center - center;
-                var invRad = 1.0f / (radsum + PhysicsGlobals.Epsilon);
+                var invRad = 1.0f / radsum;
                 var collisionNormal = oldDisp * invRad;
 
                 collisions.SetCollisionNormal(collisionNormal);

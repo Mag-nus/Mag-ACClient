@@ -155,6 +155,17 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The run/walk key goes down or up. Unlike <see cref="Run"/> it takes no control from the server and sends nothing by itself.
+        /// retail: ACCmdInterp::OnAction
+        /// </summary>
+        public bool HoldRunKey(bool pressed) =>
+            world != null && world.Do(commands =>
+            {
+                commands.SetHoldRun(pressed);
+                return true;
+            });
+
+        /// <summary>
         /// Turns the character to a heading, and returns at once.
         /// retail: CommandInterpreter::TurnToHeading, which is there for plugins
         /// </summary>
@@ -281,8 +292,6 @@ namespace Mag_ACClient.Core
                     return false;
 
                 commands.FinishJump();
-                commands.ApplyCurrentMovement();
-                commands.SendMovementEvent();
                 return true;
             });
 
@@ -309,11 +318,15 @@ namespace Mag_ACClient.Core
 
         public void SetUseMouseTurning(bool enabled) => world?.SetUseMouseTurning(enabled);
 
-        public void SetDisabled(bool disabled) => world?.SetDisabled(disabled);
-
         public void HandleLogOff() => world?.HandleLogOff();
 
-        public void YieldControlToServer() => world?.YieldControlToServer();
+        public bool IsStandingStill => world == null || !world.Read(body => !body.GetMotionInterp().IsStandingStill());
+
+        /// <summary>
+        /// Stops the character, unless the server is moving it.
+        /// retail: CommandInterpreter::MaybeStopCompletely
+        /// </summary>
+        public bool MaybeStopCompletely() => world != null && world.Do(commands => commands.MaybeStopCompletely(), endsPursuit: true);
 
         public bool IsPlayerInReadyPosition(CombatMode mode, bool considerAttackingReady = true) =>
             world == null || world.IsPlayerInReadyPosition(mode, considerAttackingReady);

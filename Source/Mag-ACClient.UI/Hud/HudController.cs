@@ -1429,7 +1429,7 @@ namespace Mag_ACClient.UI
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
-        public Func<bool> CanBeginAttackCharge { get; set; }
+        public Func<bool, bool> CanBeginAttackCharge { get; set; }
         public Func<bool> IsCombatAttackActiveOrRepeating { get; set; }
         public uint SelectedItemWeenieClassId { get; set; }
         public Action<AttackHeight, float> AttackRequested { get; set; }
