@@ -1,7 +1,7 @@
-using System.IO;
+using System;
+using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
@@ -11,27 +11,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class CombatUiTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null)
-                return true;
-
-            var candidates = new[]
-            {
-                @"D:\Programming\Asheron's Call\Dats\EoR",
-                @"C:\Turbine\Asheron's Call"
-            };
-            foreach (var dir in candidates)
-            {
-                if (File.Exists(Path.Combine(dir, "client_local_English.dat")) && File.Exists(Path.Combine(dir, "client_portal.dat")))
-                {
-                    DatManager.Initialize(dir, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void CombatMessageFormatter_MatchesRetailVerbsPrefixesDamageWordsBodyPartsAndVitae()
         {
@@ -85,7 +64,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_CombatBarPowerBarStanceIconsAndVitae_WorkEndToEnd()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -131,7 +110,13 @@ namespace Mag_ACClient.UI.Tests
             hud.SetAttackPowerBar(HudPowerBarMode.Combat, 0.25f);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x10000613u).Visible, "Plain Combat mode must keep floaty <PBAR> hidden.");
-            Assert.AreEqual(0.25f, hud.FindElement(0x10000050u).FillFraction, 0.02f);
+            // The classic bar lies inside the slider, and is drawn to its own level and not to the slider's.
+            var meter = hud.FindElement(0x10000050u);
+            drawList.Clear();
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var fill = drawList.Quads.Where(q => q.TextureId == 0x06001200u).ToList();
+            Assert.AreNotEqual(0, fill.Count);
+            Assert.IsTrue(fill.All(q => Math.Abs(q.Clip.Width - meter.Bounds.Width * 0.25f) <= 2f), "The bar must be drawn to a quarter of its width.");
 
             hud.AdvancedCombatUi = true;
             hud.SetAttackPowerBar(HudPowerBarMode.AdvancedCombat, 0.5f);
@@ -189,7 +174,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void Spellbar_PerTabSelectionEndowmentCaptionAndCastButtonCompat_MatchRetail()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);

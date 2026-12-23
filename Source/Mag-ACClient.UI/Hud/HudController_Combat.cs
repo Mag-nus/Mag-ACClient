@@ -155,7 +155,6 @@ namespace Mag_ACClient.UI
 
                 if (combatDesiredPowerEl != null)
                 {
-                    combatDesiredPowerEl.FillFraction = Math.Clamp(DesiredAttackPower, 0f, 1f);
                     var thumb = combatDesiredPowerEl.FindById(1u);
                     if (thumb != null)
                     {
