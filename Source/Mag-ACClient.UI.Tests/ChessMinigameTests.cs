@@ -1,9 +1,6 @@
 using System;
-using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Networking.Common.Messages.Structures;
 
@@ -12,17 +9,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class ChessMinigameTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
-            if (!File.Exists(Path.Combine(dir, "client_local_English.dat")))
-                return false;
-            if (DatManager.LanguageDat == null)
-                DatManager.Initialize(dir, true);
-            return DatManager.LanguageDat != null;
-        }
-
         [TestMethod]
         public void HudChessState_FullLifecycleMoveRollbackCastlingPromotionAndStalemate()
         {
@@ -88,7 +74,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_MountsRetailMiniGamePanelAndDispatchesBoardAndButtons()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true);

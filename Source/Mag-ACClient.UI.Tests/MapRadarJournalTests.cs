@@ -1,34 +1,12 @@
 using System;
 using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-
-using ACE.DatLoader;
 
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
     public class MapRadarJournalTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null && DatManager.PortalDat != null)
-                return true;
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++, dir = Directory.GetParent(dir)?.FullName)
-            {
-                var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")))
-                {
-                    DatManager.Initialize(candidate, true);
-                    return DatManager.LanguageDat != null && DatManager.PortalDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void MapState_CoordsMarkersAndTownHitTest_MatchRetail()
         {
@@ -140,7 +118,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_RadarBlipsMapAndQuestPanels_InteractWithRetailLayouts()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };

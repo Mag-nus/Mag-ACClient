@@ -1,10 +1,7 @@
 using System;
-using System.IO;
 using System.Linq;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
@@ -218,13 +215,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RealEorDats_CharGenLoadsHeritagesOlthoiSkippingAndAppearance()
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dats = FindDatsFolder();
-            if (dats == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("DAT files not found in workspace.");
-
-            if (DatManager.PortalDat == null)
-                DatManager.Initialize(dats, true);
 
             var model = CharGenModel.FromDats();
             Assert.IsNotNull(model);
@@ -252,13 +244,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RealEorDats_CharGenMountsRetail0x21000038PagesInlineViewportsAndControls()
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dats = FindDatsFolder();
-            if (dats == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("DAT files not found in workspace.");
-
-            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
-                DatManager.Initialize(dats, loadCell: false);
 
             var model = CharGenModel.FromDats();
             Assert.IsNotNull(model);
@@ -326,13 +313,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RealEorDats_CharGenSkillsArrowsScrollbarsGenderColorWheelAndNameFocus()
         {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dats = FindDatsFolder();
-            if (dats == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("DAT files not found in workspace.");
-
-            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
-                DatManager.Initialize(dats, loadCell: false);
 
             var model = CharGenModel.FromDats();
             Assert.IsNotNull(model);
@@ -460,13 +442,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RealEorDats_CharGenSkillsFormatAndAppearancePoseAndRotateToggle()
         {
-            var dats = FindDatsFolder();
-            if (dats == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
-                DatManager.Initialize(dats, loadCell: false);
 
             var model = CharGenModel.FromDats();
             Assert.IsNotNull(model);
@@ -562,13 +539,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void WhiteBoxCharGenUi_ProfessionHealthLocksHeadgearTabGkSummaryAndEscape()
         {
-            var dats = FindDatsFolder();
-            if (dats == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            if (DatManager.PortalDat == null || DatManager.LanguageDat == null)
-                DatManager.Initialize(dats, loadCell: false);
 
             var model = CharGenModel.FromDats();
             Assert.IsNotNull(model);
@@ -651,22 +623,6 @@ namespace Mag_ACClient.UI.Tests
             ctrl.HandleChar('\x1B');
             Assert.IsTrue(ctrl.HasActiveModal);
             Assert.AreEqual(CharGenPage.Summary, ctrl.CurrentPage);
-        }
-
-        private static string FindDatsFolder()
-        {
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++)
-            {
-                var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_portal.dat")) && File.Exists(Path.Combine(candidate, "client_local_English.dat")))
-                    return candidate;
-                dir = Directory.GetParent(dir)?.FullName;
-            }
-            foreach (var fallback in new[] { @"D:\Games\Asheron's Call", @"D:\Programming\Asheron's Call\Dats\EoR", @"C:\Turbine\Asheron's Call" })
-                if (File.Exists(Path.Combine(fallback, "client_portal.dat")) && File.Exists(Path.Combine(fallback, "client_local_English.dat")))
-                    return fallback;
-            return null;
         }
     }
 }

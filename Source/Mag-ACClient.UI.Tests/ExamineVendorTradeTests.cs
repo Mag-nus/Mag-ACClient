@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
@@ -15,28 +13,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class ExamineVendorTradeTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null)
-                return true;
-
-            var candidates = new[]
-            {
-                @"D:\Programming\Asheron's Call\ACEmulator\Dats\EoR",
-                @"D:\Programming\Asheron's Call\Dats\EoR",
-                @"C:\Turbine\Asheron's Call"
-            };
-            foreach (var dir in candidates)
-            {
-                if (File.Exists(Path.Combine(dir, "client_local_English.dat")) && File.Exists(Path.Combine(dir, "client_portal.dat")))
-                {
-                    DatManager.Initialize(dir, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void ItemAppraisalFormatter_BlocksHighlightsAndStackTitle_MatchRetail()
         {
@@ -150,7 +126,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_ExamineBookVendorAndTrade_WorkEndToEnd()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -371,7 +347,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_Wave3Polish_EnvSizeHotbarMainPackIndiBookAuthorAndInscriptionColor()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -472,7 +448,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_Pass1_VendorCloseAndDoubleClickInscriptionSignatureStackEntryAndErrorFormat()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -609,7 +585,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_Pass2_DeepInheritanceNumeralsTabsDropdownsRealSlotsAndCombatLabels()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);

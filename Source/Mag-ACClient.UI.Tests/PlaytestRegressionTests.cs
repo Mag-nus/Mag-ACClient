@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 using Mag_ACClient.Assets;
 
@@ -13,17 +11,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class PlaytestRegressionTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
-            if (!File.Exists(Path.Combine(dir, "client_local_English.dat")))
-                return false;
-            if (DatManager.LanguageDat == null)
-                DatManager.Initialize(dir, true);
-            return DatManager.LanguageDat != null;
-        }
-
         private static (int Width, int Height) MockTexSize(uint id)
         {
             if (id == 0x060012B3u || id == 0x060012B4u)
@@ -34,7 +21,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void UseWithTarget_ClickInventorySlot_InvokesCallbackBeforeClearingUseTarget()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -73,7 +60,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void MovablePanels_ToolbarAndDock_DragWhenUnlocked()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -104,7 +91,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void InventoryGrid_ResizeReflowsSlotsAndMainPackScrolls()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -137,7 +124,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void LinkStatusLamp_ClickOpensLinkStatusPanelAndShowsMetrics()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -174,7 +161,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ScreenLayout_PersistsPerCharacterWithoutLeakingViaGlobalPreferences()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var prefs = new ClientPreferencesStore();
@@ -215,7 +202,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void DraggedItemOverlay_RequestsDragIconWithoutBackground()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -237,7 +224,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ChatLog_DragSelectionCopiesSelectedText()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -259,7 +246,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ConfirmationAndPopup_UseRetailDialogLayouts()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -278,7 +265,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void VendorDropdown_WideRowUsesThreeSliceInsteadOfTiling()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -315,7 +302,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void PregameCharSelect_RestoresSelectedCharacter_AndOmitsAnnouncementBanner()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var pregame = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
@@ -357,7 +344,7 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(EquipMask.FootWear, HudController.MapClickMapColorToCoverage(128, 0, 0));
             Assert.AreEqual(EquipMask.None, HudController.MapClickMapColorToCoverage(0, 0, 0));
 
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             Assert.AreNotEqual(0u, ItemIconComposite.ResolveUiAssetId(0x10000005u));
@@ -407,7 +394,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ChatLog_WrappedLineSelection_HighlightsPerLineAndCopiesExactRange()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -439,7 +426,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ChatInput_UsesRetailBlinkingCaretAndInvertedSelection()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -482,7 +469,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void VitalsAndTargetMeters_ClipFillGraphicsToCurrentPercentage()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -523,7 +510,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void SkillsFooter_UsesRetailTitleFormatWithoutFormulaOverlap()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -559,7 +546,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ChatLog_TellLinkOnlyTriggersOnNameClick_NotBodyOrDragSelection()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -629,7 +616,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void EscapeToggleOptions_OpensGameplayOptionsAndTogglesRepeatedly()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -688,7 +675,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void VendorBuy_UsesSellRateAndChecksAlternateCurrency()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -734,7 +721,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void CharacterSheet_SeparatesVitaeAndBuffFooter_PopulatesLuminance_AndTogglesRowSelection()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -775,7 +762,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void Inventory_PaperdollDragOverlay_AndGroundContainerRejectsContainers()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -826,7 +813,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudBatch2_Toolbar18Slots_HorizontalScrollbar_LinkStatus_AndFloatyZOrder()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -896,7 +883,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void CombatMagicBatch3_ClassicQueueBypass_CastUnselectedError_VitaeInitialSync_AndComponentScrollbar()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -931,7 +918,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ChatBatch4_RetailMasks_Opacity_Lamps_MultiTellInFloaty_AndSpacebarReplyExpansion()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -1001,7 +988,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void ServicesBatch5A_BarberSkinAndOption1_ChessCastle_ExamineDetails_AndBookBlankNotice()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -1098,7 +1085,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void PregameCharGenBatch5B_Tooltips_CreditWarning_Keys_Headgear_Credits_AndDataPatch()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var model = CharGenModel.FromDats();
@@ -1168,7 +1155,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void SideBySideVitals_AndSkipIntroPreference_MatchRetailAndUserDecisions()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -1272,7 +1259,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void EscapeToggleOptions_FocusesGameplaySubTab_AndWaitDialogCentersText()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             // ESC toggling Options must switch from Config/Character/Chat back to Gameplay Options (0x10000212) before toggling closed.
@@ -1318,7 +1305,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void UiFidelityAuditRemediation_MatchesRetailLayoutAndStyling()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             // 1. Credits resolves retail 0x10000410 / 0x10000413 fields with 7 concept-art pictures and opaque black backdrop (UI-G1-01).
@@ -1401,7 +1388,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void Playtest3Fixes_ChatChannelOpacitySpellbookJournalHouseInventoryAndMapMode()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = new HudController(loadRetailLayouts: true);

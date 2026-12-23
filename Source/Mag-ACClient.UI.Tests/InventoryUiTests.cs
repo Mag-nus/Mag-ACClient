@@ -1,9 +1,7 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 
 using Mag_ACClient.Assets;
@@ -13,28 +11,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class InventoryUiTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null)
-                return true;
-
-            var candidates = new[]
-            {
-                @"D:\Programming\Asheron's Call\Dats\EoR",
-                @"D:\Games\Asheron's Call",
-                @"C:\Turbine\Asheron's Call"
-            };
-            foreach (var dir in candidates)
-            {
-                if (File.Exists(Path.Combine(dir, "client_local_English.dat")) && File.Exists(Path.Combine(dir, "client_portal.dat")))
-                {
-                    DatManager.Initialize(dir, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void UiElement_SetItemSlotContent_PopulatesAllRetailOverlays()
         {
@@ -90,7 +66,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_SidePacksPaperdollGroundContainerAndDragDrop_WorkEndToEnd()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);
@@ -240,7 +216,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_Pass3_PaperdollViewportZOrderAndHeritageCameras()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             // Retail gmPaperDollUI::UpdateForRace camera framing per heritage group.

@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader;
@@ -24,17 +23,6 @@ namespace Mag_ACClient.UI.Tests
         private static readonly Dictionary<uint, (int Width, int Height)> TexSizeCache = new Dictionary<uint, (int, int)>();
         private static readonly Dictionary<uint, UiFont> FontCache = new Dictionary<uint, UiFont>();
         private static readonly HashSet<uint> FontForegroundTextures = new HashSet<uint>();
-
-        private static bool TryLoadRetailDats()
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "Dats"));
-            if (!File.Exists(Path.Combine(dir, "client_local_English.dat")))
-                return false;
-            if (DatManager.LanguageDat == null)
-                DatManager.Initialize(dir, true);
-            return DatManager.LanguageDat != null && DatManager.PortalDat != null;
-        }
 
         private static (int Width, int Height) RealTexSize(uint id)
         {
@@ -286,7 +274,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void AllHudPanelsAndModals_StructuralTreeInvariants()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = CreatePopulatedHud();
@@ -474,7 +462,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void AllEditableTextInputs_FitRealisticValuesAndUseRealCaret()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = CreatePopulatedHud();
@@ -552,7 +540,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void PregameAndCharGen_AllScreens_StructuralTreeInvariants()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var findings = new List<string>();
@@ -591,7 +579,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailKeyMapParity_MatchesEoRDefaultBindings()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var kb = new HudKeyboardState();
@@ -648,7 +636,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void InteractiveStateCycles_SubPagesBarberAndConfirmStrings_MatchRetail()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DAT files not present.");
 
             var hud = CreatePopulatedHud();

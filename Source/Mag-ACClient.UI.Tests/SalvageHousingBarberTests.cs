@@ -1,7 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
-using System.Text;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -12,26 +10,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class SalvageHousingBarberTests
     {
-        private static bool EnsureDatsLoaded()
-        {
-            if (DatManager.PortalDat != null && DatManager.LanguageDat != null)
-                return true;
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = new DirectoryInfo(AppContext.BaseDirectory);
-            while (dir != null)
-            {
-                var dats = Path.Combine(dir.FullName, "Dats");
-                if (File.Exists(Path.Combine(dats, "client_portal.dat")) && File.Exists(Path.Combine(dats, "client_local_English.dat")))
-                {
-                    DatManager.Initialize(dats, true);
-                    return DatManager.PortalDat != null && DatManager.LanguageDat != null;
-                }
-                dir = dir.Parent;
-            }
-            return false;
-        }
-
         [TestMethod]
         public void SalvageState_StageRemoveAndFormatRetailChatResult()
         {
@@ -142,7 +120,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailLayouts_SalvageSlumlordHouseAndBarberBindAndInteract()
         {
-            if (!EnsureDatsLoaded())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);

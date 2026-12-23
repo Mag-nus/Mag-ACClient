@@ -1,8 +1,6 @@
 using System;
-using System.IO;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.DatLoader.Entity;
 using ACE.Entity.Enum;
 
@@ -13,27 +11,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class MagicUiTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null)
-                return true;
-
-            var candidates = new[]
-            {
-                @"D:\Programming\Asheron's Call\Dats\EoR",
-                @"C:\Turbine\Asheron's Call"
-            };
-            foreach (var dir in candidates)
-            {
-                if (File.Exists(Path.Combine(dir, "client_local_English.dat")) && File.Exists(Path.Combine(dir, "client_portal.dat")))
-                {
-                    DatManager.Initialize(dir, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void SpellFormulaResolver_LevelsTargetsFiltersAndDurations_MatchRetail()
         {
@@ -69,7 +46,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailHud_SpellbookSpellbarIndicatorsAndEffects_WorkEndToEnd()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR DAT files not available.");
 
             var hud = new HudController(loadRetailLayouts: true);

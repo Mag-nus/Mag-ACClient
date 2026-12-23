@@ -1,9 +1,6 @@
 using System;
-using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 
@@ -12,25 +9,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class CharacterPanelTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null && DatManager.PortalDat != null)
-                return true;
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++, dir = Directory.GetParent(dir)?.FullName)
-            {
-                var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")))
-                {
-                    DatManager.Initialize(candidate, true);
-                    return DatManager.LanguageDat != null && DatManager.PortalDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void ComputeXpCost_MatchesRetailSingleTenAndCapClamping()
         {
@@ -54,7 +32,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailCharacterPanel_SwitchesTabsRaisesStatsConfirmsTrainingAndSetsTitle()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true)
@@ -232,7 +210,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void WorldItemDragAndVitaeFlow_MatchRetailBehavior()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true);

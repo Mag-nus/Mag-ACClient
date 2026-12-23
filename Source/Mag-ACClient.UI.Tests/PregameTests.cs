@@ -1,50 +1,11 @@
 using System;
-using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-
-using ACE.DatLoader;
 
 namespace Mag_ACClient.UI.Tests
 {
     [TestClass]
     public class PregameTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            if (DatManager.LanguageDat != null)
-                return true;
-
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++)
-            {
-                var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")) && File.Exists(Path.Combine(candidate, "client_portal.dat")))
-                {
-                    DatManager.Initialize(candidate, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-                dir = Directory.GetParent(dir)?.FullName;
-            }
-
-            var candidates = new[]
-            {
-                @"D:\Programming\Asheron's Call\Dats\EoR",
-                @"D:\Games\Asheron's Call",
-                @"C:\Turbine\Asheron's Call"
-            };
-            foreach (var fallback in candidates)
-            {
-                if (File.Exists(Path.Combine(fallback, "client_local_English.dat")) && File.Exists(Path.Combine(fallback, "client_portal.dat")))
-                {
-                    DatManager.Initialize(fallback, loadCell: false);
-                    return DatManager.LanguageDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void FormatDeleteCountdown_FormatsHoursMinutesAndSeconds()
         {
@@ -208,7 +169,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailDataPatch_Animates15FrameMetersAndDrivesRetailStringStates()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var login = new PregameController(PregameScreenMode.Login, loadRetailLayouts: true);
@@ -277,7 +238,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailCharSelect_LoadsRetailDialogsAndButtonHoverPressDisabledStates()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var cs = new PregameController(PregameScreenMode.CharacterSelect, loadRetailLayouts: true);
@@ -357,7 +318,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailCharGen_BottomButtonsAndTopTabsAreClickableThroughPagesHost()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var model = CharGenModel.FromDats();
@@ -424,7 +385,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void RetailCharGen_AllHeritagesProfessionsAndTownsMatchRetailArtAndUnescapedDescriptions()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var model = CharGenModel.FromDats();

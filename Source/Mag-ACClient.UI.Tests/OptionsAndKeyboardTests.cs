@@ -1,9 +1,7 @@
 using System;
 using System.IO;
-using System.Text;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using ACE.DatLoader;
 using ACE.Entity.Enum;
 using Mag_ACClient.UI;
 
@@ -12,25 +10,6 @@ namespace Mag_ACClient.UI.Tests
     [TestClass]
     public class OptionsAndKeyboardTests
     {
-        private static bool TryLoadRetailDats()
-        {
-            if (DatManager.LanguageDat != null && DatManager.PortalDat != null)
-                return true;
-
-            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++, dir = Directory.GetParent(dir)?.FullName)
-            {
-                var candidate = Path.Combine(dir, "Dats");
-                if (File.Exists(Path.Combine(candidate, "client_local_English.dat")))
-                {
-                    DatManager.Initialize(candidate, true);
-                    return DatManager.LanguageDat != null && DatManager.PortalDat != null;
-                }
-            }
-            return false;
-        }
-
         [TestMethod]
         public void ClientPreferencesStore_RoundTripsSoundCameraRenderChatAndKeymap()
         {
@@ -111,7 +90,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_OptionsTabsAndKeyboardModal_BindAndSaveCleanly()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -314,23 +293,8 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_ResolveChatFontDid_ResolvesAll25RetailCombinationsOnEoRDats()
         {
-            string datsDir = null;
-            var dir = AppContext.BaseDirectory;
-            for (var i = 0; i < 8 && dir != null; i++)
-            {
-                var candidate = System.IO.Path.Combine(dir, "Dats");
-                if (System.IO.File.Exists(System.IO.Path.Combine(candidate, "client_portal.dat")))
-                {
-                    datsDir = candidate;
-                    break;
-                }
-                dir = System.IO.Directory.GetParent(dir)?.FullName;
-            }
-            if (datsDir == null)
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("EoR Dats folder not found.");
-
-            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
-            ACE.DatLoader.DatManager.Initialize(datsDir, loadCell: false);
 
             string[] faces = { "Arial", "CourierNew", "PalatinoLinotype", "Tahoma", "TimesNewRoman" };
             var distinct = new System.Collections.Generic.HashSet<uint>();
@@ -348,7 +312,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_ConfigResolutionChange_Shows15SecondRevertConfirmation()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
@@ -431,7 +395,7 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void HudController_KeyboardModal_SaveAsAndLoadKeymapTextPrompts_RoundTrip()
         {
-            if (!TryLoadRetailDats())
+            if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-keymap-prompt-" + Guid.NewGuid().ToString("N"));
