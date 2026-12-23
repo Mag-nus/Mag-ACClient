@@ -1185,6 +1185,7 @@ namespace Mag_ACClient.UI
         private int spellbookScrollOffset;
         private int componentScrollOffset;
         private int spellbarScrollOffset;
+        private HudEndowmentInfo? currentEndowment;
         private int buffsScrollOffset;
         private int debuffsScrollOffset;
         private uint selectedBuffSpellId;
@@ -1365,7 +1366,15 @@ namespace Mag_ACClient.UI
         }
         public bool SelectedSpellRequiresTarget { get; set; }
         public bool IsSelectedSpellTargetCompatible { get; set; } = true;
-        public HudEndowmentInfo? CurrentEndowment { get; set; }
+        public HudEndowmentInfo? CurrentEndowment
+        {
+            get => currentEndowment;
+            set
+            {
+                currentEndowment = value;
+                ReconcileSpellbarSelection();
+            }
+        }
         public bool ShowSpellDurations { get; set; } = true;
         public bool MiniGameActive { get; set; }
         public double SecondsSinceLastServerPacket { get; set; }
@@ -3903,10 +3912,6 @@ namespace Mag_ACClient.UI
             foreach (var (slot, fallbackRect, spellId, _) in visibleSpellbarSlots)
                 if (HitSlotOrRect(slot, fallbackRect, x, y, out _) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
                     return $"{sb.Name}\nDouble-click to cast this spell";
-
-            foreach (var (rect, spellId) in visibleSpellbookRows)
-                if (rect.Contains(x, y) && spellbookById.TryGetValue(spellId & 0xFFFFu, out var sb))
-                    return sb.ManaCost > 0 ? $"{sb.Name} (L{sb.Level}, {sb.ManaCost} Mana)" : $"{sb.Name} (L{sb.Level})";
 
             foreach (var (rect, spellId, isBeneficial) in visibleEffectRows)
                 if (rect.Contains(x, y))

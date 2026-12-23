@@ -190,9 +190,14 @@ namespace Mag_ACClient.UI.Tests
 
             // Select slot 2 on tab 0, switch to tab 1, switch back to tab 0 -> tab 0 remembers spell 2.
             hud.SelectSpellBarTab(0);
+            Assert.AreEqual(0u, hud.SelectedSpellBarSpellId);
+            hud.StepSpellBarSelection(1);
+            Assert.AreEqual(1u, hud.SelectedSpellBarSpellId);
             hud.StepSpellBarSelection(1);
             Assert.AreEqual(2u, hud.SelectedSpellBarSpellId);
             hud.SelectSpellBarTab(1);
+            Assert.AreEqual(0u, hud.SelectedSpellBarSpellId);
+            hud.StepSpellBarSelection(1);
             Assert.AreEqual(3u, hud.SelectedSpellBarSpellId);
             hud.SelectSpellBarTab(0);
             Assert.AreEqual(2u, hud.SelectedSpellBarSpellId);

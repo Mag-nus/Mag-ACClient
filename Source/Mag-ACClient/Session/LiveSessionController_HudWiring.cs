@@ -272,7 +272,10 @@ namespace Mag_ACClient
                 {
                     if (client == null || client.Session.State != ClientSessionState.InWorld || barIndex < 0 || barIndex >= CharacterState.SpellBarCount)
                         return;
-                    var pos = insertIndex >= 0 ? (uint)insertIndex : (uint)client.Character.GetSpellBar(barIndex).Length;
+                    // retail: SpellCastSubMenu::AddFavorite sends an appended spell's position as the count that includes it.
+                    var pos = insertIndex >= 0
+                        ? (uint)insertIndex
+                        : (uint)(client.Character.GetSpellBar(barIndex).Length + (client.Character.HasSpellOnBar((uint)barIndex, spellId) ? 0 : 1));
                     client.AddSpellFavorite(spellId, pos, (uint)barIndex);
                     inventorySyncDirty = true;
                 },

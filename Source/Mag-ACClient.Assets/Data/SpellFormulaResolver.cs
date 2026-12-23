@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 using ACE.DatLoader.Entity;
 using ACE.DatLoader.FileTypes;
@@ -118,7 +119,6 @@ namespace Mag_ACClient.Assets
             5u => 5u,
             6u => 6u,
             0x6Eu => 7u,
-            0x6Fu => 7u,
             0x70u => 8u,
             0xC0u => 9u,
             0xC1u => 10u,
@@ -147,14 +147,14 @@ namespace Mag_ACClient.Assets
             MagicSchool.LifeMagic => 15270u,
             MagicSchool.ItemEnchantment => 15269u,
             MagicSchool.CreatureEnchantment => 15268u,
-            MagicSchool.VoidMagic => 43129u,
+            MagicSchool.VoidMagic => 43173u,
             _ => 0u
         };
 
         /// <summary>
         /// Retail ClientMagicSystem::ObjectCompatibleWithSpellTargetType (0x00567230):
         /// returns null when compatible, or the retail error message when incompatible.
-        /// Allows redirectable item-enchantment spells (0x8107) on players and attackable creatures.
+        /// A redirectable target mask (0x8107) takes any type, and may be cast on oneself.
         /// </summary>
         public static string CheckTargetCompatibility(
             ItemType spellTargetType,
@@ -162,25 +162,23 @@ namespace Mag_ACClient.Assets
             ObjectDescriptionFlag objFlags,
             bool isSelf,
             uint stackSize,
-            string targetName)
+            string targetName,
+            uint? petOwnerId = null)
         {
             if (spellTargetType == ItemType.None)
                 return null;
 
             if ((spellTargetType & RedirectableItemTarget) == 0 && isSelf)
-                return "You cannot cast that spell on yourself.";
+                return "You cannot cast this spell upon yourself";
 
             if (stackSize >= 2)
-                return "You cannot cast a spell on a stack of items.";
+                return "Cannot cast spell on a stack of items.";
 
-            var isPlayer = isSelf || objFlags.HasFlag(ObjectDescriptionFlag.Player);
-            var isAttackableCreature = (objType & ItemType.Creature) != 0 && objFlags.HasFlag(ObjectDescriptionFlag.Attackable);
-            var typeMismatch = (spellTargetType & objType) == 0
-                && !((spellTargetType & RedirectableItemTarget) != 0 && (isPlayer || isAttackableCreature));
-            var nonAttackableNpc = (objType & ItemType.Creature) != 0 && !isPlayer && !objFlags.HasFlag(ObjectDescriptionFlag.Attackable);
+            var typeMismatch = (spellTargetType & objType) == 0 && (spellTargetType & RedirectableItemTarget) == 0;
+            var unattackable = !objFlags.HasFlag(ObjectDescriptionFlag.Player) && !objFlags.HasFlag(ObjectDescriptionFlag.Attackable);
 
-            if (typeMismatch || nonAttackableNpc)
-                return $"That spell cannot be cast on {targetName}.";
+            if (typeMismatch || unattackable || (petOwnerId ?? 0) != 0)
+                return $"This spell cannot be cast on {targetName}";
 
             return null;
         }
@@ -194,46 +192,22 @@ namespace Mag_ACClient.Assets
         }
 
         /// <summary>
-        /// Retail client spell level (1..8) from the first scarab component of the spell's formula, falling back to spell power bands.
+        /// Retail client spell level (1..8) from the scarab that leads the spell's formula, or 0 without one.
         /// </summary>
         public static uint GetSpellLevel(SpellBase spell)
         {
-            if (spell == null)
-                return 1;
-
-            if (spell.Formula != null && spell.Formula.Count > 0)
+            return spell?.Formula?.FirstOrDefault() switch
             {
-                var scarabLevel = spell.Formula[0] switch
-                {
-                    1u => 1u,
-                    2u => 2u,
-                    3u => 3u,
-                    4u => 4u,
-                    5u => 5u,
-                    6u or 110u => 6u,
-                    112u or 192u => 7u,
-                    193u => 8u,
-                    _ => 0u
-                };
-                if (scarabLevel != 0)
-                    return scarabLevel;
-            }
-
-            if (spell.Power >= 350)
-                return 8;
-            if (spell.Power >= 300)
-                return 7;
-            if (spell.Power >= 250)
-                return 6;
-            if (spell.Power >= 200)
-                return 5;
-            if (spell.Power >= 150)
-                return 4;
-            if (spell.Power >= 100)
-                return 3;
-            if (spell.Power >= 50)
-                return 2;
-            return 1;
+                1u => 1u,
+                2u => 2u,
+                3u => 3u,
+                4u => 4u,
+                5u => 5u,
+                6u or 110u => 6u,
+                112u or 192u => 7u,
+                193u => 8u,
+                _ => 0u
+            };
         }
 
         /// <summary>

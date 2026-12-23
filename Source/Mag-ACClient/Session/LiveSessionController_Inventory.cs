@@ -133,10 +133,26 @@ namespace Mag_ACClient
                 hud.SetSpellbookEntries(spells);
             }
 
+            RemoveUnknownFavorites(spellIds);
+
             hud.SpellbookFilterMask = client.Character.SpellbookFilters;
             hud.SetSpellBars(client.Character.GetSpellBars());
             SyncSpellComponentsAndEndowment(playerId, spellTable);
             ProcessPendingSplitStagings(playerId);
+        }
+
+        // retail: SpellCastSubMenu::UpdateFromPlayerModule takes off a bar what the character doesn't know.
+        private void RemoveUnknownFavorites(uint[] knownSpells)
+        {
+            if (knownSpells.Length == 0 || client.Session.State != ClientSessionState.InWorld)
+                return;
+
+            var known = new HashSet<uint>(knownSpells.Select(id => id & 0xFFFFu));
+            var bars = client.Character.GetSpellBars();
+            for (var bar = 0; bar < bars.Length; bar++)
+                foreach (var spellId in bars[bar])
+                    if (!known.Contains(spellId & 0xFFFFu))
+                        client.RemoveSpellFavorite(spellId, (uint)bar);
         }
 
         private void RequestSplitAndStage(KnownObject known, int splitAmount, PendingSplitTarget target)
@@ -326,10 +342,19 @@ namespace Mag_ACClient
             long totalCost = 0;
             foreach (var (wcid, desired) in client.Character.GetDesiredComponents())
             {
+                // retail: gmVendorUI::FillComponentList checks the price before each further component, and takes the last entry back off.
+                if (maxToSpend != 0 && totalCost >= maxToSpend)
+                {
+                    if (vendor.BuyBasket.Count > 0)
+                        vendor.BuyBasket.RemoveAt(vendor.BuyBasket.Count - 1);
+                    EnqueueFeedback("Buying aborted; max price reached.", isError: false, notice: false, chat: true);
+                    break;
+                }
+
                 var stock = vendor.StockItems.Find(s => s.WeenieClassId == wcid);
                 var name = stock?.Name ?? ComponentName(wcid);
                 var need = (int)desired - (hud.SpellComponents.FirstOrDefault(c => c.WeenieClassId == wcid)?.OwnedCount ?? 0);
-                if (need <= 0 || (category is uint wanted && ClassifyComponentCategory(wcid, name) != wanted))
+                if (need <= 0 || (category is uint wanted && ClassifyComponentCategory(wcid) != wanted))
                     continue;
 
                 if (stock == null)
@@ -350,12 +375,6 @@ namespace Mag_ACClient
                     continue;
 
                 totalCost += VendorState.ComputeVendorSellPrice(vendor.SellRate, stock.UnitValue, need, stock.IsTradeNote);
-                if (maxToSpend != 0 && totalCost >= maxToSpend)
-                {
-                    vendor.BuyBasket.RemoveAll(b => b.ObjectId == stock.ObjectId);
-                    EnqueueFeedback("Buying aborted; max price reached.", isError: false, notice: false, chat: true);
-                    break;
-                }
             }
 
             if (missing.Count > 0)

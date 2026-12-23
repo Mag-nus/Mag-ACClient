@@ -130,9 +130,6 @@ namespace Mag_ACClient.Core
             return await SendAsync(new GameActionUseWithTarget(objectId, targetId), cancellationToken).ConfigureAwait(false);
         }
 
-        // retail: ClientMagicSystem cast timeout clears busy state if Item_UseDone never arrives (13 s).
-        private static readonly TimeSpan CastTimeout = TimeSpan.FromSeconds(13.0);
-
         public bool IsBusy
         {
             get
@@ -144,59 +141,29 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Casts an untargeted spell (0x0048) and waits for <see cref="GameEventUseDone"/> on the shared retail busy queue.
-        /// retail: ClientMagicSystem::CastUntargetedSpell
+        /// Sent even while busy, attacking or casting: the server refuses or queues it.
+        /// retail: ClientMagicSystem::CastSpell
         /// </summary>
         public async Task<UseResult> CastUntargetedSpellAsync(uint spellId, CancellationToken cancellationToken = default)
         {
             if (spellId == 0)
                 return UseResult.Declined("No spell selected.");
-            // Retail ClientMagicSystem::CastSpell rejects concurrent casts immediately when busy.
-            if (IsBusy)
-                return UseResult.Declined("You are too busy to cast a spell.");
 
-            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
-            if (inventory.IsRequestPending)
-                return UseResult.Declined("You can only move or use one item at a time");
-            if (combat.IsAttackInProgress)
-                return UseResult.Declined("You cannot cast a spell while attacking");
-
-            return await SendWithCastTimeoutAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken).ConfigureAwait(false);
+            return await SendAsync(new GameActionCastUntargetedSpell(spellId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
         /// Casts a targeted spell (0x004A) on <paramref name="targetId"/> and waits for <see cref="GameEventUseDone"/> on the shared retail busy queue.
-        /// retail: ClientMagicSystem::CastTargetedSpell
+        /// retail: ClientMagicSystem::FreeHandsAndCastSpell
         /// </summary>
         public async Task<UseResult> CastTargetedSpellAsync(uint targetId, uint spellId, CancellationToken cancellationToken = default)
         {
             if (spellId == 0)
                 return UseResult.Declined("No spell selected.");
             if (targetId == 0)
-                return UseResult.Declined("You must select a target for that spell.");
-            if (IsBusy)
-                return UseResult.Declined("You are too busy to cast a spell.");
+                return UseResult.Declined("You must select a suitable target before casting this spell");
 
-            await WaitForTurnAsync(cancellationToken).ConfigureAwait(false);
-            if (inventory.IsRequestPending)
-                return UseResult.Declined("You can only move or use one item at a time");
-            if (combat.IsAttackInProgress)
-                return UseResult.Declined("You cannot cast a spell while attacking");
-
-            return await SendWithCastTimeoutAsync(new GameActionCastTargetedSpell(targetId, spellId), cancellationToken).ConfigureAwait(false);
-        }
-
-        private async Task<UseResult> SendWithCastTimeoutAsync<T>(T action, CancellationToken cancellationToken) where T : IGameAction<T>
-        {
-            using var timerCts = new CancellationTokenSource(CastTimeout, timeProvider);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timerCts.Token);
-            try
-            {
-                return await SendAsync(action, linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                return new UseResult(false, WeenieError.None, "Spell cast timed out.");
-            }
+            return await SendAsync(new GameActionCastTargetedSpell(targetId, spellId), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>

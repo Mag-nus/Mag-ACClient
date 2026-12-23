@@ -44,6 +44,51 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
+        public void SpellBarDragTakesTheSpellOffAtOnceAndAWieldedCasterIsSelected()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("EoR DAT files not available.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 },
+                new SpellbookEntry { SpellId = 1002, Name = "Flame Bolt II", School = MagicSchool.WarMagic, Level = 2 },
+                new SpellbookEntry { SpellId = 1003, Name = "Flame Bolt III", School = MagicSchool.WarMagic, Level = 3 }
+            });
+            var bars = new uint[8][];
+            bars[0] = new uint[] { 1001, 1002, 1003 };
+            hud.SetSpellBars(bars);
+
+            hud.CurrentEndowment = new HudEndowmentInfo(0x80000100u, "Silver Wand", 1002u, "Flame Bolt II", 0x0600137Bu, new ItemIconSpec(0x06001111u), ItemType.None, true);
+            Assert.IsTrue(hud.EndowmentSelected);
+            hud.CurrentEndowment = null;
+            Assert.IsFalse(hud.EndowmentSelected);
+
+            var drawList = new UiDrawList();
+            hud.CurrentCombatMode = CombatMode.Magic;
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            var removed = 0u;
+            hud.SpellRemovedFromBar = (id, _) => removed = id;
+            var added = (Id: 0u, Index: -2);
+            hud.SpellAddedToBar = (id, _, index) => added = (id, index);
+            var slots = hud.FindElement(0x100000B6u).Children;
+            var from = slots[0].Bounds;
+            var to = slots[1].Bounds;
+
+            hud.HandleMouseDown(from.X + from.Width / 2, from.Y + from.Height / 2);
+            hud.HandleMouseMove(to.X + to.Width / 2, to.Y + to.Height / 2);
+            Assert.AreEqual(1001u, removed);
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(slots[0].FindById(UiElement.ItemSlotGhostId)?.Visible ?? false);
+
+            hud.HandleMouseUp();
+            Assert.AreEqual((1001u, 1), added);
+            Assert.AreEqual(1001u, hud.SelectedSpellBarSpellId);
+        }
+
+        [TestMethod]
         public void RetailHud_SpellbookSpellbarIndicatorsAndEffects_WorkEndToEnd()
         {
             if (!RetailDats.TryLoad())
@@ -70,6 +115,8 @@ namespace Mag_ACClient.UI.Tests
 
             var drawList = new UiDrawList();
             hud.CurrentCombatMode = CombatMode.Magic;
+            Assert.AreEqual(0u, hud.SelectedSpellBarSpellId);
+            hud.StepSpellBarSelection(1);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
 
             // Magic mode shows <COMB> -> 0x10000061 (SpellcastingPanel) and hides CombatWindow (0x1000005C).
@@ -88,9 +135,11 @@ namespace Mag_ACClient.UI.Tests
             hud.CastSelectedSpell();
             Assert.AreEqual(1002u, castSpell);
 
-            // Step tab wraps 0 -> 7 (0x100005C2 / 0x100005C3) and selects tab 7's spell.
+            // Step tab wraps 0 -> 7 (0x100005C2 / 0x100005C3), where nothing is selected yet.
             hud.StepSpellBarTab(-1);
             Assert.AreEqual(7, hud.ActiveSpellBarIndex);
+            Assert.AreEqual(0u, hud.SelectedSpellBarSpellId);
+            hud.StepSpellBarSelection(1);
             Assert.AreEqual(1003u, hud.SelectedSpellBarSpellId);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(hud.FindElement(0x100005C3u).Visible);
@@ -155,7 +204,7 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void SpellbookAutoSelectsNewlyLearnedSpellAndComponentKeepBoxClamps0To5000()
+        public void SpellbookAutoSelectsNewlyLearnedSpellAndComponentKeepBoxRejectsBeyond5000()
         {
             var hud = new HudController(loadRetailLayouts: false);
             hud.SetSpellbookEntries(new[]
@@ -189,6 +238,12 @@ namespace Mag_ACClient.UI.Tests
                 hud.HandleChar(c);
             hud.HandleChatKey(ChatEditKey.Enter);
             Assert.IsFalse(hud.ComponentKeepFocused);
+            Assert.AreEqual(0u, changedWcid);
+
+            hud.FocusComponentKeepEntry(784, 25);
+            foreach (var c in "5000")
+                hud.HandleChar(c);
+            hud.HandleChatKey(ChatEditKey.Enter);
             Assert.AreEqual(784u, changedWcid);
             Assert.AreEqual(5000u, changedDesired);
         }

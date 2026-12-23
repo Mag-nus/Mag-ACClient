@@ -48,7 +48,10 @@ namespace Mag_ACClient.UI
             var wcid = componentKeepFocusedWcid;
             componentKeepFocusedWcid = 0;
             componentKeepReplaceOnType = false;
-            var parsed = int.TryParse(componentKeepEditText, out var val) ? Math.Clamp(val, 0, 5000) : 0;
+            var parsed = int.TryParse(componentKeepEditText, out var val) ? val : 0;
+            // retail: gmSpellComponentUI puts the old number back and sends nothing for one outside 0..5000.
+            if (parsed < 0 || parsed > 5000)
+                return;
             UpdateLocalComponentDesired(wcid, parsed);
             DesiredComponentLevelChanged?.Invoke(wcid, (uint)parsed);
         }
@@ -326,7 +329,7 @@ namespace Mag_ACClient.UI
 
                     ChatFocused = false;
                     var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
-                    var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: true, ActiveSpellBarIndex, slotIdx);
+                    var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: true, ActiveSpellBarIndex);
                     pendingSpellDrag = new PendingSpellDrag(payload, x, y);
                     return true;
                 }
@@ -344,7 +347,7 @@ namespace Mag_ACClient.UI
 
                         ChatFocused = false;
                         var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
-                        var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: false, -1, -1);
+                        var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: false, -1);
                         pendingSpellDrag = new PendingSpellDrag(payload, x, y);
                         return true;
                     }
@@ -377,6 +380,17 @@ namespace Mag_ACClient.UI
                             selectedBuffSpellId = selectedBuffSpellId == spellId ? 0u : spellId;
                         else
                             selectedDebuffSpellId = selectedDebuffSpellId == spellId ? 0u : spellId;
+                        return true;
+                    }
+
+                    // retail: a click on the list's empty space deselects.
+                    var effectsList = ActiveTab == HudPanelTab.Buffs ? buffsListEl : debuffsListEl;
+                    if (effectsList != null && effectsList.Bounds.Contains(x, y))
+                    {
+                        if (ActiveTab == HudPanelTab.Buffs)
+                            selectedBuffSpellId = 0;
+                        else
+                            selectedDebuffSpellId = 0;
                         return true;
                     }
                 }
@@ -1066,7 +1080,13 @@ namespace Mag_ACClient.UI
                 var dx = x - pendingSpellDrag.Value.StartX;
                 var dy = y - pendingSpellDrag.Value.StartY;
                 if (dx * dx + dy * dy >= 16)
-                    activeSpellDrag = pendingSpellDrag.Value.Payload;
+                {
+                    var payload = pendingSpellDrag.Value.Payload;
+                    activeSpellDrag = payload;
+                    // retail: gmSpellcastingUI::RecvNotice_ItemListBeginDrag
+                    if (payload.FromSpellbar)
+                        RemoveSpellFromBar(payload.SpellId, payload.SourceBarIndex);
+                }
             }
 
             if (activeSpellDrag.HasValue)

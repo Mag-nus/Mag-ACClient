@@ -589,7 +589,7 @@ namespace Mag_ACClient.Core
                 if (winners.TryGetValue(ench.SpellCategory, out var prev))
                 {
                     if (ench.PowerLevel > prev.Ench.PowerLevel
-                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart > prev.RebasedStart))
+                        || (ench.PowerLevel == prev.Ench.PowerLevel && rebasedStart >= prev.RebasedStart))
                         winners[ench.SpellCategory] = (ench, rebasedStart);
                 }
                 else
@@ -667,24 +667,6 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Retail CEnchantmentRegistry::EnchantInt (0x573430).
-        /// </summary>
-        public int EnchantInt(PropertyInt property, int baseValue)
-        {
-            var (mult, add) = GetDueledModifiers(EnchantmentTypeFlags.Int, (uint)property);
-            return (int)Math.Floor(baseValue * mult + add + 0.5);
-        }
-
-        /// <summary>
-        /// Retail CEnchantmentRegistry::EnchantFloat (0x573570).
-        /// </summary>
-        public double EnchantFloat(PropertyFloat property, double baseValue)
-        {
-            var (mult, add) = GetDueledModifiers(EnchantmentTypeFlags.Float, (uint)property);
-            return baseValue * mult + add;
-        }
-
-        /// <summary>
         /// Retail CEnchantmentRegistry::IsEnchanted (0x5726D0).
         /// </summary>
         public bool IsEnchanted(uint spellId)
@@ -696,6 +678,9 @@ namespace Mag_ACClient.Core
                     if (e.SpellId == baseId)
                         return true;
                 foreach (var e in additive)
+                    if (e.SpellId == baseId)
+                        return true;
+                foreach (var e in cooldowns)
                     if (e.SpellId == baseId)
                         return true;
                 return vitae is Enchantment v && v.SpellId == baseId;

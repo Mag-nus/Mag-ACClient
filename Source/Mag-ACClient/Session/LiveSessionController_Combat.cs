@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading.Tasks;
 
 using ACE.DatLoader;
@@ -64,7 +65,7 @@ namespace Mag_ACClient
                 {
                     WeenieClassId = wcid,
                     Name = info.Name,
-                    Category = ClassifyComponentCategory(wcid, info.Name),
+                    Category = ClassifyComponentCategory(wcid),
                     Icon = info.Icon,
                     OwnedCount = info.Count,
                     DesiredCount = (int)desired.GetValueOrDefault(wcid),
@@ -139,7 +140,10 @@ namespace Mag_ACClient
 
                 double? remaining = ench.Duration < 0.0
                     ? null
-                    : Math.Max(0.0, (receivedAt + ench.StartTime + ench.Duration) - nowElapsed);
+                    : (receivedAt + ench.StartTime + ench.Duration) - nowElapsed;
+                // retail: the time is left blank once it has run out.
+                if (remaining <= 0.0)
+                    remaining = null;
                 active.Add(new HudEnchantmentEntry
                 {
                     SpellId = ench.SpellId,
@@ -151,34 +155,15 @@ namespace Mag_ACClient
                     IsBeneficial = (sb.Bitfield & SpellFormulaResolver.SpellFlagBeneficial) != 0
                 });
             }
-            hud.SetActiveEnchantments(active);
+            hud.SetActiveEnchantments(active, client.Character.IsEnchanted);
         }
 
-        private static uint ClassifyComponentCategory(uint wcid, string name)
+        // retail: ComponentTracker::DetermineComponentCategory, 8 is no category.
+        private static uint ClassifyComponentCategory(uint wcid)
         {
+            var scid = SpellFormulaResolver.WcidToScid(wcid);
             var table = DatManager.PortalDat?.SpellComponentsTable;
-            if (table != null)
-            {
-                var scid = SpellFormulaResolver.WcidToScid(wcid);
-                if (scid != 0 && table.SpellComponents.TryGetValue(scid, out var byScid))
-                    return byScid.Category < 7 ? byScid.Category : 3u;
-                if (!string.IsNullOrEmpty(name))
-                    foreach (var comp in table.SpellComponents.Values)
-                        if (string.Equals(comp.Name, name, StringComparison.OrdinalIgnoreCase))
-                            return comp.Category < 7 ? comp.Category : 3u;
-            }
-
-            if (string.IsNullOrEmpty(name))
-                return 3;
-            if (name.Contains("Scarab", StringComparison.OrdinalIgnoreCase))
-                return 0;
-            if (name.Contains("Taper", StringComparison.OrdinalIgnoreCase))
-                return 5;
-            if (name.Contains("Talisman", StringComparison.OrdinalIgnoreCase))
-                return 4;
-            if (name.Contains("Pea", StringComparison.OrdinalIgnoreCase))
-                return 6;
-            return 3;
+            return scid != 0 && table != null && table.SpellComponents.TryGetValue(scid, out var component) ? component.Category : 8u;
         }
 
         private void OnCombatModeChanged(CombatMode mode)
@@ -323,14 +308,10 @@ namespace Mag_ACClient
             if (focusWcid == 0)
                 return false;
 
-            var playerId = client.Objects.PlayerId;
-            foreach (var item in client.Objects.GetContainerItems(playerId))
-                if (item.Weenie.ClassId == focusWcid)
+            // retail: ACCWeenieObject::MagicPackIsOwned, a focus takes one of the player's pack slots.
+            foreach (var pack in client.Objects.GetSubContainers(client.Objects.PlayerId))
+                if (pack.Weenie.ClassId == focusWcid)
                     return true;
-            foreach (var pack in client.Objects.GetSubContainers(playerId))
-                foreach (var item in client.Objects.GetContainerItems(pack.Id))
-                    if (item.Weenie.ClassId == focusWcid)
-                        return true;
             return false;
         }
 
@@ -373,7 +354,8 @@ namespace Mag_ACClient
                     endowTarget.Weenie.ObjectFlags,
                     endowTarget.Id == client.Objects.PlayerId,
                     endowTarget.StackSize,
-                    endowTarget.Name ?? string.Empty) == null;
+                    endowTarget.Name ?? string.Empty,
+                    endowTarget.Weenie.PetOwnerId) == null;
                 return;
             }
             else if (hud.SelectedSpellBarSpellId != 0
@@ -399,7 +381,8 @@ namespace Mag_ACClient
                 target.Weenie.ObjectFlags,
                 target.Id == client.Objects.PlayerId,
                 target.StackSize,
-                target.Name ?? string.Empty) == null;
+                target.Name ?? string.Empty,
+                target.Weenie.PetOwnerId) == null;
         }
 
         private void RequestCastSpell(uint spellId)
@@ -418,7 +401,7 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (!HasRequiredSpellComponents(spellTable, baseSpellId, sb))
+            if ((client.Character.GetBool(PropertyBool.SpellComponentsRequired) ?? true) && !HasRequiredSpellComponents(spellTable, baseSpellId, sb))
             {
                 hud?.AddChatMessage("You do not have all of this spell's components", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return;
@@ -442,11 +425,14 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (selectedTargetId == 0 || !client.Objects.TryGet(selectedTargetId, out var target))
+            if (selectedTargetId == 0)
             {
-                EnqueueFeedback("You must select a target for that spell.");
+                EnqueueFeedback("You must select a suitable target before casting this spell");
                 return;
             }
+
+            if (!client.Objects.TryGet(selectedTargetId, out var target))
+                return;
 
             var compatError = SpellFormulaResolver.CheckTargetCompatibility(
                 targetType,
@@ -454,12 +440,15 @@ namespace Mag_ACClient
                 target.Weenie.ObjectFlags,
                 target.Id == client.Objects.PlayerId,
                 target.StackSize,
-                target.Name ?? string.Empty);
+                target.Name ?? string.Empty,
+                target.Weenie.PetOwnerId);
             if (compatError != null)
             {
                 EnqueueFeedback(compatError);
                 return;
             }
+
+            EnqueueFeedback($"Casting {sb.Name}", isError: false);
 
             client.Motion.MaybeStopCompletely();
             WatchUseTask(client.ItemUse.CastTargetedSpellAsync(selectedTargetId, baseSpellId, shutdownCts.Token));
@@ -490,10 +479,12 @@ namespace Mag_ACClient
             if (phase != Phase.InWorld || inPortalSpace || client == null || hud?.CurrentEndowment is not HudEndowmentInfo endow)
                 return;
 
-            if (EndowmentRequiresTarget(endow) && selectedTargetId != 0)
+            if (!EndowmentRequiresTarget(endow))
+                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, shutdownCts.Token));
+            else if (selectedTargetId != 0)
                 WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, selectedTargetId, shutdownCts.Token));
             else
-                WatchUseTask(client.ItemUse.UseAsync(endow.ItemObjectId, shutdownCts.Token));
+                EnqueueFeedback($"Select your target before using the {endow.ItemName}");
         }
 
         private void ExamineSpell(uint spellId)
@@ -520,8 +511,14 @@ namespace Mag_ACClient
                 MagicSchool.VoidMagic => Skill.VoidMagic,
                 _ => Skill.None
             };
-            var casterSkill = schoolSkill != Skill.None && client != null ? ComputeEffectiveSkill(client.Character, schoolSkill, 0) : 0u;
-            var rangeMeters = sb.BaseRangeConstant > 0 ? Math.Min(75.0, sb.BaseRangeConstant + sb.BaseRangeMod * casterSkill) : 0.0;
+            // retail: SpellExamineUI::DetermineSpellRange takes the best magic skill for a spell of no school.
+            var casterSkill = 0u;
+            if (client != null)
+                foreach (var skill in schoolSkill != Skill.None
+                    ? new[] { schoolSkill }
+                    : new[] { Skill.CreatureEnchantment, Skill.ItemEnchantment, Skill.LifeMagic, Skill.WarMagic, Skill.VoidMagic })
+                    casterSkill = Math.Max(casterSkill, ComputeEffectiveSkill(client.Character, skill, 0));
+            var rangeMeters = Math.Min(75.0, sb.BaseRangeConstant + sb.BaseRangeMod * casterSkill);
 
             var data = new AppraisalData
             {
@@ -532,26 +529,23 @@ namespace Mag_ACClient
                 SpellLevel = level,
                 SpellManaCost = sb.BaseMana,
                 SpellManaMod = sb.ManaMod,
-                SpellDurationText = sb.Duration > 0 ? SpellFormulaResolver.FormatEnchantmentDuration(sb.Duration) : string.Empty,
-                SpellRangeText = rangeMeters > 0 ? $"{rangeMeters / 0.9144:0.#} yds" : string.Empty,
+                SpellDurationText = sb.Duration <= 0 ? string.Empty
+                    : sb.Duration >= 60 ? $"{(uint)(sb.Duration / 60)} min."
+                    : $"{(uint)sb.Duration} sec.",
+                SpellRangeText = rangeMeters > 0 ? string.Create(CultureInfo.InvariantCulture, $"{rangeMeters / 0.9144:0.0} yds.") : string.Empty,
                 SpellWords = words,
                 Description = sb.Desc ?? string.Empty
             };
 
             if (compTable != null)
             {
-                var componentsRequired = client?.Character.GetBool(PropertyBool.SpellComponentsRequired) ?? true;
-                var ownedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var c in hud.SpellComponents)
-                    if (c.OwnedCount > 0)
-                        ownedNames.Add(c.Name);
-
                 foreach (var compId in formula)
                 {
                     if (compId == 0 || !compTable.SpellComponents.TryGetValue(compId, out var compBase))
                         continue;
                     var compName = compBase.Name ?? $"Component {compId}";
-                    var missing = componentsRequired && !ownedNames.Contains(compName);
+                    // retail: SpellExamineUI::UpdateComponents marks by class id, whether components are required or not.
+                    var missing = !ownedComponentWcids.Contains(SpellFormulaResolver.ScidToWcid(compId));
                     data.SpellComponents.Add(new SpellComponentRequirement(compName, compBase.Icon, missing));
                 }
             }

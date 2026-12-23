@@ -27,13 +27,12 @@ namespace Mag_ACClient.UI
                             newestSpellId = entry.SpellId;
                     }
 
-            if (newestSpellId != 0)
+            // retail: gmSpellbookUI selects a newly learned spell only when the filters show it.
+            var newestIndex = newestSpellId != 0 ? GetFilteredSpellbookEntries().FindIndex(s => s.SpellId == newestSpellId) : -1;
+            if (newestIndex >= 0)
             {
                 SelectedSpellbookSpellId = newestSpellId;
-                var filtered = GetFilteredSpellbookEntries();
-                var idx = filtered.FindIndex(s => (s.SpellId & 0xFFFFu) == (newestSpellId & 0xFFFFu));
-                if (idx >= 0)
-                    spellbookScrollOffset = idx;
+                spellbookScrollOffset = newestIndex;
             }
             else if (SelectedSpellbookSpellId != 0 && !spellbookById.ContainsKey(SelectedSpellbookSpellId & 0xFFFFu))
                 SelectedSpellbookSpellId = 0;
@@ -65,7 +64,8 @@ namespace Mag_ACClient.UI
             componentScrollOffset = Math.Clamp(componentScrollOffset, 0, Math.Max(0, spellComponents.Count));
         }
 
-        public void SetActiveEnchantments(IEnumerable<HudEnchantmentEntry> enchantments)
+        /// <param name="isEnchanted">Whether a spell is still on the character, in effect or not.</param>
+        public void SetActiveEnchantments(IEnumerable<HudEnchantmentEntry> enchantments, Func<uint, bool> isEnchanted = null)
         {
             beneficialEnchantments.Clear();
             harmfulEnchantments.Clear();
@@ -83,9 +83,12 @@ namespace Mag_ACClient.UI
             beneficialEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
             harmfulEnchantments.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
 
-            if (selectedBuffSpellId != 0 && !beneficialEnchantments.Exists(e => e.SpellId == selectedBuffSpellId))
+            // retail: gmEffectsUI keeps the selection while the spell is still on the character, though another now overrides it.
+            if (selectedBuffSpellId != 0 && !beneficialEnchantments.Exists(e => e.SpellId == selectedBuffSpellId)
+                && !(isEnchanted?.Invoke(selectedBuffSpellId) ?? false))
                 selectedBuffSpellId = 0;
-            if (selectedDebuffSpellId != 0 && !harmfulEnchantments.Exists(e => e.SpellId == selectedDebuffSpellId))
+            if (selectedDebuffSpellId != 0 && !harmfulEnchantments.Exists(e => e.SpellId == selectedDebuffSpellId)
+                && !(isEnchanted?.Invoke(selectedDebuffSpellId) ?? false))
                 selectedDebuffSpellId = 0;
         }
 
@@ -97,6 +100,59 @@ namespace Mag_ACClient.UI
             ActiveSpellBarIndex = tabIndex;
             spellbarScrollOffset = 0;
             ReconcileSpellbarSelection();
+            ScrollSpellBarToSelection();
+        }
+
+        // retail: SpellCastSubMenu::SetSelected
+        private void SelectSpellBarSpell(uint spellId)
+        {
+            EndowmentSelected = false;
+            SelectedSpellBarSpellId = spellId;
+            ScrollSpellBarToSelection();
+        }
+
+        private void SelectEndowment()
+        {
+            EndowmentSelected = true;
+            SelectedSpellBarSpellId = 0;
+        }
+
+        private void ScrollSpellBarToSelection()
+        {
+            var index = GetDrawableSpellBar(ActiveSpellBarIndex).FindIndex(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu));
+            if (index < 0)
+                return;
+
+            var visible = spellbarTabLists[ActiveSpellBarIndex]?.Children.Count ?? 0;
+            if (index < spellbarScrollOffset)
+                spellbarScrollOffset = index;
+            else if (visible > 0 && index >= spellbarScrollOffset + visible)
+                spellbarScrollOffset = index - visible + 1;
+        }
+
+        // retail: SpellCastSubMenu::AddFavorite, a spell already on the bar moves, and the added one is selected.
+        private void AddSpellToBar(uint spellId, int barIndex, int insertIndex)
+        {
+            SpellAddedToBar?.Invoke(spellId, barIndex, insertIndex);
+
+            var bar = spellBars[barIndex];
+            bar.RemoveAll(id => (id & 0xFFFFu) == (spellId & 0xFFFFu));
+            bar.Insert(insertIndex < 0 ? bar.Count : Math.Min(insertIndex, bar.Count), spellId);
+            selectedSpellPerTab[barIndex] = spellId;
+            endowmentSelectedPerTab[barIndex] = false;
+            if (barIndex == ActiveSpellBarIndex)
+                ScrollSpellBarToSelection();
+        }
+
+        // retail: SpellCastSubMenu::RemoveSpellFromMenu
+        private void RemoveSpellFromBar(uint spellId, int barIndex)
+        {
+            SpellRemovedFromBar?.Invoke(spellId, barIndex);
+
+            spellBars[barIndex].RemoveAll(id => (id & 0xFFFFu) == (spellId & 0xFFFFu));
+            if ((selectedSpellPerTab[barIndex] & 0xFFFFu) == (spellId & 0xFFFFu))
+                selectedSpellPerTab[barIndex] = 0;
+            ReconcileSpellbarSelection();
         }
 
         public void SelectFirstSpellBarTab() => SelectSpellBarTab(0);
@@ -107,27 +163,18 @@ namespace Mag_ACClient.UI
         {
             var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
             if (CurrentEndowment.HasValue)
-            {
-                EndowmentSelected = true;
-                return;
-            }
-            EndowmentSelected = false;
-            SelectedSpellBarSpellId = drawable.Count > 0 ? drawable[0] : 0u;
-            spellbarScrollOffset = 0;
+                SelectEndowment();
+            else
+                SelectSpellBarSpell(drawable.Count > 0 ? drawable[0] : 0u);
         }
 
         public void SelectLastSpellBarSelection()
         {
             var drawable = GetDrawableSpellBar(ActiveSpellBarIndex);
             if (drawable.Count > 0)
-            {
-                EndowmentSelected = false;
-                SelectedSpellBarSpellId = drawable[drawable.Count - 1];
-            }
+                SelectSpellBarSpell(drawable[drawable.Count - 1]);
             else if (CurrentEndowment.HasValue)
-                EndowmentSelected = true;
-            else
-                SelectedSpellBarSpellId = 0u;
+                SelectEndowment();
         }
 
         public void StepSpellBarTab(int delta)
@@ -144,8 +191,8 @@ namespace Mag_ACClient.UI
             var hasEndow = CurrentEndowment.HasValue;
             if (drawable.Count == 0)
             {
-                EndowmentSelected = hasEndow;
-                SelectedSpellBarSpellId = 0;
+                if (hasEndow)
+                    SelectEndowment();
                 return;
             }
 
@@ -156,21 +203,15 @@ namespace Mag_ACClient.UI
                 : drawable.FindIndex(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu)) is int found && found >= 0
                     ? found + (hasEndow ? 1 : 0)
                     : -1;
+            // With nothing selected both directions go to the first spell.
             var next = cur < 0
-                ? (delta >= 0 ? 0 : total - 1)
+                ? (hasEndow ? 1 : 0)
                 : (cur + delta + total) % total;
 
             if (hasEndow && next == 0)
-            {
-                EndowmentSelected = true;
-                return;
-            }
-
-            EndowmentSelected = false;
-            var spellIdx = next - (hasEndow ? 1 : 0);
-            SelectedSpellBarSpellId = drawable[spellIdx];
-            if (spellIdx < spellbarScrollOffset)
-                spellbarScrollOffset = spellIdx;
+                SelectEndowment();
+            else
+                SelectSpellBarSpell(drawable[next - (hasEndow ? 1 : 0)]);
         }
 
         public void CastSelectedSpell()
@@ -196,8 +237,7 @@ namespace Mag_ACClient.UI
             if (slotIndex < 0 || slotIndex >= drawable.Count)
                 return;
 
-            EndowmentSelected = false;
-            SelectedSpellBarSpellId = drawable[slotIndex];
+            SelectSpellBarSpell(drawable[slotIndex]);
             SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
         }
 
@@ -312,18 +352,12 @@ namespace Mag_ACClient.UI
             if (EndowmentSelected && !CurrentEndowment.HasValue)
                 EndowmentSelected = false;
 
-            if (drawable.Count == 0)
-            {
+            if (SelectedSpellBarSpellId != 0 && !drawable.Exists(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu)))
                 SelectedSpellBarSpellId = 0;
-                if (CurrentEndowment.HasValue)
-                    EndowmentSelected = true;
-                return;
-            }
 
-            if (SelectedSpellBarSpellId != 0 && drawable.Exists(id => (id & 0xFFFFu) == (SelectedSpellBarSpellId & 0xFFFFu)))
-                return;
-
-            SelectedSpellBarSpellId = drawable[0];
+            // retail: gmSpellcastingUI::UpdateEndowmentIcon takes the endowment when no spell is selected.
+            if (SelectedSpellBarSpellId == 0 && CurrentEndowment.HasValue)
+                EndowmentSelected = true;
         }
 
         private void ScrollSpellbook(int delta)
@@ -388,14 +422,12 @@ namespace Mag_ACClient.UI
                     {
                         var spellId = drawable[idx];
                         var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
-                        var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == ActiveSpellBarIndex && activeSpellDrag.Value.SourceSlotIndex == idx;
                         var isSelected = !EndowmentSelected && (SelectedSpellBarSpellId & 0xFFFFu) == (spellId & 0xFFFFu);
                         var tip = entry == null ? null : $"{entry.Name}\nDouble-click to cast this spell";
                         UiElement.SetItemSlotContent(
                             slot,
                             ResolveSpellIcon(spellId, entry?.IconId ?? 0u),
                             selected: isSelected,
-                            ghosted: isDragged,
                             shortcutNumeral: idx < 9 ? idx + 1 : 0,
                             tooltip: tip);
                         visibleSpellbarSlots.Add((slot, default, spellId, idx));
@@ -442,16 +474,16 @@ namespace Mag_ACClient.UI
                 var needsTarget = endow.TargetType != ItemType.None && !endow.IsSelfTargeted;
                 if (!needsTarget)
                 {
-                    castTip = $"USE the {endow.ItemName}";
+                    castTip = $"USE the {caption}";
                     castEnabled = true;
                 }
                 else if (!hasTarget)
-                    castTip = $"You must select a target for {endow.ItemName}";
+                    castTip = $"You must select a target for the {caption}";
                 else if (!IsSelectedSpellTargetCompatible)
-                    castTip = $"You must select an appropriate target for {endow.ItemName}";
+                    castTip = $"You must select an appropriate\ntarget for the {caption}";
                 else
                 {
-                    castTip = $"USE the {endow.ItemName} on {TargetName}";
+                    castTip = $"USE the {caption} on {TargetName}";
                     castEnabled = true;
                 }
             }
@@ -539,9 +571,6 @@ namespace Mag_ACClient.UI
                 var state = beneficialEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (buffsLampEl.HasState(state))
                     buffsLampEl.SetState(state);
-                buffsLampEl.TooltipText = beneficialEnchantments.Count > 0
-                    ? $"Beneficial Enchantments ({beneficialEnchantments.Count})"
-                    : "No Beneficial Enchantments";
             }
 
             if (debuffsLampEl != null)
@@ -549,9 +578,6 @@ namespace Mag_ACClient.UI
                 var state = harmfulEnchantments.Count > 0 ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (debuffsLampEl.HasState(state))
                     debuffsLampEl.SetState(state);
-                debuffsLampEl.TooltipText = harmfulEnchantments.Count > 0
-                    ? $"Harmful Enchantments ({harmfulEnchantments.Count})"
-                    : "No Harmful Enchantments";
             }
 
             if (vitaeLampEl != null)
@@ -560,7 +586,6 @@ namespace Mag_ACClient.UI
                 var state = hasPenalty ? UiElement.StateNormal : UiElement.StateDisabled;
                 if (vitaeLampEl.HasState(state))
                     vitaeLampEl.SetState(state);
-                vitaeLampEl.TooltipText = hasPenalty ? $"Vitae Penalty: {VitaePenaltyPercent}%" : "Vitae: Full Strength";
             }
 
             if (burdenLampEl != null)
@@ -637,8 +662,7 @@ namespace Mag_ACClient.UI
                 var isDouble = hudElapsedSeconds - lastSpellbarClickTime <= 0.45 && lastSpellbarClickSpellId == clicked.SpellId;
                 lastSpellbarClickTime = isDouble ? -10.0 : hudElapsedSeconds;
                 lastSpellbarClickSpellId = clicked.SpellId;
-                EndowmentSelected = false;
-                SelectedSpellBarSpellId = clicked.SpellId;
+                SelectSpellBarSpell(clicked.SpellId);
                 if (isDouble)
                     SpellCastRequested?.Invoke(clicked.SpellId);
                 return;
@@ -650,7 +674,7 @@ namespace Mag_ACClient.UI
             SelectedSpellbookSpellId = clicked.SpellId;
             // Retail SpellbookPanel double-click adds the spell to the active spellbar tab if not already present there.
             if (isBookDouble && !spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == (clicked.SpellId & 0xFFFFu)))
-                SpellAddedToBar?.Invoke(clicked.SpellId, ActiveSpellBarIndex, -1);
+                AddSpellToBar(clicked.SpellId, ActiveSpellBarIndex, -1);
         }
 
         private void ResolveSpellDrop(HudSpellDragPayload payload, int x, int y)
@@ -666,24 +690,16 @@ namespace Mag_ACClient.UI
                 for (var i = 0; i < spellbarTabButtons.Length; i++)
                     if (spellbarTabButtons[i] != null && spellbarTabButtons[i].Visible && spellbarTabButtons[i].Bounds.Contains(x, y))
                     {
-                        if (payload.FromSpellbar && payload.SourceBarIndex == i)
-                            return;
-                        if (payload.FromSpellbar)
-                            SpellRemovedFromBar?.Invoke(payload.SpellId, payload.SourceBarIndex);
-                        if (!spellBars[i].Exists(id => (id & 0xFFFFu) == baseId))
-                            SpellAddedToBar?.Invoke(payload.SpellId, i, -1);
+                        AddSpellToBar(payload.SpellId, i, -1);
                         return;
                     }
 
                 foreach (var (slot, fallbackRect, _, slotIdx) in visibleSpellbarSlots)
-                    if (HitSlotOrRect(slot, fallbackRect, x, y, out var rect))
+                    if (HitSlotOrRect(slot, fallbackRect, x, y, out _))
                     {
-                        if (!payload.FromSpellbar && spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == baseId))
-                            return;
-                        var insertIdx = x >= rect.X + rect.Width / 2 ? slotIdx + 1 : slotIdx;
-                        if (payload.FromSpellbar && payload.SourceBarIndex == ActiveSpellBarIndex && payload.SourceSlotIndex < insertIdx)
-                            insertIdx--;
-                        SpellAddedToBar?.Invoke(payload.SpellId, ActiveSpellBarIndex, Math.Max(0, insertIdx));
+                        var existing = spellBars[ActiveSpellBarIndex].FindIndex(id => (id & 0xFFFFu) == baseId);
+                        var insertIdx = existing >= 0 && existing < slotIdx ? slotIdx - 1 : slotIdx;
+                        AddSpellToBar(payload.SpellId, ActiveSpellBarIndex, insertIdx);
                         return;
                     }
 
@@ -691,15 +707,12 @@ namespace Mag_ACClient.UI
                 if ((activeList != null && activeList.Visible && activeList.Bounds.Contains(x, y))
                     || (spellcastingBackgroundEl != null && spellcastingBackgroundEl.Visible && spellcastingBackgroundEl.Bounds.Contains(x, y)))
                 {
-                    if (!spellBars[ActiveSpellBarIndex].Exists(id => (id & 0xFFFFu) == baseId))
-                        SpellAddedToBar?.Invoke(payload.SpellId, ActiveSpellBarIndex, -1);
+                    AddSpellToBar(payload.SpellId, ActiveSpellBarIndex, -1);
                     return;
                 }
             }
 
-            // 3. Dragging a spell off the spellbar removes it from that bar (retail 0x01E4).
-            if (payload.FromSpellbar && payload.SourceBarIndex >= 0 && payload.SourceBarIndex < spellBars.Length)
-                SpellRemovedFromBar?.Invoke(payload.SpellId, payload.SourceBarIndex);
+            // Anywhere else: a spell dragged off a bar was taken off it when the drag began.
         }
 
         private void UpdateLocalComponentDesired(uint wcid, int desired)
@@ -774,7 +787,7 @@ namespace Mag_ACClient.UI
                 if (catItems.Count == 0)
                     continue;
 
-                catItems.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+                catItems.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
                 flat.Add((true, ComponentCategoryNames[cat], null));
                 foreach (var c in catItems)
                     flat.Add((false, null, c));
@@ -880,10 +893,8 @@ namespace Mag_ACClient.UI
                 var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
                 var dest = new UiRect(x, y, SlotSize, SlotSize);
                 var iconId = ResolveSpellIcon(spellId, entry?.IconId ?? 0u);
-                var isDragged = activeSpellDrag.HasValue && activeSpellDrag.Value.FromSpellbar && activeSpellDrag.Value.SourceBarIndex == tabIndex && activeSpellDrag.Value.SourceSlotIndex == i;
-                var tint = isDragged ? UiColor.White.WithAlpha(0.45f) : UiColor.White;
                 if (iconId != 0)
-                    list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), tint, clip);
+                    list.AddImage(iconId, dest, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
                 else
                     list.AddSolid(dest, new UiColor(48, 42, 74, 220), clip);
 

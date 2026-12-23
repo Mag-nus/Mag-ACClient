@@ -88,7 +88,8 @@ namespace Mag_ACClient
             var scaled = (float)baseMax * (float)mult;
             if (applyVitae && character.Vitae is Enchantment vitae && vitae.StatModValue > 0f && vitae.StatModValue < 1f)
                 scaled *= vitae.StatModValue;
-            return Math.Max(1, RoundHalfUp(scaled + (float)add));
+            // retail: CEnchantmentRegistry::EnchantAttribute2nd never takes a vital of 5 or more below 5.
+            return Math.Max(baseMax >= 5 ? 5 : 1, RoundHalfUp(scaled + (float)add));
         }
 
         private static int GetRawAttribute(CharacterState character, PropertyAttribute attr, int fallback)
@@ -106,7 +107,8 @@ namespace Mag_ACClient
             double value = state.Value.Initial + state.Value.Ranks;
             var (mult, add) = character.GetDueledModifiers(EnchantmentTypeFlags.Attribute, (uint)attr);
             // Retail does not apply Vitae to primary attributes (only skills and vitals).
-            return Math.Max(1, RoundHalfUp(value * mult + add));
+            // retail: CEnchantmentRegistry::EnchantAttribute never takes an attribute of 10 or more below 10.
+            return Math.Max(value >= 10 ? 10 : 1, RoundHalfUp(value * mult + add));
         }
 
         public static uint ComputeEffectiveSkill(CharacterState character, Skill skill, uint fallback = 20, bool applyVitae = true)

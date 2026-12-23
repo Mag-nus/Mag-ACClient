@@ -58,6 +58,5 @@ namespace Mag_ACClient.UI
         string Name,
         uint IconId,
         bool FromSpellbar,
-        int SourceBarIndex,
-        int SourceSlotIndex);
+        int SourceBarIndex);
 }
