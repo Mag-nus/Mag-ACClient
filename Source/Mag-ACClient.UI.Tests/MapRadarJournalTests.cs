@@ -23,6 +23,10 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("42.2N, 33.7E", HudMapState.FormatCoordinates(33.7, 42.2));
             Assert.AreEqual("42.2N,33.7E", HudMapState.FormatCoordinates(33.7, 42.2, spaceAfterComma: false));
 
+            Assert.IsTrue(HudMapState.TryGetLandCoordAt(HudMapState.MapBoxX0, HudMapState.MapBoxY0, out var landX, out var landY));
+            Assert.AreEqual((0, 2047), (landX, landY));
+            Assert.IsFalse(HudMapState.TryGetLandCoordAt(HudMapState.MapBoxX1, HudMapState.MapBoxY0, out _, out _));
+
             var (px, py) = HudMapState.ComputeMarkerPixel(33.7, 42.2, 8, 8);
             Assert.IsTrue(px >= 158 && px <= 172, $"Expected Holtburg marker X near 164, got {px}");
             Assert.IsTrue(py >= 72 && py <= 86, $"Expected Holtburg marker Y near 77, got {py}");

@@ -271,18 +271,22 @@ namespace Mag_ACClient.UI
                 CloseDockOrRestorePrevious();
             else
             {
-                if (ShowPanelsDock && !IsTransientDockTab(ActiveTab))
-                    previouslyShownPanelTab = ActiveTab;
-                ShowPanelsDock = true;
                 SelectTab(tab);
+                ShowPanelsDock = true;
                 if (tab == HudPanelTab.LinkStatus)
                     RequestLinkPingNow();
             }
         }
 
+        /// <summary>
+        /// The link status panel pings again five seconds after an answer.
+        /// </summary>
+        public void OnPingAnswered() => linkPingAnswered = true;
+
         private void RequestLinkPingNow()
         {
             lastLinkPingRequestSeconds = hudElapsedSeconds;
+            linkPingAnswered = false;
             PingRequested?.Invoke();
         }
 
@@ -530,24 +534,20 @@ namespace Mag_ACClient.UI
 
                 if (linkLampEl.HasState(linkState))
                     linkLampEl.SetState(linkState);
-                var loss = Math.Clamp(LinkPacketLossPercent, 0f, 100f);
-                var pingTip = LinkRoundTripMs.HasValue ? $"{LinkRoundTripMs.Value:F0} ms" : "----";
-                linkLampEl.TooltipText = silence > 5.0
-                    ? $"Connection silence: {silence:F0}s (Loss: {loss:F1}%)"
-                    : $"Connection: Good (Ping: {pingTip}, Loss: {loss:F1}%)";
             }
 
             if (linkStatusTextEl != null)
             {
+                // retail: gmLinkStatusUI::Update, which runs every 5 s while the panel shows
                 if (ShowPanelsDock && ActiveTab == HudPanelTab.LinkStatus
-                    && (lastLinkPingRequestSeconds < 0.0 || hudElapsedSeconds - lastLinkPingRequestSeconds >= 120.0))
+                    && (lastLinkPingRequestSeconds < 0.0 || hudElapsedSeconds - lastLinkPingRequestSeconds >= (linkPingAnswered ? 5.0 : 120.0)))
                     RequestLinkPingNow();
 
                 const uint StrTable = 0x23000001u;
                 var info = UiElement.ResolveStringTableText(StrTable, 0x0D632F7Fu, "The Link Indicator shows the current status of your connection to the game servers.");
                 var colors = UiElement.ResolveStringTableText(StrTable, 0x038FABF3u, "\n\nGREEN = your link is good.\nYELLOW = no packets for at least 5 sec.\nRED = no packets for at least 20 sec.");
                 var disc = UiElement.ResolveStringTableText(StrTable, 0x05481084u, "\n\nIf approximately forty seconds pass without receiving a packet, you will be disconnected from the server.");
-                var lossVal = string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(LinkPacketLossPercent, 0f, 100f):F2}");
+                var lossVal = string.Create(CultureInfo.InvariantCulture, $"{LinkPacketLoss:F2}");
                 var pingVal = LinkRoundTripMs.HasValue
                     ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
                     : "????";
@@ -583,7 +583,6 @@ namespace Mag_ACClient.UI
                 var state = BurdenPercent >= 200 ? BurdenStateWayOver : BurdenPercent >= 100 ? BurdenStateOver : BurdenStateUnder;
                 if (burdenLampEl.HasState(state))
                     burdenLampEl.SetState(state);
-                burdenLampEl.TooltipText = $"Burden: {BurdenPercent}%";
             }
 
             if (miniGameLampEl != null)

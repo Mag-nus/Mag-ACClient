@@ -225,6 +225,11 @@ namespace ACE.Networking.Client.Protocol
         public long PacketsResent { get; private set; }
 
         /// <summary>
+        /// Packets that the server has been asked to send again
+        /// </summary>
+        public long PacketsRequested { get; private set; }
+
+        /// <summary>
         /// The packets that the server has not acknowledged yet
         /// </summary>
         public int UnacknowledgedPackets => sent.Count;
@@ -817,7 +822,10 @@ namespace ACE.Networking.Client.Protocol
 
             // Headers first, in ascending flag order. Each goes in the first packet with room that doesn't have one of its kind already.
             if (pendingRetransmitRequest.Count > 0)
+            {
                 PlanHeader(PacketHeaderFlags.RequestRetransmit, 4 + pendingRetransmitRequest.Count * 4);
+                PacketsRequested += pendingRetransmitRequest.Count;
+            }
 
             var rejects = Math.Min(pendingRetransmitReject.Count, RetailTiming.MaxRetransmitRequestIds);
 

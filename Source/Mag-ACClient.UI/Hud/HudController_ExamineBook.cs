@@ -30,8 +30,8 @@ namespace Mag_ACClient.UI
             Book.EditText = Book.CurrentPage?.Text ?? string.Empty;
             Book.Dirty = false;
             ScrollBookToTop();
-            ShowPanelsDock = true;
             SelectTab(HudPanelTab.Book);
+            ShowPanelsDock = true;
             if (Book.Pages.Count == 0 && Book.MaxPages > 0)
                 BookPageAddRequested?.Invoke(Book.BookId);
             else if (Book.CurrentPage != null && !Book.CurrentPage.Loaded)

@@ -54,7 +54,6 @@ namespace Mag_ACClient.UI
         private const uint HpTextId = 0x100000EBu;
         private const uint StamTextId = 0x100000EDu;
         private const uint ManaTextId = 0x100000EFu;
-        private const uint VitalsOrnamentId = 0x100004A9u;
 
         // Retail Examine (0x2100006B), Book (0x10000182), Vendor (0x10000062), and SecureTrade (0x1000005F / 0x2100000D) ElementIds.
         private const uint ExamineRootId = 0x100005F2u;
@@ -1135,6 +1134,7 @@ namespace Mag_ACClient.UI
         private readonly ScrollbarDrag hudScrollbarDrag = new ScrollbarDrag();
         private uint nextFloatyFrontOrder = 100u;
         private double lastLinkPingRequestSeconds = -1000.0;
+        private bool linkPingAnswered;
         private UiElement hudRepeatElement;
         private Action hudRepeatAction;
         private double hudRepeatElapsed;
@@ -1199,7 +1199,8 @@ namespace Mag_ACClient.UI
             bool IsDropOnlyMask = false);
         private const int MaxScreenNotices = 4;
         private readonly List<HudScreenNotice> screenNotices = new List<HudScreenNotice>();
-        private readonly HashSet<UiElement> userMovedPanels = new HashSet<UiElement>();
+        // Where the dats put each window that has been moved or sized since.
+        private readonly Dictionary<UiElement, (int X, int Y, int Width, int Height, uint Left, uint Top, uint Right, uint Bottom)> datPlacements = new();
         private bool draggedThisGesture;
         private int viewportWidth = 1280;
         private int viewportHeight = 720;
@@ -1231,7 +1232,7 @@ namespace Mag_ACClient.UI
         public string WorldHoverTooltip { get; set; }
         public bool LocalEchoSubmittedChat { get; set; } = true;
         public float? LinkRoundTripMs { get; set; }
-        public float LinkPacketLossPercent { get; set; }
+        public float LinkPacketLoss { get; set; }
         public long LinkDatagramsSent { get; set; }
         public long LinkDatagramsReceived { get; set; }
         public long LinkPacketsResent { get; set; }
@@ -1414,6 +1415,11 @@ namespace Mag_ACClient.UI
         public Action<bool, uint, string> SetCharacterSquelchRequested { get; set; }
         public Action<bool, string> SetAccountSquelchRequested { get; set; }
         public Action<uint> SelectWorldObjectRequested { get; set; }
+
+        /// <summary>
+        /// A press on the world map, as the land coordinate it is on.
+        /// </summary>
+        public Action<int, int> MapPressed { get; set; }
         public Action<uint, uint> UiSoundTriggered { get; set; }
         public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
         public bool AdvancedCombatUi { get; set; }
@@ -1504,7 +1510,6 @@ namespace Mag_ACClient.UI
                 vitals.Draggable = true;
                 vitals.ApplyFloatyLockState(LockUi);
 
-                HideById(vitals, VitalsOrnamentId);
                 hpFill = BindMeter(vitals, HpMeterId);
                 stamFill = BindMeter(vitals, StamMeterId);
                 manaFill = BindMeter(vitals, ManaMeterId);
@@ -1532,7 +1537,6 @@ namespace Mag_ACClient.UI
                 sideVitals.Visible = SideBySideVitals;
                 sideVitals.ApplyFloatyLockState(LockUi);
 
-                HideById(sideVitals, VitalsOrnamentId);
                 sideHpFill = BindMeter(sideVitals, HpMeterId);
                 sideStamFill = BindMeter(sideVitals, StamMeterId);
                 sideManaFill = BindMeter(sideVitals, ManaMeterId);
@@ -1564,13 +1568,12 @@ namespace Mag_ACClient.UI
                 if (radarLockBtn != null)
                 {
                     radarLockBtn.SetState(LockUi ? RadarLockStateLocked : RadarLockStateUnlocked);
-                    if (string.IsNullOrEmpty(radarLockBtn.TooltipText))
-                        radarLockBtn.TooltipText = "Lock / Unlock UI";
                     radarLockBtn.Clicked = _ => SetLockUi(!LockUi);
                 }
                 radarDiscEl = radar.FindById(RadarDiscId);
+                // retail: gmRadarUI::DrawChildren draws the blips over the radar's own elements
                 if (radarDiscEl != null)
-                    radarDiscEl.PostCustomDraw = DrawRadarBlips;
+                    radar.PostCustomDraw = DrawRadarBlips;
                 radarCoords = radar.FindById(RadarCoordsId);
                 radarNorthEl = radar.FindById(RadarNorthId);
                 radarEastEl = radar.FindById(RadarEastId);
@@ -1618,11 +1621,7 @@ namespace Mag_ACClient.UI
                 }
                 chatMaximizeBtn = chat.FindById(ChatMaximizeBtnId);
                 if (chatMaximizeBtn != null)
-                {
                     chatMaximizeBtn.Clicked = _ => ToggleChatMaximize();
-                    if (string.IsNullOrEmpty(chatMaximizeBtn.TooltipText))
-                        chatMaximizeBtn.TooltipText = "Expand / Collapse Chat";
-                }
                 var sendBtn = chat.FindById(ChatSendBtnId);
                 if (sendBtn != null)
                     sendBtn.Clicked = _ =>
@@ -1632,11 +1631,7 @@ namespace Mag_ACClient.UI
                     };
                 chatTargetMenuBtn = chat.FindById(ChatTargetMenuBtnId);
                 if (chatTargetMenuBtn != null)
-                {
                     chatTargetMenuBtn.Clicked = _ => ToggleTalkFocusDropdown();
-                    if (string.IsNullOrEmpty(chatTargetMenuBtn.TooltipText))
-                        chatTargetMenuBtn.TooltipText = "Select Chat Target";
-                }
                 for (var i = 0; i < ChatLampButtonIds.Length; i++)
                 {
                     var tabIdx = i + 1;
@@ -1704,10 +1699,10 @@ namespace Mag_ACClient.UI
                 for (var i = 0; i < ToolbarShortcutSlotIds.Length; i++)
                     toolbarShortcutEls[i] = toolbar.FindById(ToolbarShortcutSlotIds[i]);
 
-                stancePeaceEl = BindStanceIcon(toolbar, ToolbarStancePeaceId, "Peace Mode (~)");
-                stanceMeleeEl = BindStanceIcon(toolbar, ToolbarStanceMeleeId, "Melee Mode (~)");
-                stanceMissileEl = BindStanceIcon(toolbar, ToolbarStanceMissileId, "Missile Mode (~)");
-                stanceMagicEl = BindStanceIcon(toolbar, ToolbarStanceMagicId, "Magic Mode (~)");
+                stancePeaceEl = BindStanceIcon(toolbar, ToolbarStancePeaceId);
+                stanceMeleeEl = BindStanceIcon(toolbar, ToolbarStanceMeleeId);
+                stanceMissileEl = BindStanceIcon(toolbar, ToolbarStanceMissileId);
+                stanceMagicEl = BindStanceIcon(toolbar, ToolbarStanceMagicId);
 
                 BindTabClick(toolbar, TabInventoryId, HudPanelTab.Inventory);
                 BindTabClick(toolbar, TabCharId, HudPanelTab.Paperdoll);
@@ -1718,18 +1713,10 @@ namespace Mag_ACClient.UI
                 BindTabClick(toolbar, TabSocialId, HudPanelTab.Social);
                 toolbarUseBtn = toolbar.FindById(ToolbarUseBtnId);
                 if (toolbarUseBtn != null)
-                {
-                    if (string.IsNullOrEmpty(toolbarUseBtn.TooltipText))
-                        toolbarUseBtn.TooltipText = "Use Selected";
                     toolbarUseBtn.Clicked = _ => UseSelectedRequested?.Invoke();
-                }
                 var examineBtn = toolbar.FindById(ToolbarExamineBtnId);
                 if (examineBtn != null)
-                {
-                    if (string.IsNullOrEmpty(examineBtn.TooltipText))
-                        examineBtn.TooltipText = "Examine Selected (E)";
                     examineBtn.Clicked = _ => ExamineTargetRequested?.Invoke();
-                }
                 root.AddChild(toolbar);
             }
 
@@ -2118,9 +2105,9 @@ namespace Mag_ACClient.UI
                     combatLowBtn = combatWindowPage.FindById(CombatHeightLowId);
 
                     // Retail gmCombatUI sets 0x10000053 ("Repeat Attacks") & 0x10000054 ("Auto Target") from StringTable 0x23000003.
-                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks", "Auto-Repeat Attacks");
-                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto Target", "Auto-Target");
-                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep in View", "Keep Combat Target in View");
+                    combatOptAutoRepeatEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoRepeatId, CharacterOption.AutoRepeatAttacks, "Repeat Attacks");
+                    combatOptAutoTargetEl = BindCombatOptionBox(combatWindowPage, CombatOptAutoTargetId, CharacterOption.AutoTarget, "Auto Target");
+                    combatOptKeepInViewEl = BindCombatOptionBox(combatWindowPage, CombatOptKeepInViewId, CharacterOption.KeepCombatTargetsInView, "Keep in View");
                 }
                 root.AddChild(comb);
             }
@@ -2181,12 +2168,13 @@ namespace Mag_ACClient.UI
             if (examine != null)
             {
                 examinePanel = examine;
-                examine.AuthoredX = 16;
-                examine.AuthoredY = 96;
-                examine.LeftEdge = 1;
-                examine.TopEdge = 1;
-                examine.RightEdge = 0;
-                examine.BottomEdge = 0;
+                // Where the main HUD's layout 0x21000005 puts it, left of the dock.
+                examine.AuthoredX = 180;
+                examine.AuthoredY = 128;
+                examine.LeftEdge = 2;
+                examine.TopEdge = 2;
+                examine.RightEdge = 1;
+                examine.BottomEdge = 1;
                 examine.ZLevel = 6;
                 examine.Draggable = true;
                 examine.Visible = ShowExaminePanel;
@@ -2484,8 +2472,8 @@ namespace Mag_ACClient.UI
                         ShowPanelsDock = false;
                     else
                     {
-                        ShowPanelsDock = true;
                         SelectTab(tab);
+                        ShowPanelsDock = true;
                     }
                 };
             }
@@ -2568,8 +2556,8 @@ namespace Mag_ACClient.UI
                 ShowPanelsDock = false;
                 return;
             }
-            ShowPanelsDock = true;
             SelectTab(tab);
+            ShowPanelsDock = true;
             if (slotId != 0 && panelSubTabSelectors.TryGetValue(slotId, out var selector))
                 selector(subPageId);
         }
@@ -2588,8 +2576,8 @@ namespace Mag_ACClient.UI
             if (IsTransientDockTab(ActiveTab) && previouslyShownPanelTab is HudPanelTab prev && prev != ActiveTab)
             {
                 previouslyShownPanelTab = null;
-                ShowPanelsDock = true;
                 SelectTab(prev);
+                ShowPanelsDock = true;
                 return;
             }
 
@@ -2605,11 +2593,10 @@ namespace Mag_ACClient.UI
                 Book.Clear();
             }
 
-            // Retail gmPanelUI remembers the previous non-transient panel when a transient panel opens over it.
-            if (ShowPanelsDock && IsTransientDockTab(tab) && !IsTransientDockTab(ActiveTab))
-                previouslyShownPanelTab = ActiveTab;
-            else if (!IsTransientDockTab(tab))
-                previouslyShownPanelTab = null;
+            // retail: gmPanelUI::RecvNotice_SetPanelVisibility remembers the showing panel only when a transient one replaces a non-transient one.
+            // So a caller opens the dock after this, not before.
+            if (tab != ActiveTab)
+                previouslyShownPanelTab = ShowPanelsDock && IsTransientDockTab(tab) && !IsTransientDockTab(ActiveTab) ? ActiveTab : null;
 
             ActiveTab = tab;
             if (panelsBody != null)
@@ -2881,6 +2868,7 @@ namespace Mag_ACClient.UI
             if (panel == null || (pos == null && size == null))
                 return;
 
+            RememberDatPlacement(panel);
             if (size != null)
                 panel.ResizeAuthored(size.Value.W, size.Value.H);
 
@@ -2897,7 +2885,24 @@ namespace Mag_ACClient.UI
                 panel.AuthoredX = Math.Clamp(pos.Value.X, 0, maxX);
                 panel.AuthoredY = Math.Clamp(pos.Value.Y, 0, maxY);
             }
-            userMovedPanels.Add(panel);
+        }
+
+        private void RememberDatPlacement(UiElement panel) =>
+            datPlacements.TryAdd(panel, (panel.AuthoredX, panel.AuthoredY, panel.AuthoredWidth, panel.AuthoredHeight,
+                panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge));
+
+        private void RestoreDatPlacements()
+        {
+            foreach (var (panel, dat) in datPlacements)
+            {
+                panel.ResizeAuthored(dat.Width, dat.Height);
+                panel.AuthoredX = dat.X;
+                panel.AuthoredY = dat.Y;
+                (panel.LeftEdge, panel.TopEdge, panel.RightEdge, panel.BottomEdge) = (dat.Left, dat.Top, dat.Right, dat.Bottom);
+            }
+
+            datPlacements.Clear();
+            chatMaximized = false;
         }
 
         /// <summary>
@@ -3056,6 +3061,7 @@ namespace Mag_ACClient.UI
             if (ReferenceEquals(panel, chatPanel) && chatMaximized)
                 chatMaximized = false;
 
+            RememberDatPlacement(panel);
             if (width > 0 && height > 0)
             {
                 var clampedW = panel.MinWidth > 0 ? Math.Max(panel.MinWidth, width) : width;
@@ -3075,7 +3081,6 @@ namespace Mag_ACClient.UI
             panel.BottomEdge = 0;
             panel.AuthoredX = Math.Clamp(x, 0, maxX);
             panel.AuthoredY = Math.Clamp(y, 0, maxY);
-            userMovedPanels.Add(panel);
         }
 
         private static bool TryParseScreenLayoutLine(string line, out string tag, out int x, out int y, out int w, out int h)
@@ -3117,11 +3122,23 @@ namespace Mag_ACClient.UI
         public Action<HudController> CustomSync { get; set; }
         public Action<UiDrawList, UiFont, UiRect> CustomOverlayDraw { get; set; }
 
+        /// <summary>
+        /// The screen changed size, and every window is back where the dats put it for the new one.
+        /// </summary>
+        public Action ViewportResized { get; set; }
+
         public void Layout(int width, int height)
         {
+            // retail: gmGamePlayUI::ListenToGlobalMessage, on a new resolution the windows go to its saved layout or their defaults
+            var resized = Math.Max(1, width) != viewportWidth || Math.Max(1, height) != viewportHeight;
             viewportWidth = Math.Max(1, width);
             viewportHeight = Math.Max(1, height);
+            if (resized)
+                RestoreDatPlacements();
+
             root.Layout(new UiRect(0, 0, viewportWidth, viewportHeight), 800, 600);
+            if (resized)
+                ViewportResized?.Invoke();
         }
 
         public void BuildDrawList(

@@ -8,11 +8,13 @@ using Microsoft.Extensions.Logging;
 
 using ACE.Common;
 using ACE.DatLoader;
+using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages;
 using ACE.Networking.Common.Messages.GameActions;
 using ACE.Networking.Common.Messages.Structures;
+using ACE.Physics.Common;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
@@ -60,6 +62,17 @@ namespace Mag_ACClient
                         lastPingRequestTime = inWorldSeconds;
                         client.Session.SendAction(new GameActionPingRequest());
                     }
+                },
+                MapPressed = (landX, landY) =>
+                {
+                    // retail: gmMapUI::ListenToElementMessage, which teleports an admin or a PSR to where they press (PlayerDesc::PlayerIsPSR)
+                    if (client?.Objects.Player is not { } self
+                        || client.Character.GetBool(PropertyBool.IsAdmin) != true && client.Character.GetBool(PropertyBool.IsPsr) != true)
+                        return;
+
+                    var cell = (uint)LandDefs.LcoordToGid(landX, landY);
+                    client.Session.SendAction(new GameActionAdvocateTeleport(self.Weenie.Name,
+                        new WorldPosition(cell, new Vector3(10f, 10f, 0f), Quaternion.Identity)));
                 },
                 InventoryItemClicked = item =>
                 {
@@ -530,6 +543,11 @@ namespace Mag_ACClient
             controller.LockUiChanged = () => SaveCharacterOption2(CharacterOptions2.LockUI, controller.LockUi);
             if (preferences != null)
                 controller.LayoutChanged = SaveCharacterScreenLayout;
+                controller.ViewportResized = () =>
+                {
+                    if (phase == Phase.InWorld)
+                        TryLoadCharacterScreenLayout(currentContext);
+                };
             controller.Chat.MessageInterceptor = ModRuntimeBridge.InterceptChatMessage;
             controller.ChatLinkClicked = ModRuntimeBridge.DispatchChatLinkClick;
             controller.CustomSync = ModManager.DispatchHudSync;
@@ -790,10 +808,21 @@ namespace Mag_ACClient
                 lastTransportDatagramsReceived = netStats.DatagramsReceived;
                 lastServerPacketTime = inWorldSeconds;
             }
+            // retail: CLinkStatusAverages, packets asked for or sent again against all of them, over the last 40 samples two seconds apart
             var totalNetPkts = netStats.DatagramsSent + netStats.DatagramsReceived;
-            var lostNetPkts = netStats.PacketsResent + netStats.DatagramsDropped;
+            var lostNetPkts = netStats.PacketsRequested + netStats.PacketsResent;
+            if (inWorldSeconds >= nextLinkSampleTime)
+            {
+                nextLinkSampleTime = inWorldSeconds + 2.0;
+                linkSamples.Enqueue((totalNetPkts, lostNetPkts));
+                if (linkSamples.Count > 41)
+                    linkSamples.Dequeue();
+
+                var (oldTotal, oldLost) = linkSamples.Peek();
+                hud.LinkPacketLoss = totalNetPkts > oldTotal ? 2f * (lostNetPkts - oldLost) / (totalNetPkts - oldTotal) : 0f;
+            }
             hud.SecondsSinceLastServerPacket = Math.Max(0.0, inWorldSeconds - lastServerPacketTime);
-            hud.LinkRoundTripMs = measuredPingRttMs ?? (netStats.RoundTripTime.HasValue ? netStats.RoundTripTime.Value * 1000f : null);
+            hud.LinkRoundTripMs = measuredPingRttMs;
             var selUseable = true;
             if (selectedTargetId != 0 && client.Objects.TryGet(selectedTargetId, out var selObj))
             {
@@ -804,7 +833,6 @@ namespace Mag_ACClient
                     || (selObj.Weenie.ValidLocations ?? EquipMask.None) != EquipMask.None;
             }
             hud.SelectedTargetUseable = selUseable;
-            hud.LinkPacketLossPercent = totalNetPkts > 0 ? (float)Math.Clamp(lostNetPkts * 100.0 / totalNetPkts, 0.0, 100.0) : 0f;
             hud.LinkDatagramsSent = netStats.DatagramsSent;
             hud.LinkDatagramsReceived = netStats.DatagramsReceived;
             hud.LinkPacketsResent = netStats.PacketsResent;
@@ -1119,11 +1147,21 @@ namespace Mag_ACClient
             };
         }
 
+        // retail: gmMapUI places the house by Position::get_outside_cell_id, so that one indoors has its place too
+        private static bool TryOutsideCoords(WorldPosition position, out double coordX, out double coordY)
+        {
+            LandDefs.AdjustToOutside(ref position);
+            return HudMapState.TryCellIdToCoords(position.Cell, out coordX, out coordY);
+        }
+
         public static string FormatCoordinates(Vector3 worldOrigin)
         {
             var ew = worldOrigin.X / 240f - 101.95f;
             var ns = worldOrigin.Y / 240f - 101.95f;
-            return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{(ns >= 0f ? 'N' : 'S')},{MathF.Abs(ew):F1}{(ew >= 0f ? 'E' : 'W')}");
+            // A coordinate of exactly 0 has no letter.
+            var nsLetter = ns > 0f ? "N" : ns < 0f ? "S" : string.Empty;
+            var ewLetter = ew > 0f ? "E" : ew < 0f ? "W" : string.Empty;
+            return string.Create(CultureInfo.InvariantCulture, $"{MathF.Abs(ns):F1}{nsLetter},{MathF.Abs(ew):F1}{ewLetter}");
         }
 
         private string BuildJournalFilePath(string characterName)
@@ -1171,7 +1209,7 @@ namespace Mag_ACClient
                 map.DateTimeText = $"Date: {ddt.MonthNameToString()} {ddt.Day}, {ddt.Year} P.Y.\nTime: {ddt.TimeToString()}";
             }
 
-            if (client.Character.House is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && HudMapState.TryCellIdToCoords(house.Position.Cell, out var hx, out var hy))
+            if (client.Character.House is HouseData house && house.Type != HouseType.Apartment && house.Position.Cell != 0 && TryOutsideCoords(house.Position, out var hx, out var hy))
             {
                 map.HasHousePosition = true;
                 map.HouseCoordX = hx;
@@ -1270,16 +1308,16 @@ namespace Mag_ACClient
 
         public static UiColor RadarColorToUi(RadarColor color) => (int)color switch
         {
-            (int)RadarColor.Blue => new UiColor(90, 150, 255, 255),
+            (int)RadarColor.Blue => new UiColor(64, 168, 255, 255),
             (int)RadarColor.Gold => new UiColor(255, 171, 0, 255),
             (int)RadarColor.Purple => new UiColor(191, 99, 255, 255),
-            (int)RadarColor.Red => new UiColor(255, 70, 70, 255),
-            (int)RadarColor.Pink => new UiColor(255, 140, 210, 255),
-            (int)RadarColor.Green => new UiColor(80, 210, 80, 255),
+            (int)RadarColor.Red => new UiColor(255, 64, 99, 255),
+            (int)RadarColor.Pink => new UiColor(255, 168, 191, 255),
+            (int)RadarColor.Green => new UiColor(0, 128, 64, 255),
             // Retail gmRadarUI::GetBlipColor uses 0x0A for Fellowship BrightGreen while ACE defines BrightGreen as 0x10.
             10 or (int)RadarColor.BrightGreen => new UiColor(0, 255, 0, 255),
             (int)RadarColor.Yellow => new UiColor(255, 255, 128, 255),
-            (int)RadarColor.Cyan => new UiColor(100, 240, 255, 255),
+            (int)RadarColor.Cyan => new UiColor(0, 255, 255, 255),
             _ => UiColor.White
         };
     }

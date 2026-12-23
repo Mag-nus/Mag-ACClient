@@ -10,6 +10,7 @@ namespace ACE.Networking.Client
         long ChecksumFailures,
         long SimulatedLosses,
         long PacketsResent,
+        long PacketsRequested,
         int UnacknowledgedPackets,
         int PartialMessages,
         float? RoundTripTime);

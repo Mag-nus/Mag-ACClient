@@ -76,7 +76,7 @@ namespace Mag_ACClient.UI.Tests
                 Vitals = new HudVitals(180, 240, 210, 260, 140, 200),
                 SecondsSinceLastServerPacket = 0.4,
                 LinkRoundTripMs = 31f,
-                LinkPacketLossPercent = 0.1f,
+                LinkPacketLoss = 0.1f,
                 LinkDatagramsSent = 500,
                 LinkDatagramsReceived = 499
             };

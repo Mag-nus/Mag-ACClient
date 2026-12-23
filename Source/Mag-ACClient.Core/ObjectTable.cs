@@ -324,9 +324,14 @@ namespace Mag_ACClient.Core
                 case GameMessageOpcode.PickupEvent:
                 case GameMessageOpcode.InventoryRemoveObject:
                 case GameMessageOpcode.SetStackSize:
-                case GameMessageOpcode.PublicUpdateInstanceId:
-                case GameMessageOpcode.PublicUpdatePropertyInt:
                 case GameMessageOpcode.PrivateUpdatePropertyInt:
+                case GameMessageOpcode.PublicUpdatePropertyInt:
+                case GameMessageOpcode.PrivateUpdatePropertyBool:
+                case GameMessageOpcode.PublicUpdatePropertyBool:
+                case GameMessageOpcode.PrivateUpdatePropertyDataID:
+                case GameMessageOpcode.PublicUpdatePropertyDataID:
+                case GameMessageOpcode.PrivateUpdatePropertyInstanceID:
+                case GameMessageOpcode.PublicUpdateInstanceId:
                 case GameMessageOpcode.Motion:
                 case GameMessageOpcode.SetState:
                 case GameMessageOpcode.ObjDescEvent:
@@ -461,24 +466,11 @@ namespace Mag_ACClient.Core
                 return;
             }
 
-            // A property update's object comes after its one-byte sequence.
-            if (opcode == GameMessageOpcode.PublicUpdateInstanceId)
+            // A property update's object comes after its one-byte sequence, and a private one names none.
+            if (PropertyUpdate.IsPropertyUpdate((uint)opcode))
             {
                 if (tracking == ObjectTracking.All && PropertyUpdate.TryRead(message, out var property))
-                    OnHolderChanged(property);
-
-                return;
-            }
-
-            if (opcode == GameMessageOpcode.PublicUpdatePropertyInt || opcode == GameMessageOpcode.PrivateUpdatePropertyInt)
-            {
-                if (tracking == ObjectTracking.All && PropertyUpdate.TryRead(message, out var intProp))
-                {
-                    var prop = (PropertyInt)intProp.Property;
-                    if ((prop == PropertyInt.Structure || prop == PropertyInt.UiEffects)
-                        && objects.TryGetValue(intProp.ObjectId, out var existingObj))
-                        objects[intProp.ObjectId] = existingObj.WithWeenieInt(prop, (int)intProp.Integer);
-                }
+                    OnPropertyChanged(property);
 
                 return;
             }
@@ -841,15 +833,28 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// A public update of an object's container or wielder, which is how the client learns who holds something that isn't the player's.
-        /// For what the player's character holds, the retail client goes by the item moves alone.
+        /// A change to one property of an object, which the client keeps in the object's description.
         /// retail: ACCWeenieObject::OnStatUpdated
         /// </summary>
-        private void OnHolderChanged(PropertyUpdate update)
+        private void OnPropertyChanged(PropertyUpdate update)
         {
-            if (update.Kind != PropertyUpdateKind.InstanceId || update.IsRemoval || !objects.TryGetValue(update.ObjectId, out var existing))
+            var objectId = update.IsPrivate ? playerId : update.ObjectId;
+
+            if (update.IsRemoval || !objects.TryGetValue(objectId, out var existing))
                 return;
 
+            if (update.Kind == PropertyUpdateKind.InstanceId && (PropertyInstanceId)update.Property is PropertyInstanceId.Container or PropertyInstanceId.Wielder)
+                OnHolderChanged(existing, update);
+            else
+                objects[objectId] = existing.WithStat(update, IsHeldByPlayer(existing));
+        }
+
+        /// <summary>
+        /// An update of an object's container or wielder, which is how the client learns who holds something that isn't the player's.
+        /// For what the player's character holds, the retail client goes by the item moves alone.
+        /// </summary>
+        private void OnHolderChanged(KnownObject existing, PropertyUpdate update)
+        {
             var holderId = (uint)update.Integer;
 
             switch ((PropertyInstanceId)update.Property)
@@ -859,7 +864,7 @@ namespace Mag_ACClient.Core
                         return;
 
                     // The sequence counts either way.
-                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                    objects[existing.Id] = IsHeldByPlayer(existing)
                         ? existing.WithContainer(existing.ContainerId, update.Sequence)
                         : existing.WithContainer(holderId, update.Sequence);
                     break;
@@ -868,7 +873,7 @@ namespace Mag_ACClient.Core
                     if (existing.WielderSequence.HasValue && PropertyUpdate.IsStale(existing.WielderSequence.Value, update.Sequence))
                         return;
 
-                    objects[update.ObjectId] = IsHeldByPlayer(existing)
+                    objects[existing.Id] = IsHeldByPlayer(existing)
                         ? existing.WithWielder(existing.WielderId, update.Sequence)
                         : existing.WithWielder(holderId, update.Sequence);
                     break;

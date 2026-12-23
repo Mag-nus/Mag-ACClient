@@ -430,11 +430,29 @@ namespace Mag_ACClient
                                 knownFellowNames.Clear();
                                 hud?.AddChatMessage("Your fellowship has been disbanded.", ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
                                 break;
+                            // retail: ClientCommunicationSystem's portal storm handlers
+                            case GameEventType.MiscPortalStormBrewing:
+                            case GameEventType.MiscPortalStormImminent:
+                                var imminent = msg.EventType() == GameEventType.MiscPortalStormImminent;
+                                ShowNotice(imminent
+                                    ? "A Portal Storm is imminent - leave this crowded area!"
+                                    : "This area is getting too crowded - a Portal Storm is brewing.");
+                                if (client.Objects.Player is { } stormed)
+                                    HandlePlayEffectMessage(ctx, stormed.Id, PlayScript.PortalStorm, imminent ? 1f : 0f);
+                                break;
+                            case GameEventType.MiscPortalStorm:
+                                hud?.AddChatMessage("The Portal Storm has teleported you away from the crowded area!",
+                                    ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
+                                break;
+                            case GameEventType.MiscPortalstormSubsided:
+                                ShowNotice("The Portal Storm has subsided");
+                                break;
                             case GameEventType.PingResponse:
                                 if (lastPingRequestTime >= 0.0)
                                 {
                                     measuredPingRttMs = (float)Math.Max(0.0, (inWorldSeconds - lastPingRequestTime) * 1000.0);
                                     lastPingRequestTime = -1.0;
+                                    hud?.OnPingAnswered();
                                 }
                                 break;
                             case GameEventType.CharacterConfirmationRequest:

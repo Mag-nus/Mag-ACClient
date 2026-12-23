@@ -652,6 +652,8 @@ namespace Mag_ACClient
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastTransportDatagramsReceived = 0;
+            linkSamples.Clear();
+            nextLinkSampleTime = 0.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;

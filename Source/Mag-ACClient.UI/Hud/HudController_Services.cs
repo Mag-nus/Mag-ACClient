@@ -551,8 +551,8 @@ namespace Mag_ACClient.UI
             }
 
             MiniGameActive = true;
-            ShowPanelsDock = true;
             SelectTab(HudPanelTab.MiniGame);
+            ShowPanelsDock = true;
             AddChatMessage(Chess.StatusText, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
             return true;
         }

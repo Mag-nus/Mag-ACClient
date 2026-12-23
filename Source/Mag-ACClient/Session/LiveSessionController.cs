@@ -180,6 +180,8 @@ namespace Mag_ACClient
         private double lastEnchantSyncTime = -10.0;
         private double lastServerPacketTime;
         private long lastTransportDatagramsReceived;
+        private readonly Queue<(long Total, long Lost)> linkSamples = new Queue<(long Total, long Lost)>();
+        private double nextLinkSampleTime;
         private int lastSkyDayGroup = -1;
         private float lastSkyPhase = -1f;
         private bool lastPersistentAtDay;
@@ -645,16 +647,22 @@ namespace Mag_ACClient
             var mutualPk = (selfIsPk && (flags & ObjectDescriptionFlag.PlayerKiller) != 0)
                 || (selfIsPkLite && (flags & ObjectDescriptionFlag.PkLiteStatus) != 0);
 
+            // retail: gmRadarUI::GetBlipColor
             UiColor color;
-            if (isFellow)
-                color = new UiColor(0, 255, 0, 255);
+            if ((flags & ObjectDescriptionFlag.UiHidden) != 0)
+                color = UiColor.White;
             else if (obj.Weenie.RadarColor is RadarColor explicitColor && explicitColor != RadarColor.Default)
                 color = RadarColorToUi(explicitColor);
-            else if ((flags & ObjectDescriptionFlag.Portal) != 0 || obj.Weenie.Type == ItemType.Portal)
+            else if ((flags & ObjectDescriptionFlag.Portal) != 0)
                 color = RadarColorToUi(RadarColor.Purple);
             else if ((flags & ObjectDescriptionFlag.Vendor) != 0)
                 color = RadarColorToUi(RadarColor.Yellow);
-            // Retail gmRadarUI::GetBlipColor checks Admin && !HiddenAdmin, then PK (Red) -> PKLite (Pink) -> FreePkStatus (Gold).
+            else if ((flags & ObjectDescriptionFlag.Player) == 0)
+                color = (obj.Weenie.Type & ItemType.Creature) != 0 && (flags & ObjectDescriptionFlag.Attackable) != 0
+                    ? RadarColorToUi(RadarColor.Gold)
+                    : UiColor.White;
+            else if (isFellow)
+                color = RadarColorToUi(RadarColor.BrightGreen);
             else if ((flags & ObjectDescriptionFlag.Admin) != 0 && (flags & ObjectDescriptionFlag.HiddenAdmin) == 0)
                 color = RadarColorToUi(RadarColor.Cyan);
             else if ((flags & ObjectDescriptionFlag.PlayerKiller) != 0)
@@ -662,8 +670,6 @@ namespace Mag_ACClient
             else if ((flags & ObjectDescriptionFlag.PkLiteStatus) != 0)
                 color = RadarColorToUi(RadarColor.Pink);
             else if ((flags & ObjectDescriptionFlag.FreePkStatus) != 0)
-                color = RadarColorToUi(RadarColor.Gold);
-            else if ((obj.Weenie.Type & ItemType.Creature) != 0 && (flags & ObjectDescriptionFlag.Attackable) != 0 && (flags & ObjectDescriptionFlag.Player) == 0)
                 color = RadarColorToUi(RadarColor.Gold);
             else
                 color = UiColor.White;

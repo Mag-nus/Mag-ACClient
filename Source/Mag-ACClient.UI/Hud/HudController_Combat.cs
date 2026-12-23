@@ -6,27 +6,21 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private UiElement BindStanceIcon(UiElement toolbar, uint elementId, string tooltip)
+        private UiElement BindStanceIcon(UiElement toolbar, uint elementId)
         {
             var el = toolbar.FindById(elementId);
             if (el != null)
-            {
-                if (string.IsNullOrEmpty(el.TooltipText))
-                    el.TooltipText = tooltip;
                 el.Clicked = _ => CombatToggleRequested?.Invoke();
-            }
             return el;
         }
 
-        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string defaultLabel, string tooltip)
+        private UiElement BindCombatOptionBox(UiElement page, uint elementId, CharacterOption option, string defaultLabel)
         {
             var el = page.FindById(elementId);
             if (el != null)
             {
                 if (!string.IsNullOrEmpty(defaultLabel))
                     el.Text = defaultLabel;
-                if (string.IsNullOrEmpty(el.TooltipText))
-                    el.TooltipText = tooltip;
                 el.Clicked = _ =>
                 {
                     bool next;
@@ -101,8 +95,8 @@ namespace Mag_ACClient.UI
             // Retail gmVitaeUI::RecvNotice_VitaeChanged auto-opens the Vitae panel only on mid-session worsening, never on initial login sync.
             if (!isInitialSync && VitaeMultiplier < prevMult - 0.0001f && (!ShowPanelsDock || ActiveTab != HudPanelTab.Vitae))
             {
-                ShowPanelsDock = true;
                 SelectTab(HudPanelTab.Vitae);
+                ShowPanelsDock = true;
             }
         }
 

@@ -129,6 +129,7 @@ namespace ACE.Networking.Client
                     protocol.ChecksumFailures,
                     Interlocked.Read(ref simulatedLosses),
                     protocol.PacketsResent,
+                    protocol.PacketsRequested,
                     protocol.UnacknowledgedPackets,
                     protocol.PartialMessages,
                     protocol.RoundTripTime);

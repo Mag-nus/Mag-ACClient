@@ -20,7 +20,10 @@ namespace Mag_ACClient.UI
         {
             objectId = 0;
             name = null;
-            if (radarDiscEl == null || !ReferenceEquals(root.HitTest(x, y), radarDiscEl))
+            // retail: gmRadarUI::DrawObjects finds the blip under the mouse anywhere on the radar; its buttons keep their clicks
+            var hit = root.HitTest(x, y);
+            if (radarPanel == null || hit == null || hit == radarLockBtn || hit.Type == UiElement.DragbarElementType
+                || !UiAutomation.IsDescendantOrSelf(hit, radarPanel))
                 return false;
 
             var bestDistSq = 37;
@@ -593,71 +596,73 @@ namespace Mag_ACClient.UI
         private void DrawRadarBlips(UiElement el, UiDrawList list, UiRect clip)
         {
             visibleRadarBlips.Clear();
-            var cx = el.Bounds.X + el.Bounds.Width / 2;
-            var cy = el.Bounds.Y + el.Bounds.Height / 2;
-            if (!RadarBlank)
+            var disc = radarDiscEl.Bounds;
+            var cx = disc.X + disc.Width / 2;
+            var cy = disc.Y + disc.Height / 2;
+            var range = MathF.Max(1f, RadarRangeMeters);
+            var radius = MathF.Max(10f, Math.Min(disc.Width, disc.Height) * 0.5f - 10f);
+            var scale = radius / range;
+            var maxDistSq = (range - 1f) * (range - 1f);
+
+            for (var i = 0; i < radarBlips.Count; i++)
             {
-                var range = MathF.Max(1f, RadarRangeMeters);
-                var radius = MathF.Max(10f, Math.Min(el.Bounds.Width, el.Bounds.Height) * 0.5f - 10f);
-                var scale = radius / range;
-                var maxDistSq = (range - 1f) * (range - 1f);
+                var blip = radarBlips[i];
+                var distSq = blip.DeltaX * blip.DeltaX + blip.DeltaY * blip.DeltaY;
+                if (distSq >= maxDistSq)
+                    continue;
 
-                for (var i = 0; i < radarBlips.Count; i++)
+                var sx = (int)(cx + blip.DeltaX * scale);
+                var sy = (int)(cy - blip.DeltaY * scale);
+                if (blip.ObjectId != 0)
+                    visibleRadarBlips.Add((sx, sy, blip.ObjectId, blip.Name ?? string.Empty));
+
+                // A blank radar draws no blips, but they can still be pointed at.
+                if (RadarBlank)
+                    continue;
+
+                var col = MathF.Abs(blip.DeltaZ) >= 5f
+                    ? new UiColor((byte)(blip.Color.R * 65 / 100), (byte)(blip.Color.G * 65 / 100), (byte)(blip.Color.B * 65 / 100), blip.Color.A)
+                    : blip.Color;
+
+                switch (blip.Shape)
                 {
-                    var blip = radarBlips[i];
-                    var distSq = blip.DeltaX * blip.DeltaX + blip.DeltaY * blip.DeltaY;
-                    if (distSq >= maxDistSq)
-                        continue;
+                    case RadarBlipShape.Point:
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.Hollow:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.X:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy - 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy + 1, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx + 1, sy + 1, 1, 1), col, clip);
+                        break;
+                    case RadarBlipShape.Triangle:
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
+                        break;
+                    case RadarBlipShape.InvertedTriangle:
+                        list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
+                        break;
+                    default:
+                        list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
+                        list.AddSolid(new UiRect(sx, sy - 1, 1, 3), col, clip);
+                        break;
+                }
 
-                    var sx = cx + (int)MathF.Round(blip.DeltaX * scale);
-                    var sy = cy - (int)MathF.Round(blip.DeltaY * scale);
-                    var col = MathF.Abs(blip.DeltaZ) >= 5f
-                        ? new UiColor((byte)(blip.Color.R * 65 / 100), (byte)(blip.Color.G * 65 / 100), (byte)(blip.Color.B * 65 / 100), blip.Color.A)
-                        : blip.Color;
-
-                    switch (blip.Shape)
-                    {
-                        case RadarBlipShape.Point:
-                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                            break;
-                        case RadarBlipShape.Hollow:
-                            list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
-                            list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
-                            list.AddSolid(new UiRect(sx - 1, sy, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx + 1, sy, 1, 1), col, clip);
-                            break;
-                        case RadarBlipShape.X:
-                            list.AddSolid(new UiRect(sx - 1, sy - 1, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx + 1, sy - 1, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx - 1, sy + 1, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx + 1, sy + 1, 1, 1), col, clip);
-                            break;
-                        case RadarBlipShape.Triangle:
-                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                            list.AddSolid(new UiRect(sx - 1, sy + 1, 3, 1), col, clip);
-                            break;
-                        case RadarBlipShape.InvertedTriangle:
-                            list.AddSolid(new UiRect(sx - 1, sy - 1, 3, 1), col, clip);
-                            list.AddSolid(new UiRect(sx, sy, 1, 1), col, clip);
-                            break;
-                        default:
-                            list.AddSolid(new UiRect(sx - 1, sy, 3, 1), col, clip);
-                            list.AddSolid(new UiRect(sx, sy - 1, 1, 3), col, clip);
-                            break;
-                    }
-
-                    if (blip.Selected)
-                    {
-                        // Retail gmRadarUI draws a 7x7 open square (5px edges at +/-3) in the blip's own color.
-                        list.AddSolid(new UiRect(sx - 2, sy - 3, 5, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 2, sy + 3, 5, 1), col, clip);
-                        list.AddSolid(new UiRect(sx - 3, sy - 2, 1, 5), col, clip);
-                        list.AddSolid(new UiRect(sx + 3, sy - 2, 1, 5), col, clip);
-                    }
-
-                    if (blip.ObjectId != 0)
-                        visibleRadarBlips.Add((sx, sy, blip.ObjectId, blip.Name ?? string.Empty));
+                if (blip.Selected)
+                {
+                    // Retail gmRadarUI draws a 7x7 open square (5px edges at +/-3) in the blip's own color.
+                    list.AddSolid(new UiRect(sx - 2, sy - 3, 5, 1), col, clip);
+                    list.AddSolid(new UiRect(sx - 2, sy + 3, 5, 1), col, clip);
+                    list.AddSolid(new UiRect(sx - 3, sy - 2, 1, 5), col, clip);
+                    list.AddSolid(new UiRect(sx + 3, sy - 2, 1, 5), col, clip);
                 }
             }
 

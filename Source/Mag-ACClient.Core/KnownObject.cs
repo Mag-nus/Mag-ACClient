@@ -7,6 +7,7 @@ using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Networking.Common.Messages.GameMessages;
 using ACE.Networking.Common.Messages.Structures;
+using Mag_ACClient.Core.Networking;
 
 namespace Mag_ACClient.Core
 {
@@ -254,17 +255,166 @@ namespace Mag_ACClient.Core
             return attached;
         }
 
-        internal KnownObject WithWeenieInt(PropertyInt property, int value)
+        /// <summary>
+        /// The same object with one of the properties of its description changed, or this one unchanged if the property isn't part of it.
+        /// The container and the wielder are not among them.
+        /// retail: ACCWeenieObject::OnStatUpdated, one overload for each kind of value
+        /// </summary>
+        internal KnownObject WithStat(PropertyUpdate update, bool isHeldByPlayer)
         {
             var changed = (KnownObject)MemberwiseClone();
-            var w = Weenie;
-            if (property == PropertyInt.Structure)
-                changed.Weenie = w with { Structure = (ushort)Math.Clamp(value, 0, ushort.MaxValue) };
-            else if (property == PropertyInt.UiEffects)
-                changed.Weenie = w with { UiEffects = (UiEffects)value };
-            else
-                return this;
+            var weenie = Weenie;
+            var value = (int)update.Integer;
+            var id = (uint)update.Integer;
+
+            switch (update.Kind)
+            {
+                case PropertyUpdateKind.Int:
+                    switch ((PropertyInt)update.Property)
+                    {
+                        case PropertyInt.ItemType:
+                            weenie = weenie with { Type = (ItemType)value };
+                            break;
+                        case PropertyInt.ClothingPriority:
+                            weenie = weenie with { Priority = (CoverageMask)value };
+                            break;
+                        case PropertyInt.ItemsCapacity:
+                            weenie = weenie with { ItemsCapacity = (byte)value };
+                            break;
+                        case PropertyInt.ContainersCapacity:
+                            weenie = weenie with { ContainersCapacity = (byte)value };
+                            break;
+                        case PropertyInt.ValidLocations:
+                            weenie = weenie with { ValidLocations = (EquipMask)value };
+                            break;
+                        // For what the player holds the client goes by the item moves alone.
+                        case PropertyInt.CurrentWieldedLocation when !isHeldByPlayer:
+                            changed.WieldLocation = (EquipMask)value;
+                            break;
+                        case PropertyInt.MaxStackSize:
+                            weenie = weenie with { MaxStackSize = (ushort)value };
+                            break;
+                        case PropertyInt.StackSize:
+                            changed.StackSize = (uint)value;
+                            break;
+                        case PropertyInt.ItemUseable:
+                            weenie = weenie with { Usable = (Usable)value };
+                            break;
+                        case PropertyInt.UiEffects:
+                            weenie = weenie with { UiEffects = (UiEffects)value };
+                            break;
+                        case PropertyInt.Value:
+                            changed.Value = (uint)value;
+                            break;
+                        case PropertyInt.AmmoType:
+                            weenie = weenie with { AmmoType = (AmmoType)value };
+                            break;
+                        case PropertyInt.CombatUse:
+                            weenie = weenie with { CombatUse = (CombatUse)value };
+                            break;
+                        case PropertyInt.MaxStructure:
+                            weenie = weenie with { MaxStructure = (ushort)Math.Clamp(value, 0, ushort.MaxValue) };
+                            break;
+                        case PropertyInt.Structure:
+                            weenie = weenie with { Structure = (ushort)Math.Clamp(value, 0, ushort.MaxValue) };
+                            break;
+                        case PropertyInt.RadarBlipColor:
+                            weenie = weenie with { RadarColor = (RadarColor)value };
+                            break;
+                        case PropertyInt.ShowableOnRadar:
+                            weenie = weenie with { RadarBehavior = (RadarBehavior)value };
+                            break;
+                        case PropertyInt.PlayerKillerStatus:
+                            weenie = weenie with { ObjectFlags = WithPlayerKillerStatus(weenie.ObjectFlags, (PlayerKillerStatus)value) };
+                            break;
+                        case PropertyInt.HookType:
+                            weenie = weenie with { HookType = (HookType)value };
+                            break;
+                        case PropertyInt.HookItemType:
+                            weenie = weenie with { HookItemTypes = (ItemType)value };
+                            break;
+                        default:
+                            return this;
+                    }
+                    break;
+
+                case PropertyUpdateKind.Bool:
+                    var (flag, isSet) = (PropertyBool)update.Property switch
+                    {
+                        PropertyBool.Stuck => (ObjectDescriptionFlag.Stuck, value != 0),
+                        PropertyBool.Locked => (ObjectDescriptionFlag.Openable, value == 0),
+                        PropertyBool.Inscribable => (ObjectDescriptionFlag.Inscribable, value != 0),
+                        PropertyBool.UiHidden => (ObjectDescriptionFlag.UiHidden, value != 0),
+                        PropertyBool.IgnoreHouseBarriers => (ObjectDescriptionFlag.ImmuneCellRestrictions, value != 0),
+                        PropertyBool.HiddenAdmin => (ObjectDescriptionFlag.HiddenAdmin, value != 0),
+                        _ => (ObjectDescriptionFlag.None, false),
+                    };
+
+                    if (flag == ObjectDescriptionFlag.None)
+                        return this;
+
+                    weenie = weenie with { ObjectFlags = isSet ? weenie.ObjectFlags | flag : weenie.ObjectFlags & ~flag };
+                    break;
+
+                case PropertyUpdateKind.DataId:
+                    switch ((PropertyDataId)update.Property)
+                    {
+                        case PropertyDataId.Icon:
+                            weenie = weenie with { IconId = id };
+                            break;
+                        case PropertyDataId.IconOverlay:
+                            weenie = weenie with { IconOverlayId = id };
+                            break;
+                        case PropertyDataId.IconUnderlay:
+                            weenie = weenie with { IconUnderlayId = id };
+                            break;
+                        case PropertyDataId.RestrictionEffect:
+                            weenie = weenie with { Script = (ushort)id };
+                            break;
+                        default:
+                            return this;
+                    }
+                    break;
+
+                case PropertyUpdateKind.InstanceId:
+                    switch ((PropertyInstanceId)update.Property)
+                    {
+                        case PropertyInstanceId.Monarch:
+                            weenie = weenie with { MonarchId = id };
+                            break;
+                        case PropertyInstanceId.HouseOwner:
+                            weenie = weenie with { HouseOwnerId = id };
+                            break;
+                        case PropertyInstanceId.PetOwner:
+                            weenie = weenie with { PetOwnerId = id };
+                            break;
+                        default:
+                            return this;
+                    }
+                    break;
+
+                default:
+                    return this;
+            }
+
+            changed.Weenie = weenie;
             return changed;
+        }
+
+        /// <summary>
+        /// retail: PublicWeenieDesc::SetPlayerKillerStatus
+        /// </summary>
+        private static ObjectDescriptionFlag WithPlayerKillerStatus(ObjectDescriptionFlag flags, PlayerKillerStatus status)
+        {
+            flags &= ~(ObjectDescriptionFlag.PlayerKiller | ObjectDescriptionFlag.PkLiteStatus | ObjectDescriptionFlag.FreePkStatus);
+
+            return status switch
+            {
+                PlayerKillerStatus.PK => flags | ObjectDescriptionFlag.PlayerKiller,
+                PlayerKillerStatus.PKLite => flags | ObjectDescriptionFlag.PkLiteStatus,
+                PlayerKillerStatus.Free => flags | ObjectDescriptionFlag.FreePkStatus,
+                _ => flags,
+            };
         }
 
         internal KnownObject WithState(PhysicsState state, ushort sequence)

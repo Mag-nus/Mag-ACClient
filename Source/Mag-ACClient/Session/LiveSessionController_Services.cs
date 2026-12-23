@@ -30,7 +30,7 @@ namespace Mag_ACClient
                 h.BuyTime = data.BuyTime;
                 h.RentTime = data.RentTime;
                 h.MaintenanceFree = data.MaintenanceFree;
-                if (data.Type != HouseType.Apartment && data.Position.Cell != 0 && HudMapState.TryCellIdToCoords(data.Position.Cell, out var hx, out var hy))
+                if (data.Type != HouseType.Apartment && data.Position.Cell != 0 && TryOutsideCoords(data.Position, out var hx, out var hy))
                 {
                     h.HasCoordinates = true;
                     h.CoordX = hx;

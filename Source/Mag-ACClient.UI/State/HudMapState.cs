@@ -103,6 +103,17 @@ namespace Mag_ACClient.UI
             return string.Create(CultureInfo.InvariantCulture, $"{Math.Abs(coordY):0.0}{ns}{sep}{Math.Abs(coordX):0.0}{ew}");
         }
 
+        /// <summary>
+        /// The land coordinate under a point of the map image, false outside the area that the markers are in.
+        /// retail: gmMapUI::ListenToElementMessage
+        /// </summary>
+        public static bool TryGetLandCoordAt(int mapLocalX, int mapLocalY, out int landX, out int landY)
+        {
+            landX = 2047 * (mapLocalX - MapBoxX0) / (MapBoxX1 - MapBoxX0);
+            landY = 2047 * (MapBoxY0 - mapLocalY) / (MapBoxY1 - MapBoxY0) + 2047;
+            return mapLocalX >= MapBoxX0 && mapLocalX < MapBoxX1 && mapLocalY >= MapBoxY0 && mapLocalY < MapBoxY1;
+        }
+
         public static (int X, int Y) ComputeMarkerPixel(double coordX, double coordY, int markerW, int markerH)
         {
             var px = MapBoxX0 - (markerW / 2) + (int)((MapBoxX1 - MapBoxX0 + 1) * (coordX * 10.0 + 1024.0) / 2048.0);

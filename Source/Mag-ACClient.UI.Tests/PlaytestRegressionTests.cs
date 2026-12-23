@@ -76,17 +76,57 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsTrue(toolbar.Draggable);
             Assert.IsTrue(dock.Draggable);
 
-            // Drag dock by its title/border area.
             var startX = dock.Bounds.X;
             var startY = dock.Bounds.Y;
-            var grabX = dock.Bounds.X + 40;
-            var grabY = dock.Bounds.Y + 8;
+
+            // The body of a window doesn't move it.
+            hud.HandleMouseDown(dock.Bounds.X + 40, dock.Bounds.Y + 8);
+            hud.HandleMouseMove(dock.Bounds.X - 20, dock.Bounds.Y - 22);
+            hud.HandleMouseUp();
+            Assert.AreEqual(startX, dock.Bounds.X);
+
+            // One of its drag bars does.
+            var bar = dock.FindById(0x1000065Cu);
+            Assert.IsNotNull(bar);
+            var grabX = bar.Bounds.X + bar.Bounds.Width / 2;
+            var grabY = bar.Bounds.Y + bar.Bounds.Height / 2;
             Assert.IsTrue(hud.HandleMouseDown(grabX, grabY));
             hud.HandleMouseMove(grabX - 60, grabY - 30);
             hud.HandleMouseUp();
 
             Assert.IsTrue(dock.Bounds.X < startX, $"Expected dock X to move left from {startX}, got {dock.Bounds.X}");
             Assert.IsTrue(dock.Bounds.Y < startY, $"Expected dock Y to move up from {startY}, got {dock.Bounds.Y}");
+
+            // A new resolution puts it back where the dats have it.
+            hud.Layout(1024, 768);
+            Assert.AreEqual(1024, dock.Bounds.Right);
+        }
+
+        [TestMethod]
+        public void Vitals_ALeftPressTogglesNumbersAndIcons()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true);
+            hud.Layout(1280, 720);
+            var vitals = hud.FindElement(0x100005F9u);
+            var x = vitals.Bounds.X + 80;
+            var y = vitals.Bounds.Y + 29;
+
+            void Press()
+            {
+                hud.HandleMouseDown(x, y);
+                hud.HandleMouseUp();
+            }
+
+            Press();
+            Assert.AreEqual(0x10000006u, vitals.StateId);
+            Press();
+            Assert.AreEqual(0x10000007u, vitals.StateId);
+
+            hud.HandleRightClick(x, y);
+            Assert.AreEqual(0x10000007u, vitals.StateId);
         }
 
         [TestMethod]
@@ -137,7 +177,7 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true);
             hud.SecondsSinceLastServerPacket = 0.5;
             hud.LinkRoundTripMs = 24f;
-            hud.LinkPacketLossPercent = 0.25f;
+            hud.LinkPacketLoss = 0.25f;
             hud.LinkDatagramsSent = 120;
             hud.LinkDatagramsReceived = 119;
             hud.LinkPacketsResent = 1;
@@ -906,7 +946,7 @@ namespace Mag_ACClient.UI.Tests
             var pingCount = 0;
             hud.PingRequested = () => pingCount++;
             hud.SecondsSinceLastServerPacket = 6.0;
-            hud.LinkPacketLossPercent = 0f;
+            hud.LinkPacketLoss = 0f;
             hud.SelectTab(HudPanelTab.Inventory);
             hud.ShowPanelsDock = true;
             var linkLamp = hud.FindElement(0x100000F8u);

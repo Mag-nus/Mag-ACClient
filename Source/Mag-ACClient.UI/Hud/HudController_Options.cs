@@ -22,8 +22,8 @@ namespace Mag_ACClient.UI
                 ShowPanelsDock = false;
             else
             {
-                ShowPanelsDock = true;
                 SelectTab(HudPanelTab.Options);
+                ShowPanelsDock = true;
                 optionsSubTabSelector?.Invoke(OptionsGameplayPageId);
             }
         }

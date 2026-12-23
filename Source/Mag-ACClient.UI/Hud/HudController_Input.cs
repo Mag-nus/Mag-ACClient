@@ -407,6 +407,15 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
+            if (ShowPanelsDock && ActiveTab == HudPanelTab.Map && mapImageEl != null && mapImageEl.Visible && mapImageEl.Bounds.Contains(x, y)
+                && UiAutomation.IsDescendantOrSelf(root.HitTest(x, y), mapImageEl.Parent)
+                && HudMapState.TryGetLandCoordAt(x - mapImageEl.Bounds.X, y - mapImageEl.Bounds.Y, out var landX, out var landY))
+            {
+                BlurTextInputs();
+                MapPressed?.Invoke(landX, landY);
+                return true;
+            }
+
             if (TryFindRadarBlipAt(x, y, out var radarHitId, out _))
             {
                 BlurTextInputs();
@@ -538,30 +547,21 @@ namespace Mag_ACClient.UI
                     break;
                 }
 
+            if (FindAncestorByType(hit, UiElement.DragbarElementType) == null)
+                ToggleVitalsDisplayState(hit);
+
             if (!LockUi && pressedElement == null && hudRepeatAction == null)
             {
+                // retail: only a drag bar moves a window (UIElement_Dragbar::StartMouseMoving)
                 var dragbar = FindAncestorByType(hit, UiElement.DragbarElementType);
                 UiElement dragTarget = null;
-                if (dragbar != null)
+                for (var cur = dragbar?.Parent; cur != null && cur != root; cur = cur.Parent)
                 {
-                    // Retail UIElement_Dragbar::StartMouseMoving moves its owning top-level panel.
-                    for (var cur = dragbar.Parent; cur != null && cur != root; cur = cur.Parent)
+                    if (cur.Draggable || cur.Parent == root)
                     {
-                        if (cur.Draggable || cur.Parent == root)
-                        {
-                            dragTarget = cur;
-                            break;
-                        }
+                        dragTarget = cur;
+                        break;
                     }
-                }
-                else
-                {
-                    for (var cur = hit; cur != null; cur = cur.Parent)
-                        if (cur.Draggable)
-                        {
-                            dragTarget = cur;
-                            break;
-                        }
                 }
 
                 if (dragTarget != null)
@@ -779,28 +779,28 @@ namespace Mag_ACClient.UI
                 return true;
             }
 
-            var activeVitals = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
-            if (activeVitals != null && activeVitals.Visible && activeVitals.Bounds.Contains(x, y))
-            {
-                ToggleVitalsDisplayState();
-                return true;
-            }
-
             return ContainsPoint(x, y);
         }
 
-        private void ToggleVitalsDisplayState()
+        /// <summary>
+        /// A left press on a vitals window switches that window between numbers and icons. The first gives numbers, which is what it shows anyway.
+        /// retail: gmVitalsUI::ListenToElementMessage
+        /// </summary>
+        private void ToggleVitalsDisplayState(UiElement hit)
         {
-            var primary = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
-            if (primary == null)
+            const uint NumbersState = 0x10000006u;
+            const uint IconsState = 0x10000007u;
+
+            var window = hit == null ? null
+                : vitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, vitalsPanel) ? vitalsPanel
+                : sideVitalsPanel != null && UiAutomation.IsDescendantOrSelf(hit, sideVitalsPanel) ? sideVitalsPanel
+                : null;
+            if (window == null)
                 return;
-            const uint StateA = 0x10000006u;
-            const uint StateB = 0x10000007u;
-            var next = primary.StateId == StateB ? StateA : StateB;
-            if (vitalsPanel != null && vitalsPanel.HasState(next))
-                vitalsPanel.SetState(next);
-            if (sideVitalsPanel != null && sideVitalsPanel.HasState(next))
-                sideVitalsPanel.SetState(next);
+
+            var next = window.StateId == NumbersState ? IconsState : NumbersState;
+            if (window.HasState(next))
+                window.SetState(next);
         }
 
         private void BringFloatyPanelToFront(UiElement hit)
@@ -922,15 +922,8 @@ namespace Mag_ACClient.UI
             draggingDragbar = null;
             draggingElement = null;
             draggedThisGesture = false;
-            var activeVitalsAtUp = sideVitalsPanel != null && sideVitalsPanel.Visible ? sideVitalsPanel : vitalsPanel;
             if (finishedDrag)
                 LayoutChanged?.Invoke();
-            else if (pressedElement == null && activeVitalsAtUp != null && activeVitalsAtUp.Visible && activeVitalsAtUp.Bounds.Contains(lastMouseX, lastMouseY) && (dragEl == activeVitalsAtUp || LockUi))
-            {
-                var hitAtUp = root?.HitTest(lastMouseX, lastMouseY);
-                if (hitAtUp != null && UiAutomation.IsDescendantOrSelf(hitAtUp, activeVitalsAtUp))
-                    ToggleVitalsDisplayState();
-            }
 
             if (pressedElement == null)
                 return;
@@ -1067,13 +1060,13 @@ namespace Mag_ACClient.UI
                         targetY -= targetY % 10;
                 }
 
+                RememberDatPlacement(draggingElement);
                 draggingElement.LeftEdge = 1;
                 draggingElement.RightEdge = 0;
                 draggingElement.TopEdge = 1;
                 draggingElement.BottomEdge = 0;
                 draggingElement.AuthoredX = targetX;
                 draggingElement.AuthoredY = targetY;
-                userMovedPanels.Add(draggingElement);
                 draggedThisGesture = true;
                 Layout(viewportWidth, viewportHeight);
                 return;
@@ -1272,34 +1265,36 @@ namespace Mag_ACClient.UI
             var newW = resizeStartW;
             var newH = resizeStartH;
 
+            // retail: UIElement::MouseResizeElement, Shift snaps the dragged edge to a multiple of 10
+            var snap = ShiftHeld ? 10 : 1;
+
             if ((edges & UiElement.ResizeEdgeRight) != 0)
-                newW = Math.Clamp(resizeStartW + dx, minW, Math.Min(maxW, viewportWidth - newX));
+            {
+                var right = resizeStartX + resizeStartW + dx;
+                newW = Math.Clamp(right - right % snap - newX, minW, Math.Min(maxW, viewportWidth - newX));
+            }
             else if ((edges & UiElement.ResizeEdgeLeft) != 0)
             {
                 var rightEdge = resizeStartX + resizeStartW;
-                newW = Math.Clamp(resizeStartW - dx, minW, Math.Min(maxW, rightEdge));
+                var left = resizeStartX + dx;
+                newW = Math.Clamp(rightEdge - (left - left % snap), minW, Math.Min(maxW, rightEdge));
                 newX = rightEdge - newW;
             }
 
             if ((edges & UiElement.ResizeEdgeBottom) != 0)
-                newH = Math.Clamp(resizeStartH + dy, minH, Math.Min(maxH, viewportHeight - newY));
+            {
+                var bottom = resizeStartY + resizeStartH + dy;
+                newH = Math.Clamp(bottom - bottom % snap - newY, minH, Math.Min(maxH, viewportHeight - newY));
+            }
             else if ((edges & UiElement.ResizeEdgeTop) != 0)
             {
                 var bottomEdge = resizeStartY + resizeStartH;
-                newH = Math.Clamp(resizeStartH - dy, minH, Math.Min(maxH, bottomEdge));
+                var top = resizeStartY + dy;
+                newH = Math.Clamp(bottomEdge - (top - top % snap), minH, Math.Min(maxH, bottomEdge));
                 newY = bottomEdge - newH;
             }
 
-            if (ShiftHeld)
-            {
-                newW = Math.Clamp(newW - newW % 10, minW, maxW);
-                newH = Math.Clamp(newH - newH % 10, minH, maxH);
-                if ((edges & UiElement.ResizeEdgeLeft) != 0)
-                    newX = resizeStartX + resizeStartW - newW;
-                if ((edges & UiElement.ResizeEdgeTop) != 0)
-                    newY = resizeStartY + resizeStartH - newH;
-            }
-
+            RememberDatPlacement(panel);
             panel.LeftEdge = 1;
             panel.RightEdge = 0;
             panel.TopEdge = 1;
@@ -1307,7 +1302,6 @@ namespace Mag_ACClient.UI
             panel.AuthoredX = Math.Clamp(newX, 0, Math.Max(0, viewportWidth - newW));
             panel.AuthoredY = Math.Clamp(newY, 0, Math.Max(0, viewportHeight - newH));
             panel.ResizeAuthored(newW, newH);
-            userMovedPanels.Add(panel);
             resizedThisGesture = true;
             Layout(viewportWidth, viewportHeight);
         }

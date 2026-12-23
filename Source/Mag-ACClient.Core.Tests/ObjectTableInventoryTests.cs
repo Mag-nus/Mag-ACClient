@@ -5,6 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages;
 using ACE.Networking.Client;
 using ACE.Networking.Common;
 using ACE.Networking.Common.Messages.Structures;
@@ -212,6 +213,41 @@ namespace Mag_ACClient.Core.Tests
             Assert.AreEqual(Player, Get(Pack).ContainerId);
             Assert.AreEqual(Pack, Get(Sword).ContainerId);
             Assert.AreEqual(Player, Get(Arrows).WielderId);
+        }
+
+        [TestMethod]
+        public void APropertyUpdate_ChangesTheObjectsDescription()
+        {
+            Send(TestMessages.ObjectCreate(Sword, Here, new Vector3(1, 2, 3), Quaternion.Identity, Sequences(instance: 1, position: 1), "Sword"));
+
+            SendInt(PropertyInt.PlayerKillerStatus, (int)PlayerKillerStatus.PK);
+            SendInt(PropertyInt.RadarBlipColor, (int)RadarColor.Red);
+            SendInt(PropertyInt.ShowableOnRadar, (int)RadarBehavior.ShowAlways);
+            Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyBool, 1, Sword, (uint)PropertyBool.Locked, writer => writer.Write(0u)));
+            Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyDataID, 1, Sword, (uint)PropertyDataId.Icon, writer => writer.Write(0x06001234u)));
+            Send(TestMessages.PublicUpdate(PublicUpdateInstanceId, 1, Sword, (uint)PropertyInstanceId.Monarch, writer => writer.Write(Other)));
+
+            var weenie = Get(Sword).Weenie;
+            Assert.IsTrue(weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.PlayerKiller | ObjectDescriptionFlag.Openable));
+            Assert.AreEqual(RadarColor.Red, weenie.RadarColor);
+            Assert.AreEqual(RadarBehavior.ShowAlways, weenie.RadarBehavior);
+            Assert.AreEqual(0x06001234u, weenie.IconId);
+            Assert.AreEqual(Other, weenie.MonarchId);
+
+            SendInt(PropertyInt.PlayerKillerStatus, (int)PlayerKillerStatus.PKLite);
+            var flags = Get(Sword).Weenie.ObjectFlags;
+            Assert.IsTrue(flags.HasFlag(ObjectDescriptionFlag.PkLiteStatus));
+            Assert.IsFalse(flags.HasFlag(ObjectDescriptionFlag.PlayerKiller));
+
+            // A private update is about the player's own character.
+            Send(TestMessages.PrivateUpdate((uint)GameMessageOpcode.PrivateUpdatePropertyInt, 1, (uint)PropertyInt.PlayerKillerStatus,
+                writer => writer.Write((int)PlayerKillerStatus.Free)));
+            Assert.IsTrue(Get(Player).Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.FreePkStatus));
+
+            void SendInt(PropertyInt property, int value)
+            {
+                Send(TestMessages.PublicUpdate((uint)GameMessageOpcode.PublicUpdatePropertyInt, 1, Sword, (uint)property, writer => writer.Write(value)));
+            }
         }
 
         [TestMethod]

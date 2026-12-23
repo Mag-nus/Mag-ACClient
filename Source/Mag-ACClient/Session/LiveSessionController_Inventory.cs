@@ -587,8 +587,8 @@ namespace Mag_ACClient
             {
                 if (hud != null)
                 {
-                    hud.ShowPanelsDock = true;
                     hud.SelectTab(HudPanelTab.Inventory);
+                    hud.ShowPanelsDock = true;
                     hud.SelectInventoryContainer(objectId);
                 }
                 return;
@@ -783,8 +783,8 @@ namespace Mag_ACClient
             else if (hud != null && (objectId == client.Objects.PlayerId
                 || (ObjectTable.IsContainerObject(item) && IsObjectOwnedByPlayer(objectId))))
             {
-                hud.ShowPanelsDock = true;
                 hud.SelectTab(HudPanelTab.Inventory);
+                hud.ShowPanelsDock = true;
                 hud.SelectInventoryContainer(objectId);
             }
             else
