@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 
 namespace Mag_ACClient.UI
 {
@@ -12,6 +13,9 @@ namespace Mag_ACClient.UI
     public sealed class ClientPreferencesStore
     {
         public const string FileName = "UserPreferences.ini";
+
+        // Set when the file was there and could not be read: saving would then write the defaults over the user's settings.
+        private bool unread;
 
         private readonly Dictionary<string, Dictionary<string, string>> sections = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
 
@@ -682,13 +686,21 @@ namespace Mag_ACClient.UI
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
                 return new ClientPreferencesStore();
-            try
+
+            // Another client saving the same file holds it for a moment.
+            const int MaxAttempts = 4;
+            for (var attempt = 1; ; attempt++)
             {
-                return Parse(File.ReadLines(path));
-            }
-            catch (IOException)
-            {
-                return new ClientPreferencesStore();
+                try
+                {
+                    return Parse(File.ReadLines(path));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (attempt >= MaxAttempts)
+                        return new ClientPreferencesStore { unread = true };
+                    Thread.Sleep(15 * attempt);
+                }
             }
         }
 
@@ -721,6 +733,8 @@ namespace Mag_ACClient.UI
         {
             if (string.IsNullOrWhiteSpace(path))
                 return;
+            if (unread)
+                throw new IOException("The settings file could not be read at start, so it is not written over.");
 
             ClientPaths.WriteAllTextAtomic(path, Serialize());
         }

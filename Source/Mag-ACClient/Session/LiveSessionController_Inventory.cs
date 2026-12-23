@@ -3,6 +3,8 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 
+using Microsoft.Extensions.Logging;
+
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -11,6 +13,7 @@ using ACE.Networking.Common.Messages.GameActions;
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
 using Mag_ACClient.Core.Networking;
+using Mag_ACClient.Mods;
 using Mag_ACClient.UI;
 using Mag_ACClient.Render;
 
@@ -186,12 +189,11 @@ namespace Mag_ACClient
             };
             EnqueueFeedback(splitting);
 
-            _ = client.Inventory.SplitToContainerAsync(known.Id, playerId, 0, splitAmount).ContinueWith(t =>
+            Watch(client.Inventory.SplitToContainerAsync(known.Id, playerId, 0, splitAmount), result =>
             {
-                inventorySyncDirty = true;
-                if (t.IsCompletedSuccessfully && t.Result.Outcome != InventoryOutcome.Moved)
+                if (result.Outcome != InventoryOutcome.Moved)
                     EnqueueFeedback(cannotSplit);
-            }, TaskScheduler.Default);
+            });
         }
 
         private void ProcessPendingSplitStagings(uint playerId)
@@ -431,25 +433,22 @@ namespace Mag_ACClient
                     t.PartnerItems.Add(ToHudItemEntry(pObj, selected: false));
         }
 
-        private void WatchInventoryTask(Task<InventoryResult> task)
+        // A failed action is logged here, and would otherwise only surface later as an unobserved task exception.
+        private void Watch<T>(Task<T> task, Action<T> onResult)
         {
             _ = task.ContinueWith(t =>
             {
                 inventorySyncDirty = true;
-                if (t.IsCompletedSuccessfully)
-                    ShowRefusal(t.Result.Outcome, t.Result.Error, t.Result.Message);
+                if (t.IsFaulted)
+                    log.LogError(t.Exception, "An item action failed");
+                else if (t.IsCompletedSuccessfully)
+                    onResult(t.Result);
             }, TaskScheduler.Default);
         }
 
-        private void WatchEquipTask(Task<EquipResult> task)
-        {
-            _ = task.ContinueWith((Task<EquipResult> t) =>
-            {
-                inventorySyncDirty = true;
-                if (t.IsCompletedSuccessfully)
-                    ShowRefusal(t.Result.Outcome, t.Result.Error, t.Result.Message);
-            }, TaskScheduler.Default);
-        }
+        private void WatchInventoryTask(Task<InventoryResult> task) => Watch(task, r => ShowRefusal(r.Outcome, r.Error, r.Message));
+
+        private void WatchEquipTask(Task<EquipResult> task) => Watch(task, r => ShowRefusal(r.Outcome, r.Error, r.Message));
 
         private void ShowRefusal(InventoryOutcome outcome, WeenieError error, string message)
         {
@@ -518,25 +517,17 @@ namespace Mag_ACClient
                     client.RemoveShortcut(shortcut.Index);
         }
 
-        private void WatchUseTask(Task<UseResult> task)
+        private void WatchUseTask(Task<UseResult> task) => Watch(task, res =>
         {
-            _ = task.ContinueWith((Task<UseResult> t) =>
-            {
-                inventorySyncDirty = true;
-                if (t.IsCompletedSuccessfully)
-                {
-                    var res = t.Result;
-                    if (!res.Succeeded)
-                    {
-                        var text = !string.IsNullOrEmpty(res.Message)
-                            ? res.Message
-                            : CombatMessageFormatter.FormatWeenieError(res.Error);
-                        if (!string.IsNullOrEmpty(text))
-                            EnqueueFeedback(text);
-                    }
-                }
-            }, TaskScheduler.Default);
-        }
+            if (res.Succeeded)
+                return;
+
+            var text = !string.IsNullOrEmpty(res.Message)
+                ? res.Message
+                : CombatMessageFormatter.FormatWeenieError(res.Error);
+            if (!string.IsNullOrEmpty(text))
+                EnqueueFeedback(text);
+        });
 
         private bool IsItemInOwnTrade(uint objectId)
         {
@@ -548,6 +539,14 @@ namespace Mag_ACClient
                     return true;
 
             return false;
+        }
+
+        // Forgets the open ground container, and tells the mods. The panel is the caller's to close.
+        private void ForgetGroundContainer()
+        {
+            openGroundContainerId = 0;
+            activeGroundContainerId = 0;
+            ModRuntimeBridge.SetOpenGroundContainer(0);
         }
 
         private void ExecuteWorldUse(uint objectId, KnownObject known)

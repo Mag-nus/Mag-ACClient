@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Numerics;
 
+using Microsoft.Extensions.Logging;
+
 using ACE.Common;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
@@ -95,8 +97,7 @@ namespace Mag_ACClient
                 GroundContainerClosed = containerId =>
                 {
                     var prevActive = activeGroundContainerId;
-                    openGroundContainerId = 0;
-                    activeGroundContainerId = 0;
+                    ForgetGroundContainer();
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                     {
                         // retail: gmExternalContainerUI::CloseCurrentContainer uses the container again
@@ -254,15 +255,15 @@ namespace Mag_ACClient
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
                         client.SaveCharacterOptions(opt1, opt2);
                 },
-                ChatOptionsApplied = () => preferences?.Save(options.PreferencesPath),
+                ChatOptionsApplied = WritePreferences,
                 ConfigOptionsApplied = () =>
                 {
                     currentContext?.ApplyPreferences(preferences);
                     if (preferences != null)
                         client?.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
-                    preferences?.Save(options.PreferencesPath);
+                    WritePreferences();
                 },
-                KeyboardBindingsSaved = () => preferences?.Save(options.PreferencesPath),
+                KeyboardBindingsSaved = WritePreferences,
                 SpellbookFilterChanged = mask =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -549,12 +550,22 @@ namespace Mag_ACClient
                 return;
 
             hud?.SavePreferences(preferences);
+            WritePreferences();
+        }
+
+        private void WritePreferences()
+        {
+            if (preferences == null)
+                return;
+
             try
             {
                 preferences.Save(options.PreferencesPath);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                log.LogError(ex, "The settings were not saved to {Path}", options.PreferencesPath);
+                EnqueueFeedback("Your settings could not be saved.");
             }
         }
 
@@ -816,8 +827,7 @@ namespace Mag_ACClient
                 if (!client.Objects.TryGet(openGroundContainerId, out var gc)
                     || IsOutOfUseRange(playerOrigin, gc))
                 {
-                    openGroundContainerId = 0;
-                    activeGroundContainerId = 0;
+                    ForgetGroundContainer();
                     hud.CloseGroundContainer(notify: true);
                 }
             }

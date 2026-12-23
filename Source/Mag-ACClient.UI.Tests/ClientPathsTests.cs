@@ -116,5 +116,20 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("1920x1080", reloaded.GetString("Display", "Resolution"));
             Assert.AreEqual(0, Directory.GetFiles(Path.GetDirectoryName(target), "*.tmp").Length);
         }
+
+        [TestMethod]
+        public void ClientPreferencesStore_DoesNotWriteOverAFileItCouldNotRead()
+        {
+            var target = Path.Combine(tempRoot, ClientPreferencesStore.FileName);
+            Directory.CreateDirectory(tempRoot);
+            File.WriteAllText(target, "[Display]\nResolution=1920x1080\n");
+
+            ClientPreferencesStore store;
+            using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.None))
+                store = ClientPreferencesStore.LoadOrDefault(target);
+
+            Assert.ThrowsExactly<IOException>(() => store.Save(target));
+            StringAssert.Contains(File.ReadAllText(target), "1920x1080");
+        }
     }
 }

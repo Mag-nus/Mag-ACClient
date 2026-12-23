@@ -1,7 +1,11 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Extensions.Logging;
 using Silk.NET.OpenGL;
+
+using ACE.Common.Logging;
 
 using Mag_ACClient.Assets;
 
@@ -43,6 +47,8 @@ namespace Mag_ACClient.Render
         private const TextureParameterName TextureMaxAnisotropy = (TextureParameterName)0x84FE;
         private const GetPName MaxTextureMaxAnisotropy = (GetPName)0x84FF;
         private const float MaxAnisotropy = 16f;
+
+        private static readonly ILogger log = LogManager.GetLogger(typeof(SurfaceCache));
 
         private readonly GL gl;
         private readonly int size;
@@ -155,7 +161,16 @@ namespace Mag_ACClient.Render
             {
                 var level0 = activePool.Rent(size * size * 4);
                 buffers[0] = level0;
-                builder.MergeSurfaceInto(coarse, surfaceIndex, level0);
+                try
+                {
+                    builder.MergeSurfaceInto(coarse, surfaceIndex, level0);
+                }
+                catch (Exception ex)
+                {
+                    // A block waits for all its surfaces and asks again for a missing one, so one that fails to decode is drawn flat grey.
+                    log.LogError(ex, "Terrain surface {Index} failed to decode", surfaceIndex);
+                    MemoryMarshal.Cast<byte, uint>(level0.AsSpan(0, size * size * 4)).Fill(0xFF808080u);
+                }
 
                 var src = level0;
                 var srcW = size;

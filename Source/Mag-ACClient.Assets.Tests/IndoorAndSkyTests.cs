@@ -987,6 +987,48 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
+        public void DatPatchApplier_LeavesTheCellDatWhenItsIterationOnlyPurges()
+        {
+            var applier = new DatPatchApplier();
+            applier.StageBeginDDD(new (int, int, uint, IReadOnlyList<uint>, IReadOnlyList<uint>)[]
+            {
+                (DatPatchApplier.CellFileType, DatPatchApplier.CellFileId, 983u, Array.Empty<uint>(), new[] { 0xA9B4FFFFu })
+            });
+
+            Assert.IsTrue(applier.IsBeginDddComplete);
+            Assert.IsFalse(applier.HasPendingChanges);
+        }
+
+        [TestMethod]
+        public void DatPatchApplier_ReplacesNoDatWhenOneIsHeldElsewhere()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), "mag-acclient-ddd-test-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                foreach (var name in new[] { "client_portal.dat", "client_local_English.dat" })
+                    using (var writer = new DatDatabaseWriter(Path.Combine(tempDir, name), new DatDatabaseHeader { BlockSize = 0x400, DataSubset = 1 }))
+                        writer.Add(new DatFile { ObjectId = 0x06000001u, Iteration = 10 }, new byte[] { 1 });
+
+                var portalBefore = File.ReadAllBytes(Path.Combine(tempDir, "client_portal.dat"));
+                var applier = new DatPatchApplier();
+                applier.StageData(DatPatchApplier.PortalFileType, DatPatchApplier.PortalFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
+                applier.StageData(DatPatchApplier.LanguageFileType, DatPatchApplier.LanguageFileId, 0x06000002u, 11u, isCompressed: false, new byte[] { 2 });
+
+                using (new FileStream(Path.Combine(tempDir, "client_local_English.dat"), FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Assert.ThrowsExactly<IOException>(() => applier.ApplyToDatsFolder(tempDir, reopenDatManager: false));
+
+                CollectionAssert.AreEqual(portalBefore, File.ReadAllBytes(Path.Combine(tempDir, "client_portal.dat")));
+                Assert.AreEqual(0, Directory.GetFiles(tempDir, "*.tmp").Length);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, recursive: true);
+            }
+        }
+
+        [TestMethod]
         public void ObjectBuilder_TrimAndClearTransientCaches_BoundsCachedMeshes()
         {
             var dats = FindDatsFolder();

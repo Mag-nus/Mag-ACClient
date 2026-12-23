@@ -10,7 +10,7 @@ namespace Mag_ACClient.Core.Movement
 {
     /// <summary>
     /// What a client needs from the dat files to move its character: the land, the buildings, the models and the skill formulas.
-    /// Nothing in it changes once it is read, so one serves every client in the process, from any thread.
+    /// Nothing in it changes once it is read, short of <see cref="Reload"/>, so one serves every client in the process, from any thread.
     /// </summary>
     public sealed class ClientPhysics
     {
@@ -38,7 +38,7 @@ namespace Mag_ACClient.Core.Movement
         /// </summary>
         public string Folder { get; }
 
-        internal PhysicsData Data { get; }
+        internal PhysicsData Data { get; private set; }
 
         internal SkillTable Skills => Data.PortalDat.SkillTable;
 
@@ -117,6 +117,17 @@ namespace Mag_ACClient.Core.Movement
             ArgumentNullException.ThrowIfNull(portal);
             ArgumentNullException.ThrowIfNull(cell);
             return new ClientPhysics(folder ?? string.Empty, new PhysicsData(portal, cell));
+        }
+
+        /// <summary>
+        /// Takes the databases opened again after the dat files were patched. A character already in the world keeps the old ones until it
+        /// enters again.
+        /// </summary>
+        public void Reload(PortalDatDatabase portal, CellDatDatabase cell)
+        {
+            ArgumentNullException.ThrowIfNull(portal);
+            ArgumentNullException.ThrowIfNull(cell);
+            Data = new PhysicsData(portal, cell);
         }
     }
 }

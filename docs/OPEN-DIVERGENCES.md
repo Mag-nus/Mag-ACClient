@@ -29,3 +29,5 @@ Known or suspected differences from the retail client that are not settled: they
 | 21 | **Escape in the stack size and component number fields** | Not read yet. | Drops the typed number. | **Study**. |
 | 22 | **Tooltips without an owner's box** | `SmartBox` names an element for things in the world. | Uses 0x10000395 for all of them. | **Study** which element it is. |
 | 23 | **Tooltips while a dialog is open** | Not compared. | No tooltip shows anywhere while any dialog is open, also one that doesn't block clicks. | **Study**. |
+| 24 | **Cell dat patches** | A cell iteration purges the changed records, and each landblock is downloaded again when the world needs it. | The cell dat is left as it is, so changed landblocks stay the old ones and the server offers the iteration again at every login. | **Fix**: request a missing landblock, info or cell record in the world and write it to the dat. |
+| 25 | **Window while a patch is written** | The patch screen keeps drawing. | The dats are rewritten on the window's thread, so it stops drawing until they are written. | **Fix**, unless a few seconds is acceptable. |

@@ -4,6 +4,10 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Threading;
 
+using Microsoft.Extensions.Logging;
+
+using ACE.Common.Logging;
+
 using Mag_ACClient.Assets;
 
 namespace Mag_ACClient.Render
@@ -24,6 +28,8 @@ namespace Mag_ACClient.Render
         private const int MaxCompletedSurfaces = 16;
         private const int MaxSurfacePoolArrayLength = 16 * 1024 * 1024;
         private const int MaxSurfacePoolArraysPerBucket = 4;
+
+        private static readonly ILogger log = LogManager.GetLogger(typeof(WorldStreamer));
 
         private readonly TerrainBuilder terrainBuilder;
         private readonly ObjectBuilder objectBuilder;
@@ -275,8 +281,9 @@ namespace Mag_ACClient.Render
                                 completedTerrain.Enqueue(new CompletedTerrainBlock(built, tj.LodDiv, tj.Stitch, tj.Generation));
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        log.LogError(ex, "Terrain block {X},{Y} failed to build", tj.BlockX, tj.BlockY);
                         if (tj.Generation == CurrentGeneration)
                             completedTerrain.Enqueue(new CompletedTerrainBlock(new TerrainBlock { BlockX = tj.BlockX, BlockY = tj.BlockY, LodDiv = tj.LodDiv, Vertices = Array.Empty<float>(), Surfaces = Array.Empty<int>() }, tj.LodDiv, tj.Stitch, tj.Generation));
                     }
@@ -304,8 +311,9 @@ namespace Mag_ACClient.Render
                                 prepared.ReturnToPool();
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        log.LogError(ex, "Terrain surface {Index} failed to build", sj.SurfaceIndex);
                     }
                     finally
                     {
@@ -325,8 +333,9 @@ namespace Mag_ACClient.Render
                                 completedObjects.Enqueue(new CompletedObjectBlock(payload, oj.Generation));
                         }
                     }
-                    catch
+                    catch (Exception ex)
                     {
+                        log.LogError(ex, "The objects of block {X},{Y} failed to build", oj.BlockX, oj.BlockY);
                         if (oj.Generation == CurrentGeneration)
                             completedObjects.Enqueue(new CompletedObjectBlock(new BuiltObjectBlock { BlockX = oj.BlockX, BlockY = oj.BlockY }, oj.Generation));
                     }

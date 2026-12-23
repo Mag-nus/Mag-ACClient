@@ -21,10 +21,11 @@ namespace Mag_ACClient
 {
     public sealed partial class LiveSessionController
     {
-        private void DrainInboundMessages(GameWindowContext ctx)
+        private void ReadInboundMessages(GameWindowContext ctx)
         {
             while (client.Messages.TryRead(out var msg))
             {
+                drainedOpcode = msg.Opcode;
                 lastServerPacketTime = inWorldSeconds;
                 ArrivedMessage arrived = msg;
                 if (ChatMessage.TryRead(arrived, out var chat))
@@ -105,16 +106,6 @@ namespace Mag_ACClient
                                 ModRuntimeBridge.NotifyObjectCreated(createdObj);
                         }
                         break;
-                    case GameMessageOpcode.DDD_DataMessage:
-                        if (msg.TryRead(out GameMessageDDDDataMessage inWorldDdd))
-                            datPatchApplier.StageData(inWorldDdd.FileType, inWorldDdd.FileId, inWorldDdd.DataId, inWorldDdd.Iteration, inWorldDdd.IsCompressed, inWorldDdd.Data.Span);
-                        break;
-
-                    case GameMessageOpcode.DDD_EndDDD:
-                        if (datPatchApplier.HasPendingChanges)
-                            ApplyPendingDddPatches();
-                        break;
-
                     case GameMessageOpcode.CharacterError:
                         if (data.Length >= 8)
                         {
@@ -193,7 +184,8 @@ namespace Mag_ACClient
                         return;
 
                     case GameMessageOpcode.CharacterList:
-                        if (msg.TryRead(out GameMessageCharacterList forceList))
+                        // While logging off, the log-off task takes the list: taking it here would leave the task behind and block the next log off.
+                        if (phase != Phase.LoggingOff && msg.TryRead(out GameMessageCharacterList forceList))
                         {
                             TeardownWorldState(ctx);
                             EnterCharacterSelect(ctx, forceList, allowAutoEnter: false);
@@ -339,8 +331,7 @@ namespace Mag_ACClient
                                     hud?.CancelItemDrag();
                                     if (openGroundContainerId != 0)
                                     {
-                                        openGroundContainerId = 0;
-                                        activeGroundContainerId = 0;
+                                        ForgetGroundContainer();
                                         hud?.CloseGroundContainer(notify: false);
                                     }
                                     if (hud != null)
@@ -407,9 +398,7 @@ namespace Mag_ACClient
                                     && (closed.ContainerId == openGroundContainerId || closed.ContainerId == 0))
                                 {
                                     var closedId = closed.ContainerId != 0 ? closed.ContainerId : openGroundContainerId;
-                                    openGroundContainerId = 0;
-                                    activeGroundContainerId = 0;
-                                    ModRuntimeBridge.SetOpenGroundContainer(0);
+                                    ForgetGroundContainer();
                                     ModRuntimeBridge.NotifyContainerClosed(closedId);
                                     hud?.CloseGroundContainer(notify: false);
                                 }
@@ -633,8 +622,7 @@ namespace Mag_ACClient
                 // retail: ClientUISystem::SetGroundObject, which a vendor replaces, sends no Use
                 client.Inventory.CloseGroundContainer(openGroundContainerId);
                 ClearSelectionInContainer(openGroundContainerId, activeGroundContainerId);
-                openGroundContainerId = 0;
-                activeGroundContainerId = 0;
+                ForgetGroundContainer();
                 hud.CloseGroundContainer(notify: false);
             }
 

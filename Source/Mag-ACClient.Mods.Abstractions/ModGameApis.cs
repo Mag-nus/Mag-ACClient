@@ -494,6 +494,10 @@ namespace Mag_ACClient.Mods
     {
         IDisposable OnInboundMessage(Action<ModNetworkMessageEvent> handler);
         IDisposable OnGameEvent(uint gameEventId, Action<ModNetworkMessageEvent> handler);
+        /// <summary>
+        /// Raised on the thread that sends the action, which for those the client sends of its own accord is the receiving thread:
+        /// a handler that touches the HUD must hand the work to the UI thread.
+        /// </summary>
         IDisposable OnOutboundAction(Action<ModOutboundActionEvent> handler);
     }
 

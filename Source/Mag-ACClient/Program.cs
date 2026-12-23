@@ -327,11 +327,7 @@ namespace Mag_ACClient
             StartLogging();
 
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            DatManager.Initialize(dats, true);
-            DatManager.CellDat?.ReleaseDirectoryTree();
-            DatManager.PortalDat?.ReleaseDirectoryTree();
-            DatManager.HighResDat?.ReleaseDirectoryTree();
-            DatManager.LanguageDat?.ReleaseDirectoryTree();
+            DatPatchApplier.OpenDats(dats);
             var isInteractiveRun = string.IsNullOrEmpty(options.ScreenshotPath) && dumpTexture == null && heightAt == null;
             ModManager.Initialize(modsDir, modsDisabled, enableMods, disableMods, useStartupSentinel: isInteractiveRun);
 

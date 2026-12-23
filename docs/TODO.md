@@ -12,6 +12,10 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 - [ ] ACE.DatLoader: read one file without loading the dat's whole directory, so the CLI can get iterations cheaply. The cell dat's directory costs about 85 MB. Make the change in ACE.
 - [ ] Delete the two superseded plans, [ACE.Networking-migration.md](ACE.Networking-migration.md) and [ACE.Physics-migration.md](ACE.Physics-migration.md), if nobody needs them.
 
+## Performance
+
+- Every step of the character's version rebuilds the whole sheet, all packs, the shortcuts and the sorted spellbook, and any creature appearing or leaving rebuilds the inventory and spellbook. Not measured. Separate versions per part, a container index in `ObjectTable` and one enchantment snapshot per sheet would cut it.
+
 ## Next
 
 1. Try movement against an ACE server: walking, jumping, portals, and fights that the character has to walk to.

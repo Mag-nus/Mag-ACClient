@@ -661,7 +661,6 @@ namespace Mag_ACClient.UI
         };
 
         private readonly Dictionary<uint, UiFont> fonts = new Dictionary<uint, UiFont>();
-        private readonly List<(string Text, UiColor Color)> chatLinesCompat = new List<(string, UiColor)>();
         private readonly List<(UiRect Rect, uint LinkId, string TellTarget)> visibleTellLinks = new List<(UiRect, uint, string)>();
         private readonly List<RadarBlip> radarBlips = new List<RadarBlip>();
         private readonly List<string> panelRows = new List<string>();
@@ -1418,7 +1417,7 @@ namespace Mag_ACClient.UI
         public int VitaePenaltyPercent { get; private set; }
         public string VitaePanelText { get; private set; } = "Your Vitae, or life force, is at full strength.";
         public ChatManager Chat { get; } = new ChatManager();
-        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => chatLinesCompat;
+        public IReadOnlyList<(string Text, UiColor Color)> ChatLines => Chat.Tabs[0].Lines.ConvertAll(entry => (entry.Text, entry.Color));
         public string ChatInputText => Chat.InputText;
         public bool ChatMaximized => chatMaximized;
         public uint MainPackId { get; private set; }

@@ -1,5 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+
+using Microsoft.Extensions.Logging;
 
 using ACE.DatLoader;
 using ACE.Entity.Enum;
@@ -25,6 +28,7 @@ namespace Mag_ACClient
 
             appraisalTargetId = objectId;
             appraisalTask = client.AppraiseAsync(objectId, shutdownCts.Token);
+            _ = appraisalTask.ContinueWith(t => log.LogError(t.Exception, "The appraisal failed"), TaskContinuationOptions.OnlyOnFaulted);
         }
 
         private void PollAppraisalResult()

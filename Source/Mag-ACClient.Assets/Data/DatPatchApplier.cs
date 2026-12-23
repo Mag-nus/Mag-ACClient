@@ -33,10 +33,6 @@ namespace Mag_ACClient.Assets
         public const int HighResFileType = 0x69466948; // "HiFi" little-endian
         public const int HighResFileId = 1;
 
-        private const uint DatFileTypeLandBlock = 0x01u;
-        private const uint DatFileTypeLandBlockInfo = 0x02u;
-        private const uint DatFileTypeEnvCell = 0x03u;
-
         private sealed class StagedDat
         {
             public Dictionary<uint, (byte[] Data, uint Iteration)> Writes { get; } = new Dictionary<uint, (byte[], uint)>();
@@ -46,7 +42,6 @@ namespace Mag_ACClient.Assets
 
         private readonly Dictionary<(int FileType, int FileId), StagedDat> staged = new Dictionary<(int, int), StagedDat>();
         private readonly HashSet<(int FileType, int FileId, uint DataId)> expectedDownloads = new HashSet<(int, int, uint)>();
-        private readonly List<(uint ResourceType, uint DataId)> cellPullRequests = new List<(uint, uint)>();
         private bool beginReceived;
 
         public bool HasPendingChanges
@@ -68,7 +63,6 @@ namespace Mag_ACClient.Assets
         {
             staged.Clear();
             expectedDownloads.Clear();
-            cellPullRequests.Clear();
             beginReceived = false;
         }
 
@@ -85,16 +79,6 @@ namespace Mag_ACClient.Assets
             return null;
         }
 
-        public static uint ResolveCellResourceType(uint dataId)
-        {
-            var low = dataId & 0xFFFFu;
-            if (low == 0xFFFFu)
-                return DatFileTypeLandBlock;
-            if (low == 0xFFFEu)
-                return DatFileTypeLandBlockInfo;
-            return DatFileTypeEnvCell;
-        }
-
         /// <summary>
         /// Stages iteration metadata, purge lists, and expected download IDs from DDD_BeginDDD.
         /// </summary>
@@ -102,14 +86,20 @@ namespace Mag_ACClient.Assets
         {
             beginReceived = true;
             expectedDownloads.Clear();
-            cellPullRequests.Clear();
             if (missingIterations == null)
                 return;
+
+            // A server's cell iteration only purges, and retail downloads each landblock again when it needs it. Without that the cell dat is
+            // left as it is, to avoid deleting landblocks that never come back.
+            var keepCellDat = false;
+            for (var i = 0; i < missingIterations.Count; i++)
+                if (IsCellDat(missingIterations[i].FileType, missingIterations[i].FileId) && missingIterations[i].IdsToPurge?.Count > 0)
+                    keepCellDat = true;
 
             for (var i = 0; i < missingIterations.Count; i++)
             {
                 var mi = missingIterations[i];
-                if (ResolveDatFileName(mi.FileType, mi.FileId) == null)
+                if (ResolveDatFileName(mi.FileType, mi.FileId) == null || keepCellDat && IsCellDat(mi.FileType, mi.FileId))
                     continue;
 
                 var bucket = GetOrCreateBucket(mi.FileType, mi.FileId);
@@ -121,28 +111,36 @@ namespace Mag_ACClient.Assets
                         bucket.Purges.Add(mi.IdsToPurge[p]);
 
                 if (mi.IdsToDownload != null)
-                {
-                    var isCell = mi.FileType == CellFileType && mi.FileId == CellFileId;
                     for (var d = 0; d < mi.IdsToDownload.Count; d++)
-                    {
-                        var id = mi.IdsToDownload[d];
-                        if (isCell)
-                            cellPullRequests.Add((ResolveCellResourceType(id), id));
-                        else
-                            expectedDownloads.Add((mi.FileType, mi.FileId, id));
-                    }
-                }
+                        expectedDownloads.Add((mi.FileType, mi.FileId, mi.IdsToDownload[d]));
             }
         }
 
-        public IReadOnlyList<(uint ResourceType, uint DataId)> TakeCellPullRequests()
+        /// <summary>
+        /// The bytes <see cref="ApplyToDatsFolder"/> needs on disk beside the download: it writes a whole copy of each dat it changes.
+        /// </summary>
+        public long RewriteBytes(string datDirectory)
         {
-            if (cellPullRequests.Count == 0)
-                return Array.Empty<(uint, uint)>();
+            var bytes = 0L;
+            foreach (var (fileType, fileId) in staged.Keys)
+            {
+                var file = new FileInfo(Path.Combine(datDirectory, ResolveDatFileName(fileType, fileId)));
+                if (file.Exists)
+                    bytes += file.Length;
+            }
+            return bytes;
+        }
 
-            var copy = cellPullRequests.ToArray();
-            cellPullRequests.Clear();
-            return copy;
+        /// <summary>
+        /// Opens the dats into <see cref="DatManager"/> as the client reads them.
+        /// </summary>
+        public static void OpenDats(string datDirectory, bool keepOpen = true)
+        {
+            DatManager.Initialize(datDirectory, keepOpen);
+            DatManager.CellDat?.ReleaseDirectoryTree();
+            DatManager.PortalDat?.ReleaseDirectoryTree();
+            DatManager.HighResDat?.ReleaseDirectoryTree();
+            DatManager.LanguageDat?.ReleaseDirectoryTree();
         }
 
         /// <summary>
@@ -240,63 +238,69 @@ namespace Mag_ACClient.Assets
                     if (!File.Exists(datPath))
                         continue;
 
-                    var tempPath = datPath + ".patch.tmp";
-                    var existing = new DatDatabase(datPath, keepOpen: false);
-                    var nextIteration = Math.Max(existing.Iteration, (int)bucket.MaxIteration);
-
-                    using (var writer = new DatDatabaseWriter(tempPath, existing.Header))
+                    var tempPath = $"{datPath}.{System.Environment.ProcessId}.patch.tmp";
+                    pendingSwaps.Add((tempPath, datPath, fileName));
+                    var existing = new DatDatabase(datPath, keepOpen: true);
+                    try
                     {
-                        foreach (var (objId, entry) in existing.AllFiles)
+                        var nextIteration = Math.Max(existing.Iteration, (int)bucket.MaxIteration);
+
+                        using (var writer = new DatDatabaseWriter(tempPath, existing.Header))
                         {
-                            if (objId == Iteration.FILE_ID)
-                                continue;
-                            if (bucket.Purges.Contains(objId))
+                            foreach (var (objId, entry) in existing.AllFiles)
                             {
-                                recordsPurged++;
-                                continue;
+                                if (objId == Iteration.FILE_ID)
+                                    continue;
+                                if (bucket.Purges.Contains(objId))
+                                {
+                                    recordsPurged++;
+                                    continue;
+                                }
+                                if (bucket.Writes.ContainsKey(objId))
+                                    continue;
+
+                                var reader = existing.GetReaderForFile(objId);
+                                if (reader != null)
+                                    writer.Add(entry, reader.Buffer);
                             }
-                            if (bucket.Writes.ContainsKey(objId))
-                                continue;
 
-                            var reader = existing.GetReaderForFile(objId);
-                            if (reader != null)
-                                writer.Add(entry, reader.Buffer);
-                        }
-
-                        foreach (var (objId, (bytes, iter)) in bucket.Writes)
-                        {
-                            if (objId == Iteration.FILE_ID)
-                                continue;
-
-                            var bitFlags = existing.AllFiles.TryGetValue(objId, out var prev) ? prev.BitFlags : 0u;
-                            writer.Add(new DatFile
+                            foreach (var (objId, (bytes, iter)) in bucket.Writes)
                             {
-                                BitFlags = bitFlags,
-                                ObjectId = objId,
-                                Date = nowUnix,
-                                Iteration = iter > 0 ? iter : (uint)Math.Max(1, nextIteration)
-                            }, bytes);
-                            recordsWritten++;
-                        }
+                                if (objId == Iteration.FILE_ID)
+                                    continue;
 
-                        if (nextIteration > 0)
-                        {
-                            var iterRecord = new Iteration
+                                var bitFlags = existing.AllFiles.TryGetValue(objId, out var prev) ? prev.BitFlags : 0u;
+                                writer.Add(new DatFile
+                                {
+                                    BitFlags = bitFlags,
+                                    ObjectId = objId,
+                                    Date = nowUnix,
+                                    Iteration = iter > 0 ? iter : (uint)Math.Max(1, nextIteration)
+                                }, bytes);
+                                recordsWritten++;
+                            }
+
+                            if (nextIteration > 0)
                             {
-                                TotalIterations = nextIteration,
-                                Ints = new Dictionary<int, int> { [1] = -nextIteration }
-                            };
-                            writer.Add(new DatFile
-                            {
-                                BitFlags = 0,
-                                ObjectId = Iteration.FILE_ID,
-                                Date = nowUnix,
-                                Iteration = (uint)nextIteration
-                            }, iterRecord);
+                                var iterRecord = new Iteration
+                                {
+                                    TotalIterations = nextIteration,
+                                    Ints = new Dictionary<int, int> { [1] = -nextIteration }
+                                };
+                                writer.Add(new DatFile
+                                {
+                                    BitFlags = 0,
+                                    ObjectId = Iteration.FILE_ID,
+                                    Date = nowUnix,
+                                    Iteration = (uint)nextIteration
+                                }, iterRecord);
+                            }
                         }
                     }
-
-                    pendingSwaps.Add((tempPath, datPath, fileName));
+                    finally
+                    {
+                        existing.Close();
+                    }
                 }
 
                 if (pendingSwaps.Count == 0)
@@ -305,37 +309,43 @@ namespace Mag_ACClient.Assets
                     return new DatPatchApplyResult(0, 0, 0, Array.Empty<string>());
                 }
 
+                var updatedNames = new List<string>(pendingSwaps.Count);
                 if (reopenDatManager)
                     DatManager.CloseAll();
 
-                var updatedNames = new List<string>(pendingSwaps.Count);
-                for (var i = 0; i < pendingSwaps.Count; i++)
+                try
                 {
-                    var (tempPath, destPath, fileName) = pendingSwaps[i];
-                    File.Move(tempPath, destPath, overwrite: true);
-                    updatedNames.Add(fileName);
-                }
+                    // Another client with one of them open stops the swap before any dat is replaced.
+                    foreach (var swap in pendingSwaps)
+                        new FileStream(swap.DestPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose();
 
-                if (reopenDatManager)
-                    DatManager.Initialize(datDir, keepOpen);
+                    foreach (var (tempPath, destPath, fileName) in pendingSwaps)
+                    {
+                        File.Move(tempPath, destPath, overwrite: true);
+                        updatedNames.Add(fileName);
+                    }
+                }
+                finally
+                {
+                    if (reopenDatManager)
+                        OpenDats(datDir, keepOpen);
+                }
 
                 Reset();
                 return new DatPatchApplyResult(updatedNames.Count, recordsWritten, recordsPurged, updatedNames);
             }
-            catch
+            finally
             {
-                for (var i = 0; i < pendingSwaps.Count; i++)
+                foreach (var swap in pendingSwaps)
                 {
                     try
                     {
-                        if (File.Exists(pendingSwaps[i].TempPath))
-                            File.Delete(pendingSwaps[i].TempPath);
+                        File.Delete(swap.TempPath);
                     }
                     catch (IOException)
                     {
                     }
                 }
-                throw;
             }
         }
 
@@ -349,6 +359,8 @@ namespace Mag_ACClient.Assets
             }
             return bucket;
         }
+
+        private static bool IsCellDat(int fileType, int fileId) => fileType == CellFileType && fileId == CellFileId;
 
         private static bool LooksLikeZlibHeader(byte cmf, byte flg) =>
             (cmf & 0x0F) == 8 && (cmf >> 4) <= 7 && (((cmf << 8) | flg) % 31) == 0;
