@@ -67,8 +67,9 @@ namespace Mag_ACClient.Core
 
             Chat = new Chat(Session, Character, this.timeProvider);
             Inventory = new Inventory(Session, Objects);
-            Combat = new Combat(Session, Objects, Character);
+            Combat = new Combat(Session, Objects, Character, this.timeProvider);
             Motion = new Motion(world);
+            Combat.Motion = Motion;
 
             if (world != null)
                 world.Combat = Combat;

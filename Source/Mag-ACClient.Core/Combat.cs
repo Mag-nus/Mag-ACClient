@@ -21,7 +21,7 @@ namespace Mag_ACClient.Core
     /// Missile and magic attacks aren't here yet.
     /// retail: ClientCombatSystem
     /// </summary>
-    public sealed class Combat
+    public sealed partial class Combat
     {
         private static readonly TaskCreationOptions async = TaskCreationOptions.RunContinuationsAsynchronously;
 
@@ -31,6 +31,7 @@ namespace Mag_ACClient.Core
         private readonly ClientSession session;
         private readonly ObjectTable objects;
         private readonly CharacterState character;
+        private readonly TimeProvider timeProvider;
         private readonly Lock gate = new Lock();
 
         private CombatMode mode = CombatMode.NonCombat;
@@ -45,11 +46,12 @@ namespace Mag_ACClient.Core
         private long commenceCount;
         private long doneCount;
 
-        internal Combat(ClientSession session, ObjectTable objects, CharacterState character)
+        internal Combat(ClientSession session, ObjectTable objects, CharacterState character, TimeProvider timeProvider)
         {
             this.session = session;
             this.objects = objects;
             this.character = character;
+            this.timeProvider = timeProvider;
         }
 
         /// <summary>
@@ -78,7 +80,7 @@ namespace Mag_ACClient.Core
 
         /// <summary>
         /// Retail ClientCombatSystem::ObjectIsAttackable (0x56B340): requires Creature type; allows FreePkStatus on
-        /// either party; players require mutual PK or PKLite; non-players require Attackable and not contained.
+        /// either party; players require mutual PK or PKLite; non-players require Attackable and no owner whose pet they are.
         /// </summary>
         public static bool IsObjectAttackable(KnownObject target, uint playerId, ObjectDescriptionFlag playerFlags)
         {
@@ -96,7 +98,7 @@ namespace Mag_ACClient.Core
                 return ((playerFlags & ObjectDescriptionFlag.PlayerKiller) != 0 && (targetFlags & ObjectDescriptionFlag.PlayerKiller) != 0)
                     || ((playerFlags & ObjectDescriptionFlag.PkLiteStatus) != 0 && (targetFlags & ObjectDescriptionFlag.PkLiteStatus) != 0);
 
-            return target.ContainerId == 0 && (targetFlags & ObjectDescriptionFlag.Attackable) != 0;
+            return (target.Weenie.PetOwnerId ?? 0) == 0 && (targetFlags & ObjectDescriptionFlag.Attackable) != 0;
         }
 
         public bool IsAttackable(uint targetId)
@@ -124,9 +126,11 @@ namespace Mag_ACClient.Core
             get
             {
                 lock (gate)
-                    return pending != null;
+                    return IsBusy;
             }
         }
+
+        private bool IsBusy => pending != null || awaitingDone || repeating;
 
         /// <summary>
         /// Whether an attack has been sent that the server hasn't yet said is done, which is when the retail client moves and uses no item.
@@ -243,10 +247,12 @@ namespace Mag_ACClient.Core
         /// Toggles between peace mode and the default combat mode for what the character wields.
         /// retail: ClientCombatSystem::ToggleCombatMode (`~` key and toolbar stance button)
         /// </summary>
-        public string ToggleMode()
+        public string ToggleMode() => ToggleMode(waitsUntilReady: false);
+
+        private string ToggleMode(bool waitsUntilReady)
         {
             if (Mode != CombatMode.NonCombat)
-                return SetMode(CombatMode.NonCombat);
+                return SetMode(CombatMode.NonCombat, waitsUntilReady);
 
             var target = GetDefaultMode();
             if (target == CombatMode.NonCombat)
@@ -260,20 +266,24 @@ namespace Mag_ACClient.Core
                     : "You can't enter combat mode right now";
             }
 
-            return SetMode(target);
+            return SetMode(target, waitsUntilReady);
         }
 
         /// <summary>
         /// Changes the character's combat mode, and tells the server.
         /// Returns null, or what the retail client tells its player when it won't.
         /// The retail client also puts the change off while its character is still moving into place.
-        /// This client doesn't animate, and sends at once.
+        /// This client sends at once, but for <see cref="RequestToggleMode"/>.
         /// retail: ClientCombatSystem::SetCombatMode
         /// </summary>
-        public string SetMode(CombatMode newMode)
+        public string SetMode(CombatMode newMode) => SetMode(newMode, waitsUntilReady: false);
+
+        private string SetMode(CombatMode newMode, bool waitsUntilReady)
         {
             if (newMode != CombatMode.NonCombat && newMode != CombatMode.Melee && newMode != CombatMode.Missile && newMode != CombatMode.Magic)
                 throw new ArgumentOutOfRangeException(nameof(newMode));
+
+            var waits = waitsUntilReady && !IsReady(considerAttackingReady: false);
 
             lock (gate)
             {
@@ -286,8 +296,14 @@ namespace Mag_ACClient.Core
                 if (session.IsTeleporting)
                     return "You can't enter combat mode while in portal space";
 
+                if (waits)
+                {
+                    pendingMode = newMode;
+                    return null;
+                }
+
                 repeating = false;
-                mode = newMode;
+                ChangeMode(newMode);
             }
 
             session.SendAction(new GameActionChangeCombatMode(newMode));
@@ -320,7 +336,7 @@ namespace Mag_ACClient.Core
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
 
                 // retail: an attack asked for while one is out waits for the answer. Here the caller is told, and asks again if it still wants to.
-                if (pending != null)
+                if (IsBusy)
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
 
                 request = pending = new TaskCompletionSource<AttackResult>(async);
@@ -354,7 +370,7 @@ namespace Mag_ACClient.Core
                 if (!IsAttackable(targetId))
                     return Task.FromResult(new AttackResult(AttackOutcome.Declined, WeenieError.None, 0, 0, "You must select a valid combat target before attacking"));
 
-                if (pending != null)
+                if (IsBusy)
                     return Task.FromResult(new AttackResult(AttackOutcome.Busy, WeenieError.None, 0, 0, null));
 
                 request = pending = new TaskCompletionSource<AttackResult>(async);
@@ -377,23 +393,16 @@ namespace Mag_ACClient.Core
         {
             lock (gate)
             {
-                if (pending == null && !repeating)
+                if (!awaitingDone && !requestInProgress && !attackCommenced && !repeating)
                     return;
 
                 repeating = false;
+
+                if (buildInProgress && powerBarMode == PowerBarMode.Combat)
+                    HidePowerBar();
             }
 
             session.SendAction(new GameActionCancelAttack());
-        }
-
-        /// <summary>
-        /// The character jumps, which ends an attack that repeats.
-        /// The caller tells the server.
-        /// </summary>
-        internal void StopRepeating()
-        {
-            lock (gate)
-                repeating = false;
         }
 
         /// <summary>
@@ -412,7 +421,9 @@ namespace Mag_ACClient.Core
                 missed = evaded;
                 pending = null;
                 awaitingDone = false;
+                attackCommenced = false;
                 repeating = false;
+                ForgetAttackRequest();
             }
 
             request?.TrySetResult(new AttackResult(AttackOutcome.Done, WeenieError.None, landed + missed, landed, null));
@@ -433,7 +444,7 @@ namespace Mag_ACClient.Core
                     lock (gate)
                     {
                         if (told == CombatMode.NonCombat || told == CombatMode.Melee || told == CombatMode.Missile || told == CombatMode.Magic)
-                            mode = told;
+                            ChangeMode(told);
                     }
                 }
 
@@ -470,8 +481,8 @@ namespace Mag_ACClient.Core
                 case GameEventType.CombatCommenceAttack:
                     lock (gate)
                     {
-                        if (pending != null || repeating)
-                            awaitingDone = true;
+                        awaitingDone = true;
+                        ShowCommencedAttack();
                     }
                     Interlocked.Increment(ref commenceCount);
                     break;
@@ -479,6 +490,14 @@ namespace Mag_ACClient.Core
                 case GameEventType.AttackDone:
                     if (message.TryReadEvent(out GameEventAttackDone done))
                         OnAttackDone(done.Error);
+
+                    break;
+
+                // retail: ClientCommunicationSystem::HandleFailureEvent
+                case GameEventType.WeenieError:
+                    if (message.TryReadEvent(out GameEventWeenieError failure) && failure.Error is WeenieError.MotionFailure or WeenieError.ActionCancelled
+                        or WeenieError.YouAreTooTiredToDoThat or WeenieError.NoMtableData or WeenieError.YouAreTooFatiguedToAttack && IsRepeatAttackInProgress)
+                        CancelAttack();
 
                     break;
 
@@ -506,6 +525,11 @@ namespace Mag_ACClient.Core
             lock (gate)
             {
                 mode = CombatMode.NonCombat;
+                pendingMode = null;
+                usesAdvancedMode = false;
+                requestedHeight = AttackHeight.Medium;
+                requestedPower = 0f;
+                desiredPower = 0.5f;
                 selectedId = 0;
                 selectedHealth = null;
                 kills = 0;
@@ -525,10 +549,13 @@ namespace Mag_ACClient.Core
             int landed;
             int missed;
             var repeats = RepeatsAttacks;
+            bool isRequested;
 
             lock (gate)
             {
                 awaitingDone = false;
+                attackCommenced = false;
+                isRequested = pending == null;
 
                 // An error ends a repeating attack, and the retail client then tells the server to stop.
                 cancel = error != WeenieError.None && repeating;
@@ -555,6 +582,7 @@ namespace Mag_ACClient.Core
             if (cancel)
                 session.SendAction(new GameActionCancelAttack());
 
+            ContinueAttackRequest(isRequested);
             request?.TrySetResult(new AttackResult(AttackOutcome.Done, error, landed + missed, landed, null));
         }
 
@@ -570,31 +598,20 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Sends a TargetedMissileAttack (0x000A) game action with attack height and accuracy bar level (0..1).
+        /// The caller holds the gate.
         /// </summary>
-        public void FireMissile(uint targetId, AttackHeight height = AttackHeight.Medium, float accuracyLevel = 1.0f)
+        private void ChangeMode(CombatMode newMode)
         {
-            session.SendAction(new GameActionTargetedMissileAttack(targetId, height, Math.Clamp(accuracyLevel, 0f, 1f)));
-        }
+            if (newMode == mode)
+                return;
 
-        /// <summary>
-        /// Re-sends the attack action with an updated desired-power slider value while auto-repeating without locking awaitingDone (retail _expectServerResponse = 0).
-        /// </summary>
-        public void SendRepeatPowerUpdate(uint targetId, AttackHeight height, float power, bool allowWhileAwaitingDone = false)
-        {
-            CombatMode currentMode;
-            lock (gate)
-            {
-                if (pending == null || !repeating || (!allowWhileAwaitingDone && awaitingDone))
-                    return;
-                currentMode = mode;
-            }
+            mode = newMode;
+            // As in the retail client, the option counts from the next change of mode.
+            usesAdvancedMode = character.HasOption(CharacterOptions1.AdvancedCombatUI);
 
-            var clamped = Math.Clamp(power, 0f, 1f);
-            if (currentMode == CombatMode.Melee)
-                session.SendAction(new GameActionTargetedMeleeAttack(targetId, height, clamped));
-            else if (currentMode == CombatMode.Missile)
-                session.SendAction(new GameActionTargetedMissileAttack(targetId, height, clamped));
+            // The key that is held no longer attacks, so letting go of it wouldn't end the request.
+            if (!IsAttackMode(newMode))
+                ForgetAttackRequest();
         }
 
         /// <summary>

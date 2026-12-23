@@ -206,20 +206,17 @@ namespace Mag_ACClient.UI
                 }
                 if (combatHighBtn != null && combatHighBtn.Visible && combatHighBtn.Bounds.Contains(x, y))
                 {
-                    mouseChargingAttack = true;
-                    BeginAttackCharge(AttackHeight.High);
+                    PressAttackButton(combatHighBtn, AttackHeight.High);
                     return true;
                 }
                 if (combatMedBtn != null && combatMedBtn.Visible && combatMedBtn.Bounds.Contains(x, y))
                 {
-                    mouseChargingAttack = true;
-                    BeginAttackCharge(AttackHeight.Medium);
+                    PressAttackButton(combatMedBtn, AttackHeight.Medium);
                     return true;
                 }
                 if (combatLowBtn != null && combatLowBtn.Visible && combatLowBtn.Bounds.Contains(x, y))
                 {
-                    mouseChargingAttack = true;
-                    BeginAttackCharge(AttackHeight.Low);
+                    PressAttackButton(combatLowBtn, AttackHeight.Low);
                     return true;
                 }
             }
@@ -949,9 +946,12 @@ namespace Mag_ACClient.UI
                 return;
             }
 
-            if (mouseChargingAttack)
+            if (pressedAttackButton != null)
             {
-                ReleaseAttackCharge();
+                // retail: only a click ends the request, so away from the button the attack stays held
+                if (pressedAttackButton.Bounds.Contains(lastMouseX, lastMouseY))
+                    AttackButtonChanged?.Invoke(pressedAttackHeight, false);
+                pressedAttackButton = null;
                 return;
             }
 

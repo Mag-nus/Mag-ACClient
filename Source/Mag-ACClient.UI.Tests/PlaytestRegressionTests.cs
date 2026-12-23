@@ -902,17 +902,7 @@ namespace Mag_ACClient.UI.Tests
             var hud = new HudController(loadRetailLayouts: true);
             hud.Layout(1280, 720);
 
-            // Classic combat release while attack is active/repeating fires immediately without finishingClassicCharge delay.
             hud.CurrentCombatMode = CombatMode.Melee;
-            hud.AdvancedCombatUi = false;
-            hud.DesiredAttackPower = 0.8f;
-            hud.IsCombatAttackActiveOrRepeating = () => true;
-            float? firedPower = null;
-            hud.AttackRequested = (_, p) => firedPower = p;
-            hud.BeginAttackCharge(AttackHeight.High);
-            hud.ReleaseAttackCharge();
-            Assert.IsTrue(firedPower.HasValue, "Releasing during active/repeating attack must fire immediately.");
-            Assert.AreEqual(0.8f, firedPower.Value, 1e-4f);
 
             // CastSelectedSpell with no spell selected emits retail notice instead of auto-casting slot 0.
             var castFired = false;

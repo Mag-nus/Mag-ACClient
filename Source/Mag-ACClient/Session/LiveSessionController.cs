@@ -128,13 +128,6 @@ namespace Mag_ACClient
         private string lastAttackerName;
         private uint lastAttackerId;
         private double lastAttackerTime = -100.0;
-        private uint lastAttackTargetId;
-        private double lastAttackActivityTime = -100.0;
-        private double attackCancelTime = -1.0;
-        private float lastSentAttackPower = 0.5f;
-        private (AttackHeight Height, float Power)? queuedAttack;
-        private CombatMode? pendingCombatMode;
-        private AttackHeight? heldAttackHeight;
         private bool vitaeInitialized;
         private readonly HashSet<uint> ownedComponentWcids = new HashSet<uint>();
         private CombatMode lastSyncedCombatMode = CombatMode.NonCombat;
@@ -338,6 +331,8 @@ namespace Mag_ACClient
                 autoRunActive = on;
                 hud?.AddChatMessage(on ? "AutoRun ON" : "AutoRun OFF", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
             };
+            client.Combat.AttackTarget = GetAttackTarget;
+            client.Combat.Refused += text => EnqueueFeedback(text);
             client.Motion.MovementRefused += err =>
             {
                 var text = err switch
@@ -956,8 +951,6 @@ namespace Mag_ACClient
             lastAttackerName = null;
             lastAttackerId = 0;
             lastAttackerTime = -100.0;
-            lastSentAttackPower = 0.5f;
-            queuedAttack = null;
             lastSyncedCombatMode = CombatMode.NonCombat;
             while (pendingFeedback.TryDequeue(out _))
                 ;
@@ -983,9 +976,6 @@ namespace Mag_ACClient
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastTransportDatagramsReceived = 0;
-            lastAttackTargetId = 0;
-            lastAttackActivityTime = -100.0;
-            attackCancelTime = -1.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
@@ -1112,8 +1102,6 @@ namespace Mag_ACClient
             lastAttackerName = null;
             lastAttackerId = 0;
             lastAttackerTime = -100.0;
-            lastSentAttackPower = 0.5f;
-            queuedAttack = null;
             lastSyncedCombatMode = CombatMode.NonCombat;
             while (pendingFeedback.TryDequeue(out _))
                 ;
@@ -1140,9 +1128,6 @@ namespace Mag_ACClient
             lastEnchantSyncTime = -10.0;
             lastServerPacketTime = 0.0;
             lastTransportDatagramsReceived = 0;
-            lastAttackTargetId = 0;
-            lastAttackActivityTime = -100.0;
-            attackCancelTime = -1.0;
             lastSkyDayGroup = -1;
             lastSkyPhase = -1f;
             lastPersistentAtDay = false;
@@ -1161,8 +1146,6 @@ namespace Mag_ACClient
                     hud.Journal.SaveToFile();
             }
             hud = null;
-            pendingCombatMode = null;
-            heldAttackHeight = null;
             vitaeInitialized = false;
             ownedComponentWcids.Clear();
             teleportAnim.Reset();
@@ -1206,7 +1189,6 @@ namespace Mag_ACClient
                         client?.Combat.CancelAttack();
                         hud?.CancelUseTargetMode();
                         hud?.CancelItemDrag();
-                        hud?.CancelAttackCharge();
                         // Retail gmSmartBoxUI.c:803 sends "In Portal Space - Please Wait..." on channel 0x1A (top-center transient notice).
                         hud?.AddChatMessage("In Portal Space - Please Wait...", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                         ctx.PlayPortalEnter();
@@ -1532,42 +1514,7 @@ namespace Mag_ACClient
                 }
             }
 
-            if (pendingCombatMode is CombatMode queuedMode && IsPlayerInReadyPosition(considerAttackingReady: false))
-            {
-                pendingCombatMode = null;
-                ApplyCombatModeChange(queuedMode);
-            }
-
-            if (heldAttackHeight is AttackHeight heldHeight
-                && !client.Combat.IsAttackInProgress
-                && !hud.IsChargingAttack
-                && (client.Combat.Mode == CombatMode.Melee || client.Combat.Mode == CombatMode.Missile)
-                && IsPlayerInReadyPosition())
-                hud.BeginAttackCharge(heldHeight, newRequest: false);
-
-            if (hud.IsChargingAttack && !IsPlayerInReadyPosition())
-            {
-                queuedAttack = null;
-                attackCancelTime = inWorldSeconds;
-                client.Combat.CancelAttack();
-                hud.CancelAttackCharge();
-            }
-
-            if (client.Combat.IsAttackInProgress)
-            {
-                var attackStuck = client.Combat.Mode == CombatMode.NonCombat
-                    || (attackCancelTime >= 0.0 && inWorldSeconds - attackCancelTime >= 1.5)
-                    || (lastAttackTargetId != 0 && !IsValidCombatTarget(lastAttackTargetId) && inWorldSeconds - lastAttackActivityTime >= 1.5)
-                    || inWorldSeconds - lastAttackActivityTime >= 6.0;
-                if (attackStuck)
-                {
-                    queuedAttack = null;
-                    attackCancelTime = -1.0;
-                    lastAttackTargetId = 0;
-                    client.Combat.AbandonAttack();
-                    hud.CancelAttackCharge();
-                }
-            }
+            client.Combat.UpdateAttackRequest();
 
             bridge.Sync(allObjects, hasPhysicsWorld ? physicsSnapshots : null, interpAlpha);
             if (!hasPhysicsWorld)

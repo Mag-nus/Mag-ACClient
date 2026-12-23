@@ -190,11 +190,8 @@ namespace Mag_ACClient
                         RequestUseWithTarget(ut.SourceObjectId, targetId);
                 },
                 CombatToggleRequested = ToggleCombatMode,
-                CanBeginAttackCharge = ValidateAndPrepareAttackStart,
-                IsCombatAttackActiveOrRepeating = () => client != null && (client.Combat.IsAttackInProgress || client.Combat.IsRepeating),
-                AttackRequested = ExecuteCombatAttack,
-                RepeatPowerFollowUpRequested = OnOverchargeRepeatFollowUp,
-                DesiredAttackPowerChanged = OnDesiredAttackPowerChanged,
+                AttackButtonChanged = OnAttackKey,
+                DesiredAttackPowerChanged = power => client?.Combat.DesiredPower = power,
                 CombatOptionToggled = (opt, val) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -827,7 +824,10 @@ namespace Mag_ACClient
                 OnCombatModeChanged(currentMode);
             }
             hud.CurrentCombatMode = currentMode;
-            hud.AdvancedCombatUi = client.Character.HasOption(CharacterOptions1.AdvancedCombatUI);
+            hud.AdvancedCombatUi = client.Combat.UsesAdvancedMode;
+            hud.SelectedAttackHeight = client.Combat.RequestedHeight;
+            hud.DesiredAttackPower = client.Combat.DesiredPower;
+            hud.SetAttackPowerBar((HudPowerBarMode)client.Combat.PowerBarMode, client.Combat.PowerBarLevel);
             hud.AutoRepeatAttackOption = client.Character.HasOption(CharacterOptions1.AutoRepeatAttack);
             hud.AutoTargetOption = client.Character.HasOption(CharacterOptions1.AutoTarget);
             hud.KeepTargetInViewOption = client.Character.HasOption(CharacterOptions1.ViewCombatTarget);
@@ -868,7 +868,6 @@ namespace Mag_ACClient
             hud.LinkDatagramsSent = netStats.DatagramsSent;
             hud.LinkDatagramsReceived = netStats.DatagramsReceived;
             hud.LinkPacketsResent = netStats.PacketsResent;
-            hud.IsDualWieldStance = stance == MotionStance.DualWieldCombat;
             hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
 
             if (hud.KeepTargetInViewOption

@@ -268,6 +268,7 @@ void main()
             if (window != null)
                 window.Title = title ?? string.Empty;
         }
+        private readonly HashSet<Key> heldAttackKeys = new HashSet<Key>();
         private Key? heldEditKey;
         private double heldEditKeyElapsed;
         private double heldEditKeyNextRepeat;
@@ -543,7 +544,6 @@ void main()
                     autoRun = false;
                     EndMouseLook();
                     options.Hud?.CancelItemDrag();
-                    options.Hud?.CancelAttackCharge();
                 }
             };
             window.Run();
@@ -771,9 +771,9 @@ void main()
                                     followCamera?.ZoomStep(MathF.Abs(scroll.Y));
                                     return;
                                 }
-                                if (DispatchKeyboardAction(wheelAction, pressed: true, options.Hud.CurrentCombatMode, ctrl))
+                                if (DispatchKeyboardAction(Key.Unknown, wheelAction, options.Hud.CurrentCombatMode, ctrl))
                                 {
-                                    DispatchKeyboardAction(wheelAction, pressed: false, options.Hud.CurrentCombatMode, ctrl);
+                                    OnKeyUp(Key.Unknown);
                                     return;
                                 }
                             }

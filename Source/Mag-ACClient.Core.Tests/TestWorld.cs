@@ -23,7 +23,7 @@ namespace Mag_ACClient.Core.Tests
         public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
         /// <param name="physics">The dat files, for a character that can move, or null for one that can't.</param>
-        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null)
+        public static GameClient NewClient(ScriptedServer server, ClientPhysics physics = null, ArrivedMessageHandler handler = null)
         {
             return new GameClient(new GameClientOptions
             {
@@ -39,7 +39,7 @@ namespace Mag_ACClient.Core.Tests
                     },
                     LoginCompleteDelay = TimeSpan.Zero,
                 },
-            });
+            }, handler: handler);
         }
 
         /// <summary>

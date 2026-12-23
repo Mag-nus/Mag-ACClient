@@ -42,103 +42,23 @@ namespace Mag_ACClient.UI
             return el;
         }
 
-        public void BeginAttackCharge(AttackHeight height, bool newRequest = true)
+        private void PressAttackButton(UiElement button, AttackHeight height)
         {
-            if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
-                return;
-            // Ignore OS key-repeat presses while already charging the same height.
-            if (chargingAttack && chargingAttackHeight == height)
-                return;
-            if (CanBeginAttackCharge != null && !CanBeginAttackCharge(newRequest))
-                return;
-
-            SelectedAttackHeight = height;
-            chargingAttackHeight = height;
-            chargingAttack = true;
-            finishingClassicCharge = false;
-            cosmeticAutoRepeatBar = false;
-            attackChargeStartTime = hudElapsedSeconds;
-            attackChargeLevel = 0f;
-            activePowerBarMode = AdvancedCombatUi ? HudPowerBarMode.AdvancedCombat : HudPowerBarMode.Combat;
-            powerBarLevel = 0f;
+            pressedAttackButton = button;
+            pressedAttackHeight = height;
+            AttackButtonChanged?.Invoke(height, true);
         }
 
-        public void ReleaseAttackCharge()
+        /// <summary>
+        /// Shows the power bar of an attack. The bar of a jump comes before it.
+        /// </summary>
+        public void SetAttackPowerBar(HudPowerBarMode mode, float level)
         {
-            if (!chargingAttack)
+            if (activePowerBarMode == HudPowerBarMode.Jump || mode == HudPowerBarMode.Jump)
                 return;
 
-            var height = chargingAttackHeight;
-            var level = attackChargeLevel;
-            chargingAttack = false;
-            mouseChargingAttack = false;
-
-            if (AdvancedCombatUi)
-            {
-                // Retail Advanced Combat sends raw power (down to 0.0) and keeps <PBAR> visible until AttackDone.
-                AttackRequested?.Invoke(height, Math.Clamp(level, 0f, 1f));
-                return;
-            }
-
-            // Retail Classic Combat: releasing while an attack response is pending or repeating queues/switches immediately;
-            // otherwise releasing early finishes filling to DesiredAttackPower before firing.
-            var desired = Math.Clamp(DesiredAttackPower, 0f, 1f);
-            if (IsCombatAttackActiveOrRepeating?.Invoke() == true)
-            {
-                var queuedPower = Math.Clamp(Math.Max(desired, level), 0f, 1f);
-                AttackRequested?.Invoke(height, queuedPower);
-            }
-            else if (level < desired - 0.0001f)
-            {
-                finishingClassicCharge = true;
-                targetClassicPower = desired;
-            }
-            else
-            {
-                var fired = Math.Clamp(level, 0f, 1f);
-                AttackRequested?.Invoke(height, fired);
-                if (fired > desired + 0.001f)
-                    RepeatPowerFollowUpRequested?.Invoke(height, desired);
-            }
-        }
-
-        public void FreezeAttackPowerBar(float requestedPower)
-        {
-            cosmeticAutoRepeatBar = false;
-            finishingClassicCharge = false;
-            var clamped = Math.Clamp(requestedPower, 0f, 1f);
-            attackChargeLevel = clamped;
-            powerBarLevel = clamped;
-            if (activePowerBarMode == HudPowerBarMode.None)
-                activePowerBarMode = AdvancedCombatUi ? HudPowerBarMode.AdvancedCombat : HudPowerBarMode.Combat;
-        }
-
-        public void CancelAttackCharge()
-        {
-            chargingAttack = false;
-            finishingClassicCharge = false;
-            cosmeticAutoRepeatBar = false;
-            mouseChargingAttack = false;
-            attackChargeLevel = 0f;
-            if (activePowerBarMode is HudPowerBarMode.Combat or HudPowerBarMode.AdvancedCombat)
-            {
-                activePowerBarMode = HudPowerBarMode.None;
-                powerBarLevel = 0f;
-            }
-        }
-
-        public void RestartAutoRepeatPowerBar()
-        {
-            if (CurrentCombatMode != CombatMode.Melee && CurrentCombatMode != CombatMode.Missile)
-                return;
-
-            cosmeticAutoRepeatBar = !AdvancedCombatUi;
-            finishingClassicCharge = false;
-            attackChargeStartTime = hudElapsedSeconds;
-            attackChargeLevel = 0f;
-            powerBarLevel = 0f;
-            if (!AdvancedCombatUi)
-                activePowerBarMode = HudPowerBarMode.Combat;
+            activePowerBarMode = mode;
+            powerBarLevel = Math.Clamp(level, 0f, 1f);
         }
 
         public void StepDesiredAttackPower(int notchDelta)

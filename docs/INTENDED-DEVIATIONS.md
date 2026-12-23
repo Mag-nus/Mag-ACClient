@@ -1,6 +1,6 @@
 # Intended Deviations from Retail (EoR 11.6096)
 
-`Mag-ACClient` targets strict End-of-Retail (EoR, `11.6096`) parity by default. This document is the official list of deliberate, approved deviations from stock retail `acclient.exe` behaviour kept in core. Anything that differs from retail and is not listed here, or marked Fixed in [RETAIL-BUGS.md](RETAIL-BUGS.md), is treated as a parity bug.
+`Mag-ACClient` targets strict End-of-Retail (EoR, `11.6096`) parity by default. This document is the official list of deliberate, approved deviations from stock retail `acclient.exe` behaviour kept in core. Anything that differs from retail and is not listed here, or marked Fixed in [RETAIL-BUGS.md](RETAIL-BUGS.md), is treated as a parity bug. The ones that are known but not settled are in [OPEN-DIVERGENCES.md](OPEN-DIVERGENCES.md).
 
 | # | Area | Retail EoR Behaviour | Mag-ACClient Behaviour | Rationale |
 |---|------|----------------------|------------------------|-----------|

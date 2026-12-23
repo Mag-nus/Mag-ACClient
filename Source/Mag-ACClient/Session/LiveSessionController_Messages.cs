@@ -205,12 +205,6 @@ namespace Mag_ACClient
                         {
                             ModRuntimeBridge.NotifyObjectDeleted(deletedObj.ObjectId);
                             openedCorpses.Remove(deletedObj.ObjectId);
-                            if (deletedObj.ObjectId == lastAttackTargetId)
-                            {
-                                lastAttackTargetId = 0;
-                                if (client.Combat.IsAttackInProgress && attackCancelTime < 0.0)
-                                    attackCancelTime = inWorldSeconds;
-                            }
                         }
                         break;
 
@@ -286,7 +280,6 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.AttackerNotification:
-                                lastAttackActivityTime = inWorldSeconds;
                                 if (msg.TryReadEvent(out GameEventAttackerNotification atk))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, atk.DefenderName ?? string.Empty, (uint)atk.DamageType, atk.Damage, (float)atk.Percent, atk.CriticalHit, false));
@@ -310,7 +303,6 @@ namespace Mag_ACClient
                                 }
                                 break;
                             case GameEventType.EvasionAttackerNotification:
-                                lastAttackActivityTime = inWorldSeconds;
                                 if (msg.TryReadEvent(out GameEventEvasionAttackerNotification evAtk))
                                 {
                                     ModRuntimeBridge.NotifyCombatHit(new ModCombatHitEvent(true, evAtk.DefenderName ?? string.Empty, 0, 0, 0f, false, true));
@@ -330,19 +322,13 @@ namespace Mag_ACClient
                             case GameEventType.KillerNotification:
                                 if (msg.TryReadEvent(out GameEventKillerNotification killer) && !string.IsNullOrWhiteSpace(killer.Text))
                                     hud?.AddChatMessage(killer.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                if (client.Combat.IsAttackInProgress && (lastAttackTargetId == 0 || !IsValidCombatTarget(lastAttackTargetId)))
-                                    attackCancelTime = inWorldSeconds;
                                 break;
                             case GameEventType.VictimNotification:
                                 if (msg.TryReadEvent(out GameEventVictimNotification victim))
                                 {
                                     if (!string.IsNullOrWhiteSpace(victim.Text))
                                         hud?.AddChatMessage(victim.Text, ChatManager.GetChannelColor(ChatMessageType.Broadcast), ChatMessageType.Broadcast);
-                                    queuedAttack = null;
-                                    attackCancelTime = -1.0;
-                                    lastAttackTargetId = 0;
                                     client.Combat.AbandonAttack();
-                                    hud?.CancelAttackCharge();
                                     hud?.CancelUseTargetMode();
                                     hud?.CancelItemDrag();
                                     if (openGroundContainerId != 0)
@@ -366,42 +352,8 @@ namespace Mag_ACClient
                                         client.Trade.Close();
                                 }
                                 break;
-                            case GameEventType.CombatCommenceAttack:
-                                lastAttackActivityTime = inWorldSeconds;
-                                // Retail freezes the powerbar at requestedAttackPower when the swing commences.
-                                if (hud != null && !hud.IsChargingAttack)
-                                    hud.FreezeAttackPowerBar(lastSentAttackPower);
-                                break;
                             case GameEventType.AttackDone:
-                                lastAttackActivityTime = inWorldSeconds;
-                                attackCancelTime = -1.0;
                                 ModRuntimeBridge.NotifyAttackDone();
-                                if (msg.TryReadEvent(out GameEventAttackDone atkDone))
-                                {
-                                    if (atkDone.Error != WeenieError.None)
-                                    {
-                                        queuedAttack = null;
-                                        hud?.CancelAttackCharge();
-                                    }
-                                    else if (queuedAttack is var (queuedHeight, queuedPower))
-                                    {
-                                        queuedAttack = null;
-                                        ExecuteCombatAttack(queuedHeight, queuedPower);
-                                    }
-                                    else if (client.Combat.RepeatsAttacks && client.Combat.IsAttackPending && hud != null)
-                                    {
-                                        if (!hud.AdvancedCombatUi
-                                            && MathF.Abs(hud.DesiredAttackPower - lastSentAttackPower) > 0.01f
-                                            && IsValidCombatTarget(selectedTargetId))
-                                        {
-                                            lastSentAttackPower = hud.DesiredAttackPower;
-                                            client.Combat.SendRepeatPowerUpdate(selectedTargetId, hud.SelectedAttackHeight, lastSentAttackPower);
-                                        }
-                                        hud.RestartAutoRepeatPowerBar();
-                                    }
-                                    else
-                                        hud?.CancelAttackCharge();
-                                }
                                 break;
                             case GameEventType.MagicRemoveEnchantment:
                                 if (msg.TryReadEvent(out GameEventMagicRemoveEnchantment expiredEnch))

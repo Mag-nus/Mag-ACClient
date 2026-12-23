@@ -805,7 +805,8 @@ namespace Mag_ACClient.UI
         private UiElement combatMedBtn;
         private UiElement combatLowBtn;
         private bool draggingPowerSlider;
-        private bool mouseChargingAttack;
+        private UiElement pressedAttackButton;
+        private AttackHeight pressedAttackHeight;
         private int draggingPortraitTarget; // 1 = paperdoll, 2 = examine creature
         private int portraitDragLastX;
         private double lastPaperdollClickTime = -10.0;
@@ -1207,13 +1208,6 @@ namespace Mag_ACClient.UI
         private uint componentKeepFocusedWcid;
         private string componentKeepEditText = string.Empty;
         private bool componentKeepReplaceOnType;
-        private bool chargingAttack;
-        private bool finishingClassicCharge;
-        private float targetClassicPower;
-        private bool cosmeticAutoRepeatBar;
-        private double attackChargeStartTime;
-        private float attackChargeLevel;
-        private AttackHeight chargingAttackHeight = AttackHeight.Medium;
         private HudPowerBarMode activePowerBarMode;
         private float powerBarLevel;
 
@@ -1429,11 +1423,8 @@ namespace Mag_ACClient.UI
         public Action TradeCloseRequested { get; set; }
         public Action<HudItemDragPayload, int> ItemDroppedOnTrade { get; set; }
         public Action CombatToggleRequested { get; set; }
-        public Func<bool, bool> CanBeginAttackCharge { get; set; }
-        public Func<bool> IsCombatAttackActiveOrRepeating { get; set; }
         public uint SelectedItemWeenieClassId { get; set; }
-        public Action<AttackHeight, float> AttackRequested { get; set; }
-        public Action<AttackHeight, float> RepeatPowerFollowUpRequested { get; set; }
+        public Action<AttackHeight, bool> AttackButtonChanged { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
         public Action<CharacterOption, bool> CombatOptionToggled { get; set; }
         public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
@@ -1460,14 +1451,11 @@ namespace Mag_ACClient.UI
         public CombatMode CurrentCombatMode { get; set; } = CombatMode.NonCombat;
         public bool AdvancedCombatUi { get; set; }
         public bool RecklessnessTrained { get; set; }
-        public bool IsDualWieldStance { get; set; }
         public bool AutoRepeatAttackOption { get; set; } = true;
         public bool AutoTargetOption { get; set; } = true;
         public bool KeepTargetInViewOption { get; set; }
         public AttackHeight SelectedAttackHeight { get; set; } = AttackHeight.Medium;
         public float DesiredAttackPower { get; set; } = 0.5f;
-        public bool IsChargingAttack => chargingAttack || finishingClassicCharge;
-        public float AttackChargeLevel => attackChargeLevel;
         public HudPowerBarMode ActivePowerBarMode => activePowerBarMode;
         public float VitaeMultiplier { get; set; } = 1f;
         public int VitaePenaltyPercent { get; private set; }
@@ -3127,28 +3115,6 @@ namespace Mag_ACClient.UI
 
             if (Barber.IsOpen && barberRotateDir != 0)
                 Barber.HeadingDegrees = (Barber.HeadingDegrees + barberRotateDir * 120f * (float)dt + 360f) % 360f;
-            if (chargingAttack)
-            {
-                var duration = IsDualWieldStance ? 0.8 : 1.0;
-                attackChargeLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, 1f);
-                powerBarLevel = attackChargeLevel;
-            }
-            else if (finishingClassicCharge)
-            {
-                var duration = IsDualWieldStance ? 0.8 : 1.0;
-                attackChargeLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, targetClassicPower);
-                powerBarLevel = attackChargeLevel;
-                if (attackChargeLevel >= targetClassicPower - 0.0001f)
-                {
-                    finishingClassicCharge = false;
-                    AttackRequested?.Invoke(chargingAttackHeight, targetClassicPower);
-                }
-            }
-            else if (cosmeticAutoRepeatBar && activePowerBarMode == HudPowerBarMode.Combat)
-            {
-                var duration = IsDualWieldStance ? 0.8 : 1.0;
-                powerBarLevel = Math.Clamp((float)((hudElapsedSeconds - attackChargeStartTime) / duration), 0f, Math.Clamp(DesiredAttackPower, 0f, 1f));
-            }
             UpdateChatWindowOpacities(dt);
             for (var i = screenNotices.Count - 1; i >= 0; i--)
             {

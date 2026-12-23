@@ -183,23 +183,19 @@ namespace Mag_ACClient
 
         private void OnCombatModeChanged(CombatMode mode)
         {
-            if (mode == CombatMode.NonCombat)
-            {
-                queuedAttack = null;
-                heldAttackHeight = null;
-                attackCancelTime = -1.0;
-                lastAttackTargetId = 0;
-                client?.Combat.AbandonAttack();
-                hud?.CancelAttackCharge();
-                return;
-            }
-
             if (mode != CombatMode.Melee && mode != CombatMode.Missile)
                 return;
 
             // Retail SetCombatMode clears non-attackable selection (unless self) and auto-targets when entering Melee/Missile.
-            if (selectedTargetId != 0 && selectedTargetId != client.Objects.PlayerId && !IsValidCombatTarget(selectedTargetId))
-                ClearSelection(willinglyLost: true);
+            if (selectedTargetId != 0 && selectedTargetId != client.Objects.PlayerId)
+            {
+                // the thing a creature holds gives way to the creature
+                var target = GetAttackTarget();
+                if (!IsValidCombatTarget(target) || !client.Objects.TryGet(target, out var known))
+                    ClearSelection(willinglyLost: true);
+                else if (target != selectedTargetId)
+                    SelectTarget(target, known);
+            }
 
             if (selectedTargetId == 0 && client.Character.HasOption(CharacterOptions1.AutoTarget))
                 TryAutoSelectCombatTarget();
@@ -207,45 +203,10 @@ namespace Mag_ACClient
 
         private void ToggleCombatMode()
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
+            if (phase != Phase.InWorld || client == null || client.Session.State != ClientSessionState.InWorld)
                 return;
 
-            var targetMode = client.Combat.Mode != CombatMode.NonCombat
-                ? CombatMode.NonCombat
-                : client.Combat.GetDefaultMode();
-            if (client.Combat.Mode == CombatMode.NonCombat && targetMode == CombatMode.NonCombat)
-            {
-                var err = client.Combat.ToggleMode();
-                if (!string.IsNullOrEmpty(err))
-                    EnqueueFeedback(err);
-                return;
-            }
-
-            // Retail ClientCombatSystem::SetCombatMode defers player-requested switches while !PlayerInReadyPosition(false).
-            if (!IsPlayerInReadyPosition(considerAttackingReady: false))
-            {
-                pendingCombatMode = targetMode;
-                return;
-            }
-
-            pendingCombatMode = null;
-            ApplyCombatModeChange(targetMode);
-        }
-
-        private void ApplyCombatModeChange(CombatMode targetMode)
-        {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
-                return;
-
-            var error = client.Combat.SetMode(targetMode);
-            if (!string.IsNullOrEmpty(error))
-            {
-                EnqueueFeedback(error);
-                return;
-            }
-
-            lastSyncedCombatMode = client.Combat.Mode;
-            OnCombatModeChanged(client.Combat.Mode);
+            EnqueueFeedback(inPortalSpace ? "You can't enter combat mode while in portal space" : client.Combat.RequestToggleMode());
         }
 
         // retail: ClientUISystem::OnAction, the Escape key: stops the character and ends a repeating attack
@@ -255,22 +216,14 @@ namespace Mag_ACClient
                 return false;
 
             var moving = !client.Motion.IsStandingStill;
-            var attacking = queuedAttack.HasValue || client.Combat.IsAttackInProgress || (hud != null && hud.IsChargingAttack);
-            if (!moving && !attacking)
+            if (!moving && !client.Combat.IsRepeatAttackInProgress)
                 return false;
 
             client.Motion.StopAll();
             if (moving)
                 hud?.AddChatMessage("Action interrupted", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
 
-            if (attacking)
-            {
-                queuedAttack = null;
-                attackCancelTime = inWorldSeconds;
-                client.Combat.CancelAttack();
-                hud?.CancelAttackCharge();
-            }
-
+            CancelRepeatAttack();
             return true;
         }
 
@@ -283,117 +236,25 @@ namespace Mag_ACClient
             return true;
         }
 
-        private bool IsPlayerInReadyPosition(bool considerAttackingReady = true) =>
-            client == null || !client.Motion.IsAvailable || client.Motion.IsPlayerInReadyPosition(client.Combat.Mode, considerAttackingReady);
-
-        private bool ValidateAndPrepareAttackStart(bool newRequest)
-        {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
-                return false;
-
-            var mode = client.Combat.Mode;
-            if (mode != CombatMode.Melee && mode != CombatMode.Missile)
-                return false;
-
-            // Retail StartAttackRequest allows pre-charging <PBAR> without a target in Advanced Combat, deferring validation to release.
-            if (hud?.AdvancedCombatUi != true && !IsValidCombatTarget(selectedTargetId))
-            {
-                EnqueueFeedback("You must select a valid combat target before attacking");
-                return false;
-            }
-
-            // retail: ClientCombatSystem::StartAttackRequest stops a new request; a key still held builds again without
-            if (newRequest)
-            {
-                client.Motion.CancelJump();
-                client.Motion.MaybeStopCompletely();
-            }
-
-            return IsPlayerInReadyPosition();
-        }
-
         private void OnAttackKey(AttackHeight height, bool pressed)
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || hud == null)
+            if (client == null)
                 return;
 
-            if (pressed)
-            {
-                heldAttackHeight = height;
-                hud.BeginAttackCharge(height);
-            }
-            else
-            {
-                if (heldAttackHeight == height)
-                    heldAttackHeight = null;
-                hud.ReleaseAttackCharge();
-            }
+            if (!pressed)
+                client.Combat.ReleaseAttack();
+            else if (phase == Phase.InWorld && !inPortalSpace && client.Session.State == ClientSessionState.InWorld)
+                client.Combat.PressAttack(height);
         }
 
-        private void ExecuteCombatAttack(AttackHeight height, float power)
+        // retail: ClientCombatSystem::GetAttackTarget
+        private uint GetAttackTarget()
         {
-            if (phase != Phase.InWorld || inPortalSpace || client == null || client.Session.State != ClientSessionState.InWorld)
-                return;
+            var selected = selectedTargetId;
+            if (selected == 0 || client == null || !client.Objects.TryGet(selected, out var known) || IsObjectOwnedByPlayer(selected))
+                return 0;
 
-            var mode = client.Combat.Mode;
-            if (mode != CombatMode.Melee && mode != CombatMode.Missile)
-                return;
-
-            if (!IsValidCombatTarget(selectedTargetId))
-            {
-                EnqueueFeedback("You must select a valid combat target before attacking");
-                hud?.CancelAttackCharge();
-                return;
-            }
-
-            if (!IsPlayerInReadyPosition())
-            {
-                hud?.CancelAttackCharge();
-                return;
-            }
-
-            // Retail EndAttackRequest queues attacks pressed while a server response is pending for replay in AttackDone.
-            if (client.Combat.IsAttackInProgress)
-            {
-                queuedAttack = (height, power);
-                return;
-            }
-
-            lastSentAttackPower = power;
-            lastAttackTargetId = selectedTargetId;
-            lastAttackActivityTime = inWorldSeconds;
-            attackCancelTime = -1.0;
-            var task = mode == CombatMode.Missile
-                ? client.Combat.FireMissileAsync(selectedTargetId, height, power)
-                : client.Combat.AttackAsync(selectedTargetId, height, power);
-            WatchAttackTask(task);
-        }
-
-        private void OnOverchargeRepeatFollowUp(AttackHeight height, float desiredPower)
-        {
-            if (client == null || !client.Combat.RepeatsAttacks || !IsValidCombatTarget(selectedTargetId))
-                return;
-
-            lastSentAttackPower = desiredPower;
-            client.Combat.SendRepeatPowerUpdate(selectedTargetId, height, desiredPower, allowWhileAwaitingDone: true);
-        }
-
-        private void OnDesiredAttackPowerChanged(float power)
-        {
-            // Retail applies slider changes on the next AttackDone while auto-repeating rather than cancelling the in-flight swing.
-        }
-
-        private void WatchAttackTask(Task<AttackResult> task)
-        {
-            _ = task.ContinueWith((Task<AttackResult> t) =>
-            {
-                if (t.IsCompletedSuccessfully)
-                {
-                    var res = t.Result;
-                    if (res.Outcome == AttackOutcome.Declined && !string.IsNullOrEmpty(res.Message))
-                        EnqueueFeedback(res.Message);
-                }
-            }, TaskScheduler.Default);
+            return known.WielderId != 0 ? known.WielderId : selected;
         }
 
         private bool IsValidCombatTarget(uint objectId) =>

@@ -303,11 +303,6 @@ namespace Mag_ACClient.Render
                     autoRun = false;
                     interrupted = true;
                 }
-                if (options.Hud != null && options.Hud.IsChargingAttack)
-                {
-                    options.Hud.CancelAttackCharge();
-                    interrupted = true;
-                }
                 if (options.OnInterruptAction != null && options.OnInterruptAction())
                     interrupted = true;
                 if (interrupted)
@@ -368,7 +363,7 @@ namespace Mag_ACClient.Render
                 var keyName = FormatBindKeyName(key);
                 if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(keyName, shiftHeldCombat, ctrlHeldCombat, altHeldCombat, out var boundAction))
                 {
-                    if (DispatchKeyboardAction(boundAction, pressed: true, combatMode, ctrlHeldCombat))
+                    if (DispatchKeyboardAction(key, boundAction, combatMode, ctrlHeldCombat))
                         return;
                 }
                 if (ctrlHeldCombat || altHeldCombat)
@@ -407,61 +402,23 @@ namespace Mag_ACClient.Render
             if (heldEditKey == key)
                 heldEditKey = null;
 
-            if (options.SkipWorldRender || inPortalSpace || IsModTextInputFocused || (options.Hud != null && options.Hud.AnyTextInputFocused))
-                return;
-
-            if (options.Hud?.CurrentCombatMode == CombatMode.Magic)
-                return;
-
-            var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-            var shift = kb != null && (kb.IsKeyPressed(Key.ShiftLeft) || kb.IsKeyPressed(Key.ShiftRight));
-            var ctrl = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
-            var alt = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
-            if (options.Hud != null && options.Hud.Keyboard.TryResolveAction(FormatBindKeyName(key), shift, ctrl, alt, out var boundAction))
-            {
-                if (DispatchKeyboardAction(boundAction, pressed: false, options.Hud.CurrentCombatMode, shift))
-                    return;
-            }
-
-            switch (key)
-            {
-                case Key.PageDown:
-                    options.OnAttackKey?.Invoke(AttackHeight.High, false);
-                    break;
-                case Key.End:
-                    options.OnAttackKey?.Invoke(AttackHeight.Medium, false);
-                    break;
-                case Key.Delete:
-                    options.OnAttackKey?.Invoke(AttackHeight.Low, false);
-                    break;
-            }
+            // The key ends its attack whatever has taken the input since it went down.
+            if (heldAttackKeys.Remove(key))
+                options.OnAttackKey?.Invoke(default, false);
         }
 
-        private bool DispatchKeyboardAction(string actionKey, bool pressed, CombatMode combatMode, bool ctrlHeld)
+        private void PressAttackKey(Key key, AttackHeight height)
         {
-            if (!pressed)
-            {
-                switch (actionKey)
-                {
-                    case "AttackHigh":
-                        options.OnAttackKey?.Invoke(AttackHeight.High, false);
-                        return true;
-                    case "AttackMedium":
-                        options.OnAttackKey?.Invoke(AttackHeight.Medium, false);
-                        return true;
-                    case "AttackLow":
-                        options.OnAttackKey?.Invoke(AttackHeight.Low, false);
-                        return true;
-                    default:
-                        return false;
-                }
-            }
+            if (heldAttackKeys.Add(key))
+                options.OnAttackKey?.Invoke(height, true);
+        }
 
+        private bool DispatchKeyboardAction(Key key, string actionKey, CombatMode combatMode, bool ctrlHeld)
+        {
             switch (actionKey)
             {
                 case "ToggleCombat":
-                    if (!inPortalSpace)
-                        options.OnCombatToggle?.Invoke();
+                    options.OnCombatToggle?.Invoke();
                     return true;
                 case "AttackHigh":
                     if (!inPortalSpace)
@@ -474,7 +431,7 @@ namespace Mag_ACClient.Render
                                 options.Hud?.StepSpellBarSelection(1);
                         }
                         else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            options.OnAttackKey?.Invoke(AttackHeight.High, true);
+                            PressAttackKey(key, AttackHeight.High);
                     }
                     return true;
                 case "AttackMedium":
@@ -483,7 +440,7 @@ namespace Mag_ACClient.Render
                         if (combatMode == CombatMode.Magic)
                             options.Hud?.CastSelectedSpell();
                         else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            options.OnAttackKey?.Invoke(AttackHeight.Medium, true);
+                            PressAttackKey(key, AttackHeight.Medium);
                     }
                     return true;
                 case "AttackLow":
@@ -497,7 +454,7 @@ namespace Mag_ACClient.Render
                                 options.Hud?.StepSpellBarSelection(-1);
                         }
                         else if (combatMode == CombatMode.Melee || combatMode == CombatMode.Missile)
-                            options.OnAttackKey?.Invoke(AttackHeight.Low, true);
+                            PressAttackKey(key, AttackHeight.Low);
                     }
                     return true;
                 case "StepPowerUp":

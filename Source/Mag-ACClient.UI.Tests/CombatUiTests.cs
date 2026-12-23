@@ -78,7 +78,8 @@ namespace Mag_ACClient.UI.Tests
             var (penPct, penNeed, penText) = CombatMessageFormatter.FormatVitaePanel(0.95f, 50, 50, 100);
             Assert.AreEqual(5, penPct);
             Assert.IsTrue(penNeed > 0);
-            StringAssert.Contains(penText, "5%");
+            StringAssert.Contains(penText, "reduced by 5%. A reduction of less than 15% will not hinder you much, but beware losing much more than that.");
+            StringAssert.Contains(penText, "life force.\n\nThis means");
         }
 
         [TestMethod]
@@ -113,67 +114,38 @@ namespace Mag_ACClient.UI.Tests
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(hud.FindElement(0x100005EFu).Visible);
 
-            // Classic hold-to-charge: keeps charging past DesiredAttackPower (overcharge) while held,
-            // fires at held power + queues slider repeat follow-up on release, and finishes filling on early release.
-            AttackHeight? firedHeight = null;
-            float firedPower = -1f;
-            AttackHeight? repeatFollowUpHeight = null;
-            float repeatFollowUpPower = -1f;
-            hud.AttackRequested = (h, p) =>
-            {
-                firedHeight = h;
-                firedPower = p;
-            };
-            hud.RepeatPowerFollowUpRequested = (h, p) =>
-            {
-                repeatFollowUpHeight = h;
-                repeatFollowUpPower = p;
-            };
-            hud.DesiredAttackPower = 0.5f;
-            hud.BeginAttackCharge(AttackHeight.High);
-            hud.Update(0.25);
+            // The buttons say when they go down and come up, but not when the mouse has left them by then.
+            var button = hud.FindElement(0x10000057u);
+            AttackHeight? held = null;
+            hud.AttackButtonChanged = (height, pressed) => held = pressed ? height : null;
+            hud.HandleMouseDown(button.Bounds.X + 2, button.Bounds.Y + 2);
+            Assert.AreEqual(AttackHeight.High, held);
+            hud.HandleMouseMove(1, 1);
+            hud.HandleMouseUp();
+            Assert.AreEqual(AttackHeight.High, held);
+            hud.HandleMouseDown(button.Bounds.X + 2, button.Bounds.Y + 2);
+            hud.HandleMouseUp();
+            Assert.IsNull(held);
+
+            // The classic bar fills the combat panel, and the advanced one floats.
+            hud.SetAttackPowerBar(HudPowerBarMode.Combat, 0.25f);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x10000613u).Visible, "Plain Combat mode must keep floaty <PBAR> hidden.");
             Assert.AreEqual(0.25f, hud.FindElement(0x10000050u).FillFraction, 0.02f);
-            Assert.IsNull(firedHeight);
 
-            // Holding past 0.5 overcharges to 0.75 without prematurely auto-firing.
-            hud.Update(0.50);
-            Assert.IsNull(firedHeight, "Holding attack in Classic mode must continue overcharging past DesiredAttackPower.");
-            hud.ReleaseAttackCharge();
-            Assert.AreEqual(AttackHeight.High, firedHeight);
-            Assert.AreEqual(0.75f, firedPower, 0.02f);
-            Assert.AreEqual(AttackHeight.High, repeatFollowUpHeight);
-            Assert.AreEqual(0.5f, repeatFollowUpPower, 0.01f);
-
-            // Early release in Classic mode finishes filling to DesiredAttackPower before firing.
-            firedHeight = null;
-            firedPower = -1f;
-            hud.BeginAttackCharge(AttackHeight.Medium);
-            hud.Update(0.15);
-            hud.ReleaseAttackCharge();
-            Assert.IsNull(firedHeight, "Early release in Classic mode must finish filling to DesiredAttackPower first.");
-            hud.Update(0.40);
-            Assert.AreEqual(AttackHeight.Medium, firedHeight);
-            Assert.AreEqual(0.5f, firedPower, 0.01f);
-
-            // AdvancedCombatUi hides <COMB> and shows <PBAR> on charge, firing actual charged level on release and holding <PBAR> until CancelAttackCharge.
-            firedHeight = null;
-            firedPower = -1f;
             hud.AdvancedCombatUi = true;
-            hud.IsDualWieldStance = true; // 0.8s full charge
-            hud.BeginAttackCharge(AttackHeight.Low);
-            hud.Update(0.4); // 50% of 0.8s
+            hud.SetAttackPowerBar(HudPowerBarMode.AdvancedCombat, 0.5f);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x100006B5u).Visible);
             Assert.IsTrue(hud.FindElement(0x10000613u).Visible);
             Assert.AreEqual(0.5f, hud.FindElement(0x10000034u).FillFraction, 0.02f);
-            hud.ReleaseAttackCharge();
-            Assert.AreEqual(AttackHeight.Low, firedHeight);
-            Assert.AreEqual(0.5f, firedPower, 0.02f);
-            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
-            Assert.IsTrue(hud.FindElement(0x10000613u).Visible, "Advanced Combat <PBAR> stays visible until AttackDone.");
-            hud.CancelAttackCharge();
+
+            // A jump has the bar until it is over.
+            hud.SetJumpPowerBar(true, 0.75f);
+            hud.SetAttackPowerBar(HudPowerBarMode.AdvancedCombat, 0.5f);
+            Assert.AreEqual(HudPowerBarMode.Jump, hud.ActivePowerBarMode);
+            hud.SetJumpPowerBar(false, 0f);
+            hud.SetAttackPowerBar(HudPowerBarMode.None, 0f);
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsFalse(hud.FindElement(0x10000613u).Visible);
 

@@ -238,7 +238,7 @@ namespace Mag_ACClient
                 CombatMode.Magic => CursorCombatCategory.Magic,
                 _ => CursorCombatCategory.Peace
             };
-            var state = CursorResolver.ResolveState(hasHover, hud.IsChargingAttack, targetMode, compatible, combatCategory);
+            var state = CursorResolver.ResolveState(hasHover, client.Combat.HasAttackCommenced || client.ItemUse.IsBusy, targetMode, compatible, combatCategory);
             ctx.SetCursor(state.TextureId, state.HotspotX, state.HotspotY);
         }
 
@@ -332,13 +332,8 @@ namespace Mag_ACClient
 
         private void SelectTarget(uint objectId, KnownObject known)
         {
-            // Retail RecvNotice_SelectionChanged cancels auto-repeat when switching target.
-            if (selectedTargetId != objectId && client != null && client.Combat.IsRepeating)
-            {
-                queuedAttack = null;
-                client.Combat.CancelAttack();
-                hud?.CancelAttackCharge();
-            }
+            if (selectedTargetId != objectId)
+                CancelRepeatAttack();
 
             if (lastQueriedHealthTargetId != 0 && lastQueriedHealthTargetId != objectId)
             {
@@ -362,11 +357,12 @@ namespace Mag_ACClient
             if (targetChanged && hud.ShowExaminePanel)
                 RequestExamine(objectId);
 
-            // Retail gmToolbarUI.c:2128-2140: only players/creatures query health (ObjectIsAttackable requires ItemType.Creature);
+            // Retail gmToolbarUI.c:2128-2140: only players, pets and what can be attacked query health;
             // owned non-stackable items query item mana so the server returns the blue mana meter when the item holds mana.
             var isHealthTarget = objectId == client.Objects.PlayerId
-                || (known.Weenie.Type & ItemType.Creature) != 0
-                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player);
+                || known.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.Player)
+                || (known.Weenie.PetOwnerId ?? 0) != 0
+                || IsValidCombatTarget(objectId);
             hud.TargetHasHealthBar = isHealthTarget;
             if (isHealthTarget)
             {
@@ -388,11 +384,17 @@ namespace Mag_ACClient
             }
         }
 
+        // retail: ClientCombatSystem::RecvNotice_SelectionChanged
+        private void CancelRepeatAttack()
+        {
+            if (client != null && client.Combat.IsRepeatAttackInProgress)
+                client.Combat.CancelAttack();
+        }
+
         private void ClearSelection(bool willinglyLost = true)
         {
-            queuedAttack = null;
-            client?.Combat.CancelAttack();
-            hud?.CancelAttackCharge();
+            if (selectedTargetId != 0)
+                CancelRepeatAttack();
             if (lastQueriedHealthTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
                 client.Session.SendAction(new GameActionQueryHealth(0));
             lastQueriedHealthTargetId = 0;
@@ -536,10 +538,10 @@ namespace Mag_ACClient
             // Retail AutoTarget prefers CurrentAttacker (IID 0x0B) within 15s, else closest compass item.
             if (inWorldSeconds - lastAttackerTime < 15.0)
             {
-                var attacker = ResolveLastAttackerObject();
-                if (attacker != null && IsValidCombatTarget(attacker.Id))
+                var attackerId = client.Character.GetInstanceId(PropertyInstanceId.CurrentAttacker) ?? 0u;
+                if (attackerId != 0 && client.Objects.TryGet(attackerId, out var attacker))
                 {
-                    SelectTarget(attacker.Id, attacker);
+                    SelectTarget(attackerId, attacker);
                     return;
                 }
             }

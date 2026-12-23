@@ -236,14 +236,6 @@ namespace Mag_ACClient.UI
             PingRequested?.Invoke();
         }
 
-        private static string FormatLinkStatusTemplate(uint tableId, uint stringId, string value, string fallback)
-        {
-            var parts = UiElement.ResolveStringTableParts(tableId, stringId);
-            if (parts != null && parts.Count > 0)
-                return string.Join(value, parts);
-            return fallback;
-        }
-
         private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit, string tooltip)
         {
             var btn = panel.FindById(elementId);
@@ -537,8 +529,8 @@ namespace Mag_ACClient.UI
                 var pingVal = LinkRoundTripMs.HasValue
                     ? string.Create(CultureInfo.InvariantCulture, $"{LinkRoundTripMs.Value:F0}")
                     : "????";
-                var lossLine = FormatLinkStatusTemplate(StrTable, 0x0CADBA93u, lossVal, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%");
-                var pingLine = FormatLinkStatusTemplate(StrTable, 0x0D6485F7u, pingVal, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)");
+                var lossLine = UiElement.FormatStringTableText(StrTable, 0x0CADBA93u, lossVal, $"\n\n\nPacket loss for the last 10 sec: {lossVal}%");
+                var pingLine = UiElement.FormatStringTableText(StrTable, 0x0D6485F7u, pingVal, $"\n\nRoundtrip Ping time to Server: {pingVal} ms\n(Includes Internet latency)");
                 linkStatusTextEl.Text = info + colors + disc + lossLine + pingLine;
             }
 

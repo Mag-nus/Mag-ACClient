@@ -87,6 +87,12 @@ namespace Mag_ACClient.Core.Movement
             return JumpPending;
         }
 
+        public override void FinishJump()
+        {
+            combat?.FinishJump();
+            base.FinishJump();
+        }
+
         /// <summary>
         /// The time, in seconds, that a jump takes to gather its power.
         /// </summary>
@@ -128,11 +134,8 @@ namespace Mag_ACClient.Core.Movement
         protected override void SendMoveToState(RawMotionState rawState, in WorldPosition position, bool contact, bool standingLongJump, in MovementStamps stamps)
         {
             // retail: ClientCombatSystem::CommenceJump, which tells the server so whether or not there is an attack.
-            if (startsJump && combat != null && combat.RepeatsAttacks)
-            {
-                combat.StopRepeating();
+            if (startsJump && combat != null && combat.CommenceJump())
                 Queue(new GameActionCancelAttack());
-            }
 
             Queue(new GameActionMoveToState(MotionConversion.ToMessage(rawState), newLand ?? position, stamps.Instance, stamps.ServerControlledMove, stamps.Teleport,
                 stamps.ForcePosition, newLand == null ? contact : stoodOnGround, standingLongJump));

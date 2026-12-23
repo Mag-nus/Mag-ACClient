@@ -977,5 +977,14 @@ namespace Mag_ACClient.UI
 
             return string.Concat(parts);
         }
+
+        /// <summary>
+        /// Reads a text that has one variable, and puts a value in its place.
+        /// </summary>
+        public static string FormatStringTableText(uint tableId, uint stringId, string value, string fallback)
+        {
+            var parts = ResolveStringTableParts(tableId, stringId);
+            return parts != null && parts.Count > 0 ? string.Join(value, parts) : fallback;
+        }
     }
 }
