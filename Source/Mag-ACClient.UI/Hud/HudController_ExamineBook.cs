@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 using ACE.Entity.Enum;
 
@@ -219,6 +220,17 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        // retail: ItemExamineUI::HandleInscriptionMousePresses
+        private void ExplainLockedInscription()
+        {
+            var scribe = CurrentExamine.ScribeName;
+            var message = !string.IsNullOrEmpty(scribe) && !string.Equals(scribe, CharacterName, StringComparison.OrdinalIgnoreCase)
+                ? $"Only {scribe} can change the inscription"
+                : CurrentExamine.IsInscribable ? "Item must be in your inventory to inscribe."
+                : "This item is not inscribable.";
+            AddChatMessage(message, null, (ChatMessageType)ChatManager.TransientNoticeChannel);
+        }
+
         private void CommitInscriptionIfChanged()
         {
             if (CurrentExamine == null || !CurrentExamine.CanEditInscription || CurrentExamine.ObjectId == 0)
@@ -252,6 +264,7 @@ namespace Mag_ACClient.UI
                 lastExamineData = CurrentExamine;
                 inscriptionEditText = CurrentExamine.Inscription ?? string.Empty;
                 InscriptionFocused = false;
+                BuildSpellFormula();
             }
 
             if (examineTitleEl != null)
@@ -269,26 +282,27 @@ namespace Mag_ACClient.UI
 
             if (kind == AppraisalKind.Item)
             {
+                // retail: ItemExamineUI::SetInscription; what can't be inscribed has an empty box, which a click explains.
+                var inscribable = CurrentExamine.IsInscribable;
                 if (examineInscriptionEl != null)
                 {
-                    var showBox = CurrentExamine.CanEditInscription || !string.IsNullOrEmpty(CurrentExamine.Inscription);
-                    examineInscriptionEl.Visible = showBox;
-                    if (showBox)
-                    {
-                        var isEmptyPlaceholder = !InscriptionFocused && string.IsNullOrEmpty(inscriptionEditText) && CurrentExamine.CanEditInscription;
-                        SyncTextField(HudTextField.Inscription, isEmptyPlaceholder ? "<Inscribe here>" : inscriptionEditText);
-                        var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
-                            ? ExamineInscriptionPlaceholderState
-                            : UiElement.StateNormal;
-                        if (examineInscriptionEl.StateId != UiElement.StateFocused)
-                            examineInscriptionEl.SetState(state);
-                    }
+                    examineInscriptionEl.Visible = true;
+                    var isEmptyPlaceholder = inscribable && !InscriptionFocused && string.IsNullOrEmpty(inscriptionEditText);
+                    SyncTextField(HudTextField.Inscription, isEmptyPlaceholder ? "<Inscribe here>" : inscribable ? inscriptionEditText : string.Empty);
+                    var state = isEmptyPlaceholder && examineInscriptionEl.HasState(ExamineInscriptionPlaceholderState)
+                        ? ExamineInscriptionPlaceholderState
+                        : UiElement.StateNormal;
+                    if (examineInscriptionEl.StateId != UiElement.StateFocused)
+                        examineInscriptionEl.SetState(state);
                 }
                 if (examineSignatureEl != null)
                 {
-                    var hasScribe = !string.IsNullOrEmpty(CurrentExamine.ScribeName);
-                    examineSignatureEl.Visible = hasScribe;
-                    examineSignatureEl.Text = hasScribe ? $"--{CurrentExamine.ScribeName}" : string.Empty;
+                    // retail: ItemExamineUI::HandleInscriptionGainingFocus signs at once.
+                    var scribe = InscriptionFocused ? CharacterName
+                        : inscribable && !string.IsNullOrEmpty(CurrentExamine.Inscription) ? CurrentExamine.ScribeName
+                        : null;
+                    examineSignatureEl.Visible = !string.IsNullOrEmpty(scribe);
+                    examineSignatureEl.Text = examineSignatureEl.Visible ? $"--{scribe}" : string.Empty;
                 }
             }
             else if (kind == AppraisalKind.Creature)
@@ -296,11 +310,11 @@ namespace Mag_ACClient.UI
                 if (examineCreatureLevelEl != null)
                     examineCreatureLevelEl.Text = CurrentExamine.Level.HasValue ? CurrentExamine.Level.Value.ToString() : "???";
                 if (examineCreatureSubpanelEl != null)
-                    examineCreatureSubpanelEl.Visible = !CurrentExamine.IsPlayer;
+                    examineCreatureSubpanelEl.Visible = !CurrentExamine.IsCharacterPage;
                 if (examineCreatureSpeciesEl != null)
                     examineCreatureSpeciesEl.Text = CurrentExamine.Species ?? string.Empty;
                 if (examineCharSubpanelEl != null)
-                    examineCharSubpanelEl.Visible = CurrentExamine.IsPlayer;
+                    examineCharSubpanelEl.Visible = CurrentExamine.IsCharacterPage;
                 if (examineCharHeritageEl != null)
                     examineCharHeritageEl.Text = CurrentExamine.Heritage ?? string.Empty;
                 if (examineCharProfessionEl != null)
@@ -324,6 +338,7 @@ namespace Mag_ACClient.UI
                     examineSpellDurationEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellDurationText) ? $"Duration: {CurrentExamine.SpellDurationText}" : string.Empty;
                 if (examineSpellRangeEl != null)
                     examineSpellRangeEl.Text = !string.IsNullOrEmpty(CurrentExamine.SpellRangeText) ? $"Range: {CurrentExamine.SpellRangeText}" : string.Empty;
+                GhostMissingComponents();
             }
         }
 
@@ -430,25 +445,17 @@ namespace Mag_ACClient.UI
             var lineH = Math.Max(13, font.LineHeight);
             var y = el.Bounds.Y + 2 - examineScroll.Offset;
             var maxW = Math.Max(0, el.Bounds.Width - 8);
-            foreach (var line in CurrentExamine.CreatureExtraLines)
+            foreach (var row in CurrentExamine.CreatureRows)
             {
-                var h = Math.Max(lineH, font.Measure(line.Text, maxW).Height);
-                if (y + h >= el.Bounds.Y && y < el.Bounds.Bottom)
+                var valueWidth = row.Value.Length == 0 ? 0 : font.Measure(row.Value, maxW, oneLine: true).Width + 4;
+                if (y + lineH >= el.Bounds.Y && y < el.Bounds.Bottom)
                 {
-                    var color = ItemAppraisalFormatter.ToneColor(line.Tone);
-                    var alIdx = line.Text.IndexOf("  AL:", StringComparison.Ordinal);
-                    if (alIdx > 0)
-                    {
-                        var leftText = line.Text.Substring(0, alIdx);
-                        var rightText = line.Text.Substring(alIdx + 2);
-                        var rightW = Math.Max(42, font.Measure(rightText, maxW, oneLine: true).Width + 4);
-                        font.EmitText(list, leftText, el.Bounds.X + 4, y, Math.Max(16, maxW - rightW), color, UiColor.Black, clip, oneLine: true);
-                        font.EmitText(list, rightText, el.Bounds.Right - rightW - 2, y, rightW, color, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
-                    }
-                    else
-                        font.EmitText(list, line.Text, el.Bounds.X + 4, y, maxW, color, UiColor.Black, clip);
+                    var color = ItemAppraisalFormatter.ToneColor(row.Tone);
+                    font.EmitText(list, row.Label, el.Bounds.X + 4, y, Math.Max(16, maxW - valueWidth), color, UiColor.Black, clip, oneLine: true);
+                    if (valueWidth > 0)
+                        font.EmitText(list, row.Value, el.Bounds.Right - valueWidth - 2, y, valueWidth, color, UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
                 }
-                y += h;
+                y += lineH;
             }
             examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
@@ -465,11 +472,9 @@ namespace Mag_ACClient.UI
             var lineH = Math.Max(12, font.LineHeight);
             var maxW = Math.Max(0, el.Bounds.Width - 8);
             var y = el.Bounds.Y + 4 - examineScroll.Offset;
-            var text = string.IsNullOrEmpty(CurrentExamine.SpellWords)
-                ? (CurrentExamine.Description ?? string.Empty)
-                : $"{CurrentExamine.Description}\n\nWords: {CurrentExamine.SpellWords}";
+            var text = CurrentExamine.Description ?? string.Empty;
             if (CurrentExamine.SpellComponents.Count > 0)
-                text += "\n\nCOMPONENTS:";
+                text += "\n\nCOMPONENTS:\n" + string.Join("\n", CurrentExamine.SpellComponents.Select(c => "     " + c.Name));
 
             foreach (var part in text.Split('\n'))
             {
@@ -481,22 +486,53 @@ namespace Mag_ACClient.UI
             examineScroll.Measure(y - el.Bounds.Y + examineScroll.Offset, lineH, el.Bounds.Height);
         }
 
-        private void DrawExamineSpellFormula(UiElement el, UiDrawList list, UiRect clip)
+        // retail: SpellExamineUI::ExamineSpell, a row of component icons centred on where the dat puts the one-icon list.
+        private void BuildSpellFormula()
         {
-            if (CurrentExamine == null || CurrentExamine.SpellComponents.Count == 0)
+            if (examineSpellFormulaEl == null)
                 return;
 
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            const int RowH = 22;
-            var y = el.Bounds.Y + 2;
-            foreach (var comp in CurrentExamine.SpellComponents)
+            examineSpellFormulaEl.Children.Clear();
+
+            foreach (var component in CurrentExamine.SpellComponents)
             {
-                if (y + RowH > el.Bounds.Bottom)
-                    break;
-                if (comp.IconId != 0)
-                    list.AddImage(comp.IconId, new UiRect(el.Bounds.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), comp.Missing ? new UiColor(255, 130, 130, 255) : UiColor.White, clip);
-                font?.EmitText(list, comp.Name, el.Bounds.X + 26, y + 3, Math.Max(0, el.Bounds.Width - 30), comp.Missing ? new UiColor(255, 110, 110, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
-                y += RowH;
+                var icon = UiElement.FromLayoutChild(LayoutExamine, ExamineSpellComponentTemplateId);
+                if (icon == null)
+                    return;
+
+                icon.ImageTextureId = component.IconId;
+                icon.AuthoredX = examineSpellFormulaEl.Children.Count * icon.AuthoredWidth;
+                icon.AuthoredY = 0;
+                icon.MouseVisible = true;
+                var weenieClassId = component.WeenieClassId;
+                icon.Clicked = _ =>
+                {
+                    var owned = spellComponents.FirstOrDefault(c => c.WeenieClassId == weenieClassId);
+                    if (owned != null && owned.SampleObjectId != 0)
+                        SpellComponentIconClicked?.Invoke(owned.SampleObjectId);
+                };
+                examineSpellFormulaEl.AddChild(icon);
+            }
+
+            var count = CurrentExamine.SpellComponents.Count;
+            examineSpellFormulaEl.AuthoredX = spellFormulaListX - (count - 1) * (spellFormulaIconWidth / 2);
+            examineSpellFormulaEl.AuthoredWidth = count * spellFormulaIconWidth;
+        }
+
+        // retail: SpellExamineUI::UpdateComponents, which follows what is in the pack.
+        private void GhostMissingComponents()
+        {
+            if (examineSpellFormulaEl == null)
+                return;
+
+            for (var i = 0; i < examineSpellFormulaEl.Children.Count; i++)
+            {
+                var ghost = examineSpellFormulaEl.Children[i].FindById(ExamineSpellComponentGhostId);
+                if (ghost != null)
+                {
+                    var weenieClassId = CurrentExamine.SpellComponents[i].WeenieClassId;
+                    ghost.Visible = !spellComponents.Any(c => c.WeenieClassId == weenieClassId && c.OwnedCount > 0);
+                }
             }
         }
     }

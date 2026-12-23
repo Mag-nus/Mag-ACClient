@@ -85,6 +85,8 @@ namespace Mag_ACClient.UI
         private const uint ExamineSpellRangeId = 0x10000162u;
         private const uint ExamineSpellTextId = 0x10000163u;
         private const uint ExamineSpellFormulaListId = 0x1000032Du;
+        private const uint ExamineSpellComponentTemplateId = 0x1000032Eu;
+        private const uint ExamineSpellComponentGhostId = 0x10000330u;
         private const uint ExamineScrollGutterId = 0x100005F8u;
 
         // Retail Book panel (<PANS> -> 0x10000182).
@@ -273,6 +275,8 @@ namespace Mag_ACClient.UI
 
         // Retail Character Skills header and Options checkbox/slider/divider texture DataIds.
         private const uint SkillGroupHeaderTexId = 0x06000F90u;
+        private const uint StatRowSelectedTexId = 0x06000F93u;
+        private const int StatRowHeight = 20;
         private const uint OptionsCheckboxOffTexId = 0x06004D15u;
         private const uint OptionsCheckboxOnTexId = 0x06004D17u;
         private const uint OptionsDividerTexId = 0x060012C5u;
@@ -743,7 +747,9 @@ namespace Mag_ACClient.UI
         private bool chatMaximized;
         private int chatSavedY;
         private int chatSavedHeight;
-        private bool awaitingStatRaise;
+        // retail: gmStatManagementUI::m_bAwaitingRaise; true once the raised stat has changed, null while no raise is out.
+        private Func<bool> statRaiseAnswered;
+        private bool statRaiseIsTen;
         private double awaitingStatRaiseElapsed;
 
         private UiElement toolbarPanel;
@@ -923,6 +929,8 @@ namespace Mag_ACClient.UI
         private UiElement examineSpellRangeEl;
         private UiElement examineSpellTextEl;
         private UiElement examineSpellFormulaEl;
+        private int spellFormulaListX;
+        private int spellFormulaIconWidth;
         private readonly ScrollState examineScroll = new ScrollState(isText: true);
         private AppraisalData lastExamineData;
         private string inscriptionEditText = string.Empty;
@@ -1365,6 +1373,7 @@ namespace Mag_ACClient.UI
         public Action<uint> EndowmentRightClicked { get; set; }
         public Action EndowmentUseRequested { get; set; }
         public Action<uint> ComponentRowClicked { get; set; }
+        public Action<uint> SpellComponentIconClicked { get; set; }
         public Action<uint, uint> DesiredComponentLevelChanged { get; set; }
         public Action<uint, string> InscriptionSubmitted { get; set; }
         public Action<uint> BookDataRequested { get; set; }
@@ -2252,8 +2261,8 @@ namespace Mag_ACClient.UI
                     examineSpellFormulaEl = examineSpellPage.FindById(ExamineSpellFormulaListId);
                     if (examineSpellFormulaEl != null)
                     {
-                        examineSpellFormulaEl.ClipChildren = true;
-                        examineSpellFormulaEl.CustomDraw = DrawExamineSpellFormula;
+                        spellFormulaListX = examineSpellFormulaEl.AuthoredX;
+                        spellFormulaIconWidth = examineSpellFormulaEl.AuthoredWidth;
                     }
                 }
                 root.AddChild(examine);
@@ -2775,10 +2784,11 @@ namespace Mag_ACClient.UI
             }
             else if (CurrentFps <= 0f && dt > 1e-6)
                 CurrentFps = (float)(1.0 / dt);
-            if (awaitingStatRaise)
+            if (statRaiseAnswered != null)
             {
                 awaitingStatRaiseElapsed += dt;
-                if (awaitingStatRaiseElapsed >= 2.5)
+                // The time limit is only against a raise the server never answers.
+                if (statRaiseAnswered() || awaitingStatRaiseElapsed >= 2.5)
                     ClearAwaitingStatRaise();
             }
             // Retail UIElementManager::UseTime ticks Global_Loop (3) every frame for MediaType.Animation, Fade, and UIElement_Meter.
@@ -3485,7 +3495,7 @@ namespace Mag_ACClient.UI
                 if (rect.Contains(x, y) && attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count)
                 {
                     var attr = CharacterSheet.Attributes[attrIdx];
-                    return string.IsNullOrEmpty(attr.Description) ? attr.Name : $"{attr.Name}\n{attr.Description}";
+                    return string.IsNullOrEmpty(attr.Description) ? attr.Name : attr.Description;
                 }
 
             foreach (var (rect, skillId) in visibleCharSkillRows)
@@ -3495,8 +3505,9 @@ namespace Mag_ACClient.UI
                     if (skIdx >= 0)
                     {
                         var sk = CharacterSheet.Skills[skIdx];
-                        var header = string.IsNullOrEmpty(sk.FormulaText) ? sk.Name : $"{sk.Name}\nFormula: {sk.FormulaText}";
-                        return string.IsNullOrEmpty(sk.Description) ? header : $"{header}\n{sk.Description}";
+                        if (string.IsNullOrEmpty(sk.FormulaText))
+                            return sk.Description;
+                        return string.IsNullOrEmpty(sk.Description) ? sk.FormulaText : $"{sk.FormulaText}\n{sk.Description}";
                     }
                 }
 

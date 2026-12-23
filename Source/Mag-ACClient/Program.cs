@@ -531,18 +531,13 @@ namespace Mag_ACClient
                     CurrentExamine = new AppraisalData
                     {
                         Name = "Hollow Katar",
-                        Value = 12450,
-                        Burden = null,
-                        MaxDamage = 28,
-                        DamageVariance = 0.45,
-                        DamageType = DamageType.Slash | DamageType.Pierce,
-                        WeaponTime = 20,
-                        ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
-                        HasArmorCleaving = true,
-                        ResistanceCleaving = DamageType.Slash | DamageType.Pierce,
-                        RequiredSkillId = 45,
-                        RequiredSkillName = "Light Weapons",
-                        RequiredSkillLevel = 250
+                        Appraisal = new ACE.Networking.Common.Messages.GameEvents.GameEventIdentifyObjectResponse
+                        {
+                            Success = true,
+                            Ints = [new(ACE.Entity.Enum.Properties.PropertyInt.Value, 12450), new(ACE.Entity.Enum.Properties.PropertyInt.ImbuedEffect, (int)ImbuedEffectType.MeleeDefense)],
+                            Weapon = new ACE.Networking.Common.Messages.Structures.WeaponProfile(DamageType.Slash | DamageType.Pierce, 20, (Skill)45, 28, 0.45, 1.0, 1.0, 0.0, 1.0, 0)
+                        },
+                        Object = new ACE.Networking.Common.Messages.Structures.WeenieDescription { ValidLocations = EquipMask.MeleeWeapon }
                     }
                 };
                 hud.AddChatMessage("Welcome to Dereth!", new UiColor(235, 210, 120, 255));

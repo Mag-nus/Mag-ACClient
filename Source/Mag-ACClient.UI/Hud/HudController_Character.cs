@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -9,9 +10,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        public void ClearAwaitingStatRaise()
+        private void ClearAwaitingStatRaise()
         {
-            awaitingStatRaise = false;
+            statRaiseAnswered = null;
             awaitingStatRaiseElapsed = 0.0;
         }
 
@@ -101,9 +102,7 @@ namespace Mag_ACClient.UI
         {
             if (charInfoTextEl != null)
             {
-                charInfoTextEl.Text = string.IsNullOrWhiteSpace(CharacterSheet.InfoSummaryText)
-                    ? $"Name: {CharacterName}\nLevel: {CharacterSheet.Level}\nBurden: {BurdenPercent}%"
-                    : CharacterSheet.InfoSummaryText;
+                charInfoTextEl.Text = CharacterSheet.InfoSummaryText;
                 charInfoScrollEl?.SyncScrollbar(charInfoTextEl.TextScroll);
             }
 
@@ -169,7 +168,7 @@ namespace Mag_ACClient.UI
 
             var levelEl = pageEl.FindById(CharHeaderLevelId);
             if (levelEl != null)
-                levelEl.Text = sheet.Level.ToString(CultureInfo.InvariantCulture);
+                levelEl.Text = sheet.Level > 0 ? sheet.Level.ToString(CultureInfo.InvariantCulture) : "???";
         }
 
         private void SyncCharacterAttributesPage()
@@ -215,27 +214,25 @@ namespace Mag_ACClient.UI
                     titleEl.AuthoredWidth = 258;
                 }
                 if (l1 != null)
-                    l1.Text = "XP to Raise:";
+                    l1.Text = "Experience To Raise:";
                 if (v1 != null)
-                    v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
+                    v1.Text = entry.CostPlus1 > 0 ? entry.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "Infinity!";
                 if (l2 != null)
                     l2.Text = "Unassigned Experience:";
                 if (v2 != null)
                     v2.Text = sheet.UnassignedExperience.ToString("N0", CultureInfo.InvariantCulture);
 
-                var can1 = !awaitingStatRaise && entry.CostPlus1 > 0 && sheet.UnassignedExperience >= entry.CostPlus1;
-                var can10 = !awaitingStatRaise && entry.CostPlus10 > 0 && sheet.UnassignedExperience >= entry.CostPlus10;
+                var can1 = !IsRaiseOut(ten: false) && entry.CostPlus1 > 0 && sheet.UnassignedExperience >= entry.CostPlus1;
+                var can10 = !IsRaiseOut(ten: true) && entry.CostPlus10 > 0 && sheet.UnassignedExperience >= entry.CostPlus10;
                 if (raiseBtn != null)
                 {
                     raiseBtn.Visible = true;
                     raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
-                    raiseBtn.TooltipText = entry.CostPlus1 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {entry.Name} +1 ({entry.CostPlus1:N0} XP)") : $"{entry.Name} is at maximum ranks";
                 }
                 if (raise10Btn != null)
                 {
                     raise10Btn.Visible = true;
                     raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
-                    raise10Btn.TooltipText = entry.CostPlus10 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {entry.Name} +10 ({entry.CostPlus10:N0} XP)") : $"{entry.Name} is at maximum ranks";
                 }
             }
             else
@@ -317,9 +314,9 @@ namespace Mag_ACClient.UI
                 if (isTrained)
                 {
                     if (l1 != null)
-                        l1.Text = "XP to Raise:";
+                        l1.Text = "Experience To Raise:";
                     if (v1 != null)
-                        v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "MAX";
+                        v1.Text = sk.CostPlus1 > 0 ? sk.CostPlus1.ToString("N0", CultureInfo.InvariantCulture) : "Infinity!";
                     if (l2 != null)
                         l2.Text = "Unassigned Experience:";
                     if (v2 != null)
@@ -331,27 +328,25 @@ namespace Mag_ACClient.UI
                         progEl.UpdateMeterFrame();
                     }
 
-                    var can1 = !awaitingStatRaise && sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
-                    var can10 = !awaitingStatRaise && sk.CostPlus10 > 0 && sheet.UnassignedExperience >= sk.CostPlus10;
+                    var can1 = !IsRaiseOut(ten: false) && sk.CostPlus1 > 0 && sheet.UnassignedExperience >= sk.CostPlus1;
+                    var can10 = !IsRaiseOut(ten: true) && sk.CostPlus10 > 0 && sheet.UnassignedExperience >= sk.CostPlus10;
                     if (raiseBtn != null)
                     {
                         raiseBtn.Visible = true;
                         raiseBtn.SyncButtonState(can1, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
-                        raiseBtn.TooltipText = sk.CostPlus1 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {sk.Name} +1 ({sk.CostPlus1:N0} XP)") : $"{sk.Name} is at maximum ranks";
                     }
                     if (raise10Btn != null)
                     {
                         raise10Btn.Visible = true;
                         raise10Btn.SyncButtonState(can10, ReferenceEquals(hoveredElement, raise10Btn), ReferenceEquals(pressedElement, raise10Btn));
-                        raise10Btn.TooltipText = sk.CostPlus10 > 0 ? string.Create(CultureInfo.InvariantCulture, $"Raise {sk.Name} +10 ({sk.CostPlus10:N0} XP)") : $"{sk.Name} is at maximum ranks";
                     }
                 }
                 else
                 {
                     if (l1 != null)
-                        l1.Text = "Credits to Train:";
+                        l1.Text = "Skill Credits To Train";
                     if (v1 != null)
-                        v1.Text = sk.TrainCreditCost > 0 ? sk.TrainCreditCost.ToString(CultureInfo.InvariantCulture) : "-";
+                        v1.Text = sk.TrainCreditCost.ToString(CultureInfo.InvariantCulture);
                     if (l2 != null)
                         l2.Text = "Skill Credits Available:";
                     if (v2 != null)
@@ -364,7 +359,6 @@ namespace Mag_ACClient.UI
                     {
                         raiseBtn.Visible = true;
                         raiseBtn.SyncButtonState(canTrain, ReferenceEquals(hoveredElement, raiseBtn), ReferenceEquals(pressedElement, raiseBtn));
-                        raiseBtn.TooltipText = sk.TrainCreditCost > 0 ? $"Train {sk.Name} ({sk.TrainCreditCost} credits)" : $"{sk.Name} cannot be trained";
                     }
                     if (raise10Btn != null)
                         raise10Btn.Visible = false;
@@ -408,9 +402,19 @@ namespace Mag_ACClient.UI
             }
         }
 
+        // Retail ghosts only the button that was pressed, and takes no click on any of them.
+        private bool IsRaiseOut(bool ten) => statRaiseAnswered != null && statRaiseIsTen == ten;
+
+        private void AwaitStatRaise(bool raiseTen, Func<bool> answered)
+        {
+            statRaiseAnswered = answered;
+            statRaiseIsTen = raiseTen;
+            awaitingStatRaiseElapsed = 0.0;
+        }
+
         private void TriggerRaiseSelectedAttribute(bool raiseTen)
         {
-            if (awaitingStatRaise)
+            if (statRaiseAnswered != null)
                 return;
             var sheet = CharacterSheet;
             if (sheet.SelectedAttributeIndex < 0 || sheet.SelectedAttributeIndex >= sheet.Attributes.Count)
@@ -421,8 +425,8 @@ namespace Mag_ACClient.UI
             if (cost == 0 || sheet.UnassignedExperience < cost)
                 return;
 
-            awaitingStatRaise = true;
-            awaitingStatRaiseElapsed = 0.0;
+            var (id, isVital, spent) = (entry.Id, entry.IsVital, entry.XpSpent);
+            AwaitStatRaise(raiseTen, () => CharacterSheet.Attributes.Any(a => a.Id == id && a.IsVital == isVital && a.XpSpent != spent));
             if (entry.IsVital)
                 RaiseVitalRequested?.Invoke((PropertyAttribute2nd)entry.Id, cost);
             else
@@ -433,21 +437,19 @@ namespace Mag_ACClient.UI
         {
             var sheet = CharacterSheet;
             var idx = sheet.Skills.FindIndex(s => s.SkillId == sheet.SelectedSkillId);
-            if (idx < 0)
+            if (idx < 0 || statRaiseAnswered != null)
                 return;
 
             var sk = sheet.Skills[idx];
             var isTrained = sk.Advancement == SkillAdvancementClass.Trained || sk.Advancement == SkillAdvancementClass.Specialized;
             if (isTrained)
             {
-                if (awaitingStatRaise)
-                    return;
                 var cost = raiseTen ? sk.CostPlus10 : sk.CostPlus1;
                 if (cost == 0 || sheet.UnassignedExperience < cost)
                     return;
 
-                awaitingStatRaise = true;
-                awaitingStatRaiseElapsed = 0.0;
+                var (skillId, spent) = (sk.SkillId, sk.XpSpent);
+                AwaitStatRaise(raiseTen, () => CharacterSheet.Skills.Any(s => s.SkillId == skillId && s.XpSpent != spent));
                 RaiseSkillRequested?.Invoke((Skill)sk.SkillId, cost);
                 return;
             }
@@ -504,7 +506,7 @@ namespace Mag_ACClient.UI
         private static UiColor StatToneColor(HudStatTone tone) => tone switch
         {
             HudStatTone.Buffed => new UiColor(0, 255, 0, 255),
-            HudStatTone.Debuffed => new UiColor(255, 110, 110, 255),
+            HudStatTone.Debuffed => new UiColor(255, 0, 0, 255),
             HudStatTone.Vitae => new UiColor(215, 140, 255, 255),
             _ => UiColor.White
         };
@@ -513,7 +515,7 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var attrs = CharacterSheet.Attributes;
-            const int RowH = 18;
+            const int RowH = StatRowHeight;
             SyncScroll(charAttrScroll, charAttrScrollEl, attrs.Count * RowH, RowH, el.Bounds.Height);
             if (font == null || attrs.Count == 0)
                 return;
@@ -526,19 +528,19 @@ namespace Mag_ACClient.UI
                 var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width - rightInset), RowH);
                 var selected = CharacterSheet.SelectedAttributeIndex == i;
                 if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+                    list.AddImage(StatRowSelectedTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var textX = rowRect.X + 4;
                 if (entry.IconId != 0)
                 {
-                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, 18, 18), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 23;
+                    list.AddImage(entry.IconId, new UiRect(rowRect.X, y, RowH, RowH), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 25;
                 }
 
                 var valText = entry.IsVital ? $"{entry.CurrentValue}/{entry.EffectiveValue}" : entry.EffectiveValue.ToString();
                 var valW = Math.Max(48, font.Measure(valText, 100, oneLine: true).Width + 4);
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                font.EmitText(list, entry.Name, textX, y + 1, nameW, selected ? new UiColor(255, 240, 175, 255) : UiColor.White, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, entry.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
                 font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(entry.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);
@@ -554,18 +556,10 @@ namespace Mag_ACClient.UI
             var skills = CharacterSheet.Skills;
             void AddGroup(string title, SkillAdvancementClass cls)
             {
-                var addedHeader = false;
-                for (var i = 0; i < skills.Count; i++)
-                {
-                    if (skills[i].Advancement != cls)
-                        continue;
-                    if (!addedHeader)
-                    {
-                        rows.Add((true, title, default));
-                        addedHeader = true;
-                    }
-                    rows.Add((false, null, skills[i]));
-                }
+                rows.Add((true, title, default));
+                foreach (var skill in skills)
+                    if (skill.Advancement == cls)
+                        rows.Add((false, null, skill));
             }
 
             AddGroup("Specialized Skills", SkillAdvancementClass.Specialized);
@@ -579,7 +573,7 @@ namespace Mag_ACClient.UI
         {
             var font = currentFontResolver?.Invoke(DefaultFontId);
             var rows = BuildCharacterSkillRows();
-            const int RowH = 18;
+            const int RowH = StatRowHeight;
             SyncScroll(charSkillScroll, charSkillScrollEl, rows.Count * RowH, RowH, el.Bounds.Height);
             if (font == null || rows.Count == 0)
                 return;
@@ -600,22 +594,19 @@ namespace Mag_ACClient.UI
 
                 var selected = CharacterSheet.SelectedSkillId == sk.SkillId;
                 if (selected)
-                    list.AddSolid(rowRect, new UiColor(72, 62, 34, 215), clip);
+                    list.AddImage(StatRowSelectedTexId, rowRect, new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
 
                 var textX = rowRect.X + 4;
                 if (sk.IconId != 0)
                 {
-                    list.AddImage(sk.IconId, new UiRect(rowRect.X + 2, y + 1, 16, 16), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-                    textX = rowRect.X + 22;
+                    list.AddImage(sk.IconId, new UiRect(rowRect.X, y, RowH, RowH), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
+                    textX = rowRect.X + 25;
                 }
 
-                var valText = sk.Advancement == SkillAdvancementClass.Inactive ? "-" : sk.EffectiveValue.ToString();
+                var valText = sk.EffectiveValue.ToString();
                 var valW = 42;
                 var nameW = Math.Max(20, rowRect.Right - textX - valW - 4);
-                var nameColor = selected
-                    ? new UiColor(255, 240, 175, 255)
-                    : sk.Advancement == SkillAdvancementClass.Inactive ? new UiColor(150, 150, 155, 255) : UiColor.White;
-                font.EmitText(list, sk.Name, textX, y + 1, nameW, nameColor, UiColor.Black, clip, oneLine: true);
+                font.EmitText(list, sk.Name, textX, y + 1, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
                 font.EmitText(list, valText, rowRect.Right - valW - 2, y + 1, valW, StatToneColor(sk.Tone), UiColor.Black, clip, horizontalJustification: 3u, oneLine: true);
 
                 var clipped = rowRect.Intersect(clip);

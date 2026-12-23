@@ -312,7 +312,12 @@ namespace Mag_ACClient.UI
         private bool TryBeginFieldSelection(HudTextField field, int x, int y)
         {
             if (!CanFocusField(field))
-                return false;
+            {
+                if (field != HudTextField.Inscription || CurrentExamine == null)
+                    return false;
+                ExplainLockedInscription();
+                return true;
+            }
 
             var wasFocused = focusedField == field;
             FocusTextField(field);

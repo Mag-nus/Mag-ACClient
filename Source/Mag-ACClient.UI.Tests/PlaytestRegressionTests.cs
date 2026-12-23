@@ -1098,41 +1098,6 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(HudChessPieceKind.King, chess.GetPiece(6, 0).Kind);
             Assert.AreEqual(HudChessPieceKind.Rook, chess.GetPiece(5, 0).Kind);
 
-            // S6-06: Item examine formats Effective Shield Level, Weapon subtype, Range, Ammo, Tinker/Imbuer, Salvaged count, Rare timer, ItemManaCost, SpellDescriptions.
-            var examine = new AppraisalData
-            {
-                Name = "Test Bow",
-                IsShield = true,
-                ShieldLevel = 220,
-                EffectiveShieldLevel = 180,
-                WeaponSkillName = "Missile Weapons",
-                WeaponSubtypeName = "Bow",
-                IsMissileLauncher = true,
-                AmmoType = 1,
-                MissileRangeYards = 75,
-                MissileRangeEstimated = true,
-                WeaponDamageMod = 1.5,
-                TinkerName = "Tinkerer",
-                ImbuerName = "Imbuer",
-                SalvagedFromCount = 12,
-                HasRareTimer = true,
-                ItemManaCost = 25
-            };
-            examine.SpellDescriptions.Add(("Blood Drinker VI", "Increases weapon damage."));
-            var lines = ItemAppraisalFormatter.Format(examine);
-            Assert.IsTrue(lines.Exists(l => l.Text == "Skill: Missile Weapons (Bow)"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Base Shield Level: 220"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Effective Shield Level : 180 (with Shield skill)"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Range: 75 yds. (based on STRENGTH 100)"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Uses arrows as ammunition."));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Last tinkered by Tinkerer."));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Imbued by Imbuer."));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Salvaged from 12 items."));
-            Assert.IsTrue(lines.Exists(l => l.Text.Contains("timer restriction of 3 minutes")));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Mana Cost: 25. (Can be reduced by the Mana Conversion skill)"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "Spell Descriptions:"));
-            Assert.IsTrue(lines.Exists(l => l.Text == "~ Blood Drinker VI: Increases weapon damage."));
-
             // S6-09: Book Next on a blank self-authored last page emits retail blank-page notice.
             hud.OpenBook(99u, "My Journal", maxPages: 10, maxCharsPerPage: 1000, playerId: 1u, pages: new[]
             {

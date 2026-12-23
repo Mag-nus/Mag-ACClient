@@ -337,8 +337,7 @@ namespace Mag_ACClient.UI.Tests
                 Kind = AppraisalKind.Item,
                 ObjectId = 0x70000002u,
                 Name = "Steel Shield",
-                Value = 1200,
-                Burden = 450,
+                Appraisal = ExamineTextTests.Appraisal(ints: [(ACE.Entity.Enum.Properties.PropertyInt.Value, 1200)]),
                 IsInscribable = true,
                 CanEditInscription = true,
                 Inscription = string.Empty
@@ -368,7 +367,7 @@ namespace Mag_ACClient.UI.Tests
                 SpellSchoolName = "War Magic",
                 SpellLevel = 1u,
                 SpellManaCost = 15u,
-                ShortDescription = "Shoots a bolt of flame at the target."
+                Description = "Shoots a bolt of flame at the target."
             };
             RenderSnapshot(hud);
             CollectTreeInvariants("Examine:Spell", hud.RootElement, findings);

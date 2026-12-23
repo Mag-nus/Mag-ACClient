@@ -79,6 +79,8 @@ namespace Mag_ACClient
         private Task<GameMessageCharacterList> deleteTask;
         private Task<GameEventIdentifyObjectResponse> appraisalTask;
         private uint appraisalTargetId;
+        private long appraisalSentAt;
+        private bool appraisalIsRefresh;
         private string latestAnnouncement = string.Empty;
         private uint lastSelectedCharacterId;
         private string lastPregamePopupString;

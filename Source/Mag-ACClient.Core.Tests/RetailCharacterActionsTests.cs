@@ -85,6 +85,15 @@ namespace Mag_ACClient.Core.Tests
             var titleAct = await server.ReceiveActionAsync(GameActionType.TitleSet).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(titleAct, out GameActionTitleSet titleMsg));
             Assert.AreEqual(99u, titleMsg.TitleId);
+            // The title is shown once the server answers.
+            Assert.AreEqual(123u, client.Character.DisplayTitle);
+
+            await server.SendAsync(TestMessages.CharacterEvent(Character, stamp++, GameEventType.UpdateTitle, w =>
+            {
+                w.Write(99u);
+                w.Write(1u);
+            }));
+            await TestWorld.ReadUntilEventAsync(client, stamp - 1);
             Assert.AreEqual(99u, client.Character.DisplayTitle);
         }
 

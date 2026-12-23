@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Networking.Common.Messages.GameActions;
 
 using Mag_ACClient.Assets;
 using Mag_ACClient.Core;
@@ -494,14 +495,18 @@ namespace Mag_ACClient
                 return;
 
             var level = SpellFormulaResolver.GetSpellLevel(sb);
+            // retail: gmExaminationUI::ExamineSpell drops the object's examination, so a late answer can't replace the spell's page.
+            if (client?.Session.State == ClientSessionState.InWorld
+                && (appraisalTask != null || hud.CurrentExamine is { } shown && shown.EffectiveKind != AppraisalKind.Spell))
+            {
+                appraisalTask = null;
+                client.Session.SendAction(new GameActionIdentifyObject(0));
+            }
+
             var compTable = DatManager.PortalDat?.SpellComponentsTable;
             var formula = HasFocusOrInfusedMagic(sb.School)
                 ? SpellFormulaResolver.ResolveScarabOnly(sb.Formula)
                 : SpellFormulaResolver.Resolve(spellTable, spellId & 0xFFFFu, options.Account ?? string.Empty);
-            var words = compTable != null
-                ? ACE.DatLoader.FileTypes.SpellComponentsTable.GetSpellWords(compTable, formula)
-                : string.Empty;
-
             var schoolSkill = sb.School switch
             {
                 MagicSchool.WarMagic => Skill.WarMagic,
@@ -533,7 +538,6 @@ namespace Mag_ACClient
                     : sb.Duration >= 60 ? $"{(uint)(sb.Duration / 60)} min."
                     : $"{(uint)sb.Duration} sec.",
                 SpellRangeText = rangeMeters > 0 ? string.Create(CultureInfo.InvariantCulture, $"{rangeMeters / 0.9144:0.0} yds.") : string.Empty,
-                SpellWords = words,
                 Description = sb.Desc ?? string.Empty
             };
 
@@ -544,9 +548,9 @@ namespace Mag_ACClient
                     if (compId == 0 || !compTable.SpellComponents.TryGetValue(compId, out var compBase))
                         continue;
                     var compName = compBase.Name ?? $"Component {compId}";
-                    // retail: SpellExamineUI::UpdateComponents marks by class id, whether components are required or not.
-                    var missing = !ownedComponentWcids.Contains(SpellFormulaResolver.ScidToWcid(compId));
-                    data.SpellComponents.Add(new SpellComponentRequirement(compName, compBase.Icon, missing));
+                    // retail: SpellExamineUI::ExamineSpell leaves out a component without an icon.
+                    if (compBase.Icon != 0)
+                        data.SpellComponents.Add(new SpellComponentRequirement(compName, compBase.Icon, SpellFormulaResolver.ScidToWcid(compId)));
                 }
             }
 

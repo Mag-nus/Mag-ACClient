@@ -233,7 +233,7 @@ namespace Mag_ACClient
                 CombatMode.Magic => CursorCombatCategory.Magic,
                 _ => CursorCombatCategory.Peace
             };
-            var state = CursorResolver.ResolveState(hasHover, client.Combat.IsAttackInProgress || client.ItemUse.IsBusy, targetMode, compatible, combatCategory);
+            var state = CursorResolver.ResolveState(hasHover, client.Combat.IsAttackInProgress || client.ItemUse.IsBusy || appraisalTask != null && !appraisalIsRefresh, targetMode, compatible, combatCategory);
             ctx.SetCursor(state.TextureId, state.HotspotX, state.HotspotY);
         }
 
@@ -328,7 +328,7 @@ namespace Mag_ACClient
             hud.TargetIndicator = ctx.ProjectTargetIndicator(center, radius, tint);
         }
 
-        private void SelectTarget(uint objectId, KnownObject known)
+        private void SelectTarget(uint objectId, KnownObject known, bool examine = true)
         {
             if (selectedTargetId != objectId)
                 CancelRepeatAttack();
@@ -352,7 +352,7 @@ namespace Mag_ACClient
             hud.TargetName = SelectionName(known);
             hud.SelectedItemWeenieClassId = known.Weenie.ClassId;
             hud.SetSelectedItemDetails(objectId, Math.Max(1, (int)known.StackSize), updateManaFraction: false);
-            if (targetChanged && hud.ShowExaminePanel)
+            if (examine && targetChanged && hud.ShowExaminePanel)
                 RequestExamine(objectId);
 
             // Retail gmToolbarUI.c:2128-2140: only players, pets and what can be attacked query health;
@@ -399,6 +399,12 @@ namespace Mag_ACClient
             if (lastQueriedManaTargetId != 0 && client != null && client.Session.State == ClientSessionState.InWorld)
                 client.Session.SendAction(new GameActionQueryItemMana(0));
             lastQueriedManaTargetId = 0;
+            // retail: gmExaminationUI::RecvNotice_SelectionChanged closes the panel when the selection is cleared.
+            if (selectedTargetId != 0 && hud?.ShowExaminePanel == true)
+            {
+                appraisalTask = null;
+                hud.CloseExaminePanel();
+            }
             if (selectedTargetId != 0)
                 previousSelectedTargetId = selectedTargetId;
             selectedTargetId = 0;

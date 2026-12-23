@@ -111,39 +111,6 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void ItemAppraisalFormatter_MatchesRetailFormatting()
-        {
-            var data = new AppraisalData
-            {
-                Name = "Test Shield-Katar",
-                Value = 5000,
-                Burden = null,
-                IsShield = true,
-                ArmorLevel = 120,
-                MaxDamage = 25,
-                DamageVariance = 0.5,
-                DamageType = DamageType.Slash,
-                ImbuedEffect = ImbuedEffectType.MeleeDefense | ImbuedEffectType.NetherRending,
-                HasArmorCleaving = true,
-                ResistanceCleaving = DamageType.Slash | DamageType.Pierce,
-                RequiredSkillId = 43,
-                RequiredSkillLevel = 250,
-                IsPlayerKillerLite = true,
-                IsCreature = false
-            };
-
-            var retailLines = ItemAppraisalFormatter.Format(data).Select(l => l.Text).ToList();
-            Assert.IsTrue(retailLines.Contains("Burden: Unknown"));
-            Assert.IsTrue(retailLines.Contains("Shield Level: Unknown"));
-            Assert.IsTrue(retailLines.Contains("Damage: 12.5 - 25 (Slashing)"));
-            Assert.IsTrue(retailLines.Any(l => l.Contains("+1 Melee Defense") && l.Contains("Nether Rending")));
-            Assert.IsTrue(retailLines.Any(l => l.Contains("Resistance Cleaving: Slashing/Piercing")));
-            Assert.IsTrue(retailLines.Contains("Requires Void Magic 250"));
-            Assert.IsTrue(retailLines.Contains("Player Killer Lite"));
-            Assert.AreEqual("Void Magic", ItemAppraisalFormatter.FormatSkillName(43, null));
-        }
-
-        [TestMethod]
         public void SecureTradeState_EnforcesRetailButtonAndPartnerIndicatorRules()
         {
             var trade = new SecureTradeState();

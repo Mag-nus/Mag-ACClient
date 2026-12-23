@@ -77,9 +77,9 @@ namespace Mag_ACClient
                             hud.TargetHealthFraction = 0f;
                             hud.SetSelectedItemDetails(item.ObjectId, item.StackCount, item.ManaFraction);
                         }
+                        if (hud != null && hud.ShowExaminePanel)
+                            RequestExamine(item.ObjectId);
                     }
-                    if (hud != null && hud.ShowExaminePanel)
-                        RequestExamine(item.ObjectId);
                 },
                 ItemRightClicked = item =>
                 {
@@ -302,6 +302,12 @@ namespace Mag_ACClient
                 {
                     if (objectId != 0 && client != null && client.Objects.TryGet(objectId, out var known))
                         SelectTarget(objectId, known);
+                },
+                // retail: gmExaminationUI::ListenToElementMessage selects a formula's component without examining it.
+                SpellComponentIconClicked = objectId =>
+                {
+                    if (client != null && client.Objects.TryGet(objectId, out var known))
+                        SelectTarget(objectId, known, examine: false);
                 },
                 DesiredComponentLevelChanged = (wcid, amount) =>
                 {
@@ -893,7 +899,6 @@ namespace Mag_ACClient
                     }
                     lastEncumbranceTier = encTier;
                     hud.AetheriaSlotsMask = client.Character.GetInt((PropertyInt)0x142) ?? 0;
-                    hud.ClearAwaitingStatRaise();
 
                     var vitaeMult = client.Character.Vitae is Enchantment ve && ve.StatModValue > 0f ? ve.StatModValue : 1f;
                     var deathLvl = client.Character.GetInt(PropertyInt.DeathLevel) ?? 0;

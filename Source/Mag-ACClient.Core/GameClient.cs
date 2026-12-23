@@ -321,7 +321,7 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
-        /// Sets the character's displayed title on the server and locally (0x002C).
+        /// Asks the server to show a title of the character's (0x002C). It is shown once the server answers.
         /// retail: CM_Social::Event_SetDisplayCharacterTitle
         /// </summary>
         public void SetDisplayTitle(uint titleId)
@@ -330,7 +330,6 @@ namespace Mag_ACClient.Core
                 return;
 
             Session.SendAction(new GameActionTitleSet(titleId));
-            Character.SetDisplayTitleLocal(titleId);
         }
 
         public void CreateFellowship(string name, bool shareXp)
@@ -788,6 +787,12 @@ namespace Mag_ACClient.Core
         }
 
         /// <summary>
+        /// The seconds left of a cooldown that items share, 0 if it isn't running.
+        /// </summary>
+        public double SharedCooldownLeft(uint cooldownId) =>
+            Character.CooldownLeft(0x8000 + cooldownId, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+
+        /// <summary>
         /// Which of ten steps of its cooldown an item is in, counting down from 10, or 0 for one that isn't cooling down.
         /// retail: UIElement_UIItem::UpdateCooldownDisplay
         /// </summary>
@@ -797,7 +802,7 @@ namespace Mag_ACClient.Core
                 || item.Weenie.CooldownDuration is not double duration || duration <= 0)
                 return 0;
 
-            var left = Character.CooldownLeft(0x8000 + cooldown, timeProvider.GetElapsedTime(startTimestamp).TotalSeconds);
+            var left = SharedCooldownLeft(cooldown);
             return left > 0 && left <= duration ? (int)Math.Min(left / duration * 10 + 1, 10) : 0;
         }
 

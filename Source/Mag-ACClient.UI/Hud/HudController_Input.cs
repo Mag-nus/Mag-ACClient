@@ -312,30 +312,8 @@ namespace Mag_ACClient.UI
                 }
                 else if (ActiveTab == HudPanelTab.Paperdoll)
                 {
-                    if (charAttrPageEl != null && charAttrPageEl.Visible)
-                        foreach (var (rect, attrIdx) in visibleCharAttrRows)
-                            if (rect.Contains(x, y))
-                            {
-                                ChatFocused = false;
-                                CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
-                                return true;
-                            }
-                    if (charSkillPageEl != null && charSkillPageEl.Visible)
-                        foreach (var (rect, skillId) in visibleCharSkillRows)
-                            if (rect.Contains(x, y))
-                            {
-                                ChatFocused = false;
-                                CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skillId ? 0u : skillId;
-                                return true;
-                            }
-                    if (charTitlePageEl != null && charTitlePageEl.Visible)
-                        foreach (var (rect, titleId) in visibleCharTitleRows)
-                            if (rect.Contains(x, y))
-                            {
-                                ChatFocused = false;
-                                CharacterSheet.SelectedTitleId = titleId;
-                                return true;
-                            }
+                    if (TrySelectCharacterRow(x, y))
+                        return true;
                 }
                 else if (ActiveTab == HudPanelTab.Social)
                 {
@@ -600,6 +578,36 @@ namespace Mag_ACClient.UI
             return true;
         }
 
+        // retail: the statistics lists select with either button.
+        private bool TrySelectCharacterRow(int x, int y)
+        {
+            if (charAttrPageEl != null && charAttrPageEl.Visible)
+                foreach (var (rect, attrIdx) in visibleCharAttrRows)
+                    if (rect.Contains(x, y))
+                    {
+                        ChatFocused = false;
+                        CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
+                        return true;
+                    }
+            if (charSkillPageEl != null && charSkillPageEl.Visible)
+                foreach (var (rect, skillId) in visibleCharSkillRows)
+                    if (rect.Contains(x, y))
+                    {
+                        ChatFocused = false;
+                        CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skillId ? 0u : skillId;
+                        return true;
+                    }
+            if (charTitlePageEl != null && charTitlePageEl.Visible)
+                foreach (var (rect, titleId) in visibleCharTitleRows)
+                    if (rect.Contains(x, y))
+                    {
+                        ChatFocused = false;
+                        CharacterSheet.SelectedTitleId = titleId;
+                        return true;
+                    }
+            return false;
+        }
+
         public bool HandleRightClick(int x, int y)
         {
             lastMouseX = x;
@@ -640,6 +648,9 @@ namespace Mag_ACClient.UI
                 pendingSpellDrag = null;
                 return true;
             }
+
+            if (ActiveTab == HudPanelTab.Paperdoll && TrySelectCharacterRow(x, y))
+                return true;
 
             if (combPanel != null && combPanel.Visible && spellcastingPage != null && spellcastingPage.Visible)
             {

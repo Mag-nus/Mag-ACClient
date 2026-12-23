@@ -15,76 +15,6 @@ namespace Mag_ACClient.UI.Tests
     public class ExamineVendorTradeTests
     {
         [TestMethod]
-        public void ItemAppraisalFormatter_BlocksHighlightsAndStackTitle_MatchRetail()
-        {
-            var data = new AppraisalData
-            {
-                ObjectId = 0x80001001u,
-                Name = "Prismatic Sword",
-                StackSize = 1,
-                Value = 12500,
-                Burden = 450,
-                MaterialName = "Steel",
-                Workmanship = 7.5,
-                TinkerCount = 10,
-                EquipmentSetName = "Defender",
-                WeaponSkillName = "HeavyWeapons",
-                MaxDamage = 48,
-                DamageVariance = 0.5,
-                DamageType = DamageType.Slash | DamageType.Pierce,
-                DamageTone = AppraisalTone.ModHigh,
-                WeaponTime = 25,
-                SpeedTone = AppraisalTone.ModLow,
-                AttackBonus = 1.15,
-                MeleeDefenseBonus = 1.12,
-                HasCrushingBlow = true,
-                IsAttuned = true,
-                IsBonded = true,
-                CannotBeSold = true,
-                ItemLevel = 3,
-                ItemXp = 500000,
-                ItemMaxXp = 1000000,
-                Spellcraft = 320,
-                ManaCurrent = 1200,
-                ManaMax = 1500,
-                ManaRate = -0.05,
-                CraftsmanName = "Alduressa",
-                ShortDescription = "A keen blade.",
-                Inscription = "Handle with care",
-                ScribeName = "Alduressa"
-            };
-            data.Spells.Add("Blood Drinker VII");
-            data.ActivationRequirements.Add("Activation requires Arcane Lore: 150");
-
-            var lines = ItemAppraisalFormatter.Format(data);
-            var joined = string.Join("\n", lines.Select(l => l.Text));
-
-            StringAssert.Contains(joined, "Value: 12,500");
-            StringAssert.Contains(joined, "Burden: 450");
-            StringAssert.Contains(joined, "Steel");
-            StringAssert.Contains(joined, "Workmanship");
-            StringAssert.Contains(joined, "10 times");
-            StringAssert.Contains(joined, "Damage: 24 - 48");
-            StringAssert.Contains(joined, "Speed: Fast (25)");
-            StringAssert.Contains(joined, "Crushing Blow");
-            StringAssert.Contains(joined, "Attuned");
-            StringAssert.Contains(joined, "Bonded");
-            StringAssert.Contains(joined, "This item cannot be sold.");
-            StringAssert.Contains(joined, "Item Level: 3 (500,000 / 1,000,000 XP)");
-            StringAssert.Contains(joined, "Spells: Blood Drinker VII");
-            StringAssert.Contains(joined, "Spellcraft: 320");
-            StringAssert.Contains(joined, "Mana: 1,200 / 1,500 (1 pt / 20 sec)");
-            StringAssert.Contains(joined, "Crafted by Alduressa");
-
-            Assert.AreEqual(AppraisalTone.ModHigh, lines.First(l => l.Text.StartsWith("Damage:")).Tone);
-            Assert.AreEqual(AppraisalTone.ModLow, lines.First(l => l.Text.StartsWith("Speed:")).Tone);
-
-            // Stacked item DisplayTitle prepends count.
-            var stack = new AppraisalData { Name = "Mana Stone", StackSize = 5 };
-            Assert.AreEqual("5 Mana Stone", stack.DisplayTitle);
-        }
-
-        [TestMethod]
         public void VendorState_RetailPricingAndAcceptFilter_MatchRetail()
         {
             // Retail sell (player buys): ceil(rate * unit * count - 0.1), trade notes fixed at 1.15.
@@ -132,8 +62,7 @@ namespace Mag_ACClient.UI.Tests
                 ObjectId = 0x80002001u,
                 Kind = AppraisalKind.Item,
                 Name = "Silver Ring",
-                Value = 500,
-                Burden = 15,
+                Appraisal = ExamineTextTests.Appraisal(ints: [(ACE.Entity.Enum.Properties.PropertyInt.Value, 500), (ACE.Entity.Enum.Properties.PropertyInt.EncumbranceVal, 15)]),
                 IsInscribable = true,
                 CanEditInscription = true,
                 Inscription = "Old text",
@@ -174,6 +103,7 @@ namespace Mag_ACClient.UI.Tests
                 Kind = AppraisalKind.Creature,
                 IsCreature = true,
                 IsPlayer = true,
+                IsCharacterPage = true,
                 Name = "Adventurer",
                 Level = 126,
                 Species = "Human",
@@ -204,12 +134,25 @@ namespace Mag_ACClient.UI.Tests
                 SpellRangeText = "54.7 yds",
                 Description = "Shoots a bolt of fire."
             };
-            spellExam.SpellComponents.Add(new SpellComponentRequirement("Platinum Scarab", 0x06001100u, Missing: false));
+            spellExam.SpellComponents.Add(new SpellComponentRequirement("Platinum Scarab", 0x06001100u, WeenieClassId: 691));
             hud.CurrentExamine = spellExam;
             hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
             Assert.IsTrue(hud.FindElement(0x10000153u).Visible);
             Assert.AreEqual("School: War Magic", hud.FindElement(0x1000015Eu).Text);
             Assert.AreEqual("Mana: 35", hud.FindElement(0x10000160u).Text);
+
+            // The formula is a row of icons, ghosted while the component is not in the pack; a click on an owned one selects it.
+            var icon = hud.FindElement(0x1000032Du).Children.Single();
+            Assert.AreEqual(0x06001100u, icon.ImageTextureId);
+            Assert.IsTrue(icon.FindById(0x10000330u).Visible);
+            uint clickedComponent = 0;
+            hud.SpellComponentIconClicked = id => clickedComponent = id;
+            hud.SetSpellComponents(new[] { new SpellComponentEntry { WeenieClassId = 691, Name = "Platinum Scarab", OwnedCount = 1, SampleObjectId = 0x80000111u } });
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.IsFalse(icon.FindById(0x10000330u).Visible);
+            hud.HandleMouseDown(icon.Bounds.X + 4, icon.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            Assert.AreEqual(0x80000111u, clickedComponent);
 
             // 2. Book Panel (<BOOK> 0x10000182 inside <PANS>).
             uint modBook = 0;
@@ -561,6 +504,15 @@ namespace Mag_ACClient.UI.Tests
             Assert.IsNull(hud.CurrentExamine.ScribeName);
             Assert.IsFalse(sigEl.Visible);
 
+            // A locked inscription says why when clicked.
+            hud.CurrentExamine = new AppraisalData { ObjectId = 0x8000B002u, Kind = AppraisalKind.Item, IsInscribable = true, Inscription = "Mine", ScribeName = "Other" };
+            hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            Assert.AreEqual("--Other", sigEl.Text);
+            hud.HandleMouseDown(inscrEl.Bounds.X + 4, inscrEl.Bounds.Y + 4);
+            hud.HandleMouseUp();
+            Assert.IsFalse(hud.InscriptionFocused);
+            Assert.AreEqual("Only Other can change the inscription", hud.ScreenNotices[0].Text);
+
             // 3. Toolbar stack split entry selects-all on focus so typing digits replaces cleanly and commits on Enter or world click.
             hud.TargetName = "Pyreal";
             hud.SetSelectedItemDetails(0x8000C001u, 500);
@@ -788,35 +740,6 @@ namespace Mag_ACClient.UI.Tests
             book.CurrentPageIndex = 1;
             book.EditText = string.Empty;
             Assert.IsFalse(book.CanAddPage, "Blank self-authored last page must not allow adding another blank page.");
-
-            // 3. EoR 11.6096 Item Examine: Gear Ratings + Vitality, ImbuedEffect vs Cleaving floats, Caster ElementalDamageMod %, Spells vs Enchantments, Mana Stone.
-            var item = new AppraisalData
-            {
-                Name = "Legendary Wand",
-                ImbuedEffect = ImbuedEffectType.CriticalStrike | ImbuedEffectType.FireRending | ImbuedEffectType.IgnoreSomeMagicProjectileDamage,
-                HasCrushingBlow = true,
-                ElementalDamageBonus = 1.15,
-                SpellDamageType = DamageType.Fire,
-                GearVitality = 10,
-                ManaStoneStoredMana = 12345,
-                ManaStoneEfficiency = 0.75,
-                ManaStoneDestroyChance = 0.2
-            };
-            item.GearRatings.Add("Dam 3");
-            item.GearRatings.Add("Overpower% 5");
-            item.GearRatings.Add("PK Dam 2");
-            item.Spells.Add("Flame Bolt VII");
-            item.Enchantments.Add("Spirit Drinker VII");
-            var formatted = ItemAppraisalFormatter.Format(item);
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Ratings: Dam 3, Overpower% 5, PK Dam 2."));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "This item adds 10 Vitality."));
-            Assert.IsTrue(formatted.Exists(l => l.Text.Contains("Critical Strike") && l.Text.Contains("Fire Rending") && l.Text.Contains("Magic Absorbing") && l.Text.Contains("Crushing Blow")));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Damage bonus for Fire spells:"));
-            Assert.IsTrue(formatted.Exists(l => l.Text == " vs. Monsters: +15%."));
-            Assert.IsTrue(formatted.Exists(l => l.Text == " vs. Players: +7.5%."));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Spells: Flame Bolt VII"));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Enchantments: Spirit Drinker VII"));
-            Assert.IsTrue(formatted.Exists(l => l.Text == "Stored Mana: 12,345"));
 
             // 4. Panel dock restores previously shown primary panel when closing a transient panel (Book/Vitae/Buffs).
             var hud = new HudController(loadRetailLayouts: false);

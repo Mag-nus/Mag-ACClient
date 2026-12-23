@@ -435,14 +435,6 @@ namespace Mag_ACClient.Core
             }
         }
 
-        internal void SetDisplayTitleLocal(uint titleId)
-        {
-            lock (gate)
-                displayTitle = titleId;
-
-            Interlocked.Increment(ref version);
-        }
-
         public bool HasSpellOnBar(uint spellBar, uint spellId)
         {
             if (spellBar >= SpellBarCount)

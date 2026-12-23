@@ -109,6 +109,10 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual(1000u, raisedXp);
 
             // Switch to Skills tab (0x10000229), select untrained skill, click Train -> opens Yes/No confirmation -> Enter confirms.
+            // Every footer button waits until the raised stat's row has changed.
+            sheet.Attributes[0] = sheet.Attributes[0] with { XpSpent = sheet.Attributes[0].XpSpent + raisedXp };
+            hud.Update(0.01);
+
             Click(0x10000229u);
             sheet.SelectedSkillId = (uint)Skill.ItemTinkering;
             Sync();
@@ -145,6 +149,9 @@ namespace Mag_ACClient.UI.Tests
         [TestMethod]
         public void BuildCharacterInfoSummary_CoversAllRetailSectionsMasteriesLuminanceAndAugmentations()
         {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DATs not found.");
+
             var props = new System.Collections.Generic.Dictionary<PropertyInt, int>
             {
                 [PropertyInt.CreationTimestamp] = 1_700_000_000,
@@ -183,28 +190,22 @@ namespace Mag_ACClient.UI.Tests
                 encumbranceCapacity: 10000,
                 loadRatio: 1.2f);
 
-            StringAssert.Contains(summary, "You have died twice.");
-            StringAssert.Contains(summary, "Enlightenment: 3");
-            StringAssert.Contains(summary, "Health/Stamina Resistance: Indomitable");
-            StringAssert.Contains(summary, "Regeneration Bonus: Resilient");
-            StringAssert.Contains(summary, "Innate Attributes: Str 100, End 100, Coord 60, Quick 10, Focus 10, Self 50");
-            StringAssert.Contains(summary, "Chess Rank: 1525");
-            StringAssert.Contains(summary, "Fishing Skill: 42");
-            StringAssert.Contains(summary, "Melee Mastery: Swords");
-            StringAssert.Contains(summary, "Ranged Mastery: Bows");
-            StringAssert.Contains(summary, "Summoning Mastery: Necromancer");
-            StringAssert.Contains(summary, "Aura of the Craft (Damage): +5");
-            StringAssert.Contains(summary, "Aura of Specialization (Damage): +3");
-            StringAssert.Contains(summary, "Aura of Temperance (Mana Use): +15%");
-            StringAssert.Contains(summary, "Aura of Specialization (Specialized Skills): +8");
-            StringAssert.Contains(summary, "Aura of the World (All Skills): +2");
-            StringAssert.Contains(summary, "Reinforcement of the Lugians (Strength): 5");
-            StringAssert.Contains(summary, "Nether Resistance: 2");
-            StringAssert.Contains(summary, "Master of the Art (Specialized Salvaging)");
-            StringAssert.Contains(summary, "Infused Void Magic: 1");
-            StringAssert.Contains(summary, "Jack of All Trades");
-            StringAssert.Contains(summary, "You are burdened by 2000 units");
-            StringAssert.Contains(summary, "Carrying Capacity Augmentations: 3 (+60% load capacity)");
+            foreach (var line in new[]
+            {
+                "You were born on 11/1",
+                "You have played for 1 day 1 hour 1 minute.",
+                "You have died twice.\nEnlightenment Tiers: 3\n\nNatural Resistances: Indomitable\nDrain Resistances: Indomitable\nRegeneration Bonus: Resilient\n",
+                "Innate Strength: 100\nInnate Endurance: 100\nInnate Coordination: 60\nInnate Quickness: 10\nInnate Focus: 10\nInnate Self: 50\n\nChess Rank: 1525\nFishing Skill: 42\n\n",
+                "Your melee mastery is Swords.\nYour ranged mastery is Bows.\n\nYour summoning mastery is Necromancer.\n\nLuminance Augmentations:\n\n",
+                "Aura of Valor. Your Damage Rating is increased by 5.\n\nAura of Destruction. Your Seer grants you an increase to Damage Rating of 3.\n\n",
+                "Aura of Mana Flow. The mana consumption of your items is decreased by a rating of 15.",
+                "Aura of the Specialist. Your Seer grants you an increase to all Specialized skills of 8.",
+                "You have augmented your Innate Strength 5 times.",
+                "You have specialized Salvaging using the Ciandra's Essence Augmentation Gem.",
+                "You are currently overburdened by 2000 burden units.",
+                "You have been augmented 3 times with the Might of the Seventh Mule. This has increased your carrying capacity by 60%."
+            })
+                StringAssert.Contains(summary, line);
         }
 
         [TestMethod]
@@ -236,27 +237,6 @@ namespace Mag_ACClient.UI.Tests
             hud.UpdateVitae(1.0f, deathLevel: 20, characterLevel: 20, vitaeCpPool: 0);
             Assert.AreEqual(0, hud.VitaePenaltyPercent);
             Assert.AreEqual("Your Vitae, or life force, is at full strength.", hud.VitaePanelText);
-        }
-
-        [TestMethod]
-        public void CharacterInfoStartsWithTheAllegianceRankTitle()
-        {
-            var summary = HudCharacterSheetState.BuildCharacterInfoSummary(
-                _ => 0,
-                rawStrength: 100,
-                rawEndurance: 100,
-                innateStrength: 60,
-                innateEndurance: 60,
-                innateCoordination: 60,
-                innateQuickness: 60,
-                innateFocus: 60,
-                innateSelf: 60,
-                encumbranceVal: 0,
-                encumbranceCapacity: 15000,
-                loadRatio: 0f,
-                allegianceRankTitle: "High Queen",
-                characterName: "Elysa");
-            StringAssert.StartsWith(summary, "High Queen Elysa");
         }
     }
 }
