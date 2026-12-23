@@ -147,13 +147,6 @@ namespace Mag_ACClient
                 return;
             }
 
-            // Retail ClientCombatSystem::GetAttackTarget / SmartBox pick resolves wielded child objects up to their parent creature.
-            if (known.WielderId != 0 && client.Objects.TryGet(known.WielderId, out var wielder) && !wielder.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
-            {
-                pickedId = known.WielderId;
-                known = wielder;
-            }
-
             if (hud.IsUseTargetMode && kind != WorldClickKind.RightExamine)
             {
                 var targetState = hud.UseTarget.Value;
@@ -161,11 +154,9 @@ namespace Mag_ACClient
                 switch (targetState.Mode)
                 {
                     case HudTargetCursorMode.UseObject:
-                        SelectTarget(pickedId, known);
                         RequestUse(pickedId);
                         break;
                     case HudTargetCursorMode.ExamineObject:
-                        SelectTarget(pickedId, known);
                         RequestExamine(pickedId);
                         break;
                     default:
@@ -177,7 +168,7 @@ namespace Mag_ACClient
 
             SelectTarget(pickedId, known);
             if (bridge.TryGetVisual(pickedId, out var clickedVisual))
-                clickedVisual.ClickFlashRemaining = 0.30;
+                clickedVisual.ClickFlashRemaining = 1.0;
 
             if (kind == WorldClickKind.Use)
                 RequestUse(pickedId);
@@ -206,12 +197,6 @@ namespace Mag_ACClient
                 return;
             }
 
-            if (known.WielderId != 0 && client.Objects.TryGet(known.WielderId, out var hoverWielder) && !hoverWielder.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden))
-            {
-                pickedId = known.WielderId;
-                known = hoverWielder;
-            }
-
             lastHoveredWorldObjectId = pickedId;
             hud.WorldHoverTooltip = hud.ShowTooltips
                 ? (known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name)
@@ -228,10 +213,14 @@ namespace Mag_ACClient
 
             KnownObject hoveredObj = null;
             var hasHover = lastHoveredWorldObjectId != 0 && client.Objects.TryGet(lastHoveredWorldObjectId, out hoveredObj);
-            var targetMode = hud.IsUseTargetMode ? CursorTargetMode.UseWithTarget : CursorTargetMode.None;
+            var targetMode = !hud.IsUseTargetMode ? CursorTargetMode.None : hud.UseTarget.Value.Mode switch
+            {
+                HudTargetCursorMode.UseObject => CursorTargetMode.Use,
+                HudTargetCursorMode.ExamineObject => CursorTargetMode.Examine,
+                _ => CursorTargetMode.UseWithTarget
+            };
             var compatible = hasHover && targetMode == CursorTargetMode.UseWithTarget
-                && hoveredObj != null
-                && !hoveredObj.Weenie.ObjectFlags.HasFlag(ObjectDescriptionFlag.UiHidden);
+                && string.IsNullOrEmpty(client.ItemUse.ValidateTarget(hud.UseTarget.Value.SourceObjectId, hoveredObj.Id));
             var combatCategory = client.Combat.Mode switch
             {
                 CombatMode.Melee or CombatMode.Missile => CursorCombatCategory.MeleeOrMissile,
@@ -323,6 +312,9 @@ namespace Mag_ACClient
             }
 
             var (center, radius) = visual.GetWorldSelectionSphere();
+            // retail: SmartBox::GetObjectBoundingBox boxes something without a selection sphere as a small one at its feet
+            if (!visual.HasSelectionSphere)
+                (center, radius) = (visual.WorldOrigin + new Vector3(0f, 0f, 0.1f), 0.1f);
             var selfFlags = client.Objects.Player?.Weenie.ObjectFlags ?? ObjectDescriptionFlag.None;
             var selfIsPk = (selfFlags & ObjectDescriptionFlag.PlayerKiller) != 0;
             var selfIsPkLite = (selfFlags & ObjectDescriptionFlag.PkLiteStatus) != 0;
@@ -454,12 +446,11 @@ namespace Mag_ACClient
             if (!fellowSnap.InFellowship || fellowSnap.Fellows.Length == 0)
                 return;
 
-            var selfId = client.Objects.PlayerId;
             var candidates = new List<KnownObject>(fellowSnap.Fellows.Length);
             for (var i = 0; i < fellowSnap.Fellows.Length; i++)
             {
                 var id = fellowSnap.Fellows[i].CharacterId;
-                if (id != 0 && id != selfId && client.Objects.TryGet(id, out var known))
+                if (id != 0 && client.Objects.TryGet(id, out var known))
                     candidates.Add(known);
             }
             if (candidates.Count == 0)

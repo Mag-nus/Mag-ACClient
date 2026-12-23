@@ -249,9 +249,8 @@ void main()
         private bool leftWorldDragPending;
         private double lastWorldHoverPickTime = -1.0;
         private bool rightMouseDown;
-        private bool rightDragActive;
+        private bool rightLookActive;
         private bool middleMouseDown;
-        private Vector2 rightPressPos;
         private IMouse lookMouse;
         private readonly Dictionary<uint, RawImage> cursorImageCache = new Dictionary<uint, RawImage>();
         private uint lastCursorTextureId;
@@ -294,6 +293,7 @@ void main()
         private bool autoRun;
         private bool offlineWasGrounded = true;
         private bool toggleAutoRunPending;
+        private bool cameraArrows;
         private bool stopMovementPending;
         private bool cancelJumpPending;
         private bool wasJumpHeld;
@@ -302,7 +302,9 @@ void main()
         private HostPlayerInput lastHostKeys;
         private Vector2 pendingLookDelta;
         private Vector2 lastFilteredDelta;
-        private int mouseLookExtent;
+        private int mouseLookExtentX;
+        private int mouseLookExtentY;
+        private double lastMouseInputTime = -10.0;
         private double lastMouseLookStep = -10.0;
         private float mouseLookSmoothing;
         private double lastMouseFilterTime = -10.0;
@@ -657,11 +659,10 @@ void main()
 
                             leftMouseDown = true;
                             leftPressPos = m.Position;
-                            leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightDragActive || middleMouseDown);
-                            if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightDragActive || middleMouseDown))
+                            leftWorldDragPending = !options.SkipWorldRender && options.OnWorldDragStart != null && !(rightLookActive || middleMouseDown);
+                            if (!options.SkipWorldRender && options.OnWorldClick != null && !(rightLookActive || middleMouseDown))
                             {
-                                var isDouble = elapsedSeconds - lastLeftClickTime <= 0.35
-                                    && Vector2.DistanceSquared(m.Position, lastLeftClickPos) <= 36f;
+                                var isDouble = DoubleClickSettings.IsDouble(elapsedSeconds - lastLeftClickTime, m.Position - lastLeftClickPos);
                                 lastLeftClickTime = isDouble ? -10.0 : elapsedSeconds;
                                 lastLeftClickPos = m.Position;
                                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
@@ -682,10 +683,12 @@ void main()
                             if (inPortalSpace)
                                 return;
 
+                            // retail: with mouse turning the button looks and turns at once, and without it only examines
                             rightMouseDown = true;
-                            rightDragActive = false;
-                            rightPressPos = m.Position;
+                            rightLookActive = turnWithTheMouse;
                             lookMouse = m;
+                            if (turnWithTheMouse)
+                                SetCursorLocked(m, true);
                             return;
                         }
 
@@ -718,9 +721,9 @@ void main()
                         }
                         else if (button == MouseButton.Right)
                         {
-                            var wasClick = rightMouseDown && !rightDragActive;
+                            var wasClick = rightMouseDown && !rightLookActive;
                             rightMouseDown = false;
-                            rightDragActive = false;
+                            rightLookActive = false;
                             if (!middleMouseDown)
                                 EndMouseLook();
                             if (!modHandled && wasClick && !options.SkipWorldRender && options.OnWorldClick != null)
@@ -732,7 +735,7 @@ void main()
                         else if (button == MouseButton.Middle)
                         {
                             middleMouseDown = false;
-                            if (!rightDragActive)
+                            if (!rightLookActive)
                                 EndMouseLook();
                         }
                     };
@@ -761,14 +764,15 @@ void main()
                             var alt = (mods & ModKeyModifiers.Alt) != 0;
                             if (options.Hud.Keyboard.TryResolveAction(wheelKey, shift, ctrl, alt, out var wheelAction))
                             {
+                                // retail: a notch is one frame of the camera key
                                 if (wheelAction == "CameraZoomIn")
                                 {
-                                    followCamera?.ZoomStep(-MathF.Abs(scroll.Y));
+                                    followCamera?.Zoom(-MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
                                     return;
                                 }
                                 if (wheelAction == "CameraZoomOut")
                                 {
-                                    followCamera?.ZoomStep(MathF.Abs(scroll.Y));
+                                    followCamera?.Zoom(MathF.Abs(scroll.Y) * followCamera.AdjustmentSpeed / 60f);
                                     return;
                                 }
                                 if (DispatchKeyboardAction(Key.Unknown, wheelAction, options.Hud.CurrentCombatMode, ctrl))
@@ -778,7 +782,6 @@ void main()
                                 }
                             }
                         }
-                        followCamera?.ZoomStep(-scroll.Y);
                     };
                 }
                 foreach (var kb in input.Keyboards)
@@ -1215,7 +1218,7 @@ void main()
             leftMouseDown = false;
             leftWorldDragPending = false;
             rightMouseDown = false;
-            rightDragActive = false;
+            rightLookActive = false;
             middleMouseDown = false;
             EndMouseLook();
             ambientScheduler?.Reset();

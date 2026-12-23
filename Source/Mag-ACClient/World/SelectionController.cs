@@ -200,7 +200,8 @@ namespace Mag_ACClient
 
             var passesKind = kind switch
             {
-                SelectionKind.Item => obj.WielderId == 0 && (!onRadar || isSpecial),
+                // retail: any radar setting, ShowNever too, keeps something out of the items
+                SelectionKind.Item => obj.WielderId == 0 && ((obj.Weenie.RadarBehavior ?? RadarBehavior.Undefined) == RadarBehavior.Undefined || isSpecial),
                 SelectionKind.CompassItem => (isSpecial || onRadar)
                     && (!combatStance || (isAttackable && !isVendor && !fellowMember && !obj.State.HasFlag(PhysicsState.ReportCollisionsAsEnvironment))),
                 SelectionKind.Monster => isAttackable && !isVendor && !fellowMember && onRadar,

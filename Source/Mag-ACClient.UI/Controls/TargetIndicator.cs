@@ -68,10 +68,13 @@ namespace Mag_ACClient.UI
                 {
                     var ndcX = clipCenter.X / clipCenter.W;
                     var ndcY = clipCenter.Y / clipCenter.W;
-                    if (ndcX >= -1f && ndcX <= 1f && ndcY >= -1f && ndcY <= 1f)
+                    var reachX = MathF.Abs(worldRadius * projection.M11 / depth);
+                    var reachY = MathF.Abs(worldRadius * projection.M22 / depth);
+                    // retail: a target is on screen while its selection sphere touches the view, with the brackets kept inside the edges
+                    if (MathF.Abs(ndcX) <= 1f + reachX && MathF.Abs(ndcY) <= 1f + reachY)
                     {
-                        var halfScreenW = MathF.Abs(worldRadius * projection.M11 / depth) * (viewportW * 0.5f);
-                        var halfScreenH = MathF.Abs(worldRadius * projection.M22 / depth) * (viewportH * 0.5f);
+                        var halfScreenW = reachX * (viewportW * 0.5f);
+                        var halfScreenH = reachY * (viewportH * 0.5f);
                         var cx = (ndcX * 0.5f + 0.5f) * viewportW;
                         var cy = (0.5f - ndcY * 0.5f) * viewportH;
 

@@ -75,6 +75,8 @@ namespace Mag_ACClient.Assets
         public bool NoDraw { get; set; }
         public bool LightsEnabled { get; set; } = true;
         public bool IsLocalPlayer { get; set; }
+        /// <summary>The world object this shows, or 0.</summary>
+        public uint ObjectId { get; set; }
         public List<AttachedChild> Children { get; } = new List<AttachedChild>();
         public Action<uint, float, Vector3, float> SoundTriggered { get; set; }
         public Action<uint, Sound, Vector3> SoundTableTriggered { get; set; }
@@ -372,6 +374,8 @@ namespace Mag_ACClient.Assets
             var by = (int)(cellId >> 16 & 0xFFu);
             WorldOrigin = new Vector3(bx * TerrainBuilder.BlockLength + localOrigin.X, by * TerrainBuilder.BlockLength + localOrigin.Y, localOrigin.Z);
         }
+
+        public bool HasSelectionSphere => setup?.SelectionSphere is Sphere sphere && sphere.Radius > 0f;
 
         public (Vector3 Center, float Radius) GetWorldSelectionSphere() =>
             GetSelectionSphere(WorldOrigin);

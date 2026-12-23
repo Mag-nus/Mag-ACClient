@@ -129,6 +129,7 @@ namespace Mag_ACClient.Render
             var keyboard = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
             StepTextKeyRepeat(deltaTime, keyboard);
             StepMouseLook();
+            StepWorldHover();
             var chatFocused = IsModTextInputFocused || (options.Hud != null && (options.Hud.AnyTextInputFocused || options.Hud.HasActiveConfirmation));
 
             if (options.OnHostPlayerInput != null && !options.SkipWorldRender && keyboard != null)
@@ -161,13 +162,14 @@ namespace Mag_ACClient.Render
                 }
 
                 var isFirstPerson = followCamera != null && followCamera.FirstPerson;
+                cameraArrows = IsActionHeld(keyboard, "CameraAlternate", Key.KeypadDivide, Key.F2);
                 lastHostKeys = new HostPlayerInput
                 {
                     HasKeyboardFocus = hasFocus,
                     WalkForward = Held(IsActionHeld(keyboard, "MoveForward", Key.W, Key.Up, allowAlt: true), lastHostKeys.WalkForward),
                     WalkBackwards = Held(IsActionHeld(keyboard, "MoveBackward", Key.S, Key.Down, allowAlt: true), lastHostKeys.WalkBackwards),
-                    TurnLeft = Held((IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))), lastHostKeys.TurnLeft),
-                    TurnRight = Held((IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true) || (isFirstPerson && IsActionHeld(keyboard, "CameraRight", Key.Keypad6))), lastHostKeys.TurnRight),
+                    TurnLeft = Held((IsActionHeld(keyboard, "TurnLeft", Key.A, Key.Left, allowAlt: true) || (isFirstPerson && IsCameraHeld(keyboard, "CameraRight", Key.Keypad6, Key.Right))), lastHostKeys.TurnLeft),
+                    TurnRight = Held((IsActionHeld(keyboard, "TurnRight", Key.D, Key.Right, allowAlt: true) || (isFirstPerson && IsCameraHeld(keyboard, "CameraLeft", Key.Keypad4, Key.Left))), lastHostKeys.TurnRight),
                     SideStepLeft = Held(IsActionHeld(keyboard, "SidestepLeft", Key.Z), lastHostKeys.SideStepLeft),
                     SideStepRight = Held(IsActionHeld(keyboard, "SidestepRight", Key.C), lastHostKeys.SideStepRight),
                     HoldRun = Held(IsActionHeld(keyboard, "ToggleRun", Key.ShiftLeft, Key.ShiftRight, allowAlt: true), lastHostKeys.HoldRun),
@@ -176,9 +178,9 @@ namespace Mag_ACClient.Render
                     StopMovementPressed = hasFocus && !typing && stopMovementPending,
                     JumpHeld = jumpHeld,
                     CancelJumpPressed = cancelJumpPending,
-                    MouseLookActive = hasFocus && !inPortalSpace && (rightDragActive || middleMouseDown),
+                    MouseLookActive = hasFocus && !inPortalSpace && (rightLookActive || middleMouseDown),
                     MouseLeftDown = hasFocus && !inPortalSpace && leftMouseDown,
-                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                    MouseTurnSpeed = hasFocus && !inPortalSpace && (rightLookActive || middleMouseDown) ? mouseTurnSpeed : 0f
                 };
                 options.OnHostPlayerInput(lastHostKeys);
                 toggleAutoRunPending = false;
@@ -192,10 +194,10 @@ namespace Mag_ACClient.Render
             audioBackend?.SetListener(position, Forward, Up);
             if (inPortalSpace)
             {
-                if (rightDragActive || middleMouseDown)
+                if (rightLookActive || middleMouseDown)
                     EndMouseLook();
                 rightMouseDown = false;
-                rightDragActive = false;
+                rightLookActive = false;
                 middleMouseDown = false;
                 portalTunnel?.Update(deltaTime);
             }
@@ -289,8 +291,8 @@ namespace Mag_ACClient.Render
                     var strafeLeft = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.Z)) || (alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left))));
                     var strafeRight = !ctrl && ((!alt && keyboard.IsKeyPressed(Key.C)) || (alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right))));
                     var isFirstPersonOffline = followCamera.FirstPerson;
-                    var turnLeft = !ctrl && !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left) || (isFirstPersonOffline && IsActionHeld(keyboard, "CameraLeft", Key.Keypad4)));
-                    var turnRight = !ctrl && !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right) || (isFirstPersonOffline && IsActionHeld(keyboard, "CameraRight", Key.Keypad6)));
+                    var turnLeft = !ctrl && !alt && (keyboard.IsKeyPressed(Key.A) || keyboard.IsKeyPressed(Key.Left) || (isFirstPersonOffline && IsCameraHeld(keyboard, "CameraRight", Key.Keypad6, Key.Right)));
+                    var turnRight = !ctrl && !alt && (keyboard.IsKeyPressed(Key.D) || keyboard.IsKeyPressed(Key.Right) || (isFirstPersonOffline && IsCameraHeld(keyboard, "CameraLeft", Key.Keypad4, Key.Left)));
 
                     if (fwdPos || fwdNeg)
                         autoRun = false;
@@ -314,7 +316,7 @@ namespace Mag_ACClient.Render
                         Run = run,
                         JumpHeld = keyboard.IsKeyPressed(Key.Space),
                         CancelJump = cancelJumpPending,
-                        MouseTurnSpeed = (rightDragActive || middleMouseDown) ? mouseTurnSpeed : 0f
+                        MouseTurnSpeed = (rightLookActive || middleMouseDown) ? mouseTurnSpeed : 0f
                     };
                     cancelJumpPending = false;
                 }

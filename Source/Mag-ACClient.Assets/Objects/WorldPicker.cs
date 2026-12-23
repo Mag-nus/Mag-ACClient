@@ -130,7 +130,7 @@ namespace Mag_ACClient.Assets
             foreach (var attached in obj.Children)
             {
                 var (childOrigin, childRot) = obj.GetChildWorldTransform(attached.Location, rootOrigin, rootOrientation, obj.Scale);
-                TestObjectTree(ownerObjectId, attached.Child, childOrigin, childRot, rayOrigin, rayDir, resolver, ref bestExactId, ref bestExactT, ref bestSphereId, ref bestSphereT);
+                TestObjectTree(attached.Child.ObjectId != 0 ? attached.Child.ObjectId : ownerObjectId, attached.Child, childOrigin, childRot, rayOrigin, rayDir, resolver, ref bestExactId, ref bestExactT, ref bestSphereId, ref bestSphereT);
             }
         }
 

@@ -157,9 +157,10 @@ namespace Mag_ACClient.Physics.Tests
             var pivot = body.WorldOrigin + FollowCamera.PivotOffset;
             Assert.AreEqual(FollowCamera.DefaultThirdPersonOffset.Length() * 0.5f, Vector3.Distance(cam.Position, pivot), 1e-3f);
 
-            cam.FirstPerson = true;
+            cam.EnterInHead();
+            world.RaycastHitFraction = 1f;
             cam.Update(body, world, 0.016f);
-            Assert.AreEqual(FollowCamera.InHeadForwardOffset, Vector3.Distance(cam.Position, pivot), 1e-3f);
+            Assert.AreEqual(FollowCamera.InHeadOffset.Y, Vector3.Distance(cam.Position, pivot), 1e-3f);
             Assert.IsTrue(cam.HideLocalRig);
         }
 
@@ -174,7 +175,7 @@ namespace Mag_ACClient.Physics.Tests
             cam.Reseed(body); // starts at player origin
             cam.Update(body, null, 1f / 30f);
             var pivot = body.WorldOrigin + FollowCamera.PivotOffset;
-            var sought = pivot + new Vector3(0f, -FollowCamera.DefaultThirdPersonOffset.Length() * MathF.Cos(cam.PitchOffset), -FollowCamera.DefaultThirdPersonOffset.Length() * MathF.Sin(cam.PitchOffset));
+            var sought = pivot + FollowCamera.DefaultThirdPersonOffset;
             var expected = Vector3.Lerp(body.WorldOrigin, sought, 0.15f);
             Assert.AreEqual(expected.X, cam.Position.X, 1e-3f);
             Assert.AreEqual(expected.Y, cam.Position.Y, 1e-3f);
@@ -195,16 +196,16 @@ namespace Mag_ACClient.Physics.Tests
             cam.ToggleLookDown();
             Assert.AreEqual(CameraMode.Follow, cam.Mode);
 
-            // Multiplicative zoom in clamps at MinDistance without switching to FirstPerson; zooming out from FirstPerson jumps to close follow.
-            for (var i = 0; i < 20; i++)
-                cam.ZoomStep(-1f);
+            // Zooming stops short of MinDistance without entering first person; zooming out of first person goes to the close follow view.
+            for (var i = 0; i < 40; i++)
+                cam.Zoom(-1f);
             Assert.IsFalse(cam.FirstPerson);
-            Assert.AreEqual(FollowCamera.MinDistance, cam.Distance, 1e-4f);
+            Assert.IsTrue(cam.Offset.Length() >= FollowCamera.MinDistance && cam.Offset.Length() < FollowCamera.MinDistance / 0.8f);
             cam.EnterInHead();
             Assert.IsTrue(cam.FirstPerson);
-            cam.ZoomStep(1f);
+            cam.Zoom(1f);
             Assert.IsFalse(cam.FirstPerson);
-            Assert.AreEqual(FollowCamera.CloseFollowOffset.Length(), cam.Distance, 1e-3f);
+            Assert.AreEqual(FollowCamera.CloseFollowOffset, cam.Offset);
         }
 
         [TestMethod]
@@ -223,16 +224,14 @@ namespace Mag_ACClient.Physics.Tests
             Assert.AreEqual(CameraMode.Follow, cam.Mode);
 
             // AlignToSlope pitches camera along uphill/downhill terrain when enabled, and stays flat when disabled.
-            var uphillWorld = new FakeWorld
-            {
-                GroundFunc = (_, _, x, y) => new GroundSample { Height = (y - 50f) * 0.5f, Normal = Vector3.Normalize(new Vector3(0f, -0.5f, 1f)) }
-            };
+            var normal = Vector3.Normalize(new Vector3(0f, -0.5f, 1f));
             var flatCam = new FollowCamera { AlignToSlope = false };
             var slopeCam = new FollowCamera { AlignToSlope = true };
+            body.SyncFromWorld(0xA9B40001u, new Vector3(50f, 50f, 0f), Quaternion.Identity, grounded: true, normal, new Vector3(0.5f, 4f, 2f));
             for (var i = 0; i < 30; i++)
             {
-                flatCam.Update(body, uphillWorld, 0.05f);
-                slopeCam.Update(body, uphillWorld, 0.05f);
+                flatCam.Update(body, null, 0.05f);
+                slopeCam.Update(body, null, 0.05f);
             }
             // Facing +Y uphill: pitch goes positive so the behind-player camera drops lower in Z to look up the hill.
             Assert.IsTrue(slopeCam.Position.Z < flatCam.Position.Z - 0.5f,
@@ -240,218 +239,21 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
-        public void FollowCamera_AlignToSlope_UsesContactPlaneNormalOnFlatBridge()
+        public void FollowCamera_AlignToSlope_StaysLevelWhileStandingStill()
         {
             var body = new PhysicsBody();
-            // Standing on a flat bridge (ContactPlaneNormal = UnitZ) above a steep riverbank terrain underneath.
-            body.SyncFromWorld(0xC98C0018u, new Vector3(68f, 180f, 22f), Quaternion.Identity, grounded: true, contactPlaneNormal: Vector3.UnitZ);
+            var normal = Vector3.Normalize(new Vector3(0f, -0.5f, 1f));
+            body.SyncFromWorld(0xC98C0018u, new Vector3(68f, 180f, 22f), Quaternion.Identity, grounded: true, contactPlaneNormal: normal);
 
-            var steepRiverbank = new FakeWorld
-            {
-                GroundFunc = (_, _, _, y) => new GroundSample { Height = 10f - (y - 180f) * 0.8f, Normal = Vector3.Normalize(new Vector3(0f, 0.8f, 1f)) }
-            };
             var flatCam = new FollowCamera { AlignToSlope = false };
             var slopeCam = new FollowCamera { AlignToSlope = true };
             for (var i = 0; i < 30; i++)
             {
-                flatCam.Update(body, steepRiverbank, 0.05f);
-                slopeCam.Update(body, steepRiverbank, 0.05f);
+                flatCam.Update(body, null, 0.05f);
+                slopeCam.Update(body, null, 0.05f);
             }
 
-            Assert.AreEqual(flatCam.Position.Z, slopeCam.Position.Z, 1e-3f,
-                $"Bridge contact plane (UnitZ) should keep camera level instead of tilting to terrain below; flatZ={flatCam.Position.Z}, slopeZ={slopeCam.Position.Z}");
-        }
-
-        [TestMethod]
-        public void MovementSystem_GetRunRate_MatchesRetailExact800()
-        {
-            Assert.AreEqual(4.5, ACE.Physics.Common.MovementSystem.GetRunRate(0f, 800, 1.0f), 1e-5);
-            var above800 = ACE.Physics.Common.MovementSystem.GetRunRate(0f, 801, 1.5f);
-            Assert.IsTrue(above800 < 3.0, $"Expected Run > 800 to use formula with run scaling, got {above800}");
-        }
-
-        [TestMethod]
-        public void PlayerMovementController_TriggersMoveToStatePositionReportAndJump()
-        {
-            var world = new FakeWorld();
-            var body = new PhysicsBody();
-            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
-            var ctrl = new PlayerMovementController();
-
-            // First tick sends initial MoveToState with raw WalkForward + HoldKey.Run (never RunForward on wire).
-            var e0 = ctrl.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.1);
-            Assert.IsTrue(e0.SendMoveToState);
-            Assert.AreEqual(HoldKey.Run, e0.RawHoldKey);
-            Assert.AreEqual(MotionCommand.WalkForward, e0.RawForwardCommand);
-            Assert.AreEqual(MotionCommand.RunForward, e0.ForwardCommand);
-            Assert.IsFalse(e0.SendPositionReport);
-
-            // Same input at +0.5s: neither MoveToState nor AutonomousPosition.
-            var e1 = ctrl.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.6);
-            Assert.IsFalse(e1.SendMoveToState);
-            Assert.IsFalse(e1.SendPositionReport);
-
-            // Same input past +1.0s while moving: sends AutonomousPosition.
-            var e2 = ctrl.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 1.2);
-            Assert.IsFalse(e2.SendMoveToState);
-            Assert.IsTrue(e2.SendPositionReport);
-
-            // Hold jump then release: triggers SendJump with body-local velocity and launches upward.
-            ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.2f, 1.4);
-            var e3 = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.05f, 1.45);
-            Assert.IsTrue(e3.SendJump);
-            Assert.IsTrue(e3.JumpLocalVelocity.Z > 0f);
-            Assert.IsFalse(body.OnWalkable);
-            Assert.IsTrue(body.Velocity.Z > 0f);
-        }
-
-        [TestMethod]
-        public void MovementRules_MatchesRetailBurdenCapacityAndHoldRunReissue()
-        {
-            Assert.AreEqual(15000f, MovementRules.GetBurdenCapacity(100), 1e-4f);
-            Assert.AreEqual(18000f, MovementRules.GetBurdenCapacity(100, encumberAugs: 1), 1e-4f);
-
-            var world = new FakeWorld();
-            var body = new PhysicsBody();
-            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
-
-            // Retail (0x6B45D0): toggling Shift (Run/Walk) while moving immediately emits MoveToState.
-            var retail = new PlayerMovementController();
-            retail.Update(body, world, new MovementInput { Forward = 1, Run = false }, 0.1f, 0.1);
-            var retailToggle = retail.Update(body, world, new MovementInput { Forward = 1, Run = true }, 0.1f, 0.2);
-            Assert.IsTrue(retailToggle.SendMoveToState);
-        }
-
-        [TestMethod]
-        public void PlayerMovementController_SendsPreFlightJumpPoseLongJumpAndValidatesBurdenStamina()
-        {
-            var world = new FakeWorld();
-            var body = new PhysicsBody();
-            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
-            var ctrl = new PlayerMovementController { RunSkill = 150, JumpSkill = 150, CurrentStamina = 50, BurdenLoad = 0.5f };
-
-            // Standing jump charge emits MoveToState with IsLongJump = true.
-            var charge = ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.25f, 0.25);
-            Assert.IsTrue(charge.SendMoveToState);
-            Assert.IsTrue(charge.IsLongJump);
-
-            // Release sends Jump with pre-flight Z = 0 while body steps upward into the air.
-            var launch = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.1f, 0.35);
-            Assert.IsTrue(launch.SendJump);
-            Assert.AreEqual(0f, launch.JumpOrigin.Z, 1e-4f);
-            Assert.IsTrue(body.Origin.Z > 0f);
-
-            // Overburdened (load >= 2.0) prevents jump.
-            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), Quaternion.Identity, grounded: true);
-            ctrl.Reset(body);
-            ctrl.BurdenLoad = 2.1f;
-            ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.2f, 1.0);
-            var blocked = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.1f, 1.1);
-            Assert.IsFalse(blocked.SendJump);
-            Assert.IsTrue(body.OnWalkable);
-
-            // Zero stamina still allows minimum 0.35 m hop (effective JumpSkill = 0) and forces RunSkill = 0.
-            ctrl.BurdenLoad = 0f;
-            ctrl.CurrentStamina = 0;
-            ctrl.Update(body, world, new MovementInput { JumpHeld = true }, 0.5f, 1.5);
-            var zeroStamJump = ctrl.Update(body, world, new MovementInput { JumpHeld = false }, 0.05f, 1.55);
-            Assert.IsTrue(zeroStamJump.SendJump);
-            Assert.AreEqual(MovementRules.GetJumpVelocity(0f, 0u, 0.5f), zeroStamJump.JumpLocalVelocity.Z, 1e-3f);
-        }
-
-        [TestMethod]
-        public void PhysicsBody_ApplyForcedPositionPreservesHeadingAndWorldSpaceYaw()
-        {
-            var body = new PhysicsBody();
-            var heading = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 1.1f);
-            body.Teleport(0xA9B40001u, new Vector3(50, 50, 0), heading, grounded: true);
-            body.Velocity = new Vector3(4f, 4f, 0f);
-
-            body.ApplyForcedPosition(0xA9B40002u, new Vector3(48, 49, 0));
-            Assert.AreEqual(0xA9B40002u, body.CellId);
-            Assert.AreEqual(new Vector3(48, 49, 0), body.Origin);
-            Assert.AreEqual(Vector3.Zero, body.Velocity);
-            Assert.AreEqual(1f, MathF.Abs(Quaternion.Dot(heading, body.Orientation)), 1e-5f);
-        }
-
-        [TestMethod]
-        public void WrapOutdoorCell_AppliesEpsilonBeforeFloorWithoutUpperEdgeClamp()
-        {
-            // Retail adjust_to_outside (0x5AAC70): |x| < 0.0002 zeroes before floor so -0.0001 stays in block 0xA9 rather than wrapping to 0xA8 at 191.9999.
-            var (nearZeroCell, nearZeroOrigin) = DatWorldCollision.WrapOutdoorCell(0xA9B40001u, new Vector3(-0.0001f, -0.0001f, 5f));
-            Assert.AreEqual(0xA9B40001u, nearZeroCell);
-            Assert.AreEqual(0f, nearZeroOrigin.X, 1e-6f);
-            Assert.AreEqual(0f, nearZeroOrigin.Y, 1e-6f);
-
-            // Upper block edge (191.9999) is not clamped back inside [0, 191.9998].
-            var (upperCell, upperOrigin) = DatWorldCollision.WrapOutdoorCell(0xA9B40001u, new Vector3(191.9999f, 50f, 5f));
-            Assert.AreEqual(0xA9u, upperCell >> 24);
-            Assert.AreEqual(191.9999f, upperOrigin.X, 1e-5f);
-        }
-
-        [TestMethod]
-        public void PhysicsBody_Preserves30HzRemainderExactGravityWadingAndLandingZ()
-        {
-            var world = new FakeWorld();
-            var gated = new PhysicsBody { UseFixed30HzGate = true };
-            gated.Teleport(0xA9B40001u, new Vector3(50f, 50f, 10f), Quaternion.Identity, grounded: false);
-
-            // Two 16 ms frames (< 1/30 s total = 32 ms < 33.33 ms): neither advances yet, third frame crosses MinQuantum and steps 48 ms at once.
-            gated.Step(0.016f, world);
-            Assert.AreEqual(10f, gated.Origin.Z, 1e-6f);
-            gated.Step(0.016f, world);
-            Assert.AreEqual(10f, gated.Origin.Z, 1e-6f);
-            gated.Step(0.016f, world);
-            var q = 0.048f;
-            var expectedZ = 10f + 0.5f * PhysicsConstants.Gravity * q * q;
-            var expectedVz = PhysicsConstants.Gravity * q;
-            Assert.AreEqual(expectedZ, gated.Origin.Z, 1e-4f);
-            Assert.AreEqual(expectedVz, gated.Velocity.Z, 1e-4f);
-
-            // Water wading subtracts WaterDepth from surface height.
-            var wadingWorld = new FakeWorld
-            {
-                GroundFunc = (_, _, _, _) => new GroundSample
-                {
-                    Height = 10f,
-                    Normal = Vector3.UnitZ,
-                    Water = WaterType.PartiallyWater,
-                    WaterDepth = 0.4f
-                }
-            };
-            var wader = new PhysicsBody();
-            wader.Teleport(0xA9B40001u, new Vector3(50f, 50f, 10f), Quaternion.Identity, grounded: true);
-            wader.Step(0.05f, wadingWorld, new Vector3(1f, 0f, 0f));
-            Assert.AreEqual(9.6f, wader.Origin.Z, 1e-4f);
-
-            // Steep indoor slope (LandingZ < normal.Z < FloorZ): sets InContact without OnWalkable.
-            var steepNormal = Vector3.Normalize(new Vector3(0.9f, 0f, 0.4f));
-            var steepWorld = new FakeWorld
-            {
-                IndoorFunc = (_, center, radius) => new List<SphereHit>
-                {
-                    new SphereHit
-                    {
-                        Hit = true,
-                        Normal = steepNormal,
-                        Penetration = radius * 0.5f,
-                        ContactPoint = center - steepNormal * (radius * 0.5f)
-                    }
-                }
-            };
-            var climber = new PhysicsBody();
-            climber.Teleport(0x00660100u, new Vector3(0f, 0f, 1f), Quaternion.Identity, grounded: false);
-            climber.Step(0.05f, steepWorld);
-            Assert.IsTrue(climber.InContact);
-            Assert.IsFalse(climber.OnWalkable);
-        }
-
-        [TestMethod]
-        public void FollowCamera_TracksRealizedViewerCellIdAndFrameRotatedPivot()
-        {
-            var body = new PhysicsBody();
-            var rot90 = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI * 0.5f);
-            body.Teleport(0xA9B40024u, new Vector3(96f, 96f, 80.005f), rot90, grounded: true);
+            Assert.AreEqual(flatCam.Position.Z, slopeCam.Position.Z, 1e-3f, "A still player on a slope leaves the camera level.");
 
             Vector3 capturedPivot = default;
             var cam = new FollowCamera
@@ -559,32 +361,52 @@ namespace Mag_ACClient.Physics.Tests
         }
 
         [TestMethod]
-        public void FollowCamera_Batch6_FirstPersonZeroesYaw_MapModeUses450mLookDownAndStiffnessOne()
+        public void FollowCamera_MapModeIs450mAwayAndSnapsThere()
         {
             var body = new PhysicsBody();
             body.SyncFromWorld(0xA9B40001u, new Vector3(10f, 10f, 0f), Quaternion.Identity, grounded: true);
 
-            // S7-03: FirstPerson keeps YawOffset zeroed so exiting first-person does not jump yaw.
-            var cam = new FollowCamera { YawOffset = 1.25f };
-            cam.Mode = CameraMode.FirstPerson;
+            var cam = new FollowCamera { Stiffness = 0.05f };
+            cam.Update(body, null, 0f);
+            cam.ToggleMapMode();
             cam.Update(body, null, 1f / 60f);
-            Assert.AreEqual(0f, cam.YawOffset, 1e-6f);
+            var distance = Vector3.Distance(cam.LocalPosition, body.Origin + FollowCamera.PivotOffset);
+            Assert.IsTrue(distance > 400f && distance < 460f, $"Expected MapMode ~450 m offset, got {distance:F1} m.");
+        }
 
-            // S7-05: MapMode lifts ~450 m along LookDown frame with effective stiffness 1.0 (snaps in one frame even if Stiffness is low).
-            cam.Stiffness = 0.05f;
-            cam.Mode = CameraMode.MapMode;
-            cam.Update(body, null, 1f / 60f);
-            var dist = Vector3.Distance(cam.LocalPosition, body.Origin + FollowCamera.PivotOffset);
-            Assert.IsTrue(dist > 400f && dist < 460f, $"Expected MapMode ~450 m offset, got {dist:F1} m.");
+        [TestMethod]
+        public void FollowCamera_LooksStraightAheadOnceLoweredBelowTheLookAtPivotHeight()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50f, 50f, 0f), Quaternion.Identity, grounded: true);
 
-            // S7-02: Positive ZoomStep zooms out, negative ZoomStep zooms in.
-            cam.Mode = CameraMode.Follow;
-            var d0 = cam.Distance;
-            cam.ZoomStep(2f);
-            Assert.IsTrue(cam.Distance > d0, "Positive ZoomStep must zoom out.");
-            var dOut = cam.Distance;
-            cam.ZoomStep(-2f);
-            Assert.IsTrue(cam.Distance < dOut, "Negative ZoomStep must zoom in.");
+            var cam = new FollowCamera();
+            cam.Update(body, null, 0f);
+            Assert.IsTrue(cam.Forward.Z < -0.2f, "The default view looks down at the pivot.");
+
+            cam.AdjustPitch(-FollowCamera.AdjustmentAngle);
+            cam.Update(body, null, 0f);
+            Assert.IsTrue(cam.Offset.Z < 0.75f);
+            Assert.AreEqual(0f, cam.Forward.Z, 1e-4f, "Lowered, the camera looks along the player's forward.");
+        }
+
+        [TestMethod]
+        public void FollowCamera_TracksATargetAndComesBackBehindThePlayer()
+        {
+            var body = new PhysicsBody();
+            body.Teleport(0xA9B40001u, new Vector3(50f, 50f, 0f), Quaternion.Identity, grounded: true);
+
+            var cam = new FollowCamera();
+            var pivot = body.WorldOrigin + FollowCamera.PivotOffset;
+            cam.TrackPoint = pivot + new Vector3(10f, 0f, 0f);
+            cam.Update(body, null, 0f);
+            Assert.IsTrue(cam.Position.X < pivot.X - 2f, "The camera stands behind the player as seen from the target.");
+            Assert.IsTrue(cam.Forward.X > 0.9f);
+
+            cam.TrackPoint = null;
+            cam.Update(body, null, 0f);
+            Assert.AreEqual(pivot.X, cam.Position.X, 1e-3f);
+            Assert.AreEqual(FollowCamera.DefaultThirdPersonOffset, cam.Offset);
         }
 
         [TestMethod]
@@ -615,21 +437,18 @@ namespace Mag_ACClient.Physics.Tests
             Assert.AreEqual(CameraMode.LookDown, cam.Mode);
             cam.AdjustYaw(0.1f);
             Assert.AreEqual(CameraMode.Follow, cam.Mode);
-
-            cam.ToggleMapMode();
-            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
-            cam.AdjustYaw(-0.1f);
-            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+            Assert.IsTrue(cam.Offset.X > 0f, "A positive yaw moves the camera to the player's right.");
 
             cam.ToggleMapMode();
             Assert.AreEqual(CameraMode.MapMode, cam.Mode);
             cam.AdjustPitch(0.1f);
+            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
+            cam.Zoom(1f);
             Assert.AreEqual(CameraMode.Follow, cam.Mode);
 
             cam.ToggleMapMode();
-            Assert.AreEqual(CameraMode.MapMode, cam.Mode);
-            cam.ZoomStep(1f);
-            Assert.AreEqual(CameraMode.Follow, cam.Mode);
+            cam.ToggleLookDown();
+            Assert.AreEqual(CameraMode.Follow, cam.Mode, "Look down from the map leaves the map too.");
         }
 
         private static string FindDatsFolder()

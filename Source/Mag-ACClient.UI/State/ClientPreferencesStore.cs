@@ -178,7 +178,7 @@ namespace Mag_ACClient.UI
 
         public float MouseLookSensitivity
         {
-            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.55f), 0.01f, 1f);
+            get => Math.Clamp(GetFloat("Input", "MouseLookSensitivity", 0.25f), 0.01f, 1f);
             set => SetFloat("Input", "MouseLookSensitivity", Math.Clamp(value, 0.01f, 1f));
         }
 

@@ -431,13 +431,14 @@ namespace Mag_ACClient.Render
                         continue;
 
                     float? emissiveOverride = hooks.PartLuminous.TryGetValue(i, out var pLum) && pLum.Active ? pLum.Value : hooks.CurrentLuminous;
+                    float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
                     if (obj.ClickFlashRemaining > 0.0)
                     {
-                        // Retail UIElement_SmartBoxWrapper::ApplyLighting oscillates luminosity on 3D object clicks.
-                        var flashLum = ((int)(obj.ClickFlashRemaining / 0.075) & 1) == 0 ? 0.55f : 0.18f;
-                        emissiveOverride = MathF.Max(emissiveOverride ?? 0f, flashLum);
+                        // retail: UIElement_SmartBoxWrapper::ApplyLighting flashes a clicked object bright and dim, 0.2 s each, five times over
+                        var bright = ((int)((1.0 - obj.ClickFlashRemaining) / 0.2) & 1) == 0;
+                        emissiveOverride = bright ? 0.99f : 0f;
+                        diffuseOverride = bright ? 1f : 0.35f;
                     }
-                    float? diffuseOverride = hooks.PartDiffuse.TryGetValue(i, out var pDiff) && pDiff.Active ? pDiff.Value : hooks.CurrentDiffuse;
                     var hasPartUv = hooks.PartTexOffset.TryGetValue(i, out var pUv);
                     var uvOffset = hasPartUv ? pUv : hooks.TexOffset;
                     var forceWrap = uvOffset != Vector2.Zero || hooks.TexVelocity != Vector2.Zero || hooks.PartTexVelocity.ContainsKey(i);

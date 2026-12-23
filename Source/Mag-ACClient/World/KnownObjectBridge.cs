@@ -242,7 +242,10 @@ namespace Mag_ACClient
                     placementId,
                     scriptTableId: obj.Physics.PhysicsScriptTableId ?? 0,
                     defaultPlayScript: obj.Physics.DefaultScript,
-                    defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f);
+                    defaultScriptIntensity: obj.Physics.DefaultScriptIntensity ?? 0f)
+                {
+                    ObjectId = obj.Id
+                };
                 entry = new Tracked
                 {
                     Visual = visual,

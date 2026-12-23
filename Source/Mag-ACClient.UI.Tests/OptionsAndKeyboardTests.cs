@@ -126,15 +126,15 @@ namespace Mag_ACClient.UI.Tests
             hud.KeyboardBindingsSaved = () => kbSaved++;
             hud.Keyboard.AwaitingEntry = hud.Keyboard.Entries[0];
             hud.Keyboard.AwaitingSlot = 2;
-            Assert.IsTrue(hud.HandleKeyboardBindInput("F2"));
-            Assert.AreEqual("F2", hud.Keyboard.Entries[0].Binds[2]);
+            Assert.IsTrue(hud.HandleKeyboardBindInput("F1"));
+            Assert.AreEqual("F1", hud.Keyboard.Entries[0].Binds[2]);
 
             var okBtn = hud.FindElement(0x1000002Cu);
             Assert.IsNotNull(okBtn);
             okBtn.Clicked?.Invoke(okBtn);
             Assert.IsFalse(hud.Keyboard.IsOpen);
             Assert.AreEqual(1, kbSaved);
-            Assert.AreEqual("F2", prefs.GetKeyBinding("MoveForward", 2, ""));
+            Assert.AreEqual("F1", prefs.GetKeyBinding("MoveForward", 2, ""));
 
             // Switch to Character Settings tab, toggle an option, Apply sends bitfields.
             var charTab = hud.FindElement(0x1000020Eu);

@@ -281,11 +281,8 @@ namespace Mag_ACClient
         private KnownObject ResolveLastAttackerObject()
         {
             var attackerId = client?.Character.GetInstanceId(PropertyInstanceId.CurrentAttacker) ?? 0u;
-            if (attackerId == 0 || attackerId == client.Objects.PlayerId)
-                return null;
-            if (!client.Objects.TryGet(attackerId, out var byId) || !byId.Position.IsInWorld || byId.ContainerId != 0)
-                return null;
-            if (!bridge.TryGetVisual(attackerId, out var vis) || vis.NoDraw)
+            // retail: the attacker only has to be known and within radar range, seen or not
+            if (attackerId == 0 || !client.Objects.TryGet(attackerId, out var byId) || !byId.Position.IsInWorld || byId.ContainerId != 0)
                 return null;
             if (playerBodyInitialized)
             {

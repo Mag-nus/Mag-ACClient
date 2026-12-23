@@ -29,55 +29,56 @@ namespace Mag_ACClient.Physics
         out uint realizedCellId);
 
     /// <summary>
-    /// Retail third-person, first-person (In-Head), and look-down follow camera
-    /// (pivot 1.5 m, default offset (0, -2.75, 0.825), stiffness 0.45, sphere pull-in 0.3 m).
+    /// Retail follow camera (CameraSet and CameraManager): an offset from a pivot 1.5 m up, placed in a frame the player, the ground or the target
+    /// gives, with look-down, map and first-person views and a 0.3 m collision sphere.
     /// </summary>
     public sealed class FollowCamera
     {
         public static readonly Vector3 PivotOffset = new Vector3(0f, 0f, 1.5f);
+        /// <summary>retail: (0, -2.5, 0.75) at the game's camera scale of 1.1</summary>
         public static readonly Vector3 DefaultThirdPersonOffset = new Vector3(0f, -2.75f, 0.825f);
         public static readonly Vector3 CloseFollowOffset = new Vector3(0f, -0.60f, 0.50f);
         public static readonly Vector3 LookDownOffset = new Vector3(0f, -2.0f, 0.75f);
-        public static readonly Vector3 LookDownLocalDir = Vector3.Normalize(new Vector3(0f, 0.5f, -1.8f));
-        public const float InHeadForwardOffset = 0.18f;
+        public static readonly Vector3 InHeadOffset = new Vector3(0f, 0.18f, 0f);
+        private static readonly Vector3 LookDownDirection = new Vector3(0f, 0.5f, -1.8f);
+        /// <summary>retail: the angle of one unit of camera adjustment, 8 degrees</summary>
+        public const float AdjustmentAngle = 8f * MathF.PI / 180f;
         public const float DefaultStiffness = 0.45f;
         public const float DefaultAdjustmentSpeed = 40f;
         public const float MinDistance = 0.5f;
-        public const float MaxDistance = 10.0f;
         public const float LocalRigHideDistance = 0.20f;
         public const float LocalRigFadeDistance = 0.45f;
         public const float SettleDistance = 0.0004f;
         public const float SettleRotation = 0.0002f;
 
         private bool initialized;
-        private CameraMode mode = CameraMode.Follow;
-        private CameraMode modeBeforeLookDown = CameraMode.Follow;
+        private bool lookingDown;
+        private bool mapMode;
+        private Vector3 savedOffset;
+        private Vector3 savedDirection;
+        /// <summary>The way the camera looks in the player's frame, when it doesn't look at the pivot.</summary>
+        private Vector3 direction = Vector3.UnitY;
+        private readonly Vector3[] velocities = new Vector3[5];
+        private int velocityCount;
         private Quaternion realizedOrientation = Quaternion.Identity;
-        private float slopePitchOffset;
 
-        public CameraMode Mode
-        {
-            get => mode;
-            set
-            {
-                if (value == CameraMode.LookDown && mode != CameraMode.LookDown)
-                    modeBeforeLookDown = mode;
-                mode = value;
-            }
-        }
+        public CameraMode Mode =>
+            mapMode ? CameraMode.MapMode
+            : lookingDown ? CameraMode.LookDown
+            : Offset == InHeadOffset ? CameraMode.FirstPerson
+            : CameraMode.Follow;
 
-        public bool FirstPerson
-        {
-            get => mode == CameraMode.FirstPerson;
-            set => mode = value ? CameraMode.FirstPerson : CameraMode.Follow;
-        }
+        public bool FirstPerson => Mode == CameraMode.FirstPerson;
+
+        /// <summary>retail: CameraManager::viewer_offset</summary>
+        public Vector3 Offset { get; private set; } = DefaultThirdPersonOffset;
+
+        /// <summary>A point in the world the camera keeps behind the pivot, or null.</summary>
+        public Vector3? TrackPoint { get; set; }
 
         public float Stiffness { get; set; } = DefaultStiffness;
         public float AdjustmentSpeed { get; set; } = DefaultAdjustmentSpeed;
         public bool AlignToSlope { get; set; } = true;
-        public float Distance { get; private set; } = DefaultThirdPersonOffset.Length();
-        public float PitchOffset { get; private set; } = MathF.Atan2(-DefaultThirdPersonOffset.Z, -DefaultThirdPersonOffset.Y);
-        public float YawOffset { get; set; }
         public Vector3 Position { get; private set; }
         public Vector3 LocalPosition { get; private set; }
         public Vector3 Forward { get; private set; } = Vector3.UnitY;
@@ -90,7 +91,7 @@ namespace Mag_ACClient.Physics
         /// <summary>
         /// Retail rig fade: hidden at <= 0.20 m, linear fade between 0.20 m and 0.45 m, opaque at >= 0.45 m.
         /// </summary>
-        public bool HideLocalRig => mode == CameraMode.FirstPerson || DistanceToPivot <= LocalRigHideDistance;
+        public bool HideLocalRig => FirstPerson || DistanceToPivot <= LocalRigHideDistance;
 
         public float LocalRigAlpha
         {
@@ -106,39 +107,129 @@ namespace Mag_ACClient.Physics
 
         public void ResetToDefault()
         {
-            mode = CameraMode.Follow;
-            Distance = DefaultThirdPersonOffset.Length();
-            PitchOffset = MathF.Atan2(-DefaultThirdPersonOffset.Z, -DefaultThirdPersonOffset.Y);
-            YawOffset = 0f;
+            SetLookDown(false);
+            direction = Vector3.UnitY;
+            Offset = DefaultThirdPersonOffset;
         }
 
         public void EnterInHead()
         {
-            mode = CameraMode.FirstPerson;
-            YawOffset = 0f;
-            PitchOffset = 0f;
+            SetLookDown(false);
+            direction = Vector3.UnitY;
+            Offset = InHeadOffset;
         }
 
         public void ToggleLookDown()
         {
-            if (mode == CameraMode.LookDown)
-                mode = modeBeforeLookDown;
-            else
-            {
-                modeBeforeLookDown = mode;
-                mode = CameraMode.LookDown;
-            }
+            SetLookDown(!lookingDown);
         }
 
         public void ToggleMapMode()
         {
-            if (mode == CameraMode.MapMode)
-                mode = modeBeforeLookDown == CameraMode.MapMode ? CameraMode.Follow : modeBeforeLookDown;
+            if (mapMode)
+            {
+                SetLookDown(false);
+                return;
+            }
+
+            mapMode = true;
+            SetLookDown(true);
+            Offset = new Vector3(Offset.X, -450f, Offset.Z);
+        }
+
+        private void SetLookDown(bool lookDown)
+        {
+            if (lookDown == lookingDown)
+                return;
+
+            lookingDown = lookDown;
+            if (lookDown)
+            {
+                savedOffset = Offset;
+                savedDirection = direction;
+                direction = LookDownDirection;
+                Offset = LookDownOffset;
+            }
             else
             {
-                modeBeforeLookDown = mode;
-                mode = CameraMode.MapMode;
+                mapMode = false;
+                direction = savedDirection;
+                Offset = savedOffset;
             }
+        }
+
+        /// <summary>
+        /// Orbits the camera around the player; positive moves it to the player's right. In first person there is nothing to orbit.
+        /// </summary>
+        public void AdjustYaw(float radians)
+        {
+            if (radians == 0f)
+                return;
+
+            SetLookDown(false);
+            if (FirstPerson)
+                return;
+
+            Offset = Vector3.Transform(Offset, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, radians));
+            direction = Vector3.UnitY;
+        }
+
+        /// <summary>
+        /// Raises (positive) or lowers the camera by <paramref name="radians"/> around the pivot.
+        /// Looking down and in first person retail moves by a fixed step a frame instead, <paramref name="steps"/> of them.
+        /// </summary>
+        public void AdjustPitch(float radians, float steps = 1f)
+        {
+            if (radians == 0f)
+                return;
+
+            var step = MathF.CopySign(0.2f * steps, radians);
+            if (lookingDown)
+            {
+                if (step > 0f ? Offset.Y >= -9.8f : Offset.Y <= 0.8f)
+                    Offset = new Vector3(Offset.X, Offset.Y - step, Offset.Z);
+                return;
+            }
+
+            if (FirstPerson)
+            {
+                direction = new Vector3(direction.X, direction.Y, Math.Clamp(direction.Z - step, -0.8f, 0.8f));
+                return;
+            }
+
+            var radius = Offset.Length();
+            var horizontal = MathF.Sqrt(Offset.X * Offset.X + Offset.Y * Offset.Y);
+            var pitch = MathF.Atan2(Offset.Z, horizontal) + radians;
+            var reach = radius * MathF.Cos(pitch);
+            if (reach <= 0f || (radians < 0f && reach < 1.2f && MathF.Sin(pitch) < 0f))
+                return;
+
+            var scale = reach / horizontal;
+            Offset = new Vector3(Offset.X * scale, Offset.Y * scale, radius * MathF.Sin(pitch));
+            direction = Vector3.UnitY;
+        }
+
+        /// <summary>
+        /// Moves the camera away (positive) or closer by retail's share of the distance, a fifth for each unit of <paramref name="amount"/>.
+        /// A step that would leave the camera's range is not taken.
+        /// </summary>
+        public void Zoom(float amount)
+        {
+            if (amount == 0f)
+                return;
+
+            SetLookDown(false);
+            if (FirstPerson)
+            {
+                if (amount > 0f)
+                    Offset = CloseFollowOffset;
+                return;
+            }
+
+            var factor = 1f + 0.2f * amount;
+            var zoomed = Offset * factor;
+            if (amount < 0f ? factor > 0f && zoomed.Length() >= MinDistance : MathF.Abs(zoomed.X) <= 10f && MathF.Abs(zoomed.Y) <= 10f && zoomed.Z <= 450f)
+                Offset = zoomed;
         }
 
         /// <summary>
@@ -158,152 +249,43 @@ namespace Mag_ACClient.Physics
             initialized = true;
         }
 
-        /// <summary>
-        /// Additive zoom helper kept for compatibility; positive zooms out, negative zooms in.
-        /// </summary>
-        public void Zoom(float delta)
-        {
-            if (mode == CameraMode.FirstPerson && delta > 0f)
-            {
-                mode = CameraMode.Follow;
-                Distance = CloseFollowOffset.Length();
-                return;
-            }
-
-            if (mode == CameraMode.FirstPerson)
-                return;
-
-            Distance = Math.Clamp(Distance + delta, MinDistance, MaxDistance);
-        }
-
-        /// <summary>
-        /// Retail multiplicative zoom step: scales distance proportionally to current distance.
-        /// Positive steps zoom out, negative steps zoom in (clamping at MinDistance without entering In-Head).
-        /// </summary>
-        public void ZoomStep(float steps)
-        {
-            if (MathF.Abs(steps) < 1e-5f)
-                return;
-
-            if (mode == CameraMode.FirstPerson)
-            {
-                if (steps > 0f)
-                {
-                    mode = CameraMode.Follow;
-                    Distance = CloseFollowOffset.Length();
-                }
-                return;
-            }
-
-            if (mode == CameraMode.LookDown || mode == CameraMode.MapMode)
-                mode = CameraMode.Follow;
-
-            var factor = MathF.Pow(1.15f, steps);
-            Distance = Math.Clamp(Distance * factor, MinDistance, MaxDistance);
-        }
-
-        public void AdjustYaw(float deltaRadians)
-        {
-            if (MathF.Abs(deltaRadians) < 1e-5f)
-                return;
-
-            if (mode == CameraMode.LookDown || mode == CameraMode.MapMode)
-                mode = CameraMode.Follow;
-
-            YawOffset += deltaRadians;
-        }
-
-        public void AdjustPitch(float deltaRadians)
-        {
-            if (MathF.Abs(deltaRadians) > 1e-5f && (mode == CameraMode.LookDown || mode == CameraMode.MapMode))
-                mode = CameraMode.Follow;
-
-            var limit = mode == CameraMode.FirstPerson ? 0.927f : 1.35f; // ~asin(0.8) in first person
-            PitchOffset = Math.Clamp(PitchOffset + deltaRadians, -limit, limit);
-        }
-
         public void Update(PhysicsBody target, IWorldCollision world, float dt)
         {
-            if (mode == CameraMode.FirstPerson)
-                YawOffset = 0f;
+            var pivotLocal = target.Origin + Vector3.Transform(PivotOffset, target.Orientation);
+            var inHead = Offset == InHeadOffset;
+            var tracking = TrackPoint.HasValue && !lookingDown && !inHead;
 
-            var pivotLocal = target.Origin + Vector3.Transform(PivotOffset * target.Scale, target.Orientation);
-            var yawRot = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, YawOffset);
-            var heading = mode == CameraMode.FirstPerson
-                ? target.Orientation
-                : Quaternion.Normalize(Quaternion.Concatenate(target.Orientation, yawRot));
-
-            Vector3 soughtLocal;
-            Vector3 soughtDir;
-            var immediateTranslation = false;
-
-            if (mode == CameraMode.FirstPerson)
-            {
-                immediateTranslation = true;
-                var localDir = new Vector3(0f, MathF.Cos(PitchOffset), MathF.Sin(PitchOffset));
-                soughtDir = Vector3.Normalize(Vector3.Transform(localDir, target.Orientation));
-                soughtLocal = pivotLocal + soughtDir * (InHeadForwardOffset * target.Scale);
-            }
-            else if (mode == CameraMode.MapMode)
-            {
-                // Retail CameraSet::SetMapMode(1): offset (0, -450, 0.75) in the LookDown frame with stiffness 1.0.
-                soughtDir = Vector3.Normalize(Vector3.Transform(LookDownLocalDir, heading));
-                var lookFrame = DirectionToOrientation(soughtDir);
-                soughtLocal = pivotLocal + Vector3.Transform(new Vector3(0f, -450f, 0.75f), lookFrame);
-            }
-            else if (mode == CameraMode.LookDown)
-            {
-                // Retail LookDown places offset (0, -2.0, 0.75) in the downward-tilted view frame, lifting the camera above the player.
-                soughtDir = Vector3.Normalize(Vector3.Transform(LookDownLocalDir, heading));
-                var lookFrame = DirectionToOrientation(soughtDir);
-                soughtLocal = pivotLocal + Vector3.Transform(LookDownOffset * target.Scale, lookFrame);
-            }
+            // retail: CameraSet::SetTargetForOffset
+            var align = false;
+            var lookInDirection = false;
+            var lookAtPivot = false;
+            if (lookingDown)
+                lookInDirection = true;
+            else if (inHead)
+                align = lookInDirection = true;
+            else if (tracking || MathF.Abs(Offset.X) > 1f || Offset.Y > 0f)
+                lookAtPivot = true;
             else
             {
-                var targetSlope = 0f;
-                if (AlignToSlope)
-                {
-                    var fwd = Vector3.Transform(Vector3.UnitY, heading);
-                    var horizLen = MathF.Sqrt(fwd.X * fwd.X + fwd.Y * fwd.Y);
-                    if (horizLen > 1e-4f)
-                    {
-                        var fwdHoriz = new Vector3(fwd.X / horizLen, fwd.Y / horizLen, 0f);
-                        if (target.HasContactPlane)
-                        {
-                            // Retail CameraManager: align to the physics contact plane normal (covers bridges, buildings, indoor ramps, and terrain).
-                            if (target.InContact && target.ContactPlaneNormal.LengthSquared() > 1e-4f)
-                            {
-                                var n = Vector3.Normalize(target.ContactPlaneNormal);
-                                var proj = fwdHoriz - Vector3.Dot(fwdHoriz, n) * n;
-                                var projHoriz = MathF.Sqrt(proj.X * proj.X + proj.Y * proj.Y);
-                                if (projHoriz > 1e-4f)
-                                    targetSlope = Math.Clamp(MathF.Atan2(proj.Z, projHoriz), -0.45f, 0.45f);
-                            }
-                        }
-                        else if (world != null && target.CellId != 0 && (target.CellId & 0xFFFFu) < 0x100u)
-                        {
-                            var bx = (int)(target.CellId >> 24);
-                            var by = (int)((target.CellId >> 16) & 0xFFu);
-                            var g0 = world.SampleGround(bx, by, target.Origin.X, target.Origin.Y);
-                            if (g0.Normal.LengthSquared() > 0f && MathF.Abs(target.Origin.Z - g0.Height) < 0.75f)
-                            {
-                                var g1 = world.SampleGround(bx, by, target.Origin.X + fwdHoriz.X * 2.0f, target.Origin.Y + fwdHoriz.Y * 2.0f);
-                                if (g1.Normal.LengthSquared() > 0f)
-                                    targetSlope = Math.Clamp(MathF.Atan2(g1.Height - g0.Height, 2.0f), -0.45f, 0.45f);
-                            }
-                        }
-                    }
-                }
-                slopePitchOffset = dt > 0f ? slopePitchOffset + (targetSlope - slopePitchOffset) * Math.Clamp(dt * 6f, 0f, 1f) : targetSlope;
-
-                var effectivePitch = Math.Clamp(PitchOffset + slopePitchOffset, -1.35f, 1.35f);
-                var cosPitch = MathF.Cos(effectivePitch);
-                var sinPitch = MathF.Sin(effectivePitch);
-                var localOffset = new Vector3(0f, -Distance * cosPitch, -Distance * sinPitch);
-                soughtLocal = pivotLocal + Vector3.Transform(localOffset, heading);
-                var toPivot = pivotLocal - soughtLocal;
-                soughtDir = toPivot.LengthSquared() > 1e-6f ? Vector3.Normalize(toPivot) : Vector3.Transform(Vector3.UnitY, heading);
+                align = true;
+                lookInDirection = Offset.Y <= -0.5f && Offset.Z >= -0.5f;
+                lookAtPivot = Offset.Z > 0.75f || Offset.Z < -0.5f;
             }
+
+            var forward = Vector3.Normalize(Vector3.Transform(direction, target.Orientation));
+            if (align && AlignToSlope && TryGetSlopeForward(target, out var slopeForward))
+                forward = lookInDirection ? Vector3.Normalize(Vector3.Transform(direction, DirectionToOrientation(slopeForward))) : slopeForward;
+
+            var pivotDir = forward;
+            if (tracking)
+            {
+                var toTarget = TrackPoint.Value - DatWorldCollision.ToWorldSpace(target.CellId, pivotLocal);
+                if (toTarget.LengthSquared() > 1e-6f)
+                    pivotDir = Vector3.Normalize(toTarget);
+            }
+
+            var soughtLocal = pivotLocal + Vector3.Transform(Offset, DirectionToOrientation(pivotDir));
+            var soughtDir = lookAtPivot ? Vector3.Normalize(pivotLocal - soughtLocal) : forward;
 
             var soughtQuat = DirectionToOrientation(soughtDir);
             var prevLocal = initialized ? RebaseToBlock(LocalPosition, ViewerCellId, target.CellId) : soughtLocal;
@@ -319,11 +301,11 @@ namespace Mag_ACClient.Physics
             }
             else
             {
-                var effectiveStiffness = mode == CameraMode.MapMode ? 1f : Stiffness;
+                var effectiveStiffness = mapMode || Offset.Z <= -1.8f ? 1f : Stiffness;
                 var alpha = effectiveStiffness > 0.9998f ? 1f : Math.Clamp(10f * effectiveStiffness * dt, 0f, 1f);
-                blendedLocal = immediateTranslation || alpha >= 1f ? soughtLocal : Vector3.Lerp(prevLocal, soughtLocal, alpha);
+                blendedLocal = inHead || alpha >= 1f ? soughtLocal : Vector3.Lerp(prevLocal, soughtLocal, alpha);
                 blendedOrientation = alpha >= 1f ? soughtQuat : Quaternion.Slerp(realizedOrientation, soughtQuat, alpha);
-                if (!immediateTranslation
+                if (!inHead
                     && Vector3.DistanceSquared(blendedLocal, prevLocal) < SettleDistance * SettleDistance
                     && CloseRotation(blendedOrientation, realizedOrientation, SettleRotation))
                 {
@@ -335,45 +317,42 @@ namespace Mag_ACClient.Physics
             realizedOrientation = blendedOrientation;
             var resolvedCell = target.CellId;
             var resolvedLocal = blendedLocal;
-            if (mode != CameraMode.FirstPerson)
+            if (LocalViewerSweep != null)
             {
-                if (LocalViewerSweep != null)
+                if (LocalViewerSweep(target.CellId, pivotLocal, blendedLocal, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
                 {
-                    if (LocalViewerSweep(target.CellId, pivotLocal, blendedLocal, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedLocal, out var realizedCell))
-                    {
-                        resolvedLocal = realizedLocal;
-                        if (realizedCell != 0)
-                            resolvedCell = realizedCell;
-                    }
-                }
-                else if (CustomViewerSweep != null)
-                {
-                    var pivotWorld = DatWorldCollision.ToWorldSpace(target.CellId, pivotLocal);
-                    var blendedWorld = DatWorldCollision.ToWorldSpace(target.CellId, blendedLocal);
-                    if (CustomViewerSweep(pivotWorld, blendedWorld, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
-                    {
-                        if (realizedCell != 0)
-                            resolvedCell = realizedCell;
-                        resolvedLocal = realizedWorld - DatWorldCollision.ToWorldSpace(resolvedCell, Vector3.Zero);
-                    }
-                }
-                else if (world != null)
-                {
-                    var hit = world.SweepViewer(
-                        target.CellId,
-                        pivotLocal,
-                        blendedLocal,
-                        soughtQuat,
-                        PhysicsConstants.ViewerSphereRadius,
-                        out var realizedLocal,
-                        out var realizedCell);
-                    if (hit)
-                        resolvedLocal = realizedLocal;
+                    resolvedLocal = realizedLocal;
                     if (realizedCell != 0)
-                    {
-                        resolvedLocal = RebaseToBlock(resolvedLocal, target.CellId, realizedCell);
                         resolvedCell = realizedCell;
-                    }
+                }
+            }
+            else if (CustomViewerSweep != null)
+            {
+                var pivotWorld = DatWorldCollision.ToWorldSpace(target.CellId, pivotLocal);
+                var blendedWorld = DatWorldCollision.ToWorldSpace(target.CellId, blendedLocal);
+                if (CustomViewerSweep(pivotWorld, blendedWorld, soughtQuat, PhysicsConstants.ViewerSphereRadius, out var realizedWorld, out var realizedCell))
+                {
+                    if (realizedCell != 0)
+                        resolvedCell = realizedCell;
+                    resolvedLocal = realizedWorld - DatWorldCollision.ToWorldSpace(resolvedCell, Vector3.Zero);
+                }
+            }
+            else if (world != null)
+            {
+                var hit = world.SweepViewer(
+                    target.CellId,
+                    pivotLocal,
+                    blendedLocal,
+                    soughtQuat,
+                    PhysicsConstants.ViewerSphereRadius,
+                    out var realizedLocal,
+                    out var realizedCell);
+                if (hit)
+                    resolvedLocal = realizedLocal;
+                if (realizedCell != 0)
+                {
+                    resolvedLocal = RebaseToBlock(resolvedLocal, target.CellId, realizedCell);
+                    resolvedCell = realizedCell;
                 }
             }
 
@@ -383,6 +362,41 @@ namespace Mag_ACClient.Physics
             DistanceToPivot = Vector3.Distance(RebaseToBlock(LocalPosition, ViewerCellId, target.CellId), pivotLocal);
             Forward = Vector3.Normalize(Vector3.Transform(Vector3.UnitY, realizedOrientation));
             Up = Vector3.UnitZ;
+        }
+
+        /// <summary>
+        /// retail: CameraManager::UpdateCamera: while the player moves, the camera follows their forward laid onto the ground, or onto the plane
+        /// of their flight, by the velocity averaged over five frames.
+        /// </summary>
+        private bool TryGetSlopeForward(PhysicsBody target, out Vector3 slopeForward)
+        {
+            slopeForward = default;
+            Array.Copy(velocities, 1, velocities, 0, velocities.Length - 1);
+            velocities[velocities.Length - 1] = target.Velocity;
+            velocityCount = Math.Min(velocityCount + 1, velocities.Length);
+
+            var sum = Vector3.Zero;
+            foreach (var velocity in velocities)
+                sum += velocity;
+            var average = sum / velocityCount;
+            if (average.LengthSquared() < 4e-8f)
+                return false;
+
+            var heading = Vector3.Normalize(average);
+            if (MathF.Abs(heading.X) < 2e-4f || MathF.Abs(heading.Y) < 2e-4f)
+                return false;
+
+            var normal = target.ContactPlaneNormal;
+            if (!target.InContact)
+                normal = Vector3.Transform(Vector3.UnitZ, DirectionToOrientation(Vector3.Normalize(heading with { Z = heading.Z * 0.1f })));
+
+            var forward = Vector3.Transform(Vector3.UnitY, target.Orientation);
+            var projected = forward - Vector3.Dot(forward, normal) * normal;
+            if (projected.LengthSquared() < 1e-6f)
+                return false;
+
+            slopeForward = Vector3.Normalize(projected);
+            return true;
         }
 
         private static bool CloseRotation(Quaternion a, Quaternion b, float tolerance)

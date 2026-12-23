@@ -870,16 +870,11 @@ namespace Mag_ACClient
             hud.LinkPacketsResent = netStats.PacketsResent;
             hud.RecklessnessTrained = (client.Character.GetSkill((Skill)0x32)?.Advancement ?? 0) >= SkillAdvancementClass.Trained;
 
-            if (hud.KeepTargetInViewOption
-                && (currentMode == CombatMode.Melee || currentMode == CombatMode.Missile)
-                && selectedTargetId != 0
-                && playerBodyInitialized
-                && IsValidCombatTarget(selectedTargetId)
-                && client.Objects.TryGet(selectedTargetId, out var combatTarget)
-                && combatTarget.Position.IsInWorld)
-            {
-                ctx.TrackWorldTarget(playerBody.WorldOrigin, playerBody.Orientation, ResolveObjectOrigin(combatTarget), (float)lastFrameDt);
-            }
+            // retail: ClientCombatSystem::UpdateTargetTracking, which aims half a metre above the target's origin
+            var trackedId = hud.KeepTargetInViewOption && currentMode is CombatMode.Melee or CombatMode.Missile ? GetAttackTarget() : 0;
+            ctx.TrackTarget(trackedId != 0 && IsValidCombatTarget(trackedId) && client.Objects.TryGet(trackedId, out var tracked) && tracked.Position.IsInWorld
+                ? ResolveObjectOrigin(tracked) + new Vector3(0f, 0f, 0.5f)
+                : null);
 
             SyncSelectedSpellTargetCompatibility();
 

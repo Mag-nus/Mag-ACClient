@@ -6,6 +6,7 @@ using Silk.NET.Input;
 
 using ACE.Entity.Enum;
 using Mag_ACClient.Mods;
+using Mag_ACClient.Physics;
 using Mag_ACClient.UI;
 
 namespace Mag_ACClient.Render
@@ -122,6 +123,9 @@ namespace Mag_ACClient.Render
                         break;
                     case Key.Escape:
                         options.Hud.HandleChatKey(ChatEditKey.Escape);
+                        break;
+                    case Key.Tab:
+                        options.Hud.ChatFocused = false;
                         break;
                 }
             }
@@ -475,6 +479,10 @@ namespace Mag_ACClient.Render
                             options.Hud?.StepDesiredAttackPower(-1);
                     }
                     return true;
+                case "ToggleChatEntry":
+                    if (options.Hud != null)
+                        options.Hud.ChatFocused = true;
+                    return true;
                 case "AutoRun":
                     if (options.OnHostPlayerInput != null)
                         toggleAutoRunPending = true;
@@ -488,13 +496,8 @@ namespace Mag_ACClient.Render
                         autoRun = false;
                     return true;
                 case "CameraFirstPerson":
-                    if (!inPortalSpace && followCamera != null)
-                    {
-                        if (followCamera.FirstPerson)
-                            followCamera.ResetToDefault();
-                        else
-                            followCamera.EnterInHead();
-                    }
+                    if (!inPortalSpace)
+                        followCamera?.EnterInHead();
                     return true;
                 case "CameraCenter":
                     if (!inPortalSpace)
@@ -712,7 +715,7 @@ namespace Mag_ACClient.Render
             }
         }
 
-        private static bool IsBindKeyPressed(IKeyboard kb, string keyName)
+        private bool IsBindKeyPressed(IKeyboard kb, string keyName)
         {
             if (kb == null || string.IsNullOrWhiteSpace(keyName))
                 return false;
@@ -755,8 +758,14 @@ namespace Mag_ACClient.Render
                 "9" => Key.Number9,
                 _ => Enum.TryParse<Key>(keyName, ignoreCase: true, out var parsed) ? parsed : Key.Unknown
             };
+            // retail: the alternate camera mode takes the arrow keys from movement
+            if (cameraArrows && key is Key.Up or Key.Down or Key.Left or Key.Right)
+                return false;
             return key != Key.Unknown && kb.IsKeyPressed(key);
         }
+
+        private bool IsCameraHeld(IKeyboard kb, string actionKey, Key numpad, Key arrow) =>
+            IsActionHeld(kb, actionKey, numpad) || (cameraArrows && kb.IsKeyPressed(arrow));
 
         private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown, bool allowAlt = false)
         {
@@ -783,22 +792,10 @@ namespace Mag_ACClient.Render
             }
         }
 
-        internal void TrackWorldTarget(Vector3 playerWorld, Quaternion playerOrientation, Vector3 targetWorld, float dt)
+        internal void TrackTarget(Vector3? point)
         {
-            if (followCamera == null || rightDragActive || middleMouseDown)
-                return;
-
-            var delta = targetWorld - playerWorld;
-            var horizSq = delta.X * delta.X + delta.Y * delta.Y;
-            if (horizSq < 0.04f)
-                return;
-
-            var playerFwd = Vector3.Transform(Vector3.UnitY, playerOrientation);
-            var playerYaw = MathF.Atan2(playerFwd.X, playerFwd.Y);
-            var targetYaw = MathF.Atan2(delta.X, delta.Y);
-            var desiredOffset = MathF.IEEERemainder(targetYaw - playerYaw, MathF.Tau);
-            var blend = Math.Clamp(dt * 8f, 0f, 1f);
-            followCamera.YawOffset += MathF.IEEERemainder(desiredOffset - followCamera.YawOffset, MathF.Tau) * blend;
+            if (followCamera != null)
+                followCamera.TrackPoint = point;
         }
 
         private void SetCursorLocked(IMouse mouse, bool locked)
@@ -827,7 +824,7 @@ namespace Mag_ACClient.Render
         {
             mouseTurnSpeed = 0f;
             pendingLookDelta = Vector2.Zero;
-            mouseLookExtent = 0;
+            mouseLookExtentX = mouseLookExtentY = 0;
             lastMouseFilterTime = -10.0;
             if (lookMouse != null)
             {
@@ -852,15 +849,7 @@ namespace Mag_ACClient.Render
             }
             ActiveScreen?.HandleMouseMove(mx, my);
 
-            if (!inPortalSpace && rightMouseDown && !rightDragActive && Vector2.DistanceSquared(point, rightPressPos) >= 16f)
-            {
-                rightDragActive = true;
-                SetCursorLocked(mouse, true);
-                lastMouse = point;
-                return;
-            }
-
-            var isLooking = !inPortalSpace && (rightDragActive || middleMouseDown);
+            var isLooking = !inPortalSpace && (rightLookActive || middleMouseDown);
             if (isLooking)
                 pendingLookDelta += point - lastMouse;
             if (leftMouseDown && leftWorldDragPending && !isLooking && Vector2.DistanceSquared(point, leftPressPos) >= 16f)
@@ -870,28 +859,34 @@ namespace Mag_ACClient.Render
                 var (rayOrigin, rayDir) = ScreenPointToWorldRay(pressX, pressY);
                 options.OnWorldDragStart?.Invoke(rayOrigin, rayDir, mx, my);
             }
-
-            if (!isLooking && !options.SkipWorldRender && options.OnWorldHover != null && elapsedSeconds - lastWorldHoverPickTime >= 0.05)
-            {
-                lastWorldHoverPickTime = elapsedSeconds;
-                if (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my))
-                {
-                    var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
-                    options.OnWorldHover(rayOrigin, rayDir);
-                }
-                else if (options.Hud != null)
-                    options.Hud.WorldHoverTooltip = null;
-            }
             lastMouse = point;
         }
 
-        // retail: CameraSet::MouseLookHandler takes one delta a frame, at about 60 frames a second
+        // retail: UIElement_SmartBoxWrapper::Global_Loop looks under the cursor every frame, so what walks under a still mouse is found too
+        private void StepWorldHover()
+        {
+            if (input == null || options.SkipWorldRender || options.OnWorldHover == null || rightLookActive || middleMouseDown
+                || elapsedSeconds - lastWorldHoverPickTime < 0.05)
+                return;
+
+            lastWorldHoverPickTime = elapsedSeconds;
+            var (mx, my) = ToFramebufferPoint(lastMouse);
+            if (ActiveScreen == null || !ActiveScreen.ContainsPoint(mx, my))
+            {
+                var (rayOrigin, rayDir) = ScreenPointToWorldRay(mx, my);
+                options.OnWorldHover(rayOrigin, rayDir);
+            }
+            else if (options.Hud != null)
+                options.Hud.WorldHoverTooltip = null;
+        }
+
+        // retail: CameraSet::MouseLookHandler takes one delta a frame, at about 60 frames a second, and a zero once the mouse has rested 0.2 s
         private void StepMouseLook()
         {
-            if (inPortalSpace || !(rightDragActive || middleMouseDown))
+            if (inPortalSpace || !(rightLookActive || middleMouseDown))
             {
                 pendingLookDelta = Vector2.Zero;
-                mouseLookExtent = 0;
+                mouseLookExtentX = mouseLookExtentY = 0;
                 mouseTurnSpeed = 0f;
                 return;
             }
@@ -900,49 +895,53 @@ namespace Mag_ACClient.Render
                 return;
             lastMouseLookStep = elapsedSeconds;
 
-            // retail: CameraSet::FilterMouseInput
+            var firstPerson = followCamera != null && followCamera.FirstPerson;
+            // Without mouse turning a turn is one 8 degree step of the character, which the host takes while the speed is set.
+            if (!turnWithTheMouse)
+                mouseTurnSpeed = 0f;
+
             var delta = pendingLookDelta;
             pendingLookDelta = Vector2.Zero;
+            if (delta != Vector2.Zero)
+                lastMouseInputTime = elapsedSeconds;
+            else if (elapsedSeconds - lastMouseInputTime < 0.2)
+                return;
+
+            // retail: CameraSet::FilterMouseInput
             var previous = elapsedSeconds - lastMouseFilterTime <= 0.25 ? (lastFilteredDelta + delta) * 0.5f : delta;
             lastFilteredDelta = Vector2.Lerp(delta, previous, mouseLookSmoothing);
             lastMouseFilterTime = elapsedSeconds;
-            var dx = lastFilteredDelta.X;
-            var dy = lastFilteredDelta.Y;
 
-            var sensScale = Math.Clamp(mouseLookSensitivity / 0.55f, 0.05f, 4f);
-            var pitchDelta = (invertMouseY ? dy : -dy) * 0.004f * sensScale;
-            mouseTurnSpeed = 0f;
-            if (followCamera != null && options.PlayerBody != null)
-            {
-                followCamera.AdjustPitch(pitchDelta);
-                // Retail CameraSet::Rotate turns player heading in InHead (FirstPerson) even when Use Mouse Turning is off.
-                if (turnWithTheMouse || followCamera.FirstPerson)
-                {
-                    if (followCamera.FirstPerson)
-                        followCamera.YawOffset = 0f;
+            var move = lastFilteredDelta * (mouseLookSensitivity * 0.06666667f) * (invertMouseY ? -1f : 1f);
+            // retail: a direction of the mouse counts once it has moved for more than five frames
+            mouseLookExtentX = move.X == 0f ? 0 : mouseLookExtentX + 1;
+            mouseLookExtentY = move.Y == 0f ? 0 : mouseLookExtentY + 1;
+            var x = mouseLookExtentX > 5 ? move.X : 0f;
+            var y = mouseLookExtentY > 5 ? move.Y : 0f;
 
-                    if (dx == 0f)
-                        mouseLookExtent = 0;
-                    else if (++mouseLookExtent > 5)
-                    {
-                        var turn = MathF.Abs(dx) * mouseLookSensitivity * 0.06666667f;
-                        if (turn >= 0.02f)
-                            mouseTurnSpeed = MathF.CopySign(Math.Min(1.5f, turn * 2f), dx);
-                    }
-                }
-                else
-                    followCamera.AdjustYaw(-dx * 0.004f * sensScale);
-            }
-            else if (followCamera != null)
+            if (followCamera == null)
             {
-                followCamera.AdjustYaw(-dx * 0.004f * sensScale);
-                followCamera.AdjustPitch(pitchDelta);
+                yaw -= x * FollowCamera.AdjustmentAngle;
+                pitch = Math.Clamp(pitch - y * FollowCamera.AdjustmentAngle, -1.55f, 1.55f);
+                return;
             }
-            else
+
+            var steersPlayer = options.PlayerBody != null && (turnWithTheMouse || firstPerson);
+            if (turnWithTheMouse)
             {
-                yaw -= dx * 0.004f * sensScale;
-                pitch = Math.Clamp(pitch + pitchDelta, -1.55f, 1.55f);
+                mouseTurnSpeed = 0f;
+                if (MathF.Abs(x) >= 0.02f && steersPlayer)
+                    // retail: CameraSet::Rotate turns the other way round in first person
+                    mouseTurnSpeed = MathF.CopySign(Math.Min(1.5f, MathF.Abs(x) * 2f), firstPerson ? x : -x);
             }
+            else if (steersPlayer && x != 0f)
+                mouseTurnSpeed = MathF.CopySign(1f, x);
+
+            if (!steersPlayer)
+                followCamera.AdjustYaw(x * FollowCamera.AdjustmentAngle);
+
+            var tilt = y * FollowCamera.AdjustmentAngle;
+            followCamera.AdjustPitch(-(turnWithTheMouse ? tilt * 0.25f : tilt));
         }
 
         private void ApplyCameraNumpadControls(IKeyboard keyboard, float dt)
@@ -950,24 +949,26 @@ namespace Mag_ACClient.Render
             if (followCamera == null || inPortalSpace)
                 return;
 
-            var camRate = (followCamera.AdjustmentSpeed / 40f) * dt;
-            if (followCamera.FirstPerson)
-                followCamera.YawOffset = 0f;
-            else
+            // retail: a unit of adjustment is AdjustmentSpeed times the frame's time
+            var amount = followCamera.AdjustmentSpeed * Math.Min(dt, 0.1f);
+            var turn = amount * FollowCamera.AdjustmentAngle;
+            if (!followCamera.FirstPerson)
             {
-                if (IsActionHeld(keyboard, "CameraLeft", Key.Keypad4))
-                    followCamera.AdjustYaw(1.6f * camRate);
-                if (IsActionHeld(keyboard, "CameraRight", Key.Keypad6))
-                    followCamera.AdjustYaw(-1.6f * camRate);
+                if (IsCameraHeld(keyboard, "CameraLeft", Key.Keypad4, Key.Left))
+                    followCamera.AdjustYaw(-turn);
+                if (IsCameraHeld(keyboard, "CameraRight", Key.Keypad6, Key.Right))
+                    followCamera.AdjustYaw(turn);
             }
-            if (IsActionHeld(keyboard, "CameraUp", Key.Keypad8))
-                followCamera.AdjustPitch(-1.2f * camRate);
-            if (IsActionHeld(keyboard, "CameraDown", Key.Keypad2))
-                followCamera.AdjustPitch(1.2f * camRate);
+            // retail: with mouse turning the camera tilts a quarter as fast
+            var tilt = turnWithTheMouse ? turn * 0.25f : turn;
+            if (IsCameraHeld(keyboard, "CameraUp", Key.Keypad8, Key.Up))
+                followCamera.AdjustPitch(tilt, dt * 60f);
+            if (IsCameraHeld(keyboard, "CameraDown", Key.Keypad2, Key.Down))
+                followCamera.AdjustPitch(-tilt, dt * 60f);
             if (IsActionHeld(keyboard, "CameraZoomOut", Key.KeypadAdd))
-                followCamera.ZoomStep(6f * camRate);
+                followCamera.Zoom(amount);
             if (IsActionHeld(keyboard, "CameraZoomIn", Key.KeypadSubtract))
-                followCamera.ZoomStep(-6f * camRate);
+                followCamera.Zoom(-amount);
         }
 
         private static int ResolveAxis(bool pos, bool neg, ref bool wasPos, ref bool wasNeg, ref int lastDir)

@@ -115,8 +115,8 @@ namespace Mag_ACClient.Render
         public (Vector3 Origin, Vector3 Direction) ScreenPointToWorldRay(int x, int y) =>
             viewer.ScreenPointToWorldRay(x, y);
 
-        public void TrackWorldTarget(Vector3 playerWorld, Quaternion playerOrientation, Vector3 targetWorld, float dt) =>
-            viewer.TrackWorldTarget(playerWorld, playerOrientation, targetWorld, dt);
+        public void TrackTarget(Vector3? point) =>
+            viewer.TrackTarget(point);
 
         public void StreamWorldAround(uint cellId, Vector3 worldOrigin) =>
             viewer.StreamWorldAround(cellId, worldOrigin);
