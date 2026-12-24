@@ -312,19 +312,11 @@ namespace Mag_ACClient.Assets
             if (textureId == 0 || DatManager.PortalDat == null)
                 return null;
 
-            try
-            {
-                var tex = TerrainBuilder.ReadTexture(textureId);
-                if (tex == null || tex.Width <= 0 || tex.Height <= 0 || tex.SourceData == null)
-                    return null;
-
-                var img = new IconRgba(tex.Width, tex.Height, TextureDecoder.ToRgba(tex));
-                return blackKey ? KeyBlackTransparent(img) : img;
-            }
-            catch
-            {
+            if (!TextureDecoder.TryReadRgba(textureId, out var rgba, out var width, out var height, out _))
                 return null;
-            }
+
+            var img = new IconRgba(width, height, rgba);
+            return blackKey ? KeyBlackTransparent(img) : img;
         }
 
         private static void EnsureMapsLoaded()

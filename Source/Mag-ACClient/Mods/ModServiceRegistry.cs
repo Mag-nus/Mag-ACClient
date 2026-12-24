@@ -132,7 +132,12 @@ namespace Mag_ACClient.Mods
 
         public event Action<Type> ServiceChanged
         {
-            add => root.ServiceChanged += value;
+            add
+            {
+                root.ServiceChanged += value;
+                // taken off when the mod unloads, or the mod is called on and its assembly never collected
+                track(new ActionDisposable(() => root.ServiceChanged -= value));
+            }
             remove => root.ServiceChanged -= value;
         }
 

@@ -21,7 +21,8 @@ namespace Mag_ACClient.Mods
         private readonly object syncLock = new object();
         private readonly Queue<ModFaultRecord> records = new Queue<ModFaultRecord>(MaxStoredFaults);
         private int totalFaults;
-        private int consecutiveHotFaults;
+        // counted per source: a callback that works must not forgive one that fails every frame
+        private readonly Dictionary<string, int> consecutiveHotFaults = new Dictionary<string, int>();
 
         public int TotalFaultCount
         {
@@ -44,14 +45,27 @@ namespace Mag_ACClient.Mods
             {
                 records.Clear();
                 totalFaults = 0;
-                consecutiveHotFaults = 0;
+                consecutiveHotFaults.Clear();
             }
         }
 
         public void ResetConsecutiveHotFaults()
         {
             lock (syncLock)
-                consecutiveHotFaults = 0;
+                consecutiveHotFaults.Clear();
+        }
+
+        /// <summary>
+        /// The callback named by <paramref name="source"/> has succeeded.
+        /// </summary>
+        public void ResetConsecutiveHotFaults(string source)
+        {
+            // checked without the lock: this runs for every callback of every frame, and only the main thread records and resets
+            if (consecutiveHotFaults.Count == 0)
+                return;
+
+            lock (syncLock)
+                consecutiveHotFaults.Remove(source);
         }
 
         public bool RecordFault(ModContainer owner, string source, Exception ex, bool isHotCallback)
@@ -75,9 +89,9 @@ namespace Mag_ACClient.Mods
 
                 if (isHotCallback)
                 {
-                    consecutiveHotFaults++;
-                    if (consecutiveHotFaults >= AutoSuspendConsecutiveFaults)
-                        shouldSuspend = true;
+                    var count = consecutiveHotFaults.GetValueOrDefault(source ?? string.Empty) + 1;
+                    consecutiveHotFaults[source ?? string.Empty] = count;
+                    shouldSuspend = count == AutoSuspendConsecutiveFaults;
                 }
             }
 

@@ -26,6 +26,7 @@ namespace Mag_ACClient.Render
     internal sealed class WorldStreamer : IDisposable
     {
         private const int MaxCompletedSurfaces = 16;
+        private const int SurfaceAttempts = 3;
         private const int MaxSurfacePoolArrayLength = 16 * 1024 * 1024;
         private const int MaxSurfacePoolArraysPerBucket = 4;
 
@@ -39,6 +40,7 @@ namespace Mag_ACClient.Render
         private readonly PriorityQueue<ObjectBlockJob, int> objectQueue = new PriorityQueue<ObjectBlockJob, int>();
         private readonly HashSet<(int X, int Y, int LodDiv, BlockSides Stitch)> queuedTerrain = new HashSet<(int, int, int, BlockSides)>();
         private readonly HashSet<(bool Coarse, int SurfaceIndex)> queuedSurfaces = new HashSet<(bool, int)>();
+        private readonly Dictionary<(bool Coarse, int SurfaceIndex), int> surfaceFailures = new Dictionary<(bool, int), int>();
         private readonly HashSet<(int X, int Y)> queuedObjects = new HashSet<(int, int)>();
         private readonly ConcurrentQueue<CompletedTerrainBlock> completedTerrain = new ConcurrentQueue<CompletedTerrainBlock>();
         private readonly ConcurrentQueue<CompletedSurface> completedSurfaces = new ConcurrentQueue<CompletedSurface>();
@@ -99,7 +101,7 @@ namespace Mag_ACClient.Render
             var key = (coarse, surfaceIndex);
             lock (queueLock)
             {
-                if (!queuedSurfaces.Add(key))
+                if (surfaceFailures.GetValueOrDefault(key) >= SurfaceAttempts || !queuedSurfaces.Add(key))
                     return;
                 surfaceQueue.Enqueue(new SurfaceJob(coarse, surfaceIndex, size, generation), priority);
             }
@@ -173,6 +175,9 @@ namespace Mag_ACClient.Render
                 if (item.Generation == gen)
                 {
                     payload = item.Payload;
+                    // not until it is taken: a centre change before then would queue the built block again
+                    lock (queueLock)
+                        queuedObjects.Remove((payload.BlockX, payload.BlockY));
                     return true;
                 }
             payload = null;
@@ -192,6 +197,7 @@ namespace Mag_ACClient.Render
                 objectQueue.Clear();
                 queuedTerrain.Clear();
                 queuedSurfaces.Clear();
+                surfaceFailures.Clear();
                 queuedObjects.Clear();
             }
 
@@ -314,6 +320,12 @@ namespace Mag_ACClient.Render
                     catch (Exception ex)
                     {
                         log.LogError(ex, "Terrain surface {Index} failed to build", sj.SurfaceIndex);
+                        // The block is still missing it next frame, so a surface that cannot be built would be tried and logged every frame.
+                        // A few more tries, for a failure that passes.
+                        var key = (sj.Coarse, sj.SurfaceIndex);
+                        lock (queueLock)
+                            if (sj.Generation == generation)
+                                surfaceFailures[key] = surfaceFailures.GetValueOrDefault(key) + 1;
                     }
                     finally
                     {
@@ -338,12 +350,6 @@ namespace Mag_ACClient.Render
                         log.LogError(ex, "The objects of block {X},{Y} failed to build", oj.BlockX, oj.BlockY);
                         if (oj.Generation == CurrentGeneration)
                             completedObjects.Enqueue(new CompletedObjectBlock(new BuiltObjectBlock { BlockX = oj.BlockX, BlockY = oj.BlockY }, oj.Generation));
-                    }
-                    finally
-                    {
-                        lock (queueLock)
-                            if (oj.Generation == generation)
-                                queuedObjects.Remove((oj.BlockX, oj.BlockY));
                     }
                 }
             }

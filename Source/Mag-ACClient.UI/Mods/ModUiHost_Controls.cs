@@ -332,7 +332,7 @@ namespace Mag_ACClient.UI
                     break;
                 case ModCanvas canvas:
                     var adapter = new ModCanvas2DAdapter(list, rect, childClip, resolveFont);
-                    canvas.RaiseDraw(adapter);
+                    DrawModCanvas(canvas, adapter);
                     if (!string.IsNullOrEmpty(canvas.DynamicTooltip) && childClip.Contains(lastMouseX, lastMouseY))
                         activeTooltip = canvas.DynamicTooltip;
                     break;

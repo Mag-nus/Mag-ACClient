@@ -950,22 +950,8 @@ namespace Mag_ACClient.Mods
                 width = 0;
                 height = 0;
                 rgba = null;
-                if (textureDataId == 0 || DatManager.PortalDat == null)
-                    return false;
-
-                try
-                {
-                    var tex = TerrainBuilder.ReadTexture(textureDataId);
-                    if (tex == null || tex.Id == 0)
-                        return false;
-
-                    rgba = TextureDecoder.ToRgba(tex, out width, out height);
-                    return width > 0 && height > 0 && rgba != null;
-                }
-                catch
-                {
-                    return false;
-                }
+                return textureDataId != 0 && DatManager.PortalDat != null
+                    && TextureDecoder.TryReadRgba(textureDataId, out rgba, out width, out height, out _);
             }
 
             public bool TryReadPortalFile(uint fileId, out byte[] data) => TryReadRawDatFile(DatManager.PortalDat, fileId, out data);

@@ -96,13 +96,14 @@ namespace Mag_ACClient.Render
         private void OnUpdateCore(double deltaTime)
         {
             // Compensate for Windows Fixed/Resizable border-switch framebuffer size lag so client area matches targetSize.
-            if (pendingClientSize.HasValue && pendingResizeRetries < 6 && !options.HeadlessWindow && window != null)
+            if (pendingClientSize.HasValue && !options.HeadlessWindow && window != null)
             {
                 var target = pendingClientSize.Value;
                 var fb = window.FramebufferSize;
                 if (fb.X > 0 && fb.Y > 0)
                 {
-                    if (fb.X == target.X && fb.Y == target.Y)
+                    // a size the desktop refuses is given up on, or manual resizes would never be remembered again
+                    if (fb.X == target.X && fb.Y == target.Y || pendingResizeRetries >= 6)
                         pendingClientSize = null;
                     else
                     {
@@ -421,7 +422,17 @@ namespace Mag_ACClient.Render
 
             var size = UseOffscreenBuffer ? new Silk.NET.Maths.Vector2D<int>(offscreenWidth, offscreenHeight) : window.FramebufferSize;
             renderFrameCount++;
+            // A minimised window has no framebuffer: there is nothing to draw, and the projection would be NaN, which passes every frustum test.
+            if (size.X <= 0 || size.Y <= 0)
+            {
+                if (!options.SkipWorldRender)
+                    DrainStreamingUploads(inPortalSpace ? PortalUploadBudgetMs : InWorldUploadBudgetMs);
+                return;
+            }
+
             gl.Viewport(0, 0, (uint)size.X, (uint)size.Y);
+            // set every frame: a mod drawing to a render target clears with its own colour
+            gl.ClearColor(0f, 0f, 0f, 1f);
             gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit | ClearBufferMask.StencilBufferBit);
 
             if (!options.SkipWorldRender)
@@ -527,7 +538,7 @@ namespace Mag_ACClient.Render
                                 else
                                 {
                                     var priority = (block.Coarse ? 200 : 20) + i;
-                                    for (var j = 0; j < missingSurfacesScratch.Count; j++)
+                                    for (var j = 0; j < missingSurfacesScratch.Count && cache.HasFreeLayer; j++)
                                         worldStreamer.EnqueueSurface(block.Coarse, missingSurfacesScratch[j], cache.Size, priority);
                                     waiting++;
                                 }

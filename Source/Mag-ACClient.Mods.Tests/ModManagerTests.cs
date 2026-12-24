@@ -305,6 +305,37 @@ namespace Mag_ACClient.Mods.Tests
         }
 
         [TestMethod]
+        public void DependenciesAreResolvedAgainWhenAModIsDisabledOrEnabled()
+        {
+            StageMod("LibBase", new ModManifest
+            {
+                Id = "lib.base",
+                Name = "LibBase",
+                Assembly = "SampleClientMod.dll",
+                EntryType = "SampleClientMod.CoreUIMod",
+                HotReload = false
+            });
+            StageMod("Consumer", new ModManifest
+            {
+                Id = "app.consumer",
+                Name = "Consumer",
+                Assembly = "SampleClientMod.dll",
+                EntryType = "SampleClientMod.CoreUIMod",
+                Dependencies = new List<ModDependency> { new ModDependency { Id = "lib.base" } },
+                HotReload = false
+            });
+            InitManager();
+            var consumer = ModManager.GetMod("app.consumer");
+            Assert.AreEqual(ModStatus.Active, consumer.Status);
+
+            ModManager.DisableMod("lib.base");
+            Assert.AreEqual(ModStatus.MissingDependency, consumer.Status);
+
+            ModManager.EnableMod("lib.base");
+            Assert.AreEqual(ModStatus.Active, consumer.Status);
+        }
+
+        [TestMethod]
         public void FaultGuard_AutoSuspendsModAfterConsecutiveFrameFaultsWithoutCrashing()
         {
             StageMod("Faulting", new ModManifest

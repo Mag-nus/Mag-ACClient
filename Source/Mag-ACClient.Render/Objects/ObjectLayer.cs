@@ -65,7 +65,7 @@ void main()
 
     // Retail D3D9 fixed-function T&L clamps per-vertex lighting to [0, 1] before Gouraud interpolation.
     vLight = clamp(vec3(uEmissive) + aBakedLight + uAmbient + uDiffuse * (sun + pointLight), 0.0, 1.0);
-    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / (uFogRange.y - uFogRange.x), 0.0, 1.0) : 1.0;
+    vFog = uFogRange.y > 0.0 ? clamp((uFogRange.y - length(world - uEye)) / max(uFogRange.y - uFogRange.x, 1e-4), 0.0, 1.0) : 1.0;
     vUv = aUv + uUvOffset;
     gl_Position = uViewProj * vec4(world, 1.0);
     if (uForceFarDepth)

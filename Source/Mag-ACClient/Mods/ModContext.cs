@@ -80,7 +80,8 @@ namespace Mag_ACClient.Mods
 
             ModManager.QueueMainThreadAction(() =>
             {
-                if (Container.Status != ModStatus.Active)
+                // Still running when only a restart can unload it, but not for a reload, which is another instance with another context.
+                if (!Container.IsRunning || Container.Context != this)
                     return;
 
                 try

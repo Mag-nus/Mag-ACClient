@@ -41,7 +41,6 @@ namespace Mag_ACClient.Render
                 SyncStaticAnimatedObjects();
                 if (wasIndoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
-                UpdateClearColor();
             }
 
             StreamTerrainAndObjects(blockX, blockY, isIndoor);
@@ -114,7 +113,6 @@ namespace Mag_ACClient.Render
             SyncStaticAnimatedObjects();
             if (wasIndoorOnly && !indoorOnly && objectLayer != null && options.SkyGroup != null && options.SkyObjects)
                 RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
-            UpdateClearColor();
             if (viewerIndoorScene == null)
                 return null;
 
@@ -192,9 +190,10 @@ namespace Mag_ACClient.Render
             if (!runner.QueueScript(placement.ScriptId))
                 return;
 
+            // Wired before the first step, which already plays the sounds of hooks at time zero.
+            WireStaticScriptAudio(runner, placement);
             // Advance one tiny step so initial emitters materialize even on single-frame headless screenshots.
             runner.Update(0.016, placement.Origin, placement.Orientation, placement.Indoor, placement.CellId, ResolveStaticPartPose(placement));
-            WireStaticScriptAudio(runner, placement);
             target.Add((runner, placement));
         }
 
@@ -343,7 +342,7 @@ namespace Mag_ACClient.Render
                             if (x >= 0 && x < 255 && y >= 0 && y < 255)
                             {
                                 desiredObjectTargets.Add((x, y));
-                                if (!objectBlocks.ContainsKey((x, y)))
+                                if (!objectBlocks.ContainsKey((x, y)) && objectLayer.PendingBlockUploadKey != (x, y))
                                 {
                                     var distSq = (x - centerX) * (x - centerX) + (y - centerY) * (y - centerY);
                                     worldStreamer.EnqueueObjectBlock(x, y, includeBuildings: true, 10 + distSq);

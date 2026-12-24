@@ -72,7 +72,21 @@ namespace Mag_ACClient.Mods
                 catch (Exception ex)
                 {
                     Log.LogWarning(ex, "Failed to read mod state store from {StatePath}; using defaults.", statePath);
+                    KeepUnreadable();
                 }
+            }
+        }
+
+        // the next change saves the defaults over it, so a copy is kept
+        private void KeepUnreadable()
+        {
+            try
+            {
+                File.Copy(statePath, statePath + ".bad", overwrite: true);
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning(ex, "Failed to keep a copy of the unreadable mod state store {StatePath}.", statePath);
             }
         }
 

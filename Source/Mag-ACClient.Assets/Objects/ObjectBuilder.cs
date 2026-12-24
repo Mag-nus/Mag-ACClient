@@ -161,8 +161,7 @@ namespace Mag_ACClient.Assets
 
                     if (surface.Type.HasFlag(SurfaceType.Base1Image) || surface.Type.HasFlag(SurfaceType.Base1ClipMap))
                     {
-                        var texture = TerrainBuilder.ReadTexture(surface.OrigTextureId);
-                        if (texture != null && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
+                        if (TextureDecoder.TryReadTexture(surface.OrigTextureId, out var texture) && (texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16) && texture.DefaultPaletteId.HasValue && texture.DefaultPaletteId.Value != 0)
                         {
                             found = texture.DefaultPaletteId.Value;
                             break;
@@ -751,12 +750,19 @@ namespace Mag_ACClient.Assets
             var result = new ObjectSurface { Id = surfaceId, Flags = flags, Alpha = flags.HasFlag(SurfaceType.Translucent) ? 1f - Math.Clamp(surface.Translucency, 0f, 1f) : 1f };
             if (flags.HasFlag(SurfaceType.Base1Image) || flags.HasFlag(SurfaceType.Base1ClipMap))
             {
-                var texture = TerrainBuilder.ReadTexture(texId);
                 var clipMap = flags.HasFlag(SurfaceType.Base1ClipMap);
-                result.Rgba = TextureDecoder.ToRgba(texture, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, paletteOverride, clipMap);
-                result.Width = texture.Width;
-                result.Height = texture.Height;
-                result.Paletted = texture.Format == SurfacePixelFormat.PFID_P8 || texture.Format == SurfacePixelFormat.PFID_INDEX16;
+                if (TextureDecoder.TryReadRgba(texId, out var rgba, out var width, out var height, out var format, surface.OrigPaletteId != 0 ? surface.OrigPaletteId : null, paletteOverride, clipMap))
+                {
+                    result.Rgba = rgba;
+                    result.Width = width;
+                    result.Height = height;
+                    result.Paletted = format == SurfacePixelFormat.PFID_P8 || format == SurfacePixelFormat.PFID_INDEX16;
+                }
+                else
+                {
+                    result.Rgba = [128, 128, 128, 255];
+                    result.Width = result.Height = 1;
+                }
             }
             else
             {

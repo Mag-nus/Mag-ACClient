@@ -1,10 +1,13 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using Microsoft.Extensions.Logging;
+using StbImageSharp;
 
+using ACE.Common.Logging;
 using ACE.DatLoader;
 using ACE.DatLoader.FileTypes;
 using ACE.Entity.Enum;
-using StbImageSharp;
 
 namespace Mag_ACClient.Assets
 {
@@ -13,6 +16,64 @@ namespace Mag_ACClient.Assets
     /// </summary>
     public static class TextureDecoder
     {
+        private static readonly ILogger log = LogManager.GetLogger(typeof(TextureDecoder));
+        private static readonly ConcurrentDictionary<uint, bool> unreadable = new();
+
+        /// <summary>
+        /// Reads a texture by its id.
+        /// The server and mods name textures the local dats need not have, so one that is missing or malformed is logged once and gives false
+        /// instead of ending the client.
+        /// </summary>
+        public static bool TryReadTexture(uint textureId, out Texture texture)
+        {
+            try
+            {
+                texture = TerrainBuilder.ReadTexture(textureId);
+                return texture != null;
+            }
+            catch (Exception ex)
+            {
+                ReportUnreadable(textureId, ex);
+                texture = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// <see cref="TryReadTexture"/> and decode in one step; false also for a texture that does not decode or has no size.
+        /// </summary>
+        public static bool TryReadRgba(uint textureId, out byte[] rgba, out int width, out int height, out SurfacePixelFormat format, uint? paletteId = null, IReadOnlyList<uint> paletteOverride = null, bool clipMap = false)
+        {
+            rgba = null;
+            width = height = 0;
+            format = default;
+            if (!TryReadTexture(textureId, out var texture))
+                return false;
+
+            try
+            {
+                rgba = ToRgba(texture, out width, out height, paletteId, paletteOverride, clipMap);
+                format = texture.Format;
+                if (width > 0 && height > 0)
+                    return true;
+                ReportUnreadable(textureId, null);
+            }
+            catch (Exception ex)
+            {
+                ReportUnreadable(textureId, ex);
+            }
+
+            rgba = null;
+            width = height = 0;
+            return false;
+        }
+
+        private static void ReportUnreadable(uint textureId, Exception ex)
+        {
+            if (unreadable.TryAdd(textureId, true))
+                log.LogWarning(ex, "Texture {Id:X8} could not be read from the dats", textureId);
+        }
+
         public static byte[] ToRgba(Texture texture, uint? paletteId = null, bool clipMap = false) =>
             ToRgba(texture, out _, out _, paletteId, null, clipMap);
 

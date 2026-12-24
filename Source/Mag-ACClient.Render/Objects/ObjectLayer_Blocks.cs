@@ -179,13 +179,24 @@ namespace Mag_ACClient.Render
                                 return false;
                         }
 
-                        uploadedCell.Draws.Sort(DrawStateComparer);
-                        foreach (var dynObj in cellData.DynamicObjects)
+                        // The viewer may have entered this cell since its upload began over several frames.
+                        // That copy stays, or its buffers would leak.
+                        if (indoorCellCache.TryGetValue(cellId, out var existing))
                         {
-                            uploadedCell.DynamicObjects.Add(dynObj);
-                            RegisterSharedGfx(dynObj, pending.BuildGfx);
+                            DeleteDraws(uploadedCell.Draws);
+                            existing.RefCount++;
+                            uploadedCell = existing;
                         }
-                        indoorCellCache[cellId] = uploadedCell;
+                        else
+                        {
+                            uploadedCell.Draws.Sort(DrawStateComparer);
+                            foreach (var dynObj in cellData.DynamicObjects)
+                            {
+                                uploadedCell.DynamicObjects.Add(dynObj);
+                                RegisterSharedGfx(dynObj, pending.BuildGfx);
+                            }
+                            indoorCellCache[cellId] = uploadedCell;
+                        }
                         pending.Buildings.Cells[cellId] = uploadedCell;
                         pending.InProgressCell = null;
                         pending.CellDrawIndex = 0;

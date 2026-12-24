@@ -188,10 +188,11 @@ void main()
             gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
 
             var fbo = gl.GenFramebuffer();
+            gl.GetInteger(GetPName.DrawFramebufferBinding, out var bound);
             gl.BindFramebuffer(FramebufferTarget.Framebuffer, fbo);
             gl.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.ColorAttachment0, TextureTarget.Texture2D, tex, 0);
             var status = gl.CheckFramebufferStatus(FramebufferTarget.Framebuffer);
-            gl.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+            gl.BindFramebuffer(FramebufferTarget.Framebuffer, (uint)bound);
             if (status != GLEnum.FramebufferComplete)
             {
                 gl.DeleteFramebuffer(fbo);
@@ -454,15 +455,7 @@ void main()
             if (replaceBlackTextures.TryGetValue(key, out var cached))
                 return cached;
 
-            var tex = TerrainBuilder.ReadTexture(textureId);
-            if (tex == null || tex.SourceData == null)
-            {
-                replaceBlackTextures[key] = 0;
-                return 0;
-            }
-
-            var rgba = TextureDecoder.ToRgba(tex, out var width, out var height);
-            if (width <= 0 || height <= 0)
+            if (!TextureDecoder.TryReadRgba(textureId, out var rgba, out var width, out var height, out _))
             {
                 replaceBlackTextures[key] = 0;
                 return 0;
@@ -489,16 +482,7 @@ void main()
             if ((textureId & 0x80000000u) != 0)
                 return (0, 0, 0);
 
-            var tex = TerrainBuilder.ReadTexture(textureId);
-            var isJpeg = tex != null && tex.Format == ACE.Entity.Enum.SurfacePixelFormat.PFID_CUSTOM_RAW_JPEG;
-            if (tex == null || tex.SourceData == null || (!isJpeg && (tex.Width <= 0 || tex.Height <= 0)))
-            {
-                textures[textureId] = (0, 0, 0);
-                return (0, 0, 0);
-            }
-
-            var rgba = TextureDecoder.ToRgba(tex, out var width, out var height);
-            if (width <= 0 || height <= 0)
+            if (!TextureDecoder.TryReadRgba(textureId, out var rgba, out var width, out var height, out _))
             {
                 textures[textureId] = (0, 0, 0);
                 return (0, 0, 0);

@@ -439,6 +439,11 @@ namespace Mag_ACClient.Render
             dirty = true;
         }
 
+        /// <summary>
+        /// False when every layer holds a surface used this frame, so a newly merged one would have nowhere to go.
+        /// </summary>
+        public bool HasFreeLayer => FindSlot() >= 0;
+
         private int FindSlot()
         {
             var best = -1;

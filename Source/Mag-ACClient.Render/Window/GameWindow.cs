@@ -461,6 +461,8 @@ void main()
         private int worldWidth;
         private int worldHeight;
         private (int Width, int Height)? sizeWithoutResolution;
+        // the window part of the preferences last applied: applying again must not undo a resize or maximise made since
+        private (bool FullScreen, string Resolution)? appliedWindowPreferences;
 
         internal IUiScreen ActiveScreen => options.Screen ?? options.Hud;
 
@@ -587,9 +589,6 @@ void main()
                 Console.WriteLine($"gl framebuffer: depth {depthBits} bits, stencil {stencilBits} bits");
                 Console.WriteLine($"sky state: ambient {options.Sky.AmbientLevel} {options.Sky.AmbientColor}, sun {options.Sky.SunVector} {options.Sky.SunColor}, fog {options.Sky.FogStart}-{options.Sky.FogEnd} {options.Sky.FogColor}");
             }
-            // Retail always clears the framebuffer to opaque black; sky dome and fog cover the viewport.
-            gl.ClearColor(0f, 0f, 0f, 1f);
-
             // Offscreen modes draw into a framebuffer of the exact requested size so hidden windows never read an empty swapchain.
             if (UseOffscreenBuffer)
             {
@@ -648,8 +647,6 @@ void main()
                 if (options.PlayerBody != null)
                     SetPlayer(options.PlayerBody, options.PlayerVisual);
             }
-            else
-                gl.ClearColor(0f, 0f, 0f, 1f);
 
             WireAudioCallbacks();
 
@@ -942,8 +939,6 @@ void main()
 
             if (options.ScreenshotPath == null)
                 worldStreamer = new WorldStreamer(builder, objectBuilder);
-
-            UpdateClearColor();
         }
 
         private void EnsureUiLayerBound(IUiScreen screen)
@@ -1028,11 +1023,6 @@ void main()
                 runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(tableId, st, origin);
         }
 
-        private void UpdateClearColor()
-        {
-            gl.ClearColor(0f, 0f, 0f, 1f);
-        }
-
         internal void SetPortalSpace(bool active)
         {
             inPortalSpace = active;
@@ -1044,8 +1034,6 @@ void main()
                 viewDistanceOverride = null;
                 portalRollDegrees = 0f;
             }
-            if (worldInitialized)
-                UpdateClearColor();
         }
 
         internal void SetPortalTransition(bool portalSpaceVisible, float? vdistOverride, float rollDegrees)
@@ -1058,8 +1046,6 @@ void main()
                 prewarmStalled = false;
             if (portalSpaceVisible && portalTunnel == null)
                 EnsurePortalTunnel(restartAnimation: true);
-            if (changedVisibility && worldInitialized)
-                UpdateClearColor();
         }
 
         internal void StartPortalTunnelAnimation() => EnsurePortalTunnel(restartAnimation: true);
@@ -1342,7 +1328,6 @@ void main()
                 ACE.DatLoader.DatManager.CellDat?.TrimFileCache(0);
                 ACE.DatLoader.DatManager.PortalDat?.TrimFileCache(0);
                 System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
-                UpdateClearColor();
             }
 
             retainedIndoorFog = SkyState.DefaultIndoorFog;
@@ -1614,7 +1599,6 @@ void main()
                 if (objectLayer != null && !indoorOnly && options.SkyGroup != null && options.SkyObjects)
                     RebuildSkyObjects(options.SkyGroup.Value, options.SkyTime);
             }
-            UpdateClearColor();
         }
 
         private Rectangle<int> GetDesktopBounds()
@@ -1859,8 +1843,6 @@ void main()
             builder.TextureDetail = options.TextureDetail;
             var textures = builder.GetTextures();
             UploadTextures(textures, reserveCapacity: true);
-            fullCache?.SetFiltering(options.Trilinear, anisotropicFiltering);
-            coarseCache?.SetFiltering(options.Trilinear, anisotropicFiltering);
             if (options.ScreenshotPath == null)
                 worldStreamer = new WorldStreamer(builder, objectBuilder);
             streamedBlockX = int.MinValue;
@@ -1951,22 +1933,28 @@ void main()
                 objectLayer.BrightnessScale = brightnessScale;
                 objectLayer.SetEnvironmentTextureDetail(envTextureMipSkip);
             }
-            if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
+            var windowPreferences = (prefs.FullScreen, prefs.HasExplicitResolution ? prefs.Resolution : null);
+            var windowPreferencesChanged = windowPreferences != appliedWindowPreferences;
+            appliedWindowPreferences = windowPreferences;
+            if (windowPreferencesChanged)
             {
-                sizeWithoutResolution ??= (worldWidth, worldHeight);
-                worldWidth = prefW;
-                worldHeight = prefH;
-            }
-            else if (sizeWithoutResolution is { } size)
-            {
-                // A resolution taken back to unset returns the window to the size it had.
-                (worldWidth, worldHeight) = size;
-                sizeWithoutResolution = null;
+                if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
+                {
+                    sizeWithoutResolution ??= (worldWidth, worldHeight);
+                    worldWidth = prefW;
+                    worldHeight = prefH;
+                }
+                else if (sizeWithoutResolution is { } size)
+                {
+                    // A resolution taken back to unset returns the window to the size it had.
+                    (worldWidth, worldHeight) = size;
+                    sizeWithoutResolution = null;
+                }
             }
             if (window != null && !UseOffscreenBuffer)
             {
                 window.VSync = prefs.SyncToRefresh;
-                if (!options.SkipWorldRender)
+                if (windowPreferencesChanged && !options.SkipWorldRender)
                     ApplyWindowPresentation(renderWorld: true, options.Hud);
             }
             cameraStiffness = prefs.CameraStiffness;
@@ -2158,15 +2146,19 @@ void main()
 
         private void UploadTextures(TerrainTextures textures, bool reserveCapacity)
         {
-            // Account for the 4/3 full mipmap chain so TextureBudgetMb caps actual GPU + WDDM shadow VRAM, and cap coarse layers at 256 (ample for --radius 8).
+            // Account for the 4/3 full mipmap chain so TextureBudgetMb caps actual GPU + WDDM shadow VRAM.
             var fullLayerBytes = (long)textures.MergedSize * textures.MergedSize * 4 * 4 / 3;
             var coarseLayerBytes = (long)textures.MergedLodSize * textures.MergedLodSize * 4 * 4 / 3;
             var fullBudgetBytes = (long)(options.TextureBudgetMb * 0.85 * 1048576.0);
             var coarseBudgetBytes = (long)(options.TextureBudgetMb * 0.15 * 1048576.0);
             var capacity = (int)Math.Max(1, fullBudgetBytes / Math.Max(1L, fullLayerBytes));
-            var coarseCapacity = (int)Math.Clamp(coarseBudgetBytes / Math.Max(1L, coarseLayerBytes), 1, 256);
+            // long draw distances show more different coarse surfaces than the 256 layers that are enough for --radius 8
+            var coarseCapacity = (int)Math.Clamp(coarseBudgetBytes / Math.Max(1L, coarseLayerBytes), 1, Math.Max(256, gl.GetInteger(GetPName.MaxArrayTextureLayers)));
             fullCache = new SurfaceCache(gl, textures.MergedSize, builder.FullSurfaceCount, capacity, (i, dst) => builder.MergeSurfaceInto(false, i, dst), options.Trilinear, reserveCapacity);
             coarseCache = new SurfaceCache(gl, textures.MergedLodSize, builder.CoarseSurfaceCount, coarseCapacity, (i, dst) => builder.MergeSurfaceInto(true, i, dst), options.Trilinear, reserveCapacity);
+            // the preferences may have been applied before there was a world to apply them to
+            fullCache.SetFiltering(options.Trilinear, anisotropicFiltering);
+            coarseCache.SetFiltering(options.Trilinear, anisotropicFiltering);
 
             gl.UseProgram(program);
             gl.Uniform1(gl.GetUniformLocation(program, "uMerged"), 0);

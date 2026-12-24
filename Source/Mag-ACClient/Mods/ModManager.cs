@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -254,7 +255,8 @@ namespace Mag_ACClient.Mods
                 return true;
             }
 
-            return mod.Enable(CreateContext(mod));
+            ApplyModChange(mod, enable: true);
+            return mod.Status == ModStatus.Active;
         }
 
         public static bool DisableMod(string idOrName, ModProfileScope scope = ModProfileScope.Global, bool persist = true, bool allowProtected = false)
@@ -275,7 +277,7 @@ namespace Mag_ACClient.Mods
                 return true;
             }
 
-            mod.Disable();
+            ApplyModChange(mod, enable: false);
             return true;
         }
 
@@ -301,6 +303,19 @@ namespace Mag_ACClient.Mods
             return mod.Enable(CreateContext(mod));
         }
 
+        // A rebuilt assembly must not start a mod that the profile has off or that a dependency holds back.
+        internal static void HotReload(string idOrName)
+        {
+            var mod = GetMod(idOrName);
+            if (mod == null)
+                return;
+
+            if (mod.IsRunning)
+                ReloadMod(idOrName);
+            else if (!mod.Manifest.RequiresRestart && ShouldEnableMod(mod))
+                ApplyModChange(mod, enable: true);
+        }
+
         internal static void QueueMainThreadAction(Action action)
         {
             if (action != null)
@@ -309,7 +324,8 @@ namespace Mag_ACClient.Mods
 
         public static void DrainMainThreadActions()
         {
-            while (MainThreadQueue.TryDequeue(out var action))
+            // only what waits now: an action that queues another one does so for the next frame
+            for (var left = MainThreadQueue.Count; left > 0 && MainThreadQueue.TryDequeue(out var action); left--)
             {
                 try
                 {
@@ -532,14 +548,14 @@ namespace Mag_ACClient.Mods
             if (viewerOptions == null || ModsDisabled)
                 return;
 
-            viewerOptions.OnModMouseDown = (x, y, btn, mods) => !UiHost.IsDormant && UiHost.HandleMouseDown(x, y, btn, mods);
-            viewerOptions.OnModMouseUp = (x, y, btn, mods) => !UiHost.IsDormant && UiHost.HandleMouseUp(x, y, btn, mods);
-            viewerOptions.OnModMouseMove = (x, y, mods) => !UiHost.IsDormant && UiHost.HandleMouseMove(x, y, mods);
-            viewerOptions.OnModScroll = (x, y, delta, mods) => !UiHost.IsDormant && UiHost.HandleScroll(x, y, delta, mods);
-            viewerOptions.OnModChar = c => !UiHost.IsDormant && UiHost.HandleChar(c);
+            viewerOptions.OnModMouseDown = (x, y, btn, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseDown(x, y, btn, mods));
+            viewerOptions.OnModMouseUp = (x, y, btn, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseUp(x, y, btn, mods));
+            viewerOptions.OnModMouseMove = (x, y, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleMouseMove(x, y, mods));
+            viewerOptions.OnModScroll = (x, y, delta, mods) => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleScroll(x, y, delta, mods));
+            viewerOptions.OnModChar = c => !UiHost.IsDormant && GuardUiInput(() => UiHost.HandleChar(c));
             viewerOptions.IsModTextInputFocused = () => !UiHost.IsDormant && UiHost.HasTextInputFocus;
             viewerOptions.OnModKeyDown = (key, mods) =>
-                (!UiHost.IsDormant && UiHost.HandleKeyDown(key, mods))
+                (!UiHost.IsDormant && GuardUiInput(() => UiHost.HandleKeyDown(key, mods)))
                 || ModRuntimeBridge.TryDispatchHotkey(key, mods, CurrentPhase);
             viewerOptions.OnWorldOverlayRender = (layer, origin) =>
             {
@@ -553,9 +569,63 @@ namespace Mag_ACClient.Mods
                 {
                     UiHost.ClipboardGetter ??= () => ModRuntimeBridge.WindowContext?.GetClipboardText() ?? string.Empty;
                     UiHost.ClipboardSetter ??= txt => ModRuntimeBridge.WindowContext?.SetClipboardText(txt);
-                    UiHost.BuildDrawList(list, getTexSize, fontResolver, vw, vh, CurrentPhase);
+                    UiHost.HandlerFaulted ??= ReportUiFault;
+                    try
+                    {
+                        UiHost.BuildDrawList(list, getTexSize, fontResolver, vw, vh, CurrentPhase);
+                        drawRecovered?.Invoke();
+                        drawRecovered = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        drawRecovered = ReportUiFault("Draw", ex, true);
+                    }
                 }
             };
+        }
+
+        private static Action drawRecovered;
+
+        // the input is taken as handled: whatever it was meant for has failed
+        private static bool GuardUiInput(Func<bool> handle)
+        {
+            try
+            {
+                return handle();
+            }
+            catch (Exception ex)
+            {
+                ReportUiFault("Input", ex, false);
+                return true;
+            }
+        }
+
+        /// <summary>
+        /// Records what a mod's handler threw against the mod whose code it came through; the returned action clears the count once it works again.
+        /// </summary>
+        private static Action ReportUiFault(string source, Exception ex, bool isHotCallback)
+        {
+            var owner = FindFaultingMod(ex);
+            if (owner == null)
+            {
+                Log.LogError(ex, "A mod interface callback failed in {Source}.", source);
+                return null;
+            }
+
+            owner.FaultGuard.RecordFault(owner, source, ex, isHotCallback);
+            return () => owner.FaultGuard.ResetConsecutiveHotFaults(source);
+        }
+
+        private static ModContainer FindFaultingMod(Exception ex)
+        {
+            foreach (var frame in new StackTrace(ex).GetFrames())
+            {
+                var assembly = frame.GetMethod()?.Module.Assembly;
+                for (var i = 0; i < mods.Count; i++)
+                    if (assembly != null && mods[i].ModAssembly == assembly)
+                        return mods[i];
+            }
+            return null;
         }
 
         public static void DispatchFrameUpdate(double dt, ClientPhase phase, GameWindowContext ctx, HudController hud, GameClient client)
@@ -575,7 +645,7 @@ namespace Mag_ACClient.Mods
                 try
                 {
                     handler(dt, phase, ctx, hud, client);
-                    owner.FaultGuard.ResetConsecutiveHotFaults();
+                    owner.FaultGuard.ResetConsecutiveHotFaults("FrameUpdate");
                 }
                 catch (Exception ex)
                 {
@@ -593,7 +663,7 @@ namespace Mag_ACClient.Mods
                 try
                 {
                     handler(hud);
-                    owner.FaultGuard.ResetConsecutiveHotFaults();
+                    owner.FaultGuard.ResetConsecutiveHotFaults("HudSync");
                 }
                 catch (Exception ex)
                 {
@@ -611,7 +681,7 @@ namespace Mag_ACClient.Mods
                 try
                 {
                     handler(list, font, clip);
-                    owner.FaultGuard.ResetConsecutiveHotFaults();
+                    owner.FaultGuard.ResetConsecutiveHotFaults("HudOverlay");
                 }
                 catch (Exception ex)
                 {
@@ -650,27 +720,69 @@ namespace Mag_ACClient.Mods
 
         private static void ApplyProfileChangesLive()
         {
-            for (var i = 0; i < mods.Count; i++)
+            ApplyWantedMods(ShouldEnableMod, _ => true, null);
+        }
+
+        // Other mods keep running or not as they do now, except those a dependency or conflict held back.
+        private static void ApplyModChange(ModContainer target, bool enable)
+        {
+            var held = mods.Where(IsBlocked).ToHashSet();
+            ApplyWantedMods(
+                mod => mod == target ? enable : mod.IsRunning || held.Contains(mod) && ShouldEnableMod(mod),
+                mod => mod == target || held.Contains(mod),
+                target);
+        }
+
+        private static bool IsBlocked(ModContainer mod)
+        {
+            return mod.Status is ModStatus.NameConflict or ModStatus.MissingDependency or ModStatus.VersionMismatch or ModStatus.Conflict;
+        }
+
+        // What is blocked depends on what else is wanted, so dependencies and conflicts are resolved again whenever that changes.
+        private static void ApplyWantedMods(Func<ModContainer, bool> wanted, Func<ModContainer, bool> mayStart, ModContainer target)
+        {
+            foreach (var mod in mods)
+                if (IsBlocked(mod))
+                    mod.MarkDiagnostic(ModStatus.Inactive, string.Empty);
+
+            // the order they were loaded in, dependencies first; the new order puts what is no longer wanted by priority alone
+            var loaded = mods.ToArray();
+            mods = ModDependencyResolver.Resolve(
+                new List<ModContainer>(mods),
+                c => stateStore?.GetEffectivePriority(c.Manifest) ?? c.Manifest.Priority,
+                wanted);
+
+            // dependents go before what they depend on
+            for (var i = loaded.Length - 1; i >= 0; i--)
             {
-                var mod = mods[i];
-                if (mod.Status == ModStatus.NameConflict || mod.Status == ModStatus.MissingDependency || mod.Status == ModStatus.VersionMismatch || mod.Status == ModStatus.Conflict)
+                var mod = loaded[i];
+                var blocked = IsBlocked(mod);
+                if (!mod.IsRunning || wanted(mod) && !blocked)
                     continue;
 
-                var wantEnabled = ShouldEnableMod(mod);
-                if (wantEnabled && mod.Status != ModStatus.Active)
+                if (mod.IsProtected && mod != target)
                 {
-                    if (mod.Manifest.RequiresRestart)
-                        mod.MarkRestartRequired("Enabled by profile; restart client to load.");
-                    else
-                        mod.Enable(CreateContext(mod));
+                    // it stays running whatever holds it back, and says so
+                    if (blocked)
+                        mod.MarkDiagnostic(ModStatus.Active, string.Empty);
+                    continue;
                 }
-                else if (!wantEnabled && mod.Status == ModStatus.Active && !mod.IsProtected)
-                {
-                    if (mod.Manifest.RequiresRestart)
-                        mod.MarkRestartRequired("Disabled by profile; restart client to unload.");
-                    else
-                        mod.Disable();
-                }
+
+                if (mod.Manifest.RequiresRestart)
+                    mod.MarkRestartRequired("Disabled in profile; restart client to unload.");
+                else
+                    mod.Unload(blocked ? mod.Status : ModStatus.Inactive, blocked ? mod.StatusDetail : string.Empty);
+            }
+
+            foreach (var mod in mods.ToArray())
+            {
+                if (mod.IsRunning || IsBlocked(mod) || !wanted(mod) || !mayStart(mod))
+                    continue;
+
+                if (mod.Manifest.RequiresRestart)
+                    mod.MarkRestartRequired("Enabled in profile; restart client to load.");
+                else
+                    mod.Enable(CreateContext(mod));
             }
         }
 
@@ -689,10 +801,32 @@ namespace Mag_ACClient.Mods
 
         private static string GetSentinelPath() => sentinelPathOverride ?? ClientPaths.SafeModeSentinelPath;
 
+        private static string SentinelOwner => $"pid={Environment.ProcessId}";
+
+        private static bool IsStartingClient(string sentinelPath)
+        {
+            try
+            {
+                var owner = File.ReadAllText(sentinelPath).Split(' ')[0];
+                if (!owner.StartsWith("pid=", StringComparison.Ordinal) || !int.TryParse(owner.AsSpan(4), out var pid) || pid == Environment.ProcessId)
+                    return false;
+
+                using var process = Process.GetProcessById(pid);
+                using var current = Process.GetCurrentProcess();
+                return process.ProcessName == current.ProcessName;
+            }
+            catch (Exception)
+            {
+                // no such process, or the file cannot be read
+                return false;
+            }
+        }
+
         private static void BeginStartupSentinel()
         {
             var path = GetSentinelPath();
-            if (File.Exists(path))
+            // another client starting up right now holds the file too, which says nothing about a crash
+            if (File.Exists(path) && !IsStartingClient(path))
             {
                 SafeModeActive = true;
                 Log.LogWarning("Previous startup did not reach first rendered frame ({Sentinel}); booting mods in Safe Mode (CoreUI only).", path);
@@ -700,7 +834,7 @@ namespace Mag_ACClient.Mods
 
             try
             {
-                ClientPaths.WriteAllTextAtomic(path, $"pid={Environment.ProcessId} utc={DateTime.UtcNow:O}");
+                ClientPaths.WriteAllTextAtomic(path, $"{SentinelOwner} utc={DateTime.UtcNow:O}");
                 sentinelActive = true;
             }
             catch (Exception ex)
@@ -718,7 +852,8 @@ namespace Mag_ACClient.Mods
             var path = GetSentinelPath();
             try
             {
-                if (File.Exists(path))
+                // not another client's, which is still on its way to its first frame
+                if (File.Exists(path) && File.ReadAllText(path).StartsWith(SentinelOwner + " ", StringComparison.Ordinal))
                     File.Delete(path);
             }
             catch

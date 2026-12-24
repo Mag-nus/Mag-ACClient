@@ -315,13 +315,12 @@ namespace Mag_ACClient.UI
             if (texId == 0 || ACE.DatLoader.DatManager.PortalDat == null)
                 return;
 
-            var tex = TerrainBuilder.ReadTexture(texId);
-            if (tex == null || tex.Width <= 0 || tex.Height <= 0 || tex.SourceData == null || tex.SourceData.Length == 0)
+            if (!TextureDecoder.TryReadRgba(texId, out var rgba, out var width, out var height, out _))
                 return;
 
-            paperdollClickMapRgba = TextureDecoder.ToRgba(tex);
-            paperdollClickMapWidth = tex.Width;
-            paperdollClickMapHeight = tex.Height;
+            paperdollClickMapRgba = rgba;
+            paperdollClickMapWidth = width;
+            paperdollClickMapHeight = height;
         }
 
         private HudItemEntry PlayerEntry() => MainPackId != 0

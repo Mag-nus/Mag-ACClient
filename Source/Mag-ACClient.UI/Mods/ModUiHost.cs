@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.IO;
 using System.Text.Json;
 
@@ -362,6 +363,32 @@ namespace Mag_ACClient.UI
 
         private bool IsLayoutLocked => currentPhase == ClientPhase.InWorld && UiLocked;
         private bool IsBarLocked => IsLayoutLocked;
+
+        /// <summary>
+        /// Receives what a canvas's draw handler threw, so that it costs that canvas a frame and not the client.
+        /// The returned action is called once the canvas draws again.
+        /// </summary>
+        public Func<string, Exception, bool, Action> HandlerFaulted { get; set; }
+
+        // weak: a canvas's handlers point into its mod, which must stay collectible once unloaded
+        private readonly ConditionalWeakTable<ModCanvas, Action> faultedCanvases = new ConditionalWeakTable<ModCanvas, Action>();
+
+        private void DrawModCanvas(ModCanvas canvas, ModCanvas2DAdapter adapter)
+        {
+            try
+            {
+                canvas.RaiseDraw(adapter);
+                if (faultedCanvases.TryGetValue(canvas, out var recovered))
+                {
+                    faultedCanvases.Remove(canvas);
+                    recovered?.Invoke();
+                }
+            }
+            catch (Exception ex) when (HandlerFaulted != null)
+            {
+                faultedCanvases.AddOrUpdate(canvas, HandlerFaulted("CanvasDraw", ex, true));
+            }
+        }
 
         public ModUiHost(string layoutFilePath = null, bool enablePersistence = true)
         {

@@ -69,6 +69,7 @@ namespace Mag_ACClient.Audio
         public const double OnsetCoalesceWindowSeconds = 0.070;
         public const int MaxConcurrentPerWave = 3;
         private const int AlcOutputLimiterSoft = 0x199A;
+        private const int AlcConnected = 0x313;
 
         private struct VoiceSlot
         {
@@ -81,6 +82,7 @@ namespace Mag_ACClient.Audio
             public double StartTimeSeconds;
             public bool Looping;
             public uint OwnedBuffer;
+            public int Generation;
         }
 
         private readonly AL al;
@@ -91,6 +93,9 @@ namespace Mag_ACClient.Audio
         private readonly Dictionary<uint, uint> buffers = new Dictionary<uint, uint>();
         private readonly Dictionary<uint, uint> monoBuffers = new Dictionary<uint, uint>();
         private int nextVoice;
+        // null where the library cannot move a context to another device
+        private readonly delegate* unmanaged[Cdecl]<Device*, byte*, int*, byte> reopenDevice;
+        private long nextDeviceCheck;
         private Vector3 listenerPos;
         private float listenerHeadingRad;
         private bool initialized;
@@ -232,6 +237,8 @@ namespace Mag_ACClient.Audio
 
                 // Disable OpenAL distance attenuation so retail SpatialAttenuation.ComputeGain is not double-applied.
                 al.DistanceModel(DistanceModel.None);
+                if (alc.IsExtensionPresent(device, "ALC_EXT_disconnect") && alc.IsExtensionPresent(device, "ALC_SOFT_reopen_device"))
+                    reopenDevice = (delegate* unmanaged[Cdecl]<Device*, byte*, int*, byte>)alc.GetProcAddress(device, "alcReopenDeviceSOFT");
                 initialized = true;
             }
             catch (Exception ex)
@@ -374,9 +381,26 @@ namespace Mag_ACClient.Audio
             if (!initialized)
                 return;
 
+            ReopenLostDevice();
             al.SetListenerProperty(ListenerVector3.Position, position.X, position.Y, position.Z);
             var orientation = stackalloc float[6] { forward.X, forward.Y, forward.Z, up.X, up.Y, up.Z };
             al.SetListenerProperty(ListenerFloatArray.Orientation, orientation);
+        }
+
+        /// <summary>
+        /// An unplugged or switched-off device leaves the context silent for good, so it is moved to the default device.
+        /// </summary>
+        private void ReopenLostDevice()
+        {
+            var now = Environment.TickCount64;
+            if (reopenDevice == null || now < nextDeviceCheck)
+                return;
+            nextDeviceCheck = now + 1000;
+
+            var connected = 1;
+            alc.GetContextProperty(device, (GetContextInteger)AlcConnected, 1, &connected);
+            if (connected == 0)
+                reopenDevice(device, null, null);
         }
 
         private float ComputeGain(AudioCategory category, float volume, Vector3? worldPos)
@@ -406,7 +430,7 @@ namespace Mag_ACClient.Audio
             if (decision.Kind == ConcurrencyActionKind.Suppress)
                 return -1;
             if (decision.Kind == ConcurrencyActionKind.CoalesceSuppress)
-                return decision.VoiceIndex;
+                return VoiceHandle(decision.VoiceIndex);
             if (decision.Kind == ConcurrencyActionKind.CoalescePromote)
             {
                 var existing = decision.VoiceIndex;
@@ -416,7 +440,7 @@ namespace Mag_ACClient.Audio
                 voices[existing].ConcurrencyScale = scale;
                 al.SetSourceProperty(voices[existing].Source, SourceFloat.Gain, gain * scale);
                 ApplySpatialPosition(voices[existing].Source, worldPos);
-                return existing;
+                return VoiceHandle(existing);
             }
 
             var buffer = EnsureBuffer(waveId, requireMono: worldPos.HasValue);
@@ -430,7 +454,7 @@ namespace Mag_ACClient.Audio
                 return -1;
 
             StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, nowSeconds, looping: false);
-            return idx;
+            return VoiceHandle(idx);
         }
 
         public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
@@ -449,7 +473,7 @@ namespace Mag_ACClient.Audio
             var gain = ComputeGain(category, volume, null);
             var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
             StartVoice(idx, waveId, buffer, volume, gain, null, category, nowSeconds, looping: true);
-            return idx;
+            return VoiceHandle(idx);
         }
 
         public int PlayRawAudio(byte[] data, ushort formatTag, ushort channels, int sampleRate, ushort bitsPerSample, float volume = 1f, AudioCategory category = AudioCategory.Interface)
@@ -479,10 +503,8 @@ namespace Mag_ACClient.Audio
             if (format == 0)
                 return -1;
 
+            // a muted one still plays, so a movie started while the window is in the background is heard on return
             var gain = ComputeGain(category, volume, null);
-            if (gain <= 0f)
-                return -1;
-
             var idx = AllocateVoice();
             if (idx < 0)
                 return -1;
@@ -493,21 +515,33 @@ namespace Mag_ACClient.Audio
 
             var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
             StartVoice(idx, 0u, buf, volume, gain, null, category, nowSeconds, looping: false, ownedBuffer: buf);
-            return idx;
+            return VoiceHandle(idx);
         }
 
+        private int VoiceHandle(int idx)
+        {
+            return voices[idx].Generation * MaxVoices + idx;
+        }
+
+        /// <summary>
+        /// Stops the sound the handle was given for; nothing once its voice has been taken for another.
+        /// </summary>
         public void StopVoice(int voiceHandle)
         {
-            if (!initialized || voices == null || voiceHandle < 0 || voiceHandle >= MaxVoices)
+            if (!initialized || voices == null || voiceHandle < 0)
                 return;
 
-            al.SourceStop(voices[voiceHandle].Source);
-            al.SetSourceProperty(voices[voiceHandle].Source, SourceBoolean.Looping, false);
-            ReleaseOwnedBuffer(voiceHandle);
-            voices[voiceHandle].WaveId = 0;
-            voices[voiceHandle].Looping = false;
-            voices[voiceHandle].BaseVolume = 0f;
-            voices[voiceHandle].ConcurrencyScale = 1f;
+            var idx = voiceHandle % MaxVoices;
+            if (voices[idx].Generation != voiceHandle / MaxVoices)
+                return;
+
+            al.SourceStop(voices[idx].Source);
+            al.SetSourceProperty(voices[idx].Source, SourceBoolean.Looping, false);
+            ReleaseOwnedBuffer(idx);
+            voices[idx].WaveId = 0;
+            voices[idx].Looping = false;
+            voices[idx].BaseVolume = 0f;
+            voices[idx].ConcurrencyScale = 1f;
         }
 
         public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false)
@@ -611,6 +645,8 @@ namespace Mag_ACClient.Audio
             var src = voices[idx].Source;
             al.SourceStop(src);
             ReleaseOwnedBuffer(idx);
+            // wraps before the handle would turn negative
+            voices[idx].Generation = (voices[idx].Generation + 1) % (int.MaxValue / MaxVoices);
             voices[idx].WaveId = waveId;
             voices[idx].Category = category;
             voices[idx].BaseVolume = baseVolume;

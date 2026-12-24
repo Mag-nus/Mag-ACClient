@@ -19,6 +19,21 @@ namespace Mag_ACClient.Assets.Tests
     public class EntityAndScriptTests
     {
         [TestMethod]
+        public void ATextureTheDatsLackIsRefusedInsteadOfThrowing()
+        {
+            var dats = FindDatsFolder();
+            if (dats == null)
+                Assert.Inconclusive("DAT files not found in workspace.");
+
+            if (DatManager.PortalDat == null || DatManager.CellDat == null)
+                DatManager.Initialize(dats, true);
+
+            // a surface texture and a plain texture, neither of which exists
+            Assert.IsFalse(TextureDecoder.TryReadRgba(0x05FFFFFF, out _, out _, out _, out _));
+            Assert.IsFalse(TextureDecoder.TryReadRgba(0x06FFFFFF, out _, out _, out _, out _));
+        }
+
+        [TestMethod]
         public void TextureDecoder_P8UsesExpandedPaletteDirectlyAndClipMapZeroesFullArgb()
         {
             // Retail Palette::InitLoad (0x53EDC0) expands 256-entry palettes to 2048; ImgTex::CopyIntoData (0x53F9C0) indexes P8 bytes directly and zeroes full ARGB for clipMap indices < 8.

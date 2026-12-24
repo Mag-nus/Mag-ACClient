@@ -53,7 +53,6 @@ namespace Mag_ACClient.Render
             options.Sky = sky;
             if (!indoorOnly && (!sky.FogEnabled || sky.FogEnd > 0f))
                 retainedIndoorFog = sky;
-            UpdateClearColor();
         }
 
         internal void SetSkyOverride(SkyOverrideState ov)

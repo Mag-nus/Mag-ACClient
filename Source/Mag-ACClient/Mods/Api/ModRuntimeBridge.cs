@@ -651,7 +651,7 @@ namespace Mag_ACClient.Mods
                 try
                 {
                     handler(draw);
-                    owner.FaultGuard.ResetConsecutiveHotFaults();
+                    owner.FaultGuard.ResetConsecutiveHotFaults("WorldOverlay3D");
                 }
                 catch (Exception ex)
                 {

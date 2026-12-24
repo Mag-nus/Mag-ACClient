@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Threading;
 
 using Microsoft.Extensions.Logging;
 
@@ -11,11 +12,11 @@ namespace Mag_ACClient.Mods
     public sealed class ModContainer : IDisposable
     {
         private static readonly ILogger Log = LogManager.GetLogger(typeof(ModContainer));
-        private static readonly TimeSpan ReloadDebounce = TimeSpan.FromSeconds(2);
+        private const int ReloadDelayMs = 400;
 
         private readonly object syncLock = new object();
         private FileSystemWatcher watcher;
-        private DateTime lastReloadUtc = DateTime.MinValue;
+        private Timer reloadTimer;
         private bool disposed;
 
         public ModManifest Manifest { get; init; }
@@ -28,6 +29,7 @@ namespace Mag_ACClient.Mods
         internal ModContext Context { get; private set; }
         internal ModLoadContext LoadContext { get; private set; }
         internal ModFaultGuard FaultGuard { get; } = new ModFaultGuard();
+        internal bool IsRunning => Instance != null;
 
         public string FolderName => new DirectoryInfo(FolderPath).Name;
         public string AssemblyPath => string.IsNullOrWhiteSpace(Manifest?.Assembly) ? string.Empty : Path.Combine(FolderPath, Manifest.Assembly.Trim());
@@ -105,14 +107,23 @@ namespace Mag_ACClient.Mods
 
         internal void SuspendFaulted(string reason)
         {
+            Unload(ModStatus.Faulted, reason ?? "Repeated runtime faults.");
+        }
+
+        /// <summary>
+        /// Unloads a running mod and leaves it with the status that says why.
+        /// </summary>
+        internal void Unload(ModStatus status, string detail)
+        {
             lock (syncLock)
             {
-                if (Status != ModStatus.Active && Instance == null && LoadContext == null && Context == null)
+                if (Instance == null && LoadContext == null && Context == null)
                     return;
 
                 CleanupInstanceAndContext();
-                Status = ModStatus.Faulted;
-                StatusDetail = reason ?? "Repeated runtime faults.";
+                Status = status;
+                StatusDetail = detail ?? string.Empty;
+                Log.LogInformation("Unloaded mod '{Name}': {Status} {Detail}", Manifest?.DisplayName ?? FolderName, status, StatusDetail);
             }
         }
 
@@ -167,7 +178,18 @@ namespace Mag_ACClient.Mods
             disposed = true;
             watcher?.Dispose();
             watcher = null;
+            lock (syncLock)
+            {
+                reloadTimer?.Dispose();
+                reloadTimer = null;
+            }
             Disable();
+        }
+
+        private void QueueReload()
+        {
+            Log.LogInformation("Hot-reloading mod '{Name}' after assembly update.", Manifest?.DisplayName ?? FolderName);
+            ModManager.QueueMainThreadAction(() => ModManager.HotReload(Manifest.EffectiveId));
         }
 
         private bool TryLoadAssemblyAndCreateInstance()
@@ -276,16 +298,19 @@ namespace Mag_ACClient.Mods
 
         private void OnDllChanged(object sender, FileSystemEventArgs e)
         {
-            var now = DateTime.UtcNow;
-            if (now - lastReloadUtc < ReloadDebounce)
+            // a reload that failed on a half-written assembly is tried again by the next write
+            if (Status != ModStatus.Active && Status != ModStatus.LoadFailure || Manifest.RequiresRestart)
                 return;
 
-            lastReloadUtc = now;
-            if (Status != ModStatus.Active || Manifest.RequiresRestart)
-                return;
+            // a build writes the file in several steps, so the reload waits until they stop
+            lock (syncLock)
+            {
+                if (disposed)
+                    return;
 
-            Log.LogInformation("Hot-reloading mod '{Name}' after assembly update.", Manifest?.DisplayName ?? FolderName);
-            ModManager.QueueMainThreadAction(() => ModManager.ReloadMod(Manifest.EffectiveId));
+                reloadTimer ??= new Timer(_ => QueueReload());
+                reloadTimer.Change(ReloadDelayMs, Timeout.Infinite);
+            }
         }
     }
 }

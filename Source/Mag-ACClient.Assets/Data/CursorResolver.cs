@@ -106,15 +106,7 @@ namespace Mag_ACClient.Assets
 
         public static (byte[] Rgba, int Width, int Height) DecodeCursorRgba(uint textureId)
         {
-            if (textureId == 0)
-                return (null, 0, 0);
-
-            var tex = TerrainBuilder.ReadTexture(textureId);
-            if (tex == null || tex.SourceData == null || tex.Width <= 0 || tex.Height <= 0)
-                return (null, 0, 0);
-
-            var rgba = TextureDecoder.ToRgba(tex, out var width, out var height);
-            if (rgba == null || width <= 0 || height <= 0)
+            if (textureId == 0 || !TextureDecoder.TryReadRgba(textureId, out var rgba, out var width, out var height, out _))
                 return (null, 0, 0);
 
             return (rgba, width, height);

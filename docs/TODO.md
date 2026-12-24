@@ -20,6 +20,8 @@ Pending work for Mag-ACClient, roughly in the order it needs to happen. Check it
 
 - Every step of the character's version rebuilds the whole sheet, all packs, the shortcuts and the sorted spellbook, and any creature appearing or leaving rebuilds the inventory and spellbook. Not measured. Separate versions per part, a container index in `ObjectTable` and one enchantment snapshot per sheet would cut it.
 
+- Renderer and mod host, left from the code review: avoidable per-frame work (a `glGetError` loop per texture upload, a matrix inverse per vertex), a landscape slot map that only grows, textures and sound buffers never dropped, disposed mod handles kept until unload, `ReloadAll` restarting mods that ask for a client restart, two clients overwriting each other's mod settings, and a physics script that calls itself at once never ending (custom dats only).
+
 ## Next
 
 1. Try movement against an ACE server: walking, jumping, portals, and fights that the character has to walk to.

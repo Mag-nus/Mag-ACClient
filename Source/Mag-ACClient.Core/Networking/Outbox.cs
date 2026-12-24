@@ -69,15 +69,16 @@ namespace Mag_ACClient.Core.Networking
         /// </summary>
         public void Send(GameMessageGroup queue, ReadOnlySpan<byte> message)
         {
-            var observer = OutboundActionObserver;
-            if (observer != null && message.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(message) == (uint)GameMessageOpcode.GameAction)
-                observer(BinaryPrimitives.ReadUInt32LittleEndian(message.Slice(8)), message);
-
             lock (gate)
             {
                 waiting.Bytes.Write(message);
                 waiting.Messages.Add((queue, message.Length));
             }
+
+            // told once the message is in line, so an action the observer adds goes out after it
+            var observer = OutboundActionObserver;
+            if (observer != null && message.Length >= 12 && BinaryPrimitives.ReadUInt32LittleEndian(message) == (uint)GameMessageOpcode.GameAction)
+                observer(BinaryPrimitives.ReadUInt32LittleEndian(message.Slice(8)), message);
         }
 
         /// <summary>
