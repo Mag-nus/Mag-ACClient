@@ -204,7 +204,7 @@ namespace Mag_ACClient
             }
 
             lastHoveredWorldObjectId = pickedId;
-            hud.WorldHoverTooltip = hud.ShowTooltips
+            hud.WorldHoverTooltip = hud.ShowTooltips && client.Character.HasOption(CharacterOption.Display3dTooltips)
                 ? (known.StackSize > 1 ? $"{known.StackSize} {known.Name}" : known.Name)
                 : null;
         }

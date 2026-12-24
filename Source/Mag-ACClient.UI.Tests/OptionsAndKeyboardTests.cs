@@ -78,7 +78,7 @@ namespace Mag_ACClient.UI.Tests
             var opts = new HudOptionsState();
             opts.SetPendingCharacterOption(CharacterOption.AutoRepeatAttacks, !opts.GetPendingCharacterOption(CharacterOption.AutoRepeatAttacks));
             Assert.IsTrue(opts.CharacterDirty);
-            opts.ResetCharacterOptions();
+            opts.SnapshotCharacterOptions();
             Assert.IsFalse(opts.CharacterDirty);
 
             opts.SetPendingChatInactiveOpacity(0.9f);
@@ -137,19 +137,17 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("F1", prefs.GetKeyBinding("MoveForward", 2, ""));
 
             // Switch to Character Settings tab, toggle an option, Apply sends bitfields.
-            var charTab = hud.FindElement(0x1000020Eu);
-            Assert.IsNotNull(charTab);
-            charTab.Clicked?.Invoke(charTab);
+            hud.SelectOptionsSubPage(0x10000211u);
             Sync();
 
-            CharacterOptions1? applied1 = null;
-            hud.CharacterOptionsApplied = (o1, _) => applied1 = o1;
+            var charApplied = 0;
+            hud.CharacterOptionsApplied = () => charApplied++;
             hud.Options.SetPendingCharacterOption(CharacterOption.AutoRepeatAttacks, !hud.Options.GetPendingCharacterOption(CharacterOption.AutoRepeatAttacks));
             Sync();
             var applyBtn = hud.FindElement(0x10000211u)?.FindById(0x100001FCu);
             Assert.IsNotNull(applyBtn);
             applyBtn.Clicked?.Invoke(applyBtn);
-            Assert.IsTrue(applied1.HasValue);
+            Assert.IsTrue(charApplied > 0);
         }
 
         [TestMethod]
@@ -320,13 +318,13 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void HudController_ConfigResolutionChange_Shows15SecondRevertConfirmation()
+        public void HudController_ConfigPage_AppliesAtOnceAndRevertsUnconfirmed()
         {
             if (!RetailDats.TryLoad())
                 Assert.Inconclusive("Retail DATs not found.");
 
             var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
-            var prefs = new ClientPreferencesStore { Resolution = "1280x720" };
+            var prefs = new ClientPreferencesStore { Resolution = "1920x1080" };
             hud.Options.LoadPreferences(prefs);
             hud.SelectTab(HudPanelTab.Options);
 
@@ -338,28 +336,39 @@ namespace Mag_ACClient.UI.Tests
             }
             Sync();
 
-            var applied = 0;
-            hud.ConfigOptionsApplied = () => applied++;
-            var configTab = hud.FindElement(0x10000210u);
-            Assert.IsNotNull(configTab);
-            configTab.Clicked?.Invoke(configTab);
+            var live = "";
+            hud.ConfigOptionsChanged = p => live = p.Resolution;
+            hud.SelectOptionsSubPage(0x10000213u);
             Sync();
 
-            hud.Options.PendingPreferences.Resolution = "1920x1080";
-            hud.Options.ConfigDirty = true;
-            var applyBtn = hud.FindElement(0x10000213u)?.FindById(0x100001FCu);
-            Assert.IsNotNull(applyBtn);
-            applyBtn.Clicked?.Invoke(applyBtn);
+            // Default takes effect at once, and a new resolution asks to be confirmed.
+            var defaultBtn = hud.FindElement(0x10000213u)?.FindById(0x100001FEu);
+            Assert.IsNotNull(defaultBtn);
+            defaultBtn.Clicked?.Invoke(defaultBtn);
+            Assert.AreEqual("1280x720", live);
+            Assert.AreEqual("1920x1080", prefs.Resolution, "Nothing is kept until it is applied.");
+            Assert.IsTrue(hud.HasActiveConfirmation);
 
-            Assert.AreEqual(1, applied);
-            Assert.AreEqual("1920x1080", prefs.Resolution);
-            Assert.IsTrue(hud.HasActiveConfirmation, "Resolution change must prompt with a 15-second confirmation.");
-
-            // Letting 16 seconds elapse auto-cancels and reverts to previous resolution.
-            hud.Update(16.0);
+            // With no answer in 10 seconds the resolution goes back.
+            hud.Update(11.0);
             Assert.IsFalse(hud.HasActiveConfirmation);
-            Assert.AreEqual("1280x720", prefs.Resolution);
-            Assert.AreEqual(2, applied);
+            Assert.AreEqual("1920x1080", live);
+
+            // A resolution that was never chosen stays unset, so the window keeps its size.
+            var unset = new ClientPreferencesStore();
+            hud.Options.LoadPreferences(unset);
+            defaultBtn.Clicked?.Invoke(defaultBtn);
+            hud.Update(11.0);
+            Assert.IsFalse(hud.Options.PendingPreferences.HasExplicitResolution);
+            hud.Options.LoadPreferences(prefs);
+
+            // Leaving the page puts back what wasn't applied.
+            hud.Options.PendingPreferences.FieldOfView = 120f;
+            hud.Options.ConfigDirty = true;
+            hud.SelectOptionsSubPage(0x10000211u);
+            Sync();
+            Assert.IsFalse(hud.Options.ConfigDirty);
+            Assert.AreEqual(prefs.FieldOfView, hud.Options.PendingPreferences.FieldOfView);
         }
 
         [TestMethod]

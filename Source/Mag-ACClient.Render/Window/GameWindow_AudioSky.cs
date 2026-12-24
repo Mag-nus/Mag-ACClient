@@ -218,12 +218,6 @@ namespace Mag_ACClient.Render
 
         internal void PlayEnvironSound(int environId) => audioTriggers?.PlayEnvironSound(environId);
 
-        internal void PlayFootstep(uint soundTableId, Vector3 pos) =>
-            audioTriggers?.PlayFootstep(soundTableId, pos);
-
-        internal void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 pos) =>
-            audioTriggers?.PlayCombatSwing(soundTableId, attackSound, pos);
-
         internal void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
             ambientScheduler?.UpdateForPosition(cellId, listenerPos, dt, seenOutside: viewerIndoorScene?.RootSeenOutside ?? false);
 

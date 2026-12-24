@@ -5,6 +5,8 @@ using System.Text;
 
 using ACE.Entity.Enum;
 
+using Mag_ACClient.Core;
+
 namespace Mag_ACClient.UI
 {
     public readonly record struct HudCharOptionRow(bool IsHeader, string Label, CharacterOption Option = default);
@@ -222,11 +224,26 @@ namespace Mag_ACClient.UI
         }
 
         // Character Settings tab (saved vs pending).
+        // On every options tab the pending values are the ones in effect.
+        // The saved ones are what the page had when it was opened or last applied.
+        // retail: UIOption takes a change at once, OptionPage keeps what to restore.
         public CharacterOptions1 SavedOptions1 { get; set; } = DefaultCharacterOptions1;
         public CharacterOptions2 SavedOptions2 { get; set; } = DefaultCharacterOptions2;
         public CharacterOptions1 PendingOptions1 { get; set; } = DefaultCharacterOptions1;
         public CharacterOptions2 PendingOptions2 { get; set; } = DefaultCharacterOptions2;
-        public bool CharacterDirty => PendingOptions1 != SavedOptions1 || PendingOptions2 != SavedOptions2;
+        public bool CharacterDirty
+        {
+            get
+            {
+                foreach (var row in CharacterOptionRows)
+                {
+                    if (!row.IsHeader && GetPendingCharacterOption(row.Option) != GetSavedCharacterOption(row.Option))
+                        return true;
+                }
+
+                return false;
+            }
+        }
 
         // Chat tab (saved vs pending).
         public float SavedChatInactiveOpacity { get; set; } = 0.5f;
@@ -242,14 +259,11 @@ namespace Mag_ACClient.UI
         public ClientPreferencesStore PendingPreferences { get; private set; } = new ClientPreferencesStore();
         public bool ConfigDirty { get; set; }
 
-        public bool GetPendingCharacterOption(CharacterOption option)
-        {
-            var a1 = option.GetCharacterOptions1Attribute();
-            if (a1 != null)
-                return (PendingOptions1 & a1.Option) == a1.Option;
-            var a2 = option.GetCharacterOptions2Attribute();
-            return a2 != null && (PendingOptions2 & a2.Option) == a2.Option;
-        }
+        public bool GetPendingCharacterOption(CharacterOption option) => CharacterState.HasOption(PendingOptions1, PendingOptions2, option);
+
+        public bool GetSavedCharacterOption(CharacterOption option) => CharacterState.HasOption(SavedOptions1, SavedOptions2, option);
+
+        public static bool GetDefaultCharacterOption(CharacterOption option) => CharacterState.HasOption(DefaultCharacterOptions1, DefaultCharacterOptions2, option);
 
         public void SetPendingCharacterOption(CharacterOption option, bool value)
         {
@@ -261,28 +275,11 @@ namespace Mag_ACClient.UI
                 PendingOptions2 = value ? PendingOptions2 | a2.Option : PendingOptions2 & ~a2.Option;
         }
 
-        public void SyncSavedCharacterOptions(CharacterOptions1 opt1, CharacterOptions2 opt2)
+        /// <summary>Takes the options the character has now.</summary>
+        public void SyncCharacterOptions(CharacterOptions1 options1, CharacterOptions2 options2)
         {
-            var wasDirty = CharacterDirty;
-            SavedOptions1 = opt1;
-            SavedOptions2 = opt2;
-            if (!wasDirty)
-            {
-                PendingOptions1 = opt1;
-                PendingOptions2 = opt2;
-            }
-        }
-
-        public void ResetCharacterOptions()
-        {
-            PendingOptions1 = SavedOptions1;
-            PendingOptions2 = SavedOptions2;
-        }
-
-        public void RestoreCharacterDefaults()
-        {
-            PendingOptions1 = DefaultCharacterOptions1;
-            PendingOptions2 = DefaultCharacterOptions2;
+            PendingOptions1 = options1;
+            PendingOptions2 = options2;
         }
 
         public void LoadPreferences(ClientPreferencesStore store)
@@ -400,7 +397,8 @@ namespace Mag_ACClient.UI
             SavedPreferences.CameraAdjustmentSpeed = PendingPreferences.CameraAdjustmentSpeed;
             SavedPreferences.AlignCameraToSlope = PendingPreferences.AlignCameraToSlope;
             SavedPreferences.FieldOfView = PendingPreferences.FieldOfView;
-            SavedPreferences.Resolution = PendingPreferences.Resolution;
+            if (PendingPreferences.HasExplicitResolution)
+                SavedPreferences.Resolution = PendingPreferences.Resolution;
             SavedPreferences.FullScreen = PendingPreferences.FullScreen;
             SavedPreferences.SyncToRefresh = PendingPreferences.SyncToRefresh;
             SavedPreferences.ScreenBrightness = PendingPreferences.ScreenBrightness;
@@ -429,10 +427,10 @@ namespace Mag_ACClient.UI
             ConfigDirty = false;
         }
 
-        public void RestoreConfigDefaults()
+        public void SnapshotCharacterOptions()
         {
-            PendingPreferences.ResetConfigDefaults();
-            ConfigDirty = true;
+            SavedOptions1 = PendingOptions1;
+            SavedOptions2 = PendingOptions2;
         }
     }
 

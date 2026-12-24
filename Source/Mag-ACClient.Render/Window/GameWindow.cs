@@ -456,6 +456,7 @@ void main()
 
         private int worldWidth;
         private int worldHeight;
+        private (int Width, int Height)? sizeWithoutResolution;
 
         internal IUiScreen ActiveScreen => options.Screen ?? options.Hud;
 
@@ -963,23 +964,16 @@ void main()
 
             foreach (var anim in options.AnimatedObjects)
             {
-                anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
+                anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
                 anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
             }
             foreach (var (runner, getOrigin, _, _, _) in options.ScriptRunners)
             {
-                runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, getOrigin(), prio);
+                runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayHookWave(waveId, vol, getOrigin());
                 runner.SoundTableTriggered = null;
             }
             if (portalTunnel != null)
-            {
-                portalTunnel.SoundTriggered = (waveId, vol, _, prio) => audioBackend?.PlayWave(waveId, vol, null, AudioCategory.Interface, prio);
-                portalTunnel.SoundTableTriggered = (tableId, st, _) =>
-                {
-                    if (tableId != 0)
-                        audioBackend?.PlaySoundTable(tableId, st, null, AudioCategory.Interface);
-                };
-            }
+                WirePortalTunnelAudio();
             foreach (var anim in combinedStaticAnimated)
                 WireStaticAnimatedAudio(anim);
             foreach (var list in blockScripts.Values)
@@ -989,12 +983,23 @@ void main()
                 WireStaticScriptAudio(runner, placement);
         }
 
+        // heard at the viewer, on the effects channel like any hook's sound
+        private void WirePortalTunnelAudio()
+        {
+            portalTunnel.SoundTriggered = (waveId, vol, _) => audioTriggers.PlayHookWave(waveId, vol, null);
+            portalTunnel.SoundTableTriggered = (tableId, st, _) =>
+            {
+                if (tableId != 0)
+                    audioBackend.PlaySoundTable(tableId, st);
+            };
+        }
+
         private void WireStaticAnimatedAudio(AnimatedObject anim)
         {
             if (audioTriggers == null || anim.SoundTriggered != null)
                 return;
 
-            anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
+            anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
             anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
         }
 
@@ -1005,7 +1010,7 @@ void main()
 
             var origin = placement.Origin;
             var tableId = placement.SoundTableId;
-            runner.SoundTriggered = (waveId, vol, prio) => audioTriggers.PlayWaveAt(waveId, vol, origin, prio);
+            runner.SoundTriggered = (waveId, vol) => audioTriggers.PlayHookWave(waveId, vol, origin);
             if (tableId != 0)
                 runner.SoundTableTriggered = st => audioTriggers.PlaySoundTableAt(tableId, st, origin);
         }
@@ -1056,15 +1061,8 @@ void main()
             if (portalTunnel == null && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelSetupId))
             {
                 portalTunnel = new AnimatedObject(PortalTunnelSetupId) { IsLocalPlayer = true };
-                if (audioBackend != null)
-                {
-                    portalTunnel.SoundTriggered = (waveId, vol, _, prio) => audioBackend.PlayWave(waveId, vol, null, AudioCategory.Interface, prio);
-                    portalTunnel.SoundTableTriggered = (tableId, st, _) =>
-                    {
-                        if (tableId != 0)
-                            audioBackend.PlaySoundTable(tableId, st, null, AudioCategory.Interface);
-                    };
-                }
+                if (audioTriggers != null)
+                    WirePortalTunnelAudio();
             }
 
             if (restartAnimation && portalTunnel != null && ACE.DatLoader.DatManager.PortalDat != null && ACE.DatLoader.DatManager.PortalDat.AllFiles.ContainsKey(PortalTunnelAnimId))
@@ -1758,7 +1756,7 @@ void main()
                     options.AnimatedObjects.Add(anim);
                     if (audioTriggers != null && anim.SoundTriggered == null)
                     {
-                        anim.SoundTriggered = (waveId, vol, pos, prio) => audioTriggers.PlayWaveAt(waveId, vol, pos, prio);
+                        anim.SoundTriggered = (waveId, vol, pos) => audioTriggers.PlayHookWave(waveId, vol, pos);
                         anim.SoundTableTriggered = (tableId, st, pos) => audioTriggers.PlaySoundTableAt(tableId, st, pos);
                     }
                 }
@@ -1941,8 +1939,15 @@ void main()
             }
             if (prefs.HasExplicitResolution && ClientPreferencesStore.TryParseResolution(prefs.Resolution, out var prefW, out var prefH))
             {
+                sizeWithoutResolution ??= (worldWidth, worldHeight);
                 worldWidth = prefW;
                 worldHeight = prefH;
+            }
+            else if (sizeWithoutResolution is { } size)
+            {
+                // A resolution taken back to unset returns the window to the size it had.
+                (worldWidth, worldHeight) = size;
+                sizeWithoutResolution = null;
             }
             if (window != null && !UseOffscreenBuffer)
             {
@@ -1963,13 +1968,7 @@ void main()
                 followCamera.AdjustmentSpeed = cameraAdjustmentSpeed;
                 followCamera.AlignToSlope = alignCameraToSlope;
             }
-            if (options.Hud != null)
-            {
-                options.Hud.ShowTooltips = prefs.ShowTooltips;
-                options.Hud.DefaultTooltipDelay = prefs.TooltipDelay;
-                options.Hud.ChatFontFace = prefs.ChatFontFace;
-                options.Hud.ChatFontSize = prefs.ChatFontSize;
-            }
+            options.Hud?.ApplyDisplayPreferences(prefs);
         }
 
         internal void RequestScreenshot(string path)

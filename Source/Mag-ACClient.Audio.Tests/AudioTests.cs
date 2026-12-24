@@ -118,15 +118,15 @@ namespace Mag_ACClient.Audio.Tests
             public bool PlayOnlyWhenActive { get; set; } = true;
             public bool WindowActive { get; set; } = true;
 
-            public List<(uint WaveId, float Volume, Vector3? Pos, AudioCategory Category, float Priority)> Waves { get; } = new List<(uint, float, Vector3?, AudioCategory, float)>();
+            public List<(uint WaveId, float Volume, Vector3? Pos, AudioCategory Category)> Waves { get; } = new List<(uint, float, Vector3?, AudioCategory)>();
             public List<(uint TableId, Sound SoundType, Vector3? Pos, AudioCategory Category, float VolumeScale, bool OverrideVolume)> TableCalls { get; } = new List<(uint, Sound, Vector3?, AudioCategory, float, bool)>();
             public List<(int Handle, uint WaveId, float Volume, AudioCategory Category)> LoopStarts { get; } = new List<(int, uint, float, AudioCategory)>();
             public List<int> StoppedHandles { get; } = new List<int>();
             private int nextHandle = 1;
 
             public void SetListener(Vector3 position, Vector3 forward, Vector3 up) { }
-            public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f) =>
-                Waves.Add((waveId, volume, worldPos, category, priority));
+            public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect) =>
+                Waves.Add((waveId, volume, worldPos, category));
             public void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false) =>
                 TableCalls.Add((soundTableId, soundType, worldPos, category, volumeScale, overrideVolume));
             public int PlayLoopingWave(uint waveId, float volume, AudioCategory category = AudioCategory.Ambient)
@@ -149,7 +149,7 @@ namespace Mag_ACClient.Audio.Tests
             ctrl.PlayUiMediaSound(0x0A000123u, 0);
             Assert.AreEqual(1, fake.Waves.Count);
             Assert.AreEqual(0x0A000123u, fake.Waves[0].WaveId);
-            Assert.AreEqual(AudioCategory.Interface, fake.Waves[0].Category);
+            Assert.AreEqual(AudioCategory.Interface, fake.Waves[^1].Category);
 
             ctrl.PlayUiMediaSound(0, (uint)Sound.UI_ButtonPress);
             Assert.AreEqual((0x2000004Bu, Sound.UI_ButtonPress, (Vector3?)null, AudioCategory.Interface, 1f, false), fake.TableCalls[0]);
@@ -167,12 +167,13 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[2].Category);
             Assert.AreEqual(Sound.UI_ExitPortal, fake.TableCalls[3].SoundType);
 
-            // Alternating footsteps on Effect.
-            ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
-            ctrl.PlayFootstep(0x20000001u, new Vector3(1, 2, 3));
-            Assert.AreEqual(Sound.Footstep1, fake.TableCalls[4].SoundType);
-            Assert.AreEqual(AudioCategory.Effect, fake.TableCalls[4].Category);
-            Assert.AreEqual(Sound.Footstep2, fake.TableCalls[5].SoundType);
+            // A plain SoundHook takes the effects slider as its volume, a tweaked one brings its own.
+            fake.EffectVolume = 0.5f;
+            ctrl.PlayHookWave(0x0A000001u, null, null);
+            ctrl.PlayHookWave(0x0A000001u, 0.8f, null);
+            Assert.AreEqual(0.5f, fake.Waves[^2].Volume);
+            Assert.AreEqual(0.8f, fake.Waves[^1].Volume);
+            Assert.AreEqual(AudioCategory.Effect, fake.Waves[^1].Category);
 
             // Retail /environ table including exact 115/116/124 gaps on Interface (PlaySoundFromCenter).
             Assert.AreEqual(Sound.UI_Roar, AudioTriggerController.MapEnvironSound(101));
@@ -183,27 +184,19 @@ namespace Mag_ACClient.Audio.Tests
             Assert.AreEqual(Sound.UI_Thunder6, AudioTriggerController.MapEnvironSound(123));
             Assert.IsNull(AudioTriggerController.MapEnvironSound(124));
             Assert.IsTrue(ctrl.PlayEnvironSound(118));
-            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[6].Category);
+            Assert.AreEqual(AudioCategory.Interface, fake.TableCalls[4].Category);
             Assert.IsFalse(ctrl.PlayEnvironSound(115));
         }
 
         [TestMethod]
-        public void OpenAlAudioEngine_PriorityVoiceStealing_RespectsLoopingAndPriority()
+        public void OpenAlAudioEngine_AllVoicesBusy_DropsTheNewSound()
         {
-            // Voices: 0=looping high, 1=playing prio 5, 2=playing prio 2, 3=playing prio 8.
-            var states = new (bool Playing, bool Looping, float Priority)[]
-            {
-                (true, true, 0f),
-                (true, false, 5f),
-                (true, false, 2f),
-                (true, false, 8f)
-            };
+            var playing = new[] { true, true, true, true };
 
-            Assert.AreEqual(2, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 4f, i => states[i]));
-            Assert.AreEqual(-1, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 2f, i => states[i]), "Equal priority must not steal an active voice.");
-            Assert.AreEqual(-1, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 1f, i => states[i]));
-            states[3] = (false, false, 0f);
-            Assert.AreEqual(3, OpenAlAudioEngine.SelectVoiceIndex(4, 0, 0f, i => states[i]));
+            Assert.AreEqual(-1, OpenAlAudioEngine.SelectVoiceIndex(4, 0, i => playing[i]));
+            playing[1] = false;
+            playing[3] = false;
+            Assert.AreEqual(3, OpenAlAudioEngine.SelectVoiceIndex(4, 2, i => playing[i]));
         }
 
         [TestMethod]
@@ -308,10 +301,13 @@ namespace Mag_ACClient.Audio.Tests
             scheduler.Tick(new Vector3(10f, 20f, 0f), 1.30);
             Assert.IsTrue(fake.TableCalls.Exists(c => c.SoundType == Sound.Ambient1 && c.Pos == null));
 
-            // Entering indoors (not SeenOutside) clears active ambient sounds.
+            // Entering indoors (not SeenOutside) silences them; each leaves the queue when its turn comes.
+            var played = fake.TableCalls.Count;
             scheduler.UpdateForPosition(0xA9B40100u, Vector3.Zero, 0.1, seenOutside: false);
-            Assert.AreEqual(0, scheduler.ActiveSoundCount);
             Assert.AreEqual(0u, scheduler.ActiveStbId);
+            scheduler.Tick(Vector3.Zero, 2.0);
+            Assert.AreEqual(0, scheduler.ActiveSoundCount);
+            Assert.AreEqual(played, fake.TableCalls.Count);
         }
 
         private static Wave MakeWave(uint id, ushort formatTag, ushort channels, uint sampleRate, ushort bitsPerSample, int payloadLen)

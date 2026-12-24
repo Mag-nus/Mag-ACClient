@@ -252,13 +252,6 @@ namespace Mag_ACClient.UI.Tests
             hud.ToggleFloatingChatWindow(1);
             Assert.IsTrue(hud.IsFloatingChatWindowOpen(1));
 
-            var prefs = new ClientPreferencesStore();
-            hud.ChatFontSize = 2;
-            hud.SavePreferences(prefs);
-            Assert.IsNull(prefs.GetString("Chat", "FloatWindow1Visible", null), "Floating chat window layout stays per-character instead of leaking via global UserPreferences.ini.");
-            Assert.IsNull(prefs.GetString("Chat", "FloatWindow2Visible", null));
-            Assert.AreEqual(2, prefs.ChatFontSize);
-
             var exported = hud.FormatScreenLayout();
             StringAssert.Contains(exported, "<FCH1>");
             StringAssert.Contains(exported, "<FCH4>");

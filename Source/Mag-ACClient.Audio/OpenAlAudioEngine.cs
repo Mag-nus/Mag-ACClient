@@ -42,10 +42,10 @@ namespace Mag_ACClient.Audio
         bool WindowActive { get => true; set { } }
 
         void SetListener(Vector3 position, Vector3 forward, Vector3 up);
-        void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f);
-        int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
+        void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect);
+        int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect)
         {
-            PlayWave(waveId, volume, worldPos, category, priority);
+            PlayWave(waveId, volume, worldPos, category);
             return -1;
         }
         void PlaySoundTable(uint soundTableId, Sound soundType, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float volumeScale = 1f, bool overrideVolume = false);
@@ -75,7 +75,6 @@ namespace Mag_ACClient.Audio
             public uint Source;
             public uint WaveId;
             public AudioCategory Category;
-            public float Priority;
             public float BaseVolume;
             public float ConcurrencyScale;
             public Vector3? WorldPos;
@@ -352,61 +351,53 @@ namespace Mag_ACClient.Audio
             return MathF.Min(1f, maxGain / MathF.Sqrt(sumSq));
         }
 
-        public static int SelectVoiceIndex(int voiceCount, int startCursor, float incomingPriority, Func<int, (bool Playing, bool Looping, float Priority)> inspect)
+        /// <summary>
+        /// The first free voice, or -1 and the new sound is dropped.
+        /// Retail SoundManager::PlaySoundInternal never gets to steal one: no sound it holds has a priority above another's.
+        /// </summary>
+        public static int SelectVoiceIndex(int voiceCount, int startCursor, Func<int, bool> isPlaying)
         {
             for (var i = 0; i < voiceCount; i++)
             {
                 var idx = (startCursor + i) % voiceCount;
-                if (!inspect(idx).Playing)
+                if (!isPlaying(idx))
                     return idx;
             }
-
-            // All voices busy: steal the lowest-priority non-looping voice strictly below incomingPriority (retail SoundManager.c:525-547).
-            var victim = -1;
-            var lowestPriority = float.MaxValue;
-            for (var i = 0; i < voiceCount; i++)
-            {
-                var idx = (startCursor + i) % voiceCount;
-                var info = inspect(idx);
-                if (info.Looping || info.Priority >= incomingPriority)
-                    continue;
-                if (victim < 0 || info.Priority < lowestPriority)
-                {
-                    victim = idx;
-                    lowestPriority = info.Priority;
-                }
-            }
-            return victim;
+            return -1;
         }
 
         public void SetListener(Vector3 position, Vector3 forward, Vector3 up)
         {
-            var moved = Vector3.DistanceSquared(listenerPos, position) > 0.01f;
-            var newHeading = MathF.Atan2(forward.X, forward.Y);
-            var turned = MathF.Abs(MathF.IEEERemainder(newHeading - listenerHeadingRad, MathF.Tau)) > 0.02f;
+            // retail fixes a sound's pan and volume when it starts, so playing voices are left as they are
             listenerPos = position;
-            listenerHeadingRad = newHeading;
+            listenerHeadingRad = MathF.Atan2(forward.X, forward.Y);
             if (!initialized)
                 return;
 
             al.SetListenerProperty(ListenerVector3.Position, position.X, position.Y, position.Z);
             var orientation = stackalloc float[6] { forward.X, forward.Y, forward.Z, up.X, up.Y, up.Z };
             al.SetListenerProperty(ListenerFloatArray.Orientation, orientation);
-            if (moved || turned)
-                RefreshActiveVoices();
         }
 
-        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f) =>
-            PlayWaveWithHandle(waveId, volume, worldPos, category, priority);
+        private float ComputeGain(AudioCategory category, float volume, Vector3? worldPos)
+        {
+            var categoryVolume = GetEffectiveCategoryVolume(category);
+            // retail SoundManager::PlayAmbientSound takes the ambient slider into the volume before the distance clamp as well as after it
+            if (category == AudioCategory.Ambient)
+                volume *= categoryVolume;
+            var distance = worldPos.HasValue ? Vector3.Distance(listenerPos, worldPos.Value) : 0f;
+            return SpatialAttenuation.ComputeGain(distance, volume, categoryVolume);
+        }
 
-        public int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect, float priority = 0f)
+        public void PlayWave(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect) =>
+            PlayWaveWithHandle(waveId, volume, worldPos, category);
+
+        public int PlayWaveWithHandle(uint waveId, float volume = 1f, Vector3? worldPos = null, AudioCategory category = AudioCategory.Effect)
         {
             if (!initialized || waveId == 0)
                 return -1;
 
-            var catVol = GetEffectiveCategoryVolume(category);
-            var dist = worldPos.HasValue ? Vector3.Distance(listenerPos, worldPos.Value) : 0f;
-            var gain = SpatialAttenuation.ComputeGain(dist, volume, catVol);
+            var gain = ComputeGain(category, volume, worldPos);
             if (gain <= 0f)
                 return -1;
 
@@ -421,7 +412,6 @@ namespace Mag_ACClient.Audio
                 var existing = decision.VoiceIndex;
                 voices[existing].BaseVolume = volume;
                 voices[existing].WorldPos = worldPos;
-                voices[existing].Priority = MathF.Max(voices[existing].Priority, priority);
                 var scale = ApplySameWaveEqualPowerScale(existing, waveId, category, gain);
                 voices[existing].ConcurrencyScale = scale;
                 al.SetSourceProperty(voices[existing].Source, SourceFloat.Gain, gain * scale);
@@ -435,11 +425,11 @@ namespace Mag_ACClient.Audio
 
             var idx = decision.Kind == ConcurrencyActionKind.StealSameWave
                 ? decision.VoiceIndex
-                : AllocateVoice(priority);
+                : AllocateVoice();
             if (idx < 0)
                 return -1;
 
-            StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, priority, nowSeconds, looping: false);
+            StartVoice(idx, waveId, buffer, volume, gain, worldPos, category, nowSeconds, looping: false);
             return idx;
         }
 
@@ -452,13 +442,13 @@ namespace Mag_ACClient.Audio
             if (buffer == 0)
                 return -1;
 
-            var idx = AllocateVoice(float.MaxValue);
+            var idx = AllocateVoice();
             if (idx < 0)
                 return -1;
 
-            var gain = SpatialAttenuation.ComputeGain(0f, volume, GetEffectiveCategoryVolume(category));
+            var gain = ComputeGain(category, volume, null);
             var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            StartVoice(idx, waveId, buffer, volume, gain, null, category, float.MaxValue, nowSeconds, looping: true);
+            StartVoice(idx, waveId, buffer, volume, gain, null, category, nowSeconds, looping: true);
             return idx;
         }
 
@@ -489,12 +479,11 @@ namespace Mag_ACClient.Audio
             if (format == 0)
                 return -1;
 
-            var catVol = GetEffectiveCategoryVolume(category);
-            var gain = SpatialAttenuation.ComputeGain(0f, volume, catVol);
+            var gain = ComputeGain(category, volume, null);
             if (gain <= 0f)
                 return -1;
 
-            var idx = AllocateVoice(float.MaxValue);
+            var idx = AllocateVoice();
             if (idx < 0)
                 return -1;
 
@@ -503,7 +492,7 @@ namespace Mag_ACClient.Audio
                 al.BufferData(buf, format, p, data.Length, sampleRate);
 
             var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
-            StartVoice(idx, 0u, buf, volume, gain, null, category, float.MaxValue, nowSeconds, looping: false, ownedBuffer: buf);
+            StartVoice(idx, 0u, buf, volume, gain, null, category, nowSeconds, looping: false, ownedBuffer: buf);
             return idx;
         }
 
@@ -529,18 +518,19 @@ namespace Mag_ACClient.Audio
             var resolved = SoundTableResolver.ResolveFromDat(soundTableId, soundType);
             if (resolved.HasValue)
             {
-                var clamped = Math.Clamp(volumeScale, 0f, 1f);
-                var vol = overrideVolume ? clamped : resolved.Value.Volume * clamped;
-                PlayWave(resolved.Value.WaveId, vol, worldPos, category, resolved.Value.Priority);
+                // a volume over 1 carries further: the clamp comes after the distance term
+                var scale = MathF.Max(0f, volumeScale);
+                var vol = overrideVolume ? scale : resolved.Value.Volume * scale;
+                PlayWave(resolved.Value.WaveId, vol, worldPos, category);
             }
         }
 
-        private int AllocateVoice(float priority)
+        private int AllocateVoice()
         {
-            var idx = SelectVoiceIndex(MaxVoices, nextVoice, priority, i =>
+            var idx = SelectVoiceIndex(MaxVoices, nextVoice, i =>
             {
                 al.GetSourceProperty(voices[i].Source, GetSourceInteger.SourceState, out var state);
-                return (state == (int)SourceState.Playing, voices[i].Looping, voices[i].Priority);
+                return state == (int)SourceState.Playing;
             });
             if (idx >= 0)
                 nextVoice = (idx + 1) % MaxVoices;
@@ -568,9 +558,7 @@ namespace Mag_ACClient.Audio
 
         private float ComputeVoiceBaseGain(int idx)
         {
-            var catVol = GetEffectiveCategoryVolume(voices[idx].Category);
-            var dist = voices[idx].WorldPos.HasValue ? Vector3.Distance(listenerPos, voices[idx].WorldPos.Value) : 0f;
-            return SpatialAttenuation.ComputeGain(dist, voices[idx].BaseVolume, catVol);
+            return ComputeGain(voices[idx].Category, voices[idx].BaseVolume, voices[idx].WorldPos);
         }
 
         private float ApplySameWaveEqualPowerScale(int targetIdx, uint waveId, AudioCategory category, float targetGain)
@@ -618,14 +606,13 @@ namespace Mag_ACClient.Audio
             return scale;
         }
 
-        private void StartVoice(int idx, uint waveId, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, float priority, double startTimeSeconds, bool looping, uint ownedBuffer = 0)
+        private void StartVoice(int idx, uint waveId, uint buffer, float baseVolume, float gain, Vector3? worldPos, AudioCategory category, double startTimeSeconds, bool looping, uint ownedBuffer = 0)
         {
             var src = voices[idx].Source;
             al.SourceStop(src);
             ReleaseOwnedBuffer(idx);
             voices[idx].WaveId = waveId;
             voices[idx].Category = category;
-            voices[idx].Priority = priority;
             voices[idx].BaseVolume = baseVolume;
             voices[idx].WorldPos = worldPos;
             voices[idx].StartTimeSeconds = startTimeSeconds;

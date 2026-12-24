@@ -597,7 +597,7 @@ namespace Mag_ACClient
         {
             if (hud != null)
             {
-                SaveCurrentPreferences();
+                WritePreferences();
                 if (hud.Journal.Dirty)
                     hud.Journal.SaveToFile();
             }
@@ -994,7 +994,7 @@ namespace Mag_ACClient
 
         private void OnClosing()
         {
-            SaveCurrentPreferences();
+            WritePreferences();
             shutdownCts.Cancel();
 
             // retail: gmEpilogueUI closes the connection at once, with no log off request to wait for
@@ -1004,6 +1004,9 @@ namespace Mag_ACClient
             {
                 try
                 {
+                    // retail: CPlayerSystem::LogOffCharacter sends the held options first
+                    if (old.Session.State == ClientSessionState.InWorld)
+                        old.SaveChangedCharacterOptions();
                     old.Session.Connection.LogOff();
                     old.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3));
                 }

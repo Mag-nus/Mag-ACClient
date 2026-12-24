@@ -261,15 +261,17 @@ namespace Mag_ACClient.Core
             return (Options2 & option) == option;
         }
 
-        internal void SetOptions(CharacterOptions1 options1, CharacterOptions2 options2)
+        public bool HasOption(CharacterOption option)
         {
-            lock (gate)
-            {
-                options1Override = options1;
-                options2Override = options2;
-            }
+            return HasOption(Options1, Options2, option);
+        }
 
-            Interlocked.Increment(ref version);
+        /// <summary>Whether the option is on in these two option words.</summary>
+        public static bool HasOption(CharacterOptions1 options1, CharacterOptions2 options2, CharacterOption option)
+        {
+            if (option.GetCharacterOptions1Attribute() is { } one)
+                return (options1 & one.Option) == one.Option;
+            return option.GetCharacterOptions2Attribute() is { } two && (options2 & two.Option) == two.Option;
         }
 
         public PlayerOptions BuildPlayerOptions()

@@ -16,6 +16,8 @@ using ACE.Networking.Common.Messages.Structures;
 using Mag_ACClient.Core.Movement;
 using Mag_ACClient.Core.Networking;
 
+using CharacterOption = ACE.Entity.Enum.CharacterOption;
+
 namespace Mag_ACClient.Core
 {
     /// <summary>
@@ -163,6 +165,7 @@ namespace Mag_ACClient.Core
             Social.Reset(characterId);
             Chat.Reset();
             ForgetRequests();
+            characterOptionsChangedAt = null;
             return Session.EnterWorldAsync(characterId, cancellationToken);
         }
 
@@ -171,24 +174,55 @@ namespace Mag_ACClient.Core
         /// </summary>
         public double ElapsedSeconds => timeProvider.GetElapsedTime(startTimestamp).TotalSeconds;
 
+        /// <summary>How long retail holds a changed option before it sends them all. retail: CPlayerModule::UseTime</summary>
+        public const double CharacterOptionsSaveDelaySeconds = 480;
+
+        private double? characterOptionsChangedAt;
+
         /// <summary>
-        /// Updates a single character option on the server and immediately reflects it in <see cref="Character"/>.
-        /// retail: PlayerModule::SetOption -> GameActionSetSingleCharacterOption (0x0005)
+        /// Changes a character option.
+        /// The server is told of some at once (0x0005), and of the rest with <see cref="SaveChangedCharacterOptions"/>.
+        /// retail: CPlayerModule::OnChanged(PlayerOption)
         /// </summary>
         public void SetCharacterOption(ACE.Entity.Enum.CharacterOption option, bool value)
         {
-            Session.SendAction(new GameActionSetSingleCharacterOption(option, value));
+            if (Character.HasOption(option) == value)
+                return;
             Character.SetOption(option, value);
+
+            if (value && option == ACE.Entity.Enum.CharacterOption.IgnoreFellowshipRequests)
+                SetCharacterOption(ACE.Entity.Enum.CharacterOption.AutomaticallyAcceptFellowshipRequests, false);
+            else if (value && option == ACE.Entity.Enum.CharacterOption.AutomaticallyAcceptFellowshipRequests)
+                SetCharacterOption(ACE.Entity.Enum.CharacterOption.IgnoreFellowshipRequests, false);
+
+            if (IsSentAtOnce(option))
+                Session.SendAction(new GameActionSetSingleCharacterOption(option, value));
+            else
+                characterOptionsChangedAt ??= ElapsedSeconds;
         }
 
         /// <summary>
-        /// Saves the character's options bitfields and interface state to the server and updates <see cref="Character"/>.
-        /// retail: CPlayerModule::SaveToServer -> GameActionSetCharacterOptions (0x01A1)
+        /// Sends every option and the interface state (0x01A1), if something not yet sent changed at least <paramref name="ageSeconds"/> ago.
+        /// retail: CPlayerModule::SaveToServer
         /// </summary>
-        public void SaveCharacterOptions(ACE.Entity.Enum.CharacterOptions1 options1, ACE.Entity.Enum.CharacterOptions2 options2)
+        public void SaveChangedCharacterOptions(double ageSeconds = 0)
         {
-            Character.SetOptions(options1, options2);
+            if (characterOptionsChangedAt is not { } changedAt || ElapsedSeconds - changedAt < ageSeconds)
+                return;
+            characterOptionsChangedAt = null;
             Session.SendAction(new GameActionSetCharacterOptions(Character.BuildPlayerOptions()));
+        }
+
+        // retail: CPlayerModule::IsAutoSaveOption
+        private static bool IsSentAtOnce(CharacterOption option)
+        {
+            return option is CharacterOption.AutoRepeatAttacks or CharacterOption.IgnoreAllegianceRequests or CharacterOption.IgnoreFellowshipRequests
+                or CharacterOption.ShareFellowshipExpAndLuminance or CharacterOption.AcceptCorpseLootingPermissions or CharacterOption.ShareFellowshipLoot
+                or CharacterOption.AutomaticallyAcceptFellowshipRequests or CharacterOption.UseChargeAttack or CharacterOption.ListenToAllegianceChat
+                or CharacterOption.ListenToGeneralChat or CharacterOption.ListenToTradeChat or CharacterOption.ListenToLFGChat
+                or CharacterOption.ListenToRoleplayChat or CharacterOption.AppearOffline or CharacterOption.LeadMissileTargets
+                or CharacterOption.UseFastMissiles or CharacterOption.ListenToSocietyChat or CharacterOption.ShowYourHelmOrHeadGear
+                or CharacterOption.UseMouseTurning or CharacterOption.ShowYourCloak or CharacterOption.LockUI;
         }
 
         /// <summary>
@@ -746,6 +780,7 @@ namespace Mag_ACClient.Core
             // The retail client asks to leave only once the server has answered its request to move an item.
             // retail: CPlayerSystem::LogOffCharacter
             await Inventory.WhenIdleAsync(cancellationToken).ConfigureAwait(false);
+            SaveChangedCharacterOptions();
 
             var characters = await Session.LeaveWorldAsync(cancellationToken).ConfigureAwait(false);
 

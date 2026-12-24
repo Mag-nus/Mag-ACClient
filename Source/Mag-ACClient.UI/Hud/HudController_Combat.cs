@@ -30,7 +30,7 @@ namespace Mag_ACClient.UI
                         next = AutoTargetOption = !AutoTargetOption;
                     else
                         next = KeepTargetInViewOption = !KeepTargetInViewOption;
-                    CombatOptionToggled?.Invoke(option, next);
+                    ChangeCharacterOption(option, next);
                 };
             }
             return el;

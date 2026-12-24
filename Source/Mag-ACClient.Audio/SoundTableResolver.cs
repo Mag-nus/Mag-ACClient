@@ -6,7 +6,7 @@ using ACE.Entity.Enum;
 
 namespace Mag_ACClient.Audio
 {
-    public readonly record struct ResolvedSound(uint WaveId, float Volume, float Priority = 0f);
+    public readonly record struct ResolvedSound(uint WaveId, float Volume);
 
     /// <summary>
     /// Resolves a <see cref="Sound"/> event against a portal-dat <see cref="SoundTable"/> (0x20) using retail's index and probability rules.
@@ -29,7 +29,7 @@ namespace Mag_ACClient.Audio
             if (rng() >= entry.Probability)
                 return null;
 
-            return new ResolvedSound(entry.SoundId, entry.Volume, entry.Priority);
+            return new ResolvedSound(entry.SoundId, entry.Volume);
         }
 
         public static ResolvedSound? ResolveFromDat(uint soundTableId, Sound soundType, Func<double> nextUnitRandom = null)

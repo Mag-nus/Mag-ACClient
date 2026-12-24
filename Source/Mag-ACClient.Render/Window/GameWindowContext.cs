@@ -179,12 +179,6 @@ namespace Mag_ACClient.Render
         public void PlayEnvironSound(int environId) =>
             viewer.PlayEnvironSound(environId);
 
-        public void PlayFootstep(uint soundTableId, Vector3 position) =>
-            viewer.PlayFootstep(soundTableId, position);
-
-        public void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 position) =>
-            viewer.PlayCombatSwing(soundTableId, attackSound, position);
-
         public void UpdateAmbientAudio(uint cellId, Vector3 listenerPos, double dt) =>
             viewer.UpdateAmbientAudio(cellId, listenerPos, dt);
 

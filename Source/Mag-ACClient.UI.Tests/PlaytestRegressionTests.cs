@@ -219,7 +219,6 @@ namespace Mag_ACClient.UI.Tests
             hud1.ApplyScreenLayout("<CHAT> X:20 Y: 400 W: 540 H: 220");
             hud1.Layout(1280, 720);
             var savedLayout = hud1.FormatScreenLayout();
-            hud1.SavePreferences(prefs);
 
             // A brand-new character applying global UserPreferences.ini must keep the default layout.
             var newCharHud = new HudController(loadRetailLayouts: true);
@@ -1051,8 +1050,8 @@ namespace Mag_ACClient.UI.Tests
             Assert.AreEqual("Whispers", hud.Chat.Tabs[1].Name);
 
             // Retail gmMainChatUI stays opaque (1.0f); Active/Inactive opacity modulates secondary floating chat panels.
-            hud.Options.SavedChatInactiveOpacity = 0.25f;
-            hud.Options.SavedChatActiveOpacity = 0.90f;
+            hud.Options.PendingChatInactiveOpacity = 0.25f;
+            hud.Options.PendingChatActiveOpacity = 0.90f;
             var chatPanel = hud.FindElement(0x10000600u);
             var floatyPanel1 = hud.FindElement(0x10000505u);
             Assert.IsNotNull(chatPanel);

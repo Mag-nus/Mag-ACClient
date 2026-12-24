@@ -148,11 +148,7 @@ namespace Mag_ACClient
                 CombatToggleRequested = ToggleCombatMode,
                 AttackButtonChanged = OnAttackKey,
                 DesiredAttackPowerChanged = power => client?.Combat.DesiredPower = power,
-                CombatOptionToggled = (opt, val) =>
-                {
-                    if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SetCharacterOption(opt, val);
-                },
+                CharacterOptionChanged = SetCharacterOption,
                 RaiseAttributeRequested = (attr, xp) =>
                 {
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
@@ -261,20 +257,18 @@ namespace Mag_ACClient
                 JournalChanged = () => hud?.Journal.SaveToFile(),
                 LeaveWorldRequested = () => BeginLogoff(currentContext),
                 QuitGameRequested = () => currentContext?.Close(),
-                CharacterOptionsApplied = (opt1, opt2) =>
+                CharacterOptionsApplied = () =>
                 {
-                    localDayOverride = null;
                     if (client != null && client.Session.State == ClientSessionState.InWorld)
-                        client.SaveCharacterOptions(opt1, opt2);
+                        client.SaveChangedCharacterOptions();
                 },
                 ChatOptionsApplied = WritePreferences,
-                ConfigOptionsApplied = () =>
+                ConfigOptionsChanged = live =>
                 {
-                    currentContext?.ApplyPreferences(preferences);
-                    if (preferences != null)
-                        client?.Motion.SetUseMouseTurning(preferences.TurnWithTheMouse);
-                    WritePreferences();
+                    currentContext?.ApplyPreferences(live);
+                    client?.Motion.SetUseMouseTurning(live.TurnWithTheMouse);
                 },
+                ConfigOptionsApplied = WritePreferences,
                 KeyboardBindingsSaved = WritePreferences,
                 SpellbookFilterChanged = mask =>
                 {
@@ -539,7 +533,7 @@ namespace Mag_ACClient
                     ShowChatResult(client.Chat.Submit(line));
                 }
             };
-            controller.LockUiChanged = () => SaveCharacterOption2(CharacterOptions2.LockUI, controller.LockUi);
+            controller.LockUiChanged = () => SetCharacterOption(CharacterOption.LockUI, controller.LockUi);
             if (preferences != null)
                 controller.LayoutChanged = SaveCharacterScreenLayout;
                 controller.ViewportResized = () =>
@@ -554,29 +548,17 @@ namespace Mag_ACClient
             return controller;
         }
 
-        private void SaveCharacterOption2(CharacterOptions2 flag, bool enabled)
+        private void SetCharacterOption(CharacterOption option, bool value)
         {
-            if (client == null || client.Session.State != ClientSessionState.InWorld)
-                return;
-
-            var opt1 = client.Character.Options1;
-            var opt2 = enabled ? (client.Character.Options2 | flag) : (client.Character.Options2 & ~flag);
-            client.SaveCharacterOptions(opt1, opt2);
-            hud?.Options.SyncSavedCharacterOptions(opt1, opt2);
-        }
-
-        private void SaveCurrentPreferences()
-        {
-            if (preferences == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
-                return;
-
-            hud?.SavePreferences(preferences);
-            WritePreferences();
+            if (option == CharacterOption.AlwaysDaylightOutdoors)
+                localDayOverride = null;
+            if (client != null && client.Session.State == ClientSessionState.InWorld)
+                client.SetCharacterOption(option, value);
         }
 
         private void WritePreferences()
         {
-            if (preferences == null)
+            if (preferences == null || string.IsNullOrWhiteSpace(options.PreferencesPath))
                 return;
 
             try
@@ -959,7 +941,7 @@ namespace Mag_ACClient
             }
 
             hud.Contracts.CurrentClockSeconds = client.ElapsedSeconds;
-            hud.Options.SyncSavedCharacterOptions(client.Character.Options1, client.Character.Options2);
+            hud.Options.SyncCharacterOptions(client.Character.Options1, client.Character.Options2);
             if (inPortalSpace)
                 ctx.StopAmbientAudio();
             else

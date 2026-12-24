@@ -20,8 +20,12 @@ namespace Mag_ACClient.Audio
     {
         public const float MaxDistanceSq = 14400f; // 120 m
         public const float MinDistanceSq = 400f;   // 20 m
-        public const float CenterDistanceSq = 100f; // 10 m
+        public const float CenterDistanceSq = 200f; // MinDistanceSq / 2
         public const float MinVolume = 0.03f;
+        // how far a sound can start either side of its cell, and the range around a viewer standing on one
+        private const float DistanceSpread = 10f;
+        private const float CenterMinDistance = 4f;
+        private const float CenterMaxDistance = 10f;
         private const float CellSize = 24f;
         private const float BlockLength = 192f;
         private const double ScanIntervalSeconds = 0.25;
@@ -31,20 +35,43 @@ namespace Mag_ACClient.Audio
             public uint StbId;
             public AmbientSoundDesc Desc;
             public float WeightedCount;
-            public float MinDist = float.MaxValue;
-            public float MaxDist;
+            // by sector, 1 to 8
+            public readonly float[] MinDist = new float[9];
+            public readonly float[] MaxDist = new float[9];
             public int SectorMask;
             public float CurrentVolume;
             public float PlayChance;
             public double RemainingSeconds;
             public bool OnQueue;
+
+            public bool CanBeHeard => Desc.IsContinuous ? CurrentVolume >= MinVolume : PlayChance > 0f;
+
+            public void Clear()
+            {
+                WeightedCount = 0f;
+                SectorMask = 0;
+                CurrentVolume = 0f;
+                PlayChance = 0f;
+            }
+
+            public void AddSector(int sector, float minDist, float maxDist)
+            {
+                if ((SectorMask & (1 << sector)) != 0)
+                {
+                    minDist = MathF.Min(minDist, MinDist[sector]);
+                    maxDist = MathF.Max(maxDist, MaxDist[sector]);
+                }
+                SectorMask |= 1 << sector;
+                MinDist[sector] = minDist;
+                MaxDist[sector] = maxDist;
+            }
         }
 
         private readonly IAudioBackend backend;
         private readonly Func<double> nextUnitRandom;
         private readonly Dictionary<(uint StbId, uint SType), ActiveSound> activeSounds = new Dictionary<(uint, uint), ActiveSound>();
         private readonly List<(uint StbId, uint SType)> pruneScratch = new List<(uint, uint)>();
-        private readonly List<int> sectorScratch = new List<int>(9);
+        private readonly List<int> sectorScratch = new List<int>(8);
         private uint activeStbId;
         private uint lastCellId;
         private bool lastSeenOutside;
@@ -72,19 +99,23 @@ namespace Mag_ACClient.Audio
         }
 
         /// <summary>
-        /// Retail Ambient::CalcDir (0x550E50): 0 = center (&lt; 10 m), 1..8 = 8 compass sectors.
+        /// Retail Ambient::CalcDir (0x550E50): 0 = center, 1..8 = compass sectors counterclockwise from east.
+        /// A cardinal sector reaches to a 2:1 slope on each side.
         /// </summary>
         public static int CalcDir(float dx, float dy)
         {
-            var distSq = dx * dx + dy * dy;
-            if (distSq < CenterDistanceSq)
+            if (dx * dx + dy * dy < CenterDistanceSq)
                 return 0;
 
-            var angle = MathF.Atan2(dy, dx);
-            if (angle < 0f)
-                angle += MathF.PI * 2f;
-            var octant = (int)MathF.Floor((angle + MathF.PI / 8f) / (MathF.PI / 4f)) & 7;
-            return octant + 1;
+            var ax = MathF.Abs(dx);
+            var ay = MathF.Abs(dy);
+            if (ay > ax * 2f)
+                return dy < 0f ? 7 : 3;
+            if (ax > ay * 2f)
+                return dx < 0f ? 5 : 1;
+            if (dx < 0f)
+                return dy < 0f ? 6 : 4;
+            return dy < 0f ? 8 : 2;
         }
 
         public static AmbientSTBDesc ResolveAmbientDescForCell(uint cellId, bool seenOutside = false)
@@ -140,10 +171,13 @@ namespace Mag_ACClient.Audio
             var localCellNum = cellId & 0xFFFFu;
             if (cellId == 0 || localCellNum == 0 || (localCellNum > 64u && !seenOutside))
             {
-                if (activeSounds.Count > 0 || activeStbId != 0)
-                    Reset();
+                // indoors they fall silent but keep their turn, so one still playing isn't started again on the way out
+                foreach (var sound in activeSounds.Values)
+                    sound.Clear();
+                activeStbId = 0;
                 lastCellId = cellId;
                 lastSeenOutside = seenOutside;
+                Tick(listenerPos, dt);
                 return;
             }
 
@@ -167,13 +201,8 @@ namespace Mag_ACClient.Audio
                 return;
             }
 
-            foreach (var s in activeSounds.Values)
-            {
-                s.WeightedCount = 0f;
-                s.MinDist = float.MaxValue;
-                s.MaxDist = 0f;
-                s.SectorMask = 0;
-            }
+            foreach (var sound in activeSounds.Values)
+                sound.Clear();
 
             activeStbId = desc.STBId;
             for (var i = 0; i < desc.AmbientSounds.Count; i++)
@@ -189,13 +218,8 @@ namespace Mag_ACClient.Audio
             if (region == null || cellDat == null)
                 return;
 
-            foreach (var s in activeSounds.Values)
-            {
-                s.WeightedCount = 0f;
-                s.MinDist = float.MaxValue;
-                s.MaxDist = 0f;
-                s.SectorMask = 0;
-            }
+            foreach (var sound in activeSounds.Values)
+                sound.Clear();
 
             var centerBx = (int)(cellId >> 24);
             var centerBy = (int)((cellId >> 16) & 0xFFu);
@@ -227,16 +251,18 @@ namespace Mag_ACClient.Audio
 
                     for (var cx = 0; cx < 8; cx++)
                     {
-                        var wx = blockOriginX + (cx + 0.5f) * CellSize;
+                        // retail measures to the cell's south-west corner, height included
+                        var wx = blockOriginX + cx * CellSize;
                         var dx = wx - listenerPos.X;
                         if (dx * dx > MaxDistanceSq)
                             continue;
 
                         for (var cy = 0; cy < 8; cy++)
                         {
-                            var wy = blockOriginY + (cy + 0.5f) * CellSize;
+                            var wy = blockOriginY + cy * CellSize;
                             var dy = wy - listenerPos.Y;
-                            var distSq = dx * dx + dy * dy;
+                            var dz = region.LandDefs.LandHeightTable[lb.Height[cx * 9 + cy]] - listenerPos.Z;
+                            var distSq = dx * dx + dy * dy + dz * dz;
                             var w = CalcWeight(distSq);
                             if (w <= 0f)
                                 continue;
@@ -262,13 +288,8 @@ namespace Mag_ACClient.Audio
             }
 
             activeStbId = centerStb;
-            if (totalWeight <= 0f)
-            {
-                activeSounds.Clear();
-                return;
-            }
-
-            FinalizeWeightsAndTriggerNew(totalWeight, listenerPos);
+            if (totalWeight > 0f)
+                FinalizeWeightsAndTriggerNew(totalWeight, listenerPos);
         }
 
         private void AccumulateSound(uint stbId, AmbientSoundDesc entry, float weight, float dist, int dir)
@@ -280,34 +301,23 @@ namespace Mag_ACClient.Audio
                 activeSounds[key] = sound;
             }
             sound.WeightedCount += weight;
-            sound.SectorMask |= 1 << dir;
-            if (dist < sound.MinDist)
-                sound.MinDist = dist;
-            if (dist > sound.MaxDist)
-                sound.MaxDist = dist;
+            if (dir != 0)
+                sound.AddSector(dir, dist - DistanceSpread, dist + DistanceSpread);
+            else
+                for (var sector = 1; sector <= 8; sector++)
+                    sound.AddSector(sector, CenterMinDistance, CenterMaxDistance);
         }
 
         private void FinalizeWeightsAndTriggerNew(float totalWeight, Vector3 listenerPos)
         {
-            pruneScratch.Clear();
-            foreach (var (key, sound) in activeSounds)
+            foreach (var sound in activeSounds.Values)
             {
                 if (sound.WeightedCount <= 0f)
-                {
-                    pruneScratch.Add(key);
                     continue;
-                }
 
                 var ratio = Math.Clamp(sound.WeightedCount / totalWeight, 0f, 1f);
                 if (sound.Desc.IsContinuous)
-                {
                     sound.CurrentVolume = sound.Desc.Volume * ratio;
-                    if (sound.CurrentVolume < MinVolume)
-                    {
-                        pruneScratch.Add(key);
-                        continue;
-                    }
-                }
                 else
                 {
                     sound.CurrentVolume = sound.Desc.Volume;
@@ -315,15 +325,12 @@ namespace Mag_ACClient.Audio
                 }
 
                 // Retail Ambient::UpdatePlayQueue triggers sounds immediately when they first enter the queue.
-                if (!sound.OnQueue)
+                if (!sound.OnQueue && sound.CanBeHeard)
                 {
                     sound.OnQueue = true;
                     PlayEntry(sound, listenerPos);
                 }
             }
-
-            for (var i = 0; i < pruneScratch.Count; i++)
-                activeSounds.Remove(pruneScratch[i]);
         }
 
         public void Tick(Vector3 listenerPos, double dt)
@@ -331,15 +338,24 @@ namespace Mag_ACClient.Audio
             if (activeSounds.Count == 0 || dt <= 0.0)
                 return;
 
-            foreach (var sound in activeSounds.Values)
+            pruneScratch.Clear();
+            foreach (var (key, sound) in activeSounds)
             {
-                if (!sound.OnQueue)
-                    continue;
+                if (sound.OnQueue)
+                {
+                    sound.RemainingSeconds -= dt;
+                    if (sound.RemainingSeconds > 0.0)
+                        continue;
+                }
 
-                sound.RemainingSeconds -= dt;
-                if (sound.RemainingSeconds <= 0.0)
+                if (!sound.CanBeHeard)
+                    pruneScratch.Add(key);
+                else if (sound.OnQueue)
                     PlayEntry(sound, listenerPos);
             }
+
+            for (var i = 0; i < pruneScratch.Count; i++)
+                activeSounds.Remove(pruneScratch[i]);
         }
 
         private void PlayEntry(ActiveSound sound, Vector3 listenerPos)
@@ -363,34 +379,15 @@ namespace Mag_ACClient.Audio
         private Vector3 ComputeDirectionalPos(ActiveSound sound, Vector3 listenerPos)
         {
             sectorScratch.Clear();
-            for (var s = 0; s <= 8; s++)
+            for (var s = 1; s <= 8; s++)
                 if ((sound.SectorMask & (1 << s)) != 0)
                     sectorScratch.Add(s);
 
-            var sector = sectorScratch.Count > 0
-                ? sectorScratch[Math.Min(sectorScratch.Count - 1, (int)(nextUnitRandom() * sectorScratch.Count))]
-                : 0;
-
-            float angle;
-            float minDist;
-            float maxDist;
-            if (sector == 0)
-            {
-                angle = (float)(nextUnitRandom() * Math.PI * 2.0);
-                minDist = 4f;
-                maxDist = 10f;
-            }
-            else
-            {
-                var baseAngle = (sector - 1) * (MathF.PI / 4f);
-                var jitter = (float)((nextUnitRandom() * 2.0 - 1.0) * (Math.PI / 16.0));
-                angle = baseAngle + jitter;
-                minDist = MathF.Max(4f, sound.MinDist - 10f);
-                maxDist = MathF.Max(minDist, sound.MaxDist + 10f);
-            }
-
+            var sector = sectorScratch[Math.Min(sectorScratch.Count - 1, (int)(nextUnitRandom() * sectorScratch.Count))];
+            var jitter = (float)((nextUnitRandom() * 2.0 - 1.0) * (Math.PI / 16.0));
+            var angle = (sector - 1) * (MathF.PI / 4f) + jitter;
             var r = (float)nextUnitRandom();
-            var dist = r * r * (maxDist - minDist) + minDist;
+            var dist = r * r * (sound.MaxDist[sector] - sound.MinDist[sector]) + sound.MinDist[sector];
             return listenerPos + new Vector3(MathF.Cos(angle) * dist, MathF.Sin(angle) * dist, 0f);
         }
 

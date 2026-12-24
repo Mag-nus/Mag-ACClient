@@ -567,16 +567,22 @@ namespace Mag_ACClient
 
         private void HandleSoundMessage(GameWindowContext ctx, uint objectId, Sound soundType, float volume)
         {
-            uint tableId = 0;
-            Vector3? pos = null;
-            if (client.Objects.TryGet(objectId, out var obj))
+            // retail: SmartBox::HandleSoundEvent holds the sound back until the object exists
+            if (!client.Objects.TryGet(objectId, out var obj))
             {
-                tableId = obj.Physics.SoundTableId ?? 0u;
-                if (objectId != client.Objects.PlayerId && obj.Position.IsInWorld)
-                    pos = ResolveObjectOrigin(obj);
+                PlayEffect(objectId, visual => ctx.PlaySoundEvent(visual.SoundTableId, soundType, visual.WorldOrigin, volume));
+                return;
             }
+
+            var tableId = obj.Physics.SoundTableId ?? 0u;
             if (tableId == 0)
                 return;
+
+            Vector3? pos = null;
+            if (bridge.TryGetVisual(objectId, out var shown))
+                pos = shown.WorldOrigin;
+            else if (obj.Position.IsInWorld)
+                pos = ResolveObjectOrigin(obj);
 
             // Retail SoundManager::PlaySoundA(SoundType, CPhysicsObj*, float) routes all 0xF750 events to Effect using packet volume.
             ctx.PlaySoundEvent(tableId, soundType, pos, volume);

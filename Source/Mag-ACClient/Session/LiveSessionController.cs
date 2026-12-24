@@ -491,6 +491,7 @@ namespace Mag_ACClient
             StepPortalTransition(ctx, dt, loadingOrTeleporting);
 
             client.Motion.Tick();
+            client.SaveChangedCharacterOptions(GameClient.CharacterOptionsSaveDelaySeconds);
             var interpAlpha = client.Motion.CopySnapshots(physicsSnapshots);
 
             var allObjects = client.Objects.ToArray();

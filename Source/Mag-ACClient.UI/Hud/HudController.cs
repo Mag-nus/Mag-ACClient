@@ -1306,8 +1306,11 @@ namespace Mag_ACClient.UI
         public Action JournalChanged { get; set; }
         public Action LeaveWorldRequested { get; set; }
         public Action QuitGameRequested { get; set; }
-        public Action<CharacterOptions1, CharacterOptions2> CharacterOptionsApplied { get; set; }
+        /// <summary>The character options page was opened or applied, when retail sends the changes it has been holding.</summary>
+        public Action CharacterOptionsApplied { get; set; }
         public Action ChatOptionsApplied { get; set; }
+        /// <summary>A preference was changed and takes effect, whether or not it is kept.</summary>
+        public Action<ClientPreferencesStore> ConfigOptionsChanged { get; set; }
         public Action ConfigOptionsApplied { get; set; }
         public Action KeyboardBindingsSaved { get; set; }
         public MagicSchool SpellbookFilter { get; set; } = MagicSchool.None;
@@ -1394,7 +1397,7 @@ namespace Mag_ACClient.UI
         public uint SelectedItemWeenieClassId { get; set; }
         public Action<AttackHeight, bool> AttackButtonChanged { get; set; }
         public Action<float> DesiredAttackPowerChanged { get; set; }
-        public Action<CharacterOption, bool> CombatOptionToggled { get; set; }
+        public Action<CharacterOption, bool> CharacterOptionChanged { get; set; }
         public Action<PropertyAttribute, uint> RaiseAttributeRequested { get; set; }
         public Action<PropertyAttribute2nd, uint> RaiseVitalRequested { get; set; }
         public Action<Skill, uint> RaiseSkillRequested { get; set; }
@@ -2843,24 +2846,19 @@ namespace Mag_ACClient.UI
             if (prefs == null)
                 return;
 
-            ShowTooltips = prefs.ShowTooltips;
-            DefaultTooltipDelay = prefs.TooltipDelay;
-            ChatFontFace = prefs.ChatFontFace;
-            ChatFontSize = prefs.ChatFontSize;
+            ApplyDisplayPreferences(prefs);
             Options.LoadPreferences(prefs);
             LoadKeyboardBindings(prefs);
             SyncChatOptionsToManager();
         }
 
-        public void SavePreferences(ClientPreferencesStore prefs)
+        /// <summary>Takes the preferences that change how the HUD draws.</summary>
+        public void ApplyDisplayPreferences(ClientPreferencesStore prefs)
         {
-            if (prefs == null)
-                return;
-
-            prefs.ShowTooltips = ShowTooltips;
-            prefs.TooltipDelay = DefaultTooltipDelay;
-            prefs.ChatFontFace = ChatFontFace;
-            prefs.ChatFontSize = ChatFontSize;
+            ShowTooltips = prefs.ShowTooltips;
+            DefaultTooltipDelay = prefs.TooltipDelay;
+            ChatFontFace = prefs.ChatFontFace;
+            ChatFontSize = prefs.ChatFontSize;
         }
 
         private void ApplyPanelPos(UiElement panel, (int X, int Y)? pos, (int W, int H)? size = null)

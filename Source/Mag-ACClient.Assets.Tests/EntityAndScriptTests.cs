@@ -183,7 +183,7 @@ namespace Mag_ACClient.Assets.Tests
             var effect = MakeSoundScript((0.0, 0x0A000001u));
             var called = MakeSoundScript((0.0, 0x0A000003u));
             var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? ambient : id == 3u ? called : effect);
-            runner.SoundTriggered = (id, _, _) => fired.Add(id);
+            runner.SoundTriggered = (id, _) => fired.Add(id);
 
             runner.QueueScript(1u);
             runner.Update(0.01, Vector3.Zero, Quaternion.Identity);
@@ -363,7 +363,7 @@ namespace Mag_ACClient.Assets.Tests
             var s1 = MakeSoundScript((0.0, 0x0A000001u), (0.5, 0x0A000002u));
             var s2 = MakeSoundScript((0.0, 0x0A000003u));
             var runner = new PhysicsScriptRunner(loadScript: id => id == 1u ? s1 : s2);
-            runner.SoundTriggered = (id, _, _) => fired.Add(id);
+            runner.SoundTriggered = (id, _) => fired.Add(id);
 
             runner.QueueScript(1u);
             runner.QueueScript(2u); // Starts when s1 has played its last hook, at 0.5.
@@ -662,19 +662,19 @@ namespace Mag_ACClient.Assets.Tests
         }
 
         [TestMethod]
-        public void SoundTweakedHook_ForwardsRetailPriorityField()
+        public void SoundTweakedHook_ForwardsItsVolume()
         {
             var hook = new SoundTweakedHook { SoundID = 0x0A000123u, Priority = 1f, Probability = 7.5f, Volume = 0.8f };
             var script = new PhysicsScript
             {
                 ScriptData = new List<PhysicsScriptData> { new PhysicsScriptData { StartTime = 0.0, Hook = hook } }
             };
-            float? capturedPriority = null;
+            float? capturedVolume = null;
             var runner = new PhysicsScriptRunner(loadScript: _ => script);
-            runner.SoundTriggered = (_, _, prio) => capturedPriority = prio;
+            runner.SoundTriggered = (_, volume) => capturedVolume = volume;
             runner.QueueScript(1u);
             runner.Update(0.05, Vector3.Zero, Quaternion.Identity);
-            Assert.AreEqual(7.5f, capturedPriority);
+            Assert.AreEqual(0.8f, capturedVolume);
         }
 
         private static string FindDatsFolder()

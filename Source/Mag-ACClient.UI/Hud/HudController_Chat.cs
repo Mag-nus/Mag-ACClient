@@ -38,7 +38,7 @@ namespace Mag_ACClient.UI
             if (IsPlayerOlthoi)
                 return focus == HudChatTalkFocus.Olthoi && Social.UseTurbineChat;
 
-            var options = Options.SavedOptions2;
+            var options = Options.PendingOptions2;
             return focus switch
             {
                 HudChatTalkFocus.Fellowship => Social.InFellowship,
@@ -154,8 +154,8 @@ namespace Mag_ACClient.UI
 
         public void SyncChatOptionsToManager()
         {
-            for (var i = 0; i < ChatManager.TabCount && i < Options.SavedChatFilters.Length; i++)
-                Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.SavedChatFilters[i]);
+            for (var i = 0; i < ChatManager.TabCount && i < Options.PendingChatFilters.Length; i++)
+                Chat.Tabs[i].ChannelMask = HudOptionsState.ExpandChatOptionMaskToLogTextType(Options.PendingChatFilters[i]);
         }
 
         public void AddChatMessage(string text, UiColor? color = null, ChatMessageType type = ChatMessageType.Broadcast)
@@ -163,7 +163,7 @@ namespace Mag_ACClient.UI
             if (string.IsNullOrEmpty(text))
                 return;
 
-            if (Options.SavedOptions2.HasFlag(CharacterOptions2.FilterLanguage))
+            if (Options.PendingOptions2.HasFlag(CharacterOptions2.FilterLanguage))
                 text = CensorWords(text, DatManager.PortalDat?.TabooTable);
 
             if ((int)type == ChatManager.TransientNoticeChannel)
@@ -387,8 +387,8 @@ namespace Mag_ACClient.UI
         // retail: ChatInterface::ListenToGlobalMessage moves a twentieth of the way each frame.
         private void UpdateChatWindowOpacities()
         {
-            var inactive = Options.SavedChatInactiveOpacity;
-            var active = Math.Max(inactive, Options.SavedChatActiveOpacity);
+            var inactive = Options.PendingChatInactiveOpacity;
+            var active = Math.Max(inactive, Options.PendingChatActiveOpacity);
             var step = (active - inactive) * 0.05f;
 
             void StepWindow(int idx, UiElement panel, bool isActive)

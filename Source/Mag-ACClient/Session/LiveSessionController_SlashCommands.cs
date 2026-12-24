@@ -181,7 +181,7 @@ namespace Mag_ACClient
 
                 case "day":
                     localDayOverride = !(localDayOverride ?? lastPersistentAtDay);
-                    SaveCharacterOption2(CharacterOptions2.PersistentAtDay, localDayOverride.Value);
+                    client?.SetCharacterOption(CharacterOption.AlwaysDaylightOutdoors, localDayOverride.Value);
                     if (currentContext != null)
                         SyncLiveSky(currentContext, force: true);
                     ShowNotice(localDayOverride.Value ? "Let there be light!" : "Normality has been restored.");
@@ -488,35 +488,20 @@ namespace Mag_ACClient
                 return true;
 
             var room = parts.Length >= 2 ? parts[1].Trim().ToLowerInvariant() : string.Empty;
-            var opt1 = client.Character.Options1;
-            var opt2 = client.Character.Options2;
-            switch (room)
+            CharacterOption? option = room switch
             {
-                case "allegiance":
-                    opt1 = join ? (opt1 | CharacterOptions1.HearAllegianceChat) : (opt1 & ~CharacterOptions1.HearAllegianceChat);
-                    break;
-                case "general":
-                    opt2 = join ? (opt2 | CharacterOptions2.HearGeneralChat) : (opt2 & ~CharacterOptions2.HearGeneralChat);
-                    break;
-                case "trade":
-                    opt2 = join ? (opt2 | CharacterOptions2.HearTradeChat) : (opt2 & ~CharacterOptions2.HearTradeChat);
-                    break;
-                case "lfg":
-                    opt2 = join ? (opt2 | CharacterOptions2.HearLFGChat) : (opt2 & ~CharacterOptions2.HearLFGChat);
-                    break;
-                case "roleplay":
-                    opt2 = join ? (opt2 | CharacterOptions2.HearRoleplayChat) : (opt2 & ~CharacterOptions2.HearRoleplayChat);
-                    break;
-                case "society":
-                case "soc":
-                    opt2 = join ? (opt2 | CharacterOptions2.HearSocietyChat) : (opt2 & ~CharacterOptions2.HearSocietyChat);
-                    break;
-                default:
-                    ShowNotValid();
-                    return true;
-            }
-
-            client.SaveCharacterOptions(opt1, opt2);
+                "allegiance" => CharacterOption.ListenToAllegianceChat,
+                "general" => CharacterOption.ListenToGeneralChat,
+                "trade" => CharacterOption.ListenToTradeChat,
+                "lfg" => CharacterOption.ListenToLFGChat,
+                "roleplay" => CharacterOption.ListenToRoleplayChat,
+                "society" or "soc" => CharacterOption.ListenToSocietyChat,
+                _ => null
+            };
+            if (option is { } chosen)
+                client.SetCharacterOption(chosen, join);
+            else
+                ShowNotValid();
             return true;
         }
 
@@ -580,7 +565,7 @@ namespace Mag_ACClient
                 {
                     preferences.LandscapeDrawDistance = radius;
                     currentContext?.ApplyPreferences(preferences);
-                    SaveCurrentPreferences();
+                    WritePreferences();
                 }
                 controller.AddChatMessage("Landscape radius set", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return true;
@@ -604,7 +589,7 @@ namespace Mag_ACClient
                 {
                     preferences.FieldOfView = fov;
                     currentContext?.ApplyPreferences(preferences);
-                    SaveCurrentPreferences();
+                    WritePreferences();
                 }
                 controller.AddChatMessage("Field of view set", null, (ChatMessageType)ChatManager.TransientNoticeChannel);
                 return true;

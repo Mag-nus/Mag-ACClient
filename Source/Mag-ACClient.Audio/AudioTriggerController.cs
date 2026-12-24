@@ -19,7 +19,6 @@ namespace Mag_ACClient.Audio
         public const uint EorUiSoundTableId = 0x2000004Bu;
 
         private readonly IAudioBackend backend;
-        private bool alternatingFootstep;
 
         public uint UiSoundTableId { get; }
 
@@ -64,8 +63,13 @@ namespace Mag_ACClient.Audio
             backend.PlaySoundTable(table, (Sound)soundType, null, AudioCategory.Interface);
         }
 
-        public void PlayWaveAt(uint waveId, float volume, Vector3 worldPos, float priority = 0f) =>
-            backend.PlayWave(waveId, volume, worldPos, priority: priority);
+        /// <summary>
+        /// An animation or script hook's wave.
+        /// A plain SoundHook has no volume of its own.
+        /// retail: SoundManager::PlaySoundA(gid, physobj) passes the effects slider as its volume, so the slider counts twice.
+        /// </summary>
+        public void PlayHookWave(uint waveId, float? volume, Vector3? worldPos) =>
+            backend.PlayWave(waveId, volume ?? backend.EffectVolume, worldPos);
 
         public void PlaySoundTableAt(uint soundTableId, Sound soundType, Vector3 worldPos) =>
             backend.PlaySoundTable(soundTableId, soundType, worldPos);
@@ -77,21 +81,6 @@ namespace Mag_ACClient.Audio
 
             // Retail SoundManager::PlaySoundA(SoundType, CPhysicsObj*, float) plays on Effect channel using packet volume directly.
             backend.PlaySoundTable(soundTableId, soundType, worldPos, AudioCategory.Effect, volume, overrideVolume: true);
-        }
-
-        public void PlayFootstep(uint soundTableId, Vector3 worldPos)
-        {
-            if (soundTableId == 0)
-                return;
-
-            alternatingFootstep = !alternatingFootstep;
-            backend.PlaySoundTable(soundTableId, alternatingFootstep ? Sound.Footstep1 : Sound.Footstep2, worldPos);
-        }
-
-        public void PlayCombatSwing(uint soundTableId, Sound attackSound, Vector3 worldPos)
-        {
-            if (soundTableId != 0 && attackSound != Sound.Invalid)
-                backend.PlaySoundTable(soundTableId, attackSound, worldPos);
         }
 
         public void PlayPortalEnter() => backend.PlaySoundTable(UiSoundTableId, Sound.UI_EnterPortal, null, AudioCategory.Interface);

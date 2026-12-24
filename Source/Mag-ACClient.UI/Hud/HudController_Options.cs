@@ -9,6 +9,9 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
+        private const uint OptionDialogTableId = 0x23000004u;
+
+        private UiElement shownOptionsPage;
         private Action<uint> optionsSubTabSelector;
         private uint activeOptionsSubPageId;
 
@@ -176,16 +179,13 @@ namespace Mag_ACClient.UI
                 if (optionsCharApplyBtn != null)
                     optionsCharApplyBtn.Clicked = _ =>
                     {
-                        if (!Options.CharacterDirty)
-                            return;
-                        Options.SavedOptions1 = Options.PendingOptions1;
-                        Options.SavedOptions2 = Options.PendingOptions2;
-                        CharacterOptionsApplied?.Invoke(Options.PendingOptions1, Options.PendingOptions2);
+                        if (Options.CharacterDirty)
+                            ApplyCharacterPage();
                     };
                 if (optionsCharResetBtn != null)
-                    optionsCharResetBtn.Clicked = _ => Options.ResetCharacterOptions();
+                    optionsCharResetBtn.Clicked = _ => SetCharacterOptionRows(Options.GetSavedCharacterOption);
                 if (defBtn != null)
-                    defBtn.Clicked = _ => Options.RestoreCharacterDefaults();
+                    defBtn.Clicked = _ => SetCharacterOptionRows(HudOptionsState.GetDefaultCharacterOption);
             }
 
             optionsChatPageEl = optionsPage.FindById(OptionsChatPageId);
@@ -208,13 +208,16 @@ namespace Mag_ACClient.UI
                         if (!Options.ChatDirty)
                             return;
                         Options.ApplyChatToPreferences();
-                        SyncChatOptionsToManager();
                         ChatOptionsApplied?.Invoke();
                     };
                 if (optionsChatResetBtn != null)
-                    optionsChatResetBtn.Clicked = _ => Options.ResetChatOptions();
+                    optionsChatResetBtn.Clicked = _ => RevertChatPage();
                 if (defBtn != null)
-                    defBtn.Clicked = _ => Options.RestoreChatDefaults();
+                    defBtn.Clicked = _ =>
+                    {
+                        Options.RestoreChatDefaults();
+                        SyncChatOptionsToManager();
+                    };
             }
 
             optionsConfigPageEl = optionsPage.FindById(OptionsConfigPageId);
@@ -234,46 +237,120 @@ namespace Mag_ACClient.UI
                 if (optionsConfigApplyBtn != null)
                     optionsConfigApplyBtn.Clicked = _ =>
                     {
-                        if (!Options.ConfigDirty)
-                            return;
-
-                        var prevRes = Options.SavedPreferences.Resolution;
-                        var prevLandDetail = Options.SavedPreferences.LandscapeTextureDetail;
-                        var prevEnvDetail = Options.SavedPreferences.EnvironmentTextureDetail;
-                        Options.ApplyConfigToPreferences();
-                        ChatFontFace = Options.SavedPreferences.ChatFontFace;
-                        ChatFontSize = Options.SavedPreferences.ChatFontSize;
-                        ConfigOptionsApplied?.Invoke();
-
-                        var newRes = Options.SavedPreferences.Resolution;
-                        if (!string.Equals(prevRes, newRes, StringComparison.OrdinalIgnoreCase))
-                        {
-                            ShowLocalConfirmation(
-                                $"Do you want to keep the new display resolution ({newRes})?",
-                                accepted =>
-                                {
-                                    if (accepted)
-                                        return;
-                                    Options.SavedPreferences.Resolution = prevRes;
-                                    Options.PendingPreferences.Resolution = prevRes;
-                                    ConfigOptionsApplied?.Invoke();
-                                },
-                                autoCancelSeconds: 15.0,
-                                modal: true,
-                                queue: DialogQueueNone);
-                        }
-
-                        var detailRaisedToVeryHigh =
-                            (!string.Equals(prevLandDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase) && string.Equals(Options.SavedPreferences.LandscapeTextureDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase))
-                            || (!string.Equals(prevEnvDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase) && string.Equals(Options.SavedPreferences.EnvironmentTextureDetail, "VeryHigh", StringComparison.OrdinalIgnoreCase));
-                        if (detailRaisedToVeryHigh && ACE.DatLoader.DatManager.HighResDat == null)
-                            ShowPopupNotice("Very High textures require client_highres.dat. Changes have been saved and will use high-resolution textures when available.");
+                        if (Options.ConfigDirty)
+                            ApplyConfigPage();
                     };
                 if (optionsConfigResetBtn != null)
-                    optionsConfigResetBtn.Clicked = _ => Options.ResetConfigOptions();
+                    optionsConfigResetBtn.Clicked = _ => RevertConfigPage();
                 if (defBtn != null)
-                    defBtn.Clicked = _ => Options.RestoreConfigDefaults();
+                    defBtn.Clicked = _ => ChangeConfig(p => p.ResetConfigDefaults());
             }
+        }
+
+        private void ChangeCharacterOption(CharacterOption option, bool value)
+        {
+            Options.SetPendingCharacterOption(option, value);
+            CharacterOptionChanged?.Invoke(option, value);
+        }
+
+        private void SetCharacterOptionRows(Func<CharacterOption, bool> valueOf)
+        {
+            foreach (var row in HudOptionsState.CharacterOptionRows)
+                if (!row.IsHeader && Options.GetPendingCharacterOption(row.Option) != valueOf(row.Option))
+                    ChangeCharacterOption(row.Option, valueOf(row.Option));
+        }
+
+        private void ApplyCharacterPage()
+        {
+            Options.SnapshotCharacterOptions();
+            CharacterOptionsApplied?.Invoke();
+        }
+
+        private void RevertChatPage()
+        {
+            Options.ResetChatOptions();
+            SyncChatOptionsToManager();
+        }
+
+        private void ChangeConfig(Action<ClientPreferencesStore> change)
+        {
+            var p = Options.PendingPreferences;
+            var resolution = p.GetString("Display", "Resolution");
+            var landDetail = p.LandscapeTextureDetail;
+            var envDetail = p.EnvironmentTextureDetail;
+            change(p);
+            Options.ConfigDirty = true;
+            ApplyLiveConfig();
+
+            // retail: PlayerOptionPage::OnOptionChanged, a new resolution is kept only if confirmed in time
+            if (!string.Equals(resolution, p.GetString("Display", "Resolution"), StringComparison.OrdinalIgnoreCase))
+                ShowLocalConfirmation(
+                    UiElement.FormatStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_ConfirmChange"), "10",
+                        "You are attempting to change the gameplay resolution.  The game will revert to previous settings if the 'Yes' button is not selected within 10 seconds."),
+                    accepted =>
+                    {
+                        if (accepted)
+                            ApplyConfigPage();
+                        else
+                        {
+                            // Copied as stored, so a resolution that was never chosen stays unset.
+                            Options.PendingPreferences.SetString("Display", "Resolution", Options.SavedPreferences.GetString("Display", "Resolution"));
+                            ApplyLiveConfig();
+                        }
+                    },
+                    autoCancelSeconds: 10.0,
+                    modal: true,
+                    queue: DialogQueueNone);
+
+            // retail: gmConfigUI, on any change into or out of the high resolution textures
+            static bool IsVeryHigh(string detail) => string.Equals(detail, "VeryHigh", StringComparison.OrdinalIgnoreCase);
+            if (IsVeryHigh(landDetail) != IsVeryHigh(p.LandscapeTextureDetail) || IsVeryHigh(envDetail) != IsVeryHigh(p.EnvironmentTextureDetail))
+                ShowPopupNotice(UiElement.ResolveStringTableText(OptionDialogTableId, CharGenController.ComputeRetailStringHash("ID_Option_HighResChange"),
+                    "You are activating or de-activating high-resolution textures. Please press Apply to confirm this change. You must re-start the game to load the new textures properly."));
+        }
+
+        private void ApplyLiveConfig()
+        {
+            ApplyDisplayPreferences(Options.PendingPreferences);
+            ConfigOptionsChanged?.Invoke(Options.PendingPreferences);
+        }
+
+        private void ApplyConfigPage()
+        {
+            Options.ApplyConfigToPreferences();
+            ConfigOptionsApplied?.Invoke();
+        }
+
+        private void RevertConfigPage()
+        {
+            Options.ResetConfigOptions();
+            ApplyLiveConfig();
+        }
+
+        // retail: PlayerOptionPage::OnVisibilityChanged, leaving a page puts back what wasn't applied
+        private void SyncShownOptionsPage()
+        {
+            var shown = !ShowPanelsDock || ActiveTab != HudPanelTab.Options ? null
+                : optionsCharPageEl is { Visible: true } ? optionsCharPageEl
+                : optionsChatPageEl is { Visible: true } ? optionsChatPageEl
+                : optionsConfigPageEl is { Visible: true } ? optionsConfigPageEl
+                : null;
+            if (shown == shownOptionsPage)
+                return;
+
+            if (shownOptionsPage != null)
+            {
+                if (shownOptionsPage == optionsCharPageEl)
+                    SetCharacterOptionRows(Options.GetSavedCharacterOption);
+                else if (shownOptionsPage == optionsChatPageEl && Options.ChatDirty)
+                    RevertChatPage();
+                else if (shownOptionsPage == optionsConfigPageEl && Options.ConfigDirty)
+                    RevertConfigPage();
+            }
+
+            shownOptionsPage = shown;
+            if (shown != null && shown == optionsCharPageEl)
+                ApplyCharacterPage();
         }
 
         private void BindKeyboardModalElements(UiElement kb)
@@ -354,8 +431,8 @@ namespace Mag_ACClient.UI
             var oldMouseTurn = prev.TurnWithTheMouse;
 
             prev.ApplyMouseTurningDefaults();
-            Options.ApplyConfigToPreferences();
-            ConfigOptionsApplied?.Invoke();
+            ApplyLiveConfig();
+            ApplyConfigPage();
 
             var magicColor = ChatManager.GetChannelColor(ChatMessageType.Magic);
             if (MathF.Abs(oldStiffness - prev.CameraStiffness) > 1e-4f)
@@ -495,7 +572,7 @@ namespace Mag_ACClient.UI
                     if (rect.Contains(x, y))
                     {
                         BlurTextInputs();
-                        Options.SetPendingCharacterOption(opt, !Options.GetPendingCharacterOption(opt));
+                        ChangeCharacterOption(opt, !Options.GetPendingCharacterOption(opt));
                         return true;
                     }
 
@@ -519,6 +596,7 @@ namespace Mag_ACClient.UI
                             var isOn = (cur & row.ChannelMask) == row.ChannelMask;
                             Options.PendingChatFilters[row.WindowIndex] = isOn ? cur & ~row.ChannelMask : cur | row.ChannelMask;
                             Options.ChatDirty = true;
+                            SyncChatOptionsToManager();
                         }
                         return true;
                     }
@@ -541,29 +619,23 @@ namespace Mag_ACClient.UI
             switch (row.Kind)
             {
                 case HudConfigOptionKind.Bool:
-                    SetConfigBool(p, row.Key, !GetConfigBool(p, row.Key));
-                    Options.ConfigDirty = true;
+                    ChangeConfig(store => SetConfigBool(store, row.Key, !GetConfigBool(store, row.Key)));
                     break;
                 case HudConfigOptionKind.FloatSlider:
                     if (sliderRect.Width > 0)
                     {
                         var frac = Math.Clamp((x - sliderRect.X) / (float)sliderRect.Width, 0f, 1f);
-                        SetConfigFloat(p, row.Key, row.Min + frac * (row.Max - row.Min));
-                        Options.ConfigDirty = true;
+                        ChangeConfig(store => SetConfigFloat(store, row.Key, row.Min + frac * (row.Max - row.Min)));
                     }
                     break;
                 case HudConfigOptionKind.BoolSlider:
                     if (sliderRect.Width > 0 && sliderRect.Contains(x, y))
                     {
                         var frac = Math.Clamp((x - sliderRect.X) / (float)sliderRect.Width, 0f, 1f);
-                        SetConfigFloat(p, row.Key, row.Min + frac * (row.Max - row.Min));
-                        Options.ConfigDirty = true;
+                        ChangeConfig(store => SetConfigFloat(store, row.Key, row.Min + frac * (row.Max - row.Min)));
                     }
                     else if (toggleRect.Contains(x, y) || !sliderRect.Contains(x, y))
-                    {
-                        SetConfigBool(p, row.Key, !GetConfigBool(p, row.Key));
-                        Options.ConfigDirty = true;
-                    }
+                        ChangeConfig(store => SetConfigBool(store, row.Key, !GetConfigBool(store, row.Key)));
                     break;
                 case HudConfigOptionKind.Choice:
                     if (row.Choices != null && row.Choices.Length > 0)
@@ -581,10 +653,7 @@ namespace Mag_ACClient.UI
                             OnSelected = idx =>
                             {
                                 if (idx >= 0 && idx < row.Choices.Length)
-                                {
-                                    SetConfigChoice(Options.PendingPreferences, row.Key, row.Choices[idx]);
-                                    Options.ConfigDirty = true;
-                                }
+                                    ChangeConfig(store => SetConfigChoice(store, row.Key, row.Choices[idx]));
                             }
                         });
                     }
@@ -712,6 +781,7 @@ namespace Mag_ACClient.UI
 
         private void SyncOptionsPanels()
         {
+            SyncShownOptionsPage();
             if (!ShowPanelsDock || ActiveTab != HudPanelTab.Options)
                 return;
 

@@ -104,23 +104,29 @@ namespace Mag_ACClient.Core.Tests
         }
 
         [TestMethod]
-        public async Task SaveCharacterOptions_SendsSetCharacterOptionsPreservingState()
+        public async Task CharacterOptions_SomeAreSentAtOnceAndTheRestWhenSaved()
         {
             using var server = new ScriptedServer();
             var client = TestWorld.NewClient(server);
             await TestWorld.EnterAsync(server, client);
 
-            var opt1 = client.Character.Options1 | CharacterOptions1.AutoRepeatAttack | CharacterOptions1.CoordinatesOnRadar;
-            var opt2 = client.Character.Options2 | CharacterOptions2.TimeStamp;
-            client.SaveCharacterOptions(opt1, opt2);
+            // Turning one of the two fellowship options on turns the other off, and each is sent at once.
+            client.SetCharacterOption(CharacterOption.IgnoreFellowshipRequests, false);
+            client.SetCharacterOption(CharacterOption.AutomaticallyAcceptFellowshipRequests, true);
+            client.SetCharacterOption(CharacterOption.IgnoreFellowshipRequests, true);
+            Assert.IsTrue(client.Character.HasOption(CharacterOption.IgnoreFellowshipRequests));
+            Assert.IsFalse(client.Character.HasOption(CharacterOption.AutomaticallyAcceptFellowshipRequests));
+            var single = await server.ReceiveActionAsync(GameActionType.SetSingleCharacterOption).WaitAsync(Timeout);
+            Assert.IsTrue(TryReadAction(single, out GameActionSetSingleCharacterOption _));
+
+            client.SetCharacterOption(CharacterOption.ShowCoordinatesByTheRadar, !client.Character.HasOption(CharacterOption.ShowCoordinatesByTheRadar));
+            client.SaveChangedCharacterOptions();
 
             var act = await server.ReceiveActionAsync(GameActionType.SetCharacterOptions).WaitAsync(Timeout);
             Assert.IsTrue(TryReadAction(act, out GameActionSetCharacterOptions msg));
-            Assert.AreEqual(opt1, msg.Options.Options1);
-            Assert.AreEqual(opt2, msg.Options.Options2);
+            Assert.AreEqual(client.Character.Options1, msg.Options.Options1);
+            Assert.AreEqual(client.Character.Options2, msg.Options.Options2);
             Assert.AreEqual(CharacterState.SpellBarCount, msg.Options.SpellBars.Count);
-            Assert.IsTrue(client.Character.HasOption(CharacterOptions1.AutoRepeatAttack));
-            Assert.IsTrue(client.Character.HasOption(CharacterOptions2.TimeStamp));
         }
     }
 }

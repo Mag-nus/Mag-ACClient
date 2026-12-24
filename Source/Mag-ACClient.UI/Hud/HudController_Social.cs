@@ -35,7 +35,7 @@ namespace Mag_ACClient.UI
                     allegIgnoreOptEl.Clicked = _ =>
                     {
                         Social.IgnoreAllegianceRequests = !Social.IgnoreAllegianceRequests;
-                        CombatOptionToggled?.Invoke(CharacterOption.IgnoreAllegianceRequests, Social.IgnoreAllegianceRequests);
+                        ChangeCharacterOption(CharacterOption.IgnoreAllegianceRequests, Social.IgnoreAllegianceRequests);
                     };
                 }
                 if (allegSwearBtn != null)
@@ -77,7 +77,7 @@ namespace Mag_ACClient.UI
                     fellowOptIgnoreEl.Clicked = _ =>
                     {
                         Social.IgnoreFellowshipRequests = !Social.IgnoreFellowshipRequests;
-                        CombatOptionToggled?.Invoke(CharacterOption.IgnoreFellowshipRequests, Social.IgnoreFellowshipRequests);
+                        ChangeCharacterOption(CharacterOption.IgnoreFellowshipRequests, Social.IgnoreFellowshipRequests);
                     };
                 }
                 if (fellowOptAutoAcceptEl != null)
@@ -87,7 +87,7 @@ namespace Mag_ACClient.UI
                     fellowOptAutoAcceptEl.Clicked = _ =>
                     {
                         Social.AutoAcceptFellowship = !Social.AutoAcceptFellowship;
-                        CombatOptionToggled?.Invoke(CharacterOption.AutomaticallyAcceptFellowshipRequests, Social.AutoAcceptFellowship);
+                        ChangeCharacterOption(CharacterOption.AutomaticallyAcceptFellowshipRequests, Social.AutoAcceptFellowship);
                     };
                 }
                 if (fellowOptShareXpEl != null)
@@ -97,7 +97,7 @@ namespace Mag_ACClient.UI
                     fellowOptShareXpEl.Clicked = _ =>
                     {
                         Social.ShareFellowshipXpOption = !Social.ShareFellowshipXpOption;
-                        CombatOptionToggled?.Invoke(CharacterOption.ShareFellowshipExpAndLuminance, Social.ShareFellowshipXpOption);
+                        ChangeCharacterOption(CharacterOption.ShareFellowshipExpAndLuminance, Social.ShareFellowshipXpOption);
                     };
                 }
                 if (fellowOptShareLootEl != null)
@@ -107,7 +107,7 @@ namespace Mag_ACClient.UI
                     fellowOptShareLootEl.Clicked = _ =>
                     {
                         Social.ShareFellowshipLootOption = !Social.ShareFellowshipLootOption;
-                        CombatOptionToggled?.Invoke(CharacterOption.ShareFellowshipLoot, Social.ShareFellowshipLootOption);
+                        ChangeCharacterOption(CharacterOption.ShareFellowshipLoot, Social.ShareFellowshipLootOption);
                     };
                 }
                 if (fellowCreateBtn != null)
@@ -160,7 +160,7 @@ namespace Mag_ACClient.UI
                     friendsAppearOfflineEl.Clicked = _ =>
                     {
                         Social.AppearOffline = !Social.AppearOffline;
-                        CombatOptionToggled?.Invoke(CharacterOption.AppearOffline, Social.AppearOffline);
+                        ChangeCharacterOption(CharacterOption.AppearOffline, Social.AppearOffline);
                     };
                 if (friendsTellBtn != null)
                     friendsTellBtn.Clicked = _ => TriggerTellFriend();
