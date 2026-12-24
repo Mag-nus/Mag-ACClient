@@ -522,21 +522,15 @@ namespace Mag_ACClient.UI
             AddGroup(UnusableHeaderTemplateId, SkillAdvancementClass.Inactive);
         }
 
-        // The character panel's list row under a point, or -1.
-        private int CharacterRowAt(UiElement pageEl, UiElement listEl, int x, int y)
-        {
-            return ShowPanelsDock && ActiveTab == HudPanelTab.Paperdoll && pageEl?.Visible == true ? ListRowAt(listEl, x, y) : -1;
-        }
-
         private bool TryFindAttributeRowAt(int x, int y, out int attrIdx)
         {
-            attrIdx = CharacterRowAt(charAttrPageEl, charAttrListEl, x, y);
+            attrIdx = DockRowAt(HudPanelTab.Paperdoll, charAttrPageEl, charAttrListEl, x, y);
             return attrIdx >= 0 && attrIdx < CharacterSheet.Attributes.Count;
         }
 
         private bool TryFindSkillRowAt(int x, int y, out HudSkillEntry skill)
         {
-            var rowIdx = CharacterRowAt(charSkillPageEl, charSkillListEl, x, y);
+            var rowIdx = DockRowAt(HudPanelTab.Paperdoll, charSkillPageEl, charSkillListEl, x, y);
             skill = rowIdx >= 0 && rowIdx < charSkillRows.Count ? charSkillRows[rowIdx].Skill : default;
             return skill.SkillId != 0;
         }

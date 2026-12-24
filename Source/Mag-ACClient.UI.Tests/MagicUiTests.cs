@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using ACE.DatLoader.Entity;
@@ -201,6 +202,105 @@ namespace Mag_ACClient.UI.Tests
             var buffsPanel = hud.FindElement(0x10000184u);
             Assert.IsTrue(buffsPanel.Visible);
             Assert.AreEqual("SELECT A SPELL", buffsPanel.FindById(0x10000126u).Text);
+        }
+
+        [TestMethod]
+        public void SpellPanelListsUseTheDatRowsAndTakeTheirClicks()
+        {
+            if (!RetailDats.TryLoad())
+                Assert.Inconclusive("Retail DAT files not present.");
+
+            var hud = new HudController(loadRetailLayouts: true) { ShowPanelsDock = true };
+            var drawList = new UiDrawList();
+            void Sync()
+            {
+                hud.Layout(1280, 720);
+                hud.BuildDrawList(drawList, _ => (32, 32), _ => null);
+            }
+            void Click(UiElement el)
+            {
+                var x = el.Bounds.X + el.Bounds.Width / 2;
+                var y = el.Bounds.Y + el.Bounds.Height / 2;
+                hud.HandleMouseMove(x, y);
+                hud.HandleMouseDown(x, y);
+                hud.HandleMouseUp();
+                Sync();
+            }
+
+            hud.SelectTab(HudPanelTab.Spellbook);
+            hud.SetSpellbookEntries(new[]
+            {
+                new SpellbookEntry { SpellId = 1001, Name = "Flame Bolt I", School = MagicSchool.WarMagic, Level = 1 },
+                new SpellbookEntry { SpellId = 2002, Name = "Strength Self IV", School = MagicSchool.CreatureEnchantment, Level = 4 }
+            });
+            Sync();
+
+            var book = hud.FindElement(0x10000295u);
+            Assert.AreEqual(2, book.Children.Count);
+            Assert.AreEqual("Strength Self IV", book.Children[1].FindById(0x10000344u).Text);
+            Click(book.Children[1]);
+            Assert.AreEqual(2002u, hud.SelectedSpellbookSpellId);
+            Assert.IsFalse(book.Children[0].FindById(0x10000342u).Visible);
+            Assert.IsTrue(book.Children[1].FindById(0x10000342u).Visible);
+
+            // The level boxes are as wide as the dat makes them, and Delete still gets its own press.
+            Click(hud.FindElement(0x100002A5u));
+            Assert.IsTrue(hud.HasActiveConfirmation);
+            hud.RespondToConfirmation(false);
+
+            hud.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellComponentsPageId);
+            hud.SetSpellComponents(new[]
+            {
+                new SpellComponentEntry { WeenieClassId = 784, Name = "Lead Scarab", Category = 0, OwnedCount = 12, DesiredCount = 25, SampleObjectId = 0x80000111u },
+                new SpellComponentEntry { WeenieClassId = 20631, Name = "Prismatic Taper", Category = 5, OwnedCount = 3 }
+            });
+            Sync();
+
+            var components = hud.FindElement(0x10000464u);
+            Assert.AreEqual(4, components.Children.Count);
+            Assert.AreEqual("SCARABS", components.Children[0].Text);
+            Assert.AreEqual("TAPERS", components.Children[2].Text);
+            var row = components.Children[1];
+            Assert.AreEqual("12", row.FindById(0x1000046Au).Text);
+            Assert.AreEqual("25", row.FindById(0x1000046Bu).Text);
+
+            var picked = new List<uint>();
+            hud.ComponentRowClicked = id => picked.Add(id);
+            Click(row.FindById(0x10000469u));
+            Click(components.Children[0]);
+            CollectionAssert.AreEqual(new[] { 0x80000111u, 0u }, picked);
+
+            uint desired = 0;
+            hud.DesiredComponentLevelChanged = (_, d) => desired = d;
+            Click(row.FindById(0x1000046Bu));
+            Assert.IsTrue(hud.ComponentKeepFocused);
+            hud.HandleChar('7');
+            Sync();
+            Assert.AreEqual("7", row.FindById(0x1000046Bu).Text);
+            hud.HandleChatKey(ChatEditKey.Enter);
+            Sync();
+            Assert.AreEqual(7u, desired);
+            Assert.AreEqual("7", row.FindById(0x1000046Bu).Text);
+
+            // A keep box gives up the keyboard when its component is used up.
+            Click(row.FindById(0x1000046Bu));
+            hud.SetSpellComponents(new[] { new SpellComponentEntry { WeenieClassId = 20631, Name = "Prismatic Taper", Category = 5, OwnedCount = 3 } });
+            Sync();
+            Assert.IsFalse(hud.ComponentKeepFocused);
+
+            // A newly learned spell is scrolled to, and the rows scrolled out take no click.
+            hud.TogglePanelSubPage(HudPanelTab.Spellbook, HudController.SpellbookPageContentId);
+            Sync();
+            var many = new List<SpellbookEntry>();
+            for (var i = 0; i < 20; i++)
+                many.Add(new SpellbookEntry { SpellId = (uint)(3000 + i), Name = $"Spell {i}", School = MagicSchool.WarMagic, Level = 1 });
+            hud.SetSpellbookEntries(many);
+            Sync();
+            Assert.IsTrue(book.Children[19].Visible);
+            Assert.IsFalse(book.Children[0].Visible);
+            var shown = book.Children.FindIndex(r => r.Visible && r.Bounds.Y >= book.Bounds.Y);
+            Click(book.Children[shown]);
+            Assert.AreEqual((uint)(3000 + shown), hud.SelectedSpellbookSpellId);
         }
 
         [TestMethod]

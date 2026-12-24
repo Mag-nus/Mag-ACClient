@@ -9,8 +9,6 @@ namespace Mag_ACClient.UI
 {
     public sealed partial class HudController
     {
-        private const int SpellbookRowHeight = 32;
-
         public void SetSpellbookEntries(IEnumerable<SpellbookEntry> spells)
         {
             var hadPrevious = spellbookById.Count > 0;
@@ -123,8 +121,10 @@ namespace Mag_ACClient.UI
             if (index < 0 || spellbookListEl == null)
                 return;
 
-            spellbookScroll.Measure(filtered.Count * SpellbookRowHeight, SpellbookRowHeight, spellbookListEl.Bounds.Height);
-            spellbookScroll.Show(index * SpellbookRowHeight, SpellbookRowHeight);
+            // from the template, as the rows are not built while the page is hidden
+            var rowHeight = UiElement.FromLayoutElement(LayoutSpellRow, SpellRowTemplateId)?.AuthoredHeight ?? 0;
+            spellbookScroll.Measure(filtered.Count * rowHeight, rowHeight, spellbookListEl.AuthoredHeight);
+            spellbookScroll.Show(index * rowHeight, rowHeight);
         }
 
         private void ScrollSpellBarToSelection()
@@ -251,14 +251,12 @@ namespace Mag_ACClient.UI
             SpellCastRequested?.Invoke(SelectedSpellBarSpellId);
         }
 
-        private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit, string tooltip)
+        private void BindSpellbookFilterButton(UiElement panel, uint elementId, SpellBookFilterOptions bit)
         {
             var btn = panel.FindById(elementId);
             if (btn == null)
                 return;
 
-            if (string.IsNullOrEmpty(btn.TooltipText))
-                btn.TooltipText = tooltip;
             btn.Clicked = _ =>
             {
                 SpellbookFilterMask ^= bit;
@@ -565,13 +563,7 @@ namespace Mag_ACClient.UI
             foreach (var (btn, bit) in spellbookFilterButtons)
                 SyncButtonSelected(btn, (SpellbookFilterMask & bit) != 0);
 
-            if (spellbookDeleteBtn != null)
-            {
-                var state = SelectedSpellbookSpellId != 0 ? UiElement.StateNormal : UiElement.StateDisabled;
-                if (spellbookDeleteBtn.HasState(state))
-                    spellbookDeleteBtn.SetState(state);
-            }
-
+            SyncSpellPanel();
             SyncCharacterPanels();
             SyncSocialPanels();
             SyncRadarOverlay();
@@ -653,119 +645,95 @@ namespace Mag_ACClient.UI
                 }
         }
 
-        private void DrawSpellbookList(UiElement el, UiDrawList list, UiRect clip)
+        private void SyncSpellPanel()
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
+            if (!ShowPanelsDock || ActiveTab != HudPanelTab.Spellbook)
                 return;
 
-            var filtered = GetFilteredSpellbookEntries();
-            // Retail 0x21000037:0x10000343 spellbook row template: 280x32 using 0x06001396 (normal) / 0x06001397 (selected), 32x32 icon at (0,0), text at X=42.
-            const uint SpellbookRowNormalTexId = 0x06001396u;
-            const uint SpellbookRowSelectedTexId = 0x06001397u;
-            const int RowH = SpellbookRowHeight;
-            SyncScroll(spellbookScroll, spellbookScrollEl, filtered.Count * RowH, RowH, el.Bounds.Height);
-            var y = el.Bounds.Y - spellbookScroll.Offset % RowH;
-            var listClip = el.Bounds.Intersect(clip);
-            var fullUv = new System.Numerics.Vector4(0f, 0f, 1f, 1f);
-            for (var i = spellbookScroll.Offset / RowH; i < filtered.Count && y < el.Bounds.Bottom; i++)
+            // retail: gmSpellbookUI, a UIElement_UIItem per spell from the row template the list names
+            if (spellbookPanelEl?.Visible == true)
             {
-                var spell = filtered[i];
-                var rowRect = new UiRect(el.Bounds.X, y, Math.Max(0, el.Bounds.Width), RowH);
-                var selected = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
-                list.AddImage(selected ? SpellbookRowSelectedTexId : SpellbookRowNormalTexId, rowRect, fullUv, UiColor.White, listClip);
-
-                var spellIconId = ResolveSpellIcon(spell.SpellId, spell.IconId);
-                if (spellIconId != 0)
-                    list.AddImage(spellIconId, new UiRect(rowRect.X, y, 32, 32), fullUv, UiColor.White, listClip);
-
-                var textColor = selected ? new UiColor(255, 240, 175, 255) : UiColor.White;
-                var textY = y + Math.Max(0, (RowH - font.LineHeight) / 2);
-                font.EmitText(list, spell.Name, rowRect.X + 42, textY, Math.Max(0, rowRect.Width - 46), textColor, UiColor.Black, listClip, oneLine: true);
-
-                var clipped = rowRect.Intersect(listClip);
-                if (!clipped.IsEmpty)
-                    visibleSpellbookRows.Add((clipped, spell.SpellId));
-                y += RowH;
+                spellbookRows = GetFilteredSpellbookEntries();
+                SyncListRows(spellbookListEl, spellbookScrollEl, spellbookScroll, spellbookRows, LayoutSpellRow, SpellRowTemplateId,
+                    _ => false, FillSpellRow);
             }
+
+            if (spellComponentPageEl?.Visible != true)
+                return;
+
+            BuildComponentRows();
+            SyncListRows(spellComponentListEl, spellComponentScrollEl, componentScroll, componentRows, LayoutComponentRow,
+                r => r.Component == null ? ComponentHeaderTemplateId : ComponentRowTemplateId,
+                r => r.Component != null && ((r.Component.SampleObjectId != 0 && r.Component.SampleObjectId == selectedItemObjectId)
+                    || (SelectedItemWeenieClassId != 0 && r.Component.WeenieClassId == SelectedItemWeenieClassId)),
+                FillComponentRow);
+            if (!ComponentKeepFocused)
+                return;
+
+            if (ComponentKeepElement() == null)
+                BlurTextInputs();
+            else
+                SyncTextField(HudTextField.ComponentKeep, null);
         }
 
-        private void DrawSpellComponentsList(UiElement el, UiDrawList list, UiRect clip)
+        private void FillSpellRow(UiElement row, SpellbookEntry spell)
         {
-            var font = currentFontResolver?.Invoke(DefaultFontId);
-            if (font == null)
-                return;
+            if (row.FindById(SpellRowIconId) is { } iconEl)
+                iconEl.ImageTextureId = ResolveSpellIcon(spell.SpellId, spell.IconId);
+            SetChildText(row, SpellRowNameId, spell.Name);
+            if (row.FindById(SpellRowSelectedId) is { } selectedEl)
+                selectedEl.Visible = (SelectedSpellbookSpellId & 0xFFFFu) == (spell.SpellId & 0xFFFFu);
+        }
 
-            // Flatten into retail's 7 component categories (header + sorted component rows).
-            var flat = new List<(bool IsHeader, string Title, SpellComponentEntry Comp)>();
-            for (var cat = 0; cat < ComponentCategoryNames.Length; cat++)
+        // retail: gmSpellComponentUI::UpdateComponents, a heading for each category that has components
+        private void BuildComponentRows()
+        {
+            componentRows.Clear();
+            for (var cat = 0; cat < ComponentCategoryIds.Length; cat++)
             {
                 var catItems = spellComponents.FindAll(c => c.Category == (uint)cat);
                 if (catItems.Count == 0)
                     continue;
 
                 catItems.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.Ordinal));
-                flat.Add((true, ComponentCategoryNames[cat], null));
+                componentRows.Add((cat, null));
                 foreach (var c in catItems)
-                    flat.Add((false, null, c));
+                    componentRows.Add((cat, c));
             }
+        }
 
-            const int RowH = 22;
-            SyncScroll(componentScroll, spellComponentScrollEl, flat.Count * RowH, RowH, el.Bounds.Height);
-            if (flat.Count == 0)
-                return;
-
-            var y = el.Bounds.Y - componentScroll.Offset % RowH;
-            for (var i = componentScroll.Offset / RowH; i < flat.Count && y < el.Bounds.Bottom; i++)
+        private void FillComponentRow(UiElement row, (int Category, SpellComponentEntry Component) entry)
+        {
+            if (entry.Component is not { } comp)
             {
-                var item = flat[i];
-                var rowRect = new UiRect(el.Bounds.X + 2, y, Math.Max(0, el.Bounds.Width - 4), RowH);
-                if (item.IsHeader)
-                {
-                    list.AddSolid(rowRect, new UiColor(42, 38, 28, 215), clip);
-                    font.EmitText(list, item.Title, rowRect.X + 4, y + 3, Math.Max(0, rowRect.Width - 8), new UiColor(245, 222, 145, 255), UiColor.Black, clip, oneLine: true);
-                }
-                else
-                {
-                    var comp = item.Comp;
-                    var isSelected = (comp.SampleObjectId != 0 && comp.SampleObjectId == selectedItemObjectId)
-                        || (SelectedItemWeenieClassId != 0 && comp.WeenieClassId == SelectedItemWeenieClassId);
-                    if (isSelected)
-                        list.AddSolid(rowRect, new UiColor(72, 62, 34, 210), clip);
-                    var iconId = ResolveIcon(comp.Icon);
-                    if (iconId != 0)
-                        list.AddImage(iconId, new UiRect(rowRect.X + 2, y + 1, 20, 20), new System.Numerics.Vector4(0f, 0f, 1f, 1f), UiColor.White, clip);
-
-                    // Retail gmSpellComponentUI uses an inline numeric keep-count editbox (0x1000046B) without +/- buttons.
-                    var desiredRect = new UiRect(rowRect.Right - 42, y + 1, 40, RowH - 2);
-                    var ownedX = desiredRect.X - 38;
-                    var nameW = Math.Max(20, ownedX - (rowRect.X + 26) - 4);
-
-                    font.EmitText(list, comp.Name, rowRect.X + 26, y + 3, nameW, UiColor.White, UiColor.Black, clip, oneLine: true);
-                    var lowStock = comp.DesiredCount > 0 && comp.OwnedCount < comp.DesiredCount;
-                    var ownedColor = lowStock ? new UiColor(255, 130, 120, 255) : new UiColor(180, 235, 180, 255);
-                    font.EmitText(list, comp.OwnedCount.ToString(), ownedX, y + 3, 34, ownedColor, UiColor.Black, clip, oneLine: true);
-
-                    var editingThis = ComponentKeepFocused && componentKeepWcid == comp.WeenieClassId;
-                    var borderColor = editingThis ? new UiColor(220, 196, 108, 255) : new UiColor(110, 98, 70, 200);
-                    list.AddSolid(desiredRect, new UiColor(26, 22, 16, editingThis ? (byte)240 : (byte)185), clip);
-                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, desiredRect.Width, 1), borderColor, clip);
-                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Bottom - 1, desiredRect.Width, 1), borderColor, clip);
-                    list.AddSolid(new UiRect(desiredRect.X, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
-                    list.AddSolid(new UiRect(desiredRect.Right - 1, desiredRect.Y, 1, desiredRect.Height), borderColor, clip);
-                    var desiredText = editingThis ? fieldEditor.Text : comp.DesiredCount.ToString();
-                    var (selStart, selEnd) = editingThis && fieldEditor.HasSelection ? fieldEditor.SelectionRange : (-1, -1);
-                    font.EmitText(
-                        list, desiredText, desiredRect.X + 3, y + 3, desiredRect.Width - 6, new UiColor(240, 225, 165, 255), UiColor.Black, clip, oneLine: true,
-                        selectionStart: selStart, selectionEnd: selEnd,
-                        caretIndex: editingThis ? fieldEditor.CaretIndex : -1, caretVisible: editingThis && IsCaretBlinkedOn);
-
-                    var clippedRow = rowRect.Intersect(clip);
-                    if (!clippedRow.IsEmpty)
-                        visibleComponentRows.Add((clippedRow, default, desiredRect.Intersect(clip), default, comp.WeenieClassId, comp.DesiredCount, comp.SampleObjectId));
-                }
-                y += RowH;
+                row.Text = componentHeadings[entry.Category] ??= UiElement.ResolveStringTableText(ComponentStringTableId,
+                    ACE.DatLoader.FileTypes.SpellTable.ComputeHash("ID_SpellComp_Category_" + ComponentCategoryIds[entry.Category]), string.Empty);
+                return;
             }
+
+            if (row.FindById(ComponentIconId) is { } iconEl)
+                iconEl.ImageTextureId = ResolveIcon(comp.Icon);
+            SetChildText(row, ComponentNameId, comp.Name);
+            SetChildText(row, ComponentCountId, comp.OwnedCount.ToString(CultureInfo.InvariantCulture));
+            if (row.FindById(ComponentKeepId) is { } keepEl && !(ComponentKeepFocused && componentKeepWcid == comp.WeenieClassId))
+            {
+                keepEl.Text = comp.DesiredCount.ToString(CultureInfo.InvariantCulture);
+                keepEl.HideEditor();
+            }
+        }
+
+        // The keep box of the component being typed in.
+        private UiElement ComponentKeepElement()
+        {
+            var row = componentRows.FindIndex(r => r.Component?.WeenieClassId == componentKeepWcid);
+            return row >= 0 && row < spellComponentListEl?.Children.Count ? spellComponentListEl.Children[row].FindById(ComponentKeepId) : null;
+        }
+
+        private bool TryFindSpellbookRowAt(int x, int y, out SpellbookEntry spell)
+        {
+            var row = DockRowAt(HudPanelTab.Spellbook, spellbookPanelEl, spellbookListEl, x, y);
+            spell = row >= 0 && row < spellbookRows.Count ? spellbookRows[row] : null;
+            return spell != null;
         }
 
         private void DrawSpellbarStrip(int tabIndex, UiElement el, UiDrawList list, UiRect clip)
@@ -818,28 +786,39 @@ namespace Mag_ACClient.UI
         private const uint SpellComponentListId = 0x10000464u;
         private const uint SpellComponentScrollId = 0x10000465u;
 
-        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookSchoolButtons =
+        private const uint LayoutSpellRow = 0x21000037u;
+        private const uint SpellRowTemplateId = 0x10000343u;
+        private const uint SpellRowSelectedId = 0x10000342u;
+        private const uint SpellRowIconId = 0x1000033Bu;
+        private const uint SpellRowNameId = 0x10000344u;
+        private const uint LayoutComponentRow = 0x21000033u;
+        private const uint ComponentHeaderTemplateId = 0x10000466u;
+        private const uint ComponentRowTemplateId = 0x10000467u;
+        private const uint ComponentIconId = 0x10000468u;
+        private const uint ComponentNameId = 0x10000469u;
+        private const uint ComponentCountId = 0x1000046Au;
+        private const uint ComponentKeepId = 0x1000046Bu;
+        private const uint ComponentStringTableId = 0x23000001u;
+
+        // the school boxes, then the level boxes
+        private static readonly (uint ElementId, SpellBookFilterOptions Bit)[] SpellbookFilterBoxes =
         {
-            (0x10000298u, SpellBookFilterOptions.Creature, "Creature Enchantment"),
-            (0x10000299u, SpellBookFilterOptions.Item, "Item Enchantment"),
-            (0x1000029Au, SpellBookFilterOptions.Life, "Life Magic"),
-            (0x1000029Bu, SpellBookFilterOptions.War, "War Magic"),
-            (0x100005C0u, SpellBookFilterOptions.Void, "Void Magic")
+            (0x10000298u, SpellBookFilterOptions.Creature),
+            (0x10000299u, SpellBookFilterOptions.Item),
+            (0x1000029Au, SpellBookFilterOptions.Life),
+            (0x1000029Bu, SpellBookFilterOptions.War),
+            (0x100005C0u, SpellBookFilterOptions.Void),
+            (0x1000029Cu, SpellBookFilterOptions.Level1),
+            (0x1000029Du, SpellBookFilterOptions.Level2),
+            (0x1000029Eu, SpellBookFilterOptions.Level3),
+            (0x1000029Fu, SpellBookFilterOptions.Level4),
+            (0x100002A0u, SpellBookFilterOptions.Level5),
+            (0x100002A1u, SpellBookFilterOptions.Level6),
+            (0x100002A2u, SpellBookFilterOptions.Level7),
+            (0x1000054Eu, SpellBookFilterOptions.Level8)
         };
 
-        private static readonly (uint ElementId, SpellBookFilterOptions Bit, string Tooltip)[] SpellbookLevelButtons =
-        {
-            (0x1000029Cu, SpellBookFilterOptions.Level1, "Level 1 Spells"),
-            (0x1000029Du, SpellBookFilterOptions.Level2, "Level 2 Spells"),
-            (0x1000029Eu, SpellBookFilterOptions.Level3, "Level 3 Spells"),
-            (0x1000029Fu, SpellBookFilterOptions.Level4, "Level 4 Spells"),
-            (0x100002A0u, SpellBookFilterOptions.Level5, "Level 5 Spells"),
-            (0x100002A1u, SpellBookFilterOptions.Level6, "Level 6 Spells"),
-            (0x100002A2u, SpellBookFilterOptions.Level7, "Level 7 Spells"),
-            (0x1000054Eu, SpellBookFilterOptions.Level8, "Level 8 Spells")
-        };
-
-        private static readonly string[] ComponentCategoryNames =
+        private static readonly string[] ComponentCategoryIds =
         {
             "Scarabs", "Herbs", "Gems", "Alchemical", "Talismans", "Tapers", "Peas"
         };
@@ -875,9 +854,10 @@ namespace Mag_ACClient.UI
         private readonly List<uint>[] spellBars = CreateEmptySpellBars();
         private readonly uint[] selectedSpellPerTab = new uint[8];
         private readonly bool[] endowmentSelectedPerTab = new bool[8];
-        private readonly List<(UiRect Rect, uint SpellId)> visibleSpellbookRows = new List<(UiRect, uint)>();
+        // kept as last laid out, so that a click finds the row shown under it
+        private List<SpellbookEntry> spellbookRows = new List<SpellbookEntry>();
+        private readonly List<(int Category, SpellComponentEntry Component)> componentRows = new List<(int, SpellComponentEntry)>();
         private readonly List<(UiElement Slot, UiRect FallbackRect, uint SpellId, int SlotIndex)> visibleSpellbarSlots = new List<(UiElement, UiRect, uint, int)>();
-        private readonly List<(UiRect RowRect, UiRect MinusRect, UiRect DesiredRect, UiRect PlusRect, uint Wcid, int CurrentDesired, uint SampleObjectId)> visibleComponentRows = new List<(UiRect, UiRect, UiRect, UiRect, uint, int, uint)>();
         private readonly List<(UiRect Rect, uint SpellId, bool IsBeneficial)> visibleEffectRows = new List<(UiRect, uint, bool)>();
 
         private UiElement spellcastingPage;
@@ -885,8 +865,8 @@ namespace Mag_ACClient.UI
         private UiElement spellbookPanelEl;
         private UiElement spellbookListEl;
         private UiElement spellbookScrollEl;
-        private UiElement spellbookDeleteBtn;
         private readonly List<(UiElement Button, SpellBookFilterOptions Bit)> spellbookFilterButtons = new List<(UiElement, SpellBookFilterOptions)>();
+        private UiElement spellComponentPageEl;
         private UiElement spellComponentListEl;
         private UiElement spellComponentScrollEl;
 
@@ -918,6 +898,7 @@ namespace Mag_ACClient.UI
         private double lastEndowmentClickTime = -10.0;
 
         private uint componentKeepWcid;
+        private readonly string[] componentHeadings = new string[ComponentCategoryIds.Length];
 
         private readonly record struct PendingSpellDrag(
             HudSpellDragPayload Payload,
@@ -988,39 +969,24 @@ namespace Mag_ACClient.UI
                 if (spellbookPanelEl != null)
                 {
                     spellbookFilterButtons.Clear();
-                    foreach (var (btnId, bit, tip) in SpellbookSchoolButtons)
-                        BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
-                    foreach (var (btnId, bit, tip) in SpellbookLevelButtons)
-                    {
-                        BindSpellbookFilterButton(spellbookPanelEl, btnId, bit, tip);
-                        // Retail level checkboxes inherit a 90px template whose empty right half overlaps Delete (0x100002A5).
-                        var lvlBtn = spellbookPanelEl.FindById(btnId);
-                        if (lvlBtn != null && lvlBtn.AuthoredWidth > 38)
-                            lvlBtn.AuthoredWidth = 38;
-                    }
+                    foreach (var (btnId, bit) in SpellbookFilterBoxes)
+                        BindSpellbookFilterButton(spellbookPanelEl, btnId, bit);
 
-                    spellbookDeleteBtn = spellbookPanelEl.FindById(SpellbookDeleteBtnId);
-                    if (spellbookDeleteBtn != null)
-                    {
-                        if (string.IsNullOrEmpty(spellbookDeleteBtn.TooltipText))
-                            spellbookDeleteBtn.TooltipText = "Remove selected spell from spellbook";
-                        spellbookDeleteBtn.Clicked = _ => RequestDeleteSelectedSpell();
-                    }
+                    var deleteBtn = spellbookPanelEl.FindById(SpellbookDeleteBtnId);
+                    if (deleteBtn != null)
+                        deleteBtn.Clicked = _ => RequestDeleteSelectedSpell();
 
-                    spellbookListEl = spellbookPanelEl.FindById(SpellbookListId) ?? spellbookPanelEl;
-                    spellbookListEl.ClipChildren = true;
-                    spellbookListEl.PostCustomDraw = DrawSpellbookList;
-                    ShowScrollbar(spellbookPanelEl, SpellbookScrollId);
+                    spellbookListEl = spellbookPanelEl.FindById(SpellbookListId);
+                    if (spellbookListEl != null)
+                        spellbookListEl.ClipChildren = true;
                     spellbookScrollEl = spellbookPanelEl.FindById(SpellbookScrollId);
                     BindScroll(spellbookListEl, spellbookScrollEl, spellbookScroll);
                 }
 
+                spellComponentPageEl = magicPage.FindById(SpellComponentsPageId);
                 spellComponentListEl = magicPage.FindById(SpellComponentListId);
                 if (spellComponentListEl != null)
-                {
                     spellComponentListEl.ClipChildren = true;
-                    spellComponentListEl.CustomDraw = DrawSpellComponentsList;
-                }
                 spellComponentScrollEl = magicPage.FindById(SpellComponentScrollId);
                 BindScroll(spellComponentListEl, spellComponentScrollEl, componentScroll);
             }
@@ -1106,34 +1072,32 @@ namespace Mag_ACClient.UI
 
         private bool HandleSpellbookListMouseDown(int x, int y)
         {
-            foreach (var (rect, spellId) in visibleSpellbookRows)
+            if (TryFindSpellbookRowAt(x, y, out var spell))
             {
-                if (!rect.Contains(x, y))
-                    continue;
-
                 ChatFocused = false;
-                var entry = spellbookById.GetValueOrDefault(spellId & 0xFFFFu);
-                var payload = new HudSpellDragPayload(spellId, entry?.Name ?? $"Spell {spellId}", entry?.IconId ?? 0u, FromSpellbar: false, -1);
+                var payload = new HudSpellDragPayload(spell.SpellId, spell.Name, spell.IconId, FromSpellbar: false, -1);
                 pendingSpellDrag = new PendingSpellDrag(payload, x, y);
                 return true;
             }
 
-            foreach (var (rowRect, _, desiredRect, _, wcid, desired, sampleObjectId) in visibleComponentRows)
-            {
-                if (!rowRect.Contains(x, y))
-                    continue;
+            var row = DockRowAt(HudPanelTab.Spellbook, spellComponentPageEl, spellComponentListEl, x, y);
+            if (row < 0 || row >= componentRows.Count)
+                return false;
 
-                if (desiredRect.Contains(x, y))
-                {
-                    FocusComponentKeepEntry(wcid, desired);
-                    return true;
-                }
-                BlurTextInputs();
-                if (sampleObjectId != 0)
-                    ComponentRowClicked?.Invoke(sampleObjectId);
+            var comp = componentRows[row].Component;
+            if (comp != null && spellComponentListEl.Children[row].FindById(ComponentKeepId)?.Bounds.Contains(x, y) == true)
+            {
+                FocusComponentKeepEntry(comp.WeenieClassId, comp.DesiredCount);
                 return true;
             }
-            return false;
+
+            BlurTextInputs();
+            // retail: gmSpellComponentUI::ListenToElementMessage, a heading selects nothing
+            if (comp == null)
+                ComponentRowClicked?.Invoke(0);
+            else if (comp.SampleObjectId != 0)
+                ComponentRowClicked?.Invoke(comp.SampleObjectId);
+            return true;
         }
 
         private bool HandleSpellbarRightClick(int x, int y)
@@ -1160,18 +1124,13 @@ namespace Mag_ACClient.UI
 
         private bool HandleSpellbookListRightClick(int x, int y)
         {
-            if (dockPanel != null && dockPanel.Visible && ActiveTab == HudPanelTab.Spellbook)
-            {
-                foreach (var (rect, spellId) in visibleSpellbookRows)
-                    if (rect.Contains(x, y))
-                    {
-                        SelectedSpellbookSpellId = spellId;
-                        ScrollSpellbookToSelection();
-                        SpellRightClicked?.Invoke(spellId);
-                        return true;
-                    }
-            }
-            return false;
+            if (!TryFindSpellbookRowAt(x, y, out var spell))
+                return false;
+
+            SelectedSpellbookSpellId = spell.SpellId;
+            ScrollSpellbookToSelection();
+            SpellRightClicked?.Invoke(spell.SpellId);
+            return true;
         }
     }
 }

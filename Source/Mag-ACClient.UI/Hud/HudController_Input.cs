@@ -149,7 +149,7 @@ namespace Mag_ACClient.UI
                 CharacterSheet.SelectedAttributeIndex = CharacterSheet.SelectedAttributeIndex == attrIdx ? -1 : attrIdx;
             else if (TryFindSkillRowAt(x, y, out var skill))
                 CharacterSheet.SelectedSkillId = CharacterSheet.SelectedSkillId == skill.SkillId ? 0u : skill.SkillId;
-            else if (CharacterRowAt(charTitlePageEl, charTitleListEl, x, y) is var titleRow && titleRow >= 0 && titleRow < CharacterSheet.Titles.Count)
+            else if (DockRowAt(HudPanelTab.Paperdoll, charTitlePageEl, charTitleListEl, x, y) is var titleRow && titleRow >= 0 && titleRow < CharacterSheet.Titles.Count)
                 CharacterSheet.SelectedTitleId = CharacterSheet.Titles[titleRow].TitleId;
             else
                 return false;

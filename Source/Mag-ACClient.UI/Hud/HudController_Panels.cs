@@ -270,9 +270,6 @@ namespace Mag_ACClient.UI
                     if (invItemGridEl == null || invItemGridEl.Children.Count == 0)
                         DrawItemGrid(ActiveTab == HudPanelTab.Paperdoll ? equippedItems.Values : inventoryItems, el, list, clip);
                     break;
-                case HudPanelTab.Spellbook:
-                    DrawSpellbookList(el, list, clip);
-                    break;
                 case HudPanelTab.Vendor:
                     DrawItemGrid(Vendor.BuyItems, el, list, clip);
                     break;

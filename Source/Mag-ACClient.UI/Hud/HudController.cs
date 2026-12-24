@@ -639,9 +639,7 @@ namespace Mag_ACClient.UI
         {
             list.Clear();
             visibleTellLinks.Clear();
-            visibleSpellbookRows.Clear();
             visibleSpellbarSlots.Clear();
-            visibleComponentRows.Clear();
             visibleEffectRows.Clear();
             visibleRadarBlips.Clear();
             visibleCharOptionRows.Clear();
@@ -821,8 +819,9 @@ namespace Mag_ACClient.UI
             {
                 var row = listEl.Children[i];
                 row.AuthoredY = i * rowHeight - scroll.Offset;
-                // clipped rows are filled when they scroll into view
-                if (row.AuthoredY + rowHeight <= 0 || row.AuthoredY >= listEl.AuthoredHeight)
+                // rows out of view are filled when they scroll into it, and cost nothing while hidden
+                row.Visible = row.AuthoredY + rowHeight > 0 && row.AuthoredY < listEl.AuthoredHeight;
+                if (!row.Visible)
                     continue;
                 row.SetState(isSelected(entries[i]) ? UiElement.StateSelected : row.HasState(UiElement.StateNormal) ? UiElement.StateNormal : 0u);
                 fill(row, entries[i]);
@@ -830,7 +829,13 @@ namespace Mag_ACClient.UI
         }
 
         private static int ListRowAt(UiElement listEl, int x, int y)
-            => listEl != null && listEl.Bounds.Contains(x, y) ? listEl.Children.FindIndex(r => r.Bounds.Contains(x, y)) : -1;
+            => listEl != null && listEl.Bounds.Contains(x, y) ? listEl.Children.FindIndex(r => r.Visible && r.Bounds.Contains(x, y)) : -1;
+
+        // The row under a point of a list on one of the dock's pages, or -1.
+        private int DockRowAt(HudPanelTab tab, UiElement pageEl, UiElement listEl, int x, int y)
+        {
+            return ShowPanelsDock && ActiveTab == tab && pageEl?.Visible == true ? ListRowAt(listEl, x, y) : -1;
+        }
 
         private static void SetChildText(UiElement row, uint elementId, string text)
         {

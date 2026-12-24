@@ -240,6 +240,7 @@ namespace Mag_ACClient.UI
             HudTextField.Inscription => examineInscriptionEl,
             HudTextField.Book => bookTextEl,
             HudTextField.StackSplit => targetStackEntryEl,
+            HudTextField.ComponentKeep => ComponentKeepElement(),
             HudTextField.FellowshipName => fellowNameEntryEl,
             HudTextField.FriendName => friendsNameEntryEl,
             HudTextField.SquelchName => squelchNameEntryEl,

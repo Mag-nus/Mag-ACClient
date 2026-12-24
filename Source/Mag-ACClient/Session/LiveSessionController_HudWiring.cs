@@ -309,7 +309,9 @@ namespace Mag_ACClient
                 EndowmentUseRequested = RequestUseEndowment,
                 ComponentRowClicked = objectId =>
                 {
-                    if (objectId != 0 && client != null && client.Objects.TryGet(objectId, out var known))
+                    if (objectId == 0)
+                        ClearSelection();
+                    else if (client != null && client.Objects.TryGet(objectId, out var known))
                         SelectTarget(objectId, known);
                 },
                 // retail: gmExaminationUI::ListenToElementMessage selects a formula's component without examining it.
