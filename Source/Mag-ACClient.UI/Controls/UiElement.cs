@@ -307,6 +307,12 @@ namespace Mag_ACClient.UI
             Children.Add(child);
         }
 
+        public void InsertChild(int index, UiElement child)
+        {
+            child.Parent = this;
+            Children.Insert(index, child);
+        }
+
         public void ReplaceChild(int index, UiElement child)
         {
             child.Parent = this;

@@ -120,16 +120,5 @@ namespace Mag_ACClient.UI
             var py = MapBoxY0 - (markerH / 2) + (int)((MapBoxY1 - MapBoxY0 + 1) * (2047.0 - (coordY * 10.0 + 1024.0)) / 2048.0);
             return (px, py);
         }
-
-        public static string FindTownAt(int mapLocalX, int mapLocalY)
-        {
-            for (var i = 0; i < Locations.Length; i++)
-            {
-                var loc = Locations[i];
-                if (mapLocalX >= loc.X && mapLocalX < loc.X + loc.Width && mapLocalY >= loc.Y && mapLocalY < loc.Y + loc.Height)
-                    return loc.Name;
-            }
-            return null;
-        }
     }
 }

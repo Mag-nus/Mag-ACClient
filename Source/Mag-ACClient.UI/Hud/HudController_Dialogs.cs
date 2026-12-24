@@ -248,13 +248,6 @@ namespace Mag_ACClient.UI
             if (TryFindRadarBlipAt(x, y, out _, out var blipName) && !string.IsNullOrEmpty(blipName))
                 return blipName;
 
-            if (ShowPanelsDock && ActiveTab == HudPanelTab.Map && mapImageEl != null && mapImageEl.Visible && mapImageEl.Bounds.Contains(x, y))
-            {
-                var town = HudMapState.FindTownAt(x - mapImageEl.Bounds.X, y - mapImageEl.Bounds.Y);
-                if (!string.IsNullOrEmpty(town))
-                    return town;
-            }
-
             return null;
         }
     }

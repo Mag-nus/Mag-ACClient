@@ -16,6 +16,7 @@ namespace Mag_ACClient.UI
                 // The box the map names is retail's template for a town note; the notes show their name in this one.
                 mapImageEl.TooltipRootId = RetailTooltip.MapNoteRootId;
                 mapImageEl.TooltipLayoutId = RetailTooltip.LayoutTooltips;
+                AddMapNotes();
             }
             mapPlayerIconEl = mapPage.FindById(MapPlayerIconId);
             mapHouseIconEl = mapPage.FindById(MapHouseIconId);
@@ -41,6 +42,28 @@ namespace Mag_ACClient.UI
             {
                 houseTextListEl.ClipChildren = true;
                 BindScroll(houseTextListEl, null, houseScroll);
+            }
+        }
+
+        // retail: gmMapUI::AddMapNote, a button per place from the map's template, whose outline shows under the mouse
+        private void AddMapNotes()
+        {
+            var at = 0;
+            foreach (var place in HudMapState.Locations)
+            {
+                var note = UiElement.FromLayoutElement(0x21000026u, 0x100001F0u);
+                if (note == null)
+                    return;
+
+                note.LeftEdge = note.TopEdge = note.RightEdge = note.BottomEdge = 0;
+                note.AuthoredX = place.X;
+                note.AuthoredY = place.Y;
+                note.AuthoredWidth = place.Width;
+                note.AuthoredHeight = place.Height;
+                note.TooltipText = place.Name;
+                note.SetState(UiElement.StateNormal);
+                // under the markers
+                mapImageEl.InsertChild(at++, note);
             }
         }
 

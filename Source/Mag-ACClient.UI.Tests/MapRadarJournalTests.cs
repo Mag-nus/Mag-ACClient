@@ -8,13 +8,9 @@ namespace Mag_ACClient.UI.Tests
     public class MapRadarJournalTests
     {
         [TestMethod]
-        public void MapState_CoordsMarkersAndTownHitTest_MatchRetail()
+        public void MapState_CoordsMarkersAndClickedLand_MatchRetail()
         {
             Assert.AreEqual(53, HudMapState.Locations.Length);
-            Assert.AreEqual("Holtburg", HudMapState.FindTownAt(166, 80));
-            Assert.AreEqual("Arwic", HudMapState.FindTownAt(192, 90));
-            Assert.IsNull(HudMapState.FindTownAt(0, 0));
-
             Assert.IsTrue(HudMapState.TryCellIdToCoords(0xA9B40001u, out var cx, out var cy));
             Assert.AreEqual(33.3, cx, 0.05);
             Assert.AreEqual(42.1, cy, 0.05);
