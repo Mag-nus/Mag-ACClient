@@ -192,38 +192,6 @@ namespace Mag_ACClient.Render
                 return;
             }
 
-            if (options.Hud != null && !options.SkipWorldRender)
-            {
-                var kb = input != null && input.Keyboards.Count > 0 ? input.Keyboards[0] : null;
-                var altHeld = kb != null && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight));
-                var ctrlHeld = kb != null && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight));
-                if (ctrlHeld && !altHeld && !inPortalSpace && key >= Key.Number1 && key <= Key.Number9)
-                {
-                    // Ctrl+1..9 always fires toolbar shortcuts even in Magic mode.
-                    options.Hud.ActivateShortcut((int)(key - Key.Number1));
-                    return;
-                }
-                if (!altHeld && !ctrlHeld && !inPortalSpace && options.Hud.CurrentCombatMode == CombatMode.Magic)
-                {
-                    // Retail ID_InputMap_MagicCombat supports 12 quickslots (0x10000065..70): 0, -, = map to slots 10..12.
-                    if (key == Key.Number0)
-                    {
-                        options.Hud.CastSpellBarQuickSlot(9);
-                        return;
-                    }
-                    if (key == Key.Minus)
-                    {
-                        options.Hud.CastSpellBarQuickSlot(10);
-                        return;
-                    }
-                    if (key == Key.Equal)
-                    {
-                        options.Hud.CastSpellBarQuickSlot(11);
-                        return;
-                    }
-                }
-            }
-
             if (key == Key.Enter && options.Hud != null && !options.SkipWorldRender)
             {
                 // retail: ChatInterface::OnAction selects what is in the entry, so typing replaces it.
@@ -737,21 +705,20 @@ namespace Mag_ACClient.Render
             // retail: the alternate camera mode takes the arrow keys from movement
             if (cameraArrows && key is Key.Up or Key.Down or Key.Left or Key.Right)
                 return false;
+            // Ctrl+C on a chat log selection copies it, and must not also step.
+            if (key == Key.C && options.Hud?.HasChatLogSelection == true && (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight)))
+                return false;
             return key != Key.Unknown && kb.IsKeyPressed(key);
         }
 
         private bool IsCameraHeld(IKeyboard kb, string actionKey, Key numpad, Key arrow) =>
             IsActionHeld(kb, actionKey, numpad) || (cameraArrows && kb.IsKeyPressed(arrow));
 
-        private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown, bool allowAlt = false)
+        private bool IsActionHeld(IKeyboard kb, string actionKey, Key fallbackA, Key fallbackB = Key.Unknown)
         {
             if (options.Hud != null)
-                return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token), allowAlt);
+                return options.Hud.Keyboard.IsActionHeld(actionKey, token => IsBindKeyPressed(kb, token));
 
-            if (kb.IsKeyPressed(Key.ControlLeft) || kb.IsKeyPressed(Key.ControlRight))
-                return false;
-            if (!allowAlt && (kb.IsKeyPressed(Key.AltLeft) || kb.IsKeyPressed(Key.AltRight)))
-                return false;
             return kb.IsKeyPressed(fallbackA) || (fallbackB != Key.Unknown && kb.IsKeyPressed(fallbackB));
         }
 

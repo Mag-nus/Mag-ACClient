@@ -29,7 +29,6 @@ namespace Mag_ACClient.Physics
         public bool SideStepLeft;
         public bool SideStepRight;
         public bool HoldRun;
-        public bool HoldSidestep;
         public bool ToggleAutoRunPressed;
         public bool StopMovementPressed;
         public bool JumpHeld;

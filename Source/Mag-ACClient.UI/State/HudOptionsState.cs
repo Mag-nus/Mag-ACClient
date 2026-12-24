@@ -486,8 +486,8 @@ namespace Mag_ACClient.UI
                 Make(0, "MovementStop", "Stop Movement", "X"),
                 Make(0, "TurnLeft", "Turn Left", "A", "Left"),
                 Make(0, "TurnRight", "Turn Right", "D", "Right"),
-                Make(0, "SidestepLeft", "Sidestep Left", "Z"),
-                Make(0, "SidestepRight", "Sidestep Right", "C"),
+                Make(0, "SidestepLeft", "Sidestep Left", "Z", "Alt+A", "Alt+Left"),
+                Make(0, "SidestepRight", "Sidestep Right", "C", "Alt+D", "Alt+Right"),
                 Make(0, "Jump", "Jump", "Space"),
                 Make(0, "ToggleRun", "Walk / Run", "Shift"),
                 Make(0, "AutoRun", "Auto-Run", "Q"),
@@ -561,15 +561,15 @@ namespace Mag_ACClient.UI
                 Make(4, "SplitStack", "Split Selected Stack", "T"),
                 Make(4, "CastSpell", "Cast Selected Spell", ""),
                 Make(4, "TargetSelf", "Select Self", ""),
-                Make(4, "Shortcut1", "Shortcut 1", "1"),
-                Make(4, "Shortcut2", "Shortcut 2", "2"),
-                Make(4, "Shortcut3", "Shortcut 3", "3"),
-                Make(4, "Shortcut4", "Shortcut 4", "4"),
-                Make(4, "Shortcut5", "Shortcut 5", "5"),
-                Make(4, "Shortcut6", "Shortcut 6", "6"),
-                Make(4, "Shortcut7", "Shortcut 7", "7"),
-                Make(4, "Shortcut8", "Shortcut 8", "8"),
-                Make(4, "Shortcut9", "Shortcut 9", "9"),
+                Make(4, "Shortcut1", "Shortcut 1", "1", "Ctrl+1"),
+                Make(4, "Shortcut2", "Shortcut 2", "2", "Ctrl+2"),
+                Make(4, "Shortcut3", "Shortcut 3", "3", "Ctrl+3"),
+                Make(4, "Shortcut4", "Shortcut 4", "4", "Ctrl+4"),
+                Make(4, "Shortcut5", "Shortcut 5", "5", "Ctrl+5"),
+                Make(4, "Shortcut6", "Shortcut 6", "6", "Ctrl+6"),
+                Make(4, "Shortcut7", "Shortcut 7", "7", "Ctrl+7"),
+                Make(4, "Shortcut8", "Shortcut 8", "8", "Ctrl+8"),
+                Make(4, "Shortcut9", "Shortcut 9", "9", "Ctrl+9"),
                 Make(4, "Shortcut10", "Shortcut 10", "Alt+1"),
                 Make(4, "Shortcut11", "Shortcut 11", "Alt+2"),
                 Make(4, "Shortcut12", "Shortcut 12", "Alt+3"),
@@ -597,7 +597,7 @@ namespace Mag_ACClient.UI
                 Make(4, "SelectShortcut16", "Select Shortcut 16", ""),
                 Make(4, "SelectShortcut17", "Select Shortcut 17", ""),
                 Make(4, "SelectShortcut18", "Select Shortcut 18", ""),
-                Make(4, "CreateShortcut", "Create Shortcut", "0"),
+                Make(4, "CreateShortcut", "Create Shortcut", "0", "Ctrl+0"),
                 Make(4, "PutInMainPack", "Put in Main Pack", ""),
                 Make(4, "GiveSelection", "Give Selection", ""),
                 Make(4, "DropSelection", "Drop Selection", ""),
@@ -819,7 +819,7 @@ namespace Mag_ACClient.UI
             return result;
         }
 
-        public bool IsActionHeld(string actionKey, Func<string, bool> isKeyNamePressed, bool allowAlt = false)
+        public bool IsActionHeld(string actionKey, Func<string, bool> isKeyNamePressed)
         {
             if (string.IsNullOrEmpty(actionKey) || isKeyNamePressed == null)
                 return false;
@@ -832,11 +832,13 @@ namespace Mag_ACClient.UI
                 var binds = Entries[i].SavedBinds;
                 for (var s = 0; s < 3; s++)
                 {
-                    var bind = binds[s];
-                    if (string.IsNullOrWhiteSpace(bind))
+                    if (string.IsNullOrWhiteSpace(binds[s]))
                         continue;
 
-                    if (MatchHeldBind(bind, isKeyNamePressed, allowAlt))
+                    ParseBind(binds[s], out _, out _, out _, out var mainKey);
+                    if (mainKey.Length > 0 && isKeyNamePressed(mainKey)
+                        && TryResolveAction(mainKey, isKeyNamePressed("Shift"), isKeyNamePressed("Ctrl"), isKeyNamePressed("Alt"), out var resolved)
+                        && resolved == actionKey)
                         return true;
                 }
                 return false;
@@ -844,13 +846,14 @@ namespace Mag_ACClient.UI
             return false;
         }
 
+        // retail: QualifiedControl::IsBetterMatch, a binding applies when its modifiers are among those held, and the one asking for most wins.
         public bool TryResolveAction(string keyName, bool shift, bool ctrl, bool alt, out string actionKey)
         {
             actionKey = null;
             if (string.IsNullOrWhiteSpace(keyName))
                 return false;
 
-            string bareMatch = null;
+            var bestModifiers = -1;
             for (var i = 0; i < Entries.Count; i++)
             {
                 var entry = Entries[i];
@@ -861,44 +864,19 @@ namespace Mag_ACClient.UI
                         continue;
 
                     ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
-                    if (!string.Equals(mainKey, keyName, StringComparison.OrdinalIgnoreCase))
+                    if (!string.Equals(mainKey, keyName, StringComparison.OrdinalIgnoreCase)
+                        || (reqShift && !shift) || (reqCtrl && !ctrl) || (reqAlt && !alt))
                         continue;
 
-                    if (reqShift || reqCtrl || reqAlt)
+                    var modifiers = (reqShift ? 1 : 0) + (reqCtrl ? 1 : 0) + (reqAlt ? 1 : 0);
+                    if (modifiers > bestModifiers)
                     {
-                        if (reqShift == shift && reqCtrl == ctrl && reqAlt == alt)
-                        {
-                            actionKey = entry.ActionKey;
-                            return true;
-                        }
+                        bestModifiers = modifiers;
+                        actionKey = entry.ActionKey;
                     }
-                    else if (!ctrl && !alt && bareMatch == null)
-                        bareMatch = entry.ActionKey;
                 }
             }
-
-            if (bareMatch != null)
-            {
-                actionKey = bareMatch;
-                return true;
-            }
-            return false;
-        }
-
-        private static bool MatchHeldBind(string bind, Func<string, bool> isKeyNamePressed, bool allowAlt)
-        {
-            ParseBind(bind, out var reqShift, out var reqCtrl, out var reqAlt, out var mainKey);
-            if (string.IsNullOrEmpty(mainKey) || !isKeyNamePressed(mainKey))
-                return false;
-            if (reqShift && !isKeyNamePressed("Shift"))
-                return false;
-            var mainIsCtrl = mainKey.Equals("Ctrl", StringComparison.OrdinalIgnoreCase);
-            if (!mainIsCtrl && reqCtrl != isKeyNamePressed("Ctrl"))
-                return false;
-            var mainIsAlt = mainKey.Equals("Alt", StringComparison.OrdinalIgnoreCase);
-            if (!mainIsAlt && (reqAlt ? !isKeyNamePressed("Alt") : (!allowAlt && isKeyNamePressed("Alt"))))
-                return false;
-            return true;
+            return actionKey != null;
         }
 
         private static void ParseBind(string bind, out bool shift, out bool ctrl, out bool alt, out string mainKey)

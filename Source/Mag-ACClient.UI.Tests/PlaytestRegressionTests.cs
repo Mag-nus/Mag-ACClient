@@ -555,14 +555,19 @@ namespace Mag_ACClient.UI.Tests
         }
 
         [TestMethod]
-        public void KeyboardHeldBinds_RejectUnrequestedCtrlAndAlt()
+        public void KeyboardBinds_TheOneAskingForMostHeldModifiersWins()
         {
             var kb = new HudKeyboardState();
-            Assert.IsTrue(kb.IsActionHeld("SidestepRight", k => k == "C"));
-            Assert.IsFalse(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Ctrl"));
-            Assert.IsFalse(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Alt"));
-            Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Alt", allowAlt: true));
-            Assert.IsFalse(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Ctrl", allowAlt: true));
+            Assert.IsTrue(kb.IsActionHeld("SidestepRight", k => k == "C" || k == "Ctrl"));
+            Assert.IsTrue(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Ctrl"));
+            Assert.IsFalse(kb.IsActionHeld("TurnLeft", k => k == "A" || k == "Alt"));
+            Assert.IsTrue(kb.IsActionHeld("SidestepLeft", k => k == "A" || k == "Alt"));
+            Assert.IsFalse(kb.IsActionHeld("SidestepLeft", k => k == "A"));
+
+            Assert.IsTrue(kb.TryResolveAction("R", shift: false, ctrl: false, alt: true, out var use));
+            Assert.AreEqual("UseSelection", use);
+            Assert.IsTrue(kb.TryResolveAction("1", shift: false, ctrl: false, alt: true, out var tenth));
+            Assert.AreEqual("Shortcut10", tenth);
         }
 
         [TestMethod]

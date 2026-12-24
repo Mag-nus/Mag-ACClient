@@ -84,8 +84,6 @@ namespace Mag_ACClient
 
             if (input.HoldRun != lastHostInput.HoldRun)
                 client.Motion.HoldRunKey(input.HoldRun);
-            if (input.HoldSidestep != lastHostInput.HoldSidestep)
-                client.Motion.SetKey(MotionCommand.HoldSidestep, input.HoldSidestep);
 
             if (input.WalkForward != lastHostInput.WalkForward)
                 client.Motion.SetKey(MotionCommand.WalkForward, input.WalkForward);
